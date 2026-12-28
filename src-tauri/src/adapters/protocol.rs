@@ -1,6 +1,6 @@
+use super::transport::Connection;
 use super::{Check, Checked, Login, Report, Runtime};
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 pub(super) fn version(bytes: &[u8]) -> Checked<String> {
     // Do not return arbitrary suffixes: build IDs, paths and custom tags
@@ -98,25 +98,21 @@ pub(super) fn agy_quota(bytes: &[u8]) -> Checked<Check> {
     })
 }
 
-async fn send(writer: &mut (impl AsyncWrite + Unpin), message: Value) -> Checked<()> {
-    let mut bytes = message.to_string().into_bytes();
-    bytes.push(b'\n');
-    writer.write_all(&bytes).await.map_err(|_| Check::Failed)?;
-    writer.flush().await.map_err(|_| Check::Failed)
+pub(super) trait Wire {
+    async fn send(&mut self, message: Value) -> Checked<()>;
+    async fn receive(&mut self) -> Checked<Value>;
 }
-
-async fn reply(reader: &mut (impl AsyncBufRead + Unpin), expected: u64) -> Checked<Value> {
-    let mut line = Vec::new();
+impl Wire for Connection {
+    async fn send(&mut self, message: Value) -> Checked<()> {
+        self.send(message).await.map_err(Check::from)
+    }
+    async fn receive(&mut self) -> Checked<Value> {
+        self.recv().await.map_err(Check::from)
+    }
+}
+async fn reply(wire: &mut impl Wire, expected: u64) -> Checked<Value> {
     loop {
-        line.clear();
-        reader
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|_| Check::Failed)?;
-        if line.last() != Some(&b'\n') {
-            return Err(Check::Invalid);
-        }
-        let mut value: Value = serde_json::from_slice(&line).map_err(|_| Check::Invalid)?;
+        let mut value = wire.receive().await?;
         if value.get("method").is_some() {
             // Ignore notifications, refuse to service any inbound request.
             if value.get("id").is_some() {
@@ -131,7 +127,7 @@ async fn reply(reader: &mut (impl AsyncBufRead + Unpin), expected: u64) -> Check
             return Err(match error["code"].as_i64() {
                 Some(-32601) => Check::Unsupported,
                 Some(401) => Check::SignedOut,
-                _ => failure(&line),
+                _ => failure(error.to_string().as_bytes()),
             });
         }
         if !value["result"].is_object() {
@@ -145,8 +141,7 @@ async fn reply(reader: &mut (impl AsyncBufRead + Unpin), expected: u64) -> Check
 // tool-free chat session. No session, thread, turn or authorization is opened.
 pub(super) async fn handshake(
     runtime: Runtime,
-    mut input: impl AsyncWrite + Unpin,
-    mut output: impl AsyncBufRead + Unpin,
+    wire: &mut impl Wire,
     report: &mut Report,
 ) -> Checked<()> {
     let client = json!({"name":"ai_fairy","version":env!("CARGO_PKG_VERSION")});
@@ -158,8 +153,8 @@ pub(super) async fn handshake(
             }, "terminal":false}
         }}),
     };
-    send(&mut input, initialize).await?;
-    let info = reply(&mut output, 1).await?;
+    wire.send(initialize).await?;
+    let info = reply(wire, 1).await?;
     if matches!(runtime, Runtime::Antigravity) {
         if info["protocolVersion"] != 1 || !info["agentCapabilities"].is_object() {
             return Err(Check::Unsupported);
@@ -170,14 +165,12 @@ pub(super) async fn handshake(
     if !info["userAgent"].is_string() {
         return Err(Check::Invalid);
     }
-    send(&mut input, json!({"method":"initialized","params":{}})).await?;
+    wire.send(json!({"method":"initialized","params":{}}))
+        .await?;
     report.transport = Check::Ready;
-    send(
-        &mut input,
-        json!({"id":2,"method":"account/read","params":{"refreshToken":false}}),
-    )
-    .await?;
-    let payload = reply(&mut output, 2).await?;
+    wire.send(json!({"id":2,"method":"account/read","params":{"refreshToken":false}}))
+        .await?;
+    let payload = reply(wire, 2).await?;
     let account = payload.get("account").ok_or(Check::Invalid)?;
     if account.is_null() {
         return Err(Check::SignedOut);
@@ -191,11 +184,8 @@ pub(super) async fn handshake(
     if report.login != Login::Chatgpt {
         return Err(Check::Unsupported);
     }
-    send(
-        &mut input,
-        json!({"id":3,"method":"account/rateLimits/read"}),
-    )
-    .await?;
-    report.quota = codex_quota(&reply(&mut output, 3).await?);
+    wire.send(json!({"id":3,"method":"account/rateLimits/read"}))
+        .await?;
+    report.quota = codex_quota(&reply(wire, 3).await?);
     Ok(())
 }

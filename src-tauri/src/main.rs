@@ -20,6 +20,8 @@ fn main() {
         )
         .plugin(tauri_plugin_dialog::init())
         .manage(tauri::async_runtime::Mutex::new(()))
+        .manage(ai_fairy::session::Sessions::default())
+        .manage(adapters::Processes::default())
         .setup(|app| {
             app.manage(core::Profiles::open(app.path().app_config_dir()?));
             app.manage(packs::Packs::new(app.path().app_data_dir()?));
@@ -54,6 +56,8 @@ fn main() {
         .expect("AI Fairy could not start its desktop runtime")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<ai_fairy::session::Sessions>().shutdown();
+                app.state::<adapters::Processes>().shutdown();
                 if let Some(packs) = app.try_state::<packs::Packs>() {
                     packs.shutdown();
                 }

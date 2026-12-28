@@ -147,10 +147,10 @@ async fn poll(app: &AppHandle) {
         let mut state = service.lock();
         let changed = running != state.running || fullscreen != state.fullscreen;
         state.policy.bind(&sampled);
-        // F10 will supply real in-flight status once sessions exist.
+        let sessions = app.state::<ai_fairy::session::Sessions>();
         let updates = state
             .policy
-            .changes(&running, fullscreen, Instant::now(), |_| false);
+            .changes(&running, fullscreen, Instant::now(), |id| sessions.busy(id));
         state.running = running;
         state.fullscreen = fullscreen;
         (updates, changed)
