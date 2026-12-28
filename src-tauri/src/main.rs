@@ -60,6 +60,8 @@ fn main() {
             adapters::bridge::reset_chat,
             follow::get_follow_state,
             follow::set_autostart,
+            follow::set_follow_executable,
+            follow::set_follow_quiet,
             packs::preview_pack,
             packs::commit_pack,
             packs::cancel_pack,

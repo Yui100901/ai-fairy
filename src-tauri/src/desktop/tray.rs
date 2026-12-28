@@ -1,7 +1,7 @@
 use super::{notify_main, recall, show_pet, PETS};
 use tauri::{
     async_runtime::{self, Mutex},
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager,
 };
@@ -11,12 +11,20 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     };
     let item = |id: &str, title: &str| MenuItem::with_id(app, id, title, true, None::<&str>);
-    let open = item("fairy-open", "打开精灵小屋")?;
+    let open = item("fairy-open", "打开精灵小屋与设置")?;
+    let quiet = CheckMenuItem::with_id(app, "fairy-quiet", "本次勿扰", true, false, None::<&str>)?;
     let summon = item("fairy-summon", "召唤全部精灵")?;
     let reset = item("fairy-reset", "找回桌面精灵")?;
     let hide = item("fairy-hide", "收起全部精灵")?;
     let quit = item("fairy-quit", "完全退出")?;
-    let menu = Menu::with_items(app, &[&open, &summon, &reset, &hide, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &summon, &reset, &hide])?;
+    for pet in PETS {
+        let title = pet.title.trim_start_matches("AI Fairy · ");
+        let single = item(&format!("fairy-hide-{}", pet.id), &format!("收起{title}"))?;
+        menu.append(&single)?;
+    }
+    menu.append(&quiet)?;
+    menu.append(&quit)?;
     TrayIconBuilder::with_id("fairy")
         .icon(icon.clone())
         .tooltip("AI Fairy · AI精灵")
@@ -30,6 +38,17 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                 let _guard = changes.lock().await;
                 match event.id().as_ref() {
                     "fairy-open" => crate::follow::activate(&app),
+                    "fairy-quiet" => crate::follow::change_quiet(&app, None),
+                    id if id.starts_with("fairy-hide-") => {
+                        if let Some(pet) = PETS
+                            .iter()
+                            .find(|p| Some(p.id) == id.strip_prefix("fairy-hide-"))
+                        {
+                            if super::apply_visibility(&app, pet.id, false).is_ok() {
+                                crate::follow::manual(&app, pet.id, false);
+                            }
+                        }
+                    }
                     "fairy-summon" | "fairy-hide" => {
                         let visible = event.id().as_ref() == "fairy-summon";
                         let mut failed = Vec::new();
@@ -50,5 +69,6 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
             });
         })
         .build(app)?;
+    app.manage(quiet);
     Ok(())
 }

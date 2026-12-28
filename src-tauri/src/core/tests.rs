@@ -353,3 +353,34 @@ fn a21_v1_pair_migration_opt_in_and_balance_are_independent() {
         &initial.pets[..2]
     );
 }
+
+#[test]
+fn deletion_protects_undo_across_restart_until_a_new_look_is_saved() {
+    let dir = tempdir().unwrap();
+    let pack = "pack-123456789012345678901234";
+    let id = PetId::Antigravity;
+    {
+        let mut store = Store::open(dir.path().into());
+        change(&mut store, id, 0, json!({"packId":pack})).unwrap();
+        change(&mut store, id, 1, json!({"packId":null})).unwrap();
+    }
+    let profiles = Profiles::open(dir.path().into());
+    assert_eq!(profiles.pack_protection(pack), Some("previous"));
+    assert!(profiles.pack_referenced(pack));
+    change(
+        &mut profiles.store().unwrap(),
+        id,
+        2,
+        json!({"appearance":"codex"}),
+    )
+    .unwrap();
+    assert!(!profiles.pack_referenced(pack));
+    change(
+        &mut profiles.store().unwrap(),
+        PetId::Dsh,
+        0,
+        json!({"packId":pack}),
+    )
+    .unwrap();
+    assert_eq!(profiles.pack_protection(pack), Some("active"));
+}

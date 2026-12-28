@@ -1,6 +1,6 @@
 // A system snapshot stays inside this module. Only boolean presence for the
 // explicitly selected applications leaves the scan.
-use super::{Binding, Presence};
+use super::{Binding, Installs, Presence};
 use crate::core::Mode;
 use std::path::Path;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -36,7 +36,7 @@ fn matches_executable(app: &str, path: &Path) -> bool {
                 .is_some_and(|(root, _)| root.ends_with(&format!("/{app}"))))
 }
 
-pub(super) fn scan(bindings: &[Binding]) -> Presence {
+pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
     let mut result: Presence = bindings
         .iter()
         .filter(|(_, mode, _)| *mode == Mode::Follow)
@@ -87,7 +87,9 @@ pub(super) fn scan(bindings: &[Binding]) -> Presence {
             continue;
         }
         for (app, running) in &mut result {
-            *running |= matches_executable(app, exe);
+            *running |= installs
+                .matches(app, exe)
+                .unwrap_or_else(|| matches_executable(app, exe));
         }
     }
     result

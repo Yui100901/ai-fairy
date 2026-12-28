@@ -598,3 +598,86 @@ fn a20_smoke_import_generated_256px_animation() {
     store.remove(&id).unwrap();
     assert!(source.join("sheet.png").is_file());
 }
+
+#[test]
+fn over_capacity_keeps_preview_and_source_until_the_selected_copy_is_removed() {
+    let root = tempdir().unwrap();
+    let store = Packs::new(root.path().into());
+    let profiles = Profiles::open(root.path().join("settings"));
+    let file = root.path().join("original.webp");
+    image(&file, 4, 7);
+    let original = fs::read(&file).unwrap();
+    let first = store.stage(&file, Kind::Image).unwrap();
+    let id = &first.info.pack_id;
+    store.finish(id, true).unwrap();
+    let copy = store.dir.join(id).join(MANIFEST);
+    // Keep the test tiny. Simulate an existing installation at its budget.
+    let mut data: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+    data["bytes"] = json!(STORAGE);
+    fs::write(&copy, data.to_string()).unwrap();
+    let staged = store.stage(&file, Kind::Image).unwrap();
+    assert!(staged.duplicate);
+    let report = serde_json::to_value(&staged).unwrap();
+    assert_eq!(report["maxBytes"], STORAGE);
+    assert_eq!(report["maxPacks"], 256);
+    let next = &staged.info.pack_id;
+    assert!(store.finish(next, true).is_err());
+    assert!(store.contains(id));
+    assert_eq!(store.frame(next, "idle", true).unwrap(), staged.preview);
+    assert!(store.inventory(&profiles).unwrap()[0].can_remove);
+    let extra = store.dir.join(id).join("unrelated.txt");
+    fs::write(&extra, "leave me").unwrap();
+    assert!(!store.inventory(&profiles).unwrap()[0].can_remove);
+    assert!(store.remove_if_unused(&profiles, id).is_err());
+    assert_eq!(fs::read_to_string(&extra).unwrap(), "leave me");
+    fs::remove_file(extra).unwrap();
+    store.remove_if_unused(&profiles, id).unwrap();
+    store.finish(next, true).unwrap();
+    assert!(store.contains(next));
+    assert_eq!(fs::read(file).unwrap(), original);
+}
+
+#[test]
+fn namesakes_have_independent_usage_times_and_frame_reads_do_not_touch_them() {
+    let root = tempdir().unwrap();
+    let store = Packs::new(root.path().into());
+    let profiles = Profiles::open(root.path().join("settings"));
+    let file = root.path().join("moon.webp");
+    image(&file, 2, 14);
+    let old = store.stage(&file, Kind::Image).unwrap();
+    assert!(!old.duplicate);
+    let old_id = &old.info.pack_id;
+    store.finish(old_id, true).unwrap();
+    image(&file, 2, 21);
+    let new = store.stage(&file, Kind::Image).unwrap();
+    assert!(new.duplicate);
+    let new_id = &new.info.pack_id;
+    store.finish(new_id, true).unwrap();
+    let path = store.dir.join(old_id).join(MANIFEST);
+    let earlier = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(earlier)
+        .unwrap();
+    let read_time = |key: &str| -> u64 {
+        Packs::new(root.path().into())
+            .inventory(&profiles)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.info.pack_id == key)
+            .unwrap()
+            .last_used_at
+            .unwrap()
+    };
+    let before = read_time(old_id);
+    let untouched = read_time(new_id);
+    assert!(before < untouched);
+    assert_eq!(store.frame(old_id, "idle", true).unwrap(), old.preview);
+    assert_eq!(store.frame(new_id, "idle", false).unwrap(), new.preview);
+    assert_eq!(read_time(old_id), before);
+    store.mark_used(old_id);
+    assert!(read_time(old_id) > before);
+    assert_eq!(read_time(new_id), untouched);
+}

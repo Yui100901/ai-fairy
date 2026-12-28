@@ -13,10 +13,11 @@ vi.mock('../pet/Fairy', () => ({ Fairy: () => <span>内置形象</span> }))
 
 const item = {
   packId: 'one', displayName: '月亮', attribution: '手绘样例', actions: ['idle', 'tired'],
-  bytes: 3500, warnings: [], inUse: false,
+  bytes: 3500, warnings: [], inUse: false, canRemove: true, protection: null, lastUsedAt: 5000,
 }
 const selected = {
-  ...item, packId: 'two', preview: btoa('preview'), warnings: ['已有同名角色，确认后将另存一份。'],
+  ...item, packId: 'two', preview: btoa('preview'), warnings: ['已有同名角色。'],
+  duplicate: true, maxPacks: 256, maxBytes: 256 * 1024 * 1024,
 }
 const paint = vi.fn()
 const close = vi.fn()
@@ -59,14 +60,14 @@ it('previews one local copy, handles a name collision, and only changes the draf
   await screen.findByRole('combobox')
   expect(native.invoke).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByText('选择文件夹'))
-  await screen.findByText('导入并选用')
+  await screen.findByText('用新版换装')
   expect(native.invoke).toHaveBeenCalledWith('preview_pack', { kind: 'folder' })
   expect(screen.getByText(/同名角色/)).toBeTruthy()
   expect(choose).not.toHaveBeenCalled()
   expect(native.invoke).not.toHaveBeenCalledWith('read_pack_frame', expect.anything())
   fireEvent.click(screen.getByText('低额'))
   await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('read_pack_frame', { packId: 'two', action: 'tired' }))
-  fireEvent.click(screen.getByText('导入并选用'))
+  fireEvent.click(screen.getByText('用新版换装'))
   await waitFor(() => expect(choose).toHaveBeenCalledWith('two'))
   expect(native.invoke).toHaveBeenCalledWith('commit_pack', { packId: 'two' })
   expect(busy.mock.calls).toEqual([[true], [false], [true], [false]])
@@ -76,6 +77,7 @@ it('previews one local copy, handles a name collision, and only changes the draf
 it('surfaces native import failure, keeps the current binding and releases the staged copy', async () => {
   const { unmount } = render(<Wardrobe packId="one" choose={choose} />)
   await screen.findByRole('combobox')
+  native.invoke.mockResolvedValueOnce({ ...selected, duplicate: false, warnings: [], displayName: '晴天' })
   fireEvent.click(screen.getByText('选择图片'))
   await screen.findByText('导入并选用')
   expect(native.invoke).toHaveBeenCalledWith('preview_pack', { kind: 'image' })
@@ -162,4 +164,76 @@ it('selects a local species configuration and allows cancelling back to an image
   await screen.findByText('选择图片')
   expect(native.invoke).toHaveBeenCalledWith('cancel_pack', { packId: selected.packId })
   expect(choose).not.toHaveBeenCalled()
+})
+
+it('keeps both namesakes without changing the chosen look or deleting anything', async () => {
+  render(<Wardrobe packId="one" choose={choose} />)
+  await screen.findByRole('combobox')
+  fireEvent.click(screen.getByText('选择图片'))
+  fireEvent.click(await screen.findByText('保留两份'))
+  await screen.findByText('选择图片')
+  expect(native.invoke).toHaveBeenCalledWith('commit_pack', { packId: 'two' })
+  expect(native.invoke).not.toHaveBeenCalledWith('delete_pack', expect.anything())
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it('shows protected previous looks with a way to release them later', async () => {
+  native.invoke.mockResolvedValueOnce([{ ...item, inUse: true, canRemove: false, protection: 'previous' }])
+  render(<Wardrobe packId={null} choose={choose} />)
+  fireEvent.change(await screen.findByRole('combobox'), { target: { value: item.packId } })
+  expect(screen.getByText(/保留用于撤销.*另一款内置形象/)).toBeTruthy()
+  expect(screen.queryByText('移除副本')).toBeNull()
+  expect(screen.getByText('选用此形象')).toBeTruthy()
+})
+
+it('sorts eligible copies by last use, protects active, previous and draft selections and keeps the pending import', async () => {
+  const packs = [
+    { ...item, packId: 'recent', displayName: '小雨' },
+    { ...item, packId: 'draft', displayName: '尚未保存' },
+    { ...item, packId: 'same' },
+    { ...item, packId: 'active', displayName: '使用中', inUse: true, protection: 'active' },
+    { ...item, packId: 'extra', displayName: '额外文件', canRemove: false },
+    { ...item, packId: 'prior', displayName: '上次形象', inUse: true, protection: 'previous' },
+    { ...item, packId: 'old', displayName: '白云', lastUsedAt: 1000 },
+  ]
+  const host = native.invoke.getMockImplementation()!
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'list_packs') return packs
+    if (command === 'preview_pack') return { ...selected, maxBytes: packs.length * item.bytes }
+    return host(command, args)
+  })
+  render(<Wardrobe packId="draft" choose={choose} />)
+  await screen.findByRole('combobox')
+  fireEvent.click(screen.getByText('选择图片'))
+  await screen.findByText('本地形象空间不足')
+  const choices = screen.getAllByRole('button', { name: /^清理 / })
+  expect(choices.map(b => b.getAttribute('aria-label'))).toEqual(['清理 白云 old', '清理 小雨 recent'])
+  expect((screen.getByText('用新版换装') as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByText('保留两份') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '清理 白云 old' }))
+  fireEvent.click(screen.getByText('不清理'))
+  expect(native.invoke).not.toHaveBeenCalledWith('delete_pack', expect.anything())
+  fireEvent.click(screen.getByRole('button', { name: '清理 白云 old' }))
+  fireEvent.click(screen.getByText('确认清理此副本'))
+  await waitFor(() => expect(screen.queryByText('本地形象空间不足')).toBeNull())
+  expect(native.invoke).toHaveBeenCalledWith('delete_pack', { packId: 'old' })
+  expect(native.invoke).not.toHaveBeenCalledWith('cancel_pack', expect.anything())
+  expect(choose).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('用新版换装'))
+  await waitFor(() => expect(choose).toHaveBeenCalledWith('two'))
+  expect(native.invoke.mock.calls.filter(([key]) => key === 'preview_pack')).toHaveLength(1)
+})
+
+it('keeps cancellation available when a full library only contains protected items', async () => {
+  native.invoke.mockResolvedValueOnce([{ ...item, inUse: true, canRemove: false }])
+  render(<Wardrobe packId={null} choose={choose} />)
+  await screen.findByRole('combobox')
+  native.invoke.mockResolvedValueOnce({ ...selected, maxPacks: 1 })
+  fireEvent.click(screen.getByText('选择图片'))
+  await screen.findByText(/已达到数量上限/)
+  expect(screen.getByText(/没有可直接清理的副本/)).toBeTruthy()
+  fireEvent.click(screen.getByText('取消导入'))
+  await screen.findByText('选择图片')
+  expect(native.invoke).not.toHaveBeenCalledWith('delete_pack', expect.anything())
+  expect(native.invoke).not.toHaveBeenCalledWith('commit_pack', expect.anything())
 })

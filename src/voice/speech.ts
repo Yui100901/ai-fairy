@@ -74,7 +74,10 @@ function playback(present: (name: string) => void, fail: (message: string) => vo
     if (!active || (id && active.id !== id)) return
     active = undefined
     window.speechSynthesis?.cancel()
-    next()
+    present('')
+    // Let all bindings invalidated by this render remove their queued replies
+    // before offering the next one to the operating system.
+    if (waiting.length) queueMicrotask(next)
   }
 
   function read(pet: Profile, turn: Turn) {

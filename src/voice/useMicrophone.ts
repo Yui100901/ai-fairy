@@ -31,8 +31,15 @@ interface Task extends Destination {
   controller: AbortController
   automatic: boolean
   start: number
+  wallStart: number
   timer: number
   finish?: () => Promise<Transcript>
+}
+
+// A sleeping WebView can pause both performance.now() and scheduled callbacks.
+function expiredSince(task: Task, limit: number) {
+  const elapsed = Date.now() - task.wallStart
+  return elapsed < 0 || elapsed >= limit || performance.now() - task.start >= limit
 }
 
 export function useMicrophone(
@@ -61,17 +68,21 @@ export function useMicrophone(
 
   const release = useCallback(async (task: Task, expired = false) => {
     if (current.current !== task || task.phase === 'transcribing') return
-    if (!task.finish) return cancel()
-    const timeout = expired || performance.now() - task.start >= limitSeconds * 1000
+    if (!task.finish || document.hidden) return cancel()
+    const timeout = expired || expiredSince(task, limitSeconds * 1000)
     task.phase = 'transcribing'
+    task.wallStart = Date.now()
+    task.start = performance.now()
     update({ phase: task.phase, label: task.label, start: task.start, address: task.address })
     window.clearTimeout(task.timer)
     task.timer = window.setTimeout(() => cancel(undefined, 'timeout'), 60_000)
     try {
       const transcript = await task.finish()
+      if (current.current !== task) return
+      if (document.hidden) return cancel()
+      if (expiredSince(task, 60_000)) return cancel(undefined, 'timeout')
       const text = (typeof transcript === 'string' ? transcript : transcript.text).trim()
       const uncertain = typeof transcript === 'string' ? undefined : transcript.uncertain
-      if (current.current !== task) return
       if (!text) return cancel(undefined, 'empty')
       window.clearTimeout(task.timer)
       current.current = undefined
@@ -82,7 +93,7 @@ export function useMicrophone(
       }
       const sent = task.deliver(text, task.automatic && !uncertain && !timeout && navigator.onLine !== false)
       notify(sent ? '已发送给' + task.label
-        : (timeout ? '已到 60 秒上限，' : '') + '已写入' + task.label + '的草稿。')
+        : (timeout ? '已到 60 秒上限或计时中断，' : '') + '已写入' + task.label + '的草稿。')
     } catch (error) {
       if (current.current === task) cancel(undefined, error)
     }
@@ -91,7 +102,8 @@ export function useMicrophone(
   async function press(hold: Hold, destination: Destination, allowSend: boolean) {
     if (!api || !open || current.current || document.hidden) return
     const task: Task = {
-      ...destination, hold, phase: 'requesting', start: 0, controller: new AbortController(),
+      ...destination, hold, phase: 'requesting', start: performance.now(), wallStart: Date.now(),
+      controller: new AbortController(),
       automatic: allowSend && navigator.onLine !== false,
       timer: window.setTimeout(() => cancel(undefined, 'timeout'), 30_000),
     }
@@ -107,8 +119,11 @@ export function useMicrophone(
         else cancel(undefined, reason)
       })
       if (current.current !== task) return
+      if (document.hidden) return cancel()
+      if (expiredSince(task, 30_000)) return cancel(undefined, 'timeout')
       task.phase = 'listening'
       task.start = performance.now()
+      task.wallStart = Date.now()
       task.finish = recording.finish
       window.clearTimeout(task.timer)
       task.timer = window.setTimeout(() => void release(task, true), limitSeconds * 1000)
@@ -157,6 +172,7 @@ export function useMicrophone(
     window.addEventListener('blur', leave)
     window.addEventListener('pagehide', leave)
     window.addEventListener('offline', offline)
+    document.addEventListener('freeze', leave)
     document.addEventListener('visibilitychange', visibility)
     return () => {
       leave()
@@ -168,6 +184,7 @@ export function useMicrophone(
       window.removeEventListener('blur', leave)
       window.removeEventListener('pagehide', leave)
       window.removeEventListener('offline', offline)
+      document.removeEventListener('freeze', leave)
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [open, api, cancel, release])

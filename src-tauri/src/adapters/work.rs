@@ -66,6 +66,7 @@ fn parse(name: &str, runtime: Runtime) -> Option<Signal> {
 struct Inbox {
     target: Target,
     dir: tempfile::TempDir,
+    active: Option<fs::File>,
 }
 
 impl Inbox {
@@ -85,10 +86,30 @@ impl Inbox {
             .and_then(|v| v.strip_prefix("ai-fairy-work-"))
             .ok_or("unavailable")?
             .to_owned();
-        Ok((code, Self { target, dir }))
+        let active = fs::File::create_new(dir.path().join(".active")).map_err(|_| "unavailable")?;
+        Ok((
+            code,
+            Self {
+                target,
+                dir,
+                active: Some(active),
+            },
+        ))
     }
 
     fn take(&self) -> Result<Vec<Signal>> {
+        // Only refresh the file we created. A crashed or suspended client must
+        // not let the hook keep filling an abandoned directory indefinitely.
+        let active = self.active.as_ref().ok_or("closed")?;
+        let last = active
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|_| "closed")?;
+        if !last.elapsed().is_ok_and(|age| age.as_secs() < 20) {
+            active
+                .set_modified(std::time::SystemTime::now())
+                .map_err(|_| "closed")?;
+        }
         drain(self.dir.path(), self.target.runtime, false)
     }
 }
@@ -96,6 +117,16 @@ impl Inbox {
 fn drain(dir: &Path, runtime: Runtime, closing: bool) -> Result<Vec<Signal>> {
     let own = fs::symlink_metadata(dir).map_err(|_| "closed")?;
     if !own.is_dir() || own.is_symlink() {
+        return Err("closed");
+    }
+    // Foreign entries can keep the directory alive after close. Revoke its
+    // code first, without removing anything outside our zero-byte markers.
+    let active = dir.join(".active");
+    if fs::symlink_metadata(&active).is_ok_and(|info| info.is_file() && info.len() == 0) {
+        if closing {
+            let _ = fs::remove_file(active);
+        }
+    } else if !closing {
         return Err("closed");
     }
     let mut batch = Vec::new();
@@ -119,6 +150,7 @@ fn drain(dir: &Path, runtime: Runtime, closing: bool) -> Result<Vec<Signal>> {
 // Never recursively delete foreign entries placed in a live directory.
 impl Drop for Inbox {
     fn drop(&mut self) {
+        drop(self.active.take());
         self.dir.disable_cleanup(true);
         let _ = drain(self.dir.path(), self.target.runtime, true);
         let _ = fs::remove_dir(self.dir.path());
@@ -262,10 +294,64 @@ mod tests {
             ]
         );
         assert!(inbox.take().unwrap().is_empty());
-        assert_eq!(fs::read_dir(dir).unwrap().count(), 7);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 8); // seven rejected entries and .active
         for entry in fs::read_dir(dir).unwrap() {
             fs::remove_file(entry.unwrap().path()).unwrap()
         }
+    }
+
+    #[test]
+    fn abandoned_inbox_expires_and_only_an_active_poll_can_renew_it() {
+        let (code, inbox) = Inbox::new(target()).unwrap();
+        inbox
+            .active
+            .as_ref()
+            .unwrap()
+            .set_modified(
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000),
+            )
+            .unwrap();
+        let send = || {
+            let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/work-signal.mts");
+            let output = std::process::Command::new("node")
+                .arg(script)
+                .args([code.as_str(), "42", "waiting"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, b"{}\n");
+        };
+        send();
+        assert!(inbox.take().unwrap().is_empty());
+        send();
+        assert_eq!(inbox.take().unwrap()[0].kind, Kind::Waiting);
+    }
+
+    #[test]
+    fn close_revokes_the_code_even_if_a_foreign_file_keeps_the_directory_alive() {
+        let (code, inbox) = Inbox::new(target()).unwrap();
+        let dir = inbox.dir.path().to_owned();
+        let foreign = dir.join("foreign");
+        fs::write(&foreign, b"ignored").unwrap();
+        drop(inbox);
+        assert!(!dir.join(".active").exists());
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/work-signal.mts");
+        let output = std::process::Command::new("node")
+            .arg(script)
+            .args([code.as_str(), "12", "busy"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(foreign).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_activity_marker_rejects_polling() {
+        let (_, inbox) = Inbox::new(target()).unwrap();
+        fs::remove_file(inbox.dir.path().join(".active")).unwrap();
+        assert_eq!(inbox.take(), Err("closed"));
     }
 
     #[test]

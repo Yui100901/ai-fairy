@@ -71,7 +71,7 @@ fn disabled_follow_does_not_request_process_data_and_fullscreen_is_temporary() {
         (Codex, Mode::Manual, Codex),
         (Antigravity, Mode::Resident, Antigravity),
     ];
-    assert!(presence::scan(&bindings).is_empty());
+    assert!(presence::scan(&bindings, &Installs::default()).is_empty());
     let mut policy = Policy::default();
     policy.bind(&bindings);
     let t = Instant::now();
@@ -141,5 +141,30 @@ fn unknown_scan_cannot_hide_a_pet_or_extend_the_deadline() {
     assert_eq!(
         apply(&mut policy, after(t, 16), false, false),
         [("codex", false)]
+    );
+}
+
+#[test]
+fn tray_single_hide_while_both_follow_one_app_preserves_the_other_and_its_grace() {
+    let mut policy = Policy::default();
+    policy.bind(&[
+        (Codex, Mode::Follow, Codex),
+        (Antigravity, Mode::Follow, Codex),
+    ]);
+    let t = Instant::now();
+    policy.tray_all(true);
+    apply(&mut policy, t, true, false);
+    policy.manual("codex", false);
+    assert!(apply(&mut policy, t, true, false).is_empty());
+    assert_eq!(apply(&mut policy, t, true, true), [("antigravity", false)]);
+    assert_eq!(apply(&mut policy, t, true, false), [("antigravity", true)]);
+    assert!(apply(&mut policy, t, false, false).is_empty());
+    assert_eq!(
+        apply(&mut policy, after(t, 15), false, false),
+        [("antigravity", false)]
+    );
+    assert_eq!(
+        apply(&mut policy, after(t, 16), true, false),
+        [("antigravity", true), ("codex", true)]
     );
 }

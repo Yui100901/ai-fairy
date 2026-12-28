@@ -98,6 +98,7 @@ it('persists only the opt-in and aliases and requires an avatar for duplicate no
 it.each([
   ['我问小白', undefined, '我问小白'],
   ['小白猫', undefined, '小白猫'],
+  ['小白、星星，解释 TCP', undefined, '小白、星星，解释 TCP'],
   ['小白，解释', 'lowConfidence', '解释'],
   ['小白，解释', 'homophone', '解释'],
 ] as const)('asks before choosing %s (%s)', async (text, uncertain, expected) => {

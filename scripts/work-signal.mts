@@ -20,7 +20,11 @@ export function mark([code, slot, event, ...extra]: string[]) {
   const dir = join(tmpdir(), 'ai-fairy-work-' + code)
   try {
     if (!lstatSync(dir).isDirectory()) return false
-    closeSync(openSync(join(dir, slot + '.' + Date.now() + '.' + kind + '.fairy'), 'wx', 0o600))
+    const active = lstatSync(join(dir, '.active'))
+    const now = Date.now()
+    const age = now - active.mtimeMs
+    if (!active.isFile() || active.size !== 0 || age < -1000 || age >= 60_000) return false
+    closeSync(openSync(join(dir, slot + '.' + now + '.' + kind + '.fairy'), 'wx', 0o600))
     return true
   } catch { return false } // Missing, duplicate or closed. Never recreate the inbox.
 }

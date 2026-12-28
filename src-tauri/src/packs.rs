@@ -34,6 +34,7 @@ use tempfile::Builder;
 
 const FRAME_BYTES: u64 = 1024 * 1024;
 const STORAGE: u64 = 256 * 1024 * 1024;
+const MAX_PACKS: usize = 256;
 const MANIFEST: &str = "ai-fairy-v1.json";
 const BROKEN: &str = "角色包已丢失或损坏，请重新导入。";
 const BUSY: &str = "正在处理角色包，请稍后重试。";
@@ -107,7 +108,11 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Preview {
+    duplicate: bool,
+    max_bytes: u64,
+    max_packs: usize,
     #[serde(flatten, serialize_with = "summary")]
     info: Info,
     preview: String,
@@ -119,6 +124,9 @@ pub struct Installed {
     #[serde(flatten, serialize_with = "summary")]
     info: Info,
     in_use: bool,
+    protection: Option<&'static str>,
+    can_remove: bool,
+    last_used_at: Option<u64>,
 }
 
 struct Pending {
@@ -273,9 +281,16 @@ impl Packs {
         };
         pack.info.bytes += pack.frames.values().map(|f| f.len() as u64).sum::<u64>();
         if pack.info.bytes > STORAGE {
-            return Err("本地角色空间已满，请移除不用的形象后重试。".into());
+            return Err("单个角色包超过 256 MiB，请先缩小素材。".into());
         }
+        let duplicate = self
+            .list()?
+            .iter()
+            .any(|item| item.display_name == pack.info.display_name);
         let mut preview = Preview {
+            duplicate,
+            max_bytes: STORAGE,
+            max_packs: MAX_PACKS,
             info: pack.info.clone(),
             preview: pack
                 .frames
@@ -283,15 +298,11 @@ impl Packs {
                 .map(|f| STANDARD.encode(f))
                 .unwrap_or_default(),
         };
-        if self
-            .list()?
-            .iter()
-            .any(|item| item.display_name == pack.info.display_name)
-        {
+        if duplicate {
             preview
                 .info
                 .warnings
-                .push("已有同名角色，确认后将另存一份。".into());
+                .push("已有同名角色。新旧副本各自保留，其他精灵的绑定不会改变。".into());
         }
         *pending = Some(pack);
         Ok(preview)
@@ -312,7 +323,7 @@ impl Packs {
                 .fold(pack.info.bytes, |n, item| n.saturating_add(item.bytes));
             // These are durable user imports, not a disposable cache. Never
             // remove an older binding to make space for a new one.
-            if all.len() >= 256 || total > STORAGE {
+            if all.len() >= MAX_PACKS || total > STORAGE {
                 return Err("本地角色空间已满，请移除不用的形象后重试。".into());
             }
             let dest = self.dir.join(id);
@@ -427,10 +438,56 @@ impl Packs {
         dsh::read(&self.dir.join(id), &info, action, index, audio)
     }
 
-    fn remove(&self, id: &str) -> Result<(), String> {
-        let _guard = self.pending.try_lock().map_err(|_| BUSY)?;
-        let info = self.installed(id).map_err(|_| BROKEN)?;
-        let dir = self.dir.join(id);
+    // The app-owned manifest starts with the import time. Only a successful
+    // saved selection updates it, never a preview or a frame read. Losing this
+    // best-effort ordering hint cannot roll back a successful profile write.
+    pub(crate) fn mark_used(&self, id: &str) {
+        if self.installed(id).is_err() {
+            return;
+        }
+        if let Ok(file) = fs::OpenOptions::new()
+            .write(true)
+            .open(self.dir.join(id).join(MANIFEST))
+        {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
+    }
+
+    fn inventory(&self, profiles: &Profiles) -> Result<Vec<Installed>, String> {
+        Ok(self
+            .list()?
+            .into_iter()
+            .map(|info| {
+                let protection = profiles.pack_protection(&info.pack_id);
+                let last_used_at = not_link(&self.dir.join(&info.pack_id).join(MANIFEST))
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .and_then(|d| u64::try_from(d.as_millis()).ok());
+                Installed {
+                    in_use: protection.is_some(),
+                    can_remove: protection.is_none() && self.removable_files(&info).is_ok(),
+                    protection,
+                    last_used_at,
+                    info,
+                }
+            })
+            .collect())
+    }
+
+    fn remove_if_unused(&self, profiles: &Profiles, id: &str) -> Result<(), String> {
+        // A saved binding may have changed since the user opened the dialog.
+        let _guard = crate::core::PACK_WRITES
+            .lock()
+            .map_err(|_| "角色包暂不可用")?;
+        if profiles.pack_referenced(id) {
+            return Err("形象正在使用、保留用于撤销或配置不可用，请检查绑定。".into());
+        }
+        self.remove(id)
+    }
+
+    fn removable_files(&self, info: &Info) -> Result<Vec<PathBuf>, String> {
+        let dir = self.dir.join(&info.pack_id);
         let mut permitted: BTreeSet<_> = match &info.videos {
             Some(video) => {
                 let mut names = video.files();
@@ -460,7 +517,14 @@ impl Packs {
             }
             files.push(file.path());
         }
-        for file in files {
+        Ok(files)
+    }
+
+    fn remove(&self, id: &str) -> Result<(), String> {
+        let _guard = self.pending.try_lock().map_err(|_| BUSY)?;
+        let info = self.installed(id).map_err(|_| BROKEN)?;
+        let dir = self.dir.join(id);
+        for file in self.removable_files(&info)? {
             fs::remove_file(file).map_err(|_| "无法移除本地副本")?;
         }
         fs::remove_file(dir.join(MANIFEST))
@@ -528,14 +592,7 @@ pub async fn list_packs(
     profiles: State<'_, Profiles>,
 ) -> Result<Vec<Installed>, String> {
     main_only(window.label())?;
-    Ok(packs
-        .list()?
-        .into_iter()
-        .map(|info| Installed {
-            in_use: profiles.pack_referenced(&info.pack_id),
-            info,
-        })
-        .collect())
+    packs.inventory(&profiles)
 }
 
 #[tauri::command]
@@ -603,11 +660,5 @@ pub async fn delete_pack(
     pack_id: String,
 ) -> Result<(), String> {
     main_only(window.label())?;
-    let _guard = crate::core::PACK_WRITES
-        .lock()
-        .map_err(|_| "角色包暂不可用")?;
-    if profiles.pack_referenced(&pack_id) {
-        return Err("形象正在使用或配置不可用，请检查绑定。".into());
-    }
-    packs.remove(&pack_id)
+    packs.remove_if_unused(&profiles, &pack_id)
 }

@@ -416,16 +416,32 @@ impl Profiles {
             .is_ok_and(|v| v.pack_id.as_deref() == Some(pack_id))
     }
 
+    // A hidden or disabled pet can still be restored. Keep the current and
+    // previous looks of every slot, even when no associated window exists.
+    pub(crate) fn pack_protection(&self, pack_id: &str) -> Option<&'static str> {
+        let Ok(store) = self.store() else {
+            return Some("unavailable");
+        };
+        if store.snapshot.status != Status::Ready {
+            return Some("unavailable");
+        }
+        let pets = &store.snapshot.config.pets;
+        if pets.iter().any(|p| p.pack_id.as_deref() == Some(pack_id)) {
+            Some("active")
+        } else if pets.iter().any(|p| {
+            p.previous_look
+                .as_ref()
+                .and_then(|look| look.pack_id.as_deref())
+                == Some(pack_id)
+        }) {
+            Some("previous")
+        } else {
+            None
+        }
+    }
+
     pub fn pack_referenced(&self, pack_id: &str) -> bool {
-        // Avoid destroying potentially recoverable copies while settings are unavailable.
-        !self.store().is_ok_and(|s| {
-            s.snapshot.status == Status::Ready
-                && s.snapshot
-                    .config
-                    .pets
-                    .iter()
-                    .all(|p| p.pack_id.as_deref() != Some(pack_id))
-        })
+        self.pack_protection(pack_id).is_some()
     }
 
     pub fn position(&self, id: &str) -> Option<Position> {
@@ -508,7 +524,8 @@ pub async fn update_profile(
         None
     };
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
-    if let Some(Some(key)) = &patch.pack_id {
+    let selection = patch.pack_id.clone().flatten();
+    if let Some(key) = &selection {
         if !valid_pack(key) || !packs.contains(key) {
             return Err("角色包不存在，请重新选择".into());
         }
@@ -520,6 +537,9 @@ pub async fn update_profile(
         changed = before != pet.generation;
         Ok(())
     })?;
+    if let Some(key) = selection {
+        packs.mark_used(&key);
+    }
     if changed {
         window
             .state::<ai_fairy::session::Sessions>()

@@ -1,3 +1,4 @@
+mod install;
 mod policy;
 mod presence;
 #[cfg(test)]
@@ -7,6 +8,7 @@ use crate::{
     core::{Mode, PetId, Profiles},
     desktop,
 };
+use install::Installs;
 use policy::Policy;
 use serde::Serialize;
 use std::{
@@ -16,6 +18,7 @@ use std::{
 };
 use tauri::{async_runtime, AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Notify;
 
 type Binding = (PetId, Mode, PetId);
@@ -30,6 +33,8 @@ struct Service {
 #[derive(Default)]
 struct State {
     policy: Policy,
+    installs: Installs,
+    quiet: bool,
     running: Presence,
     fullscreen: bool,
 }
@@ -42,6 +47,8 @@ impl Service {
 
 #[derive(Serialize)]
 pub struct Snapshot {
+    custom: Presence,
+    quiet: bool,
     autostart: Option<bool>,
     running: Presence,
     fullscreen: bool,
@@ -59,6 +66,8 @@ fn snapshot(app: &AppHandle) -> Snapshot {
     let service = app.state::<Service>();
     let state = service.lock();
     Snapshot {
+        custom: state.installs.flags(),
+        quiet: state.quiet,
         autostart,
         running: state.running.clone(),
         fullscreen: state.fullscreen,
@@ -87,6 +96,96 @@ pub async fn set_autostart(window: WebviewWindow, enabled: bool) -> Result<Snaps
         return Err("系统尚未确认登录启动状态".into());
     }
     Ok(state)
+}
+
+// Session mute is independent of presence and microphone state. The desktop
+// change mutex serializes the two writers (tray and workbench).
+pub(crate) fn change_quiet(app: &AppHandle, enabled: Option<bool>) {
+    let Some(service) = app.try_state::<Service>() else {
+        return;
+    };
+    {
+        let mut state = service.lock();
+        state.quiet = enabled.unwrap_or(!state.quiet);
+    }
+    #[cfg(not(target_os = "linux"))]
+    if let Some(item) = app.try_state::<tauri::menu::CheckMenuItem<tauri::Wry>>() {
+        let quiet = service.lock().quiet;
+        let _ = item.set_checked(quiet);
+    }
+    // A workbench change already returns the snapshot to its caller.
+    if enabled.is_none() {
+        let _ = app.emit_to("main", "follow-changed", ());
+    }
+}
+
+#[tauri::command]
+pub async fn set_follow_quiet(window: WebviewWindow, enabled: bool) -> Result<Snapshot, String> {
+    main_only(&window)?;
+    let app = window.app_handle();
+    let gate = app.state::<async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    change_quiet(app, Some(enabled));
+    Ok(snapshot(app))
+}
+
+#[tauri::command]
+pub(crate) async fn set_follow_executable(
+    window: WebviewWindow,
+    app_id: PetId,
+    clear: bool,
+) -> Result<Snapshot, String> {
+    main_only(&window)?;
+    if app_id == PetId::Dsh {
+        return Err("DSH 不支持桌面跟随".into());
+    }
+    let app = window.app_handle().clone();
+    // A file dialog must not hold the window mutation gate or halt polling.
+    let chosen = if clear {
+        None
+    } else {
+        let result = async_runtime::spawn_blocking(move || {
+            let picker = window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_title("选择桌面应用主程序");
+            #[cfg(windows)]
+            let picker = picker.add_filter("应用程序", &["exe"]);
+            #[cfg(target_os = "macos")]
+            let picker = picker.add_filter("应用程序", &["app"]);
+            picker.blocking_pick_file()
+        })
+        .await
+        .map_err(|_| "无法打开程序选择器")?;
+        let Some(file) = result else {
+            return Ok(snapshot(&app));
+        };
+        Some(file.into_path().map_err(|_| "请选择本机应用")?)
+    };
+    let gate = app.state::<async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    let service = app.state::<Service>();
+    let mut next = service.lock().installs.clone();
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "配置目录不可用")?;
+    let next = async_runtime::spawn_blocking(move || -> Result<Installs, String> {
+        next.update(app_id, chosen.as_deref())?;
+        next.save(&dir)?;
+        Ok(next)
+    })
+    .await
+    .map_err(|_| "无法核对桌面应用")??;
+    {
+        let mut state = service.lock();
+        state.installs = next;
+        state.running.remove(app_id.as_str());
+    }
+    service.wake.notify_one();
+    let _ = app.emit_to("main", "follow-changed", ());
+    Ok(snapshot(&app))
 }
 
 pub fn refresh(app: &AppHandle) {
@@ -127,9 +226,10 @@ pub fn activate(app: &AppHandle) {
 async fn poll(app: &AppHandle) {
     let service = app.state::<Service>();
     let bindings = app.state::<Profiles>().bindings();
-    let Ok((sampled, running, fullscreen)) = async_runtime::spawn_blocking(move || {
-        let running = presence::scan(&bindings);
-        (bindings, running, presence::fullscreen())
+    let installs = service.lock().installs.clone();
+    let Ok((sampled, installs, running, fullscreen)) = async_runtime::spawn_blocking(move || {
+        let running = presence::scan(&bindings, &installs);
+        (bindings, installs, running, presence::fullscreen())
     })
     .await
     else {
@@ -140,7 +240,7 @@ async fn poll(app: &AppHandle) {
     // hold the policy mutex while calling into a WebView or issuing events.
     let gate = app.state::<async_runtime::Mutex<()>>();
     let _guard = gate.lock().await;
-    if sampled != app.state::<Profiles>().bindings() {
+    if sampled != app.state::<Profiles>().bindings() || installs != service.lock().installs {
         service.wake.notify_one();
         return;
     }
@@ -168,6 +268,9 @@ async fn poll(app: &AppHandle) {
 
 pub fn setup(app: &AppHandle) {
     let service = Service::default();
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        service.lock().installs = Installs::load(&dir);
+    }
     service
         .lock()
         .policy
