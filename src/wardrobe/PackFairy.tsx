@@ -1,3 +1,4 @@
+import { painted } from '../pet/frameMeter'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Fairy } from '../pet/Fairy'
@@ -65,6 +66,7 @@ function play(canvas: HTMLCanvasElement, props: Omit<FrameProps, 'fallback'>, re
     canvas.dataset.aspect = String(w / bitmap.height)
     if (frames === 1) context.drawImage(bitmap, x, y, width, height)
     else context.drawImage(bitmap, frame * w, 0, w, bitmap.height, x, y, width, height)
+    painted()
     // Pixel hit maps are independent of the playback frame rate.
     const now = performance.now()
     if (now - lastSignal >= 250) {

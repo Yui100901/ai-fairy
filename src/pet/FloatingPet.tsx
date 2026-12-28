@@ -1,3 +1,4 @@
+import { useFrameMeter } from './frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Desktop } from '../desktop'
 import { usePaperCue } from '../play/paperCue'
@@ -44,6 +45,7 @@ function useRecording(id: Pet['id'] | undefined) {
 }
 
 export function FloatingPet({ pet, host, recording: local = false }: Props) {
+  useFrameMeter(host ? pet.id : undefined)
   const listening = useRecording(host ? pet.id : undefined)
   const recording = local || listening
   const [status, setStatus] = useState<Status>()

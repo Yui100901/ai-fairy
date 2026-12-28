@@ -1,3 +1,4 @@
+import { painted } from './frameMeter'
 import { useLayoutEffect, useRef } from 'react'
 import { drawFairy, type FairyProps } from './drawFairy'
 
@@ -28,6 +29,7 @@ export function Fairy({ petId, pose, size }: FairyProps) {
       }
       const time = reduced.matches ? 0 : (performance.now() - started) / 1000
       drawFairy(ctx, { petId, pose, size: pixels }, time)
+      painted()
       if (!reduced.matches) timer = window.setTimeout(paint, frameInterval)
     }
 
