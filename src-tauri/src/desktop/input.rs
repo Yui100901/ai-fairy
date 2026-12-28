@@ -81,7 +81,7 @@ fn apply(window: &WebviewWindow) -> Result<(), String> {
         cairo::{RectangleInt, Region},
         prelude::WidgetExt,
     };
-    if super::compatibility_mode() {
+    if super::platform::compatible(window.app_handle(), window.label()) {
         return Ok(());
     }
     let target = window.clone();
@@ -143,6 +143,28 @@ fn apply(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+// Cocoa expresses the cursor in primary-display pixels and the window in
+// its own display's pixels. Compare only after converting both to points.
+#[cfg(any(not(target_os = "linux"), test))]
+fn local_pointer(
+    cursor: tauri::PhysicalPosition<f64>,
+    origin: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+    scale: f64,
+    pointer_scale: f64,
+) -> Option<(f64, f64)> {
+    if !scale.is_finite() || !pointer_scale.is_finite() || scale <= 0.0 || pointer_scale <= 0.0 {
+        return None;
+    }
+    let x = cursor.x / pointer_scale - f64::from(origin.x) / scale;
+    let y = cursor.y / pointer_scale - f64::from(origin.y) / scale;
+    (x >= 0.0
+        && y >= 0.0
+        && x < f64::from(size.width) / scale
+        && y < f64::from(size.height) / scale)
+        .then_some((x, y))
+}
+
 #[cfg(not(target_os = "linux"))]
 pub(super) fn watch(window: &WebviewWindow) {
     use std::{
@@ -164,6 +186,7 @@ pub(super) fn watch(window: &WebviewWindow) {
     tauri::async_runtime::spawn(async move {
         let mut previous = None;
         let mut geometry = None;
+        let mut checked = std::time::Instant::now();
         loop {
             tokio::time::sleep(Duration::from_millis(25)).await;
             if !running.load(Ordering::Acquire) {
@@ -175,21 +198,33 @@ pub(super) fn watch(window: &WebviewWindow) {
                 continue;
             }
             // Webviews do not receive pointermove while ignoring the cursor.
-            // Sample only native position; cache geometry until the window moves.
-            if geometry.is_none() || geometry_changed.swap(false, Ordering::AcqRel) {
+            // The primary monitor can change without moving this window.
+            if geometry_changed.swap(false, Ordering::AcqRel)
+                || geometry.is_none()
+                || (cfg!(target_os = "macos") && checked.elapsed() >= Duration::from_secs(4))
+            {
+                checked = std::time::Instant::now();
                 geometry = target
                     .inner_position()
                     .ok()
                     .zip(target.inner_size().ok())
-                    .zip(target.scale_factor().ok());
+                    .zip(target.scale_factor().ok())
+                    .map(|((origin, size), scale)| {
+                        #[cfg(target_os = "macos")]
+                        let pointer_scale = target
+                            .primary_monitor()
+                            .ok()
+                            .flatten()
+                            .map_or(0.0, |display| display.scale_factor());
+                        #[cfg(not(target_os = "macos"))]
+                        let pointer_scale = scale;
+                        (origin, size, scale, pointer_scale)
+                    });
             }
             let is_hole = match (target.cursor_position(), geometry) {
-                (Ok(p), Some(((origin, size), scale))) if scale > 0.0 => {
-                    let x = p.x - f64::from(origin.x);
-                    let y = p.y - f64::from(origin.y);
-                    x < f64::from(size.width)
-                        && y < f64::from(size.height)
-                        && mask.transparent(x / scale, y / scale)
+                (Ok(p), Some((origin, size, scale, pointer_scale))) => {
+                    local_pointer(p, origin, size, scale, pointer_scale)
+                        .is_some_and(|(x, y)| mask.transparent(x, y))
                 }
                 _ => false,
             };
@@ -208,6 +243,23 @@ pub(super) fn clear(app: &AppHandle, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_retina_scales_keep_transparent_hits_aligned() {
+        use tauri::{PhysicalPosition as Point, PhysicalSize as Size};
+        for (scale, pointer_scale) in [(1., 2.), (2., 1.), (1.5, 1.5)] {
+            let origin = Point::new((-600. * scale) as i32, (20. * scale) as i32);
+            let size = Size::new((176. * scale) as u32, (200. * scale) as u32);
+            let cursor = Point::new(-588. * pointer_scale, 42. * pointer_scale);
+            assert_eq!(
+                local_pointer(cursor, origin, size, scale, pointer_scale),
+                Some((12., 22.))
+            );
+            assert!(local_pointer(cursor, origin, size, scale, 0.).is_none());
+            let outside = Point::new(-424. * pointer_scale, 42. * pointer_scale);
+            assert!(local_pointer(outside, origin, size, scale, pointer_scale).is_none());
+        }
+    }
 
     #[test]
     fn only_ordered_complete_spans_inside_the_viewport_are_accepted() {

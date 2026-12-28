@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useLocalVoices, voiceKey } from '../voice/speech'
 import { Wardrobe } from '../wardrobe/Wardrobe'
 import { Fairy } from '../pet/Fairy'
 import { pets, type PetId } from '../preview/model'
@@ -13,6 +14,7 @@ interface EditorProps {
 
 export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
   const ref = useRef<HTMLDialogElement>(null)
+  const voices = useLocalVoices()
   const [draft, setDraft] = useState(original)
   const [saving, setBusy] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -95,9 +97,16 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
                 {pets.map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
               </select>
             </label>
-            <label>音色偏好<input value={draft.voice} maxLength={48} placeholder="系统默认"
-              onChange={e => change({ voice: e.target.value })} /></label>
-            <p>更改绑定会更新会话标识。此处只记录偏好，不启动对话或语音服务。</p>
+            <label>离线朗读音色
+              <select value={draft.voice} onChange={e => change({ voice: e.target.value })}>
+                <option value="">自动选择本机音色</option>
+                {draft.voice && !voices.some(v => voiceKey(v) === draft.voice) &&
+                  <option value={draft.voice}>原有偏好 · {draft.voice}</option>}
+                {voices.map(v => <option key={voiceKey(v)} value={voiceKey(v)}>{v.name} · {v.lang}</option>)}
+              </select>
+            </label>
+            <p>{voices.length ? '只使用系统标记为本机的音色。' : '暂无本机音色，可继续使用文字。'}
+              更改对话程序会更新会话标识。</p>
           </details>
         </fieldset>
         {message && <p className="error" role="alert">{message}</p>}

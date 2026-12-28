@@ -8,6 +8,8 @@ AI Fairy（AI精灵）是一款开发中的跨平台桌宠。计划让小白跟�
 
 桌面端的“本机 AI 检测”按软件分别启用。先检查 CLI 版本，再由用户选择是否查询当前登录与额度能力。第二步可能联网，不会发送对话。未验证隔离能力时保持聊天关闭。见[运行时验证矩阵](docs/runtime-matrix.md)。
 
+开发分支已增加[离线中文转写和本地朗读](docs/voice.md)。语音组件需手动下载，预览版安装包不含模型。桌面与系统权限的实机验证仍待完成。
+
 ## 运行原型
 
 前端使用 Node.js 24 和 pnpm 11.25.0。浏览器预览不要求 Rust 或桌面环境。
@@ -70,6 +72,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | [技术决策](docs/architecture.md) | Tauri 2、Rust、React 和 TypeScript 如何分工，包体怎样控制 |
 | [本机 AI 接入](docs/integrations.md) | 如何复用官方运行时，如何将聊天与工作区隔离 |
 | [双运行时联调](docs/dual-runtime-checks.md) | 真实 CLI、模拟账号和故障恢复的验证范围及复现命令 |
+| [平台兼容性](docs/desktop-compatibility.md) | 透明窗、兼容模式、找回入口与平台实测范围 |
 | [资源与角色包](docs/resources.md) | 本地导入、动作映射、失败回退、素材仓库边界 |
 | [验收手册](docs/acceptance.md) | 自动化用例、三端实测、安装包和内存测量、验收记录 |
 

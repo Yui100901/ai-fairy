@@ -14,9 +14,44 @@ import './play.css'
 
 const dragDistance = 6
 interface Props { pet: Pet; host?: Desktop; recording?: boolean }
+type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
+type Panel = 'play' | 'desktop' | 'confirm'
 type Pointer = { pointerId: number; clientX: number; clientY: number }
 
-export function FloatingPet({ pet, host, recording = false }: Props) {
+// No audio, transcripts or account data cross window boundaries. A crashed
+// recorder must never leave this pet permanently locked in listening mode.
+function useRecording(id: Pet['id'] | undefined) {
+  const [active, setActive] = useState<Pet['id']>()
+  useEffect(() => {
+    if (!id) return
+    let channel: BroadcastChannel
+    let timer: number | undefined
+    try { channel = new window.BroadcastChannel('ai-fairy:recording:v1') }
+    catch { return }
+    channel.onmessage = ({ data }) => {
+      if (data?.id !== id || typeof data.recording !== 'boolean') return
+      window.clearTimeout(timer)
+      setActive(data.recording ? id : undefined)
+      if (data.recording) timer = window.setTimeout(() => setActive(undefined), 65_000)
+    }
+    return () => {
+      window.clearTimeout(timer)
+      channel.close()
+      setActive(undefined)
+    }
+  }, [id])
+  return !!id && active === id
+}
+
+export function FloatingPet({ pet, host, recording: local = false }: Props) {
+  const listening = useRecording(host ? pet.id : undefined)
+  const recording = local || listening
+  const [status, setStatus] = useState<Status>()
+  useEffect(() => {
+    let live = true
+    void host?.status?.().then(value => { if (live) setStatus(value) }).catch(() => {})
+    return () => { live = false }
+  }, [host])
   const { value, failed } = useVisual(pet, host?.profiles)
   const previousScale = useRef<number | undefined>(undefined)
   const [resizeFailed, setResizeFailed] = useState(false)
@@ -33,16 +68,22 @@ export function FloatingPet({ pet, host, recording = false }: Props) {
   // Never transfer a menu, captured pointer or a delayed callback to a new
   // visual, or allow a pending play action to interrupt a microphone session.
   return <PetSurface key={[pet.id, value.revision, value.appearance, value.packId, recording].join('/')}
-    pet={pet} host={host} visual={value} recording={recording} failed={failed || resizeFailed} />
+    pet={pet} host={host} status={status} visual={value} recording={recording} failed={failed || resizeFailed} />
 }
 
-function PetSurface({ pet, host, visual, recording, failed }: Props & { visual: Visual; failed: boolean }) {
+function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
+  visual: Visual; failed: boolean; status?: Status
+}) {
   const { name, appearance, packId, app, scale } = visual
   const [error, setError] = useState(false)
-  const [menu, setMenu] = useState(false)
+  const [panel, setPanel] = useState<Panel>()
+  const menu = panel !== undefined
   const [hidden, setHidden] = useState(document.hidden)
   const [activity, setActivity] = useState<{ kind: Activity; turn: number }>({ kind: 'idle', turn: 0 })
-  const compatible = new URLSearchParams(location.search).get('compat') === '1'
+  const compatible = new URLSearchParams(location.search).get('compat') === '1' ||
+    (status !== undefined && status.mode !== 'desktop')
+  const hint = !compatible ? '' : status?.mode === 'wayland' ? 'Wayland · 拖动标题栏'
+    : status?.mode === 'uncomposited' ? 'X11 · 普通窗口' : '兼容模式 · 普通窗口'
   const root = useRef<HTMLElement>(null)
   const origin = useRef<Pointer | null>(null)
   const suppressed = useRef(false)
@@ -61,7 +102,7 @@ function PetSurface({ pet, host, visual, recording, failed }: Props & { visual: 
 
   const play = useCallback((next: Activity) => {
     setActivity(current => ({ kind: next, turn: current.turn + 1 }))
-    setMenu(false)
+    setPanel(undefined)
   }, [])
 
   useEffect(() => {
@@ -93,7 +134,7 @@ function PetSurface({ pet, host, visual, recording, failed }: Props & { visual: 
         play('idle')
       }
     }
-    const dismiss = () => setMenu(false)
+    const dismiss = () => setPanel(undefined)
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (menu) dismiss()
@@ -122,11 +163,18 @@ function PetSurface({ pet, host, visual, recording, failed }: Props & { visual: 
     })
   }
 
-  function toggle() {
+  function toggle(next: Panel = 'play') {
     if (occupied) return
     origin.current = null
     firstClick.current = undefined
-    setMenu(previous => !previous)
+    setPanel(previous => previous === next ? undefined : next)
+  }
+
+  function manage(action: 'settings' | 'recall' | 'quit') {
+    if (occupied || !host?.petControl) return
+    setPanel(undefined)
+    setError(false)
+    void host.petControl(action).catch(fail)
   }
 
   function hit(event: { currentTarget: HTMLButtonElement; clientX: number; clientY: number }) {
@@ -200,15 +248,40 @@ function PetSurface({ pet, host, visual, recording, failed }: Props & { visual: 
         {!menu && (kind === 'ball' || kind === 'snack') &&
           <i key={activity.turn} aria-hidden="true" className={'fairy-toy fairy-' + kind} />}
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message ||
-          (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' : message))}</div>
-        {menu && <PlayMenu current={kind} play={play} close={() => setMenu(false)} />}
+          (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' : message || hint))}</div>
+        {panel === 'play' && <PlayMenu current={kind} play={play} close={() => setPanel(undefined)} />}
+        {(panel === 'desktop' || panel === 'confirm') &&
+          <div className="fairy-play-backdrop" onClick={event => {
+            if (event.target === event.currentTarget) setPanel(undefined)
+          }}>
+            <div className="fairy-play-options" role="group" aria-label="管理精灵">
+              {panel === 'confirm' ? <>
+                <strong>退出小屋和全部精灵？</strong>
+                <button type="button" onClick={() => setPanel('desktop')}>返回</button>
+                <button type="button" onClick={() => manage('quit')}>确认退出</button>
+              </> : <>
+                <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>
+                <button type="button" onClick={() => manage('settings')}>打开小屋</button>
+                <button type="button" onClick={() => manage('recall')}>
+                  {status?.canPosition === false ? '唤起精灵' : '找回精灵'}
+                </button>
+                <button type="button" onClick={() => setPanel('confirm')}>完全退出</button>
+                <button type="button" onClick={() => setPanel(undefined)}>取消</button>
+              </>}
+            </div>
+          </div>}
       </div>
       <div className="badge">
         <span className="fairy-name" title="按住名牌拖动" onMouseDown={event => {
           if (event.button === 0) { event.preventDefault(); drag() }
         }}>{failed || error ? '请回主窗口' : name + ' · ' + appNames[app]}</span>
         <button type="button" className="fairy-toggle" disabled={occupied}
-          aria-label={menu ? '关闭玩耍菜单' : '玩一会儿'} aria-expanded={menu} onClick={toggle}>•••</button>
+          aria-label={panel === 'play' ? '关闭玩耍菜单' : '玩一会儿'} aria-expanded={panel === 'play'}
+          onClick={() => toggle()}>•••</button>
+        {host?.petControl && <button type="button" className="fairy-manage" disabled={occupied}
+          aria-label="桌面管理" title="打开小屋、找回精灵或退出"
+          aria-expanded={panel === 'desktop' || panel === 'confirm'}
+          onClick={() => panel === 'confirm' ? setPanel(undefined) : toggle('desktop')}>⚙︎</button>}
         {host && <button type="button" aria-label={'收起' + name} disabled={!!recording}
           onClick={() => void host.show(pet.id, false).catch(fail)}>×</button>}
       </div>

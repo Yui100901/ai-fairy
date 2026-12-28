@@ -1,9 +1,12 @@
 mod input;
 mod layout;
+mod platform;
 #[cfg(not(target_os = "linux"))]
 mod tray;
 
 use crate::core::Profiles;
+pub(crate) use layout::restore_main;
+use platform::Platform;
 use tauri::{
     async_runtime::Mutex, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
@@ -43,13 +46,8 @@ fn resolve_pet(caller: &str, pet_id: &str, visible: bool) -> Result<(usize, &'st
     Ok((slot, pet))
 }
 
-fn compatibility_mode() -> bool {
-    cfg!(target_os = "linux")
-        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland")))
-}
-
 pub fn setup(app: &AppHandle) {
+    app.manage(Platform::startup());
     app.manage(input::Masks::default());
     // Tray availability must never determine whether the app can start or quit.
     #[cfg(not(target_os = "linux"))]
@@ -77,6 +75,44 @@ fn pet_window(label: &str) -> Result<&'static Pet, String> {
 }
 
 #[tauri::command]
+pub fn desktop_status(window: WebviewWindow) -> Result<platform::Status, String> {
+    if window.label() != MAIN {
+        pet_window(window.label())?;
+    }
+    let app = window.app_handle();
+    Ok(app
+        .state::<Platform>()
+        .status(window.label(), has_tray(app)))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PetControl {
+    Settings,
+    Recall,
+    Quit,
+}
+
+// Expose only the same local operations as the tray, never an arbitrary
+// window label, process command or access to the workbench's stored data.
+#[tauri::command]
+pub async fn pet_control(
+    window: WebviewWindow,
+    changes: State<'_, Mutex<()>>,
+    action: PetControl,
+) -> Result<(), String> {
+    pet_window(window.label())?;
+    let app = window.app_handle();
+    let _guard = changes.lock().await;
+    match action {
+        PetControl::Settings => crate::follow::activate(app),
+        PetControl::Recall => recall(app).map_err(|_| "未能找回所有精灵")?,
+        PetControl::Quit => quit(app),
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_pet_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> Result<(), String> {
     pet_window(window.label())?;
     input::set_rows(&window, rows)
@@ -96,12 +132,11 @@ pub async fn resize_pet(window: WebviewWindow) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn open_pet(app: &AppHandle, slot: usize, pet: &Pet) -> tauri::Result<()> {
-    let compat = compatibility_mode();
+fn build_pet(app: &AppHandle, pet: &Pet, compat: bool) -> tauri::Result<WebviewWindow> {
     let mode = if compat { "&compat=1" } else { "" };
     let url = WebviewUrl::App(format!("/?pet={}{mode}", pet.id).into());
     let size = layout::size(app, pet);
-    let window = WebviewWindowBuilder::new(app, pet.label, url)
+    WebviewWindowBuilder::new(app, pet.label, url)
         .title(pet.title)
         .inner_size(size.width, size.height)
         .decorations(compat)
@@ -112,15 +147,27 @@ fn open_pet(app: &AppHandle, slot: usize, pet: &Pet) -> tauri::Result<()> {
         .minimizable(false)
         .skip_taskbar(!compat)
         .always_on_top(!compat)
+        .visible_on_all_workspaces(cfg!(target_os = "macos") && !compat)
         .accept_first_mouse(true)
         .focused(false)
         .focusable(compat)
         .visible(false)
-        .build()?;
+        .build()
+}
+
+fn open_pet(app: &AppHandle, slot: usize, pet: &Pet) -> tauri::Result<()> {
+    let compatible = platform::compatible(app, pet.label);
+    let window = match build_pet(app, pet, compatible) {
+        Err(_) if !compatible && app.get_webview_window(pet.label).is_none() => {
+            app.state::<Platform>().fallback(pet.label);
+            build_pet(app, pet, true)?
+        }
+        result => result?,
+    };
     // Positioning is best effort. A compositor can choose its own location.
     if let Some(layout) = layout::Layout::capture(app) {
         let saved = app.state::<Profiles>().position(pet.id);
-        let _ = window.set_position(layout.position(slot, saved.as_ref()));
+        let _ = window.set_position(layout.destination(slot, saved.as_ref()));
     }
     if let Err(error) = window.show() {
         let _ = window.destroy();
@@ -128,7 +175,9 @@ fn open_pet(app: &AppHandle, slot: usize, pet: &Pet) -> tauri::Result<()> {
     }
     layout::watch(&window, slot);
     #[cfg(not(target_os = "linux"))]
-    input::watch(&window);
+    if !platform::compatible(app, pet.label) {
+        input::watch(&window);
+    }
     Ok(())
 }
 
@@ -176,14 +225,21 @@ fn recall(app: &AppHandle) -> tauri::Result<()> {
     let layout = layout::Layout::capture(app);
     let result = recall_visible(
         |label| app.get_webview_window(label),
-        WebviewWindow::is_visible,
+        |view| Ok(view.is_visible()? || view.is_minimized().unwrap_or(false)),
         |slot, view| {
             let interaction = input::interact(view, false).map_err(std::io::Error::other);
-            if let Some(layout) = &layout {
-                view.set_position(layout.position(slot, None))?;
-            } else if compatibility_mode() {
+            if view.is_minimized().unwrap_or(false) {
                 view.unminimize()?;
-                view.set_focus()?;
+            }
+            if let Some(layout) = &layout {
+                view.set_position(layout.destination(slot, None))?;
+            } else if !platform::compatible(app, view.label()) {
+                return Err(std::io::Error::other("未取得工作区，请稍后重试").into());
+            }
+            if platform::compatible(app, view.label()) {
+                view.show()?;
+                // Wayland grants placement and activation at compositor discretion.
+                let _ = view.set_focus();
             }
             interaction?;
             Ok(())
@@ -287,6 +343,16 @@ mod tests {
         assert!(resolve_pet("pet-codex", "antigravity", false).is_err());
         assert!(resolve_pet(MAIN, "main", false).is_err());
         assert!(resolve_pet(MAIN, "codex&pet=antigravity", true).is_err());
+    }
+
+    #[test]
+    fn pet_controls_accept_only_fixed_local_actions() {
+        for action in ["settings", "recall", "quit"] {
+            assert!(serde_json::from_value::<PetControl>(action.into()).is_ok());
+        }
+        for action in ["open", "hide", "pet-codex", "main", ""] {
+            assert!(serde_json::from_value::<PetControl>(action.into()).is_err());
+        }
     }
 
     #[test]

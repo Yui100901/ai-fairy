@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ChatPanel } from '../panels/chat/ChatPanel'
+import type { ChatApi } from '../panels/chat/api'
+import { defaults } from '../profiles/model'
+import { Editor } from '../profiles/Editor'
+import type { VoiceApi } from './api'
+
+beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function mount() {
+  const api = {
+    send: vi.fn<ChatApi['send']>(async (request, _, delta) => { delta(request.petId + '-answer') }),
+    cancel: vi.fn(async () => {}), reset: vi.fn(async () => {}),
+  }
+  const finish = vi.fn(async () => '转写结果')
+  const start = vi.fn<VoiceApi['start']>(async () => ({ finish }))
+  const pets = defaults().pets.map(pet => ({ ...pet, voice: pet.id, accountRef: 'fixture-' + pet.id }))
+  const props = {
+    pets, api, enabled: { codex: true, antigravity: true }, voice: { start },
+    focus: { petId: 'codex' as const, serial: 1 }, onRecording: vi.fn(), onClose: vi.fn(),
+  }
+  const ui = render(<ChatPanel {...props} />)
+  return { ...ui, props, api, start, finish }
+}
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const draft = () => screen.getByRole('textbox') as HTMLTextAreaElement
+const write = (value: string) => fireEvent.change(draft(), { target: { value } })
+const click = (name: string | RegExp) => fireEvent.click(button(name))
+const down = async (pointerId = 1) => act(async () => {
+  fireEvent.pointerDown(button('按住说话'), { button: 0, pointerId })
+})
+const up = async (pointerId = 1) => act(async () => { fireEvent.pointerUp(window, { pointerId }) })
+const automatic = () => fireEvent.click(screen.getByRole('checkbox', { name: '松手即发' }))
+
+it('owns one hold across tabs, ignores other releases and appends to the original draft once', async () => {
+  const { start, finish, api, props } = mount()
+  write('保留')
+  await down()
+  expect(props.onRecording).toHaveBeenCalledWith('codex')
+  click(/星星/)
+  expect(screen.getByText(/发给小白 · Codex/)).toBeTruthy()
+  write('独立草稿')
+  await down(2)
+  await up(2)
+  expect(start).toHaveBeenCalledOnce()
+  expect(finish).not.toHaveBeenCalled()
+  await up()
+  await up()
+  expect(finish).toHaveBeenCalledOnce()
+  expect(props.onRecording).toHaveBeenLastCalledWith()
+  expect(draft().value).toBe('独立草稿')
+  click(/小白/)
+  expect(draft().value).toBe('保留\n转写结果')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it('reuses the locked request on explicit immediate send, never the new active pet', async () => {
+  const { api, start } = mount()
+  automatic()
+  await down()
+  click(/星星/)
+  await up()
+  await up()
+  expect(api.send).toHaveBeenCalledExactlyOnceWith(start.mock.calls[0]![0], '转写结果', expect.any(Function))
+  expect(screen.getByRole('log').textContent).not.toContain('codex-answer')
+  click(/小白/)
+  expect(screen.getByRole('log').textContent).toContain('codex-answer')
+})
+
+it('retains text on re-edit, network loss, disconnect and silent input without auto-retry', async () => {
+  const { api, finish } = mount()
+  automatic()
+  await down()
+  write('同时编辑')
+  await up()
+  expect(draft().value).toBe('同时编辑\n转写结果')
+  write('')
+  await down()
+  fireEvent(window, new Event('offline'))
+  await up()
+  expect(draft().value).toBe('转写结果')
+  api.send.mockRejectedValueOnce('disconnected')
+  await act(async () => { click('发送') })
+  write('')
+  await down()
+  await up()
+  expect(draft().value).toBe('转写结果')
+  finish.mockResolvedValueOnce('  ')
+  await down()
+  await up()
+  expect(screen.getByText(/没有听清/)).toBeTruthy()
+  expect(api.send).toHaveBeenCalledOnce()
+})
+
+it('stops at 60 seconds with draft only, including when the hotkey is still held', async () => {
+  vi.useFakeTimers()
+  const { finish, api } = mount()
+  automatic()
+  await act(async () => { fireEvent.keyDown(button('按住说话'), { key: ' ' }) })
+  await act(async () => vi.advanceTimersByTime(59_000))
+  expect(screen.getByRole('timer').textContent).toContain('59 / 60')
+  await act(async () => vi.advanceTimersByTime(1000))
+  fireEvent.keyUp(window, { key: ' ' })
+  expect(finish).toHaveBeenCalledOnce()
+  expect(api.send).not.toHaveBeenCalled()
+  expect(draft().value).toBe('转写结果')
+  expect(screen.getByText(/60 秒上限/)).toBeTruthy()
+})
+
+it('drops late permission after quick release and late transcription after session reset', async () => {
+  const { api, start, finish } = mount()
+  automatic()
+  let authorize!: () => void
+  start.mockImplementationOnce(() => new Promise(resolve => { authorize = () => resolve({ finish }) }))
+  await down()
+  await up()
+  expect(start.mock.calls[0]![1].aborted).toBe(true)
+  await act(async () => authorize())
+  expect(finish).not.toHaveBeenCalled()
+  let resolve!: (text: string) => void
+  finish.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+  await down()
+  await up()
+  await act(async () => { click('新建会话') })
+  expect(start.mock.calls[1]![1].aborted).toBe(true)
+  await act(async () => resolve('不应出现'))
+  expect(draft().value).toBe('')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it.each(['escape', 'lost', 'denied', 'blur', 'pagehide', 'hidden', 'pointercancel', 'close', 'epoch', 'rebind'])(
+  'cancels %s without delivery and releases the same signal', async reason => {
+    const { api, start, finish, rerender, props } = mount()
+    automatic()
+    await down()
+    if (reason === 'escape') fireEvent.keyDown(window, { key: 'Escape' })
+    else if (reason === 'lost' || reason === 'denied') act(() => start.mock.calls[0]![2](reason))
+    else if (reason === 'epoch') rerender(<ChatPanel {...props} epochs={{ codex: 2 }} />)
+    else if (reason === 'rebind') rerender(<ChatPanel {...props}
+      pets={props.pets.map(pet => ({ ...pet, generation: 2, accountRef: 'changed' }))} />)
+    else if (reason === 'close') rerender(<ChatPanel {...props} focus={undefined} />)
+    else if (reason === 'hidden') {
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+    } else if (reason === 'pointercancel') fireEvent.pointerCancel(window, { pointerId: 1 })
+    else fireEvent(window, new Event(reason))
+    await up()
+    expect(start.mock.calls[0]![1].aborted).toBe(true)
+    expect(api.send).not.toHaveBeenCalled()
+    expect(finish).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps typing after an unknown device error and never renders the raw reason', async () => {
+  const { api, start } = mount()
+  start.mockRejectedValueOnce('SENSITIVE_DEVICE_INFO')
+  await down()
+  expect(document.body.textContent).not.toContain('SENSITIVE_DEVICE_INFO')
+  write('键盘')
+  await act(async () => { click('发送') })
+  expect(api.send).toHaveBeenCalledOnce()
+})
+
+function systemVoices() {
+  const voices = ['codex', 'antigravity', 'online'].map(name => ({
+    voiceURI: name, name, localService: name !== 'online', lang: 'zh-CN', default: name === 'online',
+  }))
+  const speak = vi.fn<(utterance: SpeechSynthesisUtterance) => void>()
+  const cancel = vi.fn()
+  const synth = Object.assign(new EventTarget(), { speak, cancel, getVoices: () => voices })
+  vi.stubGlobal('speechSynthesis', synth)
+  vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
+  return { voices, speak, cancel, synth }
+}
+
+it('queues only local voices by reply owner, stops before recording and ignores a late end', async () => {
+  const { speak, cancel } = systemVoices()
+  const { start } = mount()
+  for (const name of [/小白/, /星星/]) {
+    click(name)
+    write('测试')
+    await act(async () => { click('发送') })
+    click('朗读')
+  }
+  expect(speak).toHaveBeenCalledOnce()
+  const first = speak.mock.calls[0]![0]
+  expect(first.voice?.voiceURI).toBe('codex')
+  act(() => first.onend!(new Event('end') as SpeechSynthesisEvent))
+  expect(speak).toHaveBeenCalledTimes(2)
+  const second = speak.mock.calls[1]![0]
+  expect(second.voice?.voiceURI).toBe('antigravity')
+  click(/小白/)
+  click('朗读')
+  await down()
+  expect(cancel).toHaveBeenCalledBefore(start)
+  act(() => second.onend!(new Event('end') as SpeechSynthesisEvent))
+  expect(speak).toHaveBeenCalledTimes(2)
+  await up()
+  click('朗读')
+  click('停止朗读')
+  expect(cancel).toHaveBeenCalledTimes(2)
+})
+
+it('refreshes offline choices on voiceschanged and keeps the profile preference', async () => {
+  const { voices, synth } = systemVoices()
+  const save = vi.fn(async () => {})
+  const pet = defaults().pets[0]!
+  render(<Editor original={pet} persistent={false} onSave={save} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByText('软件绑定与音色偏好'))
+  expect(screen.queryByText(/online/)).toBeNull()
+  voices.shift()
+  act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
+  expect(screen.queryByText('codex · zh-CN')).toBeNull()
+  fireEvent.change(screen.getByLabelText('离线朗读音色'), { target: { value: 'antigravity' } })
+  await act(async () => { click('保存') })
+  expect(save).toHaveBeenCalledWith(pet, { voice: 'antigravity' })
+})

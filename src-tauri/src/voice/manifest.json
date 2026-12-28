@@ -1,0 +1,95 @@
+{
+  "version": "2.0.4",
+  "source": "https://pypi.org/project/sherpa-onnx-core/2.0.4/",
+  "model": "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01",
+  "modelSource": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01/tree/763e4e5169ede1a08c65ee03b20ee6adb797ad0a",
+  "license": "sherpa-onnx / Zipformer CTC (Apache-2.0), ONNX Runtime (MIT)",
+  "modelFiles": [
+    {
+      "name": "model.int8.onnx",
+      "bytes": 26342340,
+      "sha256": "68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a",
+      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01/resolve/763e4e5169ede1a08c65ee03b20ee6adb797ad0a/model.int8.onnx"
+    },
+    {
+      "name": "tokens.txt",
+      "bytes": 13366,
+      "sha256": "6fed8c6c248516f38e7faa19404b57413e8ce259f1cbc1fa4aebc86eac32fdfd",
+      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01/resolve/763e4e5169ede1a08c65ee03b20ee6adb797ad0a/tokens.txt"
+    }
+  ],
+  "platforms": {
+    "linux-x86_64": {
+      "wheel": {
+        "name": "sherpa_onnx_core-2.0.4-py3-none-manylinux2014_x86_64.whl",
+        "bytes": 11797675,
+        "sha256": "085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698",
+        "url": "https://files.pythonhosted.org/packages/eb/49/72fc824414b42d3f0729f9b6ed7f43c1c506b085b0f927f6217ebcbe6c02/sherpa_onnx_core-2.0.4-py3-none-manylinux2014_x86_64.whl"
+      },
+      "libraries": [
+        {
+          "name": "libonnxruntime.so",
+          "bytes": 27026609,
+          "sha256": "4b3607aebd1784b26b6f9b20e4bd974c7ab8287043e4d095cb7d2cb40b5e566e",
+          "deflateOffset": 2294,
+          "compressedBytes": 8535978
+        },
+        {
+          "name": "libsherpa-onnx-c-api.so",
+          "bytes": 8144512,
+          "sha256": "b39629eda4ebcac8d952a928a2ef36d0b23d519a1b31cbdba1f87776602bfba7",
+          "deflateOffset": 8864005,
+          "compressedBytes": 2884662
+        }
+      ]
+    },
+    "windows-x86_64": {
+      "wheel": {
+        "name": "sherpa_onnx_core-2.0.4-py3-none-win_amd64.whl",
+        "bytes": 18346926,
+        "sha256": "c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574",
+        "url": "https://files.pythonhosted.org/packages/17/1c/c257f40d17c228c627961f7d65fbb2aa4397c7393cb6779b99eeb32f9947/sherpa_onnx_core-2.0.4-py3-none-win_amd64.whl"
+      },
+      "libraries": [
+        {
+          "name": "onnxruntime.dll",
+          "bytes": 17799168,
+          "sha256": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25",
+          "deflateOffset": 48728,
+          "compressedBytes": 6388762
+        },
+        {
+          "name": "sherpa-onnx-c-api.dll",
+          "bytes": 5864960,
+          "sha256": "ed3560d8abd22766f97c873c00e51701fa92be2a2b9a20646e21a8cde681fb6a",
+          "deflateOffset": 6437557,
+          "compressedBytes": 2398795
+        }
+      ]
+    },
+    "macos-aarch64": {
+      "wheel": {
+        "name": "sherpa_onnx_core-2.0.4-py3-none-macosx_11_0_arm64.whl",
+        "bytes": 10553817,
+        "sha256": "e5ee190b0ec1ffb00b8bacb1b4b3aed1ad6ae4d4d16b9a4f245244cfe9c18e4a",
+        "url": "https://files.pythonhosted.org/packages/23/9b/28d6b76762ced68a3f90328b14117edece2e833f276526b4ef24a1d1197e/sherpa_onnx_core-2.0.4-py3-none-macosx_11_0_arm64.whl"
+      },
+      "libraries": [
+        {
+          "name": "libonnxruntime.dylib",
+          "bytes": 29006384,
+          "sha256": "b0613d0ae53199a83b05fa48e169211498e9d40d54beaa372068ebe5ec5b0929",
+          "deflateOffset": 48310,
+          "compressedBytes": 7795361
+        },
+        {
+          "name": "libsherpa-onnx-c-api.dylib",
+          "bytes": 7013208,
+          "sha256": "90cd8573438f4e84134d8930843e7fbb0c99ecd0395021cb4983f78c1a1c99a5",
+          "deflateOffset": 7843743,
+          "compressedBytes": 2469867
+        }
+      ]
+    }
+  }
+}

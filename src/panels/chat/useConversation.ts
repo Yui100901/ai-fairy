@@ -22,6 +22,11 @@ function explain(reason: unknown) {
     ? explanations[reason as keyof typeof explanations] : explanations.failed
 }
 
+function requestFor(target: ChatTarget): ChatRequest {
+  const requestId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
+  return { ...target, requestId }
+}
+
 export interface Turn {
   id: string
   prompt: string
@@ -54,6 +59,8 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
   const owner = useRef<ChatApi | undefined>(undefined)
   const resettingNow = useRef(false)
   const edits = useRef(0)
+  const session = useRef(0)
+  const connected = useRef(true)
 
   function write(text: string) {
     edits.current++
@@ -88,6 +95,7 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
   }, [available])
 
   useLayoutEffect(() => () => {
+    session.current++
     resettingNow.current = false
     const task = running.current
     if (!task) return
@@ -96,12 +104,32 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     void task.client.cancel(task.request).catch(() => {})
   }, [])
 
-  async function send(retry?: Turn) {
-    const text = retry?.prompt ?? draft
+  function prepareVoice() {
+    const request = requestFor(target)
+    const started = session.current
+    const revision = edits.current
+    return {
+      request,
+      deliver(text: string, automatic: boolean) {
+        if (session.current !== started) return false
+        if (automatic && api && connected.current && target.accountRef && !draft &&
+            revision === edits.current && !running.current && !resettingNow.current &&
+            !warning && !tooLong(text)) {
+          void send(undefined, { request, text })
+          return true
+        }
+        edits.current++
+        setDraft(old => old ? old + '\n' + text : text)
+        return false
+      },
+    }
+  }
+
+  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string }) {
+    const text = voice?.text ?? retry?.prompt ?? draft
     if (!api || running.current || resettingNow.current || warning ||
       !text.trim() || tooLong(text)) return
-    const requestId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
-    const request = { ...target, requestId }
+    const request = voice?.request ?? requestFor(target)
     const task = { request, client: api, timeout: 0 }
     owner.current = api
     running.current = task
@@ -113,7 +141,9 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     function fail(reason: unknown) {
       if (running.current !== task) return
       retire(task)
+      if (reason !== 'cancelled') connected.current = false
       if (reason === 'stale' || reason === 'signedOut') {
+        session.current++
         setTurns([])
         setBoundaries(new Set())
         write('')
@@ -141,7 +171,7 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
         refresh()
         update(task, turn => ({ ...turn, reply: turn.reply + delta }))
       })
-      if (running.current === task) retire(task)
+      if (running.current === task) { connected.current = true; retire(task) }
     } catch (reason) {
       fail(reason)
     }
@@ -149,6 +179,7 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
 
   async function reset(clear: boolean) {
     if (resettingNow.current) return
+    session.current++
     resettingNow.current = true
     setResetting(true)
     const cancelled = stop()
@@ -173,5 +204,5 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     }
   }
 
-  return { draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset }
+  return { draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice }
 }

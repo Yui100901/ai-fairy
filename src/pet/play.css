@@ -101,3 +101,12 @@
 @media (prefers-reduced-motion: reduce) {
   .fairy-toy { animation: none; }
 }
+.companion .badge .fairy-manage { font-size: 17px; line-height: 1; }
+.companion .badge .fairy-manage[aria-expanded="true"] { background: var(--accent); color: white; }
+.companion .fairy-play-options strong {
+  grid-column: 1 / -1;
+  text-align: center;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--accent);
+}
