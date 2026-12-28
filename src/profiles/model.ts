@@ -1,0 +1,52 @@
+import { pets, type PetId } from '../preview/model'
+
+export interface Visual {
+  id: PetId
+  name: string
+  appearance: PetId
+  scale: number
+  app: PetId
+  revision: number
+}
+
+export interface Profile extends Visual {
+  voice: string
+  alerts: boolean
+  mode: 'manual' | 'follow' | 'resident'
+  runtime: PetId
+  accountRef: string | null
+  generation: number
+  position: { monitor: string; x: number; y: number } | null
+}
+
+export interface Snapshot {
+  schemaVersion: number
+  pets: Profile[]
+  status: 'ready' | 'damaged' | 'future' | 'unavailable'
+  hasBackup: boolean
+}
+
+export type Patch = Partial<Pick<Profile,
+  'name' | 'appearance' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode'>>
+export type Recovery = 'defaults' | 'backup'
+
+export interface ProfileApi {
+  list(): Promise<Snapshot>
+  visual(): Promise<Visual>
+  update(petId: PetId, revision: number, patch: Patch): Promise<Snapshot>
+  recover(source: Recovery): Promise<Snapshot>
+  watch(notify: () => void): Promise<() => void>
+}
+
+export const appNames: Record<PetId, string> = { codex: 'Codex', antigravity: 'Antigravity' }
+
+export function defaults(): Snapshot {
+  return {
+    schemaVersion: 1, status: 'ready', hasBackup: false,
+    pets: pets.map(({ id, name }) => ({
+      id, name, appearance: id, scale: 1, app: id, runtime: id,
+      mode: 'manual', voice: '', alerts: true, position: null, accountRef: null,
+      generation: 1, revision: 0,
+    })),
+  }
+}

@@ -1,0 +1,244 @@
+// The renderer reports a compact snapshot on pose/layout changes. The OS owns
+// pointer routing: never synthesize clicks or forward them to another process.
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+type Rows = Vec<Vec<u16>>;
+
+#[derive(Default, Clone)]
+struct Mask {
+    rows: Arc<Rows>,
+    interacting: bool,
+    revision: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Masks(Mutex<HashMap<String, Mask>>);
+
+impl Masks {
+    pub(super) fn remove(&self, label: &str) {
+        self.0.lock().unwrap().remove(label);
+    }
+
+    fn update(&self, label: &str, change: impl FnOnce(&mut Mask)) {
+        let mut entries = self.0.lock().unwrap();
+        let mask = entries.entry(label.to_owned()).or_default();
+        change(mask);
+        mask.revision = mask.revision.wrapping_add(1);
+    }
+
+    fn read(&self, label: &str) -> Mask {
+        self.0
+            .lock()
+            .unwrap()
+            .get(label)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+// Rows use half-open [start,end) spans in CSS pixels. Leave a small margin
+// above the largest supported size for rounding under fractional scaling.
+fn valid(rows: &Rows) -> bool {
+    rows.len() <= 320
+        && rows.iter().all(|row| {
+            row.len() <= 288
+                && row.len().is_multiple_of(2)
+                && row.last().is_none_or(|&x| x <= 288)
+                && row.windows(2).all(|pair| pair[0] <= pair[1])
+                && row.as_chunks::<2>().0.iter().all(|pair| pair[0] < pair[1])
+        })
+}
+
+pub(super) fn set_rows(window: &WebviewWindow, rows: Rows) -> Result<(), String> {
+    let valid = valid(&rows);
+    // A bad or empty frame must not leave an unreachable, click-through pet.
+    let rows = if valid && rows.iter().any(|r| !r.is_empty()) {
+        rows
+    } else {
+        vec![]
+    };
+    window
+        .state::<Masks>()
+        .update(window.label(), |m| m.rows = Arc::new(rows));
+    apply(window)?;
+    valid.then_some(()).ok_or_else(|| "精灵热区超出范围".into())
+}
+
+pub(super) fn interact(window: &WebviewWindow, active: bool) -> Result<(), String> {
+    window
+        .state::<Masks>()
+        .update(window.label(), |m| m.interacting = active);
+    apply(window)
+}
+
+#[cfg(target_os = "linux")]
+fn apply(window: &WebviewWindow) -> Result<(), String> {
+    use gtk::{
+        cairo::{RectangleInt, Region},
+        prelude::WidgetExt,
+    };
+    if super::compatibility_mode() {
+        return Ok(());
+    }
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let Ok(native) = target.gtk_window() else {
+                return;
+            };
+            let mask = target.state::<Masks>().read(target.label());
+            if mask.interacting || mask.rows.is_empty() {
+                native.input_shape_combine_region(None);
+                return;
+            }
+            let rectangles: Vec<_> = mask
+                .rows
+                .iter()
+                .enumerate()
+                .flat_map(|(y, row)| {
+                    row.as_chunks::<2>().0.iter().map(move |pair| {
+                        RectangleInt::new(
+                            i32::from(pair[0]),
+                            y as i32,
+                            i32::from(pair[1] - pair[0]),
+                            1,
+                        )
+                    })
+                })
+                .collect();
+            native.input_shape_combine_region(Some(&Region::create_rectangles(&rectangles)));
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+impl Mask {
+    // Prefer normal pointer handling outside this window. This also restores
+    // ordinary input when the desktop changes scale or the hit map is cleared.
+    fn transparent(&self, x: f64, y: f64) -> bool {
+        if self.interacting || self.rows.is_empty() || x < 0.0 || y < 0.0 {
+            return false;
+        }
+        self.rows.get(y.floor() as usize).is_some_and(|row| {
+            !row.as_chunks::<2>()
+                .0
+                .iter()
+                .any(|p| f64::from(p[0]) <= x && x < f64::from(p[1]))
+        })
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn apply(window: &WebviewWindow) -> Result<(), String> {
+    let mask = window.state::<Masks>().read(window.label());
+    if mask.interacting || mask.rows.is_empty() {
+        window
+            .set_ignore_cursor_events(false)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn watch(window: &WebviewWindow) {
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
+    let running = Arc::new(AtomicBool::new(true));
+    let geometry_changed = Arc::new(AtomicBool::new(true));
+    let stop = running.clone();
+    let dirty = geometry_changed.clone();
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::Destroyed => stop.store(false, Ordering::Release),
+        tauri::WindowEvent::Moved(_)
+        | tauri::WindowEvent::Resized(_)
+        | tauri::WindowEvent::ScaleFactorChanged { .. } => dirty.store(true, Ordering::Release),
+        _ => {}
+    });
+    let target = window.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut previous = None;
+        let mut geometry = None;
+        loop {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if !running.load(Ordering::Acquire) {
+                break;
+            }
+            let mask = target.state::<Masks>().read(target.label());
+            if mask.interacting || mask.rows.is_empty() {
+                previous = None;
+                continue;
+            }
+            // Webviews do not receive pointermove while ignoring the cursor.
+            // Sample only native position; cache geometry until the window moves.
+            if geometry.is_none() || geometry_changed.swap(false, Ordering::AcqRel) {
+                geometry = target
+                    .inner_position()
+                    .ok()
+                    .zip(target.inner_size().ok())
+                    .zip(target.scale_factor().ok());
+            }
+            let is_hole = match (target.cursor_position(), geometry) {
+                (Ok(p), Some(((origin, size), scale))) if scale > 0.0 => {
+                    let x = p.x - f64::from(origin.x);
+                    let y = p.y - f64::from(origin.y);
+                    x < f64::from(size.width)
+                        && y < f64::from(size.height)
+                        && mask.transparent(x / scale, y / scale)
+                }
+                _ => false,
+            };
+            let next = Some((mask.revision, is_hole));
+            if previous != next && target.set_ignore_cursor_events(is_hole).is_ok() {
+                previous = next;
+            }
+        }
+    });
+}
+
+pub(super) fn clear(app: &AppHandle, label: &str) {
+    app.state::<Masks>().remove(label);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_ordered_complete_spans_inside_the_viewport_are_accepted() {
+        assert!(valid(&vec![vec![], vec![1, 3, 9, 14]]));
+        for row in [
+            vec![2],
+            vec![2, 1],
+            vec![2, 2],
+            vec![1, 8, 7, 14],
+            vec![0, 300],
+        ] {
+            assert!(!valid(&vec![row]));
+        }
+        assert!(!valid(&vec![vec![]; 321]));
+    }
+
+    #[test]
+    fn hit_test_handles_fractional_pixels_disjoint_controls_and_interaction_lock() {
+        let mut mask = Mask {
+            rows: Arc::new(vec![vec![], vec![3, 5, 10, 12]]),
+            ..Mask::default()
+        };
+        assert!(mask.transparent(1.0, 0.0));
+        assert!(!mask.transparent(3.0, 1.0));
+        assert!(!mask.transparent(4.9, 1.9));
+        assert!(mask.transparent(5.0, 1.0));
+        assert!(!mask.transparent(10.0, 1.0));
+        assert!(!mask.transparent(-1.0, 1.0));
+        assert!(!mask.transparent(10.0, 2.0));
+        mask.interacting = true;
+        assert!(!mask.transparent(5.0, 1.0));
+        assert!(!Mask::default().transparent(1.0, 1.0));
+    }
+}

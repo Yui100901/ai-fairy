@@ -46,12 +46,12 @@ export function useWindows(host?: Desktop) {
     }
   }, [host, refresh])
 
-  async function toggle(id: PetId) {
+  async function perform(operation: () => Promise<void>) {
     if (!host || busy) return
     setBusy(true)
     setError('')
     try {
-      await host.show(id, !open.includes(id))
+      await operation()
     } catch {
       setError('桌面窗口操作失败。可继续在这里玩，或稍后重试。')
     } finally {
@@ -60,5 +60,9 @@ export function useWindows(host?: Desktop) {
     }
   }
 
-  return { open, busy, error, toggle }
+  const toggle = (id: PetId) => perform(() => host!.show(id, !open.includes(id)))
+  const recall = host?.recall
+    ? () => perform(host.recall!)
+    : undefined
+  return { open, busy, error, toggle, recall }
 }

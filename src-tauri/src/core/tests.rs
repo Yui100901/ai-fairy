@@ -1,0 +1,236 @@
+use super::*;
+use serde_json::{json, Value};
+use std::fs;
+use tempfile::tempdir;
+
+fn change(store: &mut Store, id: PetId, rev: u64, fields: Value) -> Result<Snapshot, String> {
+    let patch = serde_json::from_value(fields).map_err(|e| e.to_string())?;
+    store.edit(id, Some(rev), |pet| pet.apply(patch))
+}
+
+fn location() -> Position {
+    Position {
+        monitor: "secondary".into(),
+        x: 52.25,
+        y: -7.5,
+    }
+}
+
+#[test]
+fn a05_same_appearance_but_independent_identity_position_and_settings() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let id = PetId::Codex;
+    let other = PetId::Antigravity;
+    let initial = profiles.store().unwrap().snapshot.clone();
+    assert_eq!(initial.status, Status::Ready);
+    assert!(!dir.path().join("profiles.json").exists());
+
+    profiles.save_position("codex", Some(location())).unwrap();
+    profiles.save_position("codex", Some(location())).unwrap();
+    assert!(!dir.path().join("profiles.backup.json").exists());
+    let mut store = profiles.store().unwrap();
+    let a = change(
+        &mut store,
+        id,
+        0,
+        json!({
+            "name": " 雪球 ", "appearance":"antigravity", "voice":" 柔和 ",
+            "alerts":false, "mode":"resident", "scale":1.25
+        }),
+    )
+    .unwrap();
+    assert_eq!(a.config.pet(id).name, "雪球");
+    assert_eq!(a.config.pet(id).generation, 1);
+    assert_eq!(a.config.pet(id).revision, 1);
+    assert_eq!(a.config.pet(id).voice, "柔和");
+    assert_eq!(a.config.pet(id).appearance, a.config.pet(other).appearance);
+    assert_eq!(a.config.pet(other), initial.config.pet(other));
+    assert!(change(&mut store, id, 0, json!({"name":"过期"})).is_err());
+    let b = change(&mut store, other, 0, json!({"name":"豆豆","scale":0.75})).unwrap();
+    assert_eq!(b.config.pet(id), a.config.pet(id));
+    drop(store);
+    let reopened = Profiles::open(dir.path().into());
+    assert_eq!(reopened.store().unwrap().snapshot, b);
+    assert_eq!(reopened.position("codex"), Some(location()));
+    assert_eq!(reopened.position("antigravity"), None);
+    assert_eq!(reopened.scale("codex"), 1.25);
+    let data = serde_json::to_value(&b).unwrap();
+    assert_eq!(data["schemaVersion"], 1);
+    assert_eq!(data["hasBackup"], true);
+    assert_eq!(data["pets"][0]["accountRef"], Value::Null);
+    assert_eq!(data["pets"][1]["id"], "antigravity");
+    assert_eq!(data["status"], "ready");
+}
+
+#[test]
+fn account_switches_and_rebinds_invalidate_old_generations() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(dir.path().into());
+    let id = PetId::Codex;
+    let original = store.snapshot.config.pet(PetId::Antigravity).clone();
+    let alias = "acct-1234567890abcdef";
+    let p = store
+        .edit(id, None, |pet| {
+            pet.bind(id, id, Some(alias.into()));
+            pet.validate()
+        })
+        .unwrap();
+    assert_eq!(p.config.pet(id).generation, 2);
+    let renamed = change(&mut store, id, 0, json!({"name":"小龙","app":"codex"})).unwrap();
+    assert_eq!(renamed.config.pet(id).generation, 2);
+    assert_eq!(renamed.config.pet(id).account_ref.as_deref(), Some(alias));
+    let changed = change(&mut store, id, 1, json!({"runtime":"antigravity"})).unwrap();
+    assert_eq!(changed.config.pet(id).generation, 3);
+    assert_eq!(changed.config.pet(id).account_ref, None);
+    assert_eq!(changed.config.pet(PetId::Antigravity), &original);
+}
+
+#[test]
+fn visual_projection_and_access_checks_exclude_binding_data() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    assert!(main_only("main").is_ok());
+    for label in ["pet-codex", "pet-antigravity", "other"] {
+        assert!(main_only(label).is_err());
+    }
+    for label in ["main", "codex", "pet-codex-other"] {
+        assert!(profiles.visual(label).is_err());
+    }
+    let visual = profiles.visual("pet-antigravity").unwrap();
+    assert_eq!(
+        serde_json::to_value(visual).unwrap(),
+        json!({
+            "name":"星星", "id":"antigravity", "appearance":"antigravity",
+            "scale":1.0,"app":"antigravity","revision":0
+        })
+    );
+    assert!(profiles.save_position("unknown", None).is_err());
+}
+
+#[test]
+fn unsupported_fields_or_invalid_values_never_change_a_valid_config() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(dir.path().into());
+    for fields in [
+        json!({"name":"   "}),
+        json!({"name":"1234567890123"}),
+        json!({"name":"a\nb"}),
+        json!({"voice":"a".repeat(49)}),
+        json!({"scale":0.74}),
+        json!({"scale":1.51}),
+        json!({"appearance":"unknown"}),
+        json!({"id":"antigravity"}),
+        json!({"revision":4}),
+        json!({"mode":"unknown"}),
+        json!({"accountRef":"forbidden"}),
+        json!({"position":null}),
+        json!({"runtime":"untrusted"}),
+        json!({"token":"forbidden"}),
+    ] {
+        assert!(change(&mut store, PetId::Codex, 0, fields).is_err());
+    }
+    assert_eq!(store.snapshot.config, Config::default());
+    assert!(!dir.path().join("profiles.json").exists());
+}
+
+#[test]
+fn migrates_v0_without_overwriting_until_explicit_edit() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("profiles.json");
+    let bytes =
+        br#"{"schemaVersion":0,"pets":[{"id":"antigravity","name":"Mint","appearance":"codex"}]}"#;
+    fs::write(&path, bytes).unwrap();
+    let mut store = Store::open(root.into());
+    assert_eq!(store.snapshot.config.pet(PetId::Antigravity).name, "Mint");
+    assert_eq!(
+        store.snapshot.config.pet(PetId::Antigravity).appearance,
+        PetId::Codex
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    change(&mut store, PetId::Codex, 0, json!({"name":"Coco"})).unwrap();
+    assert_eq!(fs::read(root.join("profiles.backup.json")).unwrap(), bytes);
+    assert_eq!(Store::open(root.into()).snapshot, store.snapshot);
+}
+
+#[test]
+fn recovery_archives_corrupt_original_and_does_not_poison_good_backup() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let mut store = Store::open(root.into());
+    let id = PetId::Codex;
+    change(&mut store, id, 0, json!({"name":"第一版"})).unwrap();
+    change(&mut store, id, 1, json!({"name":"第二版"})).unwrap();
+    let path = root.join("profiles.json");
+    let backup = root.join("profiles.backup.json");
+    let previous_bytes = fs::read(&backup).unwrap();
+    fs::write(&path, b"damaged").unwrap();
+    let mut store = Store::open(root.into());
+    assert_eq!(store.snapshot.status, Status::Damaged);
+    assert!(store.snapshot.has_backup);
+    assert!(change(&mut store, id, 0, json!({"name":"第三版"})).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"damaged");
+    let restored = store.recover(Recovery::Backup).unwrap();
+    assert_eq!(restored.config.pet(id).name, "第一版");
+    assert_eq!(Store::open(root.into()).snapshot, restored);
+    assert_eq!(fs::read(backup).unwrap(), previous_bytes);
+    assert!(fs::read_dir(root).unwrap().flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("profiles.corrupt-")
+            && fs::read(entry.path()).unwrap() == b"damaged"
+    }));
+    assert!(store.recover(Recovery::Defaults).is_err());
+}
+
+#[test]
+fn duplicate_ids_or_unknown_fields_require_explicit_recovery() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let mut json = serde_json::to_value(Config::default()).unwrap();
+    json["pets"][1]["id"] = json!("codex");
+    fs::write(root.join("profiles.json"), json.to_string()).unwrap();
+    let mut store = Store::open(root.into());
+    assert_eq!(store.snapshot.status, Status::Damaged);
+    assert!(store.recover(Recovery::Backup).is_err());
+    assert_eq!(
+        store.recover(Recovery::Defaults).unwrap().config,
+        Config::default()
+    );
+    json["pets"][1]["id"] = json!("antigravity");
+    json["pets"][1]["token"] = json!("unexpected");
+    fs::write(root.join("profiles.json"), json.to_string()).unwrap();
+    assert_eq!(Store::open(root.into()).snapshot.status, Status::Damaged);
+}
+
+#[test]
+fn future_schema_or_unreadable_path_is_never_overwritten() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("profiles.json");
+    let future = br#"{"schemaVersion":9,"extra":true}"#;
+    fs::write(&file, future).unwrap();
+    let mut store = Store::open(dir.path().into());
+    assert_eq!(store.snapshot.status, Status::Future);
+    assert!(store.recover(Recovery::Defaults).is_err());
+    assert!(change(&mut store, PetId::Codex, 0, json!({"name":"Test"})).is_err());
+    assert_eq!(fs::read(&file).unwrap(), future);
+    assert_eq!(Store::open(file).snapshot.status, Status::Unavailable);
+}
+
+#[test]
+fn interrupted_writes_and_concurrent_writers_keep_last_good_data() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let mut stale = Store::open(root.into());
+    let mut store = Store::open(root.into());
+    let id = PetId::Codex;
+    let initial = change(&mut store, id, 0, json!({"name":"first"})).unwrap();
+    assert!(change(&mut stale, id, 0, json!({"name":"concurrent"})).is_err());
+    fs::write(root.join(".profiles-pending-orphan"), b"partial").unwrap();
+    fs::create_dir(root.join("profiles.backup.json")).unwrap();
+    assert!(change(&mut store, id, 1, json!({"name":"second"})).is_err());
+    assert_eq!(store.snapshot, initial);
+    assert_eq!(Store::open(root.into()).snapshot, initial);
+}

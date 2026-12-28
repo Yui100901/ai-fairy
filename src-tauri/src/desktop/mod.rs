@@ -1,14 +1,14 @@
+mod input;
+mod layout;
+#[cfg(not(target_os = "linux"))]
+mod tray;
+
 use tauri::{
-    async_runtime::Mutex, AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
+    async_runtime::Mutex, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 
 const MAIN: &str = "main";
-const WIDTH: f64 = 176.0;
-const HEIGHT: f64 = 200.0;
-const MARGIN: f64 = 24.0;
-const GAP: f64 = 12.0;
-
 // Routing and native labels come from the same allowlist. Never accept a URL,
 // native window label or filesystem path from a webview.
 struct Pet {
@@ -42,57 +42,121 @@ fn resolve_pet(caller: &str, pet_id: &str, visible: bool) -> Result<(usize, &'st
     Ok((slot, pet))
 }
 
-// Screen coordinates are physical and may be negative. Only scale the
-// offsets inside this monitor, never the virtual desktop's origin.
-fn initial_position(
-    origin: PhysicalPosition<i32>,
-    size: tauri::PhysicalSize<u32>,
-    scale: f64,
-    slot: usize,
-) -> PhysicalPosition<i32> {
-    let right = MARGIN + WIDTH + slot as f64 * (WIDTH + GAP);
-    let bottom = MARGIN + HEIGHT;
-    let offset =
-        |extent: u32, inset: f64| (f64::from(extent) - inset * scale).max(0.0).round() as i32;
-    PhysicalPosition::new(
-        origin.x.saturating_add(offset(size.width, right)),
-        origin.y.saturating_add(offset(size.height, bottom)),
-    )
+fn compatibility_mode() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland")))
+}
+
+pub fn setup(app: &AppHandle) {
+    app.manage(input::Masks::default());
+    // Tray availability must never determine whether the app can start or quit.
+    #[cfg(not(target_os = "linux"))]
+    if tray::install(app).is_err() {
+        eprintln!("系统托盘不可用，请通过主窗口管理精灵。");
+    }
+}
+
+fn pet_window(label: &str) -> Result<&'static Pet, String> {
+    PETS.iter()
+        .find(|pet| pet.label == label)
+        .ok_or_else(|| "需要精灵窗口".into())
+}
+
+#[tauri::command]
+pub fn set_pet_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> Result<(), String> {
+    pet_window(window.label())?;
+    input::set_rows(&window, rows)
+}
+
+#[tauri::command]
+pub fn set_pet_interaction(window: WebviewWindow, active: bool) -> Result<(), String> {
+    pet_window(window.label())?;
+    input::interact(&window, active)
+}
+
+#[tauri::command]
+pub async fn resize_pet(window: WebviewWindow) -> Result<(), String> {
+    let pet = pet_window(window.label())?;
+    window
+        .set_size(layout::size(window.app_handle(), pet))
+        .map_err(|e| e.to_string())
 }
 
 fn open_pet(app: &AppHandle, slot: usize, pet: &Pet) -> tauri::Result<()> {
-    let monitor = app
-        .get_webview_window(MAIN)
-        .and_then(|main| main.current_monitor().ok().flatten());
-    let url = WebviewUrl::App(format!("/?pet={}", pet.id).into());
+    let compat = compatibility_mode();
+    let mode = if compat { "&compat=1" } else { "" };
+    let url = WebviewUrl::App(format!("/?pet={}{mode}", pet.id).into());
+    let size = layout::size(app, pet);
     let window = WebviewWindowBuilder::new(app, pet.label, url)
         .title(pet.title)
-        .inner_size(WIDTH, HEIGHT)
-        .decorations(false)
-        .transparent(true)
+        .inner_size(size.width, size.height)
+        .decorations(compat)
+        .transparent(!compat)
         .shadow(false)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
-        .skip_taskbar(true)
-        .always_on_top(true)
+        .skip_taskbar(!compat)
+        .always_on_top(!compat)
         .accept_first_mouse(true)
         .focused(false)
-        .focusable(false)
+        .focusable(compat)
         .visible(false)
         .build()?;
-    if let Some(monitor) = monitor {
-        let area = monitor.work_area();
-        let position = initial_position(area.position, area.size, monitor.scale_factor(), slot);
-        // Wayland compositors can decline explicit positioning. Keep the
-        // window usable at the compositor's location in that case.
-        let _ = window.set_position(position);
-    }
+    // Positioning is best effort. A compositor can choose its own location.
+    let _ = layout::place(&window, slot, true);
     if let Err(error) = window.show() {
         let _ = window.destroy();
         return Err(error);
     }
+    layout::watch(&window, slot);
+    #[cfg(not(target_os = "linux"))]
+    input::watch(&window);
     Ok(())
+}
+
+fn show_pet(app: &AppHandle, slot: usize, pet: &Pet, visible: bool) -> tauri::Result<()> {
+    match (app.get_webview_window(pet.label), visible) {
+        (None, true) => open_pet(app, slot, pet),
+        (Some(view), true) => view.show(),
+        (Some(view), false) => {
+            layout::remember(&view, pet);
+            view.destroy()
+        }
+        (None, false) => Ok(()),
+    }
+}
+
+fn recall(app: &AppHandle) -> tauri::Result<()> {
+    // Do not resurrect a deliberately hidden pet when rearranging the rest.
+    for (slot, pet) in PETS.iter().enumerate() {
+        if let Some(view) = app.get_webview_window(pet.label) {
+            if !view.is_visible()? {
+                continue;
+            }
+            input::interact(&view, false).map_err(std::io::Error::other)?;
+            layout::place(&view, slot, false)?;
+            if compatibility_mode() {
+                view.unminimize()?;
+                view.set_focus()?;
+            }
+        }
+    }
+    notify_main(app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn recall_pets(
+    window: WebviewWindow,
+    changes: State<'_, Mutex<()>>,
+) -> Result<(), String> {
+    if window.label() != MAIN {
+        return Err("仅主窗口可同时找回精灵".into());
+    }
+    let _guard = changes.lock().await;
+    recall(window.app_handle()).map_err(|e| e.to_string())
 }
 
 fn notify_main(app: &AppHandle) {
@@ -112,16 +176,7 @@ pub async fn set_pet_visible(
     let (slot, pet) = resolve_pet(window.label(), &pet_id, visible)?;
     let _guard = changes.lock().await;
     let app = window.app_handle();
-    match (app.get_webview_window(pet.label), visible) {
-        (None, true) => open_pet(app, slot, pet).map_err(|error| error.to_string())?,
-        (Some(pet_window), false) => {
-            // Release the WebView and its animation loop. Destruction also
-            // covers native closes and notifies the workbench below.
-            pet_window.destroy().map_err(|error| error.to_string())?;
-            return Ok(());
-        }
-        _ => return Ok(()),
-    }
+    show_pet(app, slot, pet, visible).map_err(|e| e.to_string())?;
     notify_main(app);
     Ok(())
 }
@@ -147,10 +202,15 @@ pub async fn list_visible_pets(
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if matches!(event, WindowEvent::Destroyed) {
         if window.label() == MAIN {
-            // No tray in the prototype. Closing the workbench must also
-            // close every floating window and terminate the app.
+            // Keep the same explicit quit path with or without a tray.
+            for pet in PETS {
+                if let Some(view) = window.app_handle().get_webview_window(pet.label) {
+                    layout::remember(&view, pet);
+                }
+            }
             window.app_handle().exit(0);
         } else if PETS.iter().any(|pet| pet.label == window.label()) {
+            input::clear(window.app_handle(), window.label());
             notify_main(window.app_handle());
         }
     }
@@ -159,7 +219,6 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tauri::PhysicalSize;
 
     #[test]
     fn only_the_workbench_can_open_pets_and_a_pet_can_only_close_itself() {
@@ -175,19 +234,9 @@ mod tests {
     }
 
     #[test]
-    fn pets_start_separated_on_a_scaled_monitor_left_of_primary() {
-        let origin = PhysicalPosition::new(-1920, -100);
-        let size = PhysicalSize::new(1920, 1080);
-        let first = initial_position(origin, size, 1.5, 0);
-        let second = initial_position(origin, size, 1.5, 1);
-        assert_eq!(first, PhysicalPosition::new(-300, 644));
-        assert_eq!(second, PhysicalPosition::new(-582, 644));
-    }
-
-    #[test]
-    fn tiny_work_area_keeps_the_upper_left_corner_reachable() {
-        let origin = PhysicalPosition::new(25, 42);
-        let size = PhysicalSize::new(180, 180);
-        assert_eq!(initial_position(origin, size, 2.0, 1), origin);
+    fn only_pet_windows_have_native_hit_controls() {
+        assert!(pet_window(MAIN).is_err());
+        assert!(pet_window("pet-codex").is_ok());
+        assert!(pet_window("unknown").is_err());
     }
 }

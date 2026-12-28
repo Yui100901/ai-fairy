@@ -1,0 +1,59 @@
+.identity { gap: 9px; }
+.identity h2, .badge span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.identity .app-name { margin-right: auto; }
+.edit, .recall { font-weight: 550; font-size: 13px; border-radius: 10px; padding: 6px 9px; }
+.edit { flex-shrink: 0; }
+.edit:hover { background: #ffffffa6; }
+.recall { color: #216b5e; margin-left: auto; margin-right: 10px; }
+.recall:hover { background: #e4f1ec; }
+.recall:disabled { cursor: auto; opacity: .55; }
+.badge { max-width: calc(100% - 6px); }
+.badge button { flex-shrink: 0; }
+.companion.compatible { background: var(--tint); }
+.companion .touch { touch-action: none; cursor: grab; }
+.companion .touch:active { cursor: grabbing; }
+.editor {
+  color: #27364a;
+  width: min(430px, 94vw);
+  max-height: 92vh;
+  padding: 22px 26px 24px;
+  border-radius: 24px;
+  border: 1px solid #e4e8ef;
+  box-shadow: 0 24px 96px #192b5038;
+}
+.editor::backdrop { background: #1c28434d; }
+.editor-heading, .editor-actions, .editor label, .choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.editor-heading { margin-bottom: 14px; }
+.editor-heading button { font-size: 22px; color: #607180; padding: 0 8px; }
+.editor fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+.editor label { font-size: 14px; margin: 13px 0; }
+.editor input, .editor select { color: inherit; font: inherit; accent-color: var(--accent); min-width: 0; }
+.editor input:not([type]), .editor select {
+  width: 65%; border: 1px solid #d7dfeb; background: #f9fafc; border-radius: 10px; padding: 8px 12px;
+}
+.editor input[type=range] { flex: 1; }
+.editor input[type=checkbox] { width: 18px; height: 18px; }
+.editor output { width: 3.3em; text-align: right; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0; }
+.choices button {
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 0;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 16px;
+  border: 2px solid transparent;
+}
+.choices button[aria-pressed=true] { border-color: var(--accent); }
+.editor details { padding: 12px 0; font-size: 13px; border-top: 1px solid #e5e9f1; }
+.editor summary { cursor: pointer; color: var(--accent); }
+.editor details p, .editor-actions small { font-size: 12px; color: #617185; line-height: 1.6; }
+.editor-actions { margin-top: 12px; }
+.editor-actions button { padding: 10px 24px; font-size: 14px; color: white; background: var(--accent); border-radius: 12px; }
+.config-note { background: #fff1df; color: #824216; font-size: 14px; border-radius: 14px; padding: 16px; margin-bottom: 18px; }
+.config-note button { margin-left: 12px; text-decoration: underline; }

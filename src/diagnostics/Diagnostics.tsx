@@ -1,0 +1,91 @@
+import { useState } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import './diagnostics.css'
+
+const runtimes = [
+  { id: 'codex', name: 'Codex', transport: 'App Server' },
+  { id: 'antigravity', name: 'Antigravity', transport: 'ACP' },
+] as const
+type Client = (typeof runtimes)[number]
+
+const labels = {
+  untested: '未检测', ready: '可用', missing: '未找到 CLI', failed: '检测失败',
+  timeout: '检测超时', unsupported: '暂不支持', network: '网络异常',
+  invalid: '未识别返回格式', signedOut: '需要登录', unverified: '隔离未验证，已关闭',
+}
+const logins = {
+  unknown: '未确认', signedOut: '需要登录', chatgpt: 'ChatGPT', apiKey: 'API Key',
+  other: '其他登录方式', signedIn: '已登录',
+}
+
+type Check = keyof typeof labels
+interface Report {
+  version: string | null
+  cli: Check
+  transport: Check
+  login: keyof typeof logins
+  quota: Check
+  chat: Check
+}
+
+function Row({ client, running }: { client: Client; running?: boolean }) {
+  const [report, setReport] = useState<Report>()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function probe(metadata: boolean) {
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    setReport(undefined)
+    try {
+      setReport(await invoke<Report>('probe_runtime', { runtime: client.id, metadata }))
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const rows = [
+    ['桌面程序', running == null ? '未检测' : running ? '运行中' : '未运行'],
+    ['CLI', report?.version ?? labels[report?.cli ?? 'untested']],
+    [client.transport, labels[report?.transport ?? 'untested']],
+    ['CLI 登录', logins[report?.login ?? 'unknown']],
+    ['查询额度', labels[report?.quota ?? 'untested']],
+    ['文字对话', labels[report?.chat ?? 'unverified']],
+  ] as const
+
+  return (
+    <section className="diagnostic-row" aria-label={client.name + ' 检测'} aria-busy={busy}>
+      <h3>{client.name}</h3>
+      <dl aria-live="polite">
+        {rows.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {report?.cli === 'missing' && <p>请检查系统 PATH。Windows 需要原生 exe。</p>}
+      {report?.login === 'signedOut' && <p>请在官方 CLI 中登录后重试。</p>}
+      {failed && <p role="alert">检测未完成，请稍后重试。</p>}
+      <div className="diagnostic-buttons">
+        <button disabled={busy} onClick={() => void probe(false)}>检测版本</button>
+        <button disabled={busy || report?.cli !== 'ready'} onClick={() => void probe(true)}>
+          检测登录与额度
+        </button>
+      </div>
+    </section>
+  )
+}
+
+interface Props { running?: Partial<Record<Client['id'], boolean>> }
+
+export function Diagnostics({ running }: Props) {
+  if (!isTauri()) return null
+  return (
+    <details className="diagnostics">
+      <summary>本机 AI 检测</summary>
+      <p>先检测版本。再点“检测登录与额度”会启动所选官方 CLI，可能联网读取当前登录和用量。仅显示可用性，不发送聊天或修改小屋的模拟额度。</p>
+      <div className="diagnostic-grid">
+        {runtimes.map(client => <Row key={client.id} client={client} running={running?.[client.id]} />)}
+      </div>
+    </details>
+  )
+}

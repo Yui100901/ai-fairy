@@ -1,6 +1,8 @@
 name: Desktop checks
 
 on:
+  # Manual runs exercise the macOS package separately from push and PR gates.
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -34,13 +36,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            format: deb
-          - os: windows-2022
-            format: nsis
-          - os: macos-15
-            format: dmg
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+            && '[{"os":"macos-15","format":"dmg"}]'
+            || '[{"os":"ubuntu-24.04","format":"deb"},{"os":"windows-2022","format":"nsis"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:

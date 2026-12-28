@@ -1,42 +1,40 @@
-import { useEffect, useReducer, useState } from 'react'
+import { useState } from 'react'
 import type { Desktop } from './desktop'
+import { Diagnostics } from './diagnostics/Diagnostics'
 import { Fairy } from './pet/Fairy'
-import { display, initialPreview, pets, previewReducer, type Pet } from './preview/model'
+import { usePreview } from './preview/usePreview'
 import { useWindows } from './preview/useWindows'
+import { ConfigNotice, Editor } from './profiles/Editor'
+import { appNames, type Profile } from './profiles/model'
+import { useProfiles } from './profiles/useProfiles'
+import './profiles/editor.css'
 
-interface HostProps { host?: Desktop }
+export { FloatingPet } from './pet/FloatingPet'
 
-function usePreview() {
-  const [state, send] = useReducer(previewReducer, initialPreview)
-  useEffect(() => {
-    if (!state.reaction || state.sleeping) return
-    const id = window.setTimeout(() => send({ type: 'settle' }), 2200)
-    return () => window.clearTimeout(id)
-  }, [state])
-  return { state, send, ...display(state) }
-}
-
-function PetCard({ pet, onToggle, visible, busy }: {
-  pet: Pet
+function PetCard({ pet, onToggle, onEdit, visible, busy }: {
+  pet: Profile
   onToggle?: () => void
+  onEdit?: () => void
   visible: boolean
   busy: boolean
 }) {
   const { state, send, pose, message } = usePreview()
   const low = state.remaining <= 10
   const petHead = () => send({ type: 'pet' })
+  const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
   return (
-    <article aria-label={pet.name} className={'card ' + pet.id}>
+    <article aria-label={pet.name} className={'card ' + pet.appearance}>
       <div className="meadow">
         <div className="identity">
-          <h2>{pet.name}</h2>
-          <span className="app-name">{pet.app}</span>
+          <h2 title={pet.name}>{pet.name}</h2>
+          <span className="app-name">{appNames[pet.app]}</span>
+          <button className="edit" onClick={onEdit} disabled={!onEdit} aria-label={'设置' + pet.name}>设置</button>
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
         <button className="touch" onClick={petHead} aria-label={'摸摸' + pet.name + '的头'}>
-          <Fairy petId={pet.id} pose={pose} size={186} />
+          <Fairy petId={pet.appearance} pose={muted ? 'idle' : pose} size={186} />
         </button>
-        <div className="bubble" role="status">{message}</div>
+        <div className="bubble" role="status">{!muted && message}</div>
       </div>
       <div className="controls">
         <div className={'quota' + (low ? ' low' : '')}>
@@ -61,55 +59,40 @@ function PetCard({ pet, onToggle, visible, busy }: {
   )
 }
 
-export function Workbench({ host }: HostProps) {
+export function Workbench({ host }: { host?: Desktop }) {
   const windows = useWindows(host)
+  const profiles = useProfiles(host?.profiles)
+  const [editing, setEditing] = useState<Profile>()
+  const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
   return (
     <main className="workbench">
       <header>
         <div className="brand"><i aria-hidden="true" /> AI Fairy</div>
-        <div className="mode"><i /> 离线体验</div>
+        {windows.recall && <button className="recall" onClick={windows.recall}
+          disabled={windows.busy || !windows.open.length}>找回桌面精灵</button>}
+        <div className="mode"><i /> 本地体验</div>
       </header>
       <div className="intro">
         <h1>精灵小屋</h1>
         <p>点一点小精灵，或试试额度快用完时的提醒。</p>
       </div>
+      <ConfigNotice {...profiles} />
       <section className="room" aria-label="我的精灵">
-        {pets.map(pet => (
-          <PetCard key={pet.id} pet={pet}
+        {profiles.snapshot.pets.map(pet => (
+          <PetCard key={pet.id + '/' + pet.generation} pet={pet}
             visible={windows.open.includes(pet.id)} busy={windows.busy}
+            onEdit={canEdit ? () => setEditing(pet) : undefined}
             onToggle={host ? () => void windows.toggle(pet.id) : undefined} />
         ))}
       </section>
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <footer>
-        <span>动作和额度仅在小屋内演示，未连接账号。</span>
-        <span>{host ? '拖动名牌移动桌宠，关闭主窗口退出。' : '在桌面版中可以召唤独立小窗。'}</span>
+        <span>小屋内的额度为模拟数据。</span>
+        <span>{host ? '拖动精灵或名牌可移动，关闭主窗口退出。' : '在桌面版中可以召唤独立小窗。'}</span>
       </footer>
-    </main>
-  )
-}
-
-export function FloatingPet({ pet, host }: { pet: Pet } & HostProps) {
-  const { send, pose } = usePreview()
-  const [failed, setFailed] = useState(false)
-  function attempt(task?: Promise<void>) {
-    setFailed(false)
-    void task?.catch(() => setFailed(true))
-  }
-  return (
-    <main className={'companion ' + pet.id} aria-label={pet.name}>
-      <button className="touch" onClick={() => send({ type: 'pet' })} aria-label={'摸摸' + pet.name + '的头'}>
-        <Fairy petId={pet.id} pose={pose} size={164} />
-      </button>
-      <div className="badge">
-        <span title="按住名牌拖动" onMouseDown={event => {
-          if (event.button === 0) {
-            event.preventDefault()
-            attempt(host?.drag())
-          }
-        }}>{failed ? '请回主窗口' : pet.name + ' · ' + pet.app}</span>
-        {host && <button aria-label={'收起' + pet.name} onClick={() => attempt(host.show(pet.id, false))}>×</button>}
-      </div>
+      <Diagnostics />
+      {editing && <Editor original={editing} persistent={!!host?.profiles}
+        onClose={() => setEditing(undefined)} onSave={profiles.save} />}
     </main>
   )
 }

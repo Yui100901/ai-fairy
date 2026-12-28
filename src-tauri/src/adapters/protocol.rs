@@ -1,0 +1,201 @@
+use super::{Check, Checked, Login, Report, Runtime};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+
+pub(super) fn version(bytes: &[u8]) -> Checked<String> {
+    // Do not return arbitrary suffixes: build IDs, paths and custom tags
+    // may contain personal data. Keep common pre-release numbers.
+    let text = std::str::from_utf8(bytes).map_err(|_| Check::Invalid)?;
+    for word in text.lines().next().unwrap_or("").split_whitespace() {
+        let version = word.trim_start_matches('v');
+        let (base, suffix) = version.split_once('-').unwrap_or((version, ""));
+        let number = |part: &str| {
+            !part.is_empty() && part.len() <= 5 && part.bytes().all(|c| c.is_ascii_digit())
+        };
+        if base.split('.').count() == 3 && base.split('.').all(number) {
+            if let Some(("alpha" | "beta" | "rc", n)) = suffix.split_once('.') {
+                if number(n) {
+                    return Ok(version.to_owned());
+                }
+            }
+            return Ok(base.to_owned());
+        }
+    }
+    Err(Check::Invalid)
+}
+
+pub(super) fn failure(bytes: &[u8]) -> Check {
+    let message = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    if [
+        "not logged in",
+        "not authenticated",
+        "unauthenticated",
+        "login required",
+    ]
+    .iter()
+    .any(|key| message.contains(key))
+    {
+        Check::SignedOut
+    } else if [
+        "network is unreachable",
+        "network error",
+        "connection refused",
+        "dns error",
+    ]
+    .iter()
+    .any(|key| message.contains(key))
+    {
+        Check::Network
+    } else if message.contains("api key") || message.contains("unsupported") {
+        Check::Unsupported
+    } else {
+        Check::Failed
+    }
+}
+
+fn valid_window(item: &Value) -> bool {
+    ["primary", "secondary"].iter().any(|name| {
+        item[name]["usedPercent"]
+            .as_f64()
+            .is_some_and(|n| (0.0..=100.0).contains(&n))
+    })
+}
+
+pub(super) fn codex_quota(result: &Value) -> Check {
+    let multi = result["rateLimitsByLimitId"].as_object();
+    if multi.is_some_and(|limits| limits.values().any(valid_window))
+        || valid_window(&result["rateLimits"])
+    {
+        Check::Ready
+    } else {
+        Check::Invalid
+    }
+}
+
+pub(super) fn agy_quota(bytes: &[u8]) -> Checked<Check> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| Check::Invalid)?;
+    if value["status"] != "SUCCESS" {
+        return Err(failure(bytes));
+    }
+    let groups = value
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+        .ok_or(Check::Invalid)?;
+    let available = groups.iter().any(|group| {
+        group["buckets"].as_array().is_some_and(|buckets| {
+            buckets.iter().any(|bucket| {
+                bucket["remaining_fraction"]
+                    .as_f64()
+                    .is_some_and(|n| (0.0..=1.0).contains(&n))
+                    || bucket["remaining_count"].is_u64()
+            })
+        })
+    });
+    Ok(if available {
+        Check::Ready
+    } else {
+        Check::Unsupported
+    })
+}
+
+async fn send(writer: &mut (impl AsyncWrite + Unpin), message: Value) -> Checked<()> {
+    let mut bytes = message.to_string().into_bytes();
+    bytes.push(b'\n');
+    writer.write_all(&bytes).await.map_err(|_| Check::Failed)?;
+    writer.flush().await.map_err(|_| Check::Failed)
+}
+
+async fn reply(reader: &mut (impl AsyncBufRead + Unpin), expected: u64) -> Checked<Value> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        reader
+            .read_until(b'\n', &mut line)
+            .await
+            .map_err(|_| Check::Failed)?;
+        if line.last() != Some(&b'\n') {
+            return Err(Check::Invalid);
+        }
+        let mut value: Value = serde_json::from_slice(&line).map_err(|_| Check::Invalid)?;
+        if value.get("method").is_some() {
+            // Ignore notifications, refuse to service any inbound request.
+            if value.get("id").is_some() {
+                return Err(Check::Unverified);
+            }
+            continue;
+        }
+        if value["id"] != expected {
+            return Err(Check::Invalid);
+        }
+        if let Some(error) = value.get("error") {
+            return Err(match error["code"].as_i64() {
+                Some(-32601) => Check::Unsupported,
+                Some(401) => Check::SignedOut,
+                _ => failure(&line),
+            });
+        }
+        if !value["result"].is_object() {
+            return Err(Check::Invalid);
+        }
+        return Ok(value["result"].take());
+    }
+}
+
+// Only fixed diagnostic methods. A successful handshake does not prove a
+// tool-free chat session. No session, thread, turn or authorization is opened.
+pub(super) async fn handshake(
+    runtime: Runtime,
+    mut input: impl AsyncWrite + Unpin,
+    mut output: impl AsyncBufRead + Unpin,
+    report: &mut Report,
+) -> Checked<()> {
+    let client = json!({"name":"ai_fairy","version":env!("CARGO_PKG_VERSION")});
+    let initialize = match runtime {
+        Runtime::Codex => json!({"id":1,"method":"initialize","params":{"clientInfo":client}}),
+        Runtime::Antigravity => json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{
+            "clientInfo":client,"protocolVersion":1,"clientCapabilities":{"fs": {
+                "readTextFile": false, "writeTextFile":false
+            }, "terminal":false}
+        }}),
+    };
+    send(&mut input, initialize).await?;
+    let info = reply(&mut output, 1).await?;
+    if matches!(runtime, Runtime::Antigravity) {
+        if info["protocolVersion"] != 1 || !info["agentCapabilities"].is_object() {
+            return Err(Check::Unsupported);
+        }
+        report.transport = Check::Ready;
+        return Ok(());
+    }
+    if !info["userAgent"].is_string() {
+        return Err(Check::Invalid);
+    }
+    send(&mut input, json!({"method":"initialized","params":{}})).await?;
+    report.transport = Check::Ready;
+    send(
+        &mut input,
+        json!({"id":2,"method":"account/read","params":{"refreshToken":false}}),
+    )
+    .await?;
+    let payload = reply(&mut output, 2).await?;
+    let account = payload.get("account").ok_or(Check::Invalid)?;
+    if account.is_null() {
+        return Err(Check::SignedOut);
+    }
+    report.login = match account["type"].as_str() {
+        Some("chatgpt") => Login::Chatgpt,
+        Some("apiKey") => Login::ApiKey,
+        Some(_) => Login::Other,
+        None => return Err(Check::Invalid),
+    };
+    if report.login != Login::Chatgpt {
+        return Err(Check::Unsupported);
+    }
+    send(
+        &mut input,
+        json!({"id":3,"method":"account/rateLimits/read"}),
+    )
+    .await?;
+    report.quota = codex_quota(&reply(&mut output, 3).await?);
+    Ok(())
+}

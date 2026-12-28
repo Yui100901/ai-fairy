@@ -118,9 +118,8 @@ h2 { font-size: 20px; letter-spacing: 1px; }
 .touch:active { transform: translateY(2px); }
 .bubble {
   position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 47px;
+  right: 9px;
   color: var(--accent);
   background: #fff;
   border-radius: 12px;
@@ -174,7 +173,6 @@ footer { margin: 17px 0 0; color: #687488; font-size: 12px; gap: 6px; flex-wrap:
   .controls { padding: 13px 12px; }
   .actions { gap: 5px; }
   .actions button { font-size: 13px; }
-  .bubble { top: 48px; left: auto; right: 8px; transform: none; }
 }
 @media (max-width: 530px) {
   .room { grid-template-columns: 1fr; }
