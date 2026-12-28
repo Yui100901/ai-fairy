@@ -6,7 +6,7 @@
 
 打开桌面版主窗口的“本机 AI 检测”。桌面程序是否运行、命令行程序是否存在、协议能否握手、登录、查额和对话分别展示。只有将精灵设为跟随对应软件才会检查桌面进程，未启用或暂时无法判断时显示“未检测”。浏览器预览没有本机权限，隐藏此入口。
 
-1. 点击某一行的“检测版本”。对本机候选执行 `--version`，显示来源和版本。Windows 开发版优先查找 [Codex 桌面版附带的程序](windows-codex.md)，保留系统 PATH。也可手动选择可信运行时或恢复自动查找。
+1. 点击某一行的“检测版本”。对本机候选执行 `--version`，显示来源和版本。Windows 开发版优先查找 [Codex 桌面版附带的程序](windows-codex.md)，支持 [Antigravity IDE 和 DSH 安装入口](provider-discovery.md)，保留系统 PATH。多个候选并存时先检查帮助信息。也可手动选择可信运行时或恢复自动查找。
 2. 用户再次点击“检测登录与额度”才启动官方程序进行协议探测。此步可能通过官方 CLI 联网。先复核版本和 `--help` 中的子命令，避免旧版 CLI 把未知参数当作提示词。仅展示可用性，不能用来判断真实剩余次数。
 3. 登录失效时在官方程序登录，再重新检测。CLI 登录与桌面登录不保证相同。检测结果仅保存在当前界面，重测丢弃旧值。官方应用自身的数据处理仍依其设置。
 4. 对话保持关闭。检测不创建工作线程、会话或模型请求，不处理工具请求。显示协议可用只表示握手格式已确认。
@@ -30,7 +30,7 @@
 | [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) | 只协商 [ACP 初始化](https://agentclientprotocol.com/protocol/initialization)，不提供终端和文件操作能力 | 协议版本须为 1，必须返回能力对象。客户端不提供工具不能证明代理内部无工具 |
 | [Antigravity usage](https://antigravity.google/docs/cli/commands/usage/) | 使用 `agy usage --json`，独立于 ACP 成功与否 | 暂按[公开样例](https://ai.win10.support/antigravity-desktop-2-37-0-cli-1-5-22-updates/)识别分组和额度窗。比例和次数均有合成样本，未知格式返回未识别，待真实版本核实 |
 
-在仓库根运行 `pnpm exec vitest run src/diagnostics` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked adapters::`。前端替身分别演示仅聊天、仅额度、两者均不可用。生产程序有独立的离线演示，真实消息通道仍然关闭。Rust 合成回放校验协议顺序、请求编号、无用户资料透传、异常回复和拒绝入站请求。每个运行时只允许一个检测在途，总超时 10 秒，单个子进程标准输出最多读取 256 KiB。探测进程从临时空目录启动，标准错误丢弃，无法识别的失败原因统一报错。
+在仓库根运行 `pnpm exec vitest run src/diagnostics` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked adapters::`。前端替身分别演示仅聊天、仅额度、两者均不可用。生产程序有独立的离线演示，真实消息通道仍然关闭。Rust 合成回放校验协议顺序、请求编号、无用户资料透传、异常回复和拒绝入站请求。每个运行时只允许一个检测在途，诊断总超时 10 秒，DSH 手动余额查询最多 40 秒。单个子进程标准输出最多读取 256 KiB。探测进程从临时空目录启动，仅 agy usage 额外读取最多 8 KiB 标准错误以分类失败原因，不保存或显示原文。
 
 ## 何时可以开放聊天
 

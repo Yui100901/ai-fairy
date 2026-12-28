@@ -107,7 +107,11 @@ pub(crate) async fn choose_runtime(
                 .set_parent(&window)
                 .set_title("选择受信任的官方命令行程序");
             #[cfg(windows)]
-            let picker = picker.add_filter("命令行程序", &["exe"]);
+            let picker = if runtime == Runtime::Dsh {
+                picker.add_filter("DeepSeek Harness 命令行程序", &["exe", "cmd"])
+            } else {
+                picker.add_filter("命令行程序", &["exe"])
+            };
             picker.blocking_pick_file()
         })
         .await
@@ -208,7 +212,7 @@ async fn pick(
     source: &mut Option<Source>,
 ) -> Result<Probe> {
     let mut error = Fault::Missing;
-    let compare = runtime == Runtime::Codex && paths.len() > 1;
+    let compare = paths.len() > 1;
     let mut legacy = None;
     for (path, origin) in paths.into_iter().take(8) {
         *source = Some(origin);
@@ -216,8 +220,8 @@ async fn pick(
         match version(processes, &probe).await {
             Ok(v) => {
                 probe.version = v;
-                // With several installations, prefer one with App Server
-                // capability. Do not open a second account after any RPC.
+                // With several installations, prefer one with the required
+                // command. Do not open a second account after any RPC.
                 if compare && origin != Source::Manual {
                     match timeout(
                         Duration::from_secs(2),

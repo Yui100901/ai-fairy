@@ -295,7 +295,7 @@ async fn signed_out_codex() {
     let probe = Probe::at(Runtime::Codex, path).unwrap();
     let root = probe.cwd.path();
     let clean = |args: &[&str], interactive| {
-        let mut cmd = command(&probe, args, interactive);
+        let mut cmd = command(&probe, args, interactive).unwrap();
         cmd.env_clear()
             .env("HOME", root)
             .env("CODEX_HOME", root)

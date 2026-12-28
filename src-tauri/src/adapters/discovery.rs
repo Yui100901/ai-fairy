@@ -12,7 +12,7 @@ mod packages;
 #[cfg(test)]
 mod tests;
 #[cfg(any(windows, test))]
-mod windows;
+pub(super) mod windows;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,7 +38,7 @@ fn absolute(path: &Path) -> bool {
 }
 
 #[cfg(any(windows, test))]
-fn same_windows_path(a: &Path, b: &Path) -> bool {
+pub(super) fn same_windows_path(a: &Path, b: &Path) -> bool {
     // Path components normalize mixed separators in PATH and desktop roots.
     a.components().count() == b.components().count()
         && a.components()
@@ -46,7 +46,7 @@ fn same_windows_path(a: &Path, b: &Path) -> bool {
             .all(|(x, y)| x.as_os_str().eq_ignore_ascii_case(y.as_os_str()))
 }
 
-fn on_search_path(dir: &Path, cwd: Option<&Path>) -> bool {
+pub(super) fn on_search_path(dir: &Path, cwd: Option<&Path>) -> bool {
     if !absolute(dir) {
         return false;
     }
@@ -84,6 +84,7 @@ pub(super) fn validate_manual(runtime: Runtime, path: &Path) -> bool {
     #[cfg(windows)]
     {
         windows::cli(runtime, path)
+            || (runtime == Runtime::Dsh && super::providers::is_dsh_launcher(path))
     }
     #[cfg(unix)]
     {
@@ -92,6 +93,42 @@ pub(super) fn validate_manual(runtime: Runtime, path: &Path) -> bool {
 }
 
 pub(super) fn candidates(runtime: Runtime) -> Vec<(PathBuf, Source)> {
+    if runtime == Runtime::Codex {
+        return native(runtime);
+    }
+    merge(super::providers::candidates(runtime), native(runtime))
+}
+
+fn merge(
+    installed: Vec<(PathBuf, Source)>,
+    native: Vec<(PathBuf, Source)>,
+) -> Vec<(PathBuf, Source)> {
+    let mut found: Vec<(PathBuf, Source)> = Vec::new();
+    // Keep local and desktop layouts first. Reserve space for native PATH
+    // executables even if many shell launcher markers are present.
+    let limit = if native.is_empty() { 8 } else { 7 };
+    for (path, source) in installed.into_iter().take(limit).chain(native) {
+        if found.iter().any(|(p, _)| {
+            #[cfg(windows)]
+            {
+                same_windows_path(p, &path)
+            }
+            #[cfg(unix)]
+            {
+                p == &path
+            }
+        }) {
+            continue;
+        }
+        found.push((path, source));
+        if found.len() == 8 {
+            break;
+        }
+    }
+    found
+}
+
+fn native(runtime: Runtime) -> Vec<(PathBuf, Source)> {
     let search = env::var_os("PATH").unwrap_or_default();
     let cwd = env::current_dir().ok();
     let dirs = env::split_paths(&search)

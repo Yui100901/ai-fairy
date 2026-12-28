@@ -109,3 +109,36 @@ it('shows the desktop runtime and forgets the result only on a confirmed runtime
     ['choose_runtime', { runtime: 'codex', clear: true }],
   ])
 })
+
+it('explains IDE quota support independently of ACP or chat', async () => {
+  const base = { cli: 'ready', version: '1.5.29', source: 'desktop', transport: 'unsupported' }
+  vi.mocked(invoke).mockResolvedValueOnce(base)
+    .mockResolvedValueOnce({ ...base, quota: 'unsupported' })
+    .mockResolvedValueOnce({ ...base, quota: 'ready' })
+  render(<Diagnostics />)
+  const agy = within(screen.getByLabelText('Antigravity 检测'))
+  fireEvent.click(agy.getByText('检测版本'))
+  await agy.findByText('IDE 配套程序')
+  fireEvent.click(agy.getByText('检测登录与额度'))
+  await agy.findByText(/登录方式无法通过 agy usage/)
+  fireEvent.click(agy.getByText('检测登录与额度'))
+  await agy.findByText(/已检测到模型组额度/)
+  expect(agy.getByText('ACP').nextElementSibling?.textContent).toBe('暂不支持')
+})
+
+it('distinguishes a missing DSH plugin, a different provider and opt-in balance query', async () => {
+  const base = { cli: 'ready', version: '1.2.3', source: 'desktop' }
+  vi.mocked(invoke).mockResolvedValueOnce(base)
+    .mockResolvedValueOnce({ ...base, quota: 'missing', dsh: { balancePlugin: false } })
+    .mockResolvedValueOnce({ ...base, quota: 'unsupported', dsh: { balancePlugin: true, accountProvider: false } })
+    .mockResolvedValueOnce({ ...base, quota: 'untested', dsh: { balancePlugin: true, accountProvider: true } })
+  render(<Diagnostics dsh />)
+  const dsh = within(screen.getByLabelText('DSH 检测'))
+  fireEvent.click(dsh.getByText('检测版本'))
+  await dsh.findByText('桌面版内置')
+  for (const label of [/未安装余额插件/, /当前供应商不支持/, /允许并手动查询余额/]) {
+    fireEvent.click(dsh.getByText('检测预设与权限'))
+    await dsh.findByText(label)
+  }
+  expect(vi.mocked(invoke).mock.calls.every(([method]) => method === 'probe_runtime')).toBe(true)
+})

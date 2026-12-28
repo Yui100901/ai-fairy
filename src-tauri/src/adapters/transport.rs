@@ -16,7 +16,7 @@ use std::{
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, ChildStdout},
+    process::{ChildStderr, ChildStdin, ChildStdout},
     sync::oneshot,
     time::timeout,
 };
@@ -41,10 +41,14 @@ impl Query {
     }
 }
 
-fn command(probe: &Probe, args: &[&str], interactive: bool) -> Command {
-    let mut cmd = Command::new(&probe.path);
+fn command(probe: &Probe, args: &[&str], interactive: bool) -> Result<Command, Fault> {
+    let mut cmd = super::providers::command(probe.runtime, &probe.path)?;
+    if probe.runtime == Runtime::Dsh {
+        cmd.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
+    }
     // Do not inherit an opt-in balance request from the parent environment.
     cmd.env_remove("AI_FAIRY_DSH_BALANCE")
+        .env_remove("AI_FAIRY_DSH_CLIENT_VERSION")
         .args(args)
         .current_dir(probe.cwd.path())
         .stdin(if interactive {
@@ -59,7 +63,7 @@ fn command(probe: &Probe, args: &[&str], interactive: bool) -> Command {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    cmd
+    Ok(cmd)
 }
 
 #[derive(Default)]
@@ -140,7 +144,25 @@ impl Lease {
     }
 }
 
-type Pipes = (Option<process::ChildStdin>, process::ChildStdout);
+type Pipes = (
+    Option<process::ChildStdin>,
+    process::ChildStdout,
+    Option<process::ChildStderr>,
+);
+type Streams = (Lease, Option<ChildStdin>, ChildStdout, Option<ChildStderr>);
+
+async fn bounded(pipe: impl tokio::io::AsyncRead, limit: u64) -> Result<Vec<u8>, Fault> {
+    let mut data = Vec::new();
+    tokio::pin!(pipe);
+    pipe.take(limit + 1)
+        .read_to_end(&mut data)
+        .await
+        .map_err(|_| Fault::Disconnected)?;
+    if data.len() as u64 > limit {
+        return Err(Fault::Invalid);
+    }
+    Ok(data)
+}
 
 // Child handles come only from Command::spawn below. Never look up a PID or
 // broadcast a signal to a group that could include the user's own client.
@@ -234,7 +256,7 @@ impl Processes {
                 let status = match cmd.spawn() {
                     Ok(mut child) => {
                         if let Some(out) = child.stdout.take() {
-                            let _ = started.send((child.stdin.take(), out));
+                            let _ = started.send((child.stdin.take(), out, child.stderr.take()));
                         }
                         supervise(&mut child, stopped, &clock, idle)
                     }
@@ -268,9 +290,9 @@ impl Processes {
         cmd: Command,
         cwd: Arc<TempDir>,
         idle: Duration,
-    ) -> Result<(Lease, Option<ChildStdin>, ChildStdout), Fault> {
+    ) -> Result<Streams, Fault> {
         let (mut lease, ready) = self.start(cmd, cwd, idle)?;
-        let (input, output) = match timeout(HANDSHAKE, ready).await {
+        let (input, output, diagnostic) = match timeout(HANDSHAKE, ready).await {
             Ok(Ok(pipes)) => pipes,
             Ok(Err(_)) => return Err(lease.wait().await.err().unwrap_or(Fault::Disconnected)),
             Err(_) => {
@@ -283,7 +305,11 @@ impl Processes {
             .transpose()
             .map_err(|_| Fault::Failed)?;
         let output = ChildStdout::from_std(output).map_err(|_| Fault::Failed)?;
-        Ok((lease, input, output))
+        let diagnostic = diagnostic
+            .map(ChildStderr::from_std)
+            .transpose()
+            .map_err(|_| Fault::Failed)?;
+        Ok((lease, input, output, diagnostic))
     }
 
     pub(super) async fn dsh(&self, probe: &Probe, balance: bool) -> Result<Connection, Fault> {
@@ -294,7 +320,7 @@ impl Processes {
             probe,
             &["--profile", "sdk-preset", "--patch", "./ai-fairy.patch.yml"],
             true,
-        );
+        )?;
         if balance {
             cmd.env("AI_FAIRY_DSH_BALANCE", "deepseek-account")
                 .env("AI_FAIRY_DSH_CLIENT_VERSION", &probe.version);
@@ -308,7 +334,7 @@ impl Processes {
             (Runtime::Antigravity, Runtime::Antigravity) => &["acp"],
             _ => return Err(Fault::Unsupported),
         };
-        self.connect(command(probe, args, true), probe.cwd.clone(), IDLE)
+        self.connect(command(probe, args, true)?, probe.cwd.clone(), IDLE)
             .await
     }
 
@@ -318,7 +344,7 @@ impl Processes {
         cwd: Arc<TempDir>,
         idle: Duration,
     ) -> Result<Connection, Fault> {
-        let (lease, input, output) = self.launch(cmd, cwd, idle).await?;
+        let (lease, input, output, _) = self.launch(cmd, cwd, idle).await?;
         Ok(Connection {
             lease,
             input: input.ok_or(Fault::Failed)?,
@@ -334,7 +360,21 @@ impl Processes {
         probe: &Probe,
         command_kind: Query,
     ) -> Result<Vec<u8>, Fault> {
-        let cmd = command(probe, command_kind.args(probe.runtime)?, false);
+        let mut cmd = command(probe, command_kind.args(probe.runtime)?, false)?;
+        if matches!(command_kind, Query::Usage) {
+            // Only agy usage reports some login failures exclusively on
+            // stderr. Bound that pipe separately. Never log or forward it.
+            cmd.stderr(Stdio::piped());
+            let data = self
+                .collect_with(
+                    cmd,
+                    probe.cwd.clone(),
+                    HANDSHAKE,
+                    super::antigravity::command_failure,
+                )
+                .await?;
+            return super::antigravity::normalize_usage(data, &probe.version);
+        }
         self.collect(cmd, probe.cwd.clone(), HANDSHAKE).await
     }
 
@@ -344,19 +384,32 @@ impl Processes {
         cwd: Arc<TempDir>,
         limit: Duration,
     ) -> Result<Vec<u8>, Fault> {
-        let (mut lease, _, output) = self.launch(cmd, cwd, IDLE).await?;
+        self.collect_with(cmd, cwd, limit, |bytes| protocol::failure(bytes).into())
+            .await
+    }
+
+    async fn collect_with(
+        &self,
+        cmd: Command,
+        cwd: Arc<TempDir>,
+        limit: Duration,
+        failure: fn(&[u8]) -> Fault,
+    ) -> Result<Vec<u8>, Fault> {
+        let (mut lease, _, output, diagnostic) = self.launch(cmd, cwd, IDLE).await?;
         let result = timeout(limit, async {
-            let mut bytes = Vec::new();
-            output
-                .take(MAX_BYTES + 1)
-                .read_to_end(&mut bytes)
-                .await
-                .map_err(|_| Fault::Disconnected)?;
-            if bytes.len() as u64 > MAX_BYTES {
-                return Err(Fault::Invalid);
-            }
+            let (bytes, diagnostic) = tokio::try_join!(bounded(output, MAX_BYTES), async {
+                match diagnostic {
+                    Some(pipe) => bounded(pipe, 8192).await,
+                    None => Ok(Vec::new()),
+                }
+            })?;
             if !lease.wait().await?.success() {
-                return Err(Fault::from(protocol::failure(&bytes)));
+                let reason = failure(&bytes);
+                return Err(if reason == Fault::Failed && !diagnostic.is_empty() {
+                    failure(&diagnostic)
+                } else {
+                    reason
+                });
             }
             Ok(bytes)
         })
@@ -506,6 +559,10 @@ mod tests {
         };
         let mut output = std::io::stdout().lock();
         match mode.as_str() {
+            "signed-out-stderr" => {
+                eprintln!("Error: Please sign in to view account usage. private@example.test");
+                process::exit(1);
+            }
             "failed" => {
                 writeln!(output, "not authenticated").unwrap();
                 output.flush().unwrap();
@@ -613,6 +670,32 @@ mod tests {
     }
 
     #[test]
+    fn fixed_queries_do_not_inherit_balance_requests_or_node_hooks() {
+        let cwd = Arc::new(tempfile::tempdir().unwrap());
+        let probe = Probe {
+            help: Default::default(),
+            path: cwd.path().join("dsh.exe"),
+            cwd,
+            version: String::new(),
+            runtime: Runtime::Dsh,
+        };
+        let cmd = command(&probe, &["--version"], false).unwrap();
+        assert_eq!(cmd.get_current_dir(), Some(probe.cwd.path()));
+        for key in [
+            "AI_FAIRY_DSH_BALANCE",
+            "AI_FAIRY_DSH_CLIENT_VERSION",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+        ] {
+            assert!(cmd.get_envs().any(|(k, v)| k == key && v.is_none()));
+        }
+        assert!(matches!(
+            Query::Usage.args(Runtime::Dsh),
+            Err(Fault::Unsupported)
+        ));
+    }
+
+    #[test]
     fn fixed_queries_reject_cross_runtime_usage() {
         for runtime in [Runtime::Codex, Runtime::Antigravity, Runtime::Dsh] {
             assert!(matches!(Query::Version.args(runtime), Ok(["--version"])));
@@ -716,6 +799,19 @@ mod tests {
     fn query_errors_and_output_bounds_are_checked_before_returning() {
         block_on(async {
             let processes = Processes::default();
+            let (mut cmd, dir) = fixture("signed-out-stderr");
+            cmd.stderr(Stdio::piped());
+            assert_eq!(
+                processes
+                    .collect_with(
+                        cmd,
+                        dir,
+                        HANDSHAKE,
+                        crate::adapters::antigravity::command_failure
+                    )
+                    .await,
+                Err(Fault::SignedOut)
+            );
             let (cmd, dir) = fixture("failed");
             assert!(matches!(
                 processes.collect(cmd, dir, HANDSHAKE).await,

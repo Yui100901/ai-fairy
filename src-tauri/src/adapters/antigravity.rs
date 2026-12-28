@@ -24,9 +24,17 @@ fn failure(error: &Value) -> Fault {
         .to_ascii_lowercase()
         .replace(['_', '-'], " ");
     let mentions = |words: &[&str]| words.iter().any(|s| diagnostic.contains(s));
-    if mentions(&["agent platform", "quota unavailable"]) {
+    if mentions(&[
+        "agent platform",
+        "quota unavailable",
+        "no quota summary",
+        "unknown command",
+        "unknown flag",
+    ]) {
         Fault::Unsupported
-    } else if mentions(&["enterprise", "google cloud"]) {
+    } else if mentions(&["please sign in", "authentication failed"]) {
+        Fault::SignedOut
+    } else if mentions(&["enterprise", "google cloud", "contact your administrator"]) {
         Fault::Restricted
     } else if mentions(&[
         "resource exhausted",
@@ -41,6 +49,14 @@ fn failure(error: &Value) -> Fault {
     } else {
         super::protocol::failure(diagnostic.as_bytes()).into()
     }
+}
+
+// agy can exit nonzero with a structured error on stdout. Never turn
+// a nonzero exit into success, even if it also printed some quota rows.
+pub(super) fn command_failure(bytes: &[u8]) -> Fault {
+    let error = serde_json::from_slice(bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(bytes).into_owned()));
+    failure(&error)
 }
 
 // Pass only short quota labels to the UI. Descriptions and the raw response
@@ -71,17 +87,50 @@ fn reset(value: &Value) -> Option<u64> {
         .then_some(millis)
 }
 
+// Before 1.5.28 agy could encode missing counts as zero. Normalize that
+// ambiguity once so diagnostics and quota alerts agree. Preserve true 0%.
+pub(super) fn normalize_usage(bytes: Vec<u8>, version: &str) -> Result<Vec<u8>, Fault> {
+    let mut parts = version
+        .split('.')
+        .map(|n| n.parse::<u32>().unwrap_or_default());
+    let build = (parts.next(), parts.next(), parts.next());
+    if build >= (Some(1), Some(5), Some(28)) {
+        return Ok(bytes);
+    }
+    let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Fault::Invalid)?;
+    if let Some(groups) = value
+        .pointer_mut("/command/data/groups")
+        .and_then(Value::as_array_mut)
+    {
+        for group in groups {
+            if let Some(buckets) = group.get_mut("buckets").and_then(Value::as_array_mut) {
+                for bucket in buckets {
+                    if bucket["remaining_amount"].as_f64() == Some(0.) {
+                        bucket["remaining_amount"] = Value::Null;
+                    }
+                }
+            }
+        }
+    }
+    serde_json::to_vec(&value).map_err(|_| Fault::Invalid)
+}
+
 fn remaining(bucket: &Value) -> (&'static str, Option<f64>) {
     let fraction = bucket["remaining_fraction"]
         .as_f64()
         .filter(|v| (0.0..=1.0).contains(v));
     if let Some(value) = fraction {
         ("percent", Some(value * 100.0))
-    } else if bucket.get("remaining_count").is_some() || bucket["unit"] == "count" {
-        let count = bucket["remaining_count"]
-            .as_u64()
-            .filter(|v| *v <= 9_007_199_254_740_991);
-        ("count", count.map(|n| n as f64))
+    } else if let Some(amount) = bucket
+        .get("remaining_amount")
+        .or_else(|| bucket.get("remaining_count"))
+    {
+        let count = amount
+            .as_f64()
+            .filter(|v| (0.0..=9_007_199_254_740_991.0).contains(v) && v.fract() == 0.);
+        ("count", count)
+    } else if bucket["unit"] == "count" {
+        ("count", None)
     } else {
         ("percent", None)
     }
@@ -114,10 +163,13 @@ fn usage(bytes: &[u8]) -> Result<Vec<QuotaItem>, Fault> {
     };
     let mut seen = HashSet::new();
     let mut rows = Vec::new();
+    let mut info_only = false;
+    let mut disabled = false;
     for (i, group) in groups.iter().enumerate() {
         let Some(buckets) = group["buckets"].as_array() else {
             continue;
         };
+        info_only |= buckets.is_empty();
         let title = label(&group["name"])
             .or_else(|| label(&group["id"]))
             .map(str::to_owned)
@@ -125,6 +177,10 @@ fn usage(bytes: &[u8]) -> Result<Vec<QuotaItem>, Fault> {
         let key = label(&group["id"]).unwrap_or(&title);
         for (j, bucket) in buckets.iter().enumerate() {
             if !bucket.is_object() {
+                continue;
+            }
+            if bucket["disabled"] == true {
+                disabled = true;
                 continue;
             }
             let window = label(&bucket["window"])
@@ -154,9 +210,30 @@ fn usage(bytes: &[u8]) -> Result<Vec<QuotaItem>, Fault> {
         }
     }
     if rows.is_empty() {
+        if disabled {
+            return Err(Fault::Restricted);
+        }
+        if !info_only {
+            return Err(Fault::Invalid);
+        }
+        // Workspace can return a successful command with descriptions only.
+        return Err(match failure(&result) {
+            Fault::Failed => Fault::Unsupported,
+            other => other,
+        });
+    }
+    if !rows.iter().any(|row| row.remaining.is_some()) {
         return Err(Fault::Unsupported);
     }
     Ok(rows)
+}
+
+pub(super) fn availability(bytes: &[u8]) -> super::Checked<super::Check> {
+    match usage(bytes) {
+        Ok(_) => Ok(super::Check::Ready),
+        Err(Fault::Unsupported) => Ok(super::Check::Unsupported),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(super) async fn quota(
@@ -511,6 +588,77 @@ mod tests {
                 serde_json::to_vec(&json!({"status":"ERROR","error":{"message":message}})).unwrap();
             assert_eq!(usage(&bytes).err(), Some(expected));
         }
+    }
+
+    #[test]
+    fn usage_and_diagnostics_agree_on_visibility_errors_and_real_zero() {
+        use super::super::Check;
+        let valid = sample(json!([
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.9978},
+            ]},
+            {"name":"Other","description":"Contact your administrator","buckets":[]}
+        ]));
+        assert_eq!(availability(&valid), Ok(Check::Ready));
+        let rows = usage(&valid).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].remaining, Some(0.0));
+        assert!((rows[1].remaining.unwrap() - 99.78).abs() < 1e-9);
+        for (groups, expected) in [
+            (
+                json!([{"name":"Workspace","description":"Contact your administrator","buckets":[]}]),
+                Err(Check::Restricted),
+            ),
+            (json!([{"buckets":[]}]), Ok(Check::Unsupported)),
+            (
+                json!([{"buckets":[{"remaining_fraction":1.005}]}]),
+                Ok(Check::Unsupported),
+            ),
+            (json!([{"moved":[]}]), Err(Check::Invalid)),
+        ] {
+            let bytes = sample(groups);
+            assert_eq!(availability(&bytes), expected);
+            assert!(usage(&bytes).is_err());
+        }
+        let other = br#"{"status":"SUCCESS","command":{"name":"chat","data":{"groups":[]}}}"#;
+        assert_eq!(availability(other), Err(Check::Invalid));
+        for (code, expected) in [
+            (401, Fault::SignedOut),
+            (403, Fault::Restricted),
+            (429, Fault::Quota),
+        ] {
+            let error = json!({"status":"ERROR","error":{"code":code}}).to_string();
+            assert_eq!(command_failure(error.as_bytes()), expected);
+            assert_eq!(usage(error.as_bytes()), Err(expected));
+        }
+        assert_eq!(
+            command_failure(b"unknown command usage"),
+            Fault::Unsupported
+        );
+    }
+
+    #[test]
+    fn counts_preserve_real_zero_but_exclude_disabled_and_legacy_placeholders() {
+        let bytes = sample(json!([{"buckets":[
+            {"id":"empty","remaining_amount":0},
+            {"id":"real","remaining_amount":12},
+            {"id":"hidden","remaining_amount":40,"disabled":true},
+            {"id":"fraction","remaining_fraction":0}
+        ]}]));
+        for (version, expected) in [("1.5.27", None), ("1.5.28", Some(0.)), ("1.6.0", Some(0.))] {
+            let rows = usage(&normalize_usage(bytes.clone(), version).unwrap()).unwrap();
+            assert_eq!(rows.len(), 3);
+            assert_eq!((rows[0].unit, rows[0].remaining), ("count", expected));
+            assert_eq!(rows[1].remaining, Some(12.));
+            assert_eq!(rows[2].remaining, Some(0.));
+        }
+        assert_eq!(
+            usage(&sample(
+                json!([{"buckets":[{"disabled":true,"remaining_fraction":0}]}])
+            )),
+            Err(Fault::Restricted)
+        );
     }
 
     struct Script {

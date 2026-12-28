@@ -95,29 +95,7 @@ pub(super) fn codex_quota(result: &Value) -> Check {
 }
 
 pub(super) fn agy_quota(bytes: &[u8]) -> Checked<Check> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| Check::Invalid)?;
-    if value["status"] != "SUCCESS" {
-        return Err(failure(bytes));
-    }
-    let groups = value
-        .pointer("/command/data/groups")
-        .and_then(Value::as_array)
-        .ok_or(Check::Invalid)?;
-    let available = groups.iter().any(|group| {
-        group["buckets"].as_array().is_some_and(|buckets| {
-            buckets.iter().any(|bucket| {
-                bucket["remaining_fraction"]
-                    .as_f64()
-                    .is_some_and(|n| (0.0..=1.0).contains(&n))
-                    || bucket["remaining_count"].is_u64()
-            })
-        })
-    });
-    Ok(if available {
-        Check::Ready
-    } else {
-        Check::Unsupported
-    })
+    super::antigravity::availability(bytes)
 }
 
 pub(super) trait Wire {

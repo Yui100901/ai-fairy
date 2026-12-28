@@ -214,7 +214,13 @@ pub(crate) async fn read_quota(
         (Runtime::Codex, Some(id)) => Some(window.state::<super::watch::Watches>().claim(id)?),
         _ => None,
     };
-    let result = timeout(HANDSHAKE, async {
+    // The opt-in DSH balance plugin has its own 30-second deadline.
+    let deadline = if runtime == Runtime::Dsh {
+        std::time::Duration::from_secs(40)
+    } else {
+        HANDSHAKE
+    };
+    let result = timeout(deadline, async {
         let processes = pool.as_deref().unwrap_or(&processes);
         let mut probe = super::locations::resolve(
             super::locations::dir(&window)?,

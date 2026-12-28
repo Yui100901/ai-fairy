@@ -228,6 +228,8 @@ pub(super) async fn inspect(
         Check::Missing
     } else if !hello.capabilities.account_provider {
         Check::Unsupported
+    } else if matches!(hello.login, Presence::SignedOut) {
+        Check::SignedOut
     } else {
         Check::Untested
     };

@@ -9,7 +9,7 @@ use std::{
 };
 
 #[cfg(windows)]
-fn local(path: &Path) -> bool {
+pub(in crate::adapters) fn local(path: &Path) -> bool {
     local_disk_tree(path, 0)
 }
 
@@ -56,11 +56,11 @@ fn local_disk_tree(path: &Path, depth: u8) -> bool {
 }
 
 #[cfg(not(windows))]
-fn local(path: &Path) -> bool {
+pub(in crate::adapters) fn local(path: &Path) -> bool {
     absolute(path) && path.ancestors().all(|p| !p.is_symlink())
 }
 
-pub(super) fn cli(runtime: Runtime, path: &Path) -> bool {
+pub(in crate::adapters) fn cli(runtime: Runtime, path: &Path) -> bool {
     let expected = format!("{}.exe", name(runtime));
     if !path
         .file_name()
@@ -80,12 +80,12 @@ pub(super) fn cli(runtime: Runtime, path: &Path) -> bool {
     {
         return false;
     }
-    console_subsystem(path).unwrap_or(false)
+    subsystem(path, 3).unwrap_or(false)
 }
 
 // Read only fixed header fields, never load the image. The Windows subsystem
 // is at offset 68 in both PE32 and PE32+ optional headers (Microsoft PE/COFF).
-fn console_subsystem(path: &Path) -> std::io::Result<bool> {
+pub(in crate::adapters) fn subsystem(path: &Path, expected: u16) -> std::io::Result<bool> {
     let mut file = fs::File::open(path)?;
     let mut dos = [0; 64];
     file.read_exact(&mut dos)?;
@@ -99,7 +99,7 @@ fn console_subsystem(path: &Path) -> std::io::Result<bool> {
     Ok(&pe[..4] == b"PE\0\0"
         && u16::from_le_bytes([pe[20], pe[21]]) >= 70
         && matches!(u16::from_le_bytes([pe[24], pe[25]]), 0x10b | 0x20b)
-        && u16::from_le_bytes([pe[92], pe[93]]) == 3) // IMAGE_SUBSYSTEM_WINDOWS_CUI
+        && u16::from_le_bytes([pe[92], pe[93]]) == expected)
 }
 
 pub(super) struct Candidates {
