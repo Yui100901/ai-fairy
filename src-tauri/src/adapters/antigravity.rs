@@ -665,6 +665,7 @@ mod tests {
     #[tokio::test]
     async fn uncertified_driver_rejects_before_launch_or_submit() {
         let probe = Probe {
+            help: Default::default(),
             runtime: Runtime::Antigravity,
             path: std::path::PathBuf::from("does-not-exist"),
             cwd: std::sync::Arc::new(tempfile::tempdir().unwrap()),

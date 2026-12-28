@@ -141,6 +141,9 @@ pub(crate) async fn choose_runtime(
     async_runtime::spawn_blocking(move || save(&dir, runtime, choice.as_deref()))
         .await
         .map_err(|_| Fault::Failed)??;
+    if runtime == Runtime::Codex {
+        app.state::<super::watch::Watches>().clear(None);
+    }
     app.state::<session::Sessions>()
         .account_changed(runtime, None);
     Ok(true)
@@ -205,17 +208,40 @@ async fn pick(
     source: &mut Option<Source>,
 ) -> Result<Probe> {
     let mut error = Fault::Missing;
+    let compare = runtime == Runtime::Codex && paths.len() > 1;
+    let mut legacy = None;
     for (path, origin) in paths.into_iter().take(8) {
         *source = Some(origin);
         let mut probe = Probe::at(runtime, path)?;
         match version(processes, &probe).await {
             Ok(v) => {
                 probe.version = v;
+                // With several installations, prefer one with App Server
+                // capability. Do not open a second account after any RPC.
+                if compare && origin != Source::Manual {
+                    match timeout(
+                        Duration::from_secs(2),
+                        super::bridge::prepare(processes, &mut probe, false),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => (),
+                        Ok(Err(Fault::Cancelled)) => return Err(Fault::Cancelled),
+                        _ => {
+                            legacy.get_or_insert((probe, origin));
+                            continue;
+                        }
+                    }
+                }
                 return Ok(probe);
             }
             Err(Fault::Cancelled) => return Err(Fault::Cancelled),
             Err(e) => error = e,
         }
+    }
+    if let Some((probe, origin)) = legacy {
+        *source = Some(origin);
+        return Ok(probe);
     }
     Err(error)
 }

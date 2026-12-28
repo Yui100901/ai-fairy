@@ -132,12 +132,20 @@ impl Wire for Connection {
         self.recv().await.map_err(Check::from)
     }
 }
+// A routing-ready event refers to the same authenticated owner. Older
+// versions omit the reason; treat all ambiguous changes as invalidations.
+pub(super) fn account_changed(value: &Value) -> bool {
+    value["method"] == "account/updated"
+        && !(value["params"]["authMode"] == "chatgpt"
+            && value["params"]["reason"] == "workspaceRoutingReady")
+}
+
 pub(super) async fn reply(wire: &mut impl Wire, expected: u64) -> Checked<Value> {
     loop {
         let mut value = wire.receive().await?;
         if value.get("method").is_some() {
             // Ignore notifications, refuse to service any inbound request.
-            if expected > 2 && value["method"] == "account/updated" {
+            if expected > 2 && account_changed(&value) {
                 return Err(Check::SignedOut);
             }
             if value.get("id").is_some() {
@@ -216,10 +224,30 @@ pub(super) async fn initialize(
     if report.login != Login::Chatgpt {
         return Err(Check::Unsupported);
     }
-    report.account_ref = payload["userId"]
-        .as_str()
-        .and_then(|id| super::account_ref(runtime, id));
+    report.account_ref = codex_ref(&payload);
     Ok(())
+}
+
+// Scope a user to the selected workspace where the server exposes a
+// routing ID. Without that ID a shared workspace is not safe to cache.
+// Never derive an identifier from email, display name or login secrets.
+fn codex_ref(payload: &Value) -> Option<String> {
+    let user = super::account_ref(Runtime::Codex, payload["userId"].as_str()?)?;
+    let account = &payload["account"];
+    let scope = &payload["workspaceRouting"]["chatgptAccountId"];
+    if !scope.is_null() {
+        let workspace = super::account_ref(Runtime::Codex, scope.as_str()?)?;
+        return super::account_ref(Runtime::Codex, &format!("{user}-{workspace}"));
+    }
+    if !account["workspaceName"].is_null()
+        || !matches!(
+            account["planType"].as_str(),
+            Some("free" | "go" | "plus" | "pro" | "prolite")
+        )
+    {
+        return None;
+    }
+    Some(user)
 }
 
 pub(super) async fn handshake(

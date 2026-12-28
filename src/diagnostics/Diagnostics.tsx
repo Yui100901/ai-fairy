@@ -11,7 +11,7 @@ type Client = (typeof runtimes)[number]
 
 const labels = {
   selectionMissing: '指定程序已失效', untested: '未检测', ready: '可用', missing: '未找到 CLI', failed: '检测失败',
-  timeout: '检测超时', unsupported: '暂不支持', network: '网络异常',
+  disconnected: '运行时已断开', timeout: '检测超时', unsupported: '暂不支持', network: '网络异常',
   restricted: '账号或组织权限受限', quota: '额度受限',
   invalid: '未识别返回格式', signedOut: '需要登录', unverified: '隔离未验证，已关闭',
 }

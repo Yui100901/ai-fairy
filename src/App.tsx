@@ -232,7 +232,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </div>
       <div id="alerts" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>提醒与状态</h2>}
-        <QuotaPanel pets={pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
+        <QuotaPanel loading={profiles.loading} pets={pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
           onView={(runtime, view) => {
             setBalances(old => ({ ...old, [runtime]: view }))

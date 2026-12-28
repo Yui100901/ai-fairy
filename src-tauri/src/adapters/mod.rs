@@ -8,6 +8,7 @@ mod dsh;
 pub(crate) mod locations;
 mod protocol;
 mod transport;
+pub(crate) mod watch;
 pub(crate) mod work;
 use ai_fairy::session::{self, Fault, Runtime};
 pub(crate) use transport::Processes;
@@ -35,6 +36,7 @@ enum Check {
     Timeout,
     Unsupported,
     Network,
+    Disconnected,
     Invalid,
     SignedOut,
     Unverified,
@@ -89,6 +91,7 @@ impl Default for Report {
 type Checked<T> = Result<T, Check>;
 
 struct Probe {
+    help: tokio::sync::OnceCell<Vec<u8>>,
     version: String,
     path: PathBuf,
     cwd: Arc<tempfile::TempDir>,
@@ -99,6 +102,7 @@ impl Probe {
     fn at(runtime: Runtime, path: PathBuf) -> Checked<Self> {
         Ok(Self {
             path,
+            help: Default::default(),
             version: String::new(),
             cwd: Arc::new(tempfile::tempdir().map_err(|_| Check::Failed)?),
             runtime,
@@ -115,22 +119,27 @@ impl Probe {
         result
     }
 
+    async fn help(&self, processes: &Processes) -> Result<&[u8], Fault> {
+        let help = self
+            .help
+            .get_or_try_init(|| processes.output(self, Query::Help))
+            .await?;
+        Ok(help.as_slice())
+    }
+
     async fn metadata(&self, processes: &Processes, report: &mut Report) -> Checked<()> {
         let runtime = self.runtime;
         // Older CLIs may interpret an unknown subcommand as a prompt.
-        let help = processes
-            .output(self, Query::Help)
-            .await
-            .map_err(Check::from)?;
+        let help = self.help(processes).await.map_err(Check::from)?;
         let supports = |name: &str| {
-            String::from_utf8_lossy(&help)
+            String::from_utf8_lossy(help)
                 .lines()
                 .any(|line| line.split_whitespace().next() == Some(name))
         };
         let rpc = match runtime {
             Runtime::Codex => "app-server",
             Runtime::Antigravity => "acp",
-            Runtime::Dsh => return dsh::inspect(processes, self, &help, report).await,
+            Runtime::Dsh => return dsh::inspect(processes, self, help, report).await,
         };
         if supports(rpc) {
             // A stalled ACP handshake must not consume the separate usage budget.
@@ -279,6 +288,7 @@ impl From<Check> for Fault {
             Check::SignedOut => Self::SignedOut,
             Check::Unsupported => Self::Unsupported,
             Check::Network => Self::Network,
+            Check::Disconnected => Self::Disconnected,
             Check::Invalid => Self::Invalid,
             Check::Unverified | Check::Restricted => Self::Restricted,
             Check::Quota => Self::Quota,
@@ -296,6 +306,7 @@ impl From<Fault> for Check {
             Fault::SignedOut => Self::SignedOut,
             Fault::Unsupported => Self::Unsupported,
             Fault::Network => Self::Network,
+            Fault::Disconnected => Self::Disconnected,
             Fault::Invalid => Self::Invalid,
             Fault::Restricted => Self::Restricted,
             Fault::Quota => Self::Quota,

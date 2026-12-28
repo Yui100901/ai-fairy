@@ -19,6 +19,7 @@ export interface Snapshot {
 
 export interface QuotaApi {
   read(runtime: PetId): Promise<Snapshot>
+  observe?(listener: (kind: 'account' | 'limits' | 'disconnected') => void): Promise<() => void>
   watch?(listener: (snapshot: Snapshot) => void): Promise<() => void>
 }
 

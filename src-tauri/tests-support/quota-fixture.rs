@@ -8,6 +8,7 @@ fn main() {
     let dir = env::current_exe().unwrap().parent().unwrap().to_owned();
     match a[0].as_str() {
         "--version" => return println!("codex-cli 1.2.3"),
+        "--help" if dir.ends_with("legacy") => return println!("Commands: old"),
         "--help" => return println!("Commands:\n  app-server   Start a local server"),
         _ => assert_eq!(a, ["app-server", "--listen", "stdio://"]),
     }
@@ -41,6 +42,7 @@ fn main() {
                 }
             }
             "account/rateLimits/read" => match mode.as_str() {
+                "network" => r#"{"id":3,"error":{"message":"network error"}}"#,
                 "denied" => r#"{"id":3,"error":{"code":403}}"#,
                 "invalid" => r#"{"id":3,"result":{"rateLimits":{"primary":{}}}}"#,
                 _ => {
@@ -49,7 +51,18 @@ fn main() {
             },
             _ => panic!("unexpected method"),
         };
+        if method == "account/rateLimits/read" && mode == "events" {
+            println!("{}", r#"{"method":"account/updated","params":{"authMode":"chatgpt","reason":"workspaceRoutingReady"}}"#);
+        }
         println!("{reply}");
+        if method == "account/rateLimits/read" {
+            if mode == "events" {
+                for event in ["account/rateLimits/updated", "account/updated", "account/rateLimits/updated"] {
+                    println!("{{\"method\":\"{event}\",\"params\":{{\"private\":true}}}}");
+                }
+            }
+            if mode == "disconnect" { return; }
+        }
         io::stdout().flush().unwrap();
     }
 }

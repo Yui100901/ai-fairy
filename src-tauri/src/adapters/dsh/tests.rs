@@ -165,6 +165,7 @@ async fn refuses_foreign_sessions_approvals_and_unsigned_builds() {
     );
     let processes = Processes::default();
     let probe = Probe {
+        help: Default::default(),
         path: "never-launched".into(),
         cwd: std::sync::Arc::new(tempfile::tempdir().unwrap()),
         runtime: Runtime::Dsh,

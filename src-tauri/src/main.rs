@@ -24,6 +24,7 @@ fn main() {
         .manage(tauri::async_runtime::Mutex::new(()))
         .manage(ai_fairy::session::Sessions::default())
         .manage(adapters::Processes::default())
+        .manage(adapters::watch::Watches::default())
         .manage(adapters::work::Work::default())
         .setup(|app| {
             let profiles = core::Profiles::open(app.path().app_config_dir()?);
@@ -56,6 +57,8 @@ fn main() {
             adapters::bridge::open_pet_chat,
             adapters::bridge::open_official_app,
             adapters::bridge::read_quota,
+            adapters::watch::watch_quota,
+            adapters::watch::stop_quota_watch,
             adapters::bridge::send_chat,
             adapters::bridge::cancel_chat,
             adapters::bridge::reset_chat,
@@ -94,6 +97,7 @@ fn main() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<ai_fairy::session::Sessions>().shutdown();
+                app.state::<adapters::watch::Watches>().clear(None);
                 app.state::<adapters::Processes>().shutdown();
                 app.state::<adapters::work::Work>().shutdown();
                 if let Some(voice) = app.try_state::<voice::Voice>() {
