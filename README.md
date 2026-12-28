@@ -36,9 +36,9 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 
 | 系统 | 本地构建 |
 | --- | --- |
-| Windows | `pnpm tauri build --ci --bundles nsis -- --locked` |
-| macOS | `pnpm tauri build --ci --bundles dmg -- --locked` |
-| Linux | `pnpm tauri build --ci --bundles deb -- --locked` |
+| Windows | `pnpm run package:nsis` |
+| macOS | `pnpm run package:dmg` |
+| Linux | `pnpm run package:deb` |
 
 [验证记录](docs/prototype.md)区分模拟测试、实际构建和需要真机复核的行为。打包不会创建 GitHub Release。
 

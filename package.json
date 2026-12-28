@@ -8,6 +8,9 @@
   "scripts": {
     "dev": "vite",
     "tauri": "tauri",
+    "package:deb": "tauri build --ci --bundles deb -- --locked",
+    "package:dmg": "tauri build --ci --bundles dmg -- --locked",
+    "package:nsis": "tauri build --ci --bundles nsis -- --locked",
     "build": "pnpm typecheck && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

@@ -35,7 +35,7 @@
 | `src-tauri/src/desktop` | 单实例、托盘、自启动、进程识别、窗口、显示器 | 仅匹配用户选择的程序，不读进程命令行中的对话内容 |
 | `src-tauri/src/core` | 精灵生命周期、绑定、消息归属、提醒去重、配置迁移 | 状态只在这里写入，向各窗口推送不可变快照 |
 | `src-tauri/src/adapters` | Codex、Antigravity、DSH 协议，独立管理子进程 | 子进程只走固定指令和标准输入输出，不开放模型代理端口 |
-| `src-tauri/src/packs` 与 `voice` | 导入校验、解码分片、麦克风与可选离线语音 | 使用本机数据目录，素材只作数据解析 |
+| `src-tauri/src/packs.rs` 与 `voice` | 导入校验、解码分片、麦克风与可选离线语音 | 使用本机数据目录，素材只作数据解析 |
 | `src/pet` | Canvas 2D、姿态选择、交互区、拖放、联动表演 | 不将逐帧更新送入 React 状态或跨进程接口 |
 | `src/panels` 与 `src/contracts` | React 设置、单个共享聊天面板、额度卡、类型定义 | 窗口只拿自身需要的数据，聊天正文按纯文本展示 |
 
