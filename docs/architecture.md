@@ -35,7 +35,7 @@
 | `src-tauri/src/desktop` | 单实例、托盘、自启动、进程识别、窗口、显示器 | 仅匹配用户选择的程序，不读进程命令行中的对话内容 |
 | `src-tauri/src/core` | 精灵生命周期、绑定、消息归属、提醒去重、配置迁移 | 状态只在这里写入，向各窗口推送不可变快照 |
 | `src-tauri/src/adapters` | Codex、Antigravity、DSH 协议，独立管理子进程 | 子进程只走固定指令和标准输入输出，不开放模型代理端口 |
-| `src-tauri/src/packs` 与 `voice` | 导入校验、解码分片、麦克风与可选离线语音 | 使用本机数据目录，素材只作数据解析 |
+| `src-tauri/src/packs.rs` 与 `voice` | 导入校验、解码分片、麦克风与可选离线语音 | 使用本机数据目录，素材只作数据解析 |
 | `src/pet` | Canvas 2D、姿态选择、交互区、拖放、联动表演 | 不将逐帧更新送入 React 状态或跨进程接口 |
 | `src/panels` 与 `src/contracts` | React 设置、单个共享聊天面板、额度卡、类型定义 | 窗口只拿自身需要的数据，聊天正文按纯文本展示 |
 
@@ -49,4 +49,4 @@
 
 前端采用 pnpm、TypeScript、Vitest 和 Testing Library。Rust 使用 Tokio 管理异步任务，Serde 校验协议与配置，使用 cargo test、rustfmt 和 Clippy。桌宠只调用按职责划分的 [Tauri capabilities](https://v2.tauri.app/security/capabilities/)，不对页面开放任意外部命令和任意文件路径。
 
-v0.0 先提供可重复构建的空壳和测试替身，补齐开发、构建、格式、类型和测试命令。原生窗口验收独立于前端单元测试。提交记录应附任务编号、验证环境、通过项、失败项与未测项。详细门槛见[验收手册](acceptance.md)。
+v0.0 原型的开发、构建和测试命令见 [README](../README.md)。窗口协调由 Rust 处理，前端的模拟额度和动作只存在于预览卡片中。原生窗口验收独立于前端单元测试。提交记录应附任务编号、验证环境、通过项、失败项与未测项。详细门槛见[验收手册](acceptance.md)。

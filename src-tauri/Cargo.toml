@@ -1,0 +1,18 @@
+[package]
+name = "ai-fairy"
+version = "0.0.1"
+edition = "2021"
+description = "AI Fairy desktop companion"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+png = "0.18"
+
+[dependencies]
+tauri = { version = "2.12.1", features = [] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
