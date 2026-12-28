@@ -49,4 +49,4 @@
 
 前端采用 pnpm、TypeScript、Vitest 和 Testing Library。Rust 使用 Tokio 管理异步任务，Serde 校验协议与配置，使用 cargo test、rustfmt 和 Clippy。桌宠只调用按职责划分的 [Tauri capabilities](https://v2.tauri.app/security/capabilities/)，不对页面开放任意外部命令和任意文件路径。
 
-v0.0 先提供可重复构建的空壳和测试替身，补齐开发、构建、格式、类型和测试命令。原生窗口验收独立于前端单元测试。提交记录应附任务编号、验证环境、通过项、失败项与未测项。详细门槛见[验收手册](acceptance.md)。
+v0.0 原型的开发、构建和测试命令见 [README](../README.md)。窗口协调由 Rust 处理，前端的模拟额度和动作只存在于预览卡片中。原生窗口验收独立于前端单元测试。提交记录应附任务编号、验证环境、通过项、失败项与未测项。详细门槛见[验收手册](acceptance.md)。

@@ -2,9 +2,45 @@
 
 开一个 AI，桌面就多一只小精灵。
 
-AI Fairy 是一款跨平台桌宠。你可以让小白跟随 Codex，让星星跟随 Antigravity。摸头、换装和双宠玩耍都在本机完成。想聊天时，选中一只打字或按住说话。额度快用完时，只有对应的精灵会举牌提醒。
+AI Fairy（AI精灵）是一款开发中的跨平台桌宠。计划让小白跟着 Codex 出现，让星星跟着 Antigravity 出现。用户可以给每只精灵换装、与它玩耍，或通过官方运行时对话和查看额度。
 
-**项目处于设计阶段。** 本仓库已整理开发方案与素材检查脚本，桌宠应用尚未实现。文档中的版本号是开发目标。
+**当前为 v0.0 离线原型。** 主界面可以分别摸头、打盹、模拟低额和恢复。桌面版提供两只独立小窗的召唤与收起。角色和图标由代码绘制。两款软件名只是演示绑定，程序不会读取账号、启动 CLI、调用模型或打开麦克风。跟随软件、托盘、穿透、外观导入和实际对话仍在[开发清单](docs/roadmap.md)中。
+
+## 运行原型
+
+前端使用 Node.js 24 和 pnpm 11.25.0。浏览器预览不要求 Rust 或桌面环境。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+打开 [localhost:1420](http://localhost:1420) 试试让星星打盹，再让小白演示低额。浏览器只能预览小屋。桌面版请先准备 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/) 和 rustup，在项目根目录运行下列命令。命令会自行启动前端，若已单独启用开发服务器，请先停止它。
+
+```sh
+pnpm tauri dev
+```
+
+点击两张卡片上的“召唤到桌面”。点击精灵可摸头，按住小窗名牌可拖动，名牌右侧可收起单只。关闭主窗口将退出所有小窗。小屋里的打盹与额度演示只影响预览卡片。窗口拖动、透明度与焦点仍需各系统实测。
+
+## 检查与构建
+
+```sh
+pnpm check
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
+```
+
+`pnpm check` 检查 Git 索引、运行 Vitest、检查 TypeScript 类型并构建前端。Rust 工具链由 `rust-toolchain.toml` 约束。选择对应平台的一条打包命令，产物默认位于 `src-tauri/target/release/bundle`，不要加入版本控制。
+
+| 系统 | 本地构建 |
+| --- | --- |
+| Windows | `pnpm tauri build --ci --bundles nsis -- --locked` |
+| macOS | `pnpm tauri build --ci --bundles dmg -- --locked` |
+| Linux | `pnpm tauri build --ci --bundles deb -- --locked` |
+
+[验证记录](docs/prototype.md)区分模拟测试、实际构建和需要真机复核的行为。打包不会创建 GitHub Release。
 
 ## 从这里开始
 
@@ -29,4 +65,4 @@ AI Fairy 是一款跨平台桌宠。你可以让小白跟随 Codex，让星星�
 node scripts/check-core.mjs
 ```
 
-脚本检查 Git 索引中的已跟踪及已暂存文件。未暂存的工作区改动不会参与本次检查。应用构建和启动命令将在 v0.0 脚手架落地时补充。
+脚本检查 Git 索引中的已跟踪及已暂存文件。未暂存的工作区改动不会参与本次检查。
