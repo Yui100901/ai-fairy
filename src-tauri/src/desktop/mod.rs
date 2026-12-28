@@ -3,6 +3,7 @@ mod layout;
 #[cfg(not(target_os = "linux"))]
 mod tray;
 
+use crate::core::Profiles;
 use tauri::{
     async_runtime::Mutex, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
@@ -117,7 +118,10 @@ fn open_pet(app: &AppHandle, slot: usize, pet: &Pet) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     // Positioning is best effort. A compositor can choose its own location.
-    let _ = layout::place(&window, slot, true);
+    if let Some(layout) = layout::Layout::capture(app) {
+        let saved = app.state::<Profiles>().position(pet.id);
+        let _ = window.set_position(layout.position(slot, saved.as_ref()));
+    }
     if let Err(error) = window.show() {
         let _ = window.destroy();
         return Err(error);
@@ -149,23 +153,54 @@ pub fn apply_visibility(app: &AppHandle, id: &str, visible: bool) -> Result<(), 
     Ok(())
 }
 
-fn recall(app: &AppHandle) -> tauri::Result<()> {
-    // Do not resurrect a deliberately hidden pet when rearranging the rest.
+// Rearrange existing, visible windows only. A window disappearing halfway
+// through a recall must not strand the other pet off screen.
+fn recall_visible<W>(
+    lookup: impl Fn(&str) -> Option<W>,
+    visible: impl Fn(&W) -> tauri::Result<bool>,
+    mut move_one: impl FnMut(usize, &W) -> tauri::Result<()>,
+) -> tauri::Result<()> {
+    let mut result = Ok(());
     for (slot, pet) in PETS.iter().enumerate() {
-        if let Some(view) = app.get_webview_window(pet.label) {
-            if !view.is_visible()? {
-                continue;
-            }
-            input::interact(&view, false).map_err(std::io::Error::other)?;
-            layout::place(&view, slot, false)?;
-            if compatibility_mode() {
+        let Some(view) = lookup(pet.label) else {
+            continue;
+        };
+        let moved =
+            visible(&view).and_then(|shown| if shown { move_one(slot, &view) } else { Ok(()) });
+        result = result.and(moved);
+    }
+    result
+}
+
+fn recall(app: &AppHandle) -> tauri::Result<()> {
+    let layout = layout::Layout::capture(app);
+    let result = recall_visible(
+        |label| app.get_webview_window(label),
+        WebviewWindow::is_visible,
+        |slot, view| {
+            let interaction = input::interact(view, false).map_err(std::io::Error::other);
+            if let Some(layout) = &layout {
+                view.set_position(layout.position(slot, None))?;
+            } else if compatibility_mode() {
                 view.unminimize()?;
                 view.set_focus()?;
             }
+            interaction?;
+            Ok(())
+        },
+    );
+    notify_main(app);
+    result
+}
+
+// Flush the final drag/recall even if the user quits before the debounce fires.
+fn quit(app: &AppHandle) {
+    for pet in PETS {
+        if let Some(view) = app.get_webview_window(pet.label) {
+            layout::remember(&view, pet);
         }
     }
-    notify_main(app);
-    Ok(())
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -229,12 +264,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if matches!(event, WindowEvent::Destroyed) {
         if window.label() == MAIN {
             // Keep the same explicit quit path with or without a tray.
-            for pet in PETS {
-                if let Some(view) = window.app_handle().get_webview_window(pet.label) {
-                    layout::remember(&view, pet);
-                }
-            }
-            window.app_handle().exit(0);
+            quit(window.app_handle());
         } else if PETS.iter().any(|pet| pet.label == window.label()) {
             input::clear(window.app_handle(), window.label());
             notify_main(window.app_handle());
@@ -264,5 +294,46 @@ mod tests {
         assert!(pet_window(MAIN).is_err());
         assert!(pet_window("pet-codex").is_ok());
         assert!(pet_window("unknown").is_err());
+    }
+
+    #[test]
+    fn a09_repeated_recall_skips_both_hidden_and_destroyed_windows() {
+        let mut moved = Vec::new();
+        for first in [None, Some(false), None] {
+            recall_visible(
+                |label| {
+                    if label == PETS[0].label {
+                        first
+                    } else {
+                        Some(true)
+                    }
+                },
+                |&visible| Ok(visible),
+                |slot, _| {
+                    moved.push(slot);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(moved, [1, 1, 1]);
+    }
+
+    #[test]
+    fn a09_a_disappearing_first_pet_does_not_block_the_second() {
+        let mut moved = Vec::new();
+        let result = recall_visible(
+            |_| Some(()),
+            |_| Ok(true),
+            |slot, _| {
+                moved.push(slot);
+                if slot == 0 {
+                    return Err(std::io::Error::other("closed").into());
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(moved, [0, 1]);
     }
 }

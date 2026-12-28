@@ -1,0 +1,54 @@
+.room { position: relative; }
+.paper-control {
+  display: inline-flex; align-items: center; white-space: nowrap; gap: 6px;
+  margin-left: auto; padding: 7px 13px; border: 1px solid #e6d6a7;
+  border-radius: 18px; background: #fff8e4; color: #765021; font-size: 13px; font-weight: 600;
+}
+.paper-control:disabled { cursor: default; }
+.paper-control:enabled:hover { background: #fff0c4; }
+.paper-ball, .paper-control i {
+  width: 16px; height: 16px; border-radius: 48% 63% 45% 54%;
+  background: conic-gradient(from 60deg at 65% 54%, #fffefb, #e7c487 25%, #faf0c3 25%,
+    #fff7e5 42%, #d7ac66 42%, #f9dfa8 65%, #fffef5 65%, #fff);
+  border: 1px solid #b78c46;
+}
+.paper-ball {
+  --from-x: 30%; --to-x: 70%; --from-y: 146px; --to-y: 146px;
+  position: absolute; z-index: 1; pointer-events: none; left: var(--from-x); top: var(--from-y);
+  box-shadow: 1px 4px 8px #87632430; width: 24px; height: 24px;
+  transform: translate(-50%, -50%);
+}
+.paper-ball.catch { left: var(--to-x); top: var(--to-y); }
+.paper-ball.fly, .paper-ball.return { animation: toss .68s linear both; }
+.paper-ball.return { animation-name: toss-back; }
+@keyframes toss {
+  from { transform: translate(-50%, -50%); }
+  25% { transform: translate(-50%, -215%) rotate(90deg); }
+  50% { transform: translate(-50%, -275%) rotate(180deg); }
+  75% { transform: translate(-50%, -215%) rotate(270deg); }
+  to { left: var(--to-x); top: var(--to-y); transform: translate(-50%, -50%) rotate(360deg); }
+}
+@keyframes toss-back {
+  from { left: var(--to-x); top: var(--to-y); transform: translate(-50%, -50%) rotate(360deg); }
+  25% { transform: translate(-50%, -215%) rotate(270deg); }
+  50% { transform: translate(-50%, -275%) rotate(180deg); }
+  75% { transform: translate(-50%, -215%) rotate(90deg); }
+  to { transform: translate(-50%, -50%); }
+}
+@media (max-width: 530px) {
+  .paper-ball { --from-x: 59%; --to-x: 40%; --from-y: 155px; --to-y: calc(50% + 155px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paper-ball.fly, .paper-ball.return { animation: none; left: 50%; }
+}
+.welcome h2 { color: #245e54; }
+.welcome p { line-height: 1.65; font-size: 13px; margin: 9px 0 14px; }
+.welcome p:not(.error) { color: #627287; }
+.welcome-row {
+  display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center;
+  gap: 14px; padding: 0 12px 0 8px; background: var(--tint); border-radius: 16px; margin: 8px 0;
+}
+.welcome-row > div:first-child { display: grid; justify-items: center; color: var(--accent); font-size: 13px; }
+.welcome .welcome-row label { font-size: 13px; margin: 10px 0; gap: 6px; }
+.welcome .welcome-row select { width: calc(100% - 38px); background: white; }
+.welcome .editor-actions button:first-child { background: #f0f3f7; color: #536277; }

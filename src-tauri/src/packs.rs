@@ -4,6 +4,9 @@
 mod decode;
 #[path = "pack_import/formats.rs"]
 mod formats;
+#[path = "pack_import/motion.rs"]
+mod motion;
+pub use motion::Chunk;
 #[cfg(test)]
 #[path = "pack_import/tests.rs"]
 mod tests;
@@ -13,10 +16,13 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use decode::{bytes, child, not_link, MAX_JSON};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
 };
 use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -68,6 +74,8 @@ struct Info {
     actions: Vec<String>,
     warnings: Vec<String>,
     regions: Vec<Region>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    clips: BTreeMap<String, motion::Clip>,
 }
 
 #[derive(Serialize)]
@@ -88,11 +96,13 @@ pub struct Installed {
 struct Pending {
     info: Info,
     frames: BTreeMap<String, Vec<u8>>,
+    strips: tempfile::TempDir,
 }
 
 pub struct Packs {
     dir: PathBuf,
     pending: Mutex<Option<Pending>>,
+    exiting: AtomicBool,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -114,6 +124,10 @@ fn valid_action(name: &str) -> bool {
             | "moving"
             | "dragging"
             | "playing"
+            | "low"
+            | "empty"
+            | "done"
+            | "restored"
     )
 }
 
@@ -122,6 +136,7 @@ impl Packs {
         Self {
             dir: data.join("packs-v1"),
             pending: Mutex::new(None),
+            exiting: AtomicBool::new(false),
         }
     }
 
@@ -136,7 +151,11 @@ impl Packs {
         if info.pack_id != id
             || !info.actions.iter().any(|s| s == "idle")
             || !info.actions.iter().all(|s| valid_action(s))
-            || info.actions.len() > 11
+            || info.actions.len() > 15
+            || info
+                .clips
+                .iter()
+                .any(|(name, clip)| !info.actions.contains(name) || !clip.valid())
             || !info.regions.iter().all(Region::valid)
             || !not_link(&dir.join("idle.png"))?.is_file()
         {
@@ -171,8 +190,20 @@ impl Packs {
         Ok(out)
     }
 
+    // Tauri exits the process without dropping all managed state. Wait for a
+    // pending write to finish, then drop only our private preview directory.
+    // A file picker that returns after this point must not stage another pack.
+    pub fn shutdown(&self) {
+        self.exiting.store(true, Ordering::Release);
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *pending = None;
+    }
+
     fn stage(&self, source: &Path, kind: Kind) -> Result<Preview, String> {
         let mut pending = self.pending.try_lock().map_err(|_| BUSY)?;
+        if self.exiting.load(Ordering::Acquire) {
+            return Err(EXPIRED.into());
+        }
         let token = Builder::new()
             .prefix("pack-")
             .rand_bytes(24)
@@ -193,15 +224,20 @@ impl Packs {
                 actions: Vec::new(),
                 warnings: Vec::new(),
                 regions: Vec::new(),
+                clips: BTreeMap::new(),
             },
             frames: BTreeMap::new(),
+            strips: token,
         };
         formats::load(kind, source, &mut pack)?;
         if pack.frames.values().any(|f| f.len() as u64 > FRAME_BYTES) {
             return Err("缩放后图片仍超出限制。".into());
         }
         pack.info.actions = pack.frames.keys().cloned().collect();
-        pack.info.bytes = pack.frames.values().map(|f| f.len() as u64).sum();
+        pack.info.bytes += pack.frames.values().map(|f| f.len() as u64).sum::<u64>();
+        if pack.info.bytes > STORAGE {
+            return Err("本地角色空间已满，请移除不用的形象后重试。".into());
+        }
         let mut preview = Preview {
             info: pack.info.clone(),
             preview: STANDARD.encode(&pack.frames["idle"]),
@@ -250,6 +286,12 @@ impl Packs {
                 fs::write(temp.path().join(format!("{name}.png")), data)
                     .map_err(|_| WRITE_FAILED)?;
             }
+            for (action, clip) in &pack.info.clips {
+                for name in clip.files(action) {
+                    let path = child(pack.strips.path(), &name)?;
+                    fs::copy(path, temp.path().join(name)).map_err(|_| WRITE_FAILED)?;
+                }
+            }
             let info = serde_json::to_vec(&pack.info).map_err(|_| WRITE_FAILED)?;
             fs::write(temp.path().join(MANIFEST), info).map_err(|_| WRITE_FAILED)?;
             fs::rename(temp.path(), dest).map_err(|_| WRITE_FAILED)?;
@@ -265,30 +307,51 @@ impl Packs {
         if allow_preview {
             if let Ok(lock) = self.pending.try_lock() {
                 if let Some(pack) = lock.as_ref().filter(|p| p.info.pack_id == id) {
-                    return Ok(
-                        STANDARD.encode(pack.frames.get(action).unwrap_or(&pack.frames["idle"]))
-                    );
+                    let name = motion::resolve(&pack.info, action);
+                    return Ok(STANDARD.encode(&pack.frames[name]));
                 }
             }
         }
         let info = self.installed(id).map_err(|_| BROKEN)?;
-        let name = if info.actions.iter().any(|s| s == action) {
-            action
-        } else {
-            "idle"
-        };
+        let name = motion::resolve(&info, action);
         let path = child(&self.dir.join(id), &format!("{name}.png"))?;
         let data = bytes(&path, FRAME_BYTES)?;
-        if !decode::valid_thumbnail(&data) {
+        if !decode::valid_strip(&data, 1) {
             return Err(BROKEN.into());
         }
         Ok(STANDARD.encode(data))
+    }
+
+    fn chunk(
+        &self,
+        id: &str,
+        action: &str,
+        index: u32,
+        allow_preview: bool,
+        reduced: bool,
+    ) -> Result<Chunk, String> {
+        if !valid_id(id) || !valid_action(action) {
+            return Err("未知角色或动作".into());
+        }
+        if allow_preview {
+            if let Ok(lock) = self.pending.try_lock() {
+                if let Some(pack) = lock.as_ref().filter(|p| p.info.pack_id == id) {
+                    return motion::read(pack.strips.path(), &pack.info, action, index, reduced);
+                }
+            }
+        }
+        let info = self.installed(id).map_err(|_| BROKEN)?;
+        motion::read(&self.dir.join(id), &info, action, index, reduced)
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {
         let _guard = self.pending.try_lock().map_err(|_| BUSY)?;
         let info = self.installed(id).map_err(|_| BROKEN)?;
         let dir = self.dir.join(id);
+        let mut permitted: BTreeSet<_> = info.actions.iter().map(|s| format!("{s}.png")).collect();
+        for (action, clip) in &info.clips {
+            permitted.extend(clip.files(action));
+        }
         let mut files = Vec::new();
         // Never recursively delete unrecognised files, even inside our own directory.
         for item in fs::read_dir(&dir).map_err(|_| BROKEN)? {
@@ -300,11 +363,7 @@ impl Packs {
             if name == MANIFEST {
                 continue;
             }
-            if !info
-                .actions
-                .iter()
-                .any(|a| name.to_str() == Some(&format!("{a}.png")))
-            {
+            if !name.to_str().is_some_and(|n| permitted.contains(n)) {
                 return Err("目录含有额外文件，已停止移除。".into());
             }
             files.push(file.path());
@@ -397,6 +456,23 @@ pub async fn read_pack_frame(
         return Err("该精灵未绑定此角色包".into());
     }
     packs.frame(&pack_id, &action, main)
+}
+
+#[tauri::command]
+pub async fn read_pack_chunk(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    profiles: State<'_, Profiles>,
+    pack_id: String,
+    action: String,
+    index: u32,
+    reduced: Option<bool>,
+) -> Result<Chunk, String> {
+    let main = window.label() == "main";
+    if !main && !profiles.window_uses_pack(window.label(), &pack_id) {
+        return Err("该精灵未绑定此角色包".into());
+    }
+    packs.chunk(&pack_id, &action, index, main, reduced.unwrap_or(false))
 }
 
 #[tauri::command]

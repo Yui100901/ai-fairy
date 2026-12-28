@@ -39,7 +39,7 @@ function Preview({ pack }: { pack: Pack | Draft }) {
   const poses = [
     ['idle', '待机'],
     [pack.actions.includes('touched') ? 'touched' : 'happy', '摸头'],
-    ['tired', '低额'],
+    [pack.actions.includes('low') ? 'low' : 'tired', '低额'],
   ] as const
   return (
     <>
@@ -55,9 +55,11 @@ function Preview({ pack }: { pack: Pack | Draft }) {
           <div className="wardrobe-poses" role="group" aria-label="预览姿态">
             {poses.map(([id, label]) => (
               <button type="button" key={id} aria-pressed={action === id}
-                disabled={!pack.actions.includes(id)} onClick={() => setAction(id)}>{label}</button>
+                onClick={() => setAction(id)}>{label}</button>
             ))}
           </div>
+          {!pack.actions.includes(action) &&
+            <p>没有专属动作，预览同类姿态或待机。</p>}
         </div>
       </div>
       <p>{pack.attribution || '未提供作者或授权说明'}</p>

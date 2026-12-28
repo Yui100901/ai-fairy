@@ -68,12 +68,12 @@ pub fn bytes(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sheet {
-    frame_width: u32,
-    frame_height: u32,
-    columns: u32,
+    pub(super) frame_width: u32,
+    pub(super) frame_height: u32,
+    pub(super) columns: u32,
     rows: u32,
-    frame_count: u32,
-    fps: f64,
+    pub(super) frame_count: u32,
+    pub(super) fps: f64,
 }
 
 impl Sheet {
@@ -121,7 +121,7 @@ fn check_size(width: u32, height: u32) -> Result<(), String> {
 
 // Only one full-resolution source is decoded at a time. Neither compressed
 // metadata nor arbitrary bytes supplied by a pack are copied to the webview.
-pub fn frame(path: &Path, sheet: Option<&Sheet>) -> Result<Vec<u8>, String> {
+pub(super) fn source(path: &Path, sheet: Option<&Sheet>) -> Result<DynamicImage, String> {
     let data = bytes(path, MAX_SOURCE)?;
     let format = match path
         .extension()
@@ -151,25 +151,37 @@ pub fn frame(path: &Path, sheet: Option<&Sheet>) -> Result<Vec<u8>, String> {
     if let Some(sheet) = sheet {
         sheet.check(width, height)?;
     }
-    let mut image = DynamicImage::from_decoder(decoder).map_err(|_| "图片无法解码")?;
-    if let Some(sheet) = sheet.filter(|s| s.columns > 1 || s.rows > 1) {
-        image = image.crop_imm(0, 0, sheet.frame_width, sheet.frame_height);
-    }
+    DynamicImage::from_decoder(decoder).map_err(|_| "图片无法解码".into())
+}
+
+pub(super) fn scaled(image: DynamicImage) -> image::RgbaImage {
     if image.width().max(image.height()) > TARGET {
-        image = image.thumbnail(TARGET, TARGET);
+        image.thumbnail(TARGET, TARGET).into_rgba8()
+    } else {
+        image.into_rgba8()
     }
+}
+
+pub(super) fn frame(path: &Path) -> Result<Vec<u8>, String> {
+    png(&scaled(source(path, None)?))
+}
+
+pub(super) fn png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
     let mut out = Cursor::new(Vec::new());
     image
-        .to_rgba8()
         .write_to(&mut out, ImageFormat::Png)
         .map_err(|_| "生成预览失败")?;
     Ok(out.into_inner())
 }
 
-pub fn valid_thumbnail(data: &[u8]) -> bool {
+pub fn valid_strip(data: &[u8], count: u32) -> bool {
     ImageReader::with_format(Cursor::new(data), ImageFormat::Png)
         .into_dimensions()
-        .is_ok_and(|(w, h)| (1..=TARGET).contains(&w) && (1..=TARGET).contains(&h))
+        .is_ok_and(|(w, h)| {
+            w.is_multiple_of(count)
+                && (1..=TARGET).contains(&(w / count))
+                && (1..=TARGET).contains(&h)
+        })
 }
 
 #[test]

@@ -16,7 +16,7 @@ export function Fairy({ petId, pose, size }: FairyProps) {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
     let timer: number | undefined
     let visible = true
-    const started = performance.now()
+    let started = performance.now()
 
     const paint = () => {
       window.clearTimeout(timer)
@@ -31,22 +31,26 @@ export function Fairy({ petId, pose, size }: FairyProps) {
       if (!reduced.matches) timer = window.setTimeout(paint, frameInterval)
     }
 
+    const restart = () => {
+      started = performance.now()
+      paint()
+    }
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry || visible === entry.isIntersecting) return
       visible = entry.isIntersecting
-      paint()
+      restart()
     })
     observer.observe(canvas)
-    reduced.addEventListener('change', paint)
-    document.addEventListener('visibilitychange', paint)
+    reduced.addEventListener('change', restart)
+    document.addEventListener('visibilitychange', restart)
     window.addEventListener('resize', paint)
     paint()
     return () => {
       window.clearTimeout(timer)
       observer.disconnect()
       observer.takeRecords()
-      reduced.removeEventListener('change', paint)
-      document.removeEventListener('visibilitychange', paint)
+      reduced.removeEventListener('change', restart)
+      document.removeEventListener('visibilitychange', restart)
       window.removeEventListener('resize', paint)
     }
   }, [petId, pose, size])

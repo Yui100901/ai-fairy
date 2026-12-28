@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { Desktop } from '../desktop'
+import { pets } from '../preview/model'
+import { defaults } from '../profiles/model'
+import { FloatingPet } from './FloatingPet'
+import { zoneAt } from './gesture'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+function bridge() {
+  return {
+    list: vi.fn(async () => []),
+    watch: vi.fn(async () => vi.fn()),
+    show: vi.fn(async () => {}),
+    drag: vi.fn(async () => {}),
+    interaction: vi.fn(async (_active: boolean) => {}),
+  } satisfies Desktop
+}
+
+function pixels(canvas: HTMLCanvasElement) {
+  canvas.width = canvas.height = 328
+  const getImageData = vi.fn(() => ({ data: Uint8ClampedArray.of(0, 0, 0, 255) }))
+  vi.spyOn(canvas, 'getContext').mockReturnValue({ getImageData } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 164, 164))
+  return getImageData
+}
+
+const head = { clientX: 92, clientY: 61 }
+const body = { clientX: 92, clientY: 150 }
+
+it('checks a single backing pixel and normalizes custom regions inside letterboxed frames', () => {
+  const canvas = document.createElement('canvas')
+  const read = pixels(canvas)
+  expect(zoneAt(canvas, 92, 61)).toBe('head')
+  expect(read).toHaveBeenCalledWith(164, 82, 1, 1)
+  read.mockReturnValueOnce({ data: Uint8ClampedArray.of(0, 0, 0, 23) })
+  expect(zoneAt(canvas, 92, 61)).toBeNull()
+  canvas.dataset.aspect = '2'
+  canvas.dataset.regions = JSON.stringify([
+    { id: 'body', x: 0, y: 0, width: 0.8, height: 1 },
+    { id: 'head', x: 0.4, y: 0, width: 0.2, height: 0.2 },
+  ])
+  expect(zoneAt(canvas, 92, 60)).toBeNull()
+  expect(zoneAt(canvas, 92, 70)).toBe('head')
+  expect(zoneAt(canvas, 92, 90)).toBe('body')
+  expect(zoneAt(canvas, 160, 90)).toBeNull()
+  canvas.dataset.aspect = '0.5'
+  canvas.dataset.regions = 'malformed'
+  expect(zoneAt(canvas, 44, 125)).toBeNull()
+  expect(zoneAt(canvas, 92, 150)).toBe('body')
+})
+
+it('emits one local intent only for two body clicks on the same pet', () => {
+  const host = bridge()
+  const { container } = render(<FloatingPet pet={pets[0]} host={host} />)
+  const touch = screen.getByLabelText('摸摸小白的头')
+  const intent = vi.fn()
+  container.addEventListener('fairy-chat-intent', intent)
+  pixels(touch.querySelector('canvas')!)
+  fireEvent.click(touch, { ...head, detail: 1 })
+  expect(screen.getByText('再摸一下！')).toBeTruthy()
+  fireEvent.click(touch, { ...body, detail: 2 })
+  fireEvent.doubleClick(touch, body)
+  expect(intent).not.toHaveBeenCalled()
+  fireEvent.click(touch, { ...body, detail: 1 })
+  expect(screen.getByText('双击身体可聊天')).toBeTruthy()
+  fireEvent.click(touch, { ...body, detail: 2 })
+  fireEvent.doubleClick(touch, body)
+  expect(intent).toHaveBeenCalledOnce()
+  expect(intent.mock.calls[0]![0].detail).toEqual({ petId: 'codex' })
+  expect(screen.getByText('聊天暂未启用')).toBeTruthy()
+  expect(host.show).not.toHaveBeenCalled()
+  expect(host.drag).not.toHaveBeenCalled()
+})
+
+it('releases the native mask, cancels on demand, and ignores stale play timers', () => {
+  vi.useFakeTimers()
+  const host = bridge()
+  const view = render(<FloatingPet pet={pets[1]} host={host} />)
+  const touch = screen.getByLabelText('摸摸星星的头')
+  fireEvent.contextMenu(touch)
+  expect(host.interaction).toHaveBeenLastCalledWith(true)
+  fireEvent.click(screen.getByText('抛球'))
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+  expect(screen.getByText('看我接球！')).toBeTruthy()
+  act(() => vi.advanceTimersByTime(1800))
+  fireEvent.click(screen.getByLabelText('玩一会儿'))
+  fireEvent.click(screen.getByText('吃零食'))
+  act(() => vi.advanceTimersByTime(1000))
+  expect(screen.getByText('真好吃！')).toBeTruthy()
+  act(() => vi.advanceTimersByTime(1200))
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.contextMenu(touch)
+  fireEvent.click(screen.getByText('打个盹'))
+  act(() => vi.advanceTimersByTime(5000))
+  expect(screen.getByText('呼噜呼噜…')).toBeTruthy()
+  fireEvent.contextMenu(touch)
+  fireEvent.click(screen.getByText('取消动作'))
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.contextMenu(touch)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.queryByText('抛球')).toBeNull()
+  fireEvent.contextMenu(touch)
+  view.unmount()
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+})
+
+it('suppresses a click after dragging and ignores its completion after hide', async () => {
+  const host = bridge()
+  let finish!: () => void
+  host.drag.mockReturnValueOnce(new Promise<void>(done => { finish = done }))
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  const touch = screen.getByLabelText('摸摸小白的头')
+  pixels(touch.querySelector('canvas')!)
+  const pointer = { ...head, pointerId: 1, button: 0, buttons: 1, isPrimary: true }
+  fireEvent.pointerDown(touch, pointer)
+  fireEvent.pointerMove(touch, { ...pointer, clientX: 97 })
+  expect(host.drag).not.toHaveBeenCalled()
+  fireEvent.pointerMove(touch, { ...pointer, clientX: 99 })
+  expect(host.drag).toHaveBeenCalledOnce()
+  expect(screen.getByText('飞起来啦！')).toBeTruthy()
+  fireEvent.contextMenu(touch)
+  expect(screen.queryByText('抛球')).toBeNull()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+  hidden.mockReturnValue(false)
+  fireEvent(document, new Event('visibilitychange'))
+  await act(async () => finish())
+  fireEvent.click(touch, { ...head, detail: 1 })
+  expect(screen.getByRole('status').textContent).toBe('')
+})
+
+it('interrupts play on a visual change and gives a recording priority over play and drag', async () => {
+  const host = bridge()
+  const current = defaults().pets[0]!
+  const changed = { ...current, name: '小龙', packId: 'local', revision: 1 }
+  const profiles = {
+    watch: vi.fn(async (_callback: () => void) => vi.fn()),
+    visual: vi.fn(async () => current),
+    list: vi.fn(async () => defaults()),
+    recover: vi.fn(async () => defaults()),
+    update: vi.fn(async () => defaults()),
+  }
+  const props = { pet: pets[0], host: { ...host, profiles } }
+  const view = render(<FloatingPet {...props} />)
+  await act(async () => {})
+  fireEvent.click(screen.getByLabelText('玩一会儿'))
+  fireEvent.click(screen.getByText('打个盹'))
+  profiles.visual.mockResolvedValueOnce(changed)
+  await act(async () => profiles.watch.mock.calls[0]![0]())
+  expect(screen.getByLabelText('摸摸小龙的头')).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toBe('')
+  view.rerender(<FloatingPet {...props} recording />)
+  fireEvent.contextMenu(screen.getByLabelText('摸摸小龙的头'))
+  fireEvent.mouseDown(screen.getByTitle('按住名牌拖动'), { button: 0 })
+  expect(host.drag).not.toHaveBeenCalled()
+  expect(screen.queryByText('抛球')).toBeNull()
+  expect(screen.getByText('聆听中…')).toBeTruthy()
+})
+
+it('accepts local paper cues only for this idle pet, yielding to a menu or a nap', () => {
+  const send = vi.fn()
+  const close = vi.fn()
+  let signal!: (pet: string) => void
+  vi.stubGlobal('BroadcastChannel', class {
+    onmessage?: (event: MessageEvent) => void
+    constructor() {
+      signal = pet => this.onmessage?.(new MessageEvent('message', {
+        data: { cue: 'catch', pet, round: 'test' },
+      }))
+    }
+    postMessage = send
+    close = close
+  })
+  const view = render(<FloatingPet pet={pets[0]} />)
+  act(() => signal('antigravity'))
+  expect(screen.getByRole('status').textContent).toBe('')
+  act(() => signal('codex'))
+  expect(screen.getByText('接到啦！')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('玩一会儿'))
+  expect(send).toHaveBeenCalledWith({ cue: 'busy', pet: 'codex', round: 'test' })
+  fireEvent.click(screen.getByText('打个盹'))
+  act(() => signal('codex'))
+  expect(screen.getByText('呼噜呼噜…')).toBeTruthy()
+  view.unmount()
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('waits for movement to settle even if native drag resolves immediately', async () => {
+  vi.useFakeTimers()
+  const stop = vi.fn()
+  const watchMove = vi.fn(async (_moved: () => void) => stop)
+  const host = { ...bridge(), watchMove }
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  await act(async () => { fireEvent.mouseDown(screen.getByTitle('按住名牌拖动'), { button: 0 }) })
+  act(() => vi.advanceTimersByTime(300))
+  watchMove.mock.calls[0]![0]()
+  act(() => vi.advanceTimersByTime(300))
+  expect(screen.getByText('飞起来啦！')).toBeTruthy()
+  act(() => vi.advanceTimersByTime(100))
+  expect(screen.getByText('安全着陆！')).toBeTruthy()
+  expect(stop).toHaveBeenCalledOnce()
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+  host.drag.mockReturnValueOnce(new Promise<void>(() => {}))
+  fireEvent.mouseDown(screen.getByTitle('按住名牌拖动'), { button: 0 })
+  act(() => vi.advanceTimersByTime(30_000))
+  expect(screen.getByTitle('按住名牌拖动').textContent).toBe('请回主窗口')
+  expect(screen.getByLabelText('玩一会儿').hasAttribute('disabled')).toBe(false)
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+})
