@@ -7,7 +7,9 @@ test('checks the packaged version, architecture, WebView runtime and desktop ent
     dependencies: 'libgtk-3-0t64, libwebkit2gtk-4.1-0',
     files: './usr/bin/ai-fairy\n./usr/share/applications/AI Fairy.desktop' }
   checkDeb(base, base.version)
-  for (const changed of [{ architecture: 'arm64' }, { dependencies: 'libgtk-3-0' },
+  checkDeb({ ...base, files: '-rwxr-xr-x 0/0 100 2026-12-28 07:24 usr/bin/ai-fairy\n' +
+    '-rw-r--r-- 0/0 161 2026-12-28 07:24 usr/share/applications/AI Fairy.desktop' }, base.version)
+  for (const changed of [{ files: base.files.replace('./usr/bin/', './extra/usr/bin/') }, { architecture: 'arm64' }, { dependencies: 'libgtk-3-0' },
     { version: '0.2.0' }, { files: base.files.split('\n')[0] },
     { files: base.files + '\n./usr/share/model.onnx' }]) {
     assert.throws(() => checkDeb({ ...base, ...changed }, base.version))

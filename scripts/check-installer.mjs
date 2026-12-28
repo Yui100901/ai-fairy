@@ -11,8 +11,8 @@ export function checkDeb({ architecture, version, dependencies, files }, expecte
   assert.equal(version, expected)
   assert.match(dependencies, /\blibwebkit2gtk-4\.1-0\b/)
   assert.match(dependencies, /\blibgtk-3-0(?:t64)?\b/)
-  assert.match(files, /\.\/usr\/bin\/ai-fairy\s*$/m)
-  assert.match(files, /\.\/usr\/share\/applications\/[^\n]*\.desktop\s*$/m)
+  assert.match(files, /(?:^|[ \t])(?:\.\/)?usr\/bin\/ai-fairy\s*$/m)
+  assert.match(files, /(?:^|[ \t])(?:\.\/)?usr\/share\/applications\/[^\n]*\.desktop\s*$/m)
   assert.doesNotMatch(files, /\.(?:onnx|wav|whl|webm|tflite)\s*$/mi)
 }
 
