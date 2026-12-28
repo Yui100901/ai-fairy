@@ -2,13 +2,17 @@ import { painted } from '../pet/frameMeter'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Fairy } from '../pet/Fairy'
-import type { FairyProps } from '../pet/drawFairy'
+import { drawFairy, type FairyProps } from '../pet/drawFairy'
+import { playVideo, type Choice } from './video'
 
 interface FrameProps {
   packId: string
   action: string
   size: number
   preview?: string
+  petId?: FairyProps['petId']
+  listen?: boolean
+  onNotice?: (message: string) => void
   fallback: ReactNode
 }
 
@@ -23,6 +27,7 @@ async function decode(payload: string) {
 
 interface Chunk {
   png: string | null
+  videos?: Choice[]
   fps: number
   frames: number
   frameCount: number
@@ -41,6 +46,7 @@ function play(canvas: HTMLCanvasElement, props: Omit<FrameProps, 'fallback'>, re
   onFailure: () => void) {
   const { packId, action, size, preview } = props
   let disposed = false
+  let stopVideo: (() => void) | undefined
   let timer: number | undefined
   let current: Strip | undefined
   let next: Promise<Strip | undefined> | undefined
@@ -48,7 +54,7 @@ function play(canvas: HTMLCanvasElement, props: Omit<FrameProps, 'fallback'>, re
   const read = (index: number) =>
     invoke<Chunk>('read_pack_chunk', { packId, action, index, reduced })
 
-  function paint({ bitmap, frames }: Strip, frame: number) {
+  function paint({ bitmap, frames }: { bitmap: ImageBitmap | HTMLCanvasElement; frames: number }, frame: number) {
     const context = canvas.getContext('2d')
     const w = bitmap.width / frames
     if (!context || !w || !bitmap.height || !Number.isInteger(w)) throw new Error('无法绘制形象')
@@ -88,6 +94,7 @@ function play(canvas: HTMLCanvasElement, props: Omit<FrameProps, 'fallback'>, re
   const prefetch = (index: number) => read(index).then(load).catch(() => undefined)
   const shutdown = () => {
     disposed = true
+    stopVideo?.()
     window.clearTimeout(timer)
     current?.bitmap.close()
     void next?.then(strip => strip?.bitmap.close())
@@ -112,6 +119,46 @@ function play(canvas: HTMLCanvasElement, props: Omit<FrameProps, 'fallback'>, re
       }
     }
 
+    if (first?.videos?.length) {
+      let movieStarted = false
+      const notice = (message: string) => {
+        if (disposed) return
+        canvas.title = message
+        props.onNotice?.(message)
+      }
+      const poster = async () => {
+        if (original) return still()
+        const context = canvas.getContext('2d')
+        if (!context || disposed) return
+        canvas.width = canvas.height = Math.max(1, Math.round(size * window.devicePixelRatio))
+        canvas.dataset.aspect = '1'
+        drawFairy(context, { petId: props.petId ?? 'codex', pose: 'idle', size: canvas.width }, 0)
+        painted()
+        canvas.dispatchEvent(new CustomEvent('fairy-frame-ready', { bubbles: true }))
+      }
+      const fallback = (reason: string) => {
+        if (disposed) return
+        notice(reason + (original ? '已显示静态图。' : '已显示内置形象。') + '可在设置中换图。')
+        if (movieStarted) {
+          lastSignal = -Infinity
+          void poster().catch(fail)
+        }
+      }
+      await poster()
+      if (disposed) return
+      if (reduced) return fallback('已开启减少动态效果。')
+      notice('正在检查视频首帧和透明背景…')
+      stopVideo = playVideo({
+        packId, action, choices: first.videos, listen: !!props.listen, notice, fallback,
+        paint: bitmap => {
+          if (disposed) return
+          if (!movieStarted) lastSignal = -Infinity
+          movieStarted = true
+          paint({ bitmap, frames: 1 }, 0)
+        },
+      })
+      return
+    }
     if (!first?.png || reduced || first.frameCount < 2) return still()
     current = await load(first).catch(() => undefined)
     if (disposed) return
@@ -164,7 +211,7 @@ function play(canvas: HTMLCanvasElement, props: Omit<FrameProps, 'fallback'>, re
   return shutdown
 }
 
-export function PackFrame({ packId, action, size, preview, fallback }: FrameProps) {
+export function PackFrame({ packId, action, size, preview, petId, listen, onNotice, fallback }: FrameProps) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [failed, setFailed] = useState(false)
 
@@ -178,7 +225,8 @@ export function PackFrame({ packId, action, size, preview, fallback }: FrameProp
     const refresh = () => {
       stop?.()
       if (!active || !visible || document.hidden) return
-      stop = play(canvas, { packId, action, size, preview }, !!reduced?.matches, () => {
+      stop = play(canvas, { packId, action, size, preview, petId, listen, onNotice }, !!reduced?.matches, () => {
+        onNotice?.('本地形象无法显示，可重新导入或选择其他图片。')
         setFailed(true)
         canvas.dispatchEvent(new CustomEvent('fairy-frame-ready', { bubbles: true }))
       })
@@ -202,7 +250,7 @@ export function PackFrame({ packId, action, size, preview, fallback }: FrameProp
       window.removeEventListener('resize', refresh)
       observer?.disconnect()
     }
-  }, [packId, action, preview, size, failed])
+  }, [packId, action, preview, size, failed, petId, listen, onNotice])
 
   if (failed) return fallback
   return <canvas ref={ref} aria-hidden="true" width={size} height={size}
@@ -214,5 +262,5 @@ export function PackFairy({ packId, action, ...props }: FairyProps & { packId: s
   if (!packId || !isTauri()) return builtin
   const requested = action ?? props.pose
   return <PackFrame key={packId + '/' + requested} packId={packId} action={requested}
-    size={props.size} fallback={builtin} />
+    size={props.size} petId={props.petId} fallback={builtin} />
 }

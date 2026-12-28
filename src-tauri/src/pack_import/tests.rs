@@ -26,6 +26,197 @@ fn manifest(root: &Path, animations: Value) {
     .unwrap();
 }
 
+// Generate tiny EBML containers in memory. The test payloads are labels, not
+// compressed frames. Real WebView frame decoding is exercised separately.
+fn ebml(id: u32, body: &[u8]) -> Vec<u8> {
+    let mut bytes = id
+        .to_be_bytes()
+        .into_iter()
+        .skip_while(|&b| b == 0)
+        .collect::<Vec<_>>();
+    bytes.extend((0x10000000 | body.len() as u32).to_be_bytes());
+    bytes.extend(body);
+    bytes
+}
+
+fn fake_webm(sound: Option<&str>, width: u16) -> Vec<u8> {
+    let header = ebml(0x1a45dfa3, &ebml(0x4282, b"webm"));
+    let dimensions = [ebml(0xb0, &width.to_be_bytes()), ebml(0xba, &[24])].concat();
+    let picture = [
+        ebml(0xd7, &[1]),
+        ebml(0x83, &[1]),
+        ebml(0x86, b"V_VP9"),
+        ebml(0xe0, &dimensions),
+    ]
+    .concat();
+    let mut tracks = ebml(0xae, &picture);
+    let mut blocks = ebml(0xe7, &[0]);
+    let frame = ebml(0xa1, &[&[0x81, 0, 0, 0][..], b"test-frame"].concat());
+    blocks.extend(ebml(0xa0, &[frame, ebml(0x75a1, b"test-alpha")].concat()));
+    if let Some(codec) = sound {
+        tracks.extend(ebml(
+            0xae,
+            &[
+                ebml(0xd7, &[2]),
+                ebml(0x83, &[2]),
+                ebml(0x86, codec.as_bytes()),
+            ]
+            .concat(),
+        ));
+        blocks.extend(ebml(0xa3, &[&[0x82, 0, 0, 0][..], b"test-sound"].concat()));
+    }
+    let segment = [
+        ebml(0x1549a966, &[]),
+        ebml(0x1654ae6b, &tracks),
+        ebml(0x1f43b675, &blocks),
+        ebml(0x1254c367, b"discard"),
+    ]
+    .concat();
+    [header, ebml(0x18538067, &segment)].concat()
+}
+
+#[test]
+fn a23_separates_audio_and_alpha_without_leaking_metadata() {
+    let input = fake_webm(Some("A_OPUS"), 40);
+    let media = webm::split(&input).unwrap();
+    let picture = String::from_utf8_lossy(&media.video);
+    assert!(picture.contains("test-frame") && picture.contains("test-alpha"));
+    assert!(!picture.contains("test-sound") && !picture.contains("discard"));
+    let sound = String::from_utf8_lossy(media.audio.as_ref().unwrap());
+    assert!(sound.contains("test-sound") && !sound.contains("test-frame"));
+    assert!(
+        webm::split(&fake_webm(Some("unsupported"), 40))
+            .unwrap()
+            .muted
+    );
+    assert!(!webm::split(&fake_webm(None, 40)).unwrap().muted);
+    assert!(webm::split(&fake_webm(None, 2000)).is_err());
+    assert!(webm::split(&fake_webm(None, 0)).is_err());
+    for n in 0..input.len() {
+        assert!(webm::split(&input[..n]).is_err());
+    }
+}
+
+#[test]
+fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
+    let source = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let root = source.path();
+    let store = Packs::new(home.path().into());
+    let config = root.join("云-config.json");
+    let shape = json!({"name":"云朵","pets":[{"id":"not-the-prefix"}],"animations":{
+        "idle":["停留","等待.webm"],"clicks":["停留"],"drag":["拖动"],
+        "moves":{"actions":[{"name":"拖动"}]},
+        "categories":[{"id":"玩耍","actions":["拖动"]}],
+        "sleep":[{"loop":["停留"]}],
+        "events":{"workStatus":["停留","拖动","停留","停留","等待","拖动"],
+                  "balance":["停留","等待","拖动","停留","等待","拖动"],"whisper":["停留"]}
+    }});
+    fs::write(&config, shape.to_string()).unwrap();
+    let animation = root.join("云-animation");
+    fs::create_dir(&animation).unwrap();
+    for name in ["停留", "等待", "拖动"] {
+        fs::write(
+            animation.join(format!("{name}.webm")),
+            fake_webm(Some("A_OPUS"), 40),
+        )
+        .unwrap();
+    }
+    image(&animation.join("idle.png"), 2, 11);
+    fs::write(root.join("星-config.json"), "{}").unwrap();
+    assert!(store.stage(root, Kind::Folder).is_err());
+    let preview = store.stage(&config, Kind::Dsh).unwrap();
+    let id = &preview.info.pack_id;
+    assert_eq!(preview.info.display_name, "云朵");
+    let visible = serde_json::to_value(&preview).unwrap();
+    assert_eq!(visible["videos"], json!({"photo":true}));
+    assert_eq!(&visible["packId"], id);
+    assert_eq!(preview.info.actions.len(), 15);
+    assert_eq!(store.frame(id, "touched", true).unwrap(), preview.preview);
+    let chunk = serde_json::to_value(store.chunk(id, "idle", 0, true, false).unwrap()).unwrap();
+    assert_eq!(chunk["videos"].as_array().unwrap().len(), 2);
+    let index = chunk["videos"][0]["id"].as_u64().unwrap() as u16;
+    assert_eq!(chunk["videos"][0]["audio"], true);
+    assert!(store.media(id, "idle", index, false, false).is_err());
+    let bytes = store.media(id, "idle", index, false, true).unwrap();
+    fs::write(animation.join("停留.webm"), b"changed").unwrap();
+    store.finish(id, true).unwrap();
+    let reopened = Packs::new(home.path().into());
+    assert_eq!(
+        reopened.media(id, "idle", index, false, false).unwrap(),
+        bytes
+    );
+    assert!(reopened.media(id, "idle", index, true, true).is_ok());
+    assert!(reopened.media(id, "idle", index, true, false).is_err());
+    assert!(reopened.media(id, "idle", u16::MAX, false, true).is_err());
+    assert!(reopened.media(id, "dragging", index, false, true).is_err());
+    assert_eq!(fs::read_dir(reopened.dir.join(id)).unwrap().count(), 8);
+    fs::write(
+        reopened.dir.join(id).join(format!("movie-{index}.webm")),
+        b"changed",
+    )
+    .unwrap();
+    assert!(reopened.media(id, "idle", index, false, true).is_err());
+    reopened.remove(id).unwrap();
+    assert!(reopened.list().unwrap().is_empty());
+    assert_eq!(fs::read(animation.join("停留.webm")).unwrap(), b"changed");
+}
+
+#[test]
+fn a23_rejects_remote_scripts_escapes_bad_idle_and_oversize_before_commit() {
+    let root = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let config = root.path().join("test-config.json");
+    let dir = root.path().join("test-animation");
+    let write = |data: Value| fs::write(&config, data.to_string()).unwrap();
+    let valid = json!({"animations":{"idle":["still"]}});
+    write(valid.clone());
+    assert!(store.stage(root.path(), Kind::Folder).is_err());
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("still.webm");
+    fs::write(&file, b"corrupt").unwrap();
+    assert!(store.stage(root.path(), Kind::Folder).is_err());
+    fs::File::create(&file)
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(store.stage(root.path(), Kind::Folder).is_err());
+    fs::write(&file, fake_webm(None, 32)).unwrap();
+    for data in [
+        json!({"animations":{"idle":[]}}),
+        json!({"animations":{"idle":["../still"]}}),
+        json!({"animations":{"idle":["/still"]}}),
+        json!({"animations":{"idle":["still"],"clicks":["https://invalid.test/remote"]}}),
+        json!({"animations":{"idle":["still"]},"scripts":["run"]}),
+        json!({"animations":{"idle":["still"]},"voice":"data:text/plain,unknown"}),
+    ] {
+        write(data);
+        assert!(store.stage(root.path(), Kind::Folder).is_err());
+    }
+    write(valid);
+    let script = dir.join("plugin.js");
+    fs::write(&script, "ignored").unwrap();
+    assert!(store.stage(&config, Kind::Dsh).is_err());
+    fs::remove_file(&script).unwrap();
+    #[cfg(unix)]
+    {
+        let link = dir.join("alias.webm");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(store.stage(&config, Kind::Dsh).is_err());
+        fs::remove_file(&link).unwrap();
+    }
+    let preview = store.stage(root.path(), Kind::Folder).unwrap();
+    assert!(preview.preview.is_empty());
+    let id = &preview.info.pack_id;
+    store.finish(id, true).unwrap();
+    assert!(store.contains(id));
+    assert_eq!(store.frame(id, "touched", false).unwrap(), "");
+    assert!(store.media(id, "touched", 0, true, true).is_err());
+    assert!(store.media(id, "touched", 0, false, false).is_ok());
+    store.remove(id).unwrap();
+}
+
 #[test]
 fn preview_is_private_and_commit_uses_approved_bytes() {
     let source = tempdir().unwrap();

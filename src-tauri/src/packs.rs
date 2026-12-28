@@ -1,11 +1,15 @@
 //! Import only through a native picker. After preview the app owns normalized
-//! PNG frames, never source paths. Confirmation commits exactly what was shown.
+//! PNG frames and isolated WebM tracks, never source paths. Confirmation commits exactly what was shown.
 #[path = "pack_import/decode.rs"]
 mod decode;
+#[path = "pack_import/dsh.rs"]
+mod dsh;
 #[path = "pack_import/formats.rs"]
 mod formats;
 #[path = "pack_import/motion.rs"]
 mod motion;
+#[path = "pack_import/webm.rs"]
+mod webm;
 pub use motion::Chunk;
 #[cfg(test)]
 #[path = "pack_import/tests.rs"]
@@ -41,6 +45,7 @@ const EXPIRED: &str = "预览已过期，请重新选择形象。";
 pub enum Kind {
     Image,
     Folder,
+    Dsh,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -76,11 +81,34 @@ struct Info {
     regions: Vec<Region>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     clips: BTreeMap<String, motion::Clip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    videos: Option<dsh::Videos>,
+}
+
+// Keep track hashes and full per-action pools in the local manifest. A picker
+// listing only needs the photo flag. Playback asks for one action at a time.
+fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    map.serialize_entry("packId", &info.pack_id)?;
+    map.serialize_entry("displayName", &info.display_name)?;
+    map.serialize_entry("attribution", &info.attribution)?;
+    map.serialize_entry("actions", &info.actions)?;
+    map.serialize_entry("warnings", &info.warnings)?;
+    map.serialize_entry("regions", &info.regions)?;
+    map.serialize_entry("bytes", &info.bytes)?;
+    if !info.clips.is_empty() {
+        map.serialize_entry("clips", &info.clips)?;
+    }
+    if let Some(videos) = &info.videos {
+        map.serialize_entry("videos", &serde_json::json!({"photo":videos.photo}))?;
+    }
+    map.end()
 }
 
 #[derive(Serialize)]
 pub struct Preview {
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "summary")]
     info: Info,
     preview: String,
 }
@@ -88,7 +116,7 @@ pub struct Preview {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Installed {
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "summary")]
     info: Info,
     in_use: bool,
 }
@@ -157,7 +185,12 @@ impl Packs {
                 .iter()
                 .any(|(name, clip)| !info.actions.contains(name) || !clip.valid())
             || !info.regions.iter().all(Region::valid)
-            || !not_link(&dir.join("idle.png"))?.is_file()
+            || info
+                .videos
+                .as_ref()
+                .is_some_and(|v| !v.valid(&info.actions) || !info.clips.is_empty())
+            || (info.videos.as_ref().is_none_or(|v| v.photo)
+                && !not_link(&dir.join("idle.png"))?.is_file())
         {
             return Err(BROKEN.into());
         }
@@ -225,6 +258,7 @@ impl Packs {
                 warnings: Vec::new(),
                 regions: Vec::new(),
                 clips: BTreeMap::new(),
+                videos: None,
             },
             frames: BTreeMap::new(),
             strips: token,
@@ -233,14 +267,21 @@ impl Packs {
         if pack.frames.values().any(|f| f.len() as u64 > FRAME_BYTES) {
             return Err("缩放后图片仍超出限制。".into());
         }
-        pack.info.actions = pack.frames.keys().cloned().collect();
+        pack.info.actions = match &pack.info.videos {
+            Some(video) => video.actions().collect(),
+            None => pack.frames.keys().cloned().collect(),
+        };
         pack.info.bytes += pack.frames.values().map(|f| f.len() as u64).sum::<u64>();
         if pack.info.bytes > STORAGE {
             return Err("本地角色空间已满，请移除不用的形象后重试。".into());
         }
         let mut preview = Preview {
             info: pack.info.clone(),
-            preview: STANDARD.encode(&pack.frames["idle"]),
+            preview: pack
+                .frames
+                .get("idle")
+                .map(|f| STANDARD.encode(f))
+                .unwrap_or_default(),
         };
         if self
             .list()?
@@ -292,7 +333,16 @@ impl Packs {
                     fs::copy(path, temp.path().join(name)).map_err(|_| WRITE_FAILED)?;
                 }
             }
+            if let Some(videos) = &pack.info.videos {
+                for name in videos.files() {
+                    let path = child(pack.strips.path(), &name)?;
+                    fs::copy(path, temp.path().join(name)).map_err(|_| WRITE_FAILED)?;
+                }
+            }
             let info = serde_json::to_vec(&pack.info).map_err(|_| WRITE_FAILED)?;
+            if info.len() as u64 > MAX_JSON {
+                return Err("角色清单过大".into());
+            }
             fs::write(temp.path().join(MANIFEST), info).map_err(|_| WRITE_FAILED)?;
             fs::rename(temp.path(), dest).map_err(|_| WRITE_FAILED)?;
         }
@@ -307,13 +357,24 @@ impl Packs {
         if allow_preview {
             if let Ok(lock) = self.pending.try_lock() {
                 if let Some(pack) = lock.as_ref().filter(|p| p.info.pack_id == id) {
+                    if pack.info.videos.is_some() {
+                        return Ok(pack
+                            .frames
+                            .get("idle")
+                            .map(|f| STANDARD.encode(f))
+                            .unwrap_or_default());
+                    }
                     let name = motion::resolve(&pack.info, action);
                     return Ok(STANDARD.encode(&pack.frames[name]));
                 }
             }
         }
         let info = self.installed(id).map_err(|_| BROKEN)?;
-        let name = motion::resolve(&info, action);
+        let name = match &info.videos {
+            Some(v) if !v.photo => return Ok(String::new()),
+            Some(_) => "idle",
+            None => motion::resolve(&info, action),
+        };
         let path = child(&self.dir.join(id), &format!("{name}.png"))?;
         let data = bytes(&path, FRAME_BYTES)?;
         if !decode::valid_strip(&data, 1) {
@@ -344,11 +405,42 @@ impl Packs {
         motion::read(&self.dir.join(id), &info, action, index, reduced)
     }
 
+    fn media(
+        &self,
+        id: &str,
+        action: &str,
+        index: u16,
+        audio: bool,
+        main: bool,
+    ) -> Result<Vec<u8>, String> {
+        if !valid_id(id) || !valid_action(action) || (audio && !main) {
+            return Err("未知角色或动作".into());
+        }
+        if main {
+            if let Ok(lock) = self.pending.try_lock() {
+                if let Some(pack) = lock.as_ref().filter(|p| p.info.pack_id == id) {
+                    return dsh::read(pack.strips.path(), &pack.info, action, index, audio);
+                }
+            }
+        }
+        let info = self.installed(id).map_err(|_| BROKEN)?;
+        dsh::read(&self.dir.join(id), &info, action, index, audio)
+    }
+
     fn remove(&self, id: &str) -> Result<(), String> {
         let _guard = self.pending.try_lock().map_err(|_| BUSY)?;
         let info = self.installed(id).map_err(|_| BROKEN)?;
         let dir = self.dir.join(id);
-        let mut permitted: BTreeSet<_> = info.actions.iter().map(|s| format!("{s}.png")).collect();
+        let mut permitted: BTreeSet<_> = match &info.videos {
+            Some(video) => {
+                let mut names = video.files();
+                if video.photo {
+                    names.insert("idle.png".into());
+                }
+                names
+            }
+            None => info.actions.iter().map(|s| format!("{s}.png")).collect(),
+        };
         for (action, clip) in &info.clips {
             permitted.extend(clip.files(action));
         }
@@ -395,6 +487,9 @@ pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Pr
                 .add_filter("PNG / WebP", &["png", "webp"])
                 .blocking_pick_file(),
             Kind::Folder => picker.blocking_pick_folder(),
+            Kind::Dsh => picker
+                .add_filter("dsh-pet · *-config.json", &["json"])
+                .blocking_pick_file(),
         };
         let Some(file) = source else {
             return Ok(None);
@@ -473,6 +568,31 @@ pub async fn read_pack_chunk(
         return Err("该精灵未绑定此角色包".into());
     }
     packs.chunk(&pack_id, &action, index, main, reduced.unwrap_or(false))
+}
+
+// A caller selects a normalized action and numeric member. Source paths and
+// arbitrary file names cannot be passed over IPC. Only the picker previews audio.
+#[tauri::command]
+pub async fn read_pack_media(
+    window: WebviewWindow,
+    profiles: State<'_, Profiles>,
+    pack_id: String,
+    action: String,
+    index: u16,
+    audio: bool,
+) -> Result<tauri::ipc::Response, String> {
+    let main = window.label() == "main";
+    if !main && !profiles.window_uses_pack(window.label(), &pack_id) {
+        return Err("该精灵未绑定此角色包".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .state::<Packs>()
+            .media(&pack_id, &action, index, audio, main)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|_| BROKEN)?
 }
 
 #[tauri::command]

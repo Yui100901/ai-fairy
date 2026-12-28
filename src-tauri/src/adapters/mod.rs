@@ -3,8 +3,10 @@
 mod antigravity;
 pub(crate) mod bridge;
 mod codex;
+mod dsh;
 mod protocol;
 mod transport;
+pub(crate) mod work;
 use ai_fairy::session::{self, Fault, Runtime};
 pub(crate) use transport::Processes;
 use transport::Query;
@@ -18,6 +20,7 @@ use tokio::time::timeout;
 
 static CODEX: Mutex<()> = Mutex::const_new(());
 static AGY: Mutex<()> = Mutex::const_new(());
+static DSH: Mutex<()> = Mutex::const_new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +62,8 @@ pub struct Report {
     login: Login,
     quota: Check,
     chat: Check,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dsh: Option<dsh::Capabilities>,
 }
 
 impl Default for Report {
@@ -71,6 +76,7 @@ impl Default for Report {
             login: Login::Unknown,
             quota: Check::Untested,
             chat: Check::Unverified,
+            dsh: None,
         }
     }
 }
@@ -81,6 +87,7 @@ fn executable(runtime: Runtime) -> Checked<PathBuf> {
     let name = match runtime {
         Runtime::Codex => "codex",
         Runtime::Antigravity => "agy",
+        Runtime::Dsh => "dsh",
     };
     // Avoid resolving relative PATH entries in a user's workspace. On Windows
     // deliberately avoid command-shell shims and implicit current-dir lookup.
@@ -134,11 +141,13 @@ impl Probe {
         let rpc = match runtime {
             Runtime::Codex => "app-server",
             Runtime::Antigravity => "acp",
+            Runtime::Dsh => return dsh::inspect(processes, self, &help, report).await,
         };
         if supports(rpc) {
             // A stalled ACP handshake must not consume the separate usage budget.
             let result = match runtime {
                 Runtime::Codex => self.rpc(processes, report).await,
+                Runtime::Dsh => return Err(Check::Unsupported),
                 Runtime::Antigravity => {
                     timeout(Duration::from_secs(3), self.rpc(processes, report))
                         .await
@@ -190,7 +199,8 @@ async fn inspect(
         if runtime == Runtime::Antigravity && report.quota == Check::Ready {
             report.login = Login::SignedIn;
         }
-        if certified(&probe)
+        if runtime != Runtime::Dsh
+            && certified(&probe)
             && report.transport == Check::Ready
             && matches!(report.login, Login::Chatgpt | Login::SignedIn)
         {
@@ -211,18 +221,43 @@ pub async fn probe_runtime(
     if window.label() != "main" {
         return Err("mainWindowOnly");
     }
+    use tauri::Manager;
+    let pool = if runtime == Runtime::Dsh {
+        if !window.state::<crate::core::Profiles>().dsh_enabled() {
+            return Err("restricted");
+        }
+        Some(processes.dsh_pool(false).map_err(|_| "restricted")?)
+    } else {
+        None
+    };
     let lock = match runtime {
         Runtime::Codex => &CODEX,
         Runtime::Antigravity => &AGY,
+        Runtime::Dsh => &DSH,
     };
     let _guard = lock.try_lock().map_err(|_| "busy")?;
     let mut report = Report::default();
     let result = timeout(
         Duration::from_secs(10),
-        inspect(&processes, runtime, metadata, &mut report),
+        inspect(
+            pool.as_deref().unwrap_or(&processes),
+            runtime,
+            metadata,
+            &mut report,
+        ),
     )
     .await
     .unwrap_or(Err(Check::Timeout));
+    if let Some(owner) = pool {
+        if !window.state::<crate::core::Profiles>().dsh_enabled()
+            || !Arc::ptr_eq(
+                &owner,
+                &processes.dsh_pool(false).map_err(|_| "restricted")?,
+            )
+        {
+            return Err("restricted");
+        }
+    }
     if let Err(reason) = result {
         if report.cli == Check::Untested {
             report.cli = reason;
@@ -233,7 +268,7 @@ pub async fn probe_runtime(
             report.quota = reason;
         }
     }
-    if report.quota == Check::SignedOut {
+    if runtime != Runtime::Dsh && report.quota == Check::SignedOut {
         report.login = Login::SignedOut;
         report.account_ref = None;
         report.chat = Check::Unverified;
@@ -245,7 +280,6 @@ pub async fn probe_runtime(
                 Login::SignedOut | Login::ApiKey | Login::Other
             ))
     {
-        use tauri::Manager;
         window
             .state::<session::Sessions>()
             .account_changed(runtime, report.account_ref.as_deref());

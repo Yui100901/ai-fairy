@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { mark } from '../../scripts/work-signal.mjs'
+import { FloatingPet, Workbench } from '../App'
+import { pets } from '../preview/model'
+import { defaults } from '../profiles/model'
+import { WorkPanel, type WorkApi } from './WorkPanel'
+
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke }))
+
+const t = 1_800_000_000_000
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(t)
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  invoke.mockReset()
+  vi.restoreAllMocks()
+})
+
+const toggle = () => fireEvent.click(screen.getByLabelText('小白 工作状态联动'))
+const card = () => within(screen.getByRole('article', { name: '小白' }))
+const row = () => within(screen.getByLabelText('小白 工作状态'))
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+it('creates only empty markers from static event names and never recreates a closed inbox', () => {
+  const code = randomUUID().replaceAll('-', '').slice(0, 22)
+  const dir = join(tmpdir(), 'ai-fairy-work-' + code)
+  mkdirSync(dir, { mode: 0o700 })
+  try {
+    expect(mark([code, '1', 'codex:waitingOnApproval'])).toBe(true)
+    expect(mark([code, '1', 'codex:waitingOnApproval'])).toBe(false)
+    expect(mark([code, '2', 'agy:PreToolUse'])).toBe(true)
+    expect(mark([code, '2', 'agy:Stop', 'extra'])).toBe(false)
+    expect(mark([code, '2', 'unknown'])).toBe(false)
+    expect(mark([code, 'task-name', 'done'])).toBe(false)
+    const names = readdirSync(dir).sort()
+    expect(names).toEqual(['1.1800000000000.c-wait.fairy', '2.1800000000000.a-tool.fairy'])
+    expect(names.every(name => statSync(join(dir, name)).size === 0)).toBe(true)
+  } finally { rmSync(dir, { recursive: true }) }
+  expect(mark([code, '1', 'failed'])).toBe(false)
+})
+
+it('distinguishes opt-in, waiting for source and receipt, with no approval or inference calls', async () => {
+  const errors = vi.spyOn(console, 'error')
+  let finish!: (batch: unknown[]) => void
+  invoke.mockResolvedValueOnce('lease').mockResolvedValueOnce([]).mockResolvedValueOnce([
+    { task: 1, at: t, kind: 'done' }, { task: 2, at: t, kind: 'waiting' },
+    { task: 3, at: t, kind: 'failed', text: 'RAW_CONTENT' },
+  ]).mockImplementationOnce(() => new Promise(done => { finish = done })).mockResolvedValueOnce(undefined)
+  render(<Workbench />)
+  fireEvent.click(screen.getByText('工作状态联动'))
+  expect(invoke).not.toHaveBeenCalled()
+  await act(async () => { toggle() })
+  expect(row().getByRole('status').textContent).toContain('等待事件')
+  await tick(1000)
+  expect(row().getByRole('status').textContent).toContain('已收到本地状态 · 等待')
+  expect(card().getByRole('status').textContent).toContain('请到原应用查看')
+  expect(within(screen.getByRole('article', { name: '星星' })).getByRole('status').textContent).toBe('')
+  expect(document.body.textContent).not.toContain('RAW_CONTENT')
+  await tick(1000)
+  toggle()
+  await act(async () => finish([{ task: 2, at: t + 2000, kind: 'failed' }]))
+  await tick(120_000)
+  expect(card().getByRole('status').textContent).toBe('')
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+    'open_work', 'poll_work', 'poll_work', 'poll_work', 'close_work',
+  ])
+  expect(invoke).toHaveBeenCalledWith('open_work', { petId: 'codex', generation: 1, runtime: 'codex' })
+  expect(JSON.stringify([localStorage, errors.mock.calls, invoke.mock.calls])).not.toContain('RAW_CONTENT')
+})
+
+it('revokes a delayed open and clears a live task on rebind or account epoch change', async () => {
+  let finish!: (code: string) => void
+  const api = {
+    open: vi.fn<WorkApi['open']>(() => new Promise(done => { finish = done })),
+    poll: vi.fn(async () => [{ task: 1, kind: 'busy', at: t }]),
+    close: vi.fn(async () => {}),
+  }
+  const change = vi.fn()
+  const props = { api, change, pets: defaults().pets, epochs: {} }
+  const ui = render(<WorkPanel {...props} />)
+  fireEvent.click(screen.getByText('工作状态联动'))
+  toggle()
+  const pets = props.pets.map(p => ({ ...p, generation: 2 }))
+  ui.rerender(<WorkPanel {...props} pets={pets} />)
+  await act(async () => finish('old'))
+  expect(api.close).toHaveBeenCalledWith('old')
+  expect(api.poll).not.toHaveBeenCalled()
+  api.open.mockResolvedValueOnce('new')
+  await act(async () => { toggle() })
+  expect(change).toHaveBeenLastCalledWith('codex', 'busy')
+  ui.rerender(<WorkPanel {...props} pets={pets} epochs={{ codex: 2 }} />)
+  expect(change).toHaveBeenLastCalledWith('codex')
+  expect(api.close).toHaveBeenCalledWith('new')
+  expect((screen.getByLabelText('小白 工作状态联动') as HTMLInputElement).checked).toBe(false)
+})
+
+it('yields simulation to touch, drag and recording, then resumes only unexpired work', async () => {
+  const channels = new Set<Bus>()
+  const messages: unknown[] = []
+  class Bus {
+    constructor(readonly name: string) { channels.add(this) }
+    onmessage?: (event: MessageEvent) => void
+    postMessage(data: unknown) {
+      messages.push(data)
+      for (const other of channels) {
+        if (this !== other && this.name === other.name) other.onmessage?.(new MessageEvent('message', { data }))
+      }
+    }
+    close() { channels.delete(this) }
+  }
+  vi.stubGlobal('BroadcastChannel', Bus)
+  const host = {
+    list: async () => ['codex' as const], show: vi.fn(), drag: vi.fn(async () => {}),
+    watch: async () => vi.fn(),
+  }
+  const main = render(<Workbench host={host} />)
+  const small = render(<FloatingPet pet={pets[0]} host={host} />)
+  const pet = within(small.container)
+  const message = () => pet.getByRole('status').textContent
+  await act(async () => {})
+  fireEvent.click(screen.getByText('工作状态联动'))
+  fireEvent.change(screen.getByLabelText('小白 状态来源'), { target: { value: 'demo' } })
+  toggle()
+  fireEvent.click(row().getByText('忙碌'))
+  expect(row().getByRole('status').textContent).toContain('模拟状态')
+  expect(message()).toContain('工作进行中')
+  fireEvent.click(card().getByText('摸摸头'))
+  expect(card().getByRole('status').textContent).toBe('再摸一下！')
+  await tick(2500)
+  expect(message()).toContain('工作进行中')
+  await act(async () => { fireEvent.mouseDown(pet.getByText('小白 · Codex'), { button: 0 }) })
+  expect(message()).toBe('飞起来啦！')
+  await tick(360)
+  await tick(950)
+  expect(message()).toContain('工作进行中')
+  main.rerender(<Workbench host={host} recording />)
+  expect(message()).toBe('')
+  small.rerender(<FloatingPet pet={pets[0]} host={host} recording />)
+  expect(message()).toBe('聆听中…')
+  await tick(60_000)
+  small.rerender(<FloatingPet pet={pets[0]} host={host} />)
+  main.rerender(<Workbench host={host} />)
+  expect(message()).toBe('')
+  expect(JSON.stringify(messages)).not.toMatch(/"task"|accountRef|generation/)
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+it('disables a disconnected source, releases the inbox and shows no raw error or retained cue', async () => {
+  const api = {
+    open: vi.fn(async () => 'source'),
+    poll: vi.fn<WorkApi['poll']>().mockResolvedValueOnce([{ task: 1, kind: 'thinking', at: t }])
+      .mockRejectedValueOnce('RAW_PROVIDER_EXCEPTION'),
+    close: vi.fn(async () => {}),
+  }
+  const change = vi.fn()
+  render(<WorkPanel pets={defaults().pets} epochs={{}} api={api} change={change} />)
+  fireEvent.click(screen.getByText('工作状态联动'))
+  await act(async () => { toggle() })
+  expect(change).toHaveBeenLastCalledWith('codex', 'thinking')
+  await tick(1000)
+  expect(api.close).toHaveBeenCalledExactlyOnceWith('source')
+  expect(change).toHaveBeenLastCalledWith('codex')
+  expect(row().getByRole('alert').textContent).toContain('已关闭')
+  expect(document.body.textContent).not.toContain('RAW_PROVIDER_EXCEPTION')
+  expect((screen.getByLabelText('小白 工作状态联动') as HTMLInputElement).checked).toBe(false)
+})

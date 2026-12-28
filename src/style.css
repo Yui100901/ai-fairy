@@ -186,3 +186,19 @@ footer { margin: 17px 0 0; color: #687488; font-size: 12px; gap: 6px; flex-wrap:
 :is(.bubble, .fairy-message):is([data-level="urgent"], [data-level="empty"]) {
   color: #89401e; background: #fff5e5; border: 2px solid #eda45b; font-weight: 650;
 }
+
+.dsh {
+  --accent: #256195;
+  --track: #5699ce;
+  --tint: #e9f5ff;
+  --horizon: #fff5dd;
+  --sky: #bee6ff;
+  --spark: #538fda;
+}
+.dsh-options label { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.dsh-wallet { font-variant-numeric: tabular-nums; }
+.wallet-mode { margin-left: auto; }
+@media (min-width: 842px) {
+  .room:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.chat-choices { flex-wrap: wrap; }

@@ -11,7 +11,7 @@ interface Props {
   api?: QuotaApi
   onAccount: (runtime: PetId, accountRef: string | null) => void
   onAlert: (petId: PetId, level: Level, item: QuotaItem) => boolean
-  epochs?: Record<PetId, number>
+  epochs?: Partial<Record<PetId, number>>
   muted?: boolean
   onQuiet?: (quiet: boolean) => void
 }

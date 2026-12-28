@@ -85,6 +85,7 @@ impl Pair {
         let pet = match runtime {
             Runtime::Codex => "codex",
             Runtime::Antigravity => "antigravity",
+            Runtime::Dsh => "dsh",
         };
         let request = Request {
             request_id: id.into(),

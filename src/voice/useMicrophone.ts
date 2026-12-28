@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatRequest } from '../panels/chat/api'
 import type { PetId } from '../preview/model'
-import { limitSeconds, type VoiceApi } from './api'
+import { limitSeconds, type Transcript, type Uncertainty, type VoiceApi } from './api'
 
 const errors = {
   denied: '麦克风权限被拒绝，请检查系统设置。',
@@ -17,10 +17,11 @@ const errors = {
   failed: '无法完成本地转写，请重试。',
 }
 
-interface Destination {
+export interface Destination {
   label: string
+  address?: boolean
   request: ChatRequest
-  deliver: (text: string, automatic: boolean) => boolean
+  deliver: (text: string, automatic: boolean, uncertain?: Uncertainty) => boolean
 }
 type Hold = number | ' ' | 'Enter'
 type Phase = 'requesting' | 'listening' | 'transcribing'
@@ -31,7 +32,7 @@ interface Task extends Destination {
   automatic: boolean
   start: number
   timer: number
-  finish?: () => Promise<string>
+  finish?: () => Promise<Transcript>
 }
 
 export function useMicrophone(
@@ -39,7 +40,7 @@ export function useMicrophone(
   onRecording?: (id?: PetId) => void,
 ) {
   const current = useRef<Task | undefined>(undefined)
-  const [view, update] = useState<{ phase: Phase; label: string; start: number }>()
+  const [view, update] = useState<{ phase: Phase; label: string; start: number; address?: boolean }>()
   const [notice, notify] = useState('')
 
   const cancel = useCallback((petId?: PetId, reason: unknown = 'cancelled') => {
@@ -54,22 +55,32 @@ export function useMicrophone(
     notify(errors[key])
   }, [])
 
+  const cancelAddress = useCallback(() => {
+    if (current.current?.address) cancel()
+  }, [cancel])
+
   const release = useCallback(async (task: Task, expired = false) => {
     if (current.current !== task || task.phase === 'transcribing') return
     if (!task.finish) return cancel()
     const timeout = expired || performance.now() - task.start >= limitSeconds * 1000
     task.phase = 'transcribing'
-    update({ phase: task.phase, label: task.label, start: task.start })
+    update({ phase: task.phase, label: task.label, start: task.start, address: task.address })
     window.clearTimeout(task.timer)
     task.timer = window.setTimeout(() => cancel(undefined, 'timeout'), 60_000)
     try {
-      const text = (await task.finish()).trim()
+      const transcript = await task.finish()
+      const text = (typeof transcript === 'string' ? transcript : transcript.text).trim()
+      const uncertain = typeof transcript === 'string' ? undefined : transcript.uncertain
       if (current.current !== task) return
       if (!text) return cancel(undefined, 'empty')
       window.clearTimeout(task.timer)
       current.current = undefined
       update(undefined)
-      const sent = task.deliver(text, task.automatic && !timeout && navigator.onLine !== false)
+      if (task.address) {
+        task.deliver(text, false, uncertain)
+        return
+      }
+      const sent = task.deliver(text, task.automatic && !uncertain && !timeout && navigator.onLine !== false)
       notify(sent ? '已发送给' + task.label
         : (timeout ? '已到 60 秒上限，' : '') + '已写入' + task.label + '的草稿。')
     } catch (error) {
@@ -88,7 +99,7 @@ export function useMicrophone(
     current.current = task
     stopPlayback()
     notify('')
-    update({ label: task.label, phase: task.phase, start: 0 })
+    update({ label: task.label, phase: task.phase, start: 0, address: task.address })
     try {
       const recording = await api.start(task.request, task.controller.signal, reason => {
         if (current.current !== task) return
@@ -101,19 +112,19 @@ export function useMicrophone(
       task.finish = recording.finish
       window.clearTimeout(task.timer)
       task.timer = window.setTimeout(() => void release(task, true), limitSeconds * 1000)
-      update({ phase: task.phase, label: task.label, start: task.start })
+      update({ phase: task.phase, label: task.label, start: task.start, address: task.address })
     } catch (error) {
       if (current.current === task) cancel(undefined, error)
     }
   }
 
   useLayoutEffect(() => {
-    if (view?.phase !== 'listening') return
+    if (view?.phase !== 'listening' || view.address) return
     const id = current.current?.request.petId
     if (!id) return
     onRecording?.(id)
     return () => onRecording?.()
-  }, [view?.phase, onRecording])
+  }, [view?.phase, view?.address, onRecording])
 
   useLayoutEffect(() => {
     if (!open) {
@@ -161,7 +172,7 @@ export function useMicrophone(
     }
   }, [open, api, cancel, release])
 
-  return { available: !!api, view, press, cancel, notice }
+  return { available: !!api, view, press, cancel, cancelAddress, notice }
 }
 
 export type Microphone = ReturnType<typeof useMicrophone>

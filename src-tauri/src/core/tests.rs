@@ -56,7 +56,7 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
     assert_eq!(reopened.position("antigravity"), None);
     assert_eq!(reopened.scale("codex"), 1.25);
     let data = serde_json::to_value(&b).unwrap();
-    assert_eq!(data["schemaVersion"], 1);
+    assert_eq!(data["schemaVersion"], 2);
     assert_eq!(data["hasBackup"], true);
     assert_eq!(data["pets"][0]["accountRef"], Value::Null);
     assert_eq!(data["pets"][1]["id"], "antigravity");
@@ -292,5 +292,64 @@ fn reads_profiles_written_before_external_packs_were_supported() {
     assert_eq!(
         profiles.bindings()[0],
         (PetId::Codex, Mode::Manual, PetId::Codex)
+    );
+}
+
+#[test]
+fn a21_v1_pair_migration_opt_in_and_balance_are_independent() {
+    let dir = tempdir().unwrap();
+    let old_path = dir.path().join("profiles.json");
+    let mut data = serde_json::to_value(Config::default()).unwrap();
+    data["schemaVersion"] = json!(1);
+    let pets = data["pets"].as_array_mut().unwrap();
+    pets.pop();
+    pets[0]["name"] = json!("故人");
+    pets[1]["scale"] = json!(1.25);
+    for profile in &mut *pets {
+        profile.as_object_mut().unwrap().remove("dshEnabled");
+        profile.as_object_mut().unwrap().remove("dshBalance");
+    }
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(&old_path, &bytes).unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    assert_eq!(profiles.bindings().len(), 2);
+    assert!(!profiles.dsh_enabled());
+    assert_eq!(fs::read(&old_path).unwrap(), bytes);
+    let initial = profiles.store().unwrap().snapshot.config.clone();
+    assert_eq!(initial.pet(PetId::Codex).name, "故人");
+    assert_eq!(initial.pet(PetId::Antigravity).scale, 1.25);
+    let key = PetId::Dsh;
+    let change_dsh = |rev, patch| change(&mut profiles.store().unwrap(), key, rev, patch);
+    assert!(change_dsh(0, json!({"dshBalance":true})).is_err());
+    assert!(change_dsh(0, json!({"mode":"follow"})).is_err());
+    assert!(change(
+        &mut profiles.store().unwrap(),
+        PetId::Codex,
+        0,
+        json!({"runtime":"dsh"})
+    )
+    .is_err());
+    let current = change_dsh(0, json!({"dshEnabled":true})).unwrap();
+    assert_eq!(profiles.bindings().len(), 3);
+    let target = ai_fairy::session::Target {
+        pet_id: "dsh".into(),
+        runtime: ai_fairy::session::Runtime::Dsh,
+        generation: current.config.pet(key).generation,
+        account_ref: None,
+    };
+    assert!(profiles.matches_target(&target));
+    change_dsh(1, json!({"dshBalance":true})).unwrap();
+    assert!(profiles.dsh_balance_enabled());
+    change_dsh(2, json!({"dshBalance":false})).unwrap();
+    assert!(!profiles.dsh_balance_enabled());
+    assert!(profiles.matches_target(&target));
+    change_dsh(3, json!({"dshEnabled":false})).unwrap();
+    assert!(!profiles.matches_target(&target));
+    assert_eq!(profiles.bindings().len(), 2);
+    let reopened = Profiles::open(dir.path().into());
+    assert_eq!(reopened.bindings().len(), 2);
+    assert_eq!(
+        &reopened.store().unwrap().snapshot.config.pets[..2],
+        &initial.pets[..2]
     );
 }

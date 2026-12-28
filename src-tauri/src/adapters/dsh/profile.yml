@@ -1,0 +1,30 @@
+# Per-launch overlay, applied after user/home layers. No changes to installed
+# profiles. Replace chat's entire plugin list, including its default web tools.
+- id: agent-preset-registry
+  disabled: false
+  config: {default: chat}
+- id: preset-chat
+  disabled: false
+  config:
+    id: chat
+    order: 2
+    plugins:
+      - id: persona
+        name: '@deepseek-ai/dsh-persona'
+        config: {prefix: "Respond conversationally.", complete: true, includeRuntimeContext: false}
+      - id: tool-registry-native
+        name: '@deepseek-ai/dsh-tool-registry-native'
+        config: {allow: []}
+- id: hmr
+  disabled: true
+- id: mcp-manager
+  disabled: true
+- id: schedule
+  disabled: true
+- id: tool-plugin-manager
+  disabled: true
+- id: session-title-llm
+  disabled: true
+- insert:
+    - id: ai-fairy-guard
+      name: './ai-fairy-guard.mjs'

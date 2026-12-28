@@ -22,7 +22,7 @@ function explain(reason: unknown) {
     ? explanations[reason as keyof typeof explanations] : explanations.failed
 }
 
-function requestFor(target: ChatTarget): ChatRequest {
+export function requestFor(target: ChatTarget): ChatRequest {
   const requestId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
   return { ...target, requestId }
 }
@@ -125,7 +125,15 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     }
   }
 
-  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string }) {
+  // A reviewed address is a distinct, explicitly submitted message. Preserve
+  // any pre-existing keyboard draft for this pet.
+  function submitAddress(text: string) {
+    if (!api || running.current || resettingNow.current || warning || !text.trim() || tooLong(text)) return false
+    void send(undefined, { request: requestFor(target), text, preserveDraft: true })
+    return true
+  }
+
+  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string; preserveDraft?: boolean }) {
     const text = voice?.text ?? retry?.prompt ?? draft
     if (!api || running.current || resettingNow.current || warning ||
       !text.trim() || tooLong(text)) return
@@ -134,7 +142,7 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     owner.current = api
     running.current = task
     const revision = edits.current
-    if (!retry || draft === text) setDraft('')
+    if (!voice?.preserveDraft && (!retry || draft === text)) setDraft('')
     setPending(true)
     setTurns(old => [...old, { id: request.requestId, prompt: text, reply: '' }])
 
@@ -204,5 +212,5 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     }
   }
 
-  return { draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice }
+  return { draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice, submitAddress }
 }

@@ -31,7 +31,7 @@ fn requested_pack<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(d).map(Some)
 }
 
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -39,6 +39,7 @@ const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 pub(crate) enum PetId {
     Codex,
     Antigravity,
+    Dsh,
 }
 
 impl PetId {
@@ -46,15 +47,17 @@ impl PetId {
         match self {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
+            Self::Dsh => "dsh",
         }
     }
 
-    const IDS: [Self; 2] = [Self::Codex, Self::Antigravity];
+    const IDS: [Self; 3] = [Self::Codex, Self::Antigravity, Self::Dsh];
 
     fn parse(id: &str) -> Result<Self, String> {
         match id {
             "codex" => Ok(Self::Codex),
             "antigravity" => Ok(Self::Antigravity),
+            "dsh" => Ok(Self::Dsh),
             _ => Err("未知精灵".into()),
         }
     }
@@ -63,6 +66,7 @@ impl PetId {
         match self {
             Self::Codex => "pet-codex",
             Self::Antigravity => "pet-antigravity",
+            Self::Dsh => "pet-dsh",
         }
     }
 
@@ -103,6 +107,10 @@ struct Profile {
     scale: f64,
     voice: String,
     alerts: bool,
+    #[serde(default)]
+    dsh_enabled: bool,
+    #[serde(default)]
+    dsh_balance: bool,
     mode: Mode,
     app: PetId,
     runtime: PetId,
@@ -124,6 +132,10 @@ pub struct ProfilePatch {
     scale: Option<f64>,
     voice: Option<String>,
     alerts: Option<bool>,
+    #[serde(rename = "dshEnabled")]
+    dsh_enabled: Option<bool>,
+    #[serde(rename = "dshBalance")]
+    dsh_balance: Option<bool>,
     mode: Option<Mode>,
     app: Option<PetId>,
     runtime: Option<PetId>,
@@ -136,6 +148,7 @@ impl Profile {
             name: match id {
                 PetId::Codex => "小白",
                 PetId::Antigravity => "星星",
+                PetId::Dsh => "小鲸",
             }
             .into(),
             appearance: id,
@@ -144,6 +157,8 @@ impl Profile {
             scale: 1.0,
             voice: String::new(),
             alerts: true,
+            dsh_enabled: false,
+            dsh_balance: false,
             mode: Mode::Manual,
             app: id,
             runtime: id,
@@ -166,6 +181,21 @@ impl Profile {
                 .is_some_and(|id| !valid_pack(id))
         {
             return Err("角色包标识无效".into());
+        }
+        if self.id == PetId::Dsh {
+            if self.runtime != PetId::Dsh
+                || self.app != PetId::Dsh
+                || self.mode == Mode::Follow
+                || (self.dsh_balance && !self.dsh_enabled)
+            {
+                return Err("DSH 使用独立开关，不跟随后台 CLI".into());
+            }
+        } else if self.runtime == PetId::Dsh
+            || self.app == PetId::Dsh
+            || self.dsh_enabled
+            || self.dsh_balance
+        {
+            return Err("仅第三只精灵可使用 DSH".into());
         }
         if self.name.is_empty() || !valid_text(&self.name, 12) {
             return Err("昵称须为 1 至 12 个可见字符".into());
@@ -210,6 +240,22 @@ impl Profile {
     }
 
     fn apply(&mut self, patch: ProfilePatch) -> Result<(), String> {
+        if patch.dsh_enabled.is_some() || patch.dsh_balance.is_some() {
+            if self.id != PetId::Dsh {
+                return Err("仅第三只精灵可使用 DSH".into());
+            }
+            if let Some(value) = patch.dsh_enabled {
+                if value != self.dsh_enabled {
+                    self.generation += 1;
+                    self.account_ref = None;
+                    self.dsh_enabled = value;
+                    self.dsh_balance = false;
+                }
+            }
+            if let Some(value) = patch.dsh_balance {
+                self.dsh_balance = value;
+            }
+        }
         if let Some(name) = patch.name {
             self.name = name.trim().to_owned();
         }
@@ -248,7 +294,7 @@ impl Profile {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Config {
     schema_version: u64,
-    pets: [Profile; 2],
+    pets: [Profile; 3],
 }
 
 impl Default for Config {
@@ -319,6 +365,19 @@ impl Profiles {
         self.0.lock().map_err(|_| "精灵配置暂不可用".into())
     }
 
+    pub(crate) fn dsh_enabled(&self) -> bool {
+        self.store().is_ok_and(|s| {
+            s.snapshot.status == Status::Ready && s.snapshot.config.pet(PetId::Dsh).dsh_enabled
+        })
+    }
+
+    pub(crate) fn dsh_balance_enabled(&self) -> bool {
+        self.store().is_ok_and(|s| {
+            let profile = s.snapshot.config.pet(PetId::Dsh);
+            s.snapshot.status == Status::Ready && profile.dsh_enabled && profile.dsh_balance
+        })
+    }
+
     pub(crate) fn matches_target(&self, target: &ai_fairy::session::Target) -> bool {
         use ai_fairy::session::Runtime;
         let Ok(id) = PetId::parse(&target.pet_id) else {
@@ -329,8 +388,10 @@ impl Profiles {
             let expected = match target.runtime {
                 Runtime::Codex => PetId::Codex,
                 Runtime::Antigravity => PetId::Antigravity,
+                Runtime::Dsh => PetId::Dsh,
             };
             store.snapshot.status == Status::Ready
+                && (id != PetId::Dsh || pet.dsh_enabled)
                 && pet.runtime == expected
                 && pet.generation == target.generation
         })
@@ -343,6 +404,7 @@ impl Profiles {
                     .config
                     .pets
                     .iter()
+                    .filter(|p| p.id != PetId::Dsh || p.dsh_enabled)
                     .map(|p| (p.id, p.mode, p.app))
                     .collect()
             })
@@ -439,6 +501,12 @@ pub async fn update_profile(
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let id = PetId::parse(&pet_id)?;
+    let desktop_gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _gate = if id == PetId::Dsh {
+        Some(desktop_gate.lock().await)
+    } else {
+        None
+    };
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     if let Some(Some(key)) = &patch.pack_id {
         if !valid_pack(key) || !packs.contains(key) {
@@ -457,6 +525,20 @@ pub async fn update_profile(
             .state::<ai_fairy::session::Sessions>()
             .invalidate(id.as_str());
     }
+    if id == PetId::Dsh {
+        let enabled = profiles.dsh_enabled();
+        window
+            .state::<crate::adapters::Processes>()
+            .set_dsh_enabled(enabled);
+        window
+            .state::<crate::adapters::Processes>()
+            .set_dsh_balance_enabled(profiles.dsh_balance_enabled());
+        if !enabled && changed {
+            window.state::<crate::voice::Voice>().detach("dsh");
+            crate::desktop::apply_visibility(window.app_handle(), "dsh", false)?;
+            crate::follow::manual(window.app_handle(), "dsh", false);
+        }
+    }
     let _ = window.emit_to(id.label(), "profiles-changed", ());
     let _ = window.emit_to("main", "profiles-changed", ());
     crate::follow::refresh(window.app_handle());
@@ -473,6 +555,12 @@ pub async fn recover_profiles(
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     let snapshot = profiles.store()?.recover(source)?;
     window.state::<ai_fairy::session::Sessions>().shutdown();
+    window
+        .state::<crate::adapters::Processes>()
+        .set_dsh_enabled(profiles.dsh_enabled());
+    window
+        .state::<crate::adapters::Processes>()
+        .set_dsh_balance_enabled(profiles.dsh_balance_enabled());
     for id in PetId::IDS {
         let _ = window.emit_to(id.label(), "profiles-changed", ());
     }

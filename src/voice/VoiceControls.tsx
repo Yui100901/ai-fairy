@@ -14,14 +14,15 @@ function Clock({ start }: { start: number }) {
 export function VoiceStatus({ mic }: { mic: Microphone }) {
   const { view, notice, cancel } = mic
   if (view) return <div role="status" className="chat-notice">
-    <span>发给{view.label} · {view.phase === 'requesting' ? '等待授权…'
+    <span>{view.address ? '' : '发给'}{view.label} · {view.phase === 'requesting' ? '等待授权…'
       : view.phase === 'transcribing' ? '本地转写中…' : <Clock start={view.start} />}</span>
     <button onClick={() => cancel()}>{view.phase === 'transcribing' ? '取消转写' : '取消录音'} Esc</button>
   </div>
   return notice ? <div role="status" className="chat-notice">{notice}</div> : null
 }
 
-export function VoiceButton({ mic, locked, allowSend, destination }: {
+export function VoiceButton({ mic, locked, allowSend, destination, label = '按住说话' }: {
+  label?: string
   mic: Microphone
   locked: boolean
   allowSend: boolean
@@ -41,5 +42,5 @@ export function VoiceButton({ mic, locked, allowSend, destination }: {
       if (event.key !== ' ' && event.key !== 'Enter') return
       event.preventDefault()
       if (!event.repeat) void mic.press(event.key, destination(), allowSend)
-    }}>按住说话</button>
+    }}>{label}</button>
 }

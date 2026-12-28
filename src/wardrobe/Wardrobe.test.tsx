@@ -145,3 +145,21 @@ it('retries the next pose after an isolated failure in the same pack', async () 
   await waitFor(() => expect(paint).toHaveBeenCalledOnce())
   expect(screen.queryByText('内置形象')).toBeNull()
 })
+
+it('selects a local species configuration and allows cancelling back to an image without changing the binding', async () => {
+  const host = native.invoke.getMockImplementation()!
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'preview_pack' && args?.kind === 'dsh') return { ...selected, videos: { photo: false } }
+    return host(command, args)
+  })
+  render(<Wardrobe packId="one" choose={choose} />)
+  await screen.findByRole('combobox')
+  fireEvent.click(screen.getByText('选择视频配置'))
+  const listen = await screen.findByLabelText('试听动作音轨（仅本次预览）') as HTMLInputElement
+  expect(listen.checked).toBe(false)
+  expect(screen.getByText(/无法显示透明视频时使用内置形象/)).toBeTruthy()
+  fireEvent.click(screen.getByText('取消导入'))
+  await screen.findByText('选择图片')
+  expect(native.invoke).toHaveBeenCalledWith('cancel_pack', { packId: selected.packId })
+  expect(choose).not.toHaveBeenCalled()
+})

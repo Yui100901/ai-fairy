@@ -19,6 +19,7 @@ const CLOSE: Duration = Duration::from_secs(2);
 pub enum Runtime {
     Codex,
     Antigravity,
+    Dsh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -188,8 +189,10 @@ impl Sessions {
         request: &'a Request,
     ) -> Result<(Turn<'a>, oneshot::Receiver<()>), Fault> {
         let id = &request.request_id;
-        if !matches!(request.target.pet_id.as_str(), "codex" | "antigravity")
-            || id.is_empty()
+        if !matches!(
+            request.target.pet_id.as_str(),
+            "codex" | "antigravity" | "dsh"
+        ) || id.is_empty()
             || id.len() > 64
             || !id
                 .bytes()

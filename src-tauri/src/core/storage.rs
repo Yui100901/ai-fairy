@@ -55,7 +55,7 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
             let mut seen = [false; 2];
             let mut next = Config::default();
             for item in old.pets {
-                if std::mem::replace(&mut seen[item.id as usize], true) {
+                if item.id == PetId::Dsh || std::mem::replace(&mut seen[item.id as usize], true) {
                     return Err(Status::Damaged);
                 }
                 let pet = next.pet_mut(item.id);
@@ -63,6 +63,21 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
                 pet.appearance = item.appearance.unwrap_or(item.id);
             }
             next
+        }
+        1 => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Pair {
+                #[serde(rename = "schemaVersion")]
+                _version: u64,
+                pets: [Profile; 2],
+            }
+            let old: Pair = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+            let [first, second] = old.pets;
+            Config {
+                schema_version: VERSION,
+                pets: [first, second, Profile::new(PetId::Dsh)],
+            }
         }
         VERSION => serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?,
         _ => return Err(Status::Future),

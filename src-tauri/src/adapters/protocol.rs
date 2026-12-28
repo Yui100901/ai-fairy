@@ -174,6 +174,7 @@ pub(super) async fn initialize(
 ) -> Checked<()> {
     let client = json!({"name":"ai_fairy","version":env!("CARGO_PKG_VERSION")});
     let mut initialize = match runtime {
+        Runtime::Dsh => return Err(Check::Unsupported),
         Runtime::Codex => json!({"id":1,"method":"initialize","params":{"clientInfo":client}}),
         Runtime::Antigravity => json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{
             "clientInfo":client,"protocolVersion":1,"clientCapabilities":{"fs": {

@@ -273,3 +273,32 @@ it('drops stale binding data and never exposes raw adapter exceptions', async ()
   expect(transcript()).not.toContain('先失败')
   expect(screen.getByRole('alert').textContent).toContain('绑定已变化')
 })
+
+it('A21 keeps the first two requests live when DSH wallet and then DSH are disabled', async () => {
+  const { requests, props, focus, rerender, api } = mount()
+  const dsh = { ...props.pets[0]!, id: 'dsh' as const, runtime: 'dsh' as const,
+    appearance: 'dsh' as const, name: '小鲸', dshEnabled: true, dshBalance: true }
+  const enabled = { ...props.enabled, dsh: true }
+  rerender(<ChatPanel {...props} focus={focus} pets={[...props.pets, dsh]} enabled={enabled}/>)
+  send('Codex')
+  click(/星星/)
+  send('Antigravity')
+  click(/小鲸/)
+  send('/help')
+  expect(requests.map(q => q.request.petId)).toEqual(['codex', 'antigravity', 'dsh'])
+  expect(api.send.mock.calls[2]![1]).toBe('/help')
+  rerender(<ChatPanel {...props} focus={focus} pets={[...props.pets, { ...dsh, dshBalance: false }]} enabled={enabled}/>)
+  expect(api.cancel).not.toHaveBeenCalled()
+  click(/小白/)
+  rerender(<ChatPanel {...props} focus={focus}/>)
+  expect(api.cancel).toHaveBeenCalledOnce()
+  expect(api.cancel).toHaveBeenCalledWith(requests[2]!.request)
+  await act(async () => {
+    for (const turn of requests) { turn.delta('from-' + turn.request.runtime); turn.finish() }
+  })
+  expect(transcript()).toContain('from-codex')
+  expect(transcript()).not.toContain('from-dsh')
+  click(/星星/)
+  expect(transcript()).toContain('from-antigravity')
+  expect(transcript()).not.toContain('from-dsh')
+})

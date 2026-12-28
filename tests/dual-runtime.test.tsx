@@ -61,10 +61,10 @@ afterEach(() => {
 
 function replay() {
   const account: Record<PetId, string | null> = {
-    codex: 'acct-0123456789abcdef', antigravity: 'acct-fedcba9876543210',
+    codex: 'acct-0123456789abcdef', antigravity: 'acct-fedcba9876543210', dsh: null,
   }
-  const chat: Record<PetId, Report['chat']> = { codex: 'ready', antigravity: 'ready' }
-  const remaining = { codex: 60, antigravity: 72 }
+  const chat: Record<PetId, Report['chat']> = { codex: 'ready', antigravity: 'ready', dsh: 'unverified' }
+  const remaining = { codex: 60, antigravity: 72, dsh: null }
   const errors: Partial<Record<PetId, string>> = {}
   const turns: Turn[] = []
   function snapshot(runtime: PetId): Snapshot {

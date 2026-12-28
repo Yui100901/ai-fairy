@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashSet, path::Path};
 
-fn metadata(root: &Path, file: &str) -> Result<Value, String> {
+pub(super) fn metadata(root: &Path, file: &str) -> Result<Value, String> {
     let data = bytes(&child(root, file)?, MAX_JSON)?;
     serde_json::from_slice::<Value>(&data)
         .ok()
@@ -31,7 +31,7 @@ fn text(input: &str) -> String {
         .collect()
 }
 
-fn info(pack: &mut Pending, data: &Value) {
+pub(super) fn info(pack: &mut Pending, data: &Value) {
     if let Some(name) = data["name"].as_str().map(text).filter(|s| !s.is_empty()) {
         pack.info.display_name = name;
     }
@@ -225,7 +225,7 @@ pub fn load(kind: Kind, path: &Path, pack: &mut Pending) -> Result<(), String> {
             }
             aboutme(file.parent().ok_or("角色目录无效")?, pack)?;
         }
-        Kind::Folder => return Err("目录中缺少 character.json 或 manifest.json。".into()),
+        Kind::Folder | Kind::Dsh => return super::dsh::load(path, pack),
     }
     if !pack.frames.contains_key("idle") {
         return Err("角色缺少待机姿态。".into());

@@ -32,6 +32,11 @@ const PETS: &[Pet] = &[
         label: "pet-antigravity",
         title: "AI Fairy · 星星",
     },
+    Pet {
+        id: "dsh",
+        label: "pet-dsh",
+        title: "AI Fairy · 小鲸",
+    },
 ];
 
 fn resolve_pet(caller: &str, pet_id: &str, visible: bool) -> Result<(usize, &'static Pet), String> {
@@ -182,6 +187,9 @@ fn open_pet(app: &AppHandle, slot: usize, pet: &Pet) -> tauri::Result<()> {
 }
 
 fn show_pet(app: &AppHandle, slot: usize, pet: &Pet, visible: bool) -> tauri::Result<()> {
+    if visible && pet.id == "dsh" && !app.state::<crate::core::Profiles>().dsh_enabled() {
+        return Ok(());
+    }
     match (app.get_webview_window(pet.label), visible) {
         (None, true) => open_pet(app, slot, pet),
         (Some(view), true) => view.show(),
@@ -382,7 +390,7 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(moved, [1, 1, 1]);
+        assert_eq!(moved, [1, 2, 1, 2, 1, 2]);
     }
 
     #[test]
@@ -400,6 +408,6 @@ mod tests {
             },
         );
         assert!(result.is_err());
-        assert_eq!(moved, [0, 1]);
+        assert_eq!(moved, [0, 1, 2]);
     }
 }
