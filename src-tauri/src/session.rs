@@ -1,0 +1,323 @@
+//! Request ownership is local. Never use the selected tab or the runtime alone
+//! to route a delta. Each turn owns one disposable connection and one lease.
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::Future,
+    sync::Mutex,
+    time::Duration,
+};
+use tokio::{sync::oneshot, time::timeout};
+
+pub const HANDSHAKE: Duration = Duration::from_secs(10);
+pub const SILENCE: Duration = Duration::from_secs(90);
+pub const IDLE: Duration = Duration::from_secs(300);
+const CLOSE: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum Runtime {
+    Codex,
+    Antigravity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fault {
+    Missing,
+    Unsupported,
+    SignedOut,
+    Restricted,
+    Invalid,
+    Busy,
+    Stale,
+    Timeout,
+    Disconnected,
+    Cancelled,
+    Quota,
+    Network,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub pet_id: String,
+    pub runtime: Runtime,
+    pub generation: u64,
+    pub account_ref: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Request {
+    #[serde(flatten)]
+    pub target: Target,
+    pub request_id: String,
+}
+
+pub struct Access {
+    pub account_ref: Option<String>,
+    pub isolated: bool,
+}
+
+pub enum Event {
+    Text(String),
+    Done,
+}
+
+#[derive(Clone)]
+pub struct Exchange {
+    pub question: String,
+    pub answer: String,
+}
+
+// Protocol adapters implement one dedicated turn. The caller creates a fresh
+// driver for every request. Dropping it must close its owned child even if the
+// final RPC stalls. No caller-controlled method, executable or path is accepted.
+pub trait Driver: Send {
+    fn open(&mut self) -> impl Future<Output = Result<Access, Fault>> + Send;
+    fn submit(
+        &mut self,
+        history: &[Exchange],
+        text: &str,
+    ) -> impl Future<Output = Result<(), Fault>> + Send;
+    fn next(&mut self) -> impl Future<Output = Result<Event, Fault>> + Send;
+    fn interrupt(&mut self) -> impl Future<Output = ()> + Send;
+    fn close(&mut self) -> impl Future<Output = ()> + Send;
+}
+
+struct Active {
+    request: Request,
+    lease: u64,
+    stop: oneshot::Sender<()>,
+}
+
+#[derive(Default)]
+struct Slot {
+    active: Option<Active>,
+    owner: Option<Target>,
+    history: Vec<Exchange>,
+    recent: VecDeque<String>,
+    lease: u64,
+}
+
+impl Slot {
+    fn revoke(&mut self) {
+        if let Some(active) = self.active.take() {
+            let _ = active.stop.send(());
+        }
+    }
+
+    fn clear(&mut self) {
+        self.revoke();
+        self.history.clear();
+        self.owner = None;
+    }
+}
+
+#[derive(Default)]
+pub struct Sessions(Mutex<HashMap<String, Slot>>);
+
+struct Turn<'a> {
+    sessions: &'a Sessions,
+    request: &'a Request,
+    lease: u64,
+    history: Vec<Exchange>,
+}
+
+impl Turn<'_> {
+    fn owns(&self, slot: &Slot) -> bool {
+        slot.active
+            .as_ref()
+            .is_some_and(|a| a.lease == self.lease && &a.request == self.request)
+    }
+
+    fn deliver<T>(&self, f: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+        let state = self.sessions.lock();
+        if !state
+            .get(&self.request.target.pet_id)
+            .is_some_and(|s| self.owns(s))
+        {
+            return Err(Fault::Cancelled);
+        }
+        // Serialize dispatch with cancellation. f only enqueues into the
+        // original request's IPC channel and must not re-enter this registry.
+        f()
+    }
+
+    fn finish(&mut self, question: String, answer: String) -> Result<(), Fault> {
+        let mut state = self.sessions.lock();
+        let slot = state
+            .get_mut(&self.request.target.pet_id)
+            .filter(|s| self.owns(s))
+            .ok_or(Fault::Cancelled)?;
+        if self.request.target.account_ref.is_some() {
+            self.history.push(Exchange { question, answer });
+            if self.history.len() > 6 {
+                self.history.remove(0);
+            }
+            slot.history = std::mem::take(&mut self.history);
+        }
+        slot.active = None;
+        Ok(())
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut state = self.sessions.lock();
+        if let Some(slot) = state
+            .get_mut(&self.request.target.pet_id)
+            .filter(|s| self.owns(s))
+        {
+            // On failure retain only earlier completed turns. Never retry.
+            slot.history = std::mem::take(&mut self.history);
+            slot.active = None;
+        }
+    }
+}
+
+impl Sessions {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn reserve<'a>(
+        &'a self,
+        request: &'a Request,
+    ) -> Result<(Turn<'a>, oneshot::Receiver<()>), Fault> {
+        let id = &request.request_id;
+        if !matches!(request.target.pet_id.as_str(), "codex" | "antigravity")
+            || id.is_empty()
+            || id.len() > 64
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(Fault::Invalid);
+        }
+        let mut state = self.lock();
+        let slot = state.entry(request.target.pet_id.clone()).or_default();
+        if slot.active.is_some() {
+            return Err(Fault::Busy);
+        }
+        if slot.recent.contains(id) {
+            return Err(Fault::Stale);
+        }
+        if slot.owner.as_ref() != Some(&request.target) || request.target.account_ref.is_none() {
+            slot.clear();
+        }
+        slot.owner = Some(request.target.clone());
+        slot.lease = slot.lease.wrapping_add(1);
+        slot.recent.push_back(id.clone());
+        if slot.recent.len() > 64 {
+            slot.recent.pop_front();
+        }
+        let (stop, cancelled) = oneshot::channel();
+        slot.active = Some(Active {
+            request: request.clone(),
+            lease: slot.lease,
+            stop,
+        });
+        Ok((
+            Turn {
+                sessions: self,
+                request,
+                lease: slot.lease,
+                history: slot.history.clone(),
+            },
+            cancelled,
+        ))
+    }
+
+    pub fn busy(&self, id: &str) -> bool {
+        self.lock().get(id).is_some_and(|s| s.active.is_some())
+    }
+
+    pub fn cancel(&self, request: &Request) {
+        if let Some(s) = self.lock().get_mut(&request.target.pet_id) {
+            if s.active.as_ref().is_some_and(|a| &a.request == request) {
+                s.revoke();
+            }
+        }
+    }
+
+    pub fn reset(&self, target: &Target) {
+        if let Some(s) = self.lock().get_mut(&target.pet_id) {
+            if s.owner.as_ref() == Some(target) {
+                s.clear();
+            }
+        }
+    }
+
+    pub fn invalidate(&self, pet: &str) {
+        if let Some(s) = self.lock().get_mut(pet) {
+            s.clear();
+        }
+    }
+
+    pub fn shutdown(&self) {
+        for slot in self.lock().values_mut() {
+            slot.clear();
+        }
+    }
+
+    pub async fn run(
+        &self,
+        request: Request,
+        text: String,
+        mut driver: impl Driver,
+        current: impl Fn(&Target) -> bool + Send + Sync,
+        emit: impl Fn(String) -> Result<(), Fault> + Send + Sync,
+    ) -> Result<(), Fault> {
+        if text.trim().is_empty() || text.chars().count() > 8000 {
+            return Err(Fault::Invalid);
+        }
+        let check = || current(&request.target).then_some(()).ok_or(Fault::Stale);
+        check()?;
+        let (mut turn, mut cancelled) = self.reserve(&request)?;
+        let mut answer = String::new();
+        let result = tokio::select! {
+            biased;
+            _ = &mut cancelled => Err(Fault::Cancelled),
+            result = async {
+                let access = timeout(HANDSHAKE,driver.open()).await.map_err(|_|Fault::Timeout)??;
+                if !access.isolated { return Err(Fault::Restricted); }
+                if access.account_ref != request.target.account_ref { return Err(Fault::Stale); }
+                check()?;
+                turn.deliver(|| Ok(()))?;
+                timeout(HANDSHAKE,driver.submit(&turn.history,&text)).await.map_err(|_|Fault::Timeout)??;
+                loop {
+                    let event = timeout(SILENCE,driver.next()).await.map_err(|_|Fault::Timeout)??;
+                    check()?;
+                    match event {
+                        Event::Done if answer.is_empty() => return Err(Fault::Invalid),
+                        Event::Done => return Ok(()),
+                        Event::Text(part) => {
+                            if part.is_empty() || answer.len()+part.len()>256*1024 { return Err(Fault::Invalid); }
+                            answer.push_str(&part);
+                            turn.deliver(|| emit(part))?;
+                        }
+                    }
+                }
+            } => result,
+        };
+        if result.is_err() {
+            let _ = timeout(CLOSE, driver.interrupt()).await;
+        }
+        let _ = timeout(CLOSE, driver.close()).await;
+        if matches!(
+            result,
+            Err(Fault::Stale | Fault::SignedOut | Fault::Restricted)
+        ) {
+            turn.history.clear();
+        }
+        result?;
+        check()?;
+        turn.finish(text, answer)
+    }
+}
+
+#[cfg(test)]
+mod tests;

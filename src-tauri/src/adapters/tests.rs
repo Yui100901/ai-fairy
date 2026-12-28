@@ -3,23 +3,26 @@ use serde_json::{json, Value};
 
 fn handshake(runtime: Runtime, messages: Vec<Value>) -> (Report, Checked<()>, Vec<Value>) {
     let mut report = Report::default();
-    let mut input = Vec::new();
-    let mut output = Vec::new();
-    for message in messages {
-        output.extend(message.to_string().as_bytes());
-        output.push(b'\n');
+    struct Script {
+        sent: Vec<Value>,
+        incoming: std::vec::IntoIter<Value>,
     }
-    let result = tauri::async_runtime::block_on(protocol::handshake(
-        runtime,
-        &mut input,
-        output.as_slice(),
-        &mut report,
-    ));
-    let sent = serde_json::Deserializer::from_slice(&input)
-        .into_iter::<Value>()
-        .map(Result::unwrap)
-        .collect();
-    (report, result, sent)
+    impl protocol::Wire for Script {
+        async fn send(&mut self, message: Value) -> Checked<()> {
+            self.sent.push(message);
+            Ok(())
+        }
+        async fn receive(&mut self) -> Checked<Value> {
+            self.incoming.next().ok_or(Check::Invalid)
+        }
+    }
+    let mut wire = Script {
+        sent: vec![],
+        incoming: messages.into_iter(),
+    };
+    let result =
+        tauri::async_runtime::block_on(protocol::handshake(runtime, &mut wire, &mut report));
+    (report, result, wire.sent)
 }
 
 #[test]

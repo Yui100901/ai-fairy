@@ -7,6 +7,17 @@ use std::{
 };
 use tempfile::{Builder, NamedTempFile};
 
+// On Unix a concurrent child spawn can temporarily inherit the open file
+// description until exec. Closing the parent's descriptor alone would leave
+// the advisory lock held during that interval. Explicitly unlock on all paths.
+struct ConfigLock(File);
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 const PRIMARY: &str = "profiles.json";
 const BACKUP: &str = "profiles.backup.json";
 const LOCK: &str = "profiles.lock";
@@ -185,6 +196,7 @@ impl Store {
             .map_err(|_| IO_ERROR)?;
         lock.try_lock()
             .map_err(|_| "其他窗口正在保存精灵设置，请重试")?;
+        let _held = ConfigLock(lock);
         if read(&self.dir, PRIMARY).map_err(|_| IO_ERROR)? != self.original {
             return Err("配置已由其他程序更改，请重新启动后重试".into());
         }
@@ -214,4 +226,19 @@ impl Store {
         };
         Ok(self.snapshot.clone())
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn writer_unlocks_even_with_an_inherited_file_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOCK);
+    let file = File::create(&path).unwrap();
+    file.try_lock().unwrap();
+    let inherited = file.try_clone().unwrap();
+    let other = OpenOptions::new().write(true).open(&path).unwrap();
+    assert!(other.try_lock().is_err());
+    drop(ConfigLock(file));
+    other.try_lock().unwrap();
+    drop(inherited);
 }

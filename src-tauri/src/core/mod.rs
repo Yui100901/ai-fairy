@@ -428,9 +428,18 @@ pub async fn update_profile(
             return Err("角色包不存在，请重新选择".into());
         }
     }
-    let snapshot = profiles
-        .store()?
-        .edit(id, Some(revision), |pet| pet.apply(patch))?;
+    let mut changed = false;
+    let snapshot = profiles.store()?.edit(id, Some(revision), |pet| {
+        let before = pet.generation;
+        pet.apply(patch)?;
+        changed = before != pet.generation;
+        Ok(())
+    })?;
+    if changed {
+        window
+            .state::<ai_fairy::session::Sessions>()
+            .invalidate(id.as_str());
+    }
     let _ = window.emit_to(id.label(), "profiles-changed", ());
     let _ = window.emit_to("main", "profiles-changed", ());
     crate::follow::refresh(window.app_handle());
@@ -446,6 +455,7 @@ pub async fn recover_profiles(
     main_only(window.label())?;
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     let snapshot = profiles.store()?.recover(source)?;
+    window.state::<ai_fairy::session::Sessions>().shutdown();
     for id in PetId::IDS {
         let _ = window.emit_to(id.label(), "profiles-changed", ());
     }

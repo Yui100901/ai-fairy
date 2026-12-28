@@ -55,7 +55,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | macOS | `pnpm run package:dmg` |
 | Linux | `pnpm run package:deb` |
 
-[验证记录](docs/prototype.md)区分模拟测试、实际构建和需要真机复核的行为。推送 main 和提交 PR 时检查 Web、Linux 和 Windows。macOS 暂缓自动构建，待此工作流合入默认分支后可在 GitHub Actions 的 Desktop checks 手动运行。打包不会创建 GitHub Release。
+[验证记录](docs/prototype.md)区分模拟测试、实际构建和需要真机复核的行为。推送 main 和提交 PR 时检查 Web、Linux 和 Windows。macOS 暂缓自动构建，待此工作流合入默认分支后可在 GitHub Actions 的 Desktop checks 手动运行。常规打包不会发布。仅当合入 main 的提交同时新增与四处版本号一致的 `.github/releases/v版本号.md` 时，两个安装包均构建通过后才发布 GitHub 预发布版和 SHA256SUMS。
 
 ## 从这里开始
 
