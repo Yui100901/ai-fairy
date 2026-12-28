@@ -71,6 +71,13 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
       : { ...prev, [runtime]: { enabled: false, accountRef, epoch } })
   }
 
+  function resetSource(runtime: PetId) {
+    const epoch = ++visits.current[runtime]
+    delete observed.current[runtime]
+    setQuotaEpochs(prev => ({ ...prev, [runtime]: epoch }))
+    set(prev => ({ ...prev, [runtime]: { enabled: false, accountRef: null, epoch } }))
+  }
+
   function revoked(runtime: PetId, reason: 'signedOut' | 'stale') {
     const epoch = ++visits.current[runtime]
     const notice = reason === 'signedOut' ? '登录已失效，请在官方应用登录后重新检测。'
@@ -88,6 +95,6 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
   const enabled = { codex: access.codex?.enabled, antigravity: access.antigravity?.enabled, dsh: access.dsh?.enabled }
   const epochs = { codex: access.codex?.epoch, antigravity: access.antigravity?.epoch, dsh: access.dsh?.epoch }
   return {
-    targets, enabled, epochs, quotaEpochs, revoked, notices, focus, open, close: () => setFocus(undefined), diagnostics, diagnose, probe, account,
+    targets, enabled, epochs, quotaEpochs, resetSource, revoked, notices, focus, open, close: () => setFocus(undefined), diagnostics, diagnose, probe, account,
   }
 }

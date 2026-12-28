@@ -7,6 +7,8 @@ const interval = 5 * 60_000
 // (the binding may have changed), or start a second CLI while it is active.
 const pending = new WeakMap<QuotaApi, Map<PetId, Promise<Snapshot>>>()
 const errors = {
+  selectionMissing: '指定程序已失效，请在本机 AI 检测中重选或恢复自动查找',
+  subscriptionRequired: '当前登录无法读取 ChatGPT 订阅额度，请检查登录方式',
   missing: '未找到 CLI', unsupported: '当前登录方式或版本不支持查额',
   signedOut: '请先在官方程序中登录', restricted: '账号权限不足',
   invalid: '未取得有效额度', busy: '运行时忙碌', stale: '登录状态已变化',
@@ -87,7 +89,7 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
   function fail(reason: unknown) {
     const code = typeof reason === 'string' && Object.hasOwn(errors, reason)
       ? reason as keyof typeof errors : 'failed'
-    if (code === 'signedOut' || code === 'stale') {
+    if (code === 'signedOut' || code === 'stale' || code === 'subscriptionRequired' || code === 'selectionMissing') {
       latest = Date.now()
       change(null)
     } else if (code === 'restricted' || code === 'unsupported') {

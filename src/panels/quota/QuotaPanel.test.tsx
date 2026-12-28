@@ -386,3 +386,16 @@ it('A20 keeps a single low warning across two simulated hours and a suspended ti
   expect(read).toHaveBeenCalledTimes(20)
   expect(off).toHaveBeenCalledOnce()
 })
+
+it.each([
+  ['subscriptionRequired', /当前登录无法读取 ChatGPT 订阅额度/],
+  ['selectionMissing', /指定程序已失效/],
+] as const)('clears the previous reading on %s', async (reason, message) => {
+  const { read } = setup()
+  await click('启用查询')
+  expect(screen.getByText('35%')).toBeTruthy()
+  read.mockRejectedValueOnce(reason)
+  await click('刷新')
+  expect(screen.getByText(message)).toBeTruthy()
+  expect(screen.queryByText('35%')).toBeNull()
+})

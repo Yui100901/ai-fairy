@@ -3,7 +3,9 @@
 mod antigravity;
 pub(crate) mod bridge;
 mod codex;
+mod discovery;
 mod dsh;
+pub(crate) mod locations;
 mod protocol;
 mod transport;
 pub(crate) mod work;
@@ -28,6 +30,7 @@ enum Check {
     Untested,
     Ready,
     Missing,
+    SelectionMissing,
     Failed,
     Timeout,
     Unsupported,
@@ -55,6 +58,7 @@ enum Login {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
+    source: Option<discovery::Source>,
     account_ref: Option<String>,
     version: Option<String>,
     cli: Check,
@@ -70,6 +74,7 @@ impl Default for Report {
     fn default() -> Self {
         Self {
             version: None,
+            source: None,
             account_ref: None,
             cli: Check::Untested,
             transport: Check::Untested,
@@ -83,22 +88,6 @@ impl Default for Report {
 
 type Checked<T> = Result<T, Check>;
 
-fn executable(runtime: Runtime) -> Checked<PathBuf> {
-    let name = match runtime {
-        Runtime::Codex => "codex",
-        Runtime::Antigravity => "agy",
-        Runtime::Dsh => "dsh",
-    };
-    // Avoid resolving relative PATH entries in a user's workspace. On Windows
-    // deliberately avoid command-shell shims and implicit current-dir lookup.
-    let file = format!("{name}{}", env::consts::EXE_SUFFIX);
-    env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(&file))
-        .find(|candidate| candidate.is_file())
-        .ok_or(Check::Missing)
-}
-
 struct Probe {
     version: String,
     path: PathBuf,
@@ -107,9 +96,9 @@ struct Probe {
 }
 
 impl Probe {
-    fn new(runtime: Runtime) -> Checked<Self> {
+    fn at(runtime: Runtime, path: PathBuf) -> Checked<Self> {
         Ok(Self {
-            path: executable(runtime)?,
+            path,
             version: String::new(),
             cwd: Arc::new(tempfile::tempdir().map_err(|_| Check::Failed)?),
             runtime,
@@ -181,17 +170,15 @@ impl Probe {
 }
 
 async fn inspect(
+    dir: PathBuf,
     processes: &Processes,
     runtime: Runtime,
     metadata: bool,
     report: &mut Report,
 ) -> Checked<()> {
-    let mut probe = Probe::new(runtime)?;
-    let version = processes
-        .output(&probe, Query::Version)
+    let probe = locations::resolve(dir, processes, runtime, &mut report.source)
         .await
         .map_err(Check::from)?;
-    probe.version = protocol::version(&version)?;
     report.version = Some(probe.version.clone());
     report.cli = Check::Ready;
     if metadata {
@@ -230,16 +217,13 @@ pub async fn probe_runtime(
     } else {
         None
     };
-    let lock = match runtime {
-        Runtime::Codex => &CODEX,
-        Runtime::Antigravity => &AGY,
-        Runtime::Dsh => &DSH,
-    };
+    let lock = locations::gate(runtime);
     let _guard = lock.try_lock().map_err(|_| "busy")?;
     let mut report = Report::default();
     let result = timeout(
         Duration::from_secs(10),
         inspect(
+            locations::dir(&window).map_err(|_| "unavailable")?,
             pool.as_deref().unwrap_or(&processes),
             runtime,
             metadata,
@@ -291,6 +275,7 @@ impl From<Check> for Fault {
     fn from(status: Check) -> Self {
         match status {
             Check::Missing => Self::Missing,
+            Check::SelectionMissing => Self::SelectionMissing,
             Check::SignedOut => Self::SignedOut,
             Check::Unsupported => Self::Unsupported,
             Check::Network => Self::Network,
@@ -306,6 +291,8 @@ impl From<Fault> for Check {
     fn from(fault: Fault) -> Self {
         match fault {
             Fault::Missing => Self::Missing,
+            Fault::SelectionMissing => Self::SelectionMissing,
+            Fault::SubscriptionRequired => Self::Unsupported,
             Fault::SignedOut => Self::SignedOut,
             Fault::Unsupported => Self::Unsupported,
             Fault::Network => Self::Network,

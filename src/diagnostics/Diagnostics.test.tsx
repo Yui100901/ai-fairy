@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Diagnostics } from './Diagnostics'
@@ -74,4 +74,38 @@ it.each([
   await row.findByText('ChatGPT')
   expect(row.getByText('查询额度').nextElementSibling?.textContent).toBe(quotaText)
   expect(row.getByText('文字对话').nextElementSibling?.textContent).toBe(chatText)
+})
+
+it('shows the desktop runtime and forgets the result only on a confirmed runtime change', async () => {
+  const changed = vi.fn()
+  const calls = vi.mocked(invoke)
+  calls.mockResolvedValueOnce({ cli: 'ready', source: 'desktop', version: '0.172.1' })
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error('private local path'))
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(true)
+  render(<Diagnostics onSourceChange={changed} />)
+  fireEvent.click(screen.getByText('本机 AI 检测'))
+  const row = within(screen.getByLabelText('Codex 检测'))
+  fireEvent.click(row.getByText('检测版本'))
+  await row.findByText('桌面版内置')
+  fireEvent.click(row.getByText('指定程序或恢复自动查找'))
+  const choose = row.getByText('选择程序')
+  await act(async () => { fireEvent.click(choose) })
+  expect(row.getByText('0.172.1')).toBeTruthy()
+  fireEvent.click(choose)
+  await row.findByText(/未更改设置/)
+  expect(row.queryByText(/private/)).toBeNull()
+  expect(changed).not.toHaveBeenCalled()
+  fireEvent.click(choose)
+  await row.findByText(/已保存当前选择/)
+  expect(row.queryByText('0.172.1')).toBeNull()
+  expect(changed).toHaveBeenCalledExactlyOnceWith('codex')
+  fireEvent.click(row.getByText('恢复自动查找'))
+  await row.findByText(/已恢复自动查找/)
+  expect(changed).toHaveBeenCalledTimes(2)
+  expect(calls.mock.calls.slice(-2)).toEqual([
+    ['choose_runtime', { runtime: 'codex', clear: false }],
+    ['choose_runtime', { runtime: 'codex', clear: true }],
+  ])
 })

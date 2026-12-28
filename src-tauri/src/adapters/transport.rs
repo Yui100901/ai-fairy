@@ -239,6 +239,9 @@ impl Processes {
                         supervise(&mut child, stopped, &clock, idle)
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Fault::Missing),
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                        Err(Fault::Restricted)
+                    }
                     Err(_) => Err(Fault::Failed),
                 };
                 // Keep the private working directory alive until after wait.

@@ -26,6 +26,8 @@ pub enum Runtime {
 #[serde(rename_all = "camelCase")]
 pub enum Fault {
     Missing,
+    SelectionMissing,
+    SubscriptionRequired,
     Unsupported,
     SignedOut,
     Restricted,
