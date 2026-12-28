@@ -63,3 +63,22 @@
 .startup input { accent-color: #217468; margin: 0; width: 16px; height: 16px; }
 .undo { display: block; margin: -6px 0 12px auto; color: var(--accent); font-size: 13px; }
 .undo:hover { text-decoration: underline; }
+
+.choices:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.choices:has(> :nth-child(3)) button { flex-direction: column; gap: 2px; font-size: 13px; padding-bottom: 10px; }
+.settings-links { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; margin: 0 auto 0 22px; }
+.settings-links button {
+  padding: 5px 10px; border-radius: 10px; font-size: 13px; color: #516175; font-weight: 550;
+}
+.settings-links button:hover, .settings-links button:focus-visible { background: #e4f1ec; color: #216b5e; }
+.workbench :is(#companions, .settings-group) { scroll-margin-top: 16px; }
+.settings-group { margin: 20px 0; padding: 16px 0 0; border-top: 1px solid #dde5ea; }
+.settings-group > h2 { font-size: 17px; font-weight: 650; margin: 0 0 8px; }
+.settings-group .balance-panel, .settings-group .diagnostics { margin-top: 12px; }
+.system-info { font-size: 12px; color: #596780; margin-top: 10px; line-height: 1.7; }
+.system-info p { margin: 4px 0; }
+@media (max-width: 620px) {
+  .workbench header { flex-wrap: wrap; }
+  .settings-links { order: 3; margin: 12px 0 0; width: 100%; background: #edf1f5; padding: 3px; border-radius: 12px; }
+  .settings-links button { flex: 1; }
+}

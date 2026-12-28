@@ -68,6 +68,8 @@ export const desktop: Desktop | undefined = isTauri() ? {
     status: () => invoke('get_follow_state'),
     watch: notify => listen('follow-changed', notify),
     setAutostart: enabled => invoke('set_autostart', { enabled }),
+    setQuiet: enabled => invoke('set_follow_quiet', { enabled }),
+    setExecutable: (appId, clear) => invoke('set_follow_executable', { appId, clear }),
   },
   profiles: {
     list: () => invoke('get_profiles'),

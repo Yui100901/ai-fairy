@@ -151,3 +151,20 @@ it('does not claim startup was enabled after the OS rejects a change', async () 
   expect(checkbox.checked).toBe(false)
   expect(checkbox.disabled).toBe(false)
 })
+
+it('navigates desktop settings using focus and explains degraded desktop capabilities', async () => {
+  const { host } = mock()
+  render(<Workbench host={{ ...host,
+    status: vi.fn(async () => ({ mode: 'wayland' as const, tray: false, canPosition: false })),
+  }} />)
+  const nav = within(screen.getByRole('navigation', { name: '小屋设置' }))
+  for (const [name, id] of [
+    ['精灵', 'companions'], ['对话', 'conversation'], ['提醒', 'alerts'], ['通用', 'general'],
+  ] as const) {
+    const button = nav.getByRole('button', { name })
+    expect(button.getAttribute('aria-controls')).toBe(id)
+    fireEvent.click(button)
+    expect(document.activeElement?.id).toBe(id)
+  }
+  expect(await screen.findByText(/Wayland 兼容窗 · 通过小屋管理 · 位置由桌面管理/)).toBeTruthy()
+})

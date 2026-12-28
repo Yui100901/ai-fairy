@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { PetId } from '../preview/model'
 
 interface Status {
+  custom?: Partial<Record<PetId, boolean>>
+  quiet?: boolean
   autostart: boolean | null
   running: Partial<Record<PetId, boolean>>
   fullscreen: boolean
@@ -9,6 +11,8 @@ interface Status {
 export interface FollowApi {
   status(): Promise<Status>
   setAutostart(enabled: boolean): Promise<Status>
+  setQuiet?(enabled: boolean): Promise<Status>
+  setExecutable?(appId: PetId, clear: boolean): Promise<Status>
   watch(listener: () => void): Promise<() => void>
 }
 
@@ -17,6 +21,7 @@ export function useFollow(api?: FollowApi) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const latest = useRef(0)
+  const [pendingQuiet, setPendingQuiet] = useState<boolean>()
   useEffect(() => {
     if (!api) return
     let closed = false
@@ -28,7 +33,8 @@ export function useFollow(api?: FollowApi) {
         const next = await api.status()
         if (n === latest.current) setStatus(next)
       } catch {
-        if (n === latest.current) setStatus(undefined)
+        // A failed refresh must not silently re-enable sounds or reminders.
+        if (n === latest.current) setStatus(prev => prev && { ...prev, autostart: null, running: {} })
       }
     }
     void api.watch(refresh).then(off => {
@@ -61,5 +67,29 @@ export function useFollow(api?: FollowApi) {
       setBusy(false)
     }
   }
-  return { status, busy, error, setAutostart }
+  async function setQuiet(enabled: boolean) {
+    if (!api?.setQuiet || pendingQuiet !== undefined) return
+    const request = ++latest.current
+    setPendingQuiet(enabled)
+    setError('')
+    try {
+      const next = await api.setQuiet(enabled)
+      if (latest.current === request) setStatus(next)
+    } catch {
+      setError('未能同步本次勿扰，请重试。')
+    } finally {
+      setPendingQuiet(undefined)
+    }
+  }
+
+  async function setExecutable(appId: PetId, clear: boolean) {
+    if (!api?.setExecutable) return
+    const next = await api.setExecutable(appId, clear)
+    // The native file dialog may cause a focus refresh before it commits.
+    latest.current++
+    setStatus(next)
+  }
+  // Mute immediately. Unmute only after native confirmation.
+  const quiet = pendingQuiet === true || status?.quiet
+  return { status, busy, error, setAutostart, setExecutable, setQuiet, quiet }
 }

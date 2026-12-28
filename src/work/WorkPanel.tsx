@@ -45,6 +45,7 @@ function Subscription({ pet, api, change, failed }: RowProps & { failed: () => v
     let closed = false
     let channel: string | undefined
     let expiry: number | undefined
+    let due = Infinity
     let polling: number | undefined
 
     function publish() {
@@ -54,7 +55,13 @@ function Subscription({ pet, api, change, failed }: RowProps & { failed: () => v
       show(next.phase)
       change(id, next.phase)
       window.clearTimeout(expiry)
-      if (Number.isFinite(next.expires)) expiry = window.setTimeout(publish, next.expires - now)
+      due = next.expires
+      if (Number.isFinite(due)) expiry = window.setTimeout(publish, due - now)
+    }
+
+    function resume() {
+      // Timers can be suspended while wall-clock deadlines continue to pass.
+      if (!document.hidden && Date.now() >= due) publish()
     }
 
     function stop() {
@@ -63,6 +70,9 @@ function Subscription({ pet, api, change, failed }: RowProps & { failed: () => v
       simulate.current = undefined
       window.clearTimeout(expiry)
       window.clearTimeout(polling)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('pageshow', resume)
       change(id)
       if (channel) void api?.close(channel).catch(() => {})
     }
@@ -78,14 +88,17 @@ function Subscription({ pet, api, change, failed }: RowProps & { failed: () => v
       try {
         const batch = await api.poll(channel)
         if (closed) return
-        if (board.accept(batch, Date.now())) {
-          seen(true)
-          publish()
-        }
+        const now = Date.now()
+        const accepted = board.accept(batch, now)
+        if (accepted) seen(true)
+        if (accepted || now >= due) publish()
         polling = window.setTimeout(poll, 1000)
       } catch { error() }
     }
 
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('focus', resume)
+    window.addEventListener('pageshow', resume)
     if (api) {
       void api.open({ petId: id, runtime, generation }).then(value => {
         if (closed) return api.close(value)

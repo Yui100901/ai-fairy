@@ -58,6 +58,7 @@ it('uses independent Tauri channels and keeps the floating-window command free o
 
 it('opens the selected pet from a native event, requiring explicit user actions for diagnostics or launch', async () => {
   const invoke = vi.fn(async (cmd: string) => {
+    if (cmd === 'desktop_status') return { mode: 'desktop', canPosition: true, tray: true }
     if (cmd === 'list_visible_pets') return []
     if (cmd === 'probe_runtime') return { cli: 'ready', chat: 'ready', login: 'apiKey', version: '1' }
   })
@@ -68,7 +69,7 @@ it('opens the selected pet from a native event, requiring explicit user actions 
   expect(screen.queryByRole('dialog')).toBeNull()
   await act(async () => emit('open-chat', 'antigravity'))
   expect(screen.getByLabelText('写给星星')).toBeTruthy()
-  expect(invoke.mock.calls.flat()).toEqual(['list_visible_pets', {}])
+  expect(invoke.mock.calls).toEqual([['desktop_status', {}], ['list_visible_pets', {}]])
   await act(async () => { fireEvent.click(screen.getByText('打开原应用')) })
   expect(invoke).toHaveBeenCalledWith('open_official_app', { runtime: 'antigravity' })
   fireEvent.click(screen.getByText('重新检测'))

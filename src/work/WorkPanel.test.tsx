@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,12 +37,23 @@ it('creates only empty markers from static event names and never recreates a clo
   const dir = join(tmpdir(), 'ai-fairy-work-' + code)
   mkdirSync(dir, { mode: 0o700 })
   try {
+    const active = join(dir, '.active')
+    expect(mark([code, '1', 'busy'])).toBe(false)
+    writeFileSync(active, 'not empty')
+    expect(mark([code, '1', 'busy'])).toBe(false)
+    writeFileSync(active, '')
+    // File timestamps use the real clock even when the WebView clock is mocked.
+    utimesSync(active, new Date(t), new Date(t - 60_000))
+    expect(mark([code, '1', 'busy'])).toBe(false)
+    utimesSync(active, new Date(t), new Date(t))
     expect(mark([code, '1', 'codex:waitingOnApproval'])).toBe(true)
     expect(mark([code, '1', 'codex:waitingOnApproval'])).toBe(false)
     expect(mark([code, '2', 'agy:PreToolUse'])).toBe(true)
     expect(mark([code, '2', 'agy:Stop', 'extra'])).toBe(false)
     expect(mark([code, '2', 'unknown'])).toBe(false)
     expect(mark([code, 'task-name', 'done'])).toBe(false)
+    rmSync(active)
+    expect(mark([code, '1', 'busy'])).toBe(false)
     const names = readdirSync(dir).sort()
     expect(names).toEqual(['1.1800000000000.c-wait.fairy', '2.1800000000000.a-tool.fairy'])
     expect(names.every(name => statSync(join(dir, name)).size === 0)).toBe(true)
@@ -155,6 +166,27 @@ it('yields simulation to touch, drag and recording, then resumes only unexpired 
   expect(JSON.stringify(messages)).not.toMatch(/"task"|accountRef|generation/)
   expect(invoke).not.toHaveBeenCalled()
 })
+
+it.each(['focus', 'pageshow', 'visibilitychange', 'poll'])(
+  'expires suspended work by wall clock on %s without a new task', async event => {
+    const api = {
+      open: vi.fn(async () => 'source'),
+      poll: vi.fn<WorkApi['poll']>().mockResolvedValueOnce([{ task: 1, kind: 'waiting', at: t }])
+        .mockResolvedValue([]),
+      close: vi.fn(async () => {}),
+    }
+    const change = vi.fn()
+    render(<WorkPanel pets={defaults().pets} epochs={{}} api={api} change={change} />)
+    fireEvent.click(screen.getByText('工作状态联动'))
+    await act(async () => { toggle() })
+    expect(change).toHaveBeenLastCalledWith('codex', 'waiting')
+    vi.setSystemTime(t + 60_000)
+    if (event === 'poll') await tick(1000)
+    else fireEvent(event === 'visibilitychange' ? document : window, new Event(event))
+    expect(change).toHaveBeenLastCalledWith('codex', undefined)
+    expect(row().getByRole('status').textContent).toContain('待机')
+  },
+)
 
 it('disables a disconnected source, releases the inbox and shows no raw error or retained cue', async () => {
   const api = {

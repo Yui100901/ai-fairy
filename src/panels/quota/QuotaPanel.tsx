@@ -13,6 +13,7 @@ interface Props {
   onAlert: (petId: PetId, level: Level, item: QuotaItem) => boolean
   epochs?: Partial<Record<PetId, number>>
   muted?: boolean
+  quiet?: boolean
   onQuiet?: (quiet: boolean) => void
 }
 
@@ -126,15 +127,16 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
   </section>
 }
 
-export function QuotaPanel({ pets, api, epochs, muted, onQuiet, ...callbacks }: Props) {
-  const [quiet, setQuiet] = useState(false)
+export function QuotaPanel({ pets, api, epochs, muted, quiet: controlled, onQuiet, ...callbacks }: Props) {
+  const [localQuiet, setQuiet] = useState(false)
+  const quiet = controlled ?? localQuiet
   if (!api || !pets.length) return null
   const runtimes = [...new Set(pets.map(p => p.runtime))]
   return <section className="balance-panel" aria-label="官方额度">
     <div className="balance-line">
       <h2>官方额度</h2>
       <label><input type="checkbox" checked={quiet} onChange={e => {
-        setQuiet(e.target.checked)
+        if (controlled == null) setQuiet(e.target.checked)
         onQuiet?.(e.target.checked)
       }} />本次勿扰</label>
     </div>

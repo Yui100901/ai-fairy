@@ -8,17 +8,20 @@ import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from
 interface EditorProps {
   original: Profile
   persistent: boolean
+  custom?: Partial<Record<PetId, boolean>>
+  onExecutable?: (appId: PetId, clear: boolean) => Promise<void>
   onSave: (pet: Profile, changes: Patch) => Promise<void>
   onClose: () => void
 }
 
-export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
+export function Editor({ original, persistent, custom, onExecutable, onSave, onClose }: EditorProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const voices = useLocalVoices()
   const [draft, setDraft] = useState(original)
   const [saving, setBusy] = useState(false)
   const [importing, setImporting] = useState(false)
-  const busy = saving || importing
+  const [selecting, setSelecting] = useState(false)
+  const busy = saving || importing || selecting
   const [previous, setPrevious] = useState(original.previousLook)
   const [available, setAvailable] = useState<string[]>([])
   const [message, setMessage] = useState('')
@@ -29,6 +32,16 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
   }, [])
 
   const change = (patch: Patch) => setDraft(prev => ({ ...prev, ...patch }))
+  const selectProgram = async (clear: boolean) => {
+    if (!onExecutable || busy || draft.app === 'dsh') return
+    setSelecting(true)
+    setMessage('')
+    try { await onExecutable(draft.app, clear) }
+    catch {
+      setMessage(clear ? '未能恢复自动识别，请检查本机配置目录权限。'
+        : '无法设置跟随程序。请选择对应的桌面主程序或 .app，确认配置目录可写。')
+    } finally { setSelecting(false) }
+  }
   const submit = async () => {
     if (busy || !draft.name.trim()) return
     const patch: Patch = {}
@@ -88,6 +101,15 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
               {pets.map(p => <option key={p.id} value={p.id}>{p.app}</option>)}
             </select>
           </label>}
+          {persistent && draft.mode === 'follow' && draft.app !== 'dsh' && onExecutable &&
+            <details>
+              <summary>{appNames[draft.app]} · {custom?.[draft.app] ? '已指定主程序' : '自动识别安装位置'}</summary>
+              <p>非标准安装可选择桌面主程序，macOS 请选择 .app。仅在本机比对路径，不会运行该文件。
+                此项立即应用于所有跟随 {appNames[draft.app]} 的精灵。</p>
+              <button type="button" className="edit" onClick={() => void selectProgram(false)}>选择桌面主程序</button>
+              {custom?.[draft.app] && <button type="button" className="edit"
+                onClick={() => void selectProgram(true)}>恢复自动识别</button>}
+            </details>}
           {draft.id !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
             onChange={e => change({ alerts: e.target.checked })} /></label>}
           <details>
@@ -112,7 +134,7 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
         {message && <p className="error" role="alert">{message}</p>}
         <div className="editor-actions">
           <small>{persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
-          <button type="submit" disabled={busy || !draft.name.trim()}>{busy ? '保存中…' : '保存'}</button>
+          <button type="submit" disabled={busy || !draft.name.trim()}>{selecting ? '选择中…' : busy ? '保存中…' : '保存'}</button>
         </div>
       </form>
     </dialog>

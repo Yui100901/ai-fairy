@@ -27,8 +27,7 @@ export interface Address {
   bodyFor: (id: PetId) => string
 }
 
-export function resolveAddress(text: string, names: Name[], uncertain?: Uncertainty): Address {
-  const original = text.trim()
+function initialMatches(original: string, names: Name[]) {
   const source = original.replace(/^[\s“‘「『"（(]+/u, '')
   const matches: Array<Name & { body: string }> = []
   // Use offsets in the unmodified transcript. Normalizing the whole string
@@ -37,12 +36,27 @@ export function resolveAddress(text: string, names: Name[], uncertain?: Uncertai
     if (boundary.index > 256) break
     const key = normalize(source.slice(0, boundary.index))
     for (const entry of names) {
-      if (entry.key === key) matches.push({
-        ...entry, body: source.slice(boundary.index).replace(/^[”’」』"）)]?[\s,，。.!！?？、:：;；]*/u, ''),
-      })
+      if (entry.key !== key) continue
+      // Consume a single separator. Further punctuation may start a path or command.
+      const body = boundary.index + boundary[0].length === source.length ? ''
+        : source.slice(boundary.index).replace(/^[”’」』"）)]?[,，。.!！?？、:：;；]?\s*/u, '')
+      matches.push({ ...entry, body })
     }
   }
+  return matches
+}
+
+export function resolveAddress(text: string, names: Name[], uncertain?: Uncertainty): Address {
+  const original = text.trim()
+  const matches = initialMatches(original, names)
   const first = matches[0]
+  if (first?.body) {
+    const more = initialMatches(first.body, names)
+    if (more.length) {
+      // With consecutive greetings no single one can safely be removed.
+      return { original, bodyFor: () => more.every(entry => !entry.body) ? '' : original }
+    }
+  }
   const overlap = first && names.some(n => n.id !== first.id && first.key.startsWith(n.key))
   return {
     original,

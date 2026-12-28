@@ -1,3 +1,4 @@
+import { SettingsNavigation, SystemInfo } from './profiles/Settings'
 import { DshPanel } from './diagnostics/DshPanel'
 import { useWork, WorkPanel } from './work/WorkPanel'
 import { FrameMeter } from './pet/frameMeter'
@@ -157,7 +158,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const pets = profiles.snapshot.pets.filter(p => p.id !== 'dsh' || (p.dshEnabled && canEdit))
   const pair = pets.slice(0, 2)
   const access = useAccess(host, pets)
-  const [quiet, setQuiet] = useState(false)
+  const [localQuiet, setQuiet] = useState(false)
+  const quiet = host?.follow?.setQuiet ? !!follow.quiet : localQuiet
   const { current, chat, quota, clear } = useReactions()
   const work = useWork()
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
@@ -179,11 +181,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     <main className="workbench">
       <header>
         <div className="brand"><i aria-hidden="true" /> AI Fairy</div>
+        {host?.status && <SettingsNavigation />}
         {windows.recall && <button className="recall" onClick={windows.recall}
           disabled={windows.busy || !windows.open.length}>找回桌面精灵</button>}
         <div className="mode"><i /> {host ? '桌面版' : '本地体验'}</div>
       </header>
-      <div className="intro">
+      <div id="companions" tabIndex={-1} className="intro">
         <h1>精灵小屋</h1>
         <p>摸摸头，或让两只精灵一起玩。</p>
         {paper.button}
@@ -205,35 +208,46 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         <span>精灵卡片上的额度为模拟数据。</span>
         <span>{host ? '拖动精灵或名牌可移动，关闭主窗口退出。' : '在桌面版中可以召唤独立小窗。'}</span>
       </footer>
-      {host?.follow && (
-        <div className="startup">
-          <label><input type="checkbox" checked={follow.status?.autostart === true}
-            disabled={follow.busy || follow.status?.autostart == null}
-            onChange={e => void follow.setAutostart(e.target.checked)} />登录系统时启动 AI精灵</label>
-          <span>{follow.status?.autostart == null ? '暂时无法读取登录启动设置'
-            : follow.status.fullscreen ? '全屏期间暂时收起' : '在单只精灵的设置中选择出场方式'}</span>
-          {follow.error && <p role="alert" className="error">{follow.error}</p>}
-        </div>
-      )}
+      {host && third && canEdit && <DshPanel profile={third} save={profiles.save} api={host.quota} />}
       {host?.welcome && canEdit && <Welcome pets={pair}
         follow={follow} save={profiles.save} />}
-      <QuotaPanel pets={pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted} onQuiet={setQuiet}
-        onAccount={(runtime, ref) => {
-          for (const pet of pets) if (pet.runtime === runtime && current[pet.id]?.item) clear(pet.id)
-          access.account(runtime, ref)
-        }}
-        onAlert={(id, level, item) => {
-          const preview = previews[id].state
-          if (muted || document.hidden || document.querySelector('dialog[open]') ||
-            paper.ball || preview.sleeping || preview.reaction) return false
-          quota(id, level, item)
-          return true
-        }} />
-      {host && third && canEdit && <DshPanel profile={third} save={profiles.save} api={host.quota} />}
-      <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
-      {canEdit && <WorkPanel pets={pets} epochs={access.epochs} change={work.change} />}
-      {host && isTauri() && <VoiceComponents />}
-      {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
+      <div id="conversation" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
+        {host?.status && <h2>对话与语音</h2>}
+        <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
+        {host && isTauri() && <VoiceComponents />}
+      </div>
+      <div id="alerts" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
+        {host?.status && <h2>提醒与状态</h2>}
+        <QuotaPanel pets={pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
+          quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
+          onAccount={(runtime, ref) => {
+            for (const pet of pets) if (pet.runtime === runtime && current[pet.id]?.item) clear(pet.id)
+            access.account(runtime, ref)
+          }}
+          onAlert={(id, level, item) => {
+            const preview = previews[id].state
+            if (muted || document.hidden || document.querySelector('dialog[open]') ||
+              paper.ball || preview.sleeping || preview.reaction) return false
+            quota(id, level, item)
+            return true
+          }} />
+        {canEdit && <WorkPanel pets={pets} epochs={access.epochs} change={work.change} />}
+      </div>
+      <div id="general" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
+        {host?.status && <h2>通用设置</h2>}
+        {host?.follow && (
+          <div className="startup">
+            <label><input type="checkbox" checked={follow.status?.autostart === true}
+              disabled={follow.busy || follow.status?.autostart == null}
+              onChange={e => void follow.setAutostart(e.target.checked)} />登录系统时启动 AI精灵</label>
+            <span>{follow.status?.autostart == null ? '暂时无法读取登录启动设置'
+              : follow.status.fullscreen ? '全屏期间暂时收起' : '在单只精灵的设置中选择出场方式'}</span>
+            {follow.error && <p role="alert" className="error">{follow.error}</p>}
+          </div>
+        )}
+        {host?.status && <SystemInfo host={host} />}
+        {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
+      </div>
       <ChatPanel revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
         voice={host && canEdit && !externalRecording ? voiceApi : undefined}
         quiet={quiet || !!follow.status?.fullscreen || externalRecording}
@@ -241,6 +255,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
       {editing && <Editor original={editing} persistent={!!host?.profiles}
+        custom={follow.status?.custom} onExecutable={host?.follow?.setExecutable ? follow.setExecutable : undefined}
         onClose={() => setEditing(undefined)} onSave={profiles.save} />}
     </main>
   )

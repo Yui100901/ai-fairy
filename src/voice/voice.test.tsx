@@ -121,6 +121,52 @@ it('stops at 60 seconds with draft only, including when the hotkey is still held
   expect(screen.getByText(/60 秒上限/)).toBeTruthy()
 })
 
+it('checks permission and transcription deadlines even if the WebView did not run its timers', async () => {
+  vi.useFakeTimers()
+  const { start, finish, api } = mount()
+  automatic()
+  let authorize!: () => void
+  start.mockImplementationOnce(() => new Promise(resolve => { authorize = () => resolve({ finish }) }))
+  await down()
+  vi.setSystemTime(Date.now() + 30_000)
+  await act(async () => authorize())
+  expect(start.mock.calls[0]![1].aborted).toBe(true)
+  await up()
+  expect(finish).not.toHaveBeenCalled()
+  let resolve!: (text: string) => void
+  finish.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+  await down()
+  await up()
+  vi.setSystemTime(Date.now() + 60_000)
+  await act(async () => resolve('迟到的文本'))
+  expect(start.mock.calls[1]![1].aborted).toBe(true)
+  expect(draft().value).toBe('')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it.each([60_000, -10_000])('keeps speech as a draft after a clock jump of %i ms', async jump => {
+  vi.useFakeTimers()
+  const { api } = mount()
+  automatic()
+  await down()
+  vi.setSystemTime(Date.now() + jump)
+  await up()
+  expect(draft().value).toBe('转写结果')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it.each(['freeze', 'hidden without a visibility event'])('stops voice on %s', async event => {
+  const { start, finish, api } = mount()
+  automatic()
+  await down()
+  if (event === 'freeze') fireEvent(document, new Event('freeze'))
+  else vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await up()
+  expect(start.mock.calls[0]![1].aborted).toBe(true)
+  expect(finish).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it('drops late permission after quick release and late transcription after session reset', async () => {
   const { api, start, finish } = mount()
   automatic()
@@ -228,4 +274,22 @@ it('refreshes offline choices on voiceschanged and keeps the profile preference'
   fireEvent.change(screen.getByLabelText('离线朗读音色'), { target: { value: 'antigravity' } })
   await act(async () => { click('保存') })
   expect(save).toHaveBeenCalledWith(pet, { voice: 'antigravity' })
+})
+
+it.each([true, false])('rechecks queued replies after simultaneous account resets (both=%s)', async both => {
+  const { speak, cancel } = systemVoices()
+  const { props, rerender } = mount()
+  for (const name of [/小白/, /星星/]) {
+    click(name)
+    write('测试')
+    await act(async () => { click('发送') })
+    click('朗读')
+  }
+  expect(speak).toHaveBeenCalledOnce()
+  const epochs = both ? { codex: 2, antigravity: 2 } : { codex: 2 }
+  rerender(<ChatPanel {...props} epochs={epochs} />)
+  await act(async () => {})
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(speak).toHaveBeenCalledTimes(both ? 1 : 2)
+  if (!both) expect(speak.mock.calls[1]![0].voice?.voiceURI).toBe('antigravity')
 })

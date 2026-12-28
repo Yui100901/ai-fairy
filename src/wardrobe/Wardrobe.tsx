@@ -12,10 +12,21 @@ interface Pack {
   warnings: string[]
   regions?: { id: 'head' | 'body' }[]
   videos?: { photo: boolean }
-  inUse: boolean
 }
 
-type Draft = Omit<Pack, 'inUse'> & { preview: string }
+interface Installed extends Pack {
+  inUse: boolean
+  protection: 'active' | 'previous' | 'unavailable' | null
+  canRemove: boolean
+  lastUsedAt: number | null
+}
+
+interface Draft extends Pack {
+  preview: string
+  duplicate: boolean
+  maxBytes: number
+  maxPacks: number
+}
 
 interface Props {
   packId: string | null
@@ -35,7 +46,7 @@ function displaySize(bytes: number) {
     : (bytes / 1024 / 1024).toFixed(1) + ' MiB'
 }
 
-function Preview({ pack }: { pack: Pack | Draft }) {
+function Preview({ pack }: { pack: Installed | Draft }) {
   const [action, setAction] = useState('idle')
   const [listen, setListen] = useState(false)
   const [notice, setNotice] = useState('')
@@ -81,12 +92,62 @@ function Preview({ pack }: { pack: Pack | Draft }) {
   )
 }
 
+function Cleanup({ items, bytes, full, remove }: {
+  items: Installed[]
+  bytes: number
+  full: boolean
+  remove: (item: Installed) => void
+}) {
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const ordered = [...items].sort((a, b) =>
+    (a.lastUsedAt ?? Infinity) - (b.lastUsedAt ?? Infinity) || a.packId.localeCompare(b.packId))
+  const candidate = items.find(p => p.packId === pendingId)
+  return (
+    <div className="wardrobe-cleanup" role="group" aria-label="释放形象空间">
+      <strong>本地形象空间不足</strong>
+      <p>{full && '已达到数量上限，需移除至少一份。'}
+        {bytes > 0 && '还需释放 ' + displaySize(bytes) + '。'}预览已保留，不会自动清理。</p>
+      {ordered.length > 0 ? <>
+        <p>按上次选用或导入时间从早到晚排列。只列出未绑定、无需撤销且与本次导入不同名的副本。</p>
+        <ul>
+          {ordered.map(item => <li key={item.packId} className="wardrobe-row">
+            <span>{item.displayName} · {item.packId.slice(-6)}
+              <small>{displaySize(item.bytes)} · {item.lastUsedAt === null ? '时间未知' :
+                new Date(item.lastUsedAt).toLocaleDateString('zh-CN')}</small>
+            </span>
+            <button type="button" className="remove" onClick={() => setPendingId(item.packId)}
+              aria-label={'清理 ' + item.displayName + ' ' + item.packId.slice(-6)}>清理</button>
+          </li>)}
+        </ul>
+        {candidate && <>
+          <p className="warning">移除“{candidate.displayName} · {candidate.packId.slice(-6)}”的本地副本？
+            原文件会保留。即使取消本次导入，移除也不会撤销。</p>
+          <div className="wardrobe-actions">
+            <button type="button" className="remove" onClick={() => {
+              setPendingId(null)
+              remove(candidate)
+            }}>确认清理此副本</button>
+            <button type="button" onClick={() => setPendingId(null)}>不清理</button>
+          </div>
+        </>}
+      </> : <p>没有可直接清理的副本。请取消导入，检查其他精灵的绑定和上次形象。</p>}
+    </div>
+  )
+}
+
+function Protection({ pack }: { pack: Installed }) {
+  if (pack.protection === 'unavailable') return <p>配置不可用，已暂停清理。</p>
+  if (pack.protection === 'previous') return <p>此副本保留用于撤销。请在原精灵上选用另一款内置形象并保存，更新上次形象后再移除。</p>
+  if (pack.inUse) return <p>正在使用。先给绑定的精灵换装并保存，再选择另一款内置形象保存，即可解除撤销保护。</p>
+  return pack.canRemove ? null : <p>副本目录包含异常文件，已暂停移除。</p>
+}
+
 export function Wardrobe(props: Props) {
   return isTauri() ? <LocalWardrobe {...props} /> : null
 }
 
 function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
-  const [packs, setPacks] = useState<Pack[]>([])
+  const [packs, setPacks] = useState<Installed[]>([])
   const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState(packId)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -100,6 +161,12 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
   const current = packs.find(p => p.packId === selected)
   const preview = draft ?? current
   const chosen = packs.find(p => p.packId === packId)
+  const used = packs.reduce((sum, p) => sum + p.bytes, 0)
+  const needed = draft ? Math.max(0, used + draft.bytes - draft.maxBytes) : 0
+  const full = !!draft && packs.length >= draft.maxPacks
+  const blocked = needed > 0 || full
+  const removable = packs.filter(p => !p.inUse && p.canRemove && p.packId !== packId &&
+    p.displayName !== draft?.displayName)
 
   useEffect(() => {
     setSelected(packId)
@@ -109,7 +176,7 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
   async function refresh() {
     const request = ++revision.current
     try {
-      const items = await invoke<Pack[]>('list_packs')
+      const items = await invoke<Installed[]>('list_packs')
       if (request === revision.current) {
         setPacks(items)
         setLoaded(true)
@@ -160,25 +227,31 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
     })
   }
 
-  function finish(item: Draft, install: boolean) {
+  function finish(item: Draft, choice: 'keep' | 'wear' | 'cancel') {
     void run(async () => {
       const id = item.packId
-      if (install) await invoke<void>('commit_pack', { packId: id })
-      else await discard(id)
+      if (choice === 'cancel') await discard(id)
+      else {
+        if (!loaded || blocked) return
+        try { await invoke<void>('commit_pack', { packId: id }) }
+        catch (reason) { await refresh(); throw reason }
+      }
       pending.current = null
       if (!alive.current) return
       setDraft(null)
-      if (install) {
+      if (choice !== 'cancel') {
         setSelected(id)
-        choose(id)
+        if (choice === 'wear') choose(id)
         await refresh()
       }
     })
   }
 
-  function remove(item: Pack) {
+  function remove(item: Installed) {
+    if (item.inUse || !item.canRemove || item.packId === packId) return
     void run(async () => {
-      await invoke<void>('delete_pack', { packId: item.packId })
+      try { await invoke<void>('delete_pack', { packId: item.packId }) }
+      catch (reason) { await refresh(); throw reason }
       if (!alive.current) return
       setPacks(previous => previous.filter(p => p.packId !== item.packId))
       setSelected(packId)
@@ -199,6 +272,7 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
             </div>
           )}
         </div>
+        {loaded && packs.length > 0 && <p>{packs.length} 个本地副本 · 已用 {displaySize(used)}</p>}
         {!draft && <>
           <p>支持 PNG、WebP 和 CrossPet、AboutMe 单角色目录。dsh-pet 请选与动画目录同前缀的 *-config.json。</p>
           {packs.length > 0 &&
@@ -219,13 +293,18 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
         </>}
         {preview && <Preview key={preview.packId} pack={preview} />}
         {draft ? <>
+          {blocked && <Cleanup key={draft.packId} items={removable} bytes={needed} full={full} remove={remove} />}
           <div className="wardrobe-actions">
-            <button type="button" className="primary" onClick={() => finish(draft, true)}>导入并选用</button>
-            <button type="button" onClick={() => finish(draft, false)}>取消导入</button>
+            {draft.duplicate && <button type="button" disabled={!loaded || blocked}
+              onClick={() => finish(draft, 'keep')}>保留两份</button>}
+            <button type="button" className="primary" disabled={!loaded || blocked}
+              onClick={() => finish(draft, 'wear')}>{draft.duplicate ? '用新版换装' : '导入并选用'}</button>
+            <button type="button" onClick={() => finish(draft, 'cancel')}>取消导入</button>
           </div>
-          <p>导入会创建本地副本。保存设置后精灵才会换装。</p>
+          <p>{draft.duplicate ? '保留两份不会改变当前选择。用新版换装后，保存设置才生效，可选回上次形象。'
+            : '导入会创建本地副本。保存设置后精灵才会换装。'}</p>
         </> : current && <>
-          {confirm && <p className="warning">移除“{current.displayName}”的本地副本？原文件会保留，之后无法撤销回这个副本。</p>}
+          {confirm && <p className="warning">移除“{current.displayName}”的本地副本？原文件会保留，之后如需使用请重新导入。</p>}
           <div className="wardrobe-actions">
             {confirm ? <>
               <button type="button" className="remove" onClick={() => remove(current)}>确认移除</button>
@@ -233,11 +312,11 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
             </> : <>
               {packId !== current.packId &&
                 <button type="button" className="primary" onClick={() => choose(current.packId)}>选用此形象</button>}
-              {!current.inUse && packId !== current.packId &&
+              {!current.inUse && current.canRemove && packId !== current.packId &&
                 <button type="button" className="remove" onClick={() => setConfirm(true)}>移除副本</button>}
             </>}
           </div>
-          {current.inUse && <p>已绑定，暂不可移除。</p>}
+          <Protection pack={current} />
         </>}
         {packId && !draft && loaded && !busy && (chosen
           ? <p className="wardrobe-note">已选 {chosen.displayName}，更换后请保存设置。</p>

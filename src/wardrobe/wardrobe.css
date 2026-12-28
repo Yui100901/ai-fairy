@@ -59,3 +59,14 @@
   margin: 9px 0 0;
   font-size: 12px;
 }
+.wardrobe-cleanup {
+  margin-top: 12px;
+  padding: 10px;
+  background: #fffaf0;
+  border: 1px solid #f2dfb9;
+  border-radius: 10px;
+}
+.wardrobe-cleanup ul { list-style: none; margin: 6px 0; padding: 0; max-height: 170px; overflow-y: auto; }
+.wardrobe-cleanup li { padding-block: 6px; border-bottom: 1px solid #f2dfb9; }
+.wardrobe-cleanup li span { flex: 1; min-width: 0; }
+.wardrobe-cleanup li small { display: block; color: #59697d; }
