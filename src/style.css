@@ -178,3 +178,11 @@ footer { margin: 17px 0 0; color: #687488; font-size: 12px; gap: 6px; flex-wrap:
   .room { grid-template-columns: 1fr; }
   .intro { gap: 6px; }
 }
+.pet-links { display: flex; gap: 8px; }
+.pet-links .summon:first-child:not(:only-child) { width: 52%; color: var(--accent); background: var(--tint); }
+.bubble { max-width: calc(100% - 18px); overflow-wrap: anywhere; line-height: 1.45; }
+.bubble[data-pinned] { position: fixed; top: 8px; z-index: 3; }
+:is(.bubble, .fairy-message)[data-level="low"]::before { content: ""; display: inline-block; background: #ebae38; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+:is(.bubble, .fairy-message):is([data-level="urgent"], [data-level="empty"]) {
+  color: #89401e; background: #fff5e5; border: 2px solid #eda45b; font-weight: 650;
+}

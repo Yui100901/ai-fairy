@@ -1,0 +1,120 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { ChatActivity } from '../panels/chat/ChatPanel'
+import type { Level, QuotaItem } from '../panels/quota/api'
+import type { PetId } from '../preview/model'
+import type { Visual } from '../profiles/model'
+import type { FairyProps } from './drawFairy'
+
+type Action = Level | Exclude<ChatActivity, 'clear'>
+export interface Reaction {
+  action: Action
+  percent?: number
+  item?: QuotaItem
+}
+
+type Feedback = { pose: FairyProps['pose']; action: string; message: string }
+const reactions: Record<Action, Feedback> = {
+  low: { pose: 'tired', action: 'low', message: '额度不多啦' },
+  urgent: { pose: 'tired', action: 'low', message: '额度快用完了' },
+  empty: { pose: 'sleep', action: 'empty', message: '这项额度已用尽' },
+  restored: { pose: 'happy', action: 'restored', message: '额度恢复啦！' },
+  thinking: { pose: 'idle', action: 'thinking', message: '正在思考…' },
+  done: { pose: 'happy', action: 'done', message: '回复好啦！' },
+  failed: { pose: 'tired', action: 'tired', message: '回复没成功' },
+}
+
+export function describe(reaction: Reaction) {
+  const { action, percent, item } = reaction
+  const play = reactions[action]
+  const amount = percent != null && (action === 'urgent' || action === 'low')
+    ? '额度还剩 ' + percent.toLocaleString(undefined, { maximumSignificantDigits: 8 }) + '%' : play.message
+  const reset = action !== 'restored' && item?.resetAt && item.resetAt > Date.now()
+    ? new Date(item.resetAt).toLocaleString(undefined, {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }) + ' 重置' : ''
+  const message = [item?.group || item?.id, item?.window, amount, reset].filter(Boolean).join(' · ')
+  return { ...play, message, level: action }
+}
+
+type Current = Partial<Record<PetId, Reaction>>
+
+export function useReactions() {
+  const [current, set] = useState<Current>({})
+  const chat = useCallback((id: PetId, action: ChatActivity) => {
+    set(old => {
+      if (action === 'clear' && old[id]?.item) return old
+      return { ...old, [id]: action === 'clear' ? undefined : { action } }
+    })
+  }, [])
+  const quota = (id: PetId, action: Level, item: QuotaItem) => {
+    const percent = item.unit === 'percent' ? item.remaining ?? undefined : undefined
+    set(old => ({ ...old, [id]: { action, percent, item } }))
+  }
+  const clear = useCallback((id: PetId, effect?: Reaction) => {
+    set(old => old[id] && (!effect || effect === old[id]) ? { ...old, [id]: undefined } : old)
+  }, [])
+  return { current, chat, quota, clear }
+}
+
+// Only send an animation name, optional percentage, and visual identity.
+// Keep prompts, account references and provider-supplied labels in main.
+function channel() {
+  try { return new window.BroadcastChannel('ai-fairy:reactions:v1') }
+  catch { return undefined }
+}
+
+const duration = (action: Action) => action === 'thinking' ? 120_000 : 4500
+
+export function useReactionDisplay(
+  pet: Visual, current: Reaction | undefined, visible: boolean,
+  clear: (id: PetId, effect: Reaction) => void,
+) {
+  const { id, revision } = pet
+  useEffect(() => {
+    if (!current || current.action === 'thinking') return
+    const timer = window.setTimeout(() => clear(id, current), duration(current.action))
+    return () => window.clearTimeout(timer)
+  }, [id, current, clear])
+
+  useEffect(() => {
+    if (!current || !visible) return
+    const bus = channel()
+    if (!bus) return
+    const { action, percent } = current
+    bus.postMessage({ id, revision, action, percent })
+    return () => {
+      bus.postMessage({ id, revision, action: 'clear' })
+      bus.close()
+    }
+  }, [id, revision, current, visible])
+}
+
+export function useWindowReaction(pet: Visual, blocked: boolean) {
+  const [current, setCurrent] = useState<Reaction>()
+  const { id, revision } = pet
+  useEffect(() => {
+    if (blocked) {
+      setCurrent(undefined)
+      return
+    }
+    const bus = channel()
+    if (!bus) return
+    bus.onmessage = ({ data }) => {
+      if (document.hidden || data?.id !== id || data.revision !== revision) return
+      if (data.action === 'clear') setCurrent(undefined)
+      else if (typeof data.action === 'string' && Object.hasOwn(reactions, data.action)) {
+        const percent = Number.isFinite(data.percent) && data.percent >= 0 && data.percent <= 100
+          ? data.percent : undefined
+        setCurrent({ action: data.action, percent })
+      }
+    }
+    return () => bus.close()
+  }, [id, revision, blocked])
+
+  useEffect(() => {
+    if (!current) return
+    const timer = window.setTimeout(() => setCurrent(undefined), duration(current.action))
+    return () => window.clearTimeout(timer)
+  }, [current])
+  return !blocked && current ? describe(current) : undefined
+}

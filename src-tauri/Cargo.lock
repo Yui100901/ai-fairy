@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "ai-fairy"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "base64 0.22.1",
  "gtk",
@@ -33,6 +33,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tauri",
  "tauri-build",
@@ -40,6 +41,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tempfile",
+ "time",
  "tokio",
  "windows-sys 0.61.2",
 ]

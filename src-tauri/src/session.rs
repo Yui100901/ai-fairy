@@ -257,6 +257,17 @@ impl Sessions {
         }
     }
 
+    pub fn account_changed(&self, runtime: Runtime, current: Option<&str>) {
+        for slot in self.lock().values_mut() {
+            if slot.owner.as_ref().is_some_and(|owner| {
+                owner.runtime == runtime
+                    && (current.is_none() || owner.account_ref.as_deref() != current)
+            }) {
+                slot.clear();
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         for slot in self.lock().values_mut() {
             slot.clear();

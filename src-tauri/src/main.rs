@@ -31,6 +31,12 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             adapters::probe_runtime,
+            adapters::bridge::open_pet_chat,
+            adapters::bridge::open_official_app,
+            adapters::bridge::read_quota,
+            adapters::bridge::send_chat,
+            adapters::bridge::cancel_chat,
+            adapters::bridge::reset_chat,
             follow::get_follow_state,
             follow::set_autostart,
             packs::preview_pack,

@@ -319,6 +319,23 @@ impl Profiles {
         self.0.lock().map_err(|_| "精灵配置暂不可用".into())
     }
 
+    pub(crate) fn matches_target(&self, target: &ai_fairy::session::Target) -> bool {
+        use ai_fairy::session::Runtime;
+        let Ok(id) = PetId::parse(&target.pet_id) else {
+            return false;
+        };
+        self.store().is_ok_and(|store| {
+            let pet = store.snapshot.config.pet(id);
+            let expected = match target.runtime {
+                Runtime::Codex => PetId::Codex,
+                Runtime::Antigravity => PetId::Antigravity,
+            };
+            store.snapshot.status == Status::Ready
+                && pet.runtime == expected
+                && pet.generation == target.generation
+        })
+    }
+
     pub fn bindings(&self) -> Vec<(PetId, Mode, PetId)> {
         self.store()
             .map(|s| {

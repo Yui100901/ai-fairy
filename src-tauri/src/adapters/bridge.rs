@@ -1,0 +1,277 @@
+//! Native authority for the shared panels. A floating window can reveal
+//! only its own chat. It cannot read metadata, launch a client or send text.
+use super::{
+    antigravity, certified, codex, protocol, Probe, Processes, Query, QuotaItem, AGY, CODEX,
+};
+use crate::core::Profiles;
+use ai_fairy::session::{Fault, Request, Runtime, Sessions, Target, HANDSHAKE};
+use serde::Serialize;
+use std::{
+    process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tauri::{ipc::Channel, Emitter, Manager, State, WebviewWindow};
+use tokio::time::timeout;
+
+fn main_only(label: &str) -> Result<(), Fault> {
+    (label == "main").then_some(()).ok_or(Fault::Restricted)
+}
+
+fn pet(label: &str) -> Result<&'static str, Fault> {
+    match label {
+        "pet-codex" => Ok("codex"),
+        "pet-antigravity" => Ok("antigravity"),
+        _ => Err(Fault::Restricted),
+    }
+}
+
+#[tauri::command]
+pub(crate) fn open_pet_chat(window: WebviewWindow) -> Result<(), Fault> {
+    let id = pet(window.label())?;
+    crate::follow::activate(window.app_handle());
+    window
+        .emit_to("main", "open-chat", id)
+        .map_err(|_| Fault::Failed)
+}
+
+fn launcher(runtime: Runtime) -> Result<Command, Fault> {
+    #[cfg(any(windows, target_os = "macos"))]
+    let name = match runtime {
+        Runtime::Codex => "Codex",
+        Runtime::Antigravity => "Antigravity",
+    };
+    #[cfg(windows)]
+    {
+        let location = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .filter(|base| base.is_absolute())
+            .ok_or(Fault::Missing)?;
+        let path = location
+            .join("Programs")
+            .join(name)
+            .join(format!("{name}.exe"));
+        if !path.is_file() {
+            return Err(Fault::Missing);
+        }
+        Ok(Command::new(path))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = Command::new("/usr/bin/open");
+        cmd.args(["-a", name]);
+        Ok(cmd)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let mut cmd = Command::new("/usr/bin/gtk-launch");
+        cmd.arg(match runtime {
+            Runtime::Codex => "codex",
+            Runtime::Antigravity => "antigravity",
+        });
+        Ok(cmd)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn open_official_app(
+    window: WebviewWindow,
+    runtime: Runtime,
+) -> Result<(), Fault> {
+    main_only(window.label())?;
+    let mut child = tokio::process::Command::from(launcher(runtime)?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Fault::Missing)?;
+    // The user owns the opened desktop app. Never kill it on shutdown.
+    match timeout(std::time::Duration::from_secs(2), child.wait()).await {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Err(_) => {
+            tauri::async_runtime::spawn(async move {
+                let _ = child.wait().await;
+            });
+            Ok(())
+        }
+        _ => Err(Fault::Failed),
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Snapshot {
+    runtime: Runtime,
+    account_ref: Option<String>,
+    observed_at: u64,
+    items: Vec<QuotaItem>,
+}
+
+impl Snapshot {
+    fn new(runtime: Runtime, account_ref: Option<String>, items: Vec<QuotaItem>) -> Self {
+        let observed_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        Self {
+            runtime,
+            account_ref,
+            observed_at,
+            items,
+        }
+    }
+}
+
+pub(super) async fn prepare(
+    processes: &Processes,
+    probe: &mut Probe,
+    chat: bool,
+) -> Result<(), Fault> {
+    let runtime = probe.runtime;
+    let version = processes.output(probe, Query::Version).await?;
+    probe.version = protocol::version(&version)?;
+    // Normalized versions are adequate for diagnostics, never trust a
+    // stripped custom suffix when selecting an approved chat build.
+    if chat
+        && (!certified(probe)
+            || !String::from_utf8_lossy(&version)
+                .split_whitespace()
+                .any(|v| v.trim_start_matches('v') == probe.version))
+    {
+        return Err(Fault::Restricted);
+    }
+    let help = processes.output(probe, Query::Help).await?;
+    let method = match (runtime, chat) {
+        (Runtime::Codex, _) => "app-server",
+        (Runtime::Antigravity, true) => "acp",
+        (Runtime::Antigravity, false) => "usage",
+    };
+    if !String::from_utf8_lossy(&help)
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some(method))
+    {
+        return Err(Fault::Unsupported);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn read_quota(
+    window: WebviewWindow,
+    processes: State<'_, Processes>,
+    runtime: Runtime,
+) -> Result<Snapshot, Fault> {
+    main_only(window.label())?;
+    let lock = match runtime {
+        Runtime::Codex => &CODEX,
+        Runtime::Antigravity => &AGY,
+    };
+    let _guard = lock.try_lock().map_err(|_| Fault::Busy)?;
+    let result = timeout(HANDSHAKE, async {
+        let mut probe = Probe::new(runtime)?;
+        prepare(&processes, &mut probe, false).await?;
+        match runtime {
+            Runtime::Codex => codex::quota(&processes, &probe).await,
+            Runtime::Antigravity => antigravity::quota(&processes, &probe).await,
+        }
+    })
+    .await
+    .unwrap_or(Err(Fault::Timeout));
+    let sessions = window.state::<Sessions>();
+    match result {
+        Ok((account, items)) => {
+            if account.is_some() {
+                sessions.account_changed(runtime, account.as_deref());
+            }
+            Ok(Snapshot::new(runtime, account, items))
+        }
+        Err(e) => {
+            if matches!(e, Fault::SignedOut | Fault::Stale) {
+                sessions.account_changed(runtime, None);
+            }
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn send_chat(
+    window: WebviewWindow,
+    processes: State<'_, Processes>,
+    request: Request,
+    text: String,
+    stream: Channel<String>,
+) -> Result<(), Fault> {
+    main_only(window.label())?;
+    let profiles = window.state::<Profiles>();
+    let sessions = window.state::<Sessions>();
+    let current = |t: &Target| profiles.matches_target(t);
+    if !current(&request.target) {
+        return Err(Fault::Stale);
+    }
+    let runtime = request.target.runtime;
+    let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
+    // Register the cancellable lease before the first async CLI operation.
+    let probe = Probe::new(runtime)?;
+    match runtime {
+        Runtime::Codex => {
+            let push = |account, items| {
+                let _ = window.emit_to(
+                    "main",
+                    "quota-updated",
+                    Snapshot::new(runtime, account, items),
+                );
+            };
+            sessions
+                .run(
+                    request,
+                    text,
+                    codex::Codex::new(&processes, probe, push),
+                    current,
+                    emit,
+                )
+                .await
+        }
+        Runtime::Antigravity => {
+            sessions
+                .run(
+                    request,
+                    text,
+                    antigravity::Agy::new(&processes, probe),
+                    current,
+                    emit,
+                )
+                .await
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn cancel_chat(window: WebviewWindow, request: Request) -> Result<(), Fault> {
+    main_only(window.label())?;
+    window.state::<Sessions>().cancel(&request);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn reset_chat(window: WebviewWindow, target: Target) -> Result<(), Fault> {
+    main_only(window.label())?;
+    window.state::<Sessions>().reset(&target);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn main_only_and_per_pet_window_labels_are_separate() {
+        for id in ["codex", "antigravity"] {
+            let label = format!("pet-{id}");
+            assert_eq!(pet(&label), Ok(id));
+            assert_eq!(main_only(&label), Err(Fault::Restricted));
+        }
+        assert_eq!(main_only("main"), Ok(()));
+        for label in ["main", "other", "pet-codex-2", "pet-"] {
+            assert_eq!(pet(label), Err(Fault::Restricted));
+        }
+    }
+}

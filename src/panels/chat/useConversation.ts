@@ -1,0 +1,175 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { ChatApi, ChatRequest, ChatTarget } from './api'
+
+const explanations = {
+  missing: '未找到官方程序，请先安装对应的 CLI。',
+  unsupported: '当前版本暂不支持文字聊天。',
+  signedOut: '登录已失效，请到官方程序重新登录。',
+  restricted: '工具隔离尚未通过验证，当前只能陪伴或查额。',
+  invalid: '消息或回复格式不正确，请检查后再试。',
+  busy: '这只精灵正在处理另一条消息，请稍后再试。',
+  stale: '账号或绑定已变化，请先重新核对。',
+  timeout: '等待回复超时，请确认后再试。',
+  disconnected: '与官方程序的连接已断开，请重新连接。',
+  cancelled: '已停止回复',
+  quota: '当前账号额度不足，请在额度恢复后再试。',
+  network: '网络不可用，请检查连接。',
+  failed: '回复失败，请稍后再试。',
+}
+
+function explain(reason: unknown) {
+  return typeof reason === 'string' && Object.hasOwn(explanations, reason)
+    ? explanations[reason as keyof typeof explanations] : explanations.failed
+}
+
+export interface Turn {
+  id: string
+  prompt: string
+  reply: string
+  error?: string
+  stopped?: boolean
+}
+
+interface Running {
+  request: ChatRequest
+  client: ChatApi
+  timeout: number
+}
+
+export function tooLong(draft: string) {
+  return draft.length > 16000 || draft.length > 8000 && Array.from(draft).length > 8000
+}
+
+// One hook per binding, independent of which transcript is visible. Only the
+// active request may change a turn. Retire it before asynchronous cancellation.
+export function useConversation(target: ChatTarget, api?: ChatApi) {
+  const [draft, setDraft] = useState('')
+  const [turns, setTurns] = useState<Turn[]>([])
+  const [boundaries, setBoundaries] = useState<Set<string>>(new Set())
+  const [pending, setPending] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [warning, setWarning] = useState('')
+  const running = useRef<Running | undefined>(undefined)
+  const owner = useRef<ChatApi | undefined>(undefined)
+  const resettingNow = useRef(false)
+  const edits = useRef(0)
+
+  function write(text: string) {
+    edits.current++
+    setDraft(text)
+  }
+
+  function update(task: Running, change: (turn: Turn) => Turn) {
+    setTurns(old => {
+      const last = old.at(-1)
+      if (last?.id !== task.request.requestId) return old
+      return [...old.slice(0, -1), change(last)]
+    })
+  }
+
+  function retire(task: Running) {
+    window.clearTimeout(task.timeout)
+    running.current = undefined
+    setPending(false)
+  }
+
+  function stop() {
+    const task = running.current
+    if (!task) return
+    retire(task)
+    update(task, turn => ({ ...turn, stopped: true }))
+    return task.client.cancel(task.request).catch(() => {})
+  }
+
+  const available = !!api
+  useLayoutEffect(() => {
+    if (!available) void stop()
+  }, [available])
+
+  useLayoutEffect(() => () => {
+    resettingNow.current = false
+    const task = running.current
+    if (!task) return
+    window.clearTimeout(task.timeout)
+    running.current = undefined
+    void task.client.cancel(task.request).catch(() => {})
+  }, [])
+
+  async function send(retry?: Turn) {
+    const text = retry?.prompt ?? draft
+    if (!api || running.current || resettingNow.current || warning ||
+      !text.trim() || tooLong(text)) return
+    const requestId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
+    const request = { ...target, requestId }
+    const task = { request, client: api, timeout: 0 }
+    owner.current = api
+    running.current = task
+    const revision = edits.current
+    if (!retry || draft === text) setDraft('')
+    setPending(true)
+    setTurns(old => [...old, { id: request.requestId, prompt: text, reply: '' }])
+
+    function fail(reason: unknown) {
+      if (running.current !== task) return
+      retire(task)
+      if (reason === 'stale') {
+        setTurns([])
+        setBoundaries(new Set())
+        write('')
+        setWarning(explanations.stale)
+        return
+      }
+      if (edits.current === revision && reason !== 'cancelled') setDraft(old => old || text)
+      update(task, turn => reason === 'cancelled'
+        ? { ...turn, stopped: true } : { ...turn, error: explain(reason) })
+    }
+    function refresh() {
+      window.clearTimeout(task.timeout)
+      task.timeout = window.setTimeout(() => {
+        if (running.current !== task) return
+        fail('timeout')
+        void task.client.cancel(request).catch(() => {})
+      }, 90_000)
+    }
+
+    refresh()
+    try {
+      await api.send(request, text, delta => {
+        if (running.current !== task || !delta) return
+        refresh()
+        update(task, turn => ({ ...turn, reply: turn.reply + delta }))
+      })
+      if (running.current === task) retire(task)
+    } catch (reason) {
+      fail(reason)
+    }
+  }
+
+  async function reset(clear: boolean) {
+    if (resettingNow.current) return
+    resettingNow.current = true
+    setResetting(true)
+    const cancelled = stop()
+    if (clear) {
+      setTurns([])
+      setBoundaries(new Set())
+    }
+    try {
+      if (cancelled) await cancelled
+      if (!resettingNow.current) return
+      // A disabled runtime may still own an earlier in-memory context.
+      await (owner.current ?? api)?.reset(target)
+      owner.current = undefined
+      const end = turns.at(-1)
+      if (!clear && end) setBoundaries(old => new Set(old).add(end.id))
+      setWarning('')
+    } catch {
+      setWarning('会话未能重置。请再点一次“新建会话”，然后发送消息。')
+    } finally {
+      resettingNow.current = false
+      setResetting(false)
+    }
+  }
+
+  return { draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset }
+}

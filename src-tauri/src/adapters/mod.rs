@@ -1,5 +1,8 @@
 //! Local CLI discovery and capability checks. The caller can select a runtime and the depth of the
 //! check, never an executable, working directory, protocol message or prompt.
+mod antigravity;
+pub(crate) mod bridge;
+mod codex;
 mod protocol;
 mod transport;
 use ai_fairy::session::{self, Fault, Runtime};
@@ -29,6 +32,8 @@ enum Check {
     Invalid,
     SignedOut,
     Unverified,
+    Restricted,
+    Quota,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -42,10 +47,12 @@ enum Login {
     SignedIn,
 }
 
-// Only closed sets and a normalized version reach a webview. In particular,
+// Only status codes, an opaque account reference and a normalized version reach a webview. In particular,
 // don't serialize the CLI's user agent, account object, errors or stdout.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Report {
+    account_ref: Option<String>,
     version: Option<String>,
     cli: Check,
     transport: Check,
@@ -58,6 +65,7 @@ impl Default for Report {
     fn default() -> Self {
         Self {
             version: None,
+            account_ref: None,
             cli: Check::Untested,
             transport: Check::Untested,
             login: Login::Unknown,
@@ -85,6 +93,7 @@ fn executable(runtime: Runtime) -> Checked<PathBuf> {
 }
 
 struct Probe {
+    version: String,
     path: PathBuf,
     cwd: Arc<tempfile::TempDir>,
     runtime: Runtime,
@@ -94,6 +103,7 @@ impl Probe {
     fn new(runtime: Runtime) -> Checked<Self> {
         Ok(Self {
             path: executable(runtime)?,
+            version: String::new(),
             cwd: Arc::new(tempfile::tempdir().map_err(|_| Check::Failed)?),
             runtime,
         })
@@ -167,15 +177,26 @@ async fn inspect(
     metadata: bool,
     report: &mut Report,
 ) -> Checked<()> {
-    let probe = Probe::new(runtime)?;
+    let mut probe = Probe::new(runtime)?;
     let version = processes
         .output(&probe, Query::Version)
         .await
         .map_err(Check::from)?;
-    report.version = Some(protocol::version(&version)?);
+    probe.version = protocol::version(&version)?;
+    report.version = Some(probe.version.clone());
     report.cli = Check::Ready;
     if metadata {
-        probe.metadata(processes, report).await?;
+        let result = probe.metadata(processes, report).await;
+        if runtime == Runtime::Antigravity && report.quota == Check::Ready {
+            report.login = Login::SignedIn;
+        }
+        if certified(&probe)
+            && report.transport == Check::Ready
+            && matches!(report.login, Login::Chatgpt | Login::SignedIn)
+        {
+            report.chat = Check::Ready;
+        }
+        result?;
     }
     Ok(())
 }
@@ -214,9 +235,20 @@ pub async fn probe_runtime(
     }
     if report.quota == Check::SignedOut {
         report.login = Login::SignedOut;
+        report.account_ref = None;
+        report.chat = Check::Unverified;
     }
-    if matches!(runtime, Runtime::Antigravity) && report.quota == Check::Ready {
-        report.login = Login::SignedIn;
+    if metadata
+        && (report.account_ref.is_some()
+            || matches!(
+                report.login,
+                Login::SignedOut | Login::ApiKey | Login::Other
+            ))
+    {
+        use tauri::Manager;
+        window
+            .state::<session::Sessions>()
+            .account_changed(runtime, report.account_ref.as_deref());
     }
     Ok(report)
 }
@@ -229,7 +261,8 @@ impl From<Check> for Fault {
             Check::Unsupported => Self::Unsupported,
             Check::Network => Self::Network,
             Check::Invalid => Self::Invalid,
-            Check::Unverified => Self::Restricted,
+            Check::Unverified | Check::Restricted => Self::Restricted,
+            Check::Quota => Self::Quota,
             Check::Timeout => Self::Timeout,
             _ => Self::Failed,
         }
@@ -243,9 +276,48 @@ impl From<Fault> for Check {
             Fault::Unsupported => Self::Unsupported,
             Fault::Network => Self::Network,
             Fault::Invalid => Self::Invalid,
-            Fault::Restricted => Self::Unverified,
+            Fault::Restricted => Self::Restricted,
+            Fault::Quota => Self::Quota,
             Fault::Timeout => Self::Timeout,
             _ => Self::Failed,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuotaItem {
+    id: String,
+    group: String,
+    window: String,
+    unit: &'static str,
+    currency: Option<String>,
+    remaining: Option<f64>,
+    reset_at: Option<u64>,
+}
+
+// F03 and F15 require real isolation evidence before enabling a build.
+// Never allow an IPC flag, a CLI's own claim or a semver range to opt in.
+fn certified(probe: &Probe) -> bool {
+    const VERIFIED: &[(Runtime, &str, &str)] = &[];
+    VERIFIED.contains(&(probe.runtime, env::consts::OS, probe.version.as_str()))
+}
+
+fn account_ref(runtime: Runtime, id: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if id.is_empty()
+        || id.len() > 256
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    let hash = Sha256::digest(format!("ai-fairy:{runtime:?}:{id}"));
+    use std::fmt::Write;
+    let mut result = String::from("acct-");
+    for byte in hash {
+        write!(result, "{byte:02x}").ok()?;
+    }
+    Some(result)
 }

@@ -25,12 +25,18 @@ pub(super) fn version(bytes: &[u8]) -> Checked<String> {
 }
 
 pub(super) fn failure(bytes: &[u8]) -> Check {
-    let message = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    let message = String::from_utf8_lossy(bytes)
+        .to_ascii_lowercase()
+        .replace(['_', '-'], " ");
     if [
         "not logged in",
         "not authenticated",
         "unauthenticated",
         "login required",
+        "token expired",
+        "sign in required",
+        "signed out",
+        "auth required",
     ]
     .iter()
     .any(|key| message.contains(key))
@@ -41,12 +47,28 @@ pub(super) fn failure(bytes: &[u8]) -> Check {
         "network error",
         "connection refused",
         "dns error",
+        "offline",
+        "network unavailable",
     ]
     .iter()
     .any(|key| message.contains(key))
     {
         Check::Network
-    } else if message.contains("api key") || message.contains("unsupported") {
+    } else if [
+        "organization",
+        "organisation",
+        "permission denied",
+        "admin policy",
+        "policy restricted",
+    ]
+    .iter()
+    .any(|key| message.contains(key))
+    {
+        Check::Restricted
+    } else if message.contains("api key")
+        || message.contains("apikey")
+        || message.contains("unsupported")
+    {
         Check::Unsupported
     } else {
         Check::Failed
@@ -110,11 +132,14 @@ impl Wire for Connection {
         self.recv().await.map_err(Check::from)
     }
 }
-async fn reply(wire: &mut impl Wire, expected: u64) -> Checked<Value> {
+pub(super) async fn reply(wire: &mut impl Wire, expected: u64) -> Checked<Value> {
     loop {
         let mut value = wire.receive().await?;
         if value.get("method").is_some() {
             // Ignore notifications, refuse to service any inbound request.
+            if expected > 2 && value["method"] == "account/updated" {
+                return Err(Check::SignedOut);
+            }
             if value.get("id").is_some() {
                 return Err(Check::Unverified);
             }
@@ -127,6 +152,8 @@ async fn reply(wire: &mut impl Wire, expected: u64) -> Checked<Value> {
             return Err(match error["code"].as_i64() {
                 Some(-32601) => Check::Unsupported,
                 Some(401) => Check::SignedOut,
+                Some(403) => Check::Restricted,
+                Some(429) => Check::Quota,
                 _ => failure(error.to_string().as_bytes()),
             });
         }
@@ -139,13 +166,14 @@ async fn reply(wire: &mut impl Wire, expected: u64) -> Checked<Value> {
 
 // Only fixed diagnostic methods. A successful handshake does not prove a
 // tool-free chat session. No session, thread, turn or authorization is opened.
-pub(super) async fn handshake(
+pub(super) async fn initialize(
     runtime: Runtime,
     wire: &mut impl Wire,
     report: &mut Report,
+    experimental: bool,
 ) -> Checked<()> {
     let client = json!({"name":"ai_fairy","version":env!("CARGO_PKG_VERSION")});
-    let initialize = match runtime {
+    let mut initialize = match runtime {
         Runtime::Codex => json!({"id":1,"method":"initialize","params":{"clientInfo":client}}),
         Runtime::Antigravity => json!({"id":1,"jsonrpc":"2.0","method":"initialize","params":{
             "clientInfo":client,"protocolVersion":1,"clientCapabilities":{"fs": {
@@ -153,6 +181,9 @@ pub(super) async fn handshake(
             }, "terminal":false}
         }}),
     };
+    if experimental && runtime == Runtime::Codex {
+        initialize["params"]["capabilities"] = json!({"experimentalApi":true});
+    }
     wire.send(initialize).await?;
     let info = reply(wire, 1).await?;
     if matches!(runtime, Runtime::Antigravity) {
@@ -183,6 +214,21 @@ pub(super) async fn handshake(
     };
     if report.login != Login::Chatgpt {
         return Err(Check::Unsupported);
+    }
+    report.account_ref = payload["userId"]
+        .as_str()
+        .and_then(|id| super::account_ref(runtime, id));
+    Ok(())
+}
+
+pub(super) async fn handshake(
+    runtime: Runtime,
+    wire: &mut impl Wire,
+    report: &mut Report,
+) -> Checked<()> {
+    initialize(runtime, wire, report, false).await?;
+    if runtime == Runtime::Antigravity {
+        return Ok(());
     }
     wire.send(json!({"id":3,"method":"account/rateLimits/read"}))
         .await?;

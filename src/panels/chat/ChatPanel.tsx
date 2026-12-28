@@ -1,0 +1,201 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { PetId } from '../../preview/model'
+import { appNames, type Profile } from '../../profiles/model'
+import { PackFairy } from '../../wardrobe/PackFairy'
+import { createDemo, type ChatApi, type ChatTarget } from './api'
+import { tooLong, useConversation } from './useConversation'
+import { History } from './History'
+import './chat.css'
+
+interface Focus { petId: PetId; serial: number }
+export type ChatActivity = 'thinking' | 'done' | 'failed' | 'clear'
+
+interface Controls {
+  diagnose?: (runtime: PetId) => void
+  openOfficial?: (runtime: PetId) => Promise<void>
+  onActivity?: (pet: PetId, action: ChatActivity) => void
+}
+
+interface Props extends Controls {
+  pets: Profile[]
+  focus?: Focus
+  onClose: () => void
+  api?: ChatApi
+  enabled?: Partial<Record<PetId, boolean>>
+  epochs?: Partial<Record<PetId, number>>
+}
+
+export function ChatPanel({ pets, focus, onClose, api, enabled, epochs, ...controls }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [selection, select] = useState<{ origin: Focus; id: PetId }>()
+  const selected = selection && selection.origin.serial === focus?.serial &&
+    selection.origin.petId === focus.petId ? selection.id : focus?.petId
+  const active = pets.find(pet => pet.id === selected)
+  const open = !!active
+
+  useLayoutEffect(() => {
+    if (!open) {
+      select(undefined)
+      return
+    }
+    const element = dialog.current!
+    element.showModal()
+    return () => element.close()
+  }, [open])
+
+  useLayoutEffect(() => {
+    if (open) dialog.current?.querySelector('textarea')?.focus()
+  }, [open, selected, focus?.serial])
+
+  return (
+    <dialog ref={dialog} className={'chat-panel ' + (active?.appearance ?? '')} aria-label="精灵对话"
+      onCancel={event => { event.preventDefault(); onClose() }}>
+      {active && focus && <div className="chat-bar">
+        <div role="group" aria-label="选择聊天对象" className="chat-choices">
+          {pets.map(pet => (
+            <button key={pet.id} className={pet.appearance} aria-pressed={active.id === pet.id}
+              onClick={() => select({ origin: focus, id: pet.id })}>
+              <PackFairy size={40} petId={pet.appearance} packId={pet.packId} pose="idle" />
+              <span><bdi title={pet.name}>{pet.name}</bdi><small>{appNames[pet.runtime]}</small></span>
+            </button>
+          ))}
+        </div>
+        <button className="chat-dismiss" aria-label="关闭对话" onClick={onClose}>×</button>
+      </div>}
+      {pets.map(pet => {
+        const target = {
+          petId: pet.id, runtime: pet.runtime, generation: pet.generation, accountRef: pet.accountRef,
+        }
+        return <Conversation key={JSON.stringify([target, epochs?.[pet.runtime]])} target={target} pet={pet} {...controls}
+          visible={active?.id === pet.id} api={enabled?.[pet.runtime] === true ? api : undefined} />
+      })}
+    </dialog>
+  )
+}
+
+// Keep each binding mounted even while its transcript is hidden. Practice
+// gets an independent client, draft, and history, never an automatic fallback.
+function Conversation({ pet, target, visible, api, onActivity, ...controls }: Controls & {
+  pet: Profile
+  target: ChatTarget
+  visible: boolean
+  api?: ChatApi
+}) {
+  const [demo, setDemo] = useState(false)
+  const [local] = useState(createDemo)
+  const live = useConversation(target, api)
+  const practicing = demo && !api
+  const rehearsal = useConversation(target, practicing ? local : undefined)
+  useLayoutEffect(() => {
+    if (api) setDemo(false)
+  }, [api])
+  const thread = practicing ? rehearsal : live
+  const last = thread.turns.at(-1)
+  const phase = thread.pending ? 'thinking' : !last || last.stopped || thread.boundaries.has(last.id)
+    ? 'clear' : last.error ? 'failed' : 'done'
+  const presented = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (phase === 'clear' || !onActivity) return
+    if (phase !== 'thinking' && last?.id === presented.current) return
+    if (phase !== 'thinking') presented.current = last?.id
+    onActivity(pet.id, phase)
+    return () => onActivity(pet.id, 'clear')
+  }, [onActivity, pet.id, phase, last?.id])
+
+  if (!visible) return null
+  return <Thread key={practicing ? 'demo' : 'live'} pet={pet}
+    thread={thread} demo={practicing} {...controls}
+    toggle={api ? undefined : () => setDemo(!demo)} />
+}
+
+function Thread({ pet, thread, demo, toggle, diagnose, openOfficial }: Controls & {
+  pet: Profile
+  thread: ReturnType<typeof useConversation>
+  demo: boolean
+  toggle?: () => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [launch, setLaunch] = useState<'busy' | 'failed'>()
+  async function open() {
+    if (launch === 'busy' || !openOfficial) return
+    setLaunch('busy')
+    try {
+      await openOfficial(pet.runtime)
+      setLaunch(undefined)
+    } catch {
+      setLaunch('failed')
+    }
+  }
+  const composing = useRef(false)
+  const { draft, write, turns, pending, resetting, warning, stop, reset, send } = thread
+  const oversize = tooLong(draft)
+  const disabled = !!toggle && !demo
+  const canSend = !disabled && !pending && !resetting && !warning && !confirm
+  const submit = () => {
+    if (canSend && !composing.current) void send()
+  }
+
+  return (
+    <section className="chat-thread" aria-label={pet.name + '的对话'}>
+      <div className="chat-tools">
+        <span>{demo ? '离线演示' : pet.accountRef ? '已绑定账号' : '当前 CLI 登录'}
+          {!demo && !disabled && <small>{pet.accountRef ? ' · 最多附带最近 6 轮' : ' · 每条独立发送'}</small>}
+        </span>
+        <button disabled={disabled || resetting || confirm} onClick={() => void reset(false)}>
+          新建会话
+        </button>
+        <button disabled={resetting || confirm || !turns.length} onClick={() => setConfirm(true)}>
+          清空本地历史
+        </button>
+      </div>
+      {confirm ? (
+        <div className="chat-notice" role="alert">
+          <span>清空与{pet.name}的本地历史并停止回复？未发草稿会保留，官方历史不受影响。</span>
+          <button onClick={() => setConfirm(false)}>取消</button>
+          <button onClick={() => { setConfirm(false); void reset(true) }}>确认清空</button>
+        </div>
+      ) : toggle ? (
+        <div className="chat-notice">
+          <span>{demo ? '使用固定回复，不发送给官方程序，不消耗额度。'
+            : '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
+          <div className="chat-options">
+            {!demo && diagnose && <button onClick={() => diagnose(pet.runtime)}>重新检测</button>}
+            {!demo && openOfficial && <button disabled={launch === 'busy'} onClick={() => void open()}>打开原应用</button>}
+            <button onClick={toggle}>{demo ? '退出演示' : '离线演示'}</button>
+          </div>
+        </div>
+      ) : null}
+      <History pet={pet} turns={turns} boundaries={thread.boundaries} pending={pending}
+        disabled={disabled} retry={canSend ? send : undefined} />
+      <div className="chat-composer">
+        {warning && <p role="alert">{warning}</p>}
+        {launch === 'failed' && <p role="alert">无法启动{appNames[pet.runtime]}，请手动打开官方程序。</p>}
+        {oversize && <p role="alert">每条消息最多 8000 个字符，请分段发送。</p>}
+        <div className="chat-write">
+          <textarea aria-label={'写给' + pet.name} autoComplete="off" spellCheck={false}
+            rows={2} placeholder={disabled ? '可以先写草稿' : '写给' + pet.name + '…'}
+            value={draft} onChange={event => write(event.currentTarget.value)}
+            onBlur={() => { composing.current = false }}
+            onCompositionStart={() => { composing.current = true }}
+            onCompositionEnd={() => { composing.current = false }}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.shiftKey || composing.current ||
+                event.nativeEvent.isComposing || event.keyCode === 229) return
+              event.preventDefault()
+              if (!event.repeat) submit()
+            }} />
+          {pending
+            ? <button className="chat-stop" onClick={() => void stop()}>停止回复</button>
+            : <button disabled={!canSend || !draft.trim() || oversize} onClick={submit}>
+              {demo ? '模拟发送' : '发送'}
+            </button>}
+        </div>
+        <div className="chat-hint">
+          <span>{demo ? '演示与正式对话分开保存，退出应用后清除。'
+            : '发送可能消耗当前账号的订阅额度或余额。'}</span>
+          <span>Shift + Enter 换行</span>
+        </div>
+      </div>
+    </section>
+  )
+}

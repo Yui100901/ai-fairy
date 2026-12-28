@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
@@ -36,6 +36,30 @@ it('publishes only on a new matching note on main, never for a pull request or l
     expect(check()).toEqual('')
     writeFileSync(join(cwd, 'package.json'), '{"version":"0.0.0"}')
     expect(() => check()).toThrow()
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+it.runIf(process.platform === 'linux')('hashes GitHub download names and rejects duplicate installers', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'fairy-packages-'))
+  const prepare = () => execFileSync('bash', [resolve('scripts/prepare-installers.sh')], { cwd, stdio: 'pipe' })
+  try {
+    const source = join(cwd, 'installers', 'linux', 'nested')
+    mkdirSync(source, { recursive: true })
+    writeFileSync(join(source, 'AI Fairy_preview.deb'), 'linux')
+    const exe = join(cwd, 'installers', 'AI Fairy_setup.exe')
+    writeFileSync(exe, 'windows')
+    const extra = join(source, 'old.exe')
+    writeFileSync(extra, 'old')
+    expect(prepare).toThrow()
+    rmSync(extra)
+    prepare()
+    const dist = join(cwd, 'release')
+    const sums = readFileSync(join(dist, 'SHA256SUMS'), 'utf8')
+    expect(sums.trim().split('\n').map(line => line.slice(66))).toEqual(['AI.Fairy_setup.exe', 'AI.Fairy_preview.deb'])
+    execFileSync('sha256sum', ['--check', '--strict', 'SHA256SUMS'], { cwd: dist })
+    expect(readFileSync(join(dist, 'AI.Fairy_setup.exe'), 'utf8')).toBe('windows')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
