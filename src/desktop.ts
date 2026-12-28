@@ -7,11 +7,13 @@ import type { ProfileApi } from './profiles/model'
 import type { FollowApi } from './profiles/useFollow'
 
 export interface Desktop {
+  welcome?: boolean
   follow?: FollowApi
   list: () => Promise<PetId[]>
   watch: (changed: () => void) => Promise<() => void>
   show: (petId: PetId, visible: boolean) => Promise<void>
   drag: () => Promise<void>
+  watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
   recall?: () => Promise<void>
   resize?: () => Promise<void>
@@ -20,10 +22,12 @@ export interface Desktop {
 }
 
 export const desktop: Desktop | undefined = isTauri() ? {
+  welcome: true,
   list: () => invoke('list_visible_pets'),
   watch: changed => listen('pets-changed', changed),
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),
   drag: () => getCurrentWindow().startDragging(),
+  watchMove: moved => getCurrentWindow().onMoved(moved),
   recall: () => invoke('recall_pets'),
   resize: () => invoke('resize_pet'),
   setMask: rows => invoke('set_pet_hit_map', { rows }),

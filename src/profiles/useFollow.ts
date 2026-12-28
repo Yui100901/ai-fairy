@@ -46,15 +46,17 @@ export function useFollow(api?: FollowApi) {
   }, [api])
 
   async function setAutostart(enabled: boolean) {
-    if (!api || busy) return
+    if (!api || busy) return false
     setBusy(true)
     setError('')
     try {
       const next = await api.setAutostart(enabled)
       latest.current++
       setStatus(next)
+      return next.autostart === enabled
     } catch {
       setError('无法更改登录启动，请检查系统设置。')
+      return false
     } finally {
       setBusy(false)
     }

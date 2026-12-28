@@ -1,0 +1,103 @@
+.companion .fairy-stage {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-items: center;
+}
+.companion .fairy-stage .touch { border-radius: 0; }
+.companion .fairy-stage .touch:active { transform: none; }
+.companion .fairy-stage .touch:disabled { opacity: 1; cursor: default; }
+.companion .fairy-message {
+  pointer-events: none;
+  position: absolute;
+  top: 2px;
+  max-width: calc(100% - 6px);
+  padding: 3px 10px;
+  color: var(--accent);
+  background: #fff;
+  border: 1px solid var(--tint);
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: 0 2px 5px #27364a1c;
+}
+.companion .fairy-message:empty { display: none; }
+.companion .badge { max-width: calc(100% - 6px); }
+.companion .badge .fairy-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 7px;
+  cursor: grab;
+  touch-action: none;
+}
+.companion .badge .fairy-name:active { cursor: grabbing; }
+.companion .badge .fairy-toggle { font-size: 12px; line-height: 1; letter-spacing: 1px; }
+.companion .badge .fairy-toggle[aria-expanded="true"] { color: white; background: var(--accent); }
+.companion .badge button:disabled { cursor: default; opacity: .6; }
+.companion .fairy-play-backdrop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.fairy-play-options {
+  display: grid;
+  width: min(148px, calc(100% - 8px));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  padding: 7px;
+  border-radius: 16px;
+  background: #fffffffa;
+  border: 1px solid var(--tint);
+  box-shadow: 0 4px 10px #28365722;
+}
+.fairy-play-options button {
+  min-height: 33px;
+  font-size: 13px;
+  border-radius: 10px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.fairy-play-options button:hover, .fairy-play-options button:focus-visible {
+  color: #fff;
+  background: var(--accent);
+}
+.fairy-toy {
+  position: absolute;
+  border-radius: 50%;
+  width: 16%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  border: 2px solid #76452a;
+}
+.fairy-ball {
+  right: 8%;
+  top: 65%;
+  background: radial-gradient(circle at 30% 25%, #fff8 0 11%, transparent 12%),
+    linear-gradient(140deg, #f36c74 0 37%, white 38% 59%, #ffb54b 60%);
+  animation: fairy-ball 1.2s 2;
+}
+.fairy-snack {
+  right: 23%;
+  top: 61%;
+  background: radial-gradient(circle at 30% 26%, #8b501e 0 9%, transparent 10%),
+    radial-gradient(circle at 63% 46%, #8b501e 0 10%, transparent 11%),
+    radial-gradient(circle at 38% 74%, #8b501e 0 8%, transparent 9%), #f7c673;
+  animation: fairy-snack 1.7s forwards;
+}
+@keyframes fairy-ball {
+  0%, 100% { transform: translate(0, 0) rotate(0); animation-timing-function: ease-out; }
+  50% { transform: translate(-35%, -255%) rotate(360deg); animation-timing-function: ease-in; }
+}
+@keyframes fairy-snack {
+  0% { transform: translate(55%, 32%) rotate(-18deg); }
+  48% { transform: translate(-78%, -58%) rotate(18deg); }
+  65% { transform: translate(-78%, -58%) scale(.78); }
+  82% { transform: translate(-78%, -58%) scale(.45); }
+  100% { transform: translate(-78%, -58%) scale(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fairy-toy { animation: none; }
+}

@@ -57,6 +57,7 @@ test('pause while the window or canvas is hidden and dispose on unmount', () => 
   expect(drawFairy).toHaveBeenCalledTimes(13)
   hideWindow(false)
   expect(drawFairy).toHaveBeenCalledTimes(14)
+  expect(vi.mocked(drawFairy).mock.lastCall?.[2]).toBe(0)
   view.unmount()
   vi.advanceTimersByTime(5000)
   expect(drawFairy).toHaveBeenCalledTimes(14)

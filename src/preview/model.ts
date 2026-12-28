@@ -19,27 +19,34 @@ export interface Preview {
   remaining: number
   sleeping: boolean
   reaction?: Reaction
+  pending?: Exclude<Reaction, 'pet'>
 }
 export const initialPreview: Preview = { remaining: 35, sleeping: false }
 export type Action =
-  | { type: 'pet' | 'nap' | 'settle' }
+  | { type: 'pet' | 'nap' | 'settle' | 'reset' }
   | { type: 'sample'; remaining: number }
 
 export function previewReducer(state: Preview, action: Action): Preview {
   switch (action.type) {
+    case 'reset':
+      return initialPreview
     case 'pet':
       return { ...state, sleeping: false, reaction: 'pet' }
     case 'nap':
-      return { ...state, sleeping: !state.sleeping, reaction: undefined }
+      return state.sleeping
+        ? { ...state, sleeping: false, reaction: state.pending, pending: undefined }
+        : { ...state, sleeping: true, reaction: undefined }
     case 'settle':
-      return { ...state, reaction: undefined }
+      return { ...state, reaction: state.pending, pending: undefined }
     case 'sample': {
       const { remaining } = action
       if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100 ||
           remaining === state.remaining) return state
       const wasLow = state.remaining <= 10
       const low = remaining <= 10
-      const reaction = wasLow === low ? state.reaction : low ? 'low' : 'restored'
+      if (wasLow === low) return { ...state, remaining }
+      const reaction = low ? 'low' : 'restored'
+      if (state.sleeping || state.reaction === 'pet') return { ...state, remaining, pending: reaction }
       return { ...state, remaining, reaction }
     }
   }

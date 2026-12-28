@@ -212,3 +212,126 @@ fn tampered_oversized_thumbnails_do_not_reach_webviews() {
     image(&store.dir.join(&id).join("idle.png"), 385, 66);
     assert!(store.frame(&id, "idle", false).is_err());
 }
+
+#[test]
+fn animation_strips_keep_row_order_partial_tail_and_original_fps() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let store = Packs::new(root.into());
+    // Thirteen distinct frames in a five-by-three sheet. The last two slots
+    // are padding and must not appear on the last strip.
+    let sheet = RgbaImage::from_fn(10, 6, |x, y| {
+        Rgba([((y / 2) * 5 + x / 2) as u8, 16, 32, 255])
+    });
+    sheet.save(root.join("dance.webp")).unwrap();
+    manifest(
+        root,
+        json!([{
+            "id":"rest","sources":{"webp":"dance.webp"},"spritesheet":{
+                "frameWidth":2,"frameHeight":2,"columns":5,"rows":3,"frameCount":13,"fps":12.5
+            }
+        }]),
+    );
+    let staged = store.stage(root, Kind::Folder).unwrap();
+    let id = &staged.info.pack_id;
+    assert!(store.chunk(id, "idle", 0, false, false).is_err());
+    let preview = store.chunk(id, "idle", 0, true, false).unwrap().png;
+    assert!(preview.is_some());
+    assert!(store
+        .chunk(id, "idle", 0, true, true)
+        .unwrap()
+        .png
+        .is_none());
+    let temp = store
+        .pending
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .strips
+        .path()
+        .to_owned();
+    store.finish(id, true).unwrap();
+    assert!(!temp.exists());
+    assert_eq!(
+        store.chunk(id, "idle", 0, false, false).unwrap().png,
+        preview
+    );
+    let restored = Packs::new(root.into());
+    let mut values = Vec::new();
+    for index in 0..3 {
+        let strip = restored.chunk(id, "idle", index, false, false).unwrap();
+        let data = serde_json::to_value(&strip).unwrap();
+        assert_eq!(data["fps"], 12.5);
+        assert_eq!(data["frameCount"], 13);
+        assert_eq!(data["regions"][0]["id"], "head");
+        let image = image::load_from_memory(&STANDARD.decode(strip.png.unwrap()).unwrap()).unwrap();
+        assert_eq!(image.width(), 2 * strip.frames);
+        for local in 0..strip.frames {
+            values.push(image.get_pixel(local * 2, 0)[0]);
+        }
+    }
+    assert_eq!(values, (0..13).collect::<Vec<_>>());
+    assert!(restored.chunk(id, "idle", 3, false, false).is_err());
+    assert!(restored.chunk(id, "idle", u32::MAX, false, false).is_err());
+    fs::remove_file(restored.dir.join(id).join("idle-1.png")).unwrap();
+    assert!(restored.chunk(id, "idle", 1, false, false).is_err());
+    assert_eq!(restored.frame(id, "idle", false).unwrap(), staged.preview);
+    restored.remove(id).unwrap();
+    assert!(root.join("dance.webp").exists());
+}
+
+#[test]
+fn same_group_fallback_applies_to_both_static_and_animated_assets() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    image(&root.join("idle.webp"), 4, 44);
+    image(&root.join("other.webp"), 4, 99);
+    manifest(
+        root,
+        json!([sheet("rest", "idle.webp"), sheet("happy", "other.webp")]),
+    );
+    let store = Packs::new(root.into());
+    let p = store.stage(root, Kind::Folder).unwrap();
+    let id = &p.info.pack_id;
+    for action in ["touched", "done", "playing", "restored"] {
+        assert_ne!(store.frame(id, action, true).unwrap(), p.preview);
+        assert_eq!(
+            store.chunk(id, action, 0, true, false).unwrap().png,
+            store.chunk(id, "happy", 0, true, false).unwrap().png
+        );
+    }
+    assert_eq!(store.frame(id, "sleep", true).unwrap(), p.preview);
+    let temp = store
+        .pending
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .strips
+        .path()
+        .to_owned();
+    store.finish(id, false).unwrap();
+    assert!(!temp.exists());
+}
+
+#[test]
+fn legacy_info_without_clip_metadata_stays_static() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("single.png");
+    image(&path, 20, 66);
+    let store = Packs::new(root.into());
+    let preview = store.stage(&path, Kind::Image).unwrap();
+    let id = &preview.info.pack_id;
+    store.finish(id, true).unwrap();
+    let stored = fs::read_to_string(store.dir.join(id).join(MANIFEST)).unwrap();
+    assert!(!stored.contains("clips"));
+    assert_eq!(store.frame(id, "idle", false).unwrap(), preview.preview);
+    assert!(store
+        .chunk(id, "idle", 0, false, false)
+        .unwrap()
+        .png
+        .is_none());
+    assert!(store.chunk(id, "idle", 1, false, false).is_err());
+}

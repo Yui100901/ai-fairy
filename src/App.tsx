@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Welcome } from './play/Welcome'
+import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
 import { Diagnostics } from './diagnostics/Diagnostics'
 import { PackFairy } from './wardrobe/PackFairy'
@@ -12,17 +14,20 @@ import './profiles/editor.css'
 
 export { FloatingPet } from './pet/FloatingPet'
 
-function PetCard({ pet, onToggle, onEdit, visible, busy }: {
+function PetCard({ pet, onToggle, onEdit, visible, busy, preview, paper }: {
+  preview: ReturnType<typeof usePreview>
+  paper: string
   pet: Profile
   onToggle?: () => void
   onEdit?: () => void
   visible: boolean
   busy: boolean
 }) {
-  const { state, send, pose, message } = usePreview()
+  const { state, send, pose, message } = preview
   const low = state.remaining <= 10
   const petHead = () => send({ type: 'pet' })
   const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
+  const action = state.reaction === 'pet' ? 'touched' : muted ? undefined : state.reaction
   return (
     <article aria-label={pet.name} className={'card ' + pet.appearance}>
       <div className="meadow">
@@ -33,9 +38,10 @@ function PetCard({ pet, onToggle, onEdit, visible, busy }: {
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
         <button className="touch" onClick={petHead} aria-label={'摸摸' + pet.name + '的头'}>
-          <PackFairy packId={pet.packId} petId={pet.appearance} pose={muted ? 'idle' : pose} size={186} />
+          <PackFairy packId={pet.packId} petId={pet.appearance} pose={paper ? 'happy' : muted ? 'idle' : pose}
+            action={paper ? 'playing' : action} size={186} />
         </button>
-        <div className="bubble" role="status">{!muted && message}</div>
+        <div className="bubble" role="status">{paper || (!muted && message)}</div>
       </div>
       <div className="controls">
         <div className={'quota' + (low ? ' low' : '')}>
@@ -66,6 +72,11 @@ export function Workbench({ host }: { host?: Desktop }) {
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
+  const [first, second] = profiles.snapshot.pets
+  const previews = { codex: usePreview(first?.generation), antigravity: usePreview(second?.generation) }
+  const occupied = Object.values(previews).some(({ state }) => state.sleeping || state.reaction)
+  const paper = usePaper(profiles.snapshot.pets, windows.open,
+    occupied || !!editing || windows.busy || profiles.loading, !!host)
   return (
     <main className="workbench">
       <header>
@@ -76,16 +87,19 @@ export function Workbench({ host }: { host?: Desktop }) {
       </header>
       <div className="intro">
         <h1>精灵小屋</h1>
-        <p>点一点小精灵，或试试额度快用完时的提醒。</p>
+        <p>摸摸头，或让两只精灵一起玩。</p>
+        {paper.button}
       </div>
       <ConfigNotice {...profiles} />
       <section className="room" aria-label="我的精灵">
-        {profiles.snapshot.pets.map(pet => (
+        {profiles.snapshot.pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
+            preview={previews[pet.id]} paper={paper.cue(index)}
             visible={windows.open.includes(pet.id)} busy={windows.busy}
             onEdit={canEdit ? () => setEditing(pet) : undefined}
             onToggle={host ? () => void windows.toggle(pet.id) : undefined} />
         ))}
+        {paper.ball}
       </section>
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <footer>
@@ -102,6 +116,8 @@ export function Workbench({ host }: { host?: Desktop }) {
           {follow.error && <p role="alert" className="error">{follow.error}</p>}
         </div>
       )}
+      {host?.welcome && canEdit && <Welcome pets={profiles.snapshot.pets}
+        follow={follow} save={profiles.save} />}
       <Diagnostics running={follow.status?.running} />
       {editing && <Editor original={editing} persistent={!!host?.profiles}
         onClose={() => setEditing(undefined)} onSave={profiles.save} />}

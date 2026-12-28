@@ -36,6 +36,7 @@ fn main() {
             packs::cancel_pack,
             packs::list_packs,
             packs::read_pack_frame,
+            packs::read_pack_chunk,
             packs::delete_pack,
             core::get_pet_visual,
             core::get_profiles,

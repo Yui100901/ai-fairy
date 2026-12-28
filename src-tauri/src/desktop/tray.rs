@@ -50,7 +50,7 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                     "fairy-reset" => {
                         let _ = recall(&app);
                     }
-                    "fairy-quit" => app.exit(0),
+                    "fairy-quit" => super::quit(&app),
                     _ => {}
                 }
             });

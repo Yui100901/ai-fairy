@@ -51,6 +51,10 @@ fn crosspet(root: &Path, pack: &mut Pending) -> Result<(), String> {
     for (pose, file) in [
         ("idle", "idle.webp"),
         ("happy", "happy.webp"),
+        ("done", "done.webp"),
+        ("empty", "empty.webp"),
+        ("low", "low.webp"),
+        ("restored", "reset.webp"),
         ("tired", "tired.webp"),
         ("sleep", "sleeping.webp"),
         ("listening", "listening.webp"),
@@ -61,7 +65,7 @@ fn crosspet(root: &Path, pack: &mut Pending) -> Result<(), String> {
         ("playing", "hum.webp"),
     ] {
         if optional(root, file)? {
-            let png = frame(&child(root, file)?, None).map_err(|e| format!("{file} · {e}"))?;
+            let png = frame(&child(root, file)?).map_err(|e| format!("{file} · {e}"))?;
             pack.frames.insert(pose.into(), png);
         }
     }
@@ -103,6 +107,10 @@ fn pose(data: &Value, entry: &Animation) -> Option<&'static str> {
     }
     [
         ("happy", &["happy", "开心", "庆祝", "雀跃"][..]),
+        ("done", &["done", "完成"]),
+        ("empty", &["empty", "袋空", "分文不剩", "用尽"]),
+        ("restored", &["restored", "恢复"]),
+        ("low", &["low", "额度不足"]),
         ("tired", &["tired", "哈欠", "袋空", "疲惫", "分文不剩"]),
         ("sleep", &["sleep", "小憩", "沉眠", "打盹"]),
         ("listening", &["listening", "聆听", "戴耳机"]),
@@ -176,9 +184,8 @@ fn aboutme(root: &Path, pack: &mut Pending) -> Result<(), String> {
             if pack.frames.contains_key(name) {
                 continue;
             }
-            let png = frame(&file, Some(&entry.spritesheet))
+            super::motion::import(pack, name, &file, &entry.spritesheet)
                 .map_err(|error| format!("{} · {error}", text(&entry.id)))?;
-            pack.frames.insert(name.into(), png);
         }
     }
     if duplicate {
@@ -186,9 +193,6 @@ fn aboutme(root: &Path, pack: &mut Pending) -> Result<(), String> {
             .warnings
             .push("动作编号重复，已优先采用初始清单。".into());
     }
-    pack.info
-        .warnings
-        .push("每种已识别姿态仅导入一个动作的首帧，暂不播放连续动画。".into());
     Ok(())
 }
 
@@ -204,7 +208,7 @@ pub fn load(kind: Kind, path: &Path, pack: &mut Pending) -> Result<(), String> {
     }
     match kind {
         Kind::Image => {
-            pack.frames.insert("idle".into(), frame(path, None)?);
+            pack.frames.insert("idle".into(), frame(path)?);
         }
         Kind::Folder if !meta.is_dir() => return Err("请选择角色目录".into()),
         Kind::Folder if optional(path, "character.json")? => crosspet(path, pack)?,
