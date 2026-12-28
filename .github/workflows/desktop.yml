@@ -143,11 +143,3 @@ jobs:
           sha256sum --check --strict SHA256SUMS
           test "$(dpkg-deb --field ./*.deb Version)" = "${TAG#v}"
           test "$(head -c 2 ./*.exe)" = 'MZ'
-      - name: Retire only the three superseded AI Fairy 0.2 preview releases
-        if: >-
-          success() && github.repository == 'Yui100901/ai-fairy' &&
-          github.event.before == 'b2e4fe204d0453ef3f982803c3b9b8a8e4a683d5' &&
-          needs.web.outputs.tag == 'v0.2.0'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/consolidate-0.2.sh
