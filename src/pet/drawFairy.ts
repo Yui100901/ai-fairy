@@ -1,5 +1,5 @@
 export interface FairyProps {
-  petId: 'codex' | 'antigravity'
+  petId: 'codex' | 'antigravity' | 'dsh'
   pose: 'idle' | 'happy' | 'sleep' | 'listening' | 'tired'
   size: number
 }
@@ -416,9 +416,49 @@ export function drawFairy(
   oval(120, 221, 69 - hop, 8, '#22345724')
   ctx.save()
   ctx.translate(0, -hop)
-  body()
-  head()
-  if (happy) wave()
+  if (petId === 'dsh') {
+    // Whale calf. The flukes and spout move independently of its body.
+    const blue = '#245279'
+    ctx.translate(0, (sleeping ? 1.2 : 4) * breath)
+    ctx.save()
+    ctx.translate(175, 143)
+    ctx.rotate(.17 * sway)
+    path('#6daef3', blue, 4, -12, 5, [13, -12, 8, -39, 7, -49],
+      [25, -49, 31, -37, 32, -27], [42, -40, 57, -37, 60, -35],
+      [56, -11, 38, -14, 33, -6], [26, 16, 16, 32, -7, 36])
+    ctx.restore()
+    path(gradient(51, 200, '#9ae5ff', '#5a92e8'), blue, 4, 22, 134,
+      [18, 29, 154, 28, 183, 114], [193, 142, 189, 171, 162, 190],
+      [115, 225, 19, 211, 22, 134])
+    path('#f1fcff', blue, 3.3, 24, 151, [61, 162, 102, 132, 151, 156],
+      [167, 166, 174, 169, 186, 156], [185, 215, 35, 237, 24, 151])
+    ctx.save()
+    ctx.translate(148, 149)
+    ctx.rotate((happy || listening ? .65 : .1) * sway)
+    path('#78baff', blue, 3.5, 0, 0, [45, -10, 44, 44, 27, 39], [10, 34, 1, 11, 0, 0])
+    ctx.restore()
+    for (const x of [59, 129]) {
+      oval(x - 2, 143, 12, 5, '#ffadba')
+      if (sleeping || tired || blink > .5) line(blue, 4, x - 7, 125, [x, 130, x + 7, 125])
+      else {
+        oval(x, 123, 7, listening ? 13 : 10, '#1a3c61')
+        oval(x - 2, 119, 2.7, 3, '#fff')
+      }
+    }
+    line(blue, 3.5, 86, 135, [95, happy ? 151 : 145, 104, 135])
+    oval(67, 83, 16, 6, '#f9ffffb5', null, 0, -.55)
+    if (!sleeping) {
+      for (const side of sides) {
+        const top = (listening ? 7 : 15) + breath * 4 * side
+        line('#4a9ed2', 5, 104, 48, [104 + 5 * side, top, 104 + 20 * side, top + 12])
+        oval(104 + 29 * side, top + 19, 4, 5, '#6be2ee', blue, 1.8)
+      }
+    }
+  } else {
+    body()
+    head()
+    if (happy) wave()
+  }
   ctx.restore()
   accents()
   ctx.restore()

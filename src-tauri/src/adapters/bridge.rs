@@ -1,7 +1,8 @@
 //! Native authority for the shared panels. A floating window can reveal
 //! only its own chat. It cannot read metadata, launch a client or send text.
 use super::{
-    antigravity, certified, codex, protocol, Probe, Processes, Query, QuotaItem, AGY, CODEX,
+    antigravity, certified, codex, dsh, protocol, Probe, Processes, Query, QuotaItem, AGY, CODEX,
+    DSH,
 };
 use crate::core::Profiles;
 use ai_fairy::session::{Fault, Request, Runtime, Sessions, Target, HANDSHAKE};
@@ -21,6 +22,7 @@ fn pet(label: &str) -> Result<&'static str, Fault> {
     match label {
         "pet-codex" => Ok("codex"),
         "pet-antigravity" => Ok("antigravity"),
+        "pet-dsh" => Ok("dsh"),
         _ => Err(Fault::Restricted),
     }
 }
@@ -39,6 +41,7 @@ fn launcher(runtime: Runtime) -> Result<Command, Fault> {
     let name = match runtime {
         Runtime::Codex => "Codex",
         Runtime::Antigravity => "Antigravity",
+        Runtime::Dsh => return Err(Fault::Unsupported),
     };
     #[cfg(windows)]
     {
@@ -67,6 +70,7 @@ fn launcher(runtime: Runtime) -> Result<Command, Fault> {
         cmd.arg(match runtime {
             Runtime::Codex => "codex",
             Runtime::Antigravity => "antigravity",
+            Runtime::Dsh => return Err(Fault::Unsupported),
         });
         Ok(cmd)
     }
@@ -141,6 +145,7 @@ pub(super) async fn prepare(
     }
     let help = processes.output(probe, Query::Help).await?;
     let method = match (runtime, chat) {
+        (Runtime::Dsh, _) => return dsh::supported(&help),
         (Runtime::Codex, _) => "app-server",
         (Runtime::Antigravity, true) => "acp",
         (Runtime::Antigravity, false) => "usage",
@@ -161,21 +166,44 @@ pub(crate) async fn read_quota(
     runtime: Runtime,
 ) -> Result<Snapshot, Fault> {
     main_only(window.label())?;
+    let profiles = window.state::<Profiles>();
+    let pool = if runtime == Runtime::Dsh {
+        if !profiles.dsh_enabled() || !profiles.dsh_balance_enabled() {
+            return Err(Fault::Restricted);
+        }
+        Some(processes.dsh_pool(true)?)
+    } else {
+        None
+    };
     let lock = match runtime {
         Runtime::Codex => &CODEX,
         Runtime::Antigravity => &AGY,
+        Runtime::Dsh => &DSH,
     };
     let _guard = lock.try_lock().map_err(|_| Fault::Busy)?;
     let result = timeout(HANDSHAKE, async {
+        let processes = pool.as_deref().unwrap_or(&processes);
         let mut probe = Probe::new(runtime)?;
-        prepare(&processes, &mut probe, false).await?;
+        prepare(processes, &mut probe, false).await?;
         match runtime {
-            Runtime::Codex => codex::quota(&processes, &probe).await,
-            Runtime::Antigravity => antigravity::quota(&processes, &probe).await,
+            Runtime::Codex => codex::quota(processes, &probe).await,
+            Runtime::Antigravity => antigravity::quota(processes, &probe).await,
+            Runtime::Dsh => dsh::quota(processes, &probe).await,
         }
     })
     .await
     .unwrap_or(Err(Fault::Timeout));
+    if let Some(owner) = pool {
+        // A disabled or re-registered plugin cannot publish its late snapshot.
+        if !profiles.dsh_enabled()
+            || !profiles.dsh_balance_enabled()
+            || !std::sync::Arc::ptr_eq(&owner, &processes.dsh_pool(true)?)
+        {
+            return Err(Fault::Cancelled);
+        }
+        let (account, items) = result?;
+        return Ok(Snapshot::new(runtime, account, items));
+    }
     let sessions = window.state::<Sessions>();
     match result {
         Ok((account, items)) => {
@@ -231,6 +259,15 @@ pub(crate) async fn send_chat(
                 )
                 .await
         }
+        Runtime::Dsh => {
+            if !profiles.dsh_enabled() {
+                return Err(Fault::Restricted);
+            }
+            let owner = processes.dsh_pool(false)?;
+            sessions
+                .run(request, text, dsh::Dsh::new(&owner, probe), current, emit)
+                .await
+        }
         Runtime::Antigravity => {
             sessions
                 .run(
@@ -264,7 +301,7 @@ mod tests {
     use super::*;
     #[test]
     fn main_only_and_per_pet_window_labels_are_separate() {
-        for id in ["codex", "antigravity"] {
+        for id in ["codex", "antigravity", "dsh"] {
             let label = format!("pet-{id}");
             assert_eq!(pet(&label), Ok(id));
             assert_eq!(main_only(&label), Err(Fault::Restricted));

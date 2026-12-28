@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
+import { workPoses, type WorkAction } from '../work/model'
 import type { ChatActivity } from '../panels/chat/ChatPanel'
 import type { Level, QuotaItem } from '../panels/quota/api'
 import type { PetId } from '../preview/model'
 import type { Visual } from '../profiles/model'
 import type { FairyProps } from './drawFairy'
 
-type Action = Level | Exclude<ChatActivity, 'clear'>
+type Action = WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {
   action: Action
   percent?: number
@@ -14,6 +15,7 @@ export interface Reaction {
 
 type Feedback = { pose: FairyProps['pose']; action: string; message: string }
 const reactions: Record<Action, Feedback> = {
+  ...workPoses,
   low: { pose: 'tired', action: 'low', message: '额度不多啦' },
   urgent: { pose: 'tired', action: 'low', message: '额度快用完了' },
   empty: { pose: 'sleep', action: 'empty', message: '这项额度已用尽' },
@@ -63,7 +65,13 @@ function channel() {
   catch { return undefined }
 }
 
-const duration = (action: Action) => action === 'thinking' ? 120_000 : 4500
+function readiness() {
+  try { return new window.BroadcastChannel('ai-fairy:work-ready:v1') }
+  catch { return undefined }
+}
+
+const duration = (action: Action) => action === 'thinking' ? 120_000 :
+  action.startsWith('work-') ? 60_000 : 4500
 
 export function useReactionDisplay(
   pet: Visual, current: Reaction | undefined, visible: boolean,
@@ -71,7 +79,7 @@ export function useReactionDisplay(
 ) {
   const { id, revision } = pet
   useEffect(() => {
-    if (!current || current.action === 'thinking') return
+    if (!current || current.action === 'thinking' || current.action.startsWith('work-')) return
     const timer = window.setTimeout(() => clear(id, current), duration(current.action))
     return () => window.clearTimeout(timer)
   }, [id, current, clear])
@@ -81,8 +89,20 @@ export function useReactionDisplay(
     const bus = channel()
     if (!bus) return
     const { action, percent } = current
-    bus.postMessage({ id, revision, action, percent })
+    const send = () => bus.postMessage({ id, revision, action, percent })
+    send()
+    let refresh: number | undefined
+    const ready = action.startsWith('work-') ? readiness() : undefined
+    if (ready) {
+      // A pet resubscribes after a drag, recording or play action.
+      ready.onmessage = ({ data }) => {
+        if (data?.id === id && data.revision === revision && data.action === 'ready') send()
+      }
+      refresh = window.setInterval(send, 30_000)
+    }
     return () => {
+      ready?.close()
+      window.clearInterval(refresh)
       bus.postMessage({ id, revision, action: 'clear' })
       bus.close()
     }
@@ -108,6 +128,9 @@ export function useWindowReaction(pet: Visual, blocked: boolean) {
         setCurrent({ action: data.action, percent })
       }
     }
+    const ready = readiness()
+    ready?.postMessage?.({ id, revision, action: 'ready' })
+    ready?.close()
     return () => bus.close()
   }, [id, revision, blocked])
 

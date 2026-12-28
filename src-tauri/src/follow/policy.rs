@@ -61,6 +61,8 @@ pub(super) struct Policy {
 
 impl Policy {
     pub(super) fn bind(&mut self, bindings: &[Binding]) {
+        self.pets
+            .retain(|id, _| bindings.iter().any(|(key, _, _)| key.as_str() == *id));
         for &(id, mode, source) in bindings {
             self.pets
                 .entry(id.as_str())

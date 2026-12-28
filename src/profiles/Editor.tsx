@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocalVoices, voiceKey } from '../voice/speech'
 import { Wardrobe } from '../wardrobe/Wardrobe'
 import { Fairy } from '../pet/Fairy'
-import { pets, type PetId } from '../preview/model'
+import { dshPet, pets, type PetId } from '../preview/model'
 import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from './model'
 
 interface EditorProps {
@@ -59,11 +59,11 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
           <label>昵称<input required maxLength={12} value={draft.name}
             onChange={event => change({ name: event.target.value })} /></label>
           <div className="choices" aria-label="选择形象" role="group">
-            {pets.map(p => (
+            {[...pets, dshPet].map(p => (
               <button className={p.id} key={p.id} type="button"
                 aria-pressed={!draft.packId && p.id === draft.appearance} onClick={() => change({ appearance: p.id, packId: null })}>
                 <Fairy petId={p.id} pose="idle" size={66} />
-                {p.id === 'codex' ? '白龙' : '星猫'}
+                {p.id === 'codex' ? '白龙' : p.id === 'dsh' ? '蓝鲸' : '星猫'}
               </button>
             ))}
           </div>
@@ -80,7 +80,7 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
             <select value={draft.mode} onChange={e => change({ mode: e.target.value as Profile['mode'] })}>
               <option value="manual">手动召唤</option>
               <option value="resident">常驻桌面</option>
-              <option value="follow">跟随软件</option>
+              {draft.id !== 'dsh' && <option value="follow">跟随软件</option>}
             </select>
           </label>}
           {persistent && draft.mode === 'follow' && <label>跟随软件
@@ -88,13 +88,13 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
               {pets.map(p => <option key={p.id} value={p.id}>{p.app}</option>)}
             </select>
           </label>}
-          <label>额度提醒<input type="checkbox" checked={draft.alerts}
-            onChange={e => change({ alerts: e.target.checked })} /></label>
+          {draft.id !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
+            onChange={e => change({ alerts: e.target.checked })} /></label>}
           <details>
             <summary>软件绑定与音色偏好</summary>
             <label>对话程序
-              <select value={draft.runtime} onChange={e => change({ runtime: e.target.value as PetId })}>
-                {pets.map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
+              <select disabled={draft.id === 'dsh'} value={draft.runtime} onChange={e => change({ runtime: e.target.value as PetId })}>
+                {(draft.id === 'dsh' ? [dshPet] : pets).map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
               </select>
             </label>
             <label>离线朗读音色

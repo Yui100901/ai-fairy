@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "pet-window",
   "description": "A pet may drag its own window and subscribe to visual settings.",
-  "windows": ["pet-codex", "pet-antigravity"],
+  "windows": ["pet-codex", "pet-antigravity", "pet-dsh"],
   "permissions": ["core:window:allow-start-dragging", "core:event:allow-listen", "core:event:allow-unlisten"]
 }

@@ -36,14 +36,16 @@ impl Query {
             (Self::Version, _) => Ok(&["--version"]),
             (Self::Help, _) => Ok(&["--help"]),
             (Self::Usage, Runtime::Antigravity) => Ok(&["usage", "--json"]),
-            (Self::Usage, Runtime::Codex) => Err(Fault::Unsupported),
+            (Self::Usage, Runtime::Codex | Runtime::Dsh) => Err(Fault::Unsupported),
         }
     }
 }
 
 fn command(probe: &Probe, args: &[&str], interactive: bool) -> Command {
     let mut cmd = Command::new(&probe.path);
-    cmd.args(args)
+    // Do not inherit an opt-in balance request from the parent environment.
+    cmd.env_remove("AI_FAIRY_DSH_BALANCE")
+        .args(args)
         .current_dir(probe.cwd.path())
         .stdin(if interactive {
             Stdio::piped()
@@ -66,6 +68,10 @@ pub(crate) struct Processes(Mutex<Registry>);
 #[derive(Default)]
 struct Registry {
     stopped: bool,
+    // Dedicated pools give a disabled DSH generation a permanent cancellation
+    // gate, including between --version, --help and opening the SDK.
+    dsh: Option<Arc<Processes>>,
+    dsh_balance: Option<Arc<Processes>>,
     workers: Vec<Worker>,
 }
 
@@ -167,6 +173,40 @@ fn supervise(
 }
 
 impl Processes {
+    pub(crate) fn set_dsh_enabled(&self, enabled: bool) {
+        let mut registry = self.0.lock().unwrap();
+        if enabled && !registry.stopped {
+            registry.dsh.get_or_insert_with(Arc::default);
+        } else {
+            if let Some(owner) = registry.dsh.take() {
+                owner.shutdown()
+            }
+            if let Some(owner) = registry.dsh_balance.take() {
+                owner.shutdown()
+            }
+        }
+    }
+
+    pub(crate) fn set_dsh_balance_enabled(&self, enabled: bool) {
+        let mut registry = self.0.lock().unwrap();
+        if enabled && !registry.stopped && registry.dsh.is_some() {
+            registry.dsh_balance.get_or_insert_with(Arc::default);
+        } else if let Some(owner) = registry.dsh_balance.take() {
+            owner.shutdown()
+        }
+    }
+
+    pub(super) fn dsh_pool(&self, balance: bool) -> Result<Arc<Self>, Fault> {
+        let registry = self.0.lock().unwrap();
+        if balance {
+            &registry.dsh_balance
+        } else {
+            &registry.dsh
+        }
+        .clone()
+        .ok_or(Fault::Restricted)
+    }
+
     // Registration and shutdown share a short synchronous gate. The owner
     // itself never takes it, so shutdown can safely join on the main thread.
     fn start(
@@ -243,6 +283,22 @@ impl Processes {
         Ok((lease, input, output))
     }
 
+    pub(super) async fn dsh(&self, probe: &Probe, balance: bool) -> Result<Connection, Fault> {
+        if probe.runtime != Runtime::Dsh {
+            return Err(Fault::Unsupported);
+        }
+        let mut cmd = command(
+            probe,
+            &["--profile", "sdk-preset", "--patch", "./ai-fairy.patch.yml"],
+            true,
+        );
+        if balance {
+            cmd.env("AI_FAIRY_DSH_BALANCE", "deepseek-account")
+                .env("AI_FAIRY_DSH_CLIENT_VERSION", &probe.version);
+        }
+        self.connect(cmd, probe.cwd.clone(), IDLE).await
+    }
+
     pub(super) async fn spawn(&self, probe: &Probe, runtime: Runtime) -> Result<Connection, Fault> {
         let args: &[&str] = match (probe.runtime, runtime) {
             (Runtime::Codex, Runtime::Codex) => &["app-server", "--listen", "stdio://"],
@@ -310,6 +366,12 @@ impl Processes {
     pub(crate) fn shutdown(&self) {
         let mut registry = self.0.lock().unwrap();
         registry.stopped = true;
+        if let Some(owner) = registry.dsh.take() {
+            owner.shutdown()
+        }
+        if let Some(owner) = registry.dsh_balance.take() {
+            owner.shutdown()
+        }
         for worker in &registry.workers {
             let _ = worker.stop.send(());
         }
@@ -511,8 +573,45 @@ mod tests {
     }
 
     #[test]
+    fn dsh_disabling_balance_then_chat_reaps_only_their_own_children() {
+        block_on(async {
+            let main = Processes::default();
+            assert!(matches!(main.dsh_pool(false), Err(Fault::Restricted)));
+            main.set_dsh_enabled(true);
+            main.set_dsh_balance_enabled(true);
+            let dsh = main.dsh_pool(false).unwrap();
+            let balance = main.dsh_pool(true).unwrap();
+            let mut first = echo(&main).await;
+            let mut second = echo(&main).await;
+            let mut chat = echo(&dsh).await;
+            let mut credits = echo(&balance).await;
+            main.set_dsh_balance_enabled(false);
+            assert!(balance.0.lock().unwrap().workers.is_empty());
+            assert!(credits.recv().await.is_err());
+            let text = json!({"result":"ok"});
+            chat.send(text.clone()).await.unwrap();
+            assert_eq!(chat.recv().await.unwrap(), text);
+            main.set_dsh_enabled(false);
+            assert!(dsh.0.lock().unwrap().workers.is_empty());
+            assert!(chat.recv().await.is_err());
+            for live in [&mut first, &mut second] {
+                live.send(text.clone()).await.unwrap();
+                assert_eq!(live.recv().await.unwrap(), text);
+                live.close().await;
+            }
+            main.set_dsh_enabled(true);
+            assert!(!Arc::ptr_eq(&main.dsh_pool(false).unwrap(), &dsh));
+            let (cmd, dir) = fixture("hang");
+            assert!(matches!(dsh.start(cmd, dir, IDLE), Err(Fault::Cancelled)));
+            main.shutdown();
+            main.set_dsh_enabled(true);
+            assert!(main.dsh_pool(false).is_err());
+        });
+    }
+
+    #[test]
     fn fixed_queries_reject_cross_runtime_usage() {
-        for runtime in [Runtime::Codex, Runtime::Antigravity] {
+        for runtime in [Runtime::Codex, Runtime::Antigravity, Runtime::Dsh] {
             assert!(matches!(Query::Version.args(runtime), Ok(["--version"])));
             assert!(matches!(Query::Help.args(runtime), Ok(["--help"])));
         }

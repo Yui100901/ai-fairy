@@ -1,0 +1,297 @@
+//! Opt-in work status. Accept empty markers in a private per-subscription
+//! directory. Never open a marker, an agent log, or a workspace.
+use crate::core::Profiles;
+use ai_fairy::session::{Runtime, Target};
+use serde::Serialize;
+use std::{collections::HashMap, fs, path::Path, sync::Mutex};
+use tauri::{Manager, State, WebviewWindow};
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    Begin,
+    Thinking,
+    Busy,
+    Waiting,
+    Done,
+    Failed,
+    End,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(crate) struct Signal {
+    task: u16,
+    at: u64,
+    kind: Kind,
+}
+
+fn parse(name: &str, runtime: Runtime) -> Option<Signal> {
+    // A slot is an opaque number allocated by the sender, never a thread id.
+    let mut fields = name.strip_suffix(".fairy")?.split('.');
+    let slot = fields.next()?;
+    let stamp = fields.next()?;
+    let code = fields.next()?;
+    if fields.next().is_some()
+        || slot.starts_with('0')
+        || slot.len() > 4
+        || stamp.len() != 13
+        || !slot
+            .bytes()
+            .chain(stamp.bytes())
+            .all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let task = slot.parse().ok()?;
+    let at = stamp.parse().ok()?;
+    let kind = match (runtime, code) {
+        (Runtime::Codex, "c-submit") | (Runtime::Antigravity, "a-invoke") => Kind::Begin,
+        (Runtime::Codex, "c-active") | (Runtime::Antigravity, "a-tool") => Kind::Busy,
+        (Runtime::Codex, "c-wait") => Kind::Waiting,
+        (Runtime::Codex, "c-error") => Kind::Failed,
+        // Idle and Stop are not evidence of success.
+        (Runtime::Codex, "c-idle") | (Runtime::Antigravity, "a-stop") => Kind::End,
+        (_, "thinking") => Kind::Thinking,
+        (_, "busy") => Kind::Busy,
+        (_, "waiting") => Kind::Waiting,
+        (_, "done") => Kind::Done,
+        (_, "failed") => Kind::Failed,
+        _ => return None,
+    };
+    Some(Signal { task, at, kind })
+}
+
+struct Inbox {
+    target: Target,
+    dir: tempfile::TempDir,
+}
+
+impl Inbox {
+    fn new(target: Target) -> Result<(String, Self)> {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("ai-fairy-work-").rand_bytes(22);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let dir = builder.tempdir().map_err(|_| "unavailable")?;
+        let code = dir
+            .path()
+            .file_name()
+            .and_then(|v| v.to_str())
+            .and_then(|v| v.strip_prefix("ai-fairy-work-"))
+            .ok_or("unavailable")?
+            .to_owned();
+        Ok((code, Self { target, dir }))
+    }
+
+    fn take(&self) -> Result<Vec<Signal>> {
+        drain(self.dir.path(), self.target.runtime, false)
+    }
+}
+
+fn drain(dir: &Path, runtime: Runtime, closing: bool) -> Result<Vec<Signal>> {
+    let own = fs::symlink_metadata(dir).map_err(|_| "closed")?;
+    if !own.is_dir() || own.is_symlink() {
+        return Err("closed");
+    }
+    let mut batch = Vec::new();
+    for item in fs::read_dir(dir).map_err(|_| "closed")?.flatten() {
+        let Some(signal) = item.file_name().to_str().and_then(|s| parse(s, runtime)) else {
+            continue;
+        };
+        let Ok(info) = fs::symlink_metadata(item.path()) else {
+            continue;
+        };
+        if info.is_file() && info.len() == 0 && fs::remove_file(item.path()).is_ok() && !closing {
+            batch.push(signal);
+            if batch.len() == 64 {
+                break;
+            }
+        }
+    }
+    Ok(batch)
+}
+
+// Never recursively delete foreign entries placed in a live directory.
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        self.dir.disable_cleanup(true);
+        let _ = drain(self.dir.path(), self.target.runtime, true);
+        let _ = fs::remove_dir(self.dir.path());
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Work(Mutex<HashMap<String, Inbox>>);
+
+impl Work {
+    pub(crate) fn shutdown(&self) {
+        if let Ok(mut links) = self.0.lock() {
+            links.clear()
+        }
+    }
+}
+
+fn main_only(window: &WebviewWindow) -> Result<()> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("restricted")
+    }
+}
+
+#[tauri::command]
+pub(crate) fn open_work(
+    window: WebviewWindow,
+    work: State<'_, Work>,
+    pet_id: String,
+    runtime: Runtime,
+    generation: u64,
+) -> Result<String> {
+    main_only(&window)?;
+    let target = Target {
+        pet_id,
+        runtime,
+        generation,
+        account_ref: None,
+    };
+    if !window.state::<Profiles>().matches_target(&target) {
+        return Err("stale");
+    }
+    let mut links = work.0.lock().map_err(|_| "closed")?;
+    if links.len() >= 8 {
+        return Err("busy");
+    }
+    let (code, inbox) = Inbox::new(target)?;
+    links.insert(code.clone(), inbox);
+    Ok(code)
+}
+
+#[tauri::command]
+pub(crate) fn poll_work(
+    window: WebviewWindow,
+    work: State<'_, Work>,
+    code: String,
+) -> Result<Vec<Signal>> {
+    main_only(&window)?;
+    let mut links = work.0.lock().map_err(|_| "closed")?;
+    let inbox = links.get(&code).ok_or("closed")?;
+    if !window.state::<Profiles>().matches_target(&inbox.target) {
+        links.remove(&code);
+        return Err("stale");
+    }
+    inbox.take()
+}
+
+#[tauri::command]
+pub(crate) fn close_work(window: WebviewWindow, work: State<'_, Work>, code: String) -> Result<()> {
+    main_only(&window)?;
+    work.0.lock().map_err(|_| "closed")?.remove(&code);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target() -> Target {
+        Target {
+            pet_id: "codex".into(),
+            runtime: Runtime::Codex,
+            generation: 1,
+            account_ref: None,
+        }
+    }
+
+    #[test]
+    fn standalone_node_hook_writes_a_status_marker_and_returns_no_decision() {
+        // Node 24 is the project's test runner. This does not run any AI client.
+        let (code, inbox) = Inbox::new(target()).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/work-signal.mts");
+        let output = std::process::Command::new("node")
+            .arg(script)
+            .args([code.as_str(), "12", "codex:UserPromptSubmit"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"{}\n");
+        let items = inbox.take().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].task, 12);
+        assert_eq!(items[0].kind, Kind::Begin);
+    }
+
+    #[test]
+    fn accepts_only_empty_markers_with_numeric_slots_and_bound_event_codes() {
+        let (code, inbox) = Inbox::new(target()).unwrap();
+        assert_eq!(code.len(), 22);
+        assert!(code.bytes().all(|c| c.is_ascii_alphanumeric()));
+        let dir = inbox.dir.path();
+        for name in [
+            "1.1800000000000.c-wait.fairy",
+            "2.1800000000001.done.fairy",
+            "name.1800000000000.failed.fairy",
+            "3.1800000000000.a-tool.fairy",
+            "4.1800000000000.busy.extra.fairy",
+            "0.1800000000000.busy.fairy",
+            "5.1800000000000.unknown.fairy",
+            "6.1800000000000x.busy.fairy",
+        ] {
+            fs::write(dir.join(name), []).unwrap();
+        }
+        fs::write(dir.join("9.1800000000000.busy.fairy"), b"ignored").unwrap();
+        let mut records = inbox.take().unwrap();
+        records.sort_by_key(|s| s.task);
+        assert_eq!(
+            records,
+            vec![
+                Signal {
+                    task: 1,
+                    at: 1800000000000,
+                    kind: Kind::Waiting
+                },
+                Signal {
+                    task: 2,
+                    at: 1800000000001,
+                    kind: Kind::Done
+                }
+            ]
+        );
+        assert!(inbox.take().unwrap().is_empty());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 7);
+        for entry in fs::read_dir(dir).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap()
+        }
+    }
+
+    #[test]
+    fn closing_discards_queued_markers_and_reopening_uses_a_different_inbox() {
+        let (first, inbox) = Inbox::new(target()).unwrap();
+        let path = inbox.dir.path().to_owned();
+        for id in 1..=128 {
+            fs::write(path.join(format!("{id}.1800000000000.failed.fairy")), []).unwrap();
+        }
+        drop(inbox);
+        assert!(!path.exists());
+        let (second, new) = Inbox::new(target()).unwrap();
+        assert_ne!(first, second);
+        assert!(new.take().unwrap().is_empty());
+    }
+
+    #[test]
+    fn invocation_is_a_start_and_stop_is_not_assumed_to_be_success() {
+        for (name, kind) in [
+            ("a-invoke", Kind::Begin),
+            ("a-tool", Kind::Busy),
+            ("a-stop", Kind::End),
+        ] {
+            let file = format!("17.1800000000123.{name}.fairy");
+            assert_eq!(parse(&file, Runtime::Antigravity).unwrap().kind, kind);
+            assert!(parse(&file, Runtime::Codex).is_none());
+        }
+    }
+}

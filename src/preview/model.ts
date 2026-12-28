@@ -5,11 +5,13 @@ export const pets = [
   { id: 'codex', name: '小白', app: 'Codex' },
   { id: 'antigravity', name: '星星', app: 'Antigravity' },
 ] as const satisfies ReadonlyArray<{ id: PetId; name: string; app: string }>
-export type Pet = (typeof pets)[number]
+export type Pet = (typeof pets)[number] | typeof dshPet
+
+export const dshPet = { id: 'dsh', name: '小鲸', app: 'DSH' } as const
 
 export function petFromSearch(search: string) {
   const id = new URLSearchParams(search).get('pet')
-  return pets.find(pet => pet.id === id)
+  return id === 'dsh' ? dshPet : pets.find(pet => pet.id === id)
 }
 
 // Demo snapshots live only in this view. Real quotas and alert deduplication

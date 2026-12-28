@@ -1,0 +1,49 @@
+import { expect, it } from 'vitest'
+import { WorkBoard } from './model'
+
+const t = 1_800_000_000_000
+const signal = (task: number, dt: number, kind: string) => ({ task, at: t + dt, kind })
+
+it('waits before busy, thinking and terminal cues and expires suppressed completions', () => {
+  const board = new WorkBoard(t)
+  board.accept([signal(1, 0, 'thinking'), signal(2, 10, 'busy'), signal(3, 20, 'waiting')], t + 20)
+  expect(board.current(t + 20).phase).toBe('waiting')
+  board.accept([signal(1, 30, 'done'), signal(3, 40, 'end')], t + 40)
+  expect(board.current(t + 40).phase).toBe('busy')
+  board.accept([signal(2, 6000, 'end')], t + 6000)
+  expect(board.current(t + 6000).phase).toBeUndefined()
+})
+
+it('resolves timestamps independent of enumeration order and gives failures priority on ties', () => {
+  const batch = [signal(1, 1, 'waiting'), signal(1, 3, 'failed'), signal(1, 3, 'done'), signal(1, 2, 'busy')]
+  for (const events of [batch, [...batch].reverse()]) {
+    const board = new WorkBoard(t)
+    board.accept(events, t + 4)
+    expect(board.current(t + 4)).toEqual({ phase: 'failed', expires: t + 4503 })
+    expect(board.accept([signal(1, 3, 'failed'), signal(1, 2, 'done')], t + 50)).toBe(false)
+    expect(board.current(t + 4503).phase).toBeUndefined()
+    expect(board.accept([signal(1, 4505, 'busy'), signal(1, 1, 'begin')], t + 4510)).toBe(false)
+    expect(board.accept([signal(1, 4512, 'begin')], t + 4512)).toBe(true)
+    expect(board.current(t + 4512).phase).toBe('thinking')
+  }
+})
+
+it('uses event time, rejects prior activations and does not replay stale terminals', () => {
+  const board = new WorkBoard(t)
+  expect(board.accept([signal(1, -1, 'thinking'), signal(1, 200, 'busy')], t + 5)).toBe(false)
+  board.accept([signal(1, 0, 'waiting')], t + 59_999)
+  expect(board.current(t + 59_999).phase).toBe('waiting')
+  expect(board.current(t + 60_000).phase).toBeUndefined()
+  expect(board.accept([signal(1, 0, 'waiting')], t + 60_001)).toBe(false)
+  board.accept([signal(1, 50_000, 'failed')], t + 60_001)
+  expect(board.current(t + 60_001).phase).toBeUndefined()
+})
+
+it('rejects unknown fields, nonnumeric identifiers, stale sequences and approval attempts', () => {
+  const board = new WorkBoard(t)
+  const valid = signal(1, 0, 'busy')
+  expect(board.accept([null, { ...valid, text: 'ignored' }, { ...valid, task: 'not-a-number' },
+    { ...valid, path: 'ignored' }, signal(0, 0, 'busy'), signal(1, 0, 'approve'),
+    { ...valid, at: Infinity }], t)).toBe(false)
+  expect(board.current(t).phase).toBeUndefined()
+})

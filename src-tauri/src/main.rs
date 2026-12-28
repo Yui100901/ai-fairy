@@ -24,8 +24,14 @@ fn main() {
         .manage(tauri::async_runtime::Mutex::new(()))
         .manage(ai_fairy::session::Sessions::default())
         .manage(adapters::Processes::default())
+        .manage(adapters::work::Work::default())
         .setup(|app| {
-            app.manage(core::Profiles::open(app.path().app_config_dir()?));
+            let profiles = core::Profiles::open(app.path().app_config_dir()?);
+            app.state::<adapters::Processes>()
+                .set_dsh_enabled(profiles.dsh_enabled());
+            app.state::<adapters::Processes>()
+                .set_dsh_balance_enabled(profiles.dsh_balance_enabled());
+            app.manage(profiles);
             app.manage(voice::Voice::new(
                 app.path().app_local_data_dir()?.join("voice"),
             ));
@@ -42,6 +48,9 @@ fn main() {
             voice::begin_voice,
             voice::cancel_voice,
             voice::transcribe_voice,
+            adapters::work::open_work,
+            adapters::work::poll_work,
+            adapters::work::close_work,
             adapters::probe_runtime,
             adapters::bridge::open_pet_chat,
             adapters::bridge::open_official_app,
@@ -57,6 +66,7 @@ fn main() {
             packs::list_packs,
             packs::read_pack_frame,
             packs::read_pack_chunk,
+            packs::read_pack_media,
             packs::delete_pack,
             core::get_pet_visual,
             core::get_profiles,
@@ -82,6 +92,7 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<ai_fairy::session::Sessions>().shutdown();
                 app.state::<adapters::Processes>().shutdown();
+                app.state::<adapters::work::Work>().shutdown();
                 if let Some(voice) = app.try_state::<voice::Voice>() {
                     voice.shutdown();
                 }

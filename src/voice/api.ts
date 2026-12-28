@@ -6,10 +6,15 @@ export const limitSeconds = 60
 const rate = 16_000
 type Interrupt = 'lost' | 'denied' | 'limit'
 
+// The current native engine returns plain text. A source that actually
+// reports uncertainty can require manual selection without invented scores.
+export type Uncertainty = 'lowConfidence' | 'homophone'
+export type Transcript = string | { text: string; uncertain?: Uncertainty }
+
 export interface VoiceApi {
   // Abort also releases an outstanding reservation or a late permission grant.
   start(request: ChatRequest, signal: AbortSignal, interrupt: (why: Interrupt) => void):
-    Promise<{ finish: () => Promise<string> }>
+    Promise<{ finish: () => Promise<Transcript> }>
 }
 
 function fault(error: unknown) {

@@ -8,6 +8,7 @@ import { History } from './History'
 import type { VoiceApi } from '../../voice/api'
 import { useMicrophone, type Microphone } from '../../voice/useMicrophone'
 import { useSpeech, type Speech } from '../../voice/speech'
+import { AddressDraft, AddressEntry, useAddressing } from '../../voice/AddressEntry'
 import { VoiceButton, VoiceStatus } from '../../voice/VoiceControls'
 import './chat.css'
 
@@ -50,6 +51,8 @@ export function ChatPanel({
   const open = !!active
   const speech = useSpeech(open && !quiet)
   const mic = useMicrophone(voice, open, speech.stop, onRecording)
+  const address = useAddressing(pets, mic, open, !!api, epochs, enabled)
+  const review = address.review
 
   useLayoutEffect(() => {
     if (!open) {
@@ -67,12 +70,17 @@ export function ChatPanel({
 
   return (
     <dialog ref={dialog} className={'chat-panel ' + (active?.appearance ?? '')} aria-label="精灵对话"
-      onCancel={event => { event.preventDefault(); if (mic.view) mic.cancel(); else onClose() }}>
+      onCancel={event => {
+        event.preventDefault()
+        if (mic.view) mic.cancel()
+        else if (review) address.dismiss()
+        else onClose()
+      }}>
       {active && focus && <div className="chat-bar">
-        <div role="group" aria-label="选择聊天对象" className="chat-choices">
+        <div role="group" aria-label={review ? "选择点名对象" : "选择聊天对象"} className="chat-choices">
           {pets.map(pet => (
-            <button key={pet.id} className={pet.appearance} aria-pressed={active.id === pet.id}
-              onClick={() => select({ origin: focus, id: pet.id })}>
+            <button key={pet.id} className={pet.appearance} aria-pressed={(review ? review.selected : active.id) === pet.id}
+              onClick={() => review ? address.choose(pet.id) : select({ origin: focus, id: pet.id })}>
               <PackFairy size={40} petId={pet.appearance} packId={pet.packId} pose="idle" />
               <span><bdi title={pet.name}>{pet.name}</bdi><small>{appNames[pet.runtime]}</small></span>
             </button>
@@ -86,12 +94,18 @@ export function ChatPanel({
       </div>}
       {speech.error && <div role="status" className="chat-notice">{speech.error}</div>}
       <VoiceStatus mic={mic} />
+      {active && mic.available && <AddressEntry active={active} mic={mic} address={address} pets={pets} />}
       {pets.map(pet => {
         const target = {
           petId: pet.id, runtime: pet.runtime, generation: pet.generation, accountRef: pet.accountRef,
         }
         return <Conversation key={JSON.stringify([target, epochs?.[pet.runtime]])} target={target} pet={pet} {...controls}
-          mic={mic} speech={speech} visible={active?.id === pet.id} api={enabled?.[pet.runtime] === true ? api : undefined} />
+          mic={mic} speech={speech} address={address} visible={!mic.view?.address && (review ? review.selected === pet.id : active?.id === pet.id)}
+          onAddressSent={() => {
+            address.dismiss()
+            if (focus) select({ origin: focus, id: pet.id })
+          }}
+          api={enabled?.[pet.runtime] === true ? api : undefined} />
       })}
     </dialog>
   )
@@ -100,9 +114,11 @@ export function ChatPanel({
 // Keep each binding mounted even while its transcript is hidden. Practice
 // gets an independent client, draft, and history, never an automatic fallback.
 function Conversation({
-  pet, target, visible, api, onActivity, mic, speech, ...controls
+  pet, target, visible, api, onActivity, mic, speech, address, onAddressSent, ...controls
 }: Controls & AudioControls & {
   pet: Profile
+  address: ReturnType<typeof useAddressing>
+  onAddressSent: () => void
   target: ChatTarget
   visible: boolean
   api?: ChatApi
@@ -136,6 +152,8 @@ function Conversation({
   }, [onActivity, pet.id, phase, last?.id])
 
   if (!visible) return null
+  if (address.review) return <AddressDraft pet={pet} review={address.review} thread={live}
+    ready={!!api} cancel={address.dismiss} sent={onAddressSent} />
   return <Thread key={practicing ? 'demo' : 'live'} pet={pet}
     thread={thread} demo={practicing} mic={mic} speech={speech} {...controls}
     toggle={api ? undefined : () => setDemo(!demo)} />
@@ -203,7 +221,7 @@ function Thread({
             : notices?.[pet.runtime] ?? '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
           <div className="chat-options">
             {!demo && diagnose && <button onClick={() => diagnose(pet.runtime)}>重新检测</button>}
-            {!demo && openOfficial && <button disabled={launch === 'busy'} onClick={() => void open()}>打开原应用</button>}
+            {!demo && pet.runtime !== 'dsh' && openOfficial && <button disabled={launch === 'busy'} onClick={() => void open()}>打开原应用</button>}
             <button onClick={toggle}>{demo ? '退出演示' : '离线演示'}</button>
           </div>
         </div>

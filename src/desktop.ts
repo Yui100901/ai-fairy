@@ -40,7 +40,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   // The native command derives the pet id from its own window label.
   openChat: () => invoke('open_pet_chat'),
   watchChat: focus => listen<PetId>('open-chat', ({ payload }) => {
-    if (payload === 'codex' || payload === 'antigravity') focus(payload)
+    if (payload === 'codex' || payload === 'antigravity' || payload === 'dsh') focus(payload)
   }),
   openOfficial: runtime => invoke('open_official_app', { runtime }),
   chat: {

@@ -148,9 +148,33 @@ impl Area {
         } else if height <= self.size.height {
             let before = sizes[..slot].iter().map(|s| s.height).sum();
             y = fit(self.size.height, height, before, sizes[slot].height);
-        } else if slot > 0 {
-            // Neither row nor column fits. Leave opposite corners reachable.
-            (x, y) = (0, 0);
+        } else {
+            // Use three corners when a single row and a single column both
+            // overflow. Put the smallest in the shared row/column, so mixed
+            // scales don't cause an avoidable collision.
+            let right = self.size.width.saturating_sub(sizes[slot].width);
+            let bottom = self.size.height.saturating_sub(sizes[slot].height);
+            let room = sizes
+                .iter()
+                .all(|s| s.width < self.size.width && s.height < self.size.height);
+            if sizes.len() == 3 && room {
+                let corner = (0..3)
+                    .rev()
+                    .min_by_key(|&i| sizes[i].width + sizes[i].height)
+                    .unwrap();
+                (x, y) = if slot == corner {
+                    (right, 0)
+                } else if slot == usize::from(corner == 0) {
+                    (right, bottom)
+                } else {
+                    (0, 0)
+                };
+            } else {
+                // On very small screens stagger along the remaining axis.
+                let last = (sizes.len() as u32 - 1).max(1);
+                let index = last - slot as u32;
+                (x, y) = (right / last * index, bottom / last * index);
+            }
         }
         PhysicalPosition::new(
             self.origin.x.saturating_add_unsigned(x),
@@ -191,6 +215,7 @@ pub(super) struct Layout {
     areas: Vec<Area>,
     active: Area,
     sizes: Vec<LogicalSize<f64>>,
+    visible: Vec<usize>,
 }
 
 impl Layout {
@@ -208,10 +233,26 @@ impl Layout {
             current.as_ref().map(Area::from),
             primary.as_ref().map(Area::from),
         )?;
+        let mut visible = Vec::new();
+        let mut sizes = Vec::with_capacity(PETS.len());
+        for (slot, pet) in PETS.iter().enumerate() {
+            let mut dimensions = size(app, pet);
+            if let Some(window) = app.get_webview_window(pet.label) {
+                if window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+                    visible.push(slot);
+                    // A compatibility window also needs room for its title bar.
+                    if let Some(outer) = outer_size(&window) {
+                        dimensions = outer;
+                    }
+                }
+            }
+            sizes.push(dimensions);
+        }
         Some(Self {
             areas,
             active,
-            sizes: PETS.iter().map(|p| size(app, p)).collect(),
+            sizes,
+            visible,
         })
     }
 
@@ -231,7 +272,19 @@ impl Layout {
                 return (area, area.restore(self.sizes[slot], saved));
             }
         }
-        (&self.active, self.active.arrange(&self.sizes, slot))
+        // Use only the occupied slots in the captured layout. A window being opened
+        // has not yet been shown. Append it, even if its ID sorts first, so
+        // it does not take the only visible pet's position.
+        let mut sizes: Vec<_> = self.visible.iter().map(|&i| self.sizes[i]).collect();
+        let index = self
+            .visible
+            .iter()
+            .position(|&i| i == slot)
+            .unwrap_or_else(|| {
+                sizes.push(self.sizes[slot]);
+                sizes.len() - 1
+            });
+        (&self.active, self.active.arrange(&sizes, index))
     }
 
     pub(super) fn destination(&self, slot: usize, saved: Option<&Position>) -> tauri::Position {
@@ -394,6 +447,7 @@ mod tests {
             areas: vec![primary(), area],
             active: primary(),
             sizes: vec![dimensions(1.)],
+            visible: vec![0],
         };
         let destination = layout.destination(0, Some(&saved));
         let expected: tauri::Position = if cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -484,6 +538,7 @@ mod tests {
             areas: vec![primary(), moved],
             active: primary(),
             sizes: vec![dimensions(1.0); 2],
+            visible: vec![0, 1],
         };
         let expected = PhysicalPosition::new(1625, -95);
         assert_eq!(
@@ -508,6 +563,7 @@ mod tests {
             areas,
             active,
             sizes: vec![dimensions(1.5), dimensions(0.75)],
+            visible: vec![0, 1],
         };
         let detached = PhysicalPosition::new(-1650, 110);
         let stale = left_screen().logical(detached);
@@ -539,6 +595,52 @@ mod tests {
         assert!(lower.y + 423 <= narrow.origin.y + 667);
         assert!(lower.x >= narrow.origin.x && lower.x + 396 <= narrow.origin.x + 412);
         assert!(upper.x >= narrow.origin.x && upper.x + 240 <= narrow.origin.x + 412);
+    }
+
+    #[test]
+    fn recall_uses_three_distinct_corners_when_a_row_and_a_column_would_overflow() {
+        let mut area = left_screen();
+        area.size = PhysicalSize::new(1152, 1152); // 768 logical pixels at 150%.
+        let layout = Layout {
+            areas: vec![area.clone()],
+            active: area.clone(),
+            sizes: vec![dimensions(1.5); 3],
+            visible: vec![0, 1, 2],
+        };
+        let points = [0, 1, 2].map(|slot| layout.position(slot, None));
+        for (index, &point) in points.iter().enumerate() {
+            assert_eq!(
+                area.restore(layout.sizes[index], &area.logical(point)),
+                point
+            );
+            for other in &points[..index] {
+                assert!(point.x.abs_diff(other.x) >= 396 || point.y.abs_diff(other.y) >= 423);
+            }
+        }
+        area.size.width = 396;
+        let narrow = [0, 1, 2].map(|i| area.arrange(&layout.sizes, i).y);
+        assert!(narrow[0] > narrow[1] && narrow[1] > narrow[2]);
+    }
+
+    #[test]
+    fn closed_and_disabled_pets_do_not_reserve_slots_during_open_or_recall() {
+        let mut active = primary();
+        active.size = PhysicalSize::new(720, 820);
+        let mut layout = Layout {
+            areas: vec![active.clone()],
+            active,
+            sizes: vec![dimensions(1.5); 3],
+            visible: vec![1, 2],
+        };
+        let pair = [1, 2].map(|i| layout.position(i, None));
+        assert_eq!(pair[0].y, pair[1].y);
+        assert!(pair[1].x + 330 <= pair[0].x);
+        layout.visible = vec![2];
+        assert_eq!(layout.position(2, None), pair[0]);
+        assert_eq!(layout.position(0, None), pair[1]);
+        layout.visible = vec![0, 1];
+        assert_eq!(layout.position(0, None), pair[0]);
+        assert_eq!(layout.position(1, None), pair[1]);
     }
 
     #[test]

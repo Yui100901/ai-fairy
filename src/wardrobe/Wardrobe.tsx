@@ -11,6 +11,7 @@ interface Pack {
   actions: string[]
   warnings: string[]
   regions?: { id: 'head' | 'body' }[]
+  videos?: { photo: boolean }
   inUse: boolean
 }
 
@@ -36,6 +37,8 @@ function displaySize(bytes: number) {
 
 function Preview({ pack }: { pack: Pack | Draft }) {
   const [action, setAction] = useState('idle')
+  const [listen, setListen] = useState(false)
+  const [notice, setNotice] = useState('')
   const poses = [
     ['idle', '待机'],
     [pack.actions.includes('touched') ? 'touched' : 'happy', '摸头'],
@@ -47,7 +50,7 @@ function Preview({ pack }: { pack: Pack | Draft }) {
         <div className="wardrobe-thumb" role="img" aria-label={pack.displayName + '预览'}>
           <PackFrame key={action} action={action} packId={pack.packId} size={84}
             preview={action === 'idle' && 'preview' in pack ? pack.preview : undefined}
-            fallback={<span>预览不可用</span>} />
+            listen={listen} onNotice={setNotice} fallback={<span>预览不可用</span>} />
         </div>
         <div>
           <strong>{pack.displayName}</strong>
@@ -62,6 +65,14 @@ function Preview({ pack }: { pack: Pack | Draft }) {
             <p>没有专属动作，预览同类姿态或待机。</p>}
         </div>
       </div>
+      {pack.videos && <>
+        <label className="wardrobe-audio">
+          <input type="checkbox" checked={listen} onChange={event => setListen(event.target.checked)} />
+          试听动作音轨（仅本次预览）
+        </label>
+        <p>桌面精灵默认静音。无法显示透明视频时使用{pack.videos.photo ? '随包静态图' : '内置形象'}。</p>
+      </>}
+      {notice && <p role="status" className="wardrobe-note">{notice}</p>}
       <p>{pack.attribution || '未提供作者或授权说明'}</p>
       {pack.regions?.length ? <p>热区信息 · {pack.regions.map(area =>
         area.id === 'head' ? '头部' : '身体').join('、')}</p> : null}
@@ -139,7 +150,7 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
     }
   }
 
-  function pick(kind: 'image' | 'folder') {
+  function pick(kind: 'image' | 'folder' | 'dsh') {
     void run(async () => {
       const next = await invoke<Draft | null>('preview_pack', { kind })
       if (!next) return
@@ -184,11 +195,12 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
             <div className="wardrobe-row">
               <button type="button" onClick={() => pick('image')}>选择图片</button>
               <button type="button" onClick={() => pick('folder')}>选择文件夹</button>
+              <button type="button" onClick={() => pick('dsh')}>选择视频配置</button>
             </div>
           )}
         </div>
         {!draft && <>
-          <p>支持 PNG、WebP 和 CrossPet、AboutMe 单角色目录。</p>
+          <p>支持 PNG、WebP 和 CrossPet、AboutMe 单角色目录。dsh-pet 请选与动画目录同前缀的 *-config.json。</p>
           {packs.length > 0 &&
             <label className="wardrobe-list">已导入
               <select value={current?.packId ?? ''} onChange={event => {

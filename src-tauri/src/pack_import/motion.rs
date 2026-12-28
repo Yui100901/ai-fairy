@@ -110,6 +110,8 @@ pub struct Chunk {
     per_strip: u32,
     pub(super) frames: u32,
     regions: Vec<Region>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    videos: Option<Vec<super::dsh::Choice>>,
 }
 
 pub(super) fn read(
@@ -127,6 +129,7 @@ pub(super) fn read(
         per_strip: PER_STRIP,
         frames: 1,
         regions: info.regions.clone(),
+        videos: info.videos.as_ref().map(|v| v.options(name)),
     };
     if let Some(clip) = info.clips.get(name) {
         result.frames = clip.length(index)?;

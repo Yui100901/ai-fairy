@@ -1,3 +1,5 @@
+import { DshPanel } from './diagnostics/DshPanel'
+import { useWork, WorkPanel } from './work/WorkPanel'
 import { FrameMeter } from './pet/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -38,7 +40,8 @@ function PetCard({ pet, listening, onToggle, onEdit, onChat, visible, busy, prev
   busy: boolean
 }) {
   const { state, send, pose, message } = preview
-  useReactionDisplay(pet, effect, visible, clear)
+  const playing = paper || state.sleeping || state.reaction || listening
+  useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
   const response = effect && !paper && !state.sleeping && !state.reaction ? describe(effect) : undefined
   const body = useRef(false)
   const bubble = useRef<HTMLDivElement>(null)
@@ -67,6 +70,14 @@ function PetCard({ pet, listening, onToggle, onEdit, onChat, visible, busy, prev
     }
   }, [effect?.item, response?.message])
   const low = state.remaining <= 10
+  const wallet = pet.runtime === 'dsh'
+  const showWallet = () => {
+    const details = document.querySelector<HTMLDetailsElement>('details.dsh-options')
+    if (!details) return
+    details.open = true
+    details.querySelector('summary')?.focus()
+    details.scrollIntoView({ block: 'center' })
+  }
   const petHead = () => send({ type: 'pet' })
   const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
   const action = state.reaction === 'pet' ? 'touched' : muted ? undefined : state.reaction
@@ -97,16 +108,20 @@ function PetCard({ pet, listening, onToggle, onEdit, onChat, visible, busy, prev
       </div>
       <div className="controls">
         <div className={'quota' + (low ? ' low' : '')}>
-          <span>模拟额度</span>
+          {wallet ? <>
+            <span>DeepSeek 钱包</span>
+            <strong className="wallet-mode">{pet.dshBalance ? '手动查询' : '查询已关闭'}</strong>
+          </> : <><span>模拟额度</span>
           <meter min="0" max="100" value={state.remaining} aria-label={pet.name + '模拟剩余额度'} />
-          <strong>{state.remaining}%</strong>
+          <strong>{state.remaining}%</strong></>}
         </div>
         <div className="actions">
           <button onClick={petHead}>摸摸头</button>
           <button onClick={() => send({ type: 'nap' })}>{state.sleeping ? '叫醒' : '打个盹'}</button>
-          <button onClick={() => send({ type: 'sample', remaining: low ? 85 : 8 })}>
-            {low ? '恢复额度' : '模拟低额'}
-          </button>
+          {wallet ? <button onClick={showWallet}>钱包设置</button> :
+            <button onClick={() => send({ type: 'sample', remaining: low ? 85 : 8 })}>
+              {low ? '恢复额度' : '模拟低额'}
+            </button>}
         </div>
         <div className="pet-links">
           <button className="summon" onClick={onChat} aria-label={'和' + pet.name + '聊天'}>聊天</button>
@@ -138,10 +153,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
-  const pets = profiles.snapshot.pets
+  const third = profiles.snapshot.pets.find(p => p.id === 'dsh')
+  const pets = profiles.snapshot.pets.filter(p => p.id !== 'dsh' || (p.dshEnabled && canEdit))
+  const pair = pets.slice(0, 2)
   const access = useAccess(host, pets)
   const [quiet, setQuiet] = useState(false)
   const { current, chat, quota, clear } = useReactions()
+  const work = useWork()
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
   const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
     recording || thinking
@@ -152,9 +170,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     }
   }, [muted, pets, current, clear])
   const [first, second] = pets
-  const previews = { codex: usePreview(first?.generation), antigravity: usePreview(second?.generation) }
+  const previews = { codex: usePreview(first?.generation), antigravity: usePreview(second?.generation), dsh: usePreview(third?.generation) }
   const occupied = Object.values(previews).some(({ state }) => state.sleeping || state.reaction)
-  const paper = usePaper(profiles.snapshot.pets, windows.open,
+  const paper = usePaper(pair, windows.open.filter(id => id !== 'dsh'),
     occupied || !!editing || windows.busy || profiles.loading || !!access.focus || thinking ||
       recording || Object.values(current).some(Boolean), !!host)
   return (
@@ -172,10 +190,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </div>
       <ConfigNotice {...profiles} />
       <section className="room" aria-label="我的精灵">
-        {profiles.snapshot.pets.map((pet, index) => (
+        {pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
-            listening={receiving === pet.id} preview={previews[pet.id]} paper={paper.cue(index)}
-            onChat={() => access.open(pet.id)} effect={current[pet.id]} clear={clear}
+            listening={receiving === pet.id} preview={previews[pet.id]} paper={index < 2 ? paper.cue(index) : ''}
+            onChat={() => access.open(pet.id)} effect={current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
             visible={windows.open.includes(pet.id)} busy={windows.busy}
             onEdit={canEdit ? () => setEditing(pet) : undefined}
             onToggle={host ? () => void windows.toggle(pet.id) : undefined} />
@@ -197,9 +215,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           {follow.error && <p role="alert" className="error">{follow.error}</p>}
         </div>
       )}
-      {host?.welcome && canEdit && <Welcome pets={profiles.snapshot.pets}
+      {host?.welcome && canEdit && <Welcome pets={pair}
         follow={follow} save={profiles.save} />}
-      <QuotaPanel pets={pets} epochs={access.quotaEpochs} api={host?.quota} muted={muted} onQuiet={setQuiet}
+      <QuotaPanel pets={pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted} onQuiet={setQuiet}
         onAccount={(runtime, ref) => {
           for (const pet of pets) if (pet.runtime === runtime && current[pet.id]?.item) clear(pet.id)
           access.account(runtime, ref)
@@ -211,7 +229,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           quota(id, level, item)
           return true
         }} />
-      <Diagnostics running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
+      {host && third && canEdit && <DshPanel profile={third} save={profiles.save} api={host.quota} />}
+      <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
+      {canEdit && <WorkPanel pets={pets} epochs={access.epochs} change={work.change} />}
       {host && isTauri() && <VoiceComponents />}
       {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       <ChatPanel revoked={access.revoked} notices={access.notices} onRecording={setReceiving}

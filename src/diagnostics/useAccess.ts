@@ -11,10 +11,16 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
   const [focus, setFocus] = useState<{ petId: PetId; serial: number }>()
   const [diagnostics, setDiagnostics] = useState<{ runtime: PetId; serial: number }>()
   const serial = useRef(0)
-  const [quotaEpochs, setQuotaEpochs] = useState({ codex: 0, antigravity: 0 })
+  const [quotaEpochs, setQuotaEpochs] = useState({ codex: 0, antigravity: 0, dsh: 0 })
   const observed = useRef<Partial<Record<PetId, string | null>>>({})
-  const visits = useRef({ codex: 0, antigravity: 0 })
+  const visits = useRef({ codex: 0, antigravity: 0, dsh: 0 })
 
+  const enabledDsh = pets.find(p => p.id === 'dsh')?.generation
+  useEffect(() => {
+    visits.current.dsh++
+    set(prev => prev.dsh ? { ...prev, dsh: undefined } : prev)
+    if (!enabledDsh) setFocus(old => old?.petId === 'dsh' ? undefined : old)
+  }, [enabledDsh])
   const open = useCallback((petId: PetId) => {
     setFocus({ petId, serial: ++serial.current })
   }, [])
@@ -74,13 +80,13 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
     set(prev => ({ ...prev, [runtime]: { enabled: false, accountRef: null, epoch, notice } }))
   }
 
-  const notices = { codex: access.codex?.notice, antigravity: access.antigravity?.notice }
+  const notices = { codex: access.codex?.notice, antigravity: access.antigravity?.notice, dsh: access.dsh?.notice }
   const targets = pets.map(pet => {
     const entry = access[pet.runtime]
     return entry ? { ...pet, accountRef: entry.accountRef } : pet
   })
-  const enabled = { codex: access.codex?.enabled, antigravity: access.antigravity?.enabled }
-  const epochs = { codex: access.codex?.epoch, antigravity: access.antigravity?.epoch }
+  const enabled = { codex: access.codex?.enabled, antigravity: access.antigravity?.enabled, dsh: access.dsh?.enabled }
+  const epochs = { codex: access.codex?.epoch, antigravity: access.antigravity?.epoch, dsh: access.dsh?.epoch }
   return {
     targets, enabled, epochs, quotaEpochs, revoked, notices, focus, open, close: () => setFocus(undefined), diagnostics, diagnose, probe, account,
   }

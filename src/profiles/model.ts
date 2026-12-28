@@ -12,6 +12,8 @@ export interface Visual {
 
 export interface Profile extends Visual {
   previousLook: Pick<Visual, 'appearance' | 'packId'> | null
+  dshEnabled?: boolean
+  dshBalance?: boolean
   voice: string
   alerts: boolean
   mode: 'manual' | 'follow' | 'resident'
@@ -29,7 +31,7 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode'>>
+  'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode'>>
 export type Recovery = 'defaults' | 'backup'
 
 export interface ProfileApi {
@@ -40,7 +42,7 @@ export interface ProfileApi {
   watch(notify: () => void): Promise<() => void>
 }
 
-export const appNames: Record<PetId, string> = { codex: 'Codex', antigravity: 'Antigravity' }
+export const appNames: Record<PetId, string> = { codex: 'Codex', antigravity: 'Antigravity', dsh: 'DSH' }
 
 export function defaults(): Snapshot {
   return {
