@@ -3,19 +3,40 @@
 mod adapters;
 mod core;
 mod desktop;
+mod follow;
+mod packs;
 
 use tauri::Manager;
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            follow::activate(app)
+        }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--autostart"])
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
         .manage(tauri::async_runtime::Mutex::new(()))
         .setup(|app| {
             app.manage(core::Profiles::open(app.path().app_config_dir()?));
+            app.manage(packs::Packs::new(app.path().app_data_dir()?));
             desktop::setup(app.handle());
+            follow::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             adapters::probe_runtime,
+            follow::get_follow_state,
+            follow::set_autostart,
+            packs::preview_pack,
+            packs::commit_pack,
+            packs::cancel_pack,
+            packs::list_packs,
+            packs::read_pack_frame,
+            packs::delete_pack,
             core::get_pet_visual,
             core::get_profiles,
             core::recover_profiles,

@@ -57,3 +57,9 @@
 .editor-actions button { padding: 10px 24px; font-size: 14px; color: white; background: var(--accent); border-radius: 12px; }
 .config-note { background: #fff1df; color: #824216; font-size: 14px; border-radius: 14px; padding: 16px; margin-bottom: 18px; }
 .config-note button { margin-left: 12px; text-decoration: underline; }
+.startup { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex-wrap: wrap; color: #58687d; font-size: 12px; margin-top: 14px; }
+.startup label { display: flex; gap: 5px; align-items: center; color: #305650; font-size: 13px; }
+.startup input { accent-color: #217468; margin: 0; width: 16px; height: 16px; }
+.undo { display: block; margin: -6px 0 12px auto; color: var(--accent); font-size: 13px; }
+.undo:hover { text-decoration: underline; }

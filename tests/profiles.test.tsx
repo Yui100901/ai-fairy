@@ -112,3 +112,42 @@ it('keeps multiple opaque spans and the drag badge in logical pixels at 2x', () 
     { left: 1, top: 0, width: 4, height: 2 }, { left: 1, top: 2, width: 4, height: 1 })
   expect(rows).toEqual([[1, 2, 3, 5], [], [1, 5]])
 })
+
+it('changes only the selected pet launch policy and never opts into login startup implicitly', async () => {
+  const { host, profiles } = mock()
+  const status = { autostart: false, running: {}, fullscreen: false }
+  const follow = {
+    status: vi.fn(async () => status),
+    setAutostart: vi.fn(async (autostart: boolean) => ({ ...status, autostart })),
+    watch: vi.fn(async () => vi.fn()),
+  }
+  render(<Workbench host={{ ...host, follow }} />)
+  await waitFor(() => expect(screen.getByLabelText('设置星星').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByLabelText('设置星星'))
+  fireEvent.change(screen.getByLabelText('出场方式'), { target: { value: 'follow' } })
+  expect((screen.getByLabelText('跟随软件') as HTMLSelectElement).value).toBe('antigravity')
+  fireEvent.click(screen.getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).toHaveBeenCalledWith('antigravity', 0, { mode: 'follow' })
+  expect(follow.setAutostart).not.toHaveBeenCalled()
+  const checkbox = screen.getByLabelText('登录系统时启动 AI精灵') as HTMLInputElement
+  fireEvent.click(checkbox)
+  await waitFor(() => expect(checkbox.checked).toBe(true))
+  expect(follow.setAutostart).toHaveBeenCalledWith(true)
+})
+
+it('does not claim startup was enabled after the OS rejects a change', async () => {
+  const { host } = mock()
+  const follow = {
+    status: vi.fn(async () => ({ autostart: false, running: {}, fullscreen: false })),
+    setAutostart: vi.fn(async () => { throw new Error('denied') }),
+    watch: vi.fn(async () => vi.fn()),
+  }
+  render(<Workbench host={{ ...host, follow }} />)
+  const checkbox = screen.getByLabelText('登录系统时启动 AI精灵') as HTMLInputElement
+  await waitFor(() => expect(checkbox.disabled).toBe(false))
+  fireEvent.click(checkbox)
+  await screen.findByText('无法更改登录启动，请检查系统设置。')
+  expect(checkbox.checked).toBe(false)
+  expect(checkbox.disabled).toBe(false)
+})

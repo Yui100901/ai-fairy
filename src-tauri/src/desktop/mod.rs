@@ -57,6 +57,18 @@ pub fn setup(app: &AppHandle) {
     }
 }
 
+pub fn has_tray(app: &AppHandle) -> bool {
+    #[cfg(not(target_os = "linux"))]
+    {
+        app.tray_by_id("fairy").is_some()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        false
+    }
+}
+
 fn pet_window(label: &str) -> Result<&'static Pet, String> {
     PETS.iter()
         .find(|pet| pet.label == label)
@@ -128,6 +140,15 @@ fn show_pet(app: &AppHandle, slot: usize, pet: &Pet, visible: bool) -> tauri::Re
     }
 }
 
+// The caller holds the desktop change mutex. Automatic changes must not
+// overwrite the user's last explicit show/hide choice.
+pub fn apply_visibility(app: &AppHandle, id: &str, visible: bool) -> Result<(), String> {
+    let (slot, pet) = resolve_pet(MAIN, id, visible)?;
+    show_pet(app, slot, pet, visible).map_err(|e| e.to_string())?;
+    notify_main(app);
+    Ok(())
+}
+
 fn recall(app: &AppHandle) -> tauri::Result<()> {
     // Do not resurrect a deliberately hidden pet when rearranging the rest.
     for (slot, pet) in PETS.iter().enumerate() {
@@ -173,11 +194,11 @@ pub async fn set_pet_visible(
     pet_id: String,
     visible: bool,
 ) -> Result<(), String> {
-    let (slot, pet) = resolve_pet(window.label(), &pet_id, visible)?;
+    resolve_pet(window.label(), &pet_id, visible)?;
     let _guard = changes.lock().await;
     let app = window.app_handle();
-    show_pet(app, slot, pet, visible).map_err(|e| e.to_string())?;
-    notify_main(app);
+    apply_visibility(app, &pet_id, visible)?;
+    crate::follow::manual(app, &pet_id, visible);
     Ok(())
 }
 
@@ -200,6 +221,11 @@ pub async fn list_visible_pets(
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::CloseRequested { .. }) {
+        if let Ok(pet) = pet_window(window.label()) {
+            crate::follow::manual(window.app_handle(), pet.id, false);
+        }
+    }
     if matches!(event, WindowEvent::Destroyed) {
         if window.label() == MAIN {
             // Keep the same explicit quit path with or without a tray.

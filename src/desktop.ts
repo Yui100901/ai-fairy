@@ -4,7 +4,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { PetId } from './preview/model'
 import type { ProfileApi } from './profiles/model'
 
+import type { FollowApi } from './profiles/useFollow'
+
 export interface Desktop {
+  follow?: FollowApi
   list: () => Promise<PetId[]>
   watch: (changed: () => void) => Promise<() => void>
   show: (petId: PetId, visible: boolean) => Promise<void>
@@ -25,6 +28,11 @@ export const desktop: Desktop | undefined = isTauri() ? {
   resize: () => invoke('resize_pet'),
   setMask: rows => invoke('set_pet_hit_map', { rows }),
   interaction: active => invoke('set_pet_interaction', { active }),
+  follow: {
+    status: () => invoke('get_follow_state'),
+    watch: notify => listen('follow-changed', notify),
+    setAutostart: enabled => invoke('set_autostart', { enabled }),
+  },
   profiles: {
     list: () => invoke('get_profiles'),
     visual: () => invoke('get_pet_visual'),

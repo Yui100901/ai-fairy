@@ -102,7 +102,7 @@ fn visual_projection_and_access_checks_exclude_binding_data() {
         serde_json::to_value(visual).unwrap(),
         json!({
             "name":"星星", "id":"antigravity", "appearance":"antigravity",
-            "scale":1.0,"app":"antigravity","revision":0
+            "scale":1.0,"app":"antigravity","revision":0,"packId":null
         })
     );
     assert!(profiles.save_position("unknown", None).is_err());
@@ -233,4 +233,64 @@ fn interrupted_writes_and_concurrent_writers_keep_last_good_data() {
     assert!(change(&mut store, id, 1, json!({"name":"second"})).is_err());
     assert_eq!(store.snapshot, initial);
     assert_eq!(Store::open(root.into()).snapshot, initial);
+}
+
+#[test]
+fn pack_switch_and_undo_are_per_pet_and_distinguish_missing_from_null() {
+    let dir = tempdir().unwrap();
+    let pack = "pack-123456789012345678901234";
+    let id = PetId::Codex;
+    let profiles = Profiles::open(dir.path().into());
+    {
+        let mut store = profiles.store().unwrap();
+        assert!(change(&mut store, id, 0, json!({"packId":"../other"})).is_err());
+        let first = change(&mut store, id, 0, json!({"packId":pack})).unwrap();
+        assert_eq!(first.config.pet(id).pack_id.as_deref(), Some(pack));
+        assert_eq!(first.config.pet(id).generation, 1);
+        let renamed = change(&mut store, id, 1, json!({"name":"大白"})).unwrap();
+        assert_eq!(renamed.config.pet(id).pack_id.as_deref(), Some(pack));
+        assert_eq!(
+            renamed
+                .config
+                .pet(id)
+                .previous_look
+                .as_ref()
+                .unwrap()
+                .pack_id,
+            None
+        );
+    }
+    let profiles = Profiles::open(dir.path().into());
+    assert!(profiles.pack_referenced(pack));
+    assert!(profiles.window_uses_pack("pet-codex", pack));
+    assert!(!profiles.window_uses_pack("pet-antigravity", pack));
+    {
+        let mut store = profiles.store().unwrap();
+        let reset = change(&mut store, id, 2, json!({"packId":null})).unwrap();
+        assert!(reset.config.pet(id).pack_id.is_none());
+        let prior = reset.config.pet(id).previous_look.as_ref().unwrap();
+        assert_eq!(prior.pack_id.as_deref(), Some(pack));
+        let undo = change(&mut store, id, 3, serde_json::to_value(prior).unwrap()).unwrap();
+        assert_eq!(undo.config.pet(id).pack_id.as_deref(), Some(pack));
+        assert_eq!(undo.config.pet(id).name, "大白");
+        assert_eq!(undo.config.pet(id).generation, 1);
+        assert_eq!(undo.config.pet(PetId::Antigravity).previous_look, None);
+    }
+}
+
+#[test]
+fn reads_profiles_written_before_external_packs_were_supported() {
+    let dir = tempdir().unwrap();
+    let mut data = serde_json::to_value(Config::default()).unwrap();
+    for pet in data["pets"].as_array_mut().unwrap() {
+        pet.as_object_mut().unwrap().remove("packId");
+        pet.as_object_mut().unwrap().remove("previousLook");
+    }
+    fs::write(dir.path().join("profiles.json"), data.to_string()).unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    assert_eq!(profiles.store().unwrap().snapshot.status, Status::Ready);
+    assert_eq!(
+        profiles.bindings()[0],
+        (PetId::Codex, Mode::Manual, PetId::Codex)
+    );
 }
