@@ -8,6 +8,7 @@ import { PackFairy } from '../wardrobe/PackFairy'
 import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
 import { useHitMap } from './hitMap'
+import { useWindowReaction } from './reactions'
 import { feedback, PlayMenu, type Activity } from './Play'
 import './play.css'
 
@@ -51,10 +52,11 @@ function PetSurface({ pet, host, visual, recording, failed }: Props & { visual: 
   const kind = recording ? 'record' : activity.kind
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const cue = usePaperCue(pet.id, menu || hidden || kind !== 'idle')
+  const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (kind !== 'idle' && kind !== 'chat'))
   const { pose, action, message, ms } = feedback[kind]
   const fail = useCallback(() => setError(true), [])
 
-  useHitMap(host, root, [name, appearance, packId, app, size, action, cue?.action, error, failed].join('/'),
+  useHitMap(host, root, [name, appearance, packId, app, size, action, cue?.action, live?.action, error, failed].join('/'),
     compatible, fail)
 
   const play = useCallback((next: Activity) => {
@@ -189,16 +191,16 @@ function PetSurface({ pet, host, visual, recording, failed }: Props & { visual: 
             if (firstClick.current !== undefined && firstClick.current !== 'body') return
             firstClick.current = null
             play('chat')
-            root.current?.dispatchEvent(new CustomEvent('fairy-chat-intent', {
-              bubbles: true, detail: { petId: pet.id },
-            }))
+            setError(false)
+            if (host?.openChat) void host.openChat().catch(fail)
           }}>
-          <PackFairy packId={packId} petId={appearance} pose={cue ? 'happy' : pose}
-            action={cue?.action ?? action} size={size} />
+          <PackFairy packId={packId} petId={appearance} pose={cue ? 'happy' : live?.pose ?? pose}
+            action={cue?.action ?? live?.action ?? action} size={size} />
         </button>
         {!menu && (kind === 'ball' || kind === 'snack') &&
           <i key={activity.turn} aria-hidden="true" className={'fairy-toy fairy-' + kind} />}
-        <div className="fairy-message" role="status">{!menu && (cue?.message || message)}</div>
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message ||
+          (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' : message))}</div>
         {menu && <PlayMenu current={kind} play={play} close={() => setMenu(false)} />}
       </div>
       <div className="badge">

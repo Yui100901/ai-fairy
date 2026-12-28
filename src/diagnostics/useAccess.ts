@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Desktop } from '../desktop'
+import type { PetId } from '../preview/model'
+import type { Profile } from '../profiles/model'
+import type { Report } from './Diagnostics'
+
+interface Access { enabled: boolean; accountRef: string | null; epoch: number }
+
+export function useAccess(host: Desktop | undefined, pets: Profile[]) {
+  const [access, set] = useState<Partial<Record<PetId, Access>>>({})
+  const [focus, setFocus] = useState<{ petId: PetId; serial: number }>()
+  const [diagnostics, setDiagnostics] = useState<{ runtime: PetId; serial: number }>()
+  const serial = useRef(0)
+  const [quotaEpochs, setQuotaEpochs] = useState({ codex: 0, antigravity: 0 })
+  const observed = useRef<Partial<Record<PetId, string | null>>>({})
+  const visits = useRef({ codex: 0, antigravity: 0 })
+
+  const open = useCallback((petId: PetId) => {
+    setFocus({ petId, serial: ++serial.current })
+  }, [])
+
+  useEffect(() => {
+    if (!host?.watchChat) return
+    let active = true
+    let stop: (() => void) | undefined
+    void host.watchChat(id => { if (active) open(id) }).then(off => {
+      if (active) stop = off
+      else off()
+    }).catch(() => { /* The chat buttons in the workbench remain available. */ })
+    return () => {
+      active = false
+      stop?.()
+    }
+  }, [host, open])
+
+  function diagnose(runtime: PetId) {
+    setFocus(undefined)
+    setDiagnostics({ runtime, serial: ++serial.current })
+  }
+
+  function probe(runtime: PetId) {
+    const epoch = ++visits.current[runtime]
+    set(prev => ({ ...prev, [runtime]: { enabled: false, accountRef: null, epoch } }))
+    return (result: Report) => {
+      if (visits.current[runtime] !== epoch) return false
+      const loggedIn = result.login === 'chatgpt' || result.login === 'signedIn'
+      const enabled = loggedIn && result.chat === 'ready'
+      const accountRef = loggedIn ? result.accountRef ?? null : null
+      if (result.login !== 'unknown' && (observed.current[runtime] !== accountRef || !loggedIn)) {
+        // Revoke the old snapshot immediately, even if the next read fails.
+        observed.current[runtime] = accountRef
+        setQuotaEpochs(prev => ({ ...prev, [runtime]: epoch }))
+      }
+      set(prev => ({ ...prev, [runtime]: { enabled, accountRef, epoch } }))
+      return true
+    }
+  }
+
+  // Only a known, unchanged account may retain a previous decision. The
+  // frontend epoch also separates anonymous logins without altering generation.
+  function account(runtime: PetId, accountRef: string | null) {
+    observed.current[runtime] = accountRef
+    const epoch = ++visits.current[runtime]
+    set(prev => accountRef && prev[runtime]?.accountRef === accountRef ? prev
+      : { ...prev, [runtime]: { enabled: false, accountRef, epoch } })
+  }
+
+  const targets = pets.map(pet => {
+    const entry = access[pet.runtime]
+    return entry ? { ...pet, accountRef: entry.accountRef } : pet
+  })
+  const enabled = { codex: access.codex?.enabled, antigravity: access.antigravity?.enabled }
+  const epochs = { codex: access.codex?.epoch, antigravity: access.antigravity?.epoch }
+  return {
+    targets, enabled, epochs, quotaEpochs, focus, open, close: () => setFocus(undefined), diagnostics, diagnose, probe, account,
+  }
+}

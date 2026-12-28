@@ -1,13 +1,19 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { ChatApi } from './panels/chat/api'
+import type { QuotaApi, Snapshot } from './panels/quota/api'
 import type { PetId } from './preview/model'
 import type { ProfileApi } from './profiles/model'
-
 import type { FollowApi } from './profiles/useFollow'
 
 export interface Desktop {
   welcome?: boolean
+  chat?: ChatApi
+  quota?: QuotaApi
+  openChat?: () => Promise<void>
+  watchChat?: (focus: (id: PetId) => void) => Promise<() => void>
+  openOfficial?: (runtime: PetId) => Promise<void>
   follow?: FollowApi
   list: () => Promise<PetId[]>
   watch: (changed: () => void) => Promise<() => void>
@@ -23,6 +29,24 @@ export interface Desktop {
 
 export const desktop: Desktop | undefined = isTauri() ? {
   welcome: true,
+  // The native command derives the pet id from its own window label.
+  openChat: () => invoke('open_pet_chat'),
+  watchChat: focus => listen<PetId>('open-chat', ({ payload }) => {
+    if (payload === 'codex' || payload === 'antigravity') focus(payload)
+  }),
+  openOfficial: runtime => invoke('open_official_app', { runtime }),
+  chat: {
+    send: (request, text, onDelta) => {
+      const stream = new Channel<string>(onDelta)
+      return invoke('send_chat', { request, text, stream })
+    },
+    cancel: request => invoke('cancel_chat', { request }),
+    reset: target => invoke('reset_chat', { target }),
+  },
+  quota: {
+    read: runtime => invoke('read_quota', { runtime }),
+    watch: listener => listen<Snapshot>('quota-updated', ({ payload }) => listener(payload)),
+  },
   list: () => invoke('list_visible_pets'),
   watch: changed => listen('pets-changed', changed),
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),

@@ -1,0 +1,82 @@
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import type { Profile } from '../../profiles/model'
+import type { Turn } from './useConversation'
+
+interface Props {
+  pet: Profile
+  turns: Turn[]
+  boundaries: Set<string>
+  pending: boolean
+  disabled: boolean
+  retry?: (turn: Turn) => void
+}
+
+export function History({ pet, turns, boundaries, pending, disabled, retry }: Props) {
+  const list = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const latest = turns.at(-1)
+  useLayoutEffect(() => {
+    const element = list.current!
+    if (follow.current) element.scrollTop = element.scrollHeight
+  }, [latest, pending, boundaries])
+
+  return (
+    <div ref={list} className="chat-history" role="log" aria-label={pet.name + '的聊天记录'}
+      onScroll={({ currentTarget: box }) => {
+        follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 36
+      }}>
+      {!turns.length && (
+        <div className="chat-empty">
+          <strong>{disabled ? '想和' + pet.name + '试聊？' : '和' + pet.name + '打个招呼吧'}</strong>
+          <span>{disabled ? '点「离线演示」体验对话。' : '本地对话和草稿只保留到退出应用。'}</span>
+        </div>
+      )}
+      {turns.map(turn => {
+        const streaming = pending && turn === latest
+        return <Fragment key={turn.id}>
+          <p className="chat-question" dir="auto">{turn.prompt}</p>
+          {turn.reply && <Reply text={turn.reply} />}
+          {streaming && <p className="chat-progress">{turn.reply ? '正在回复…' : '正在思考…'}</p>}
+          {turn.stopped && <p className="chat-progress">已停止回复</p>}
+          {turn.error && <p className="chat-failure">
+            {turn.error}
+            {turn === latest && !boundaries.has(turn.id) && retry &&
+              <button onClick={() => retry(turn)}>重试</button>}
+          </p>}
+          {boundaries.has(turn.id) && <p className="chat-divider">新会话</p>}
+        </Fragment>
+      })}
+    </div>
+  )
+}
+
+function Reply({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const [copied, setCopied] = useState<{ length: number; ok: boolean }>()
+  const long = text.length > 260 || text.split('\n', 9).length > 8
+  const collapsed = long && !expanded
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied({ length: text.length, ok: true })
+    } catch {
+      setExpanded(true)
+      setCopied({ length: text.length, ok: false })
+    }
+  }
+  return (
+    <div className="chat-reply">
+      <p className={collapsed ? 'chat-collapsed' : undefined} dir="auto">{text}</p>
+      <div>
+        {long && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? '收起' : '展开全文'}
+        </button>}
+        <button onClick={() => void copy()}>复制</button>
+        {copied?.length === text.length && <span role="status">
+          {copied.ok ? '已复制' : '无法复制，请手动选择文字。'}
+        </span>}
+      </div>
+    </div>
+  )
+}

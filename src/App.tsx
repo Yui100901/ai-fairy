@@ -1,4 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChatPanel } from './panels/chat/ChatPanel'
+import { QuotaPanel } from './panels/quota/QuotaPanel'
+import { useAccess } from './diagnostics/useAccess'
+import { describe, useReactionDisplay, useReactions, type Reaction } from './pet/reactions'
+import { zoneAt } from './pet/gesture'
+import type { PetId } from './preview/model'
 import { Welcome } from './play/Welcome'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
@@ -14,7 +20,10 @@ import './profiles/editor.css'
 
 export { FloatingPet } from './pet/FloatingPet'
 
-function PetCard({ pet, onToggle, onEdit, visible, busy, preview, paper }: {
+function PetCard({ pet, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+  effect?: Reaction
+  clear: (id: PetId, effect: Reaction) => void
+  onChat: () => void
   preview: ReturnType<typeof usePreview>
   paper: string
   pet: Profile
@@ -24,6 +33,34 @@ function PetCard({ pet, onToggle, onEdit, visible, busy, preview, paper }: {
   busy: boolean
 }) {
   const { state, send, pose, message } = preview
+  useReactionDisplay(pet, effect, visible, clear)
+  const response = effect && !paper && !state.sleeping && !state.reaction ? describe(effect) : undefined
+  const body = useRef(false)
+  const bubble = useRef<HTMLDivElement>(null)
+
+  // The user may have scrolled all the way down to the quota controls.
+  // Keep that one bubble in view without moving focus or scrolling the page.
+  useLayoutEffect(() => {
+    const node = bubble.current
+    if (!node || !effect?.item || !response) return
+    const meadow = node.parentElement!
+    const position = () => {
+      const box = meadow.getBoundingClientRect()
+      const pinned = box.top + 47 < 0
+      node.toggleAttribute('data-pinned', pinned)
+      node.style.right = pinned ? (window.innerWidth - box.right + 9) + 'px' : ''
+      node.style.maxWidth = pinned ? (box.width - 18) + 'px' : ''
+    }
+    position()
+    window.addEventListener('scroll', position, { passive: true })
+    window.addEventListener('resize', position)
+    return () => {
+      node.removeAttribute('data-pinned')
+      node.style.right = node.style.maxWidth = ''
+      window.removeEventListener('scroll', position)
+      window.removeEventListener('resize', position)
+    }
+  }, [effect?.item, response?.message])
   const low = state.remaining <= 10
   const petHead = () => send({ type: 'pet' })
   const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
@@ -37,11 +74,21 @@ function PetCard({ pet, onToggle, onEdit, visible, busy, preview, paper }: {
           <button className="edit" onClick={onEdit} disabled={!onEdit} aria-label={'设置' + pet.name}>设置</button>
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
-        <button className="touch" onClick={petHead} aria-label={'摸摸' + pet.name + '的头'}>
-          <PackFairy packId={pet.packId} petId={pet.appearance} pose={paper ? 'happy' : muted ? 'idle' : pose}
-            action={paper ? 'playing' : action} size={186} />
+        <button className="touch" aria-label={'摸摸' + pet.name + '的头'}
+          title="摸摸头，双击身体打开对话" onClick={event => {
+            const canvas = event.currentTarget.querySelector('canvas')
+            const zone = event.detail && canvas ? zoneAt(canvas, event.clientX, event.clientY) : 'head'
+            if (event.detail === 2 && body.current && zone === 'body') onChat()
+            body.current = event.detail === 1 && zone === 'body'
+            if (zone === 'head') petHead()
+          }}>
+          <PackFairy packId={pet.packId} petId={pet.appearance}
+            pose={paper ? 'happy' : muted ? 'idle' : response?.pose ?? pose}
+            action={paper ? 'playing' : response?.action ?? action} size={186} />
         </button>
-        <div className="bubble" role="status">{paper || (!muted && message)}</div>
+        <div className="bubble" ref={bubble} role="status" data-level={response && effect?.action}>
+          {paper || response?.message || (!muted && message)}
+        </div>
       </div>
       <div className="controls">
         <div className={'quota' + (low ? ' low' : '')}>
@@ -56,34 +103,49 @@ function PetCard({ pet, onToggle, onEdit, visible, busy, preview, paper }: {
             {low ? '恢复额度' : '模拟低额'}
           </button>
         </div>
-        {onToggle && (
-          <button className="summon" disabled={busy} onClick={onToggle} aria-pressed={visible}>
+        <div className="pet-links">
+          <button className="summon" onClick={onChat} aria-label={'和' + pet.name + '聊天'}>聊天</button>
+          {onToggle && <button className="summon" disabled={busy} onClick={onToggle} aria-pressed={visible}>
             {visible ? '从桌面收起' : '召唤到桌面'}
-          </button>
-        )}
+          </button>}
+        </div>
       </div>
     </article>
   )
 }
 
-export function Workbench({ host }: { host?: Desktop }) {
+export function Workbench({ host, recording = false }: { host?: Desktop; recording?: boolean }) {
   const windows = useWindows(host)
   const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
-  const [first, second] = profiles.snapshot.pets
+  const pets = profiles.snapshot.pets
+  const access = useAccess(host, pets)
+  const [quiet, setQuiet] = useState(false)
+  const { current, chat, quota, clear } = useReactions()
+  const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
+  const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
+    recording || thinking
+  useEffect(() => {
+    for (const pet of pets) {
+      const effect = current[pet.id]
+      if (effect?.item && (muted || !pet.alerts)) clear(pet.id, effect)
+    }
+  }, [muted, pets, current, clear])
+  const [first, second] = pets
   const previews = { codex: usePreview(first?.generation), antigravity: usePreview(second?.generation) }
   const occupied = Object.values(previews).some(({ state }) => state.sleeping || state.reaction)
   const paper = usePaper(profiles.snapshot.pets, windows.open,
-    occupied || !!editing || windows.busy || profiles.loading, !!host)
+    occupied || !!editing || windows.busy || profiles.loading || !!access.focus || thinking ||
+      recording || Object.values(current).some(Boolean), !!host)
   return (
     <main className="workbench">
       <header>
         <div className="brand"><i aria-hidden="true" /> AI Fairy</div>
         {windows.recall && <button className="recall" onClick={windows.recall}
           disabled={windows.busy || !windows.open.length}>找回桌面精灵</button>}
-        <div className="mode"><i /> 本地体验</div>
+        <div className="mode"><i /> {host ? '桌面版' : '本地体验'}</div>
       </header>
       <div className="intro">
         <h1>精灵小屋</h1>
@@ -95,6 +157,7 @@ export function Workbench({ host }: { host?: Desktop }) {
         {profiles.snapshot.pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
             preview={previews[pet.id]} paper={paper.cue(index)}
+            onChat={() => access.open(pet.id)} effect={current[pet.id]} clear={clear}
             visible={windows.open.includes(pet.id)} busy={windows.busy}
             onEdit={canEdit ? () => setEditing(pet) : undefined}
             onToggle={host ? () => void windows.toggle(pet.id) : undefined} />
@@ -103,7 +166,7 @@ export function Workbench({ host }: { host?: Desktop }) {
       </section>
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <footer>
-        <span>小屋内的额度为模拟数据。</span>
+        <span>精灵卡片上的额度为模拟数据。</span>
         <span>{host ? '拖动精灵或名牌可移动，关闭主窗口退出。' : '在桌面版中可以召唤独立小窗。'}</span>
       </footer>
       {host?.follow && (
@@ -118,7 +181,22 @@ export function Workbench({ host }: { host?: Desktop }) {
       )}
       {host?.welcome && canEdit && <Welcome pets={profiles.snapshot.pets}
         follow={follow} save={profiles.save} />}
-      <Diagnostics running={follow.status?.running} />
+      <QuotaPanel pets={pets} epochs={access.quotaEpochs} api={host?.quota} muted={muted} onQuiet={setQuiet}
+        onAccount={(runtime, ref) => {
+          for (const pet of pets) if (pet.runtime === runtime && current[pet.id]?.item) clear(pet.id)
+          access.account(runtime, ref)
+        }}
+        onAlert={(id, level, item) => {
+          const preview = previews[id].state
+          if (muted || document.hidden || document.querySelector('dialog[open]') ||
+            paper.ball || preview.sleeping || preview.reaction) return false
+          quota(id, level, item)
+          return true
+        }} />
+      <Diagnostics running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
+      <ChatPanel pets={access.targets} focus={access.focus} onClose={access.close}
+        api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
+        diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
       {editing && <Editor original={editing} persistent={!!host?.profiles}
         onClose={() => setEditing(undefined)} onSave={profiles.save} />}
     </main>

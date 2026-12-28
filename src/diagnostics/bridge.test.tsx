@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { Channel } from '@tauri-apps/api/core'
+import { emit } from '@tauri-apps/api/event'
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Workbench } from '../App'
+import type { ChatRequest } from '../panels/chat/api'
+
+beforeEach(() => {
+  vi.stubGlobal('isTauri', true)
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+})
+afterEach(() => {
+  cleanup()
+  clearMocks()
+  vi.unstubAllGlobals()
+})
+
+it('uses independent Tauri channels and keeps the floating-window command free of routing data', async () => {
+  const invoke = vi.fn()
+  mockIPC(invoke, { shouldMockEvents: true })
+  const { desktop } = await import('../desktop')
+  const target = { petId: 'codex' as const, generation: 9, runtime: 'antigravity' as const, accountRef: null }
+  const first = { ...target, requestId: 'a' } satisfies ChatRequest
+  const second = { ...first, requestId: 'b', petId: 'antigravity' as const }
+  const a = vi.fn()
+  const b = vi.fn()
+  await desktop!.openChat!()
+  await desktop!.chat!.send(first, '一', a)
+  await desktop!.chat!.send(second, '二', b)
+  const firstStream: Channel<string> = invoke.mock.calls[1]![1].stream
+  const secondStream: Channel<string> = invoke.mock.calls[2]![1].stream
+  secondStream.onmessage('B')
+  firstStream.onmessage('A')
+  expect(a.mock.calls).toEqual([['A']])
+  expect(b.mock.calls).toEqual([['B']])
+  await desktop!.chat!.cancel(first)
+  await desktop!.chat!.reset(target)
+  await desktop!.quota!.read('codex')
+  await desktop!.openOfficial!('antigravity')
+  expect(invoke.mock.calls).toEqual([
+    ['open_pet_chat', {}],
+    ['send_chat', { request: first, text: '一', stream: firstStream }],
+    ['send_chat', { request: second, text: '二', stream: secondStream }],
+    ['cancel_chat', { request: first }], ['reset_chat', { target }],
+    ['read_quota', { runtime: 'codex' }], ['open_official_app', { runtime: 'antigravity' }],
+  ])
+  const receive = vi.fn()
+  const off = await desktop!.quota!.watch!(receive)
+  await emit('quota-updated', { runtime: 'codex', items: [] })
+  off()
+  expect(receive).toHaveBeenCalledWith({ runtime: 'codex', items: [] })
+})
+
+it('opens the selected pet from a native event, requiring explicit user actions for diagnostics or launch', async () => {
+  const invoke = vi.fn(async (cmd: string) => {
+    if (cmd === 'list_visible_pets') return []
+    if (cmd === 'probe_runtime') return { cli: 'ready', chat: 'ready', login: 'apiKey', version: '1' }
+  })
+  mockIPC(invoke, { shouldMockEvents: true })
+  const { desktop } = await import('../desktop')
+  render(<Workbench host={{ ...desktop!, welcome: false, profiles: undefined, follow: undefined }} />)
+  await act(async () => emit('open-chat', 'invalid'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await act(async () => emit('open-chat', 'antigravity'))
+  expect(screen.getByLabelText('写给星星')).toBeTruthy()
+  expect(invoke.mock.calls.flat()).toEqual(['list_visible_pets', {}])
+  await act(async () => { fireEvent.click(screen.getByText('打开原应用')) })
+  expect(invoke).toHaveBeenCalledWith('open_official_app', { runtime: 'antigravity' })
+  fireEvent.click(screen.getByText('重新检测'))
+  const row = within(screen.getByLabelText('Antigravity 检测'))
+  expect(document.activeElement).toBe(row.getByText('检测版本'))
+  expect(invoke).not.toHaveBeenCalledWith('probe_runtime', expect.anything())
+  await act(async () => { fireEvent.click(row.getByText('检测版本')) })
+  await act(async () => { fireEvent.click(row.getByText('检测登录与额度')) })
+  fireEvent.click(screen.getByLabelText('和星星聊天'))
+  fireEvent.change(screen.getByLabelText('写给星星'), { target: { value: '未授权' } })
+  expect(screen.getByText('发送').hasAttribute('disabled')).toBe(true)
+  expect(invoke).not.toHaveBeenCalledWith('send_chat', expect.anything())
+})

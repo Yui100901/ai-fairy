@@ -13,7 +13,7 @@ export const feedback: Record<Activity, Feedback> = {
   drag: { pose: 'happy', action: 'dragging', message: '飞起来啦！' },
   land: { pose: 'happy', action: 'happy', message: '安全着陆！', ms: 900 },
   body: { pose: 'idle', action: 'idle', message: '双击身体可聊天', ms: 1800 },
-  chat: { pose: 'idle', action: 'idle', message: '聊天暂未启用', ms: 2200 },
+  chat: { pose: 'idle', action: 'idle', message: '已在小屋打开对话', ms: 2200 },
   record: { pose: 'listening', action: 'listening', message: '聆听中…' },
 }
 
