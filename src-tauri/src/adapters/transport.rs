@@ -454,7 +454,7 @@ impl Connection {
         self.read(SILENCE).await
     }
 
-    async fn read(&mut self, limit: Duration) -> Result<Value, Fault> {
+    pub(super) async fn read(&mut self, limit: Duration) -> Result<Value, Fault> {
         self.lease
             .transfer(Operation::Read(limit), async {
                 // Tokio appends bytes consumed before cancellation to this

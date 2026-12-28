@@ -11,7 +11,7 @@ use std::{
 use tauri::{ipc::Channel, Emitter, Manager, State, WebviewWindow};
 use tokio::time::timeout;
 
-fn main_only(label: &str) -> Result<(), Fault> {
+pub(super) fn main_only(label: &str) -> Result<(), Fault> {
     (label == "main").then_some(()).ok_or(Fault::Restricted)
 }
 
@@ -141,14 +141,14 @@ pub(super) async fn prepare(
             return Err(Fault::Restricted);
         }
     }
-    let help = processes.output(probe, Query::Help).await?;
+    let help = probe.help(processes).await?;
     let method = match (runtime, chat) {
-        (Runtime::Dsh, _) => return dsh::supported(&help),
+        (Runtime::Dsh, _) => return dsh::supported(help),
         (Runtime::Codex, _) => "app-server",
         (Runtime::Antigravity, true) => "acp",
         (Runtime::Antigravity, false) => "usage",
     };
-    if !String::from_utf8_lossy(&help)
+    if !String::from_utf8_lossy(help)
         .lines()
         .any(|line| line.split_whitespace().next() == Some(method))
     {
@@ -157,17 +157,51 @@ pub(super) async fn prepare(
     Ok(())
 }
 
+// Only a new successful account/read in THIS request may authorize the
+// UI to recover historical data. Plain errors carry no identity.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum ReadError {
+    Failure(Fault),
+    Confirmed {
+        reason: Fault,
+        #[serde(rename = "accountRef")]
+        account_ref: String,
+    },
+}
+
+impl ReadError {
+    fn new(reason: Fault, confirmed: Option<String>) -> Self {
+        match (reason, confirmed) {
+            (Fault::Network | Fault::Timeout | Fault::Disconnected, Some(account_ref)) => {
+                Self::Confirmed {
+                    reason,
+                    account_ref,
+                }
+            }
+            _ => Self::Failure(reason),
+        }
+    }
+}
+
+impl From<Fault> for ReadError {
+    fn from(fault: Fault) -> Self {
+        Self::Failure(fault)
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn read_quota(
     window: WebviewWindow,
     processes: State<'_, Processes>,
     runtime: Runtime,
-) -> Result<Snapshot, Fault> {
+    watch_id: Option<u32>,
+) -> Result<Snapshot, ReadError> {
     main_only(window.label())?;
     let profiles = window.state::<Profiles>();
     let pool = if runtime == Runtime::Dsh {
         if !profiles.dsh_enabled() || !profiles.dsh_balance_enabled() {
-            return Err(Fault::Restricted);
+            return Err(Fault::Restricted.into());
         }
         Some(processes.dsh_pool(true)?)
     } else {
@@ -175,6 +209,11 @@ pub(crate) async fn read_quota(
     };
     let lock = super::locations::gate(runtime);
     let _guard = lock.try_lock().map_err(|_| Fault::Busy)?;
+    let mut confirmed = None;
+    let ticket = match (runtime, watch_id) {
+        (Runtime::Codex, Some(id)) => Some(window.state::<super::watch::Watches>().claim(id)?),
+        _ => None,
+    };
     let result = timeout(HANDSHAKE, async {
         let processes = pool.as_deref().unwrap_or(&processes);
         let mut probe = super::locations::resolve(
@@ -186,7 +225,7 @@ pub(crate) async fn read_quota(
         .await?;
         prepare(processes, &mut probe, false).await?;
         match runtime {
-            Runtime::Codex => codex::quota(processes, &probe).await,
+            Runtime::Codex => codex::quota(processes, &probe, &mut confirmed, ticket).await,
             Runtime::Antigravity => antigravity::quota(processes, &probe).await,
             Runtime::Dsh => dsh::quota(processes, &probe).await,
         }
@@ -199,7 +238,7 @@ pub(crate) async fn read_quota(
             || !profiles.dsh_balance_enabled()
             || !std::sync::Arc::ptr_eq(&owner, &processes.dsh_pool(true)?)
         {
-            return Err(Fault::Cancelled);
+            return Err(Fault::Cancelled.into());
         }
         let (account, items) = result?;
         return Ok(Snapshot::new(runtime, account, items));
@@ -219,7 +258,12 @@ pub(crate) async fn read_quota(
             ) {
                 sessions.account_changed(runtime, None);
             }
-            Err(e)
+            if let Some(account) = confirmed.as_deref() {
+                if matches!(e, Fault::Network | Fault::Timeout | Fault::Disconnected) {
+                    sessions.account_changed(runtime, Some(account));
+                }
+            }
+            Err(ReadError::new(e, confirmed))
         }
     }
 }
@@ -302,6 +346,34 @@ pub(crate) fn reset_chat(window: WebviewWindow, target: Target) -> Result<(), Fa
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_confirmed_transient_failures_authorize_history() {
+        for reason in [Fault::Network, Fault::Timeout, Fault::Disconnected] {
+            assert!(serde_json::to_value(ReadError::new(reason, None))
+                .unwrap()
+                .is_string());
+            let r = serde_json::to_value(ReadError::new(reason, Some("opaque".into()))).unwrap();
+            assert_eq!(
+                r,
+                serde_json::json!({"reason":reason,"accountRef":"opaque"})
+            );
+        }
+        for reason in [
+            Fault::Stale,
+            Fault::Invalid,
+            Fault::SignedOut,
+            Fault::Restricted,
+            Fault::Cancelled,
+            Fault::SubscriptionRequired,
+        ] {
+            assert!(
+                serde_json::to_value(ReadError::new(reason, Some("opaque".into())))
+                    .unwrap()
+                    .is_string()
+            );
+        }
+    }
+
     #[test]
     fn main_only_and_per_pet_window_labels_are_separate() {
         for id in ["codex", "antigravity", "dsh"] {

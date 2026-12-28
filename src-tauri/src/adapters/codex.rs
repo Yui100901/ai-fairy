@@ -1,4 +1,4 @@
-//! A disposable Codex App Server for each lookup or turn. The diagnostic RPC
+//! A dedicated Codex App Server for each lookup or turn. The diagnostic RPC
 //! sequence is also the account preflight. No workspace thread is resumed.
 use super::{
     protocol::{self, Wire},
@@ -88,7 +88,7 @@ fn rows(value: &Value) -> Vec<QuotaItem> {
 // current snapshot, and coalesce identical pushes by stable group/window ID.
 fn overlay(base: &mut Vec<QuotaItem>, update: Vec<QuotaItem>) -> bool {
     let mut changed = false;
-    for item in update {
+    for item in update.into_iter().filter(|item| item.remaining.is_some()) {
         if let Some(old) = base.iter_mut().find(|r| r.id == item.id) {
             if old != &item {
                 *old = item;
@@ -124,7 +124,9 @@ async fn limits(wire: &mut impl Wire) -> Result<Vec<QuotaItem>, Fault> {
                 return Err(Fault::Restricted);
             }
             match method {
-                "account/updated" => return Err(Fault::Stale),
+                "account/updated" if protocol::account_changed(&packet) => {
+                    return Err(Fault::Stale)
+                }
                 "account/rateLimits/updated" => {
                     overlay(&mut pushes, rows(&packet["params"]));
                 }
@@ -151,10 +153,12 @@ async fn limits(wire: &mut impl Wire) -> Result<Vec<QuotaItem>, Fault> {
 pub(super) async fn quota(
     processes: &Processes,
     probe: &Probe,
+    confirmed: &mut Option<String>,
+    mut ticket: Option<super::watch::Ticket>,
 ) -> Result<(Option<String>, Vec<QuotaItem>), Fault> {
     let mut wire = processes.spawn(probe, Runtime::Codex).await?;
     let mut report = Report::default();
-    let result = async {
+    let query = async {
         if let Err(reason) =
             protocol::initialize(Runtime::Codex, &mut wire, &mut report, false).await
         {
@@ -166,10 +170,22 @@ pub(super) async fn quota(
                 },
             );
         }
+        confirmed.clone_from(&report.account_ref);
         Ok((report.account_ref, limits(&mut wire).await?))
+    };
+    let result = match ticket.as_mut() {
+        Some(listener) => tokio::select! {
+            biased;
+            _ = listener.cancelled() => Err(Fault::Cancelled),
+            result = query => result,
+        },
+        None => query.await,
+    };
+    if let (Ok(_), Some(listener)) = (&result, ticket) {
+        listener.watch(wire);
+    } else {
+        wire.close().await;
     }
-    .await;
-    wire.close().await;
     result
 }
 
@@ -228,7 +244,7 @@ fn event(packet: &Value, thread: &str, turn: &str) -> Result<Option<Event>, Faul
     }
     let data = &packet["params"];
     let method = packet["method"].as_str().ok_or(Fault::Invalid)?;
-    if method == "account/updated" {
+    if protocol::account_changed(packet) {
         return Err(Fault::Stale);
     }
     if data.get("threadId").is_some() && data["threadId"] != thread {

@@ -83,6 +83,7 @@ fn accounts_are_opaque_stable_and_runtime_scoped() {
 #[tokio::test]
 async fn unverified_build_never_launches_the_server() {
     let probe = Probe {
+        help: Default::default(),
         runtime: Runtime::Codex,
         path: "never-execute".into(),
         version: "0.172.0-alpha.2".into(),

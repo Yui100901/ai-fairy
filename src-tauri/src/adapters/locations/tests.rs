@@ -42,9 +42,13 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
     let runtime = Runtime::Codex;
     let pool = Processes::default();
     let mut source = None;
+    let old = tmp.path().join("legacy").join(exe.file_name().unwrap());
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::copy(&exe, &old).unwrap();
     let mut probe = pick(
         vec![
             (dir.join("missing"), Source::Local),
+            (old, Source::Desktop),
             (exe.clone(), Source::Desktop),
         ],
         &pool,
@@ -54,9 +58,10 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
     .await
     .unwrap();
     assert_eq!(source, Some(Source::Desktop));
+    assert_eq!(probe.path, exe);
     assert_eq!(probe.version, "1.2.3");
     bridge::prepare(&pool, &mut probe, false).await.unwrap();
-    let (account, rows) = codex::quota(&pool, &probe).await.unwrap();
+    let (account, rows) = codex::quota(&pool, &probe, &mut None, None).await.unwrap();
     assert_eq!(account, crate::adapters::account_ref(runtime, "id1"));
     assert_eq!(rows[0].window, "7 天");
     assert_eq!(rows[0].remaining, Some(0.0));
@@ -76,7 +81,12 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
         ("invalid", Fault::Invalid),
     ] {
         fs::write(dir.join("mode"), mode).unwrap();
-        assert_eq!(codex::quota(&pool, &probe).await.unwrap_err(), expected);
+        assert_eq!(
+            codex::quota(&pool, &probe, &mut None, None)
+                .await
+                .unwrap_err(),
+            expected
+        );
     }
     let trace = fs::read_to_string(dir.join("trace")).unwrap();
     assert_eq!(trace.lines().filter(|m| *m == "account/read").count(), 5);
@@ -88,6 +98,57 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
         3
     );
     assert!(!trace.contains("thread/") && !trace.contains("turn/"));
+    fs::write(dir.join("mode"), "network").unwrap();
+    let mut verified = None;
+    assert_eq!(
+        codex::quota(&pool, &probe, &mut verified, None)
+            .await
+            .unwrap_err(),
+        Fault::Network
+    );
+    assert_eq!(verified, account);
+    // Connect a real pipe. The watch shares the query child, drops raw
+    // fields and stops immediately on the first account invalidation.
+    use crate::adapters::watch::Watches;
+    use tauri::ipc::{Channel, InvokeResponseBody};
+    for (mode, expected) in [
+        ("events", vec!["limits", "account"]),
+        ("disconnect", vec!["disconnected"]),
+    ] {
+        fs::write(dir.join("mode"), mode).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let watches = Watches::default();
+        let serial = watches.register(Channel::new(move |packet| {
+            let InvokeResponseBody::Json(raw) = packet else {
+                panic!()
+            };
+            tx.send(serde_json::from_str::<String>(&raw).unwrap())
+                .unwrap();
+            Ok(())
+        }));
+        codex::quota(
+            &pool,
+            &probe,
+            &mut None,
+            Some(watches.claim(serial).unwrap()),
+        )
+        .await
+        .unwrap();
+        for label in expected {
+            assert_eq!(
+                timeout(Duration::from_secs(4), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                label
+            );
+        }
+        watches.clear(None);
+        assert!(timeout(Duration::from_secs(4), rx.recv())
+            .await
+            .unwrap()
+            .is_none());
+    }
     fs::rename(&exe, dir.join("old")).unwrap();
     assert_eq!(
         options(settings.clone(), runtime).await.unwrap_err(),

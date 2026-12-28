@@ -33,6 +33,35 @@ export interface Desktop {
   interaction?: (active: boolean) => Promise<void>
 }
 
+// Serialize registrations, including React's mount/cleanup/remount cycle.
+// A late cleanup can close only its own native channel. Reads still work
+// if the host does not implement notification support.
+type Signal = 'account' | 'limits' | 'disconnected'
+let active: Promise<number | undefined> | undefined
+const quota: QuotaApi = {
+  async observe(listener) {
+    const previous = active
+    const events = new Channel<Signal>(kind => {
+      if (active === registration) listener(kind)
+    })
+    const registration = Promise.resolve(previous).then(() =>
+      invoke<number>('watch_quota', { events })).catch(() => undefined)
+    active = registration
+    const watchId = await registration
+    return () => {
+      if (active === registration) active = undefined
+      if (watchId != null) void invoke('stop_quota_watch', { watchId }).catch(() => {})
+    }
+  },
+  async read(runtime) {
+    const registration = runtime === 'codex' ? active : undefined
+    const watchId = await registration
+    if (registration && registration !== active) throw 'cancelled'
+    return invoke<Snapshot>('read_quota', { runtime, watchId })
+  },
+  watch: listener => listen<Snapshot>('quota-updated', ({ payload }) => listener(payload)),
+}
+
 export const desktop: Desktop | undefined = isTauri() ? {
   welcome: true,
   status: () => invoke('desktop_status'),
@@ -51,10 +80,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
     cancel: request => invoke('cancel_chat', { request }),
     reset: target => invoke('reset_chat', { target }),
   },
-  quota: {
-    read: runtime => invoke('read_quota', { runtime }),
-    watch: listener => listen<Snapshot>('quota-updated', ({ payload }) => listener(payload)),
-  },
+  quota,
   list: () => invoke('list_visible_pets'),
   watch: changed => listen('pets-changed', changed),
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),

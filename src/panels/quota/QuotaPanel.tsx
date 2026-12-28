@@ -5,10 +5,12 @@ import type { Level, QuotaApi, QuotaItem, Snapshot } from './api'
 import { identity, Ledger } from './ledger'
 import { monitor, type View } from './monitor'
 import { amount } from './format'
+import { forget, historyFor } from './history'
 import './quota.css'
 
 interface Props {
   pets: Profile[]
+  loading?: boolean
   api?: QuotaApi
   onAccount: (runtime: PetId, accountRef: string | null) => void
   onView?: (runtime: PetId, view?: View) => void
@@ -109,6 +111,7 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
     <div className="balance-line">
       <div><h3>{name}</h3><small>{pets.map(p => p.name).join('、')}</small></div>
       <button className="balance-toggle" aria-pressed={enabled} onClick={() => {
+        if (enabled && runtime === 'codex') forget()
         update({ busy: false })
         setEnabled(!enabled)
       }}>{enabled ? '停用' : '启用查询'}</button>
@@ -128,9 +131,19 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
   </section>
 }
 
-export function QuotaPanel({ pets, api, epochs, muted, quiet: controlled, onQuiet, ...callbacks }: Props) {
+export function QuotaPanel({ pets, api, epochs, loading, muted, quiet: controlled, onQuiet, ...callbacks }: Props) {
   const [localQuiet, setQuiet] = useState(false)
   const quiet = controlled ?? localQuiet
+  const binding = (runtime: PetId) => JSON.stringify([runtime, epochs?.[runtime],
+    pets.filter(p => p.runtime === runtime).map(p => [p.id, p.generation, p.accountRef])])
+  const codex = binding('codex')
+  const previous = useRef<string>(undefined)
+  useLayoutEffect(() => {
+    if (!api || loading) return
+    if (previous.current !== undefined && previous.current !== codex) forget()
+    else historyFor()
+    previous.current = codex
+  }, [codex, api, loading])
   if (!api || !pets.length) return null
   const runtimes = [...new Set(pets.map(p => p.runtime))]
   return <section className="balance-panel" aria-label="官方额度">
@@ -142,11 +155,11 @@ export function QuotaPanel({ pets, api, epochs, muted, quiet: controlled, onQuie
       }} />本次勿扰</label>
     </div>
     <p>启用后通过本机官方运行时联网查询，窗口可见时每 5 分钟刷新。剩余 20%、10% 和用尽时提醒。</p>
+    {runtimes.includes('codex') && <p>Codex 的最近一次通用额度会在本机保留 24 小时，仅在确认同一账号后显示。停用即清除。</p>}
     <div className="balance-grid">
       {runtimes.map(runtime => {
         const bound = pets.filter(p => p.runtime === runtime)
-        const key = JSON.stringify([runtime, epochs?.[runtime], bound.map(p => [p.id, p.generation, p.accountRef])])
-        return <Source key={key} runtime={runtime} pets={bound} api={api}
+        return <Source key={binding(runtime)} runtime={runtime} pets={bound} api={api}
           {...callbacks} muted={muted || quiet} />
       })}
     </div>

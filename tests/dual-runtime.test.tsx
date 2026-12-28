@@ -61,11 +61,11 @@ afterEach(() => {
 
 function replay() {
   const account: Record<PetId, string | null> = {
-    codex: 'acct-0123456789abcdef', antigravity: 'acct-fedcba9876543210', dsh: null,
+    codex: 'acct-' + '0123456789abcdef'.repeat(4), antigravity: 'acct-fedcba9876543210', dsh: null,
   }
   const chat: Record<PetId, Report['chat']> = { codex: 'ready', antigravity: 'ready', dsh: 'unverified' }
   const remaining = { codex: 60, antigravity: 72, dsh: null }
-  const errors: Partial<Record<PetId, string>> = {}
+  const errors: Partial<Record<PetId, string | { reason: 'network'; accountRef: string }>> = {}
   const turns: Turn[] = []
   function snapshot(runtime: PetId): Snapshot {
     return { runtime, accountRef: account[runtime], observedAt: Date.now(), items: [{
@@ -235,7 +235,7 @@ it('requires manual retry after disconnect and gates an unknown upgrade independ
 })
 
 it('defers alerts while chatting, survives network loss and restarts without replaying prompts or alerts', async () => {
-  const { remaining, errors, turns, snapshot } = replay()
+  const { remaining, errors, turns, snapshot, account } = replay()
   const ui = await boot()
   await diagnose('codex')
   await click('启用查询', balance('codex'))
@@ -251,7 +251,8 @@ it('defers alerts while chatting, survives network loss and restarts without rep
   await tick(300_000)
   expect(urgent()).toEqual([{ id: 'codex', revision: 0, action: 'urgent', percent: 8 }])
   expect(screen.getByRole('article', { name: '小白' }).textContent).toContain('额度还剩 8%')
-  errors.codex = 'network'
+  // The current App Server verified the same account before losing its connection.
+  errors.codex = { reason: 'network', accountRef: account.codex! }
   await tick(300_000)
   expect(balance('codex').textContent).toMatch(/已过期.*8%/)
   expect(turns).toHaveLength(1)

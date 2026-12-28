@@ -145,3 +145,25 @@ fn only_usable_windows_are_reported_as_supported() {
     }
     assert_eq!(protocol::agy_quota(b"not json"), Err(Check::Invalid));
 }
+
+#[test]
+fn one_user_cannot_restore_quota_from_another_workspace() {
+    let scoped = |id: Value, plan: &str| {
+        let (report, result, _) = handshake(
+            Runtime::Codex,
+            vec![
+                json!({"id":1,"result":{"userAgent":"test"}}),
+                json!({"id":2,"result":{"userId":"user-test","workspaceRouting":{"chatgptAccountId":id},"account":{"type":"chatgpt","planType":plan}}}),
+                json!({"method":"account/updated","params":{"authMode":"chatgpt","reason":"workspaceRoutingReady"}}),
+                json!({"id":3,"result":{"rateLimits":{"primary":{"usedPercent":1}}}}),
+            ],
+        );
+        result.unwrap();
+        report.account_ref
+    };
+    let a = scoped(json!("workspace-1"), "team");
+    assert!(a.is_some());
+    assert_ne!(a, scoped(json!("workspace-2"), "team"));
+    assert_ne!(a, scoped(Value::Null, "plus"));
+    assert_eq!(scoped(Value::Null, "team"), None);
+}
