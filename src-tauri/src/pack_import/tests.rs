@@ -335,3 +335,38 @@ fn legacy_info_without_clip_metadata_stays_static() {
         .is_none());
     assert!(store.chunk(id, "idle", 1, false, false).is_err());
 }
+
+#[test]
+fn exiting_during_preview_removes_only_staged_strips_and_blocks_late_pickers() {
+    let source = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let root = source.path();
+    image(&root.join("idle.webp"), 4, 67);
+    manifest(root, json!([sheet("rest", "idle.webp")]));
+    let store = Packs::new(home.path().into());
+    let installed = store.stage(root, Kind::Folder).unwrap().info.pack_id;
+    store.finish(&installed, true).unwrap();
+    let preview = store.stage(root, Kind::Folder).unwrap().info.pack_id;
+    let dir = store
+        .pending
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .strips
+        .path()
+        .to_owned();
+    assert!(dir.join("idle-0.png").exists());
+
+    store.shutdown();
+    store.shutdown();
+    assert!(!dir.exists());
+    assert!(store.finish(&preview, true).is_err());
+    assert!(store.stage(root, Kind::Folder).is_err());
+    assert!(root.join("idle.webp").exists());
+    assert!(store
+        .chunk(&installed, "idle", 0, false, false)
+        .unwrap()
+        .png
+        .is_some());
+}

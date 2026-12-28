@@ -19,7 +19,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
 };
 use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -99,6 +102,7 @@ struct Pending {
 pub struct Packs {
     dir: PathBuf,
     pending: Mutex<Option<Pending>>,
+    exiting: AtomicBool,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -132,6 +136,7 @@ impl Packs {
         Self {
             dir: data.join("packs-v1"),
             pending: Mutex::new(None),
+            exiting: AtomicBool::new(false),
         }
     }
 
@@ -185,8 +190,20 @@ impl Packs {
         Ok(out)
     }
 
+    // Tauri exits the process without dropping all managed state. Wait for a
+    // pending write to finish, then drop only our private preview directory.
+    // A file picker that returns after this point must not stage another pack.
+    pub fn shutdown(&self) {
+        self.exiting.store(true, Ordering::Release);
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *pending = None;
+    }
+
     fn stage(&self, source: &Path, kind: Kind) -> Result<Preview, String> {
         let mut pending = self.pending.try_lock().map_err(|_| BUSY)?;
+        if self.exiting.load(Ordering::Acquire) {
+            return Err(EXPIRED.into());
+        }
         let token = Builder::new()
             .prefix("pack-")
             .rand_bytes(24)

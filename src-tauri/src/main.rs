@@ -50,6 +50,13 @@ fn main() {
             desktop::set_pet_visible,
         ])
         .on_window_event(desktop::on_window_event)
-        .run(tauri::generate_context!())
-        .expect("AI Fairy could not start its desktop runtime");
+        .build(tauri::generate_context!())
+        .expect("AI Fairy could not start its desktop runtime")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(packs) = app.try_state::<packs::Packs>() {
+                    packs.shutdown();
+                }
+            }
+        });
 }
