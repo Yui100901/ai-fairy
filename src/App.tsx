@@ -1,3 +1,4 @@
+import { FrameMeter } from './pet/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { voiceApi } from './voice/api'
@@ -212,6 +213,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         }} />
       <Diagnostics running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
       {host && isTauri() && <VoiceComponents />}
+      {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       <ChatPanel revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
         voice={host && canEdit && !externalRecording ? voiceApi : undefined}
         quiet={quiet || !!follow.status?.fullscreen || externalRecording}

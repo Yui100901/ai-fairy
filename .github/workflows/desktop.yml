@@ -34,6 +34,7 @@ jobs:
       - run: node scripts/check-core.mjs
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
+      - run: node --test scripts/installer-tests.mjs scripts/performance-tests.mjs
       - run: pnpm test
       - run: pnpm build
 
@@ -84,9 +85,8 @@ jobs:
         shell: bash
         run: rm -rf src-tauri/target/release/bundle
       - run: pnpm run package:${{ matrix.format }}
-      - name: Record installer size in the job log
-        shell: bash
-        run: find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.dmg' -o -name '*.exe' \) -exec wc -c {} \;
+      - name: Validate the installer, record SHA-256 and enforce the Windows size budget
+        run: node scripts/check-installer.mjs ${{ matrix.format }}
       - uses: actions/upload-artifact@v7
         if: needs.web.outputs.tag != '' || github.event_name == 'workflow_dispatch'
         with:

@@ -370,3 +370,40 @@ fn exiting_during_preview_removes_only_staged_strips_and_blocks_late_pickers() {
         .png
         .is_some());
 }
+
+#[test]
+fn a20_smoke_import_generated_256px_animation() {
+    let root = tempdir().unwrap();
+    let user = tempdir().unwrap();
+    let sample = std::process::Command::new("node")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../scripts/generate-test-pack.mjs"
+        ))
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(sample.status.success(), "{:?}", sample.stderr);
+    let source = root
+        .path()
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let store = Packs::new(user.path().into());
+    let test = store.stage(&source, Kind::Folder).unwrap();
+    let id = test.info.pack_id;
+    for i in 0..2 {
+        let chunk = store.chunk(&id, "idle", i, true, false).unwrap();
+        let data = serde_json::to_value(&chunk).unwrap();
+        assert_eq!(data["frameCount"], 12);
+        assert_eq!(data["fps"].as_f64(), Some(12.));
+        let frame = image::load_from_memory(&STANDARD.decode(chunk.png.unwrap()).unwrap()).unwrap();
+        assert_eq!(frame.dimensions(), (6 * 256, 256));
+    }
+    store.finish(&id, true).unwrap();
+    store.remove(&id).unwrap();
+    assert!(source.join("sheet.png").is_file());
+}

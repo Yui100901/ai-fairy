@@ -131,3 +131,25 @@ it('stops polling on a missing strip and shows the approved first frame', async 
   expect(paint).toHaveBeenCalledTimes(13)
   expect(paint.mock.calls.at(-1)).toHaveLength(5)
 })
+
+it('A19 releases every decoded bitmap after 30 changes, hides and restores', async () => {
+  const { view, paint, reads, released, hide } = setup(12)
+  for (let i = 0; i < 30; i++) {
+    view.rerender(<PackFairy packId={'round-' + i} petId="codex" pose="idle" size={256} />)
+    await advance(350)
+    hide(true)
+    await advance(5000)
+    const before = [paint.mock.calls.length, reads.length]
+    await advance(5000)
+    expect([paint.mock.calls.length, reads.length]).toEqual(before)
+    expect(released.length).toBe(vi.mocked(createImageBitmap).mock.calls.length)
+    expect(new Set(released).size).toBe(released.length)
+    hide(false)
+    await advance(100)
+    expect(paint.mock.calls.length).toBeGreaterThan(before[0]!)
+  }
+  view.unmount()
+  await advance()
+  expect(released.length).toBe(vi.mocked(createImageBitmap).mock.calls.length)
+  expect(vi.getTimerCount()).toBe(0)
+})
