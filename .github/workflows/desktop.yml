@@ -107,7 +107,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          sparse-checkout: .github/releases
+          sparse-checkout: |
+            .github/releases
+            scripts
       - uses: actions/download-artifact@v8
         with:
           pattern: installer-*
@@ -118,14 +120,27 @@ jobs:
           TAG: ${{ needs.web.outputs.tag }}
         run: |
           set -euo pipefail
-          mkdir release
-          find installers -type f \( -name '*.deb' -o -name '*.exe' \) -exec cp {} release/ \;
+          bash scripts/prepare-installers.sh
           cd release
-          shopt -s nullglob
-          windows=(*.exe)
-          linux=(*.deb)
-          [[ ${#windows[@]} == 1 && ${#linux[@]} == 1 ]]
-          sha256sum -- *.exe *.deb > SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "AI Fairy · AI精灵 $TAG" --notes-file "../.github/releases/$TAG.md" \
             *.exe *.deb SHA256SUMS
+
+      - name: Correct the alpha.1 checksum filenames once, preserving both released installers
+        if: needs.web.outputs.tag == 'v0.2.0-alpha.2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.2.0-alpha.1
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir previous \
+            --pattern '*.exe' --pattern '*.deb' --pattern SHA256SUMS
+          cd previous
+          # Only replace the exact list produced by the original run, after
+          # verifying both downloaded packages against the original digests.
+          echo '7b879ebf117a8772e6db126b9f9fc64624b4096edff08589b7b1e012942bebd6  SHA256SUMS' | sha256sum -c -
+          sed 's/  AI Fairy_/  AI.Fairy_/' SHA256SUMS > corrected
+          sha256sum --check --strict corrected
+          sha256sum -- *.exe *.deb | cmp - corrected
+          mv corrected SHA256SUMS
+          gh release upload "$tag" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
