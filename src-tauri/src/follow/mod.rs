@@ -118,6 +118,7 @@ pub fn activate(app: &AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.unminimize();
         let _ = main.show();
+        desktop::restore_main(&main);
         let _ = main.set_focus();
     }
     refresh(app);
@@ -177,7 +178,8 @@ pub fn setup(app: &AppHandle) {
             if desktop::has_tray(app) {
                 let _ = main.hide();
             } else {
-                let _ = main.minimize();
+                // A desktop without a tray may also lack a task switcher.
+                let _ = main.show();
             }
         }
     }

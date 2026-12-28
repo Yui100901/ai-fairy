@@ -9,6 +9,12 @@ import type { FollowApi } from './profiles/useFollow'
 
 export interface Desktop {
   welcome?: boolean
+  status?: () => Promise<{
+    mode: 'desktop' | 'wayland' | 'uncomposited' | 'compatibility'
+    tray: boolean
+    canPosition: boolean
+  }>
+  petControl?: (action: 'settings' | 'recall' | 'quit') => Promise<void>
   chat?: ChatApi
   quota?: QuotaApi
   openChat?: () => Promise<void>
@@ -29,6 +35,8 @@ export interface Desktop {
 
 export const desktop: Desktop | undefined = isTauri() ? {
   welcome: true,
+  status: () => invoke('desktop_status'),
+  petControl: action => invoke('pet_control', { action }),
   // The native command derives the pet id from its own window label.
   openChat: () => invoke('open_pet_chat'),
   watchChat: focus => listen<PetId>('open-chat', ({ payload }) => {

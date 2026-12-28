@@ -1,4 +1,4 @@
-use super::{compatibility_mode, Pet, MAIN, PETS};
+use super::{Pet, Platform, MAIN, PETS};
 use crate::core::{Position, Profiles};
 use std::{
     sync::{Arc, Mutex},
@@ -48,6 +48,42 @@ impl From<&Monitor> for Area {
 }
 
 impl Area {
+    fn usable(&self) -> bool {
+        self.size.width > 0 && self.size.height > 0 && self.scale.is_finite() && self.scale > 0.0
+    }
+
+    fn live(self, areas: &[Self]) -> Option<Self> {
+        if areas.is_empty() {
+            return self.usable().then_some(self);
+        }
+        areas
+            .iter()
+            .find(|a| a.name == self.name && a.origin == self.origin)
+            .cloned()
+    }
+
+    fn native(&self, point: PhysicalPosition<i32>) -> tauri::Position {
+        // Cocoa and GTK set frame origins in desktop points. Supplying the
+        // physical destination would divide it by the *old* screen's scale.
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            point.to_logical::<f64>(self.scale).into()
+        } else {
+            point.into()
+        }
+    }
+
+    fn center(&self, size: LogicalSize<f64>) -> PhysicalPosition<i32> {
+        let size = size.to_physical::<u32>(self.scale);
+        PhysicalPosition::new(
+            self.origin
+                .x
+                .saturating_add_unsigned(self.size.width.saturating_sub(size.width) / 2),
+            self.origin
+                .y
+                .saturating_add_unsigned(self.size.height.saturating_sub(size.height) / 2),
+        )
+    }
+
     fn logical(&self, point: PhysicalPosition<i32>) -> Position {
         Position {
             monitor: self.name.clone(),
@@ -123,6 +159,32 @@ impl Area {
     }
 }
 
+fn areas(app: &AppHandle) -> Vec<Area> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(Area::from)
+        .filter(Area::usable)
+        .collect()
+}
+
+fn live_area(window: &WebviewWindow) -> tauri::Result<Option<Area>> {
+    Ok(window
+        .current_monitor()?
+        .as_ref()
+        .map(Area::from)
+        .and_then(|a| a.live(&areas(window.app_handle()))))
+}
+
+fn outer_size(window: &WebviewWindow) -> Option<LogicalSize<f64>> {
+    let scale = window.scale_factor().ok()?;
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let size = window.outer_size().ok()?;
+    (size.width > 0 && size.height > 0).then(|| size.to_logical(scale))
+}
+
 // Resolve an entire recall against one snapshot, even if the main window
 // moves between the two native set_position calls.
 pub(super) struct Layout {
@@ -133,15 +195,10 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn capture(app: &AppHandle) -> Option<Self> {
-        if compatibility_mode() {
+        if !app.state::<Platform>().can_position {
             return None;
         }
-        let areas: Vec<_> = app
-            .available_monitors()
-            .unwrap_or_default()
-            .iter()
-            .map(Area::from)
-            .collect();
+        let areas = areas(app);
         let current = app
             .get_webview_window(MAIN)
             .and_then(|main| main.current_monitor().ok().flatten());
@@ -159,49 +216,79 @@ impl Layout {
     }
 
     fn active_area(areas: &[Area], current: Option<Area>, primary: Option<Area>) -> Option<Area> {
-        if areas.is_empty() {
-            return current.or(primary);
-        }
-        [current, primary]
-            .into_iter()
-            .flatten()
-            .find_map(|a| {
-                areas
-                    .iter()
-                    .find(|b| a.name == b.name && a.origin == b.origin)
-            })
-            .or_else(|| areas.first())
-            .cloned()
+        current
+            .and_then(|a| a.live(areas))
+            .or_else(|| primary.and_then(|a| a.live(areas)))
+            .or_else(|| areas.first().cloned())
     }
 
-    pub(super) fn position(&self, slot: usize, saved: Option<&Position>) -> PhysicalPosition<i32> {
+    fn placement(&self, slot: usize, saved: Option<&Position>) -> (&Area, PhysicalPosition<i32>) {
         if let Some(saved) = saved {
             let mut matches = self.areas.iter().filter(|a| a.name == saved.monitor);
             // Some platforms report only the model name. An ambiguous match
             // must not send a pet to an arbitrary sibling display.
             if let (Some(area), None) = (matches.next(), matches.next()) {
-                return area.restore(self.sizes[slot], saved);
+                return (area, area.restore(self.sizes[slot], saved));
             }
         }
-        self.active.arrange(&self.sizes, slot)
+        (&self.active, self.active.arrange(&self.sizes, slot))
+    }
+
+    pub(super) fn destination(&self, slot: usize, saved: Option<&Position>) -> tauri::Position {
+        let (area, point) = self.placement(slot, saved);
+        area.native(point)
+    }
+
+    #[cfg(test)]
+    fn position(&self, slot: usize, saved: Option<&Position>) -> PhysicalPosition<i32> {
+        self.placement(slot, saved).1
+    }
+}
+
+// A second launch, tray click or Dock reopen must also recover a detached
+// workbench. Never fight a compositor that owns positioning or fullscreen.
+pub(crate) fn restore_main(window: &WebviewWindow) {
+    if !window
+        .try_state::<Platform>()
+        .is_some_and(|p| p.can_position)
+        || window.is_fullscreen().unwrap_or(false)
+        || window.is_maximized().unwrap_or(false)
+    {
+        return;
+    }
+    let (Some(size), Ok(point)) = (outer_size(window), window.outer_position()) else {
+        return;
+    };
+    if let Ok(Some(area)) = live_area(window) {
+        if area.intersects(size, point) {
+            let clamped = area.restore(size, &area.logical(point));
+            if clamped != point {
+                let _ = window.set_position(area.native(clamped));
+            }
+            return;
+        }
+    }
+    if let Some(layout) = Layout::capture(window.app_handle()) {
+        let area = layout.active;
+        let _ = window.set_position(area.native(area.center(size)));
     }
 }
 
 fn recover(window: &WebviewWindow, slot: usize) {
     if let Some(layout) = Layout::capture(window.app_handle()) {
-        let _ = window.set_position(layout.position(slot, None));
+        let _ = window.set_position(layout.destination(slot, None));
     }
 }
 
 pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
-    if compatibility_mode() {
+    if !window.state::<Platform>().can_position {
         return;
     }
-    let (Ok(Some(monitor)), Ok(point)) = (window.current_monitor(), window.outer_position()) else {
+    let (Ok(Some(area)), Ok(point)) = (live_area(window), window.outer_position()) else {
         return;
     };
-    let area = Area::from(&monitor);
-    if !area.intersects(size(window.app_handle(), pet), point) {
+    let dimensions = outer_size(window).unwrap_or_else(|| size(window.app_handle(), pet));
+    if !area.intersects(dimensions, point) {
         return;
     }
     let position = area.logical(point);
@@ -214,7 +301,7 @@ pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
 // A single timer for each open desktop pet. Never write once per drag event.
 // On display changes the compositor may leave an orphaned window off screen.
 pub(super) fn watch(window: &WebviewWindow, slot: usize) {
-    if compatibility_mode() {
+    if !window.state::<Platform>().can_position {
         return;
     }
     let activity = Arc::new(Mutex::new(Some(Instant::now())));
@@ -254,16 +341,16 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
                 continue;
             };
             let pet = &PETS[slot];
-            match target.current_monitor() {
-                Ok(Some(monitor)) => {
-                    let area = Area::from(&monitor);
-                    let dimensions = size(target.app_handle(), pet);
+            match live_area(&target) {
+                Ok(Some(area)) => {
+                    let dimensions =
+                        outer_size(&target).unwrap_or_else(|| size(target.app_handle(), pet));
                     if !area.intersects(dimensions, point) {
                         recover(&target, slot);
                     } else {
                         let clamped = area.restore(dimensions, &area.logical(point));
                         if clamped != point {
-                            let _ = target.set_position(clamped);
+                            let _ = target.set_position(area.native(clamped));
                         } else if changed {
                             remember(&target, pet);
                         }
@@ -280,6 +367,42 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_and_zero_sized_monitors_cannot_capture_a_recalled_window() {
+        assert!(left_screen().live(&[primary()]).is_none());
+        let mut broken = primary();
+        broken.size.width = 0;
+        assert!(Layout::active_area(&[], Some(broken.clone()), None).is_none());
+        broken = primary();
+        broken.scale = f64::NAN;
+        assert!(Layout::active_area(&[], Some(broken), Some(primary())).is_some());
+        let area = primary();
+        assert_eq!(
+            area.center(LogicalSize::new(800., 400.)),
+            PhysicalPosition::new(220, 250)
+        );
+        assert_eq!(area.center(LogicalSize::new(1600., 900.)), area.origin);
+    }
+
+    #[test]
+    fn target_monitor_determines_native_position_on_mixed_dpi() {
+        let mut area = left_screen();
+        area.scale = 2.0;
+        let saved = area.logical(PhysicalPosition::new(-1720, 50));
+        let layout = Layout {
+            areas: vec![primary(), area],
+            active: primary(),
+            sizes: vec![dimensions(1.)],
+        };
+        let destination = layout.destination(0, Some(&saved));
+        let expected: tauri::Position = if cfg!(any(target_os = "linux", target_os = "macos")) {
+            tauri::LogicalPosition::new(-860., 25.).into()
+        } else {
+            PhysicalPosition::new(-1720, 50).into()
+        };
+        assert_eq!(destination, expected);
+    }
 
     fn left_screen() -> Area {
         Area {

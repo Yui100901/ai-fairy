@@ -145,3 +145,17 @@
 @media (max-width: 540px) {
   .chat-notice:has(.chat-options) { flex-wrap: wrap; gap: 6px; }
 }
+.chat-write .hold-voice {
+  color: var(--accent);
+  background: var(--tint);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.chat-write .hold-voice[aria-disabled="true"] { opacity: .58; cursor: default; }
+.chat-hint label { display: inline-flex; align-items: center; gap: 4px; }
+.chat-hint input { accent-color: var(--accent); }
+@media (max-width: 460px) {
+  .chat-write button { padding-inline: 9px; }
+}

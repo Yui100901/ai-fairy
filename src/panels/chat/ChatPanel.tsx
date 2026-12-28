@@ -5,6 +5,10 @@ import { PackFairy } from '../../wardrobe/PackFairy'
 import { createDemo, type ChatApi, type ChatTarget } from './api'
 import { tooLong, useConversation } from './useConversation'
 import { History } from './History'
+import type { VoiceApi } from '../../voice/api'
+import { useMicrophone, type Microphone } from '../../voice/useMicrophone'
+import { useSpeech, type Speech } from '../../voice/speech'
+import { VoiceButton, VoiceStatus } from '../../voice/VoiceControls'
 import './chat.css'
 
 interface Focus { petId: PetId; serial: number }
@@ -18,7 +22,15 @@ interface Controls {
   onActivity?: (pet: PetId, action: ChatActivity) => void
 }
 
+interface AudioControls {
+  mic: Microphone
+  speech: Speech
+}
+
 interface Props extends Controls {
+  voice?: VoiceApi
+  quiet?: boolean
+  onRecording?: (id?: PetId) => void
   pets: Profile[]
   focus?: Focus
   onClose: () => void
@@ -27,13 +39,17 @@ interface Props extends Controls {
   epochs?: Partial<Record<PetId, number>>
 }
 
-export function ChatPanel({ pets, focus, onClose, api, enabled, epochs, ...controls }: Props) {
+export function ChatPanel({
+  pets, focus, onClose, api, enabled, epochs, voice, quiet, onRecording, ...controls
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [selection, select] = useState<{ origin: Focus; id: PetId }>()
   const selected = selection && selection.origin.serial === focus?.serial &&
     selection.origin.petId === focus.petId ? selection.id : focus?.petId
   const active = pets.find(pet => pet.id === selected)
   const open = !!active
+  const speech = useSpeech(open && !quiet)
+  const mic = useMicrophone(voice, open, speech.stop, onRecording)
 
   useLayoutEffect(() => {
     if (!open) {
@@ -51,7 +67,7 @@ export function ChatPanel({ pets, focus, onClose, api, enabled, epochs, ...contr
 
   return (
     <dialog ref={dialog} className={'chat-panel ' + (active?.appearance ?? '')} aria-label="精灵对话"
-      onCancel={event => { event.preventDefault(); onClose() }}>
+      onCancel={event => { event.preventDefault(); if (mic.view) mic.cancel(); else onClose() }}>
       {active && focus && <div className="chat-bar">
         <div role="group" aria-label="选择聊天对象" className="chat-choices">
           {pets.map(pet => (
@@ -64,12 +80,18 @@ export function ChatPanel({ pets, focus, onClose, api, enabled, epochs, ...contr
         </div>
         <button className="chat-dismiss" aria-label="关闭对话" onClick={onClose}>×</button>
       </div>}
+      {speech.name && <div role="status" className="chat-notice">
+        <span>{speech.name}正在朗读</span>
+        <button onClick={() => speech.stop()}>停止朗读</button>
+      </div>}
+      {speech.error && <div role="status" className="chat-notice">{speech.error}</div>}
+      <VoiceStatus mic={mic} />
       {pets.map(pet => {
         const target = {
           petId: pet.id, runtime: pet.runtime, generation: pet.generation, accountRef: pet.accountRef,
         }
         return <Conversation key={JSON.stringify([target, epochs?.[pet.runtime]])} target={target} pet={pet} {...controls}
-          visible={active?.id === pet.id} api={enabled?.[pet.runtime] === true ? api : undefined} />
+          mic={mic} speech={speech} visible={active?.id === pet.id} api={enabled?.[pet.runtime] === true ? api : undefined} />
       })}
     </dialog>
   )
@@ -77,7 +99,9 @@ export function ChatPanel({ pets, focus, onClose, api, enabled, epochs, ...contr
 
 // Keep each binding mounted even while its transcript is hidden. Practice
 // gets an independent client, draft, and history, never an automatic fallback.
-function Conversation({ pet, target, visible, api, onActivity, ...controls }: Controls & {
+function Conversation({
+  pet, target, visible, api, onActivity, mic, speech, ...controls
+}: Controls & AudioControls & {
   pet: Profile
   target: ChatTarget
   visible: boolean
@@ -91,6 +115,13 @@ function Conversation({ pet, target, visible, api, onActivity, ...controls }: Co
   useLayoutEffect(() => {
     if (api) setDemo(false)
   }, [api])
+  const { cancel } = mic
+  const { stop } = speech
+  useLayoutEffect(() => () => {
+    cancel(pet.id)
+    stop(pet.id)
+  }, [api, practicing, cancel, stop, pet.id])
+
   const thread = practicing ? rehearsal : live
   const last = thread.turns.at(-1)
   const phase = thread.pending ? 'thinking' : !last || last.stopped || thread.boundaries.has(last.id)
@@ -106,17 +137,20 @@ function Conversation({ pet, target, visible, api, onActivity, ...controls }: Co
 
   if (!visible) return null
   return <Thread key={practicing ? 'demo' : 'live'} pet={pet}
-    thread={thread} demo={practicing} {...controls}
+    thread={thread} demo={practicing} mic={mic} speech={speech} {...controls}
     toggle={api ? undefined : () => setDemo(!demo)} />
 }
 
-function Thread({ pet, thread, demo, toggle, diagnose, openOfficial, notices }: Controls & {
+function Thread({
+  pet, thread, demo, toggle, diagnose, openOfficial, notices, mic, speech,
+}: Controls & AudioControls & {
   pet: Profile
   thread: ReturnType<typeof useConversation>
   demo: boolean
   toggle?: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
+  const [automatic, setAutomatic] = useState(false)
   const [launch, setLaunch] = useState<'busy' | 'failed'>()
   async function open() {
     if (launch === 'busy' || !openOfficial) return
@@ -129,10 +163,17 @@ function Thread({ pet, thread, demo, toggle, diagnose, openOfficial, notices }: 
     }
   }
   const composing = useRef(false)
-  const { draft, write, turns, pending, resetting, warning, stop, reset, send } = thread
+  const { draft, write, turns, pending, resetting, warning, stop, send } = thread
+  function reset(clear: boolean) {
+    mic.cancel(pet.id)
+    speech.stop(pet.id)
+    setAutomatic(false)
+    return thread.reset(clear)
+  }
   const oversize = tooLong(draft)
   const disabled = !!toggle && !demo
   const canSend = !disabled && !pending && !resetting && !warning && !confirm
+  const allowSend = canSend && !!pet.accountRef && !demo && !draft
   const submit = () => {
     if (canSend && !composing.current) void send()
   }
@@ -146,7 +187,7 @@ function Thread({ pet, thread, demo, toggle, diagnose, openOfficial, notices }: 
         <button disabled={disabled || resetting || confirm} onClick={() => void reset(false)}>
           新建会话
         </button>
-        <button disabled={resetting || confirm || !turns.length} onClick={() => setConfirm(true)}>
+        <button disabled={resetting || confirm || !turns.length} onClick={() => { mic.cancel(pet.id); setConfirm(true) }}>
           清空本地历史
         </button>
       </div>
@@ -168,7 +209,8 @@ function Thread({ pet, thread, demo, toggle, diagnose, openOfficial, notices }: 
         </div>
       ) : null}
       <History pet={pet} turns={turns} boundaries={thread.boundaries} pending={pending}
-        disabled={disabled} retry={canSend ? send : undefined} />
+        disabled={disabled} retry={canSend ? send : undefined}
+        read={!mic.view && speech.available(pet) ? turn => speech.read(pet, turn) : undefined} />
       <div className="chat-composer">
         {warning && <p role="alert">{warning}</p>}
         {launch === 'failed' && <p role="alert">无法启动{appNames[pet.runtime]}，请手动打开官方程序。</p>}
@@ -186,6 +228,9 @@ function Thread({ pet, thread, demo, toggle, diagnose, openOfficial, notices }: 
               event.preventDefault()
               if (!event.repeat) submit()
             }} />
+          {mic.available && <VoiceButton mic={mic} locked={resetting || confirm}
+            allowSend={automatic && allowSend}
+            destination={() => ({ label: pet.name + ' · ' + appNames[pet.runtime], ...thread.prepareVoice() })} />}
           {pending
             ? <button className="chat-stop" onClick={() => void stop()}>停止回复</button>
             : <button disabled={!canSend || !draft.trim() || oversize} onClick={submit}>
@@ -195,6 +240,10 @@ function Thread({ pet, thread, demo, toggle, diagnose, openOfficial, notices }: 
         <div className="chat-hint">
           <span>{demo ? '演示与正式对话分开保存，退出应用后清除。'
             : '发送可能消耗当前账号的订阅额度或余额。'}</span>
+          {mic.available && <label title="已绑定账号、在线且没有其他草稿时生效">
+            <input type="checkbox" checked={automatic && allowSend} disabled={!allowSend || !!mic.view}
+              onChange={event => setAutomatic(event.currentTarget.checked)} />松手即发
+          </label>}
           <span>Shift + Enter 换行</span>
         </div>
       </div>

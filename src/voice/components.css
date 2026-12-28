@@ -1,0 +1,13 @@
+.voice-components { margin: 14px 0; font-size: 13px; color: #42546b; }
+.voice-components summary { width: fit-content; padding: 4px 0; font-weight: 600; cursor: pointer; }
+.voice-components section { margin-top: 10px; border-radius: 16px; background: #fff; padding: 16px; }
+.voice-components p { margin: 7px 0; font-size: 12px; line-height: 1.65; color: #576b7d; }
+.voice-head, .voice-space, .voice-install { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.voice-head { justify-content: space-between; color: #237362; }
+.voice-head strong { font-size: 15px; color: #27364a; }
+.voice-space { margin: 10px 0 5px; font-variant-numeric: tabular-nums; }
+.voice-meta { overflow-wrap: anywhere; font-size: 12px; }
+.voice-install { margin-top: 10px; }
+.voice-components button { background: #e4f1ec; color: #216b5e; border-radius: 10px; padding: 8px 12px; }
+.voice-components button:disabled { opacity: .55; }
+.voice-components button:not(:disabled):hover { background: #d0e7de; }

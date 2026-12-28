@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
+import { voiceApi } from './voice/api'
+import { VoiceComponents } from './voice/components'
 import { ChatPanel } from './panels/chat/ChatPanel'
 import { QuotaPanel } from './panels/quota/QuotaPanel'
 import { useAccess } from './diagnostics/useAccess'
@@ -20,8 +23,9 @@ import './profiles/editor.css'
 
 export { FloatingPet } from './pet/FloatingPet'
 
-function PetCard({ pet, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+function PetCard({ pet, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
   effect?: Reaction
+  listening: boolean
   clear: (id: PetId, effect: Reaction) => void
   onChat: () => void
   preview: ReturnType<typeof usePreview>
@@ -83,11 +87,11 @@ function PetCard({ pet, onToggle, onEdit, onChat, visible, busy, preview, paper,
             if (zone === 'head') petHead()
           }}>
           <PackFairy packId={pet.packId} petId={pet.appearance}
-            pose={paper ? 'happy' : muted ? 'idle' : response?.pose ?? pose}
-            action={paper ? 'playing' : response?.action ?? action} size={186} />
+            pose={listening ? 'listening' : paper ? 'happy' : muted ? 'idle' : response?.pose ?? pose}
+            action={listening ? 'listening' : paper ? 'playing' : response?.action ?? action} size={186} />
         </button>
         <div className="bubble" ref={bubble} role="status" data-level={response && effect?.action}>
-          {paper || response?.message || (!muted && message)}
+          {listening ? '聆听中…' : paper || response?.message || (!muted && message)}
         </div>
       </div>
       <div className="controls">
@@ -114,7 +118,20 @@ function PetCard({ pet, onToggle, onEdit, onChat, visible, busy, preview, paper,
   )
 }
 
-export function Workbench({ host, recording = false }: { host?: Desktop; recording?: boolean }) {
+export function Workbench({ host, recording: externalRecording = false }: { host?: Desktop; recording?: boolean }) {
+  const [receiving, setReceiving] = useState<PetId>()
+  const recording = externalRecording || !!receiving
+  useEffect(() => {
+    if (!receiving || !window.BroadcastChannel) return
+    try {
+      const bus = new BroadcastChannel('ai-fairy:recording:v1')
+      bus.postMessage({ id: receiving, recording: true })
+      return () => {
+        bus.postMessage({ id: receiving, recording: false })
+        bus.close()
+      }
+    } catch { /* The main dialog still identifies the recipient. */ }
+  }, [receiving])
   const windows = useWindows(host)
   const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
@@ -156,7 +173,7 @@ export function Workbench({ host, recording = false }: { host?: Desktop; recordi
       <section className="room" aria-label="我的精灵">
         {profiles.snapshot.pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
-            preview={previews[pet.id]} paper={paper.cue(index)}
+            listening={receiving === pet.id} preview={previews[pet.id]} paper={paper.cue(index)}
             onChat={() => access.open(pet.id)} effect={current[pet.id]} clear={clear}
             visible={windows.open.includes(pet.id)} busy={windows.busy}
             onEdit={canEdit ? () => setEditing(pet) : undefined}
@@ -194,7 +211,10 @@ export function Workbench({ host, recording = false }: { host?: Desktop; recordi
           return true
         }} />
       <Diagnostics running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
-      <ChatPanel revoked={access.revoked} notices={access.notices}
+      {host && isTauri() && <VoiceComponents />}
+      <ChatPanel revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
+        voice={host && canEdit && !externalRecording ? voiceApi : undefined}
+        quiet={quiet || !!follow.status?.fullscreen || externalRecording}
         pets={access.targets} focus={access.focus} onClose={access.close}
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />

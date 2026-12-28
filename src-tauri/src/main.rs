@@ -5,10 +5,12 @@ mod core;
 mod desktop;
 mod follow;
 mod packs;
+mod voice;
 
 use tauri::Manager;
 
 fn main() {
+    voice::run_if_requested();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             follow::activate(app)
@@ -24,12 +26,22 @@ fn main() {
         .manage(adapters::Processes::default())
         .setup(|app| {
             app.manage(core::Profiles::open(app.path().app_config_dir()?));
+            app.manage(voice::Voice::new(
+                app.path().app_local_data_dir()?.join("voice"),
+            ));
             app.manage(packs::Packs::new(app.path().app_data_dir()?));
             desktop::setup(app.handle());
             follow::setup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            voice::voice_status,
+            voice::install_voice,
+            voice::cancel_voice_install,
+            voice::remove_voice,
+            voice::begin_voice,
+            voice::cancel_voice,
+            voice::transcribe_voice,
             adapters::probe_runtime,
             adapters::bridge::open_pet_chat,
             adapters::bridge::open_official_app,
@@ -50,6 +62,8 @@ fn main() {
             core::get_profiles,
             core::recover_profiles,
             core::update_profile,
+            desktop::desktop_status,
+            desktop::pet_control,
             desktop::recall_pets,
             desktop::resize_pet,
             desktop::set_pet_hit_map,
@@ -61,9 +75,16 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("AI Fairy could not start its desktop runtime")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                follow::activate(app);
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<ai_fairy::session::Sessions>().shutdown();
                 app.state::<adapters::Processes>().shutdown();
+                if let Some(voice) = app.try_state::<voice::Voice>() {
+                    voice.shutdown();
+                }
                 if let Some(packs) = app.try_state::<packs::Packs>() {
                     packs.shutdown();
                 }

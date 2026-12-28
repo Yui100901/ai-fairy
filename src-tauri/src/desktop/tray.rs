@@ -1,4 +1,4 @@
-use super::{notify_main, recall, show_pet, MAIN, PETS};
+use super::{notify_main, recall, show_pet, PETS};
 use tauri::{
     async_runtime::{self, Mutex},
     menu::{Menu, MenuItem},
@@ -29,13 +29,7 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                 let changes = app.state::<Mutex<()>>();
                 let _guard = changes.lock().await;
                 match event.id().as_ref() {
-                    "fairy-open" => {
-                        if let Some(main) = app.get_webview_window(MAIN) {
-                            let _ = main.unminimize();
-                            let _ = main.show();
-                            let _ = main.set_focus();
-                        }
-                    }
+                    "fairy-open" => crate::follow::activate(&app),
                     "fairy-summon" | "fairy-hide" => {
                         let visible = event.id().as_ref() == "fairy-summon";
                         let mut failed = Vec::new();

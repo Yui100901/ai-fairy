@@ -9,9 +9,10 @@ interface Props {
   pending: boolean
   disabled: boolean
   retry?: (turn: Turn) => void
+  read?: (turn: Turn) => void
 }
 
-export function History({ pet, turns, boundaries, pending, disabled, retry }: Props) {
+export function History({ pet, turns, boundaries, pending, disabled, retry, read }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const latest = turns.at(-1)
@@ -35,7 +36,8 @@ export function History({ pet, turns, boundaries, pending, disabled, retry }: Pr
         const streaming = pending && turn === latest
         return <Fragment key={turn.id}>
           <p className="chat-question" dir="auto">{turn.prompt}</p>
-          {turn.reply && <Reply text={turn.reply} />}
+          {turn.reply && <Reply text={turn.reply}
+            read={read && !streaming && !turn.stopped && !turn.error ? () => read(turn) : undefined} />}
           {streaming && <p className="chat-progress">{turn.reply ? '正在回复…' : '正在思考…'}</p>}
           {turn.stopped && <p className="chat-progress">已停止回复</p>}
           {turn.error && <p className="chat-failure">
@@ -50,7 +52,7 @@ export function History({ pet, turns, boundaries, pending, disabled, retry }: Pr
   )
 }
 
-function Reply({ text }: { text: string }) {
+function Reply({ text, read }: { text: string; read?: () => void }) {
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState<{ length: number; ok: boolean }>()
   const long = text.length > 260 || text.split('\n', 9).length > 8
@@ -73,6 +75,7 @@ function Reply({ text }: { text: string }) {
           {expanded ? '收起' : '展开全文'}
         </button>}
         <button onClick={() => void copy()}>复制</button>
+        {read && <button onClick={read}>朗读</button>}
         {copied?.length === text.length && <span role="status">
           {copied.ok ? '已复制' : '无法复制，请手动选择文字。'}
         </span>}
