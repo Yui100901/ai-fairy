@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Workbench, FloatingPet } from '../src/App'
+import type { Desktop } from '../src/desktop'
+import { maskRows } from '../src/pet/hitMap'
+import { pets } from '../src/preview/model'
+import { defaults, type ProfileApi, type Snapshot } from '../src/profiles/model'
+
+beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+})
+afterEach(cleanup)
+
+function mock(snapshot: Snapshot = defaults()) {
+  let changed: () => void = () => {}
+  const profiles = {
+    list: vi.fn(async () => snapshot),
+    visual: vi.fn(async () => snapshot.pets[0]!),
+    update: vi.fn<ProfileApi['update']>().mockResolvedValue(snapshot),
+    recover: vi.fn<ProfileApi['recover']>().mockResolvedValue(defaults()),
+    watch: vi.fn(async (listener: () => void) => {
+      changed = listener
+      return vi.fn()
+    }),
+  }
+  const host = {
+    profiles, list: vi.fn(async () => ['codex' as const]), watch: vi.fn(async () => vi.fn()),
+    show: vi.fn(async () => {}), drag: vi.fn(async () => {}), recall: vi.fn(async () => {}),
+    resize: vi.fn(async () => {}),
+  } satisfies Desktop
+  return { profiles, host, emit: () => changed() }
+}
+
+it('keeps the same identity when two pets share a skin and saves just the diff', async () => {
+  const { host, profiles } = mock()
+  render(<Workbench host={host} />)
+  const edit = screen.getByRole('button', { name: '设置小白' })
+  await waitFor(() => expect(edit.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(edit)
+  fireEvent.click(screen.getByText('星猫'))
+  fireEvent.change(screen.getByLabelText('昵称'), { target: { value: ' 新名字 ' } })
+  fireEvent.click(screen.getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).toHaveBeenCalledWith('codex', 0, { name: '新名字', appearance: 'antigravity' })
+  fireEvent.click(screen.getByText('找回桌面精灵'))
+  expect(host.recall).toHaveBeenCalledOnce()
+})
+
+it('keeps the preview separate and suppresses only the muted reminder', async () => {
+  render(<Workbench />)
+  fireEvent.click(screen.getByLabelText('设置小白'))
+  fireEvent.click(screen.getByLabelText('额度提醒'))
+  fireEvent.change(screen.getByLabelText('昵称'), { target: { value: '糯米' } })
+  fireEvent.click(screen.getByText('保存'))
+  const pet = within(await screen.findByRole('article', { name: '糯米' }))
+  fireEvent.click(pet.getByText('模拟低额'))
+  expect(pet.getByText('8%')).toBeTruthy()
+  expect(pet.getByRole('status').textContent).toBe('')
+  fireEvent.click(pet.getByText('摸摸头'))
+  expect(pet.getByText('再摸一下！')).toBeTruthy()
+  const second = within(screen.getByRole('article', { name: '星星' }))
+  fireEvent.click(second.getByText('模拟低额'))
+  expect(second.getByText('只剩 8% 啦')).toBeTruthy()
+})
+
+it('leaves the draft editable if the native update fails', async () => {
+  const { host, profiles } = mock()
+  profiles.update.mockRejectedValueOnce(new Error('stale'))
+  render(<Workbench host={host} />)
+  await waitFor(() => expect(screen.getByLabelText('设置小白').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByLabelText('设置小白'))
+  fireEvent.change(screen.getByLabelText('昵称'), { target: { value: '草稿' } })
+  fireEvent.click(screen.getByText('保存'))
+  expect((await screen.findByRole('alert')).textContent).toContain('未保存')
+  expect((screen.getByLabelText('昵称') as HTMLInputElement).value).toBe('草稿')
+})
+
+it('requires a recovery choice for damaged settings and prevents future-version overwrite', async () => {
+  const { host, profiles } = mock({ ...defaults(), status: 'damaged', hasBackup: true })
+  const view = render(<Workbench host={host} />)
+  await screen.findByText('恢复备份')
+  expect(profiles.recover).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('设置小白').hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByText('恢复备份'))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(profiles.recover).toHaveBeenCalledWith('backup')
+  view.unmount()
+  render(<Workbench host={mock({ ...defaults(), status: 'future' }).host} />)
+  expect((await screen.findByRole('alert')).textContent).toContain('较新版本')
+  expect(screen.queryByText('使用默认设置')).toBeNull()
+})
+
+it('updates an open window from its own visual snapshot and resizes it', async () => {
+  const { host, profiles, emit } = mock()
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  await waitFor(() => expect(profiles.visual).toHaveBeenCalled())
+  profiles.visual.mockResolvedValueOnce({ ...defaults().pets[0]!, name: '小月', scale: 1.5 })
+  await act(async () => emit())
+  expect(screen.getByLabelText('收起小月')).toBeTruthy()
+  expect(host.resize).toHaveBeenCalledOnce()
+  expect(profiles.list).not.toHaveBeenCalled()
+})
+
+it('keeps multiple opaque spans and the drag badge in logical pixels at 2x', () => {
+  const data = new Uint8ClampedArray(8 * 4 * 4)
+  for (const x of [0, 1, 4, 5, 6, 7]) data[(8 + x) * 4 + 3] = 255
+  const rows = maskRows(6, 3, { width: 8, height: 4, data } as ImageData,
+    { left: 1, top: 0, width: 4, height: 2 }, { left: 1, top: 2, width: 4, height: 1 })
+  expect(rows).toEqual([[1, 2, 3, 5], [], [1, 5]])
+})

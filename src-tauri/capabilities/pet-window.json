@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "pet-window",
-  "description": "A pet may start a native drag from its own window.",
+  "description": "A pet may drag its own window and subscribe to visual settings.",
   "windows": ["pet-codex", "pet-antigravity"],
-  "permissions": ["core:window:allow-start-dragging"]
+  "permissions": ["core:window:allow-start-dragging", "core:event:allow-listen", "core:event:allow-unlisten"]
 }

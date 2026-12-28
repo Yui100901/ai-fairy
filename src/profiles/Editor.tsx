@@ -1,0 +1,121 @@
+import { useEffect, useRef, useState } from 'react'
+import { Fairy } from '../pet/Fairy'
+import { pets, type PetId } from '../preview/model'
+import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from './model'
+
+interface EditorProps {
+  original: Profile
+  persistent: boolean
+  onSave: (pet: Profile, changes: Patch) => Promise<void>
+  onClose: () => void
+}
+
+export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [draft, setDraft] = useState(original)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+
+  const change = (patch: Patch) => setDraft(prev => ({ ...prev, ...patch }))
+  const submit = async () => {
+    if (busy || !draft.name.trim()) return
+    const patch: Patch = {}
+    const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
+    for (const key of ['name', 'appearance', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
+      if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
+    }
+    setBusy(true)
+    setMessage('')
+    try {
+      if (Object.keys(patch).length) await onSave(original, patch)
+      onClose()
+    } catch {
+      setMessage('未保存。请关闭后重新打开设置，检查是否有更新或写入错误。')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog className={'editor ' + draft.appearance} ref={ref} aria-labelledby="edit-title"
+      onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
+      <form onSubmit={event => { event.preventDefault(); void submit() }}>
+        <div className="editor-heading">
+          <h2 id="edit-title">精灵设置</h2>
+          <button type="button" aria-label="关闭设置" onClick={onClose} disabled={busy}>×</button>
+        </div>
+        <fieldset disabled={busy}>
+          <label>昵称<input required maxLength={12} value={draft.name}
+            onChange={event => change({ name: event.target.value })} /></label>
+          <div className="choices" aria-label="选择形象" role="group">
+            {pets.map(p => (
+              <button className={p.id} key={p.id} type="button"
+                aria-pressed={p.id === draft.appearance} onClick={() => change({ appearance: p.id })}>
+                <Fairy petId={p.id} pose="idle" size={66} />
+                {p.id === 'codex' ? '白龙' : '星猫'}
+              </button>
+            ))}
+          </div>
+          <label>桌面大小<input type="range" min="0.75" max="1.5" step="0.05" value={draft.scale}
+            onChange={e => change({ scale: Number(e.target.value) })} />
+            <output>{Math.round(draft.scale * 100)}%</output></label>
+          <label>额度提醒<input type="checkbox" checked={draft.alerts}
+            onChange={e => change({ alerts: e.target.checked })} /></label>
+          <details>
+            <summary>软件绑定与音色偏好</summary>
+            {(['app', 'runtime'] as const).map(key => (
+              <label key={key}>{key === 'app' ? '跟随软件' : '对话程序'}
+                <select value={draft[key]} onChange={e => change({ [key]: e.target.value as PetId })}>
+                  {pets.map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
+                </select>
+              </label>
+            ))}
+            <label>音色偏好<input value={draft.voice} maxLength={48} placeholder="系统默认"
+              onChange={e => change({ voice: e.target.value })} /></label>
+            <p>更改绑定会更新会话标识。此处只记录偏好，不启动对话或语音服务。</p>
+          </details>
+        </fieldset>
+        {message && <p className="error" role="alert">{message}</p>}
+        <div className="editor-actions">
+          <small>{persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
+          <button type="submit" disabled={busy || !draft.name.trim()}>{busy ? '保存中…' : '保存'}</button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+export function ConfigNotice({ snapshot, failed, recover, reload }: {
+  snapshot: Snapshot
+  failed: boolean
+  recover: (source: Recovery) => Promise<void>
+  reload: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  async function restore(source: Recovery) {
+    setBusy(true)
+    try { await recover(source) }
+    catch { setMessage('恢复失败，原始配置仍保留。') }
+    finally { setBusy(false) }
+  }
+  if (!failed && snapshot.status === 'ready') return null
+  return (
+    <div className="config-note" role="alert">
+      {failed || snapshot.status === 'unavailable' ? <>
+        无法读取设置，已暂停写入。<button onClick={() => void reload()}>重试</button>
+      </> : snapshot.status === 'future'
+        ? '设置由较新版本创建。请升级后再修改，原文件将保留。'
+        : <>
+          设置已损坏。恢复时将保留原文件。
+          {snapshot.hasBackup && <button disabled={busy} onClick={() => void restore('backup')}>恢复备份</button>}
+          <button disabled={busy} onClick={() => void restore('defaults')}>使用默认设置</button>
+          {message}
+        </>}
+    </div>
+  )
+}

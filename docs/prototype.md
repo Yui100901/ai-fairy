@@ -1,6 +1,13 @@
 # v0.0 原型验证记录
 
-本轮跟踪 [F01](https://github.com/Yui100901/ai-fairy/issues/1)、[F02](https://github.com/Yui100901/ai-fairy/issues/2) 和 [F04](https://github.com/Yui100901/ai-fairy/issues/4)。对应提交与复核结果随 PR 记录。尚未开放 [F03](https://github.com/Yui100901/ai-fairy/issues/3) 的实际账号接入。
+本轮跟踪 [F01](https://github.com/Yui100901/ai-fairy/issues/1)、[F02](https://github.com/Yui100901/ai-fairy/issues/2) 和 [F04](https://github.com/Yui100901/ai-fairy/issues/4)。对应提交与复核结果随 PR 记录。账号诊断与版本矩阵已另行记录在[运行时检测](runtime-matrix.md)，首轮未开放 [F03](https://github.com/Yui100901/ai-fairy/issues/3) 的实际账号接入。
+
+## 第二批 · 窗口、运行时和配置
+
+- **F01**　#25 合入前，Windows x64 NSIS 构建为 1,646,535 字节，Ubuntu 24.04 x64 deb 为 2,214,188 字节。[原始 CI 记录](https://github.com/Yui100901/ai-fairy/actions/runs/52216860691)中 macOS 取消，后续手动触发。安装、驻留内存和桌面行为分开验收。
+- **F02**　X11 将 Canvas 透明度和名牌的逐行区间交给 GTK。Windows 和 macOS 只在小窗存活时检查光标与本窗热区。换姿态或布局后重新采样，动画过程中不逐帧传输像素。运动边缘可能有偏差，需按 A02 逐端实测。Wayland 使用兼容窗。召回不主动展示已手动收起的精灵。
+- **F03**　版本、握手、登录和查额状态分开，真实账号与主会话隔离仍未测。模拟通过不能开放聊天。
+- **F05**　设置、独立位置、原子写入、备份恢复和旧版本迁移均有自动化覆盖。用户更改绑定会推进代次，实际中断在途对话要等 F10 的运行时适配层。音色和对话程序目前只保存选择。
 
 ## 2026-12-28 · 首轮
 

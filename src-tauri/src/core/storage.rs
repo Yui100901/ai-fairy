@@ -1,0 +1,217 @@
+use super::{Config, PetId, Profile, Recovery, Snapshot, Status, VERSION};
+use serde::Deserialize;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::{Builder, NamedTempFile};
+
+const PRIMARY: &str = "profiles.json";
+const BACKUP: &str = "profiles.backup.json";
+const LOCK: &str = "profiles.lock";
+const MAX_BYTES: u64 = 128 * 1024;
+const IO_ERROR: &str = "无法保存精灵设置，请检查目录权限和磁盘空间";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Header {
+    schema_version: u64,
+}
+
+// v0 only specified identities, names and optional built-in appearances.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyPet {
+    id: PetId,
+    name: String,
+    appearance: Option<PetId>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Legacy {
+    #[serde(rename = "schemaVersion")]
+    _version: u64,
+    pets: Vec<LegacyPet>,
+}
+
+fn decode(bytes: &[u8]) -> Result<Config, Status> {
+    let header: Header = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+    let mut config = match header.schema_version {
+        0 => {
+            let old: Legacy = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+            let mut seen = [false; 2];
+            let mut next = Config::default();
+            for item in old.pets {
+                if std::mem::replace(&mut seen[item.id as usize], true) {
+                    return Err(Status::Damaged);
+                }
+                let pet = next.pet_mut(item.id);
+                pet.name = item.name;
+                pet.appearance = item.appearance.unwrap_or(item.id);
+            }
+            next
+        }
+        VERSION => serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?,
+        _ => return Err(Status::Future),
+    };
+    config.pets.sort_by_key(|pet| pet.id as usize);
+    for (pet, expected) in config.pets.iter().zip(PetId::IDS) {
+        if pet.id != expected || pet.validate().is_err() {
+            return Err(Status::Damaged);
+        }
+    }
+    Ok(config)
+}
+
+fn read(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, Status> {
+    // A file in place of the configuration directory can report NotFound on Windows.
+    if dir.is_file() {
+        return Err(Status::Unavailable);
+    }
+    let path = dir.join(name);
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Ok(meta) if meta.is_file() && meta.len() <= MAX_BYTES => {}
+        _ => return Err(Status::Unavailable),
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| Status::Unavailable)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(Status::Unavailable);
+    }
+    Ok(Some(bytes))
+}
+
+fn staged_file(dir: &Path, prefix: &str, bytes: &[u8]) -> std::io::Result<NamedTempFile> {
+    let mut pending = Builder::new().prefix(prefix).tempfile_in(dir)?;
+    pending.write_all(bytes)?;
+    pending.as_file().sync_all()?;
+    Ok(pending)
+}
+
+fn replace(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    staged_file(dir, ".profiles-pending-", bytes)
+        .and_then(|f| f.persist(dir.join(name)).map_err(|e| e.error))
+        .map(|_| ())
+        .map_err(|_| IO_ERROR.into())
+}
+
+pub(super) struct Store {
+    dir: PathBuf,
+    pub(super) snapshot: Snapshot,
+    // Compare the exact original bytes under a process lock, even for damaged files.
+    original: Option<Vec<u8>>,
+}
+
+impl Store {
+    pub(super) fn open(dir: PathBuf) -> Self {
+        let backup = read(&dir, BACKUP);
+        let has_backup = matches!(&backup, Ok(Some(bytes)) if decode(bytes).is_ok());
+        let original = read(&dir, PRIMARY);
+        let result = match &original {
+            Ok(Some(bytes)) => decode(bytes),
+            Ok(None) if matches!(backup, Ok(None)) => Ok(Config::default()),
+            Ok(None) if has_backup => Err(Status::Damaged),
+            _ => Err(Status::Unavailable),
+        };
+        let (config, status) = match result {
+            Ok(config) => (config, Status::Ready),
+            Err(reason) => (Config::default(), reason),
+        };
+        Self {
+            dir,
+            original: original.unwrap_or_default(),
+            snapshot: Snapshot {
+                config,
+                status,
+                has_backup,
+            },
+        }
+    }
+
+    pub(super) fn edit(
+        &mut self,
+        id: PetId,
+        revision: Option<u64>,
+        apply: impl FnOnce(&mut Profile) -> Result<(), String>,
+    ) -> Result<Snapshot, String> {
+        if self.snapshot.status != Status::Ready {
+            return Err("配置处于只读状态，请先处理恢复提示".into());
+        }
+        let mut config = self.snapshot.config.clone();
+        let pet = config.pet_mut(id);
+        if revision.is_some_and(|expected| expected != pet.revision) {
+            return Err("精灵设置已更改，请刷新后重试".into());
+        }
+        apply(pet)?;
+        if pet == self.snapshot.config.pet(id) {
+            return Ok(self.snapshot.clone());
+        }
+        // Native drag events are independent of workbench form revisions.
+        if revision.is_some() {
+            pet.revision += 1;
+        }
+        pet.validate()?;
+        self.commit(config, false)
+    }
+
+    pub(super) fn recover(&mut self, source: Recovery) -> Result<Snapshot, String> {
+        if self.snapshot.status != Status::Damaged {
+            return Err("仅可恢复损坏的配置".into());
+        }
+        let config = match source {
+            Recovery::Defaults => Config::default(),
+            Recovery::Backup => read(&self.dir, BACKUP)
+                .ok()
+                .flatten()
+                .and_then(|bytes| decode(&bytes).ok())
+                .ok_or("没有可用的备份")?,
+        };
+        self.commit(config, true)
+    }
+
+    fn commit(&mut self, config: Config, recovering: bool) -> Result<Snapshot, String> {
+        let bytes = serde_json::to_vec_pretty(&config).map_err(|_| IO_ERROR)?;
+        fs::create_dir_all(&self.dir).map_err(|_| IO_ERROR)?;
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join(LOCK))
+            .map_err(|_| IO_ERROR)?;
+        lock.try_lock()
+            .map_err(|_| "其他窗口正在保存精灵设置，请重试")?;
+        if read(&self.dir, PRIMARY).map_err(|_| IO_ERROR)? != self.original {
+            return Err("配置已由其他程序更改，请重新启动后重试".into());
+        }
+        let mut has_backup = self.snapshot.has_backup;
+        if let Some(original) = &self.original {
+            if recovering {
+                // Keep damaged data intact for manual recovery. Never rotate it into backup.
+                staged_file(&self.dir, "profiles.corrupt-", original)
+                    .and_then(|file| file.keep().map_err(|e| e.error))
+                    .map_err(|_| IO_ERROR)?;
+            } else {
+                if let Some(backup) = read(&self.dir, BACKUP).map_err(|_| IO_ERROR)? {
+                    if matches!(decode(&backup), Err(Status::Future)) {
+                        return Err("备份由更新版本创建，已停止写入".into());
+                    }
+                }
+                replace(&self.dir, BACKUP, original)?;
+                has_backup = true;
+            }
+        }
+        replace(&self.dir, PRIMARY, &bytes)?;
+        self.original = Some(bytes);
+        self.snapshot = Snapshot {
+            config,
+            status: Status::Ready,
+            has_backup,
+        };
+        Ok(self.snapshot.clone())
+    }
+}

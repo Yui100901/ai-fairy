@@ -1,0 +1,92 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Pet } from '../preview/model'
+import { defaults, type Patch, type Profile, type ProfileApi, type Recovery, type Visual } from './model'
+
+// Resolve only the most recent read. Subscribe before the first read so a
+// change while the webview is loading cannot be missed.
+function useSnapshot<T>(api: ProfileApi | undefined, load: (api: ProfileApi) => Promise<T>, initial: () => T) {
+  const [value, setValue] = useState<T>(initial)
+  const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(!!api)
+  const serial = useRef(0)
+  const accept = useCallback((snapshot: T) => {
+    serial.current++
+    setValue(snapshot)
+    setFailed(false)
+    setLoading(false)
+  }, [])
+  const read = useCallback(async () => {
+    if (!api) return
+    const turn = ++serial.current
+    try {
+      const result = await load(api)
+      if (turn === serial.current) accept(result)
+    } catch {
+      if (turn === serial.current) {
+        setFailed(true)
+        setLoading(false)
+      }
+    }
+  }, [api, load, accept])
+
+  useEffect(() => {
+    if (!api) return
+    let active = true
+    let stop: (() => void) | undefined
+    const refresh = () => { if (active) void read() }
+    void api.watch(refresh).then(off => {
+      if (!active) return off()
+      stop = off
+      refresh()
+    }).catch(refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      serial.current++
+      stop?.()
+      window.removeEventListener('focus', refresh)
+    }
+  }, [api, read])
+  return { value, accept, failed, loading, read }
+}
+
+const list = (api: ProfileApi) => api.list()
+const visual = (api: ProfileApi) => api.visual()
+
+export function useProfiles(api?: ProfileApi) {
+  const { value, accept, failed, loading, read } = useSnapshot(api, list, defaults)
+
+  async function save(original: Profile, patch: Patch) {
+    if (api) {
+      try {
+        accept(await api.update(original.id, original.revision, patch))
+      } catch (error) {
+        await read()
+        throw error
+      }
+    } else {
+      // Browser preview keeps edits local to this page and never stores account data.
+      const rebound = patch.runtime !== undefined && patch.runtime !== original.runtime ||
+        patch.app !== undefined && patch.app !== original.app
+      accept({
+        ...value,
+        pets: value.pets.map(p => p.id !== original.id ? p : {
+          ...p, ...patch, revision: p.revision + 1, generation: p.generation + Number(rebound),
+        }),
+      })
+    }
+  }
+
+  async function recover(source: Recovery) {
+    if (api) accept(await api.recover(source))
+  }
+
+  return { snapshot: value, failed, loading, reload: read, save, recover }
+}
+
+export function useVisual(pet: Pet, api?: ProfileApi) {
+  const { value, failed } = useSnapshot<Visual>(api, visual, () => ({
+    id: pet.id, app: pet.id, appearance: pet.id, name: pet.name, scale: 1, revision: 0,
+  }))
+  return { value, failed }
+}

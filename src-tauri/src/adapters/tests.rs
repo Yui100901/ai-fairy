@@ -1,0 +1,144 @@
+use super::*;
+use serde_json::{json, Value};
+
+fn handshake(runtime: Runtime, messages: Vec<Value>) -> (Report, Checked<()>, Vec<Value>) {
+    let mut report = Report::default();
+    let mut input = Vec::new();
+    let mut output = Vec::new();
+    for message in messages {
+        output.extend(message.to_string().as_bytes());
+        output.push(b'\n');
+    }
+    let result = tauri::async_runtime::block_on(protocol::handshake(
+        runtime,
+        &mut input,
+        output.as_slice(),
+        &mut report,
+    ));
+    let sent = serde_json::Deserializer::from_slice(&input)
+        .into_iter::<Value>()
+        .map(Result::unwrap)
+        .collect();
+    (report, result, sent)
+}
+
+#[test]
+fn version_never_returns_an_arbitrary_cli_line() {
+    for (raw, expected) in [
+        ("codex-cli 0.172.0-alpha.2", "0.172.0-alpha.2"),
+        ("agy v1.5.22\nprivate path", "1.5.22"),
+        ("1.2.3-private", "1.2.3"),
+    ] {
+        assert_eq!(protocol::version(raw.as_bytes()).unwrap(), expected);
+    }
+    assert_eq!(protocol::version(b"unrecognized"), Err(Check::Invalid));
+    assert!(serde_json::from_str::<Runtime>(r#""external""#).is_err());
+}
+
+#[test]
+fn handshake_only_reads_account_and_quota_without_exposing_account_details() {
+    let (report, result, sent) = handshake(
+        Runtime::Codex,
+        vec![
+            json!({"id":1,"result":{"userAgent":"private-device"}}),
+            json!({"method":"account/updated","params":{}}),
+            json!({"id":2,"result":{"account":{"type":"chatgpt","email":"private@example.invalid"}}}),
+            json!({"id":3,"result":{"rateLimitsByLimitId":{"test":{"secondary":{"usedPercent":0}}}}}),
+        ],
+    );
+    result.unwrap();
+    assert_eq!(report.login, Login::Chatgpt);
+    assert_eq!(report.transport, Check::Ready);
+    assert_eq!(report.quota, Check::Ready);
+    assert_eq!(report.chat, Check::Unverified);
+    assert_eq!(
+        sent.iter()
+            .map(|v| v["method"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "initialize",
+            "initialized",
+            "account/read",
+            "account/rateLimits/read"
+        ]
+    );
+    assert_eq!(sent[2]["params"]["refreshToken"], false);
+    assert!(!serde_json::to_string(&report).unwrap().contains("private"));
+}
+
+#[test]
+fn codex_without_subscription_skips_quota_and_keeps_chat_disabled() {
+    for (account, reason) in [
+        (Value::Null, Check::SignedOut),
+        (json!({"type":"apiKey"}), Check::Unsupported),
+        (json!({"type":"future"}), Check::Unsupported),
+    ] {
+        let (report, result, sent) = handshake(
+            Runtime::Codex,
+            vec![
+                json!({"id":1,"result":{"userAgent":"Codex"}}),
+                json!({"id":2,"result":{"account":account}}),
+            ],
+        );
+        assert_eq!(sent.len(), 3);
+        assert_eq!(result, Err(reason));
+        assert_eq!(report.transport, Check::Ready);
+        assert_eq!(report.chat, Check::Unverified);
+    }
+}
+
+#[test]
+fn invalid_responses_and_inbound_requests_do_not_continue_negotiation() {
+    for (reply, reason) in [
+        (json!({"id":7,"result":{}}), Check::Invalid),
+        (json!({"id":1,"error":{"code":-32601}}), Check::Unsupported),
+        (
+            json!({"id":1,"error":{"message":"network error"}}),
+            Check::Network,
+        ),
+        (
+            json!({"id":1,"method":"requestApproval"}),
+            Check::Unverified,
+        ),
+    ] {
+        let (_, result, sent) = handshake(Runtime::Codex, vec![reply]);
+        assert_eq!(result, Err(reason));
+        assert_eq!(sent.len(), 1);
+    }
+}
+
+#[test]
+fn acp_only_negotiates_capabilities_never_starts_a_session() {
+    for version in [1, 2] {
+        let (report, result, sent) = handshake(
+            Runtime::Antigravity,
+            vec![
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":version,"agentCapabilities":{}}}),
+            ],
+        );
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["method"], "initialize");
+        assert_eq!(sent[0]["params"]["clientCapabilities"]["terminal"], false);
+        assert_eq!(report.chat, Check::Unverified);
+        assert_eq!(result.is_ok(), version == 1);
+    }
+}
+
+#[test]
+fn only_usable_windows_are_reported_as_supported() {
+    for value in [0, 100, -1, 101] {
+        let status =
+            protocol::codex_quota(&json!({"rateLimits":{"primary":{"usedPercent":value}}}));
+        assert_eq!(status == Check::Ready, (0..=100).contains(&value));
+    }
+    for (row, status) in [
+        (json!({"remaining_fraction":0.25}), Check::Ready),
+        (json!({"remaining_count":0}), Check::Ready),
+        (json!({"remaining_fraction":2}), Check::Unsupported),
+        (json!({"note":"no quota access"}), Check::Unsupported),
+    ] {
+        let data = json!({"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[row]}]}}});
+        assert_eq!(protocol::agy_quota(data.to_string().as_bytes()), Ok(status));
+    }
+    assert_eq!(protocol::agy_quota(b"not json"), Err(Check::Invalid));
+}
