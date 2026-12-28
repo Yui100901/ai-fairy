@@ -42,7 +42,8 @@ export function tooLong(draft: string) {
 
 // One hook per binding, independent of which transcript is visible. Only the
 // active request may change a turn. Retire it before asynchronous cancellation.
-export function useConversation(target: ChatTarget, api?: ChatApi) {
+export function useConversation(target: ChatTarget, api?: ChatApi,
+  revoked?: (runtime: ChatTarget['runtime'], reason: 'signedOut' | 'stale') => void) {
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [boundaries, setBoundaries] = useState<Set<string>>(new Set())
@@ -112,11 +113,12 @@ export function useConversation(target: ChatTarget, api?: ChatApi) {
     function fail(reason: unknown) {
       if (running.current !== task) return
       retire(task)
-      if (reason === 'stale') {
+      if (reason === 'stale' || reason === 'signedOut') {
         setTurns([])
         setBoundaries(new Set())
         write('')
-        setWarning(explanations.stale)
+        setWarning(explanations[reason])
+        revoked?.(target.runtime, reason)
         return
       }
       if (edits.current === revision && reason !== 'cancelled') setDraft(old => old || text)

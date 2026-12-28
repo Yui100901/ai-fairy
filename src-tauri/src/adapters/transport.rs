@@ -492,7 +492,7 @@ mod tests {
         (cmd, dir)
     }
 
-    async fn echo(owner: &Processes) -> Connection {
+    pub(super) async fn echo(owner: &Processes) -> Connection {
         let (cmd, dir) = fixture("echo");
         let mut connection = owner.connect(cmd, dir, IDLE).await.unwrap();
         timeout(HANDSHAKE, async {
@@ -681,3 +681,7 @@ mod tests {
         receive.accept(10).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "transport_replay.rs"]
+mod replay;

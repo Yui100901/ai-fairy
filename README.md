@@ -65,6 +65,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | [开发顺序](docs/roadmap.md) | 先做什么、各项依赖、哪些工作能并行、每个阶段如何交付 |
 | [技术决策](docs/architecture.md) | Tauri 2、Rust、React 和 TypeScript 如何分工，包体怎样控制 |
 | [本机 AI 接入](docs/integrations.md) | 如何复用官方运行时，如何将聊天与工作区隔离 |
+| [双运行时联调](docs/dual-runtime-checks.md) | 真实 CLI、模拟账号和故障恢复的验证范围及复现命令 |
 | [资源与角色包](docs/resources.md) | 本地导入、动作映射、失败回退、素材仓库边界 |
 | [验收手册](docs/acceptance.md) | 自动化用例、三端实测、安装包和内存测量、验收记录 |
 

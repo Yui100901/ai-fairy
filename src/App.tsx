@@ -194,7 +194,8 @@ export function Workbench({ host, recording = false }: { host?: Desktop; recordi
           return true
         }} />
       <Diagnostics running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
-      <ChatPanel pets={access.targets} focus={access.focus} onClose={access.close}
+      <ChatPanel revoked={access.revoked} notices={access.notices}
+        pets={access.targets} focus={access.focus} onClose={access.close}
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
       {editing && <Editor original={editing} persistent={!!host?.profiles}
