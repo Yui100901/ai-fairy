@@ -4,11 +4,22 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 
-it('publishes only on a new matching note on main, never for a pull request or later edits', () => {
+function scenario(run: (fixture: {
+  git: (...args: string[]) => void
+  write: (version: string, notes?: string) => void
+  check: (event?: string, ref?: string) => string
+  cwd: string
+}) => void) {
   const cwd = mkdtempSync(join(tmpdir(), 'fairy-release-'))
   const git = (...args: string[]) => execFileSync('git', args, { cwd })
-  const note = join(cwd, '.github/releases/v0.2.0-alpha.1.md')
-  const commit = () => {
+  const write = (version: string, notes?: string) => {
+    for (const path of ['package.json', 'src-tauri/tauri.conf.json']) {
+      writeFileSync(join(cwd, path), JSON.stringify({ version }))
+    }
+    for (const ext of ['toml', 'lock']) {
+      writeFileSync(join(cwd, 'src-tauri/Cargo.' + ext), 'name = "ai-fairy"\nversion = "' + version + '"\n')
+    }
+    if (notes !== undefined) writeFileSync(join(cwd, '.github/releases/v' + version + '.md'), notes)
     git('add', '.')
     git('-c', 'user.name=Offline', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'sample')
   }
@@ -19,26 +30,56 @@ it('publishes only on a new matching note on main, never for a pull request or l
     git('init', '-q')
     mkdirSync(join(cwd, 'src-tauri'))
     mkdirSync(join(cwd, '.github/releases'), { recursive: true })
-    for (const path of ['package.json', 'src-tauri/tauri.conf.json']) {
-      writeFileSync(join(cwd, path), JSON.stringify({ version: '0.2.0-alpha.1' }))
-    }
-    for (const ext of ['toml', 'lock']) {
-      writeFileSync(join(cwd, 'src-tauri/Cargo.' + ext), 'name = "ai-fairy"\nversion = "0.2.0-alpha.1"\n')
-    }
-    commit()
-    writeFileSync(note, 'first')
-    commit()
-    expect(check('pull_request')).toEqual('')
-    expect(check('push', 'refs/heads/another')).toEqual('')
-    expect(check()).toEqual('tag=v0.2.0-alpha.1\n')
-    writeFileSync(note, 'revised')
-    commit()
-    expect(check()).toEqual('')
-    writeFileSync(join(cwd, 'package.json'), '{"version":"0.0.0"}')
-    expect(() => check()).toThrow()
+    write('0.1.0')
+    run({ git, write, check, cwd })
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
+}
+
+it('publishes a single 0.2 milestone and permits the next 0.3 milestone', () => {
+  scenario(({ git, write, check }) => {
+    write('0.2.0-alpha.1', 'first batch')
+    expect(check()).toEqual('')
+    write('0.2.0-alpha.2', 'second batch')
+    expect(check()).toEqual('')
+    write('0.2.0', 'milestone')
+    expect(check('pull_request')).toEqual('')
+    expect(check('workflow_dispatch')).toEqual('')
+    expect(check('push', 'refs/heads/another')).toEqual('')
+    expect(check()).toEqual('tag=v0.2.0\n')
+    git('tag', 'v0.2.0')
+    expect(check()).toEqual('')
+    write('0.2.0', 'revised')
+    expect(check()).toEqual('')
+    write('0.2.1', 'another batch')
+    expect(check()).toEqual('')
+    write('0.3.0')
+    expect(check()).toEqual('')
+    write('0.3.0', 'next milestone')
+    expect(check()).toEqual('tag=v0.3.0\n')
+  })
+})
+
+it('respects an existing tag for the same minor only, including earlier previews', () => {
+  scenario(({ git, write, check }) => {
+    git('tag', 'v0.20.0')
+    write('0.2.0', 'milestone')
+    expect(check()).toEqual('tag=v0.2.0\n')
+    git('tag', 'v0.2.0-alpha.3')
+    expect(check()).toEqual('')
+  })
+})
+
+it('rejects inconsistent versions and never publishes empty or edited notes', () => {
+  scenario(({ write, check, cwd }) => {
+    write('0.2.0', '  ')
+    expect(check()).toEqual('')
+    write('0.2.0', 'revised')
+    expect(check()).toEqual('')
+    writeFileSync(join(cwd, 'package.json'), '{"version":"0.0.0"}')
+    expect(() => check()).toThrow()
+  })
 })
 
 it.runIf(process.platform === 'linux')('hashes GitHub download names and rejects duplicate installers', () => {
