@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Wardrobe } from '../wardrobe/Wardrobe'
 import { Fairy } from '../pet/Fairy'
 import { pets, type PetId } from '../preview/model'
 import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from './model'
@@ -13,7 +14,11 @@ interface EditorProps {
 export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState(original)
-  const [busy, setBusy] = useState(false)
+  const [saving, setBusy] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const busy = saving || importing
+  const [previous, setPrevious] = useState(original.previousLook)
+  const [available, setAvailable] = useState<string[]>([])
   const [message, setMessage] = useState('')
   useEffect(() => {
     const dialog = ref.current!
@@ -26,7 +31,7 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
     if (busy || !draft.name.trim()) return
     const patch: Patch = {}
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
-    for (const key of ['name', 'appearance', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
+    for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
       if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
     }
     setBusy(true)
@@ -34,8 +39,8 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
     try {
       if (Object.keys(patch).length) await onSave(original, patch)
       onClose()
-    } catch {
-      setMessage('未保存。请关闭后重新打开设置，检查是否有更新或写入错误。')
+    } catch (reason) {
+      setMessage(typeof reason === 'string' ? reason : '未保存。请关闭后重新打开设置，检查是否有更新或写入错误。')
       setBusy(false)
     }
   }
@@ -54,26 +59,42 @@ export function Editor({ original, persistent, onSave, onClose }: EditorProps) {
           <div className="choices" aria-label="选择形象" role="group">
             {pets.map(p => (
               <button className={p.id} key={p.id} type="button"
-                aria-pressed={p.id === draft.appearance} onClick={() => change({ appearance: p.id })}>
+                aria-pressed={!draft.packId && p.id === draft.appearance} onClick={() => change({ appearance: p.id, packId: null })}>
                 <Fairy petId={p.id} pose="idle" size={66} />
                 {p.id === 'codex' ? '白龙' : '星猫'}
               </button>
             ))}
           </div>
+          {previous && (!previous.packId || available.includes(previous.packId)) && <button className="undo" type="button" onClick={() => change(previous)}>
+            选回上次形象
+          </button>}
+          {persistent && <Wardrobe packId={draft.packId} choose={packId => change({ packId })}
+            onBusy={setImporting} onListed={setAvailable}
+            onRemoved={id => { if (previous?.packId === id) setPrevious(null) }} />}
           <label>桌面大小<input type="range" min="0.75" max="1.5" step="0.05" value={draft.scale}
             onChange={e => change({ scale: Number(e.target.value) })} />
             <output>{Math.round(draft.scale * 100)}%</output></label>
+          {persistent && <label>出场方式
+            <select value={draft.mode} onChange={e => change({ mode: e.target.value as Profile['mode'] })}>
+              <option value="manual">手动召唤</option>
+              <option value="resident">常驻桌面</option>
+              <option value="follow">跟随软件</option>
+            </select>
+          </label>}
+          {persistent && draft.mode === 'follow' && <label>跟随软件
+            <select value={draft.app} onChange={e => change({ app: e.target.value as PetId })}>
+              {pets.map(p => <option key={p.id} value={p.id}>{p.app}</option>)}
+            </select>
+          </label>}
           <label>额度提醒<input type="checkbox" checked={draft.alerts}
             onChange={e => change({ alerts: e.target.checked })} /></label>
           <details>
             <summary>软件绑定与音色偏好</summary>
-            {(['app', 'runtime'] as const).map(key => (
-              <label key={key}>{key === 'app' ? '跟随软件' : '对话程序'}
-                <select value={draft[key]} onChange={e => change({ [key]: e.target.value as PetId })}>
-                  {pets.map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
-                </select>
-              </label>
-            ))}
+            <label>对话程序
+              <select value={draft.runtime} onChange={e => change({ runtime: e.target.value as PetId })}>
+                {pets.map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
+              </select>
+            </label>
             <label>音色偏好<input value={draft.voice} maxLength={48} placeholder="系统默认"
               onChange={e => change({ voice: e.target.value })} /></label>
             <p>更改绑定会更新会话标识。此处只记录偏好，不启动对话或语音服务。</p>

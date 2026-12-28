@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { Desktop } from './desktop'
 import { Diagnostics } from './diagnostics/Diagnostics'
-import { Fairy } from './pet/Fairy'
+import { PackFairy } from './wardrobe/PackFairy'
+import { useFollow } from './profiles/useFollow'
 import { usePreview } from './preview/usePreview'
 import { useWindows } from './preview/useWindows'
 import { ConfigNotice, Editor } from './profiles/Editor'
@@ -32,7 +33,7 @@ function PetCard({ pet, onToggle, onEdit, visible, busy }: {
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
         <button className="touch" onClick={petHead} aria-label={'摸摸' + pet.name + '的头'}>
-          <Fairy petId={pet.appearance} pose={muted ? 'idle' : pose} size={186} />
+          <PackFairy packId={pet.packId} petId={pet.appearance} pose={muted ? 'idle' : pose} size={186} />
         </button>
         <div className="bubble" role="status">{!muted && message}</div>
       </div>
@@ -61,6 +62,7 @@ function PetCard({ pet, onToggle, onEdit, visible, busy }: {
 
 export function Workbench({ host }: { host?: Desktop }) {
   const windows = useWindows(host)
+  const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
@@ -90,7 +92,17 @@ export function Workbench({ host }: { host?: Desktop }) {
         <span>小屋内的额度为模拟数据。</span>
         <span>{host ? '拖动精灵或名牌可移动，关闭主窗口退出。' : '在桌面版中可以召唤独立小窗。'}</span>
       </footer>
-      <Diagnostics />
+      {host?.follow && (
+        <div className="startup">
+          <label><input type="checkbox" checked={follow.status?.autostart === true}
+            disabled={follow.busy || follow.status?.autostart == null}
+            onChange={e => void follow.setAutostart(e.target.checked)} />登录系统时启动 AI精灵</label>
+          <span>{follow.status?.autostart == null ? '暂时无法读取登录启动设置'
+            : follow.status.fullscreen ? '全屏期间暂时收起' : '在单只精灵的设置中选择出场方式'}</span>
+          {follow.error && <p role="alert" className="error">{follow.error}</p>}
+        </div>
+      )}
+      <Diagnostics running={follow.status?.running} />
       {editing && <Editor original={editing} persistent={!!host?.profiles}
         onClose={() => setEditing(undefined)} onSave={profiles.save} />}
     </main>

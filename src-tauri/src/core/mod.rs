@@ -6,19 +6,49 @@ mod tests;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Mutex};
 use storage::Store;
-use tauri::{Emitter, State, WebviewWindow};
+use tauri::{Emitter, Manager, State, WebviewWindow};
+
+// Never hold this lock across an await. Serialize the binding change
+// with removal of a pack so a just-checked copy cannot vanish mid-write.
+pub static PACK_WRITES: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Look {
+    appearance: PetId,
+    pack_id: Option<String>,
+}
+
+fn valid_pack(id: &str) -> bool {
+    id.strip_prefix("pack-")
+        .is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+// Omitted keeps the previous choice. An explicit null selects the built-in.
+fn requested_pack<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
+}
 
 const VERSION: u64 = 1;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum PetId {
+pub(crate) enum PetId {
     Codex,
     Antigravity,
 }
 
 impl PetId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
     const IDS: [Self; 2] = [Self::Codex, Self::Antigravity];
 
     fn parse(id: &str) -> Result<Self, String> {
@@ -46,7 +76,7 @@ impl PetId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Mode {
+pub(crate) enum Mode {
     Manual,
     Follow,
     Resident,
@@ -66,6 +96,10 @@ struct Profile {
     id: PetId,
     name: String,
     appearance: PetId,
+    #[serde(default)]
+    pack_id: Option<String>,
+    #[serde(default)]
+    previous_look: Option<Look>,
     scale: f64,
     voice: String,
     alerts: bool,
@@ -85,6 +119,8 @@ struct Profile {
 pub struct ProfilePatch {
     name: Option<String>,
     appearance: Option<PetId>,
+    #[serde(default, rename = "packId", deserialize_with = "requested_pack")]
+    pack_id: Option<Option<String>>,
     scale: Option<f64>,
     voice: Option<String>,
     alerts: Option<bool>,
@@ -103,6 +139,8 @@ impl Profile {
             }
             .into(),
             appearance: id,
+            pack_id: None,
+            previous_look: None,
             scale: 1.0,
             voice: String::new(),
             alerts: true,
@@ -119,6 +157,15 @@ impl Profile {
     fn validate(&self) -> Result<(), String> {
         fn valid_text(s: &str, limit: usize) -> bool {
             s == s.trim() && s.chars().count() <= limit && !s.chars().any(char::is_control)
+        }
+        if self.pack_id.as_deref().is_some_and(|id| !valid_pack(id))
+            || self
+                .previous_look
+                .as_ref()
+                .and_then(|look| look.pack_id.as_deref())
+                .is_some_and(|id| !valid_pack(id))
+        {
+            return Err("角色包标识无效".into());
         }
         if self.name.is_empty() || !valid_text(&self.name, 12) {
             return Err("昵称须为 1 至 12 个可见字符".into());
@@ -166,8 +213,15 @@ impl Profile {
         if let Some(name) = patch.name {
             self.name = name.trim().to_owned();
         }
-        if let Some(appearance) = patch.appearance {
+        let appearance = patch.appearance.unwrap_or(self.appearance);
+        let pack_id = patch.pack_id.unwrap_or_else(|| self.pack_id.clone());
+        if self.appearance != appearance || self.pack_id != pack_id {
+            self.previous_look = Some(Look {
+                appearance: self.appearance,
+                pack_id: self.pack_id.take(),
+            });
             self.appearance = appearance;
+            self.pack_id = pack_id;
         }
         if let Some(scale) = patch.scale {
             self.scale = scale;
@@ -243,10 +297,12 @@ pub enum Recovery {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Visual {
     id: PetId,
     name: String,
     appearance: PetId,
+    pack_id: Option<String>,
     scale: f64,
     app: PetId,
     revision: u64,
@@ -261,6 +317,36 @@ impl Profiles {
 
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>, String> {
         self.0.lock().map_err(|_| "精灵配置暂不可用".into())
+    }
+
+    pub fn bindings(&self) -> Vec<(PetId, Mode, PetId)> {
+        self.store()
+            .map(|s| {
+                s.snapshot
+                    .config
+                    .pets
+                    .iter()
+                    .map(|p| (p.id, p.mode, p.app))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn window_uses_pack(&self, label: &str, pack_id: &str) -> bool {
+        self.visual(label)
+            .is_ok_and(|v| v.pack_id.as_deref() == Some(pack_id))
+    }
+
+    pub fn pack_referenced(&self, pack_id: &str) -> bool {
+        // Avoid destroying potentially recoverable copies while settings are unavailable.
+        !self.store().is_ok_and(|s| {
+            s.snapshot.status == Status::Ready
+                && s.snapshot
+                    .config
+                    .pets
+                    .iter()
+                    .all(|p| p.pack_id.as_deref() != Some(pack_id))
+        })
     }
 
     pub fn position(&self, id: &str) -> Option<Position> {
@@ -292,6 +378,7 @@ impl Profiles {
             id,
             name: profile.name.clone(),
             appearance: profile.appearance,
+            pack_id: profile.pack_id.clone(),
             scale: profile.scale,
             app: profile.app,
             revision: profile.revision,
@@ -331,14 +418,22 @@ pub async fn update_profile(
     pet_id: String,
     revision: u64,
     patch: ProfilePatch,
+    packs: State<'_, crate::packs::Packs>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let id = PetId::parse(&pet_id)?;
+    let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
+    if let Some(Some(key)) = &patch.pack_id {
+        if !valid_pack(key) || !packs.contains(key) {
+            return Err("角色包不存在，请重新选择".into());
+        }
+    }
     let snapshot = profiles
         .store()?
         .edit(id, Some(revision), |pet| pet.apply(patch))?;
     let _ = window.emit_to(id.label(), "profiles-changed", ());
     let _ = window.emit_to("main", "profiles-changed", ());
+    crate::follow::refresh(window.app_handle());
     Ok(snapshot)
 }
 
@@ -349,10 +444,12 @@ pub async fn recover_profiles(
     source: Recovery,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
+    let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     let snapshot = profiles.store()?.recover(source)?;
     for id in PetId::IDS {
         let _ = window.emit_to(id.label(), "profiles-changed", ());
     }
     let _ = window.emit_to("main", "profiles-changed", ());
+    crate::follow::refresh(window.app_handle());
     Ok(snapshot)
 }

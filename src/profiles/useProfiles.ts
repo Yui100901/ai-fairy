@@ -71,7 +71,10 @@ export function useProfiles(api?: ProfileApi) {
       accept({
         ...value,
         pets: value.pets.map(p => p.id !== original.id ? p : {
-          ...p, ...patch, revision: p.revision + 1, generation: p.generation + Number(rebound),
+          ...p, ...patch,
+          previousLook: patch.appearance && patch.appearance !== p.appearance
+            ? { appearance: p.appearance, packId: p.packId } : p.previousLook,
+          revision: p.revision + 1, generation: p.generation + Number(rebound),
         }),
       })
     }
@@ -86,7 +89,7 @@ export function useProfiles(api?: ProfileApi) {
 
 export function useVisual(pet: Pet, api?: ProfileApi) {
   const { value, failed } = useSnapshot<Visual>(api, visual, () => ({
-    id: pet.id, app: pet.id, appearance: pet.id, name: pet.name, scale: 1, revision: 0,
+    id: pet.id, app: pet.id, appearance: pet.id, packId: null, name: pet.name, scale: 1, revision: 0,
   }))
   return { value, failed }
 }

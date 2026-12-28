@@ -1,0 +1,126 @@
+//! Pure lifecycle policy. Desired visibility is distinct from an actually
+//! visible window so full-screen interruptions never erase a manual choice.
+use super::{Binding, Presence};
+use crate::core::Mode;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+const GRACE: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+struct Pet {
+    source: Option<(Mode, &'static str)>,
+    running: Option<bool>,
+    depart: Option<Instant>,
+    desired: bool,
+    visible: bool,
+}
+
+impl Pet {
+    fn bind(&mut self, mode: Mode, source: &'static str) {
+        if self.source == Some((mode, source)) {
+            return;
+        }
+        if self
+            .source
+            .is_some_and(|(prior, _)| prior == mode && mode != Mode::Follow)
+        {
+            // Changing only the watched app has no effect outside Follow.
+            self.source = Some((mode, source));
+            return;
+        }
+        self.source = Some((mode, source));
+        self.running = None;
+        self.depart = None;
+        self.desired = mode == Mode::Resident;
+    }
+
+    fn observe(&mut self, running: Option<bool>, now: Instant, busy: bool) {
+        let Some(running) = running else { return };
+        if running && self.running != Some(true) {
+            self.desired = true;
+            self.depart = None;
+        } else if !running && self.running == Some(true) && self.desired {
+            self.depart = Some(now + GRACE);
+        }
+        self.running = Some(running);
+        if !busy && self.depart.is_some_and(|deadline| now >= deadline) {
+            self.desired = false;
+            self.depart = None;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Policy {
+    pets: BTreeMap<&'static str, Pet>,
+    hide_all: bool,
+}
+
+impl Policy {
+    pub(super) fn bind(&mut self, bindings: &[Binding]) {
+        for &(id, mode, source) in bindings {
+            self.pets
+                .entry(id.as_str())
+                .or_default()
+                .bind(mode, source.as_str());
+        }
+    }
+
+    pub(super) fn manual(&mut self, id: &str, visible: bool) {
+        if visible && self.hide_all {
+            self.hide_all = false;
+            // A single explicit summon must not accidentally reveal all pets.
+            for pet in self.pets.values_mut() {
+                pet.desired = false;
+            }
+        }
+        if let Some(pet) = self.pets.get_mut(id) {
+            pet.desired = visible;
+            pet.visible = visible;
+            pet.depart = None;
+            // A hide before the first sample must not be undone by that sample.
+            if !visible && pet.running.is_none() {
+                pet.running = Some(true);
+            }
+        }
+    }
+
+    #[cfg(any(test, not(target_os = "linux")))]
+    pub(super) fn tray_all(&mut self, visible: bool) {
+        self.hide_all = !visible;
+        for pet in self.pets.values_mut() {
+            pet.desired = visible;
+            pet.visible = visible;
+            pet.depart = None;
+        }
+    }
+
+    pub(super) fn applied(&mut self, id: &str, visible: bool) {
+        if let Some(pet) = self.pets.get_mut(id) {
+            pet.visible = visible;
+        }
+    }
+
+    pub(super) fn changes(
+        &mut self,
+        running: &Presence,
+        fullscreen: bool,
+        now: Instant,
+        busy: impl Fn(&str) -> bool,
+    ) -> Vec<(&'static str, bool)> {
+        let mut changes = Vec::new();
+        for (&id, pet) in &mut self.pets {
+            if let Some((Mode::Follow, source)) = pet.source {
+                pet.observe(running.get(source).copied(), now, busy(id));
+            }
+            let show = pet.desired && !fullscreen && !self.hide_all;
+            if show != pet.visible {
+                changes.push((id, show));
+            }
+        }
+        changes
+    }
+}

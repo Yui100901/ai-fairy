@@ -61,10 +61,13 @@ export function useHitMap(
       })
     }
     sample()
+    const element = root.current
+    element?.addEventListener('fairy-frame-ready', sample)
     window.addEventListener('resize', sample)
     document.addEventListener('visibilitychange', sample)
     return () => {
       cancelAnimationFrame(frame)
+      element?.removeEventListener('fairy-frame-ready', sample)
       window.removeEventListener('resize', sample)
       document.removeEventListener('visibilitychange', sample)
     }

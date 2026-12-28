@@ -38,9 +38,13 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                     }
                     "fairy-summon" | "fairy-hide" => {
                         let visible = event.id().as_ref() == "fairy-summon";
+                        let mut failed = Vec::new();
                         for (slot, pet) in PETS.iter().enumerate() {
-                            let _ = show_pet(&app, slot, pet, visible);
+                            if show_pet(&app, slot, pet, visible).is_err() {
+                                failed.push(pet.id);
+                            }
                         }
+                        crate::follow::tray_all(&app, visible, &failed);
                         notify_main(&app);
                     }
                     "fairy-reset" => {

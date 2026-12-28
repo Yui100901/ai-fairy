@@ -4,7 +4,7 @@ import type { Pet } from '../preview/model'
 import { usePreview } from '../preview/usePreview'
 import { appNames } from '../profiles/model'
 import { useVisual } from '../profiles/useProfiles'
-import { Fairy } from './Fairy'
+import { PackFairy } from '../wardrobe/PackFairy'
 import { useHitMap } from './hitMap'
 
 const dragDistance = 6
@@ -29,7 +29,7 @@ export function FloatingPet({ pet, host }: { pet: Pet; host?: Desktop }) {
     previousScale.current = scale
   }, [host, scale, fail])
 
-  useHitMap(host, root, [name, appearance, app, size, pose, failed, profileFailed].join('/'),
+  useHitMap(host, root, [name, appearance, value.packId, app, size, pose, failed, profileFailed].join('/'),
     compatible, fail)
 
   function drag() {
@@ -64,7 +64,7 @@ export function FloatingPet({ pet, host }: { pet: Pet; host?: Desktop }) {
           if (!dragged.current || !event.detail) send({ type: 'pet' })
           dragged.current = false
         }}>
-        <Fairy petId={appearance} pose={pose} size={size} />
+        <PackFairy packId={value.packId} petId={appearance} pose={pose} size={size} />
       </button>
       <div className="badge">
         <span title="按住名牌拖动" onMouseDown={event => {

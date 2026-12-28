@@ -4,12 +4,14 @@ export interface Visual {
   id: PetId
   name: string
   appearance: PetId
+  packId: string | null
   scale: number
   app: PetId
   revision: number
 }
 
 export interface Profile extends Visual {
+  previousLook: Pick<Visual, 'appearance' | 'packId'> | null
   voice: string
   alerts: boolean
   mode: 'manual' | 'follow' | 'resident'
@@ -27,7 +29,7 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'name' | 'appearance' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode'>>
+  'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode'>>
 export type Recovery = 'defaults' | 'backup'
 
 export interface ProfileApi {
@@ -44,7 +46,7 @@ export function defaults(): Snapshot {
   return {
     schemaVersion: 1, status: 'ready', hasBackup: false,
     pets: pets.map(({ id, name }) => ({
-      id, name, appearance: id, scale: 1, app: id, runtime: id,
+      id, name, appearance: id, packId: null, previousLook: null, scale: 1, app: id, runtime: id,
       mode: 'manual', voice: '', alerts: true, position: null, accountRef: null,
       generation: 1, revision: 0,
     })),
