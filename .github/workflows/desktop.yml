@@ -24,7 +24,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # Include tags to enforce one release per minor version.
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: 24
