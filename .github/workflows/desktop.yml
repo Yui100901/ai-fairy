@@ -126,3 +126,28 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "AI Fairy · AI精灵 $TAG" --notes-file "../.github/releases/$TAG.md" \
             *.exe *.deb SHA256SUMS
+      - name: Verify the published tag, downloads and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.web.outputs.tag }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "$api/releases/tags/$TAG" | jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" '
+            .tag_name == $tag and .target_commitish == $sha and .draft == false and
+            .prerelease == true and (.assets | length == 3 and all(.state == "uploaded" and .size > 0))'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verified
+          cmp release/SHA256SUMS verified/SHA256SUMS
+          cd verified
+          sha256sum --check --strict SHA256SUMS
+          test "$(dpkg-deb --field ./*.deb Version)" = "${TAG#v}"
+          test "$(head -c 2 ./*.exe)" = 'MZ'
+      - name: Retire only the three superseded AI Fairy 0.2 preview releases
+        if: >-
+          success() && github.repository == 'Yui100901/ai-fairy' &&
+          github.event.before == 'b2e4fe204d0453ef3f982803c3b9b8a8e4a683d5' &&
+          needs.web.outputs.tag == 'v0.2.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/consolidate-0.2.sh

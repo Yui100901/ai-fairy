@@ -25,7 +25,12 @@ function releaseTag() {
   // The web job checks out all tags. An existing tag also suppresses a
   // workflow rerun or a removed and re-added release note.
   const minor = tag.slice(0, -2)
-  if (git('tag', '--list', minor, minor + '.*', minor + '-*')) return
+  const existing = git('tag', '--sort=refname', '--list', minor, minor + '.*', minor + '-*')
+  if (existing) {
+    // Exactly one transition from the three previous 0.2 previews on main.
+    if (tag !== 'v0.2.0' || git('rev-parse', 'HEAD^1') !== 'b2e4fe204d0453ef3f982803c3b9b8a8e4a683d5' ||
+      existing !== 'v0.2.0-alpha.1\nv0.2.0-alpha.2\nv0.2.0-alpha.3') return
+  }
   return tag
 }
 
