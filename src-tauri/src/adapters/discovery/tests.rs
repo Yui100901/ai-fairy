@@ -164,3 +164,23 @@ fn stale_updates_cannot_use_up_the_path_probe_budget() {
     assert!(!on_search_path(Path::new("relative"), None));
     assert!(same_windows_path(&root.join("Dir"), &root.join("dir")));
 }
+
+#[test]
+fn provider_priorities_retain_native_fallback_and_deduplicate() {
+    let agy = PathBuf::from("fixture/agy");
+    assert_eq!(
+        merge(
+            vec![(agy.clone(), Source::Desktop)],
+            vec![(agy.clone(), Source::Path)]
+        ),
+        vec![(agy, Source::Desktop)]
+    );
+    let candidates = merge(
+        (0..10)
+            .map(|i| (PathBuf::from(format!("dir-{i}/dsh.cmd")), Source::Local))
+            .collect(),
+        vec![(PathBuf::from("dsh.exe"), Source::Path)],
+    );
+    assert_eq!(candidates.len(), 8);
+    assert_eq!(candidates.last().unwrap().1, Source::Path);
+}

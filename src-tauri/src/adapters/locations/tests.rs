@@ -27,17 +27,7 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
     let dir = tmp.path().join("桌面 安装").join("app").join("resources");
     fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(format!("codex{}", std::env::consts::EXE_SUFFIX));
-    let status = Command::new("rustc")
-        .args(["--edition=2021", "--crate-name", "test_cli"])
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests-support/quota-fixture.rs"
-        ))
-        .arg("-o")
-        .arg(&exe)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    compile_fixture("quota-fixture.rs", &exe);
     let settings = tmp.path().join("settings");
     let runtime = Runtime::Codex;
     let pool = Processes::default();
@@ -156,4 +146,79 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
     );
     save(&settings, runtime, None).unwrap();
     assert_eq!(load(&settings, runtime).unwrap(), None);
+}
+
+fn compile_fixture(source: &str, exe: &Path) {
+    let status = Command::new("rustc")
+        .args(["--edition=2021", "--crate-name", "test_cli"])
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests-support")
+                .join(source),
+        )
+        .arg("-o")
+        .arg(exe)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[tokio::test]
+async fn agy_installed_by_ide_uses_usage_only_and_keeps_real_zero() {
+    use crate::adapters::{antigravity, Check, Report};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("桌面 安装/.gemini/bin");
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(format!("agy{}", std::env::consts::EXE_SUFFIX));
+    compile_fixture("agy-fixture.rs", &exe);
+    let old = tmp.path().join("legacy/bin").join(exe.file_name().unwrap());
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::copy(&exe, &old).unwrap();
+    fs::write(old.parent().unwrap().join("mode"), "legacy").unwrap();
+    let runtime = Runtime::Antigravity;
+    let pool = Processes::default();
+    let mut source = None;
+    let mut probe = pick(
+        vec![(old.clone(), Source::Local), (exe.clone(), Source::Desktop)],
+        &pool,
+        runtime,
+        &mut source,
+    )
+    .await
+    .unwrap();
+    assert_eq!(source, Some(Source::Desktop));
+    assert_eq!(probe.path, exe);
+    assert_eq!(probe.version, "1.5.29");
+    bridge::prepare(&pool, &mut probe, false).await.unwrap();
+    let mut report = Report::default();
+    probe.metadata(&pool, &mut report).await.unwrap();
+    assert_eq!(report.transport, Check::Unsupported);
+    assert_eq!(report.quota, Check::Ready);
+    let (owner, rows) = antigravity::quota(&pool, &probe).await.unwrap();
+    assert_eq!(owner, None);
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].unit, rows[0].remaining), ("percent", Some(17.)));
+    assert_eq!((rows[1].unit, rows[1].remaining), ("count", Some(0.)));
+    for (mode, expected) in [
+        ("out", Fault::SignedOut),
+        ("restricted", Fault::Restricted),
+        ("invalid", Fault::Invalid),
+        ("large", Fault::Invalid),
+    ] {
+        fs::write(dir.join("mode"), mode).unwrap();
+        assert_eq!(
+            antigravity::quota(&pool, &probe).await.unwrap_err(),
+            expected
+        );
+    }
+    let trace = fs::read_to_string(dir.join("trace")).unwrap();
+    assert_eq!(trace.lines().filter(|&m| m == "usage --json").count(), 6);
+    assert_eq!(trace.lines().count(), 8);
+    assert_eq!(
+        fs::read_to_string(old.parent().unwrap().join("trace"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["--version", "--help"]
+    );
 }

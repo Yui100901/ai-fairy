@@ -96,7 +96,8 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
 
   const rows = [
     ['桌面程序', running == null ? '未检测' : running ? '运行中' : '未运行'],
-    ['运行时来源', report?.source ? sources[report.source] : '未确认'],
+    ['运行时来源', report?.source === 'desktop' && client.id === 'antigravity' ? 'IDE 配套程序'
+      : report?.source ? sources[report.source] : '未确认'],
     ['CLI', report?.version ?? labels[report?.cli ?? 'untested']],
     [client.transport, labels[report?.transport ?? 'untested']],
     ['CLI 登录', logins[report?.login ?? 'unknown']],
@@ -114,6 +115,14 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
         {report.dsh.chatPreset ? 'Chat 预设' : '未确认 Chat 预设'} ·
         {report.dsh.toolsDisabled ? ' 工具已关闭' : ' 工具限制未确认'} ·
         {report.dsh.webDisabled ? ' 检索已关闭' : ' 检索限制未确认'}</p>}
+      {client.id === 'antigravity' && report?.quota === 'unsupported' &&
+        <p>此版本或登录方式无法通过 agy usage 提供额度。请核对版本和账号类型。</p>}
+      {client.id === 'antigravity' && report?.quota === 'ready' &&
+        <p>已检测到模型组额度。请在“官方额度”中启用查询。</p>}
+      {client.id === 'dsh' && report?.dsh?.balancePlugin && !report.dsh.accountProvider &&
+        <p>已检测到余额插件。当前供应商不支持 DeepSeek 钱包。</p>}
+      {client.id === 'dsh' && report?.dsh?.balancePlugin && report.dsh.accountProvider && report.quota === 'untested' &&
+        <p>已检测到余额插件和 DeepSeek 账户服务。请在第三只精灵设置中允许并手动查询余额。</p>}
       {report?.cli === 'missing' && <p>未发现兼容的本机程序。请检查安装位置，或手动选择运行时。</p>}
       {report?.cli === 'selectionMissing' && <p>已暂停查询。请重选程序或恢复自动查找。</p>}
       {report?.login === 'signedOut' && <p>此运行时未识别到有效登录。请确认官方应用的账号和本机环境。</p>}
@@ -130,6 +139,8 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
       <details className="runtime-choice">
         <summary>指定程序或恢复自动查找</summary>
         <p>选择时会运行版本检查。请只选择信任的官方 {client.id === 'antigravity' ? 'agy' : client.id} 命令行程序。修改后会停用当前查询。</p>
+        {client.id === 'dsh' && <p>Windows 可选 dsh.exe 或受支持的桌面版、npm 安装中的 dsh.cmd。只识别已知入口。</p>}
+        {client.id === 'antigravity' && <p>可选 IDE 配套的 agy 或独立安装的 agy。</p>}
         <div className="diagnostic-buttons">
           <button disabled={busy} onClick={() => void choose(false)}>选择程序</button>
           <button disabled={busy} onClick={() => void choose(true)}>恢复自动查找</button>
@@ -154,7 +165,7 @@ export function Diagnostics({ dsh, running, focus, onProbe, verified, onSourceCh
   return (
     <details className="diagnostics" ref={details}>
       <summary>本机 AI 检测</summary>
-      <p>先检测版本，再检查登录和额度。Windows 会查找 Codex 桌面版附带的运行时。检测可能联网，不发送聊天内容。</p>
+      <p>先检测版本，再检查登录和额度。Windows 会查找 Codex 桌面版和 Antigravity IDE 配套的运行时。检测可能联网，不发送聊天内容。</p>
       <div className="diagnostic-grid">
         {runtimes.filter(client => client.id !== 'dsh' || dsh).map(client => <Row key={client.id} client={client} running={running?.[client.id]}
           verified={verified?.[client.id]} onProbe={onProbe} onSourceChange={onSourceChange} />)}

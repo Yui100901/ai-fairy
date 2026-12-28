@@ -7,6 +7,7 @@ mod discovery;
 mod dsh;
 pub(crate) mod locations;
 mod protocol;
+mod providers;
 mod transport;
 pub(crate) mod watch;
 pub(crate) mod work;
@@ -300,7 +301,7 @@ impl From<Check> for Fault {
 impl From<Fault> for Check {
     fn from(fault: Fault) -> Self {
         match fault {
-            Fault::Missing => Self::Missing,
+            Fault::Missing | Fault::PluginMissing => Self::Missing,
             Fault::SelectionMissing => Self::SelectionMissing,
             Fault::SubscriptionRequired => Self::Unsupported,
             Fault::SignedOut => Self::SignedOut,

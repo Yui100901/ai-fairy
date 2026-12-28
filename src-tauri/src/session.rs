@@ -28,6 +28,7 @@ pub enum Fault {
     Missing,
     SelectionMissing,
     SubscriptionRequired,
+    PluginMissing,
     Unsupported,
     SignedOut,
     Restricted,

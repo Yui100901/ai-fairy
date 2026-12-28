@@ -55,7 +55,7 @@ async fn checks_every_capability_and_never_prompts_on_inspection() {
     let mut script = mock(vec![sdk(), hello()]);
     let response = handshake(&mut script, false).await.unwrap();
     assert_eq!(response.permits(), Ok(()));
-    assert_eq!(wallet::items(response), Err(Fault::Missing));
+    assert_eq!(wallet::items(response), Err(Fault::PluginMissing));
     let mut impostor = sdk();
     impostor["result"]["serverInfo"]["name"] = json!("something-else");
     assert!(matches!(
@@ -68,6 +68,27 @@ async fn checks_every_capability_and_never_prompts_on_inspection() {
         handshake(&mut mock(vec![sdk(), unexpected]), false).await,
         Err(Fault::Invalid)
     ));
+}
+
+#[tokio::test]
+async fn balance_prerequisites_are_distinct_and_never_send_a_prompt() {
+    for (plugin, provider, login, expected) in [
+        (false, true, "credential-stored", Fault::PluginMissing),
+        (true, false, "unknown", Fault::Unsupported),
+        (true, true, "signed-out", Fault::SignedOut),
+        (true, true, "unknown", Fault::Failed),
+        (true, true, "credential-stored", Fault::Invalid),
+    ] {
+        let mut notice = hello();
+        notice["params"]["capabilities"]["balancePlugin"] = json!(plugin);
+        notice["params"]["capabilities"]["accountProvider"] = json!(provider);
+        notice["params"]["login"] = json!(login);
+        let mut wire = mock(vec![sdk(), notice]);
+        let data = handshake(&mut wire, true).await.unwrap();
+        assert_eq!(wallet::items(data), Err(expected));
+        assert_eq!(wire.sent.len(), 1);
+        assert_eq!(wire.sent[0]["method"], "initialize");
+    }
 }
 
 fn wallets(rows: Value) -> Result<Vec<QuotaItem>, Fault> {

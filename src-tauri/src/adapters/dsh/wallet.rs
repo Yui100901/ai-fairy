@@ -32,7 +32,7 @@ pub(super) struct Wallet {
 
 pub(super) fn items(hello: Hello) -> Result<Vec<QuotaItem>, Fault> {
     if !hello.capabilities.balance_plugin {
-        return Err(Fault::Missing);
+        return Err(Fault::PluginMissing);
     }
     if !hello.capabilities.account_provider {
         return Err(Fault::Unsupported);
