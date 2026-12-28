@@ -75,7 +75,10 @@ fn rows(value: &Value) -> Vec<QuotaItem> {
             group(&mut out, id, view);
         }
     }
-    if !out.iter().any(|r| r.remaining.is_some()) {
+    // Never replace an invalid main bucket with another model's limits.
+    // Older servers may only supply the main bucket in the legacy field.
+    let main = value["rateLimitsByLimitId"].get("codex");
+    if main.is_none() {
         group(&mut out, "codex", &value["rateLimits"]);
     }
     out
@@ -137,7 +140,7 @@ async fn limits(wire: &mut impl Wire) -> Result<Vec<QuotaItem>, Fault> {
         }
         let mut values = rows(&packet["result"]);
         overlay(&mut values, pushes);
-        return if values.is_empty() {
+        return if !values.iter().any(|item| item.remaining.is_some()) {
             Err(Fault::Invalid)
         } else {
             Ok(values)
@@ -152,7 +155,17 @@ pub(super) async fn quota(
     let mut wire = processes.spawn(probe, Runtime::Codex).await?;
     let mut report = Report::default();
     let result = async {
-        protocol::initialize(Runtime::Codex, &mut wire, &mut report, false).await?;
+        if let Err(reason) =
+            protocol::initialize(Runtime::Codex, &mut wire, &mut report, false).await
+        {
+            return Err(
+                if matches!(report.login, super::Login::ApiKey | super::Login::Other) {
+                    Fault::SubscriptionRequired
+                } else {
+                    reason.into()
+                },
+            );
+        }
         Ok((report.account_ref, limits(&mut wire).await?))
     }
     .await;

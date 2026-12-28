@@ -20,3 +20,23 @@
 .balance-limit form { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0; }
 .balance-limit input { width: 7em; border-radius: 7px; border: 1px solid #d4dbe6; padding: 6px; }
 .balance-refresh { margin-top: 10px; }
+
+/* Keep the action rows aligned when only one pet has a second quota window. */
+.card:has(.card-balance), .card:has(.wallet-mode) {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
+}
+.controls:has(.card-balance), .controls:has(.wallet-mode) {
+  display: flex;
+  flex-direction: column;
+}
+.card-balance, .controls > .quota:has(.wallet-mode) { margin-bottom: auto; }
+.card-balance { font-size: 13px; line-height: 20px; color: #566375; }
+.card-balance small { font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.card-balance p { font-size: 12px; color: #95460d; margin-top: 4px; }
+.card-balance .quota { gap: 8px; margin-top: 4px; font-size: 12px; }
+.card-balance .quota span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-balance meter { width: 0; }
+.card-balance strong { margin-left: auto; white-space: nowrap; }
+.balance-source:focus-visible { outline: 2px solid var(--track); outline-offset: 3px; }

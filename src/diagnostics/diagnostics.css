@@ -21,3 +21,6 @@
 .diagnostic-buttons button { background: #e4f1ec; color: #216b5e; border-radius: 10px; padding: 8px 12px; }
 .diagnostic-buttons button:disabled { cursor: default; color: #556473; background: #eef0f5; }
 .diagnostic-buttons button:not(:disabled):hover { background: #d0e7de; }
+.runtime-choice { margin-top: 10px; }
+.runtime-choice summary { font-size: 12px; color: #426765; }
+.runtime-choice .diagnostic-buttons button { padding: 6px 9px; }

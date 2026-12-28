@@ -52,6 +52,7 @@ fn main() {
             adapters::work::poll_work,
             adapters::work::close_work,
             adapters::probe_runtime,
+            adapters::locations::choose_runtime,
             adapters::bridge::open_pet_chat,
             adapters::bridge::open_official_app,
             adapters::bridge::read_quota,

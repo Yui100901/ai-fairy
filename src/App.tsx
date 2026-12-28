@@ -8,6 +8,8 @@ import { voiceApi } from './voice/api'
 import { VoiceComponents } from './voice/components'
 import { ChatPanel } from './panels/chat/ChatPanel'
 import { QuotaPanel } from './panels/quota/QuotaPanel'
+import { CardQuota, CardQuotaButton, type CardBalance } from './panels/quota/CardQuota'
+import type { View } from './panels/quota/monitor'
 import { useAccess } from './diagnostics/useAccess'
 import { describe, useReactionDisplay, useReactions, type Reaction } from './pet/reactions'
 import { zoneAt } from './pet/gesture'
@@ -27,7 +29,8 @@ import './profiles/editor.css'
 
 export { FloatingPet } from './pet/FloatingPet'
 
-function PetCard({ pet, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+function PetCard({ pet, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+  balance?: CardBalance
   effect?: Reaction
   listening: boolean
   clear: (id: PetId, effect: Reaction) => void
@@ -108,21 +111,24 @@ function PetCard({ pet, listening, onToggle, onEdit, onChat, visible, busy, prev
         </div>
       </div>
       <div className="controls">
-        <div className={'quota' + (low ? ' low' : '')}>
-          {wallet ? <>
-            <span>DeepSeek 钱包</span>
-            <strong className="wallet-mode">{pet.dshBalance ? '手动查询' : '查询已关闭'}</strong>
-          </> : <><span>模拟额度</span>
+        {wallet && <div className="quota">
+          <span>DeepSeek 钱包</span>
+          <strong className="wallet-mode">{pet.dshBalance ? '手动查询' : '查询已关闭'}</strong>
+        </div>}
+        {!wallet && balance && <CardQuota runtime={pet.runtime} {...balance} />}
+        {!wallet && !balance && <div className={'quota' + (low ? ' low' : '')}>
+          <span>模拟额度</span>
           <meter min="0" max="100" value={state.remaining} aria-label={pet.name + '模拟剩余额度'} />
-          <strong>{state.remaining}%</strong></>}
-        </div>
+          <strong>{state.remaining}%</strong>
+        </div>}
         <div className="actions">
           <button onClick={petHead}>摸摸头</button>
           <button onClick={() => send({ type: 'nap' })}>{state.sleeping ? '叫醒' : '打个盹'}</button>
-          {wallet ? <button onClick={showWallet}>钱包设置</button> :
-            <button onClick={() => send({ type: 'sample', remaining: low ? 85 : 8 })}>
-              {low ? '恢复额度' : '模拟低额'}
-            </button>}
+          {wallet && <button onClick={showWallet}>钱包设置</button>}
+          {!wallet && balance && <CardQuotaButton runtime={pet.runtime} {...balance} />}
+          {!wallet && !balance && <button onClick={() => send({ type: 'sample', remaining: low ? 85 : 8 })}>
+            {low ? '恢复额度' : '模拟低额'}
+          </button>}
         </div>
         <div className="pet-links">
           <button className="summon" onClick={onChat} aria-label={'和' + pet.name + '聊天'}>聊天</button>
@@ -158,9 +164,16 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const pets = profiles.snapshot.pets.filter(p => p.id !== 'dsh' || (p.dshEnabled && canEdit))
   const pair = pets.slice(0, 2)
   const access = useAccess(host, pets)
+  const [balances, setBalances] = useState<Partial<Record<PetId, View>>>({})
   const [localQuiet, setQuiet] = useState(false)
   const quiet = host?.follow?.setQuiet ? !!follow.quiet : localQuiet
   const { current, chat, quota, clear } = useReactions()
+  function clearAlert(runtime: PetId) {
+    for (const pet of pets) {
+      const effect = current[pet.id]
+      if (pet.runtime === runtime && effect?.item) clear(pet.id, effect)
+    }
+  }
   const work = useWork()
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
   const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
@@ -195,6 +208,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <section className="room" aria-label="我的精灵">
         {pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
+            balance={host && { available: !!host.quota, view: balances[pet.runtime] }}
             listening={receiving === pet.id} preview={previews[pet.id]} paper={index < 2 ? paper.cue(index) : ''}
             onChat={() => access.open(pet.id)} effect={current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
             visible={windows.open.includes(pet.id)} busy={windows.busy}
@@ -205,23 +219,27 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </section>
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <footer>
-        <span>精灵卡片上的额度为模拟数据。</span>
+        <span>{host ? '在额度设置中启用查询，查看本机运行时账号的剩余额度。' : '精灵卡片上的额度为模拟数据。'}</span>
         <span>{host ? '拖动精灵或名牌可移动，关闭主窗口退出。' : '在桌面版中可以召唤独立小窗。'}</span>
       </footer>
-      {host && third && canEdit && <DshPanel profile={third} save={profiles.save} api={host.quota} />}
+      {host && third && canEdit && <DshPanel key={access.quotaEpochs.dsh} profile={third} save={profiles.save} api={host.quota} />}
       {host?.welcome && canEdit && <Welcome pets={pair}
         follow={follow} save={profiles.save} />}
       <div id="conversation" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>对话与语音</h2>}
-        <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} verified={access.enabled} />
+        <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
         {host && isTauri() && <VoiceComponents />}
       </div>
       <div id="alerts" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>提醒与状态</h2>}
         <QuotaPanel pets={pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
+          onView={(runtime, view) => {
+            setBalances(old => ({ ...old, [runtime]: view }))
+            if (!view || view.error) clearAlert(runtime)
+          }}
           onAccount={(runtime, ref) => {
-            for (const pet of pets) if (pet.runtime === runtime && current[pet.id]?.item) clear(pet.id)
+            clearAlert(runtime)
             access.account(runtime, ref)
           }}
           onAlert={(id, level, item) => {

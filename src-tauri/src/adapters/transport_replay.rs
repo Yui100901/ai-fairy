@@ -288,7 +288,11 @@ async fn signed_out_codex() {
     use super::{command, Query, IDLE};
     use crate::adapters::{protocol, Check, Probe, Report};
 
-    let probe = Probe::new(Runtime::Codex).expect("native codex executable on PATH");
+    let (path, _) = crate::adapters::discovery::candidates(Runtime::Codex)
+        .into_iter()
+        .next()
+        .expect("native codex executable on PATH");
+    let probe = Probe::at(Runtime::Codex, path).unwrap();
     let root = probe.cwd.path();
     let clean = |args: &[&str], interactive| {
         let mut cmd = command(&probe, args, interactive);

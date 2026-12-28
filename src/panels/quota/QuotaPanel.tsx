@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { PetId } from '../../preview/model'
 import { appNames, type Profile } from '../../profiles/model'
 import type { Level, QuotaApi, QuotaItem, Snapshot } from './api'
 import { identity, Ledger } from './ledger'
 import { monitor, type View } from './monitor'
+import { amount } from './format'
 import './quota.css'
 
 interface Props {
   pets: Profile[]
   api?: QuotaApi
   onAccount: (runtime: PetId, accountRef: string | null) => void
+  onView?: (runtime: PetId, view?: View) => void
   onAlert: (petId: PetId, level: Level, item: QuotaItem) => boolean
   epochs?: Partial<Record<PetId, number>>
   muted?: boolean
@@ -20,13 +22,6 @@ interface Props {
 const local = (at: number) => new Date(at).toLocaleString(undefined, {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
 })
-
-function amount(item: QuotaItem) {
-  if (item.remaining === null) return '不可用'
-  const unit = item.unit === 'percent' ? '%' : item.unit === 'count' ? ' 次'
-    : ' ' + (item.currency || '币种未知')
-  return item.remaining.toLocaleString(undefined, { maximumSignificantDigits: 12 }) + unit
-}
 
 function Limit({ ledger, snapshot, item }: {
   ledger: Ledger; snapshot: Snapshot; item: QuotaItem
@@ -82,7 +77,8 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
   const name = appNames[runtime]
   const { snapshot, error, busy } = view
 
-  useEffect(() => {
+  // Revoke the card's copy before painting a new binding or disabled source.
+  useLayoutEffect(() => {
     if (!enabled) return
     const source = monitor(runtime, api, {
       account(accountRef) {
@@ -94,17 +90,22 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
         const pet = pets.find(p => p.alerts && p.runtime === runtime)
         if (!muted && pet) ledger.observe(data, (level, item) => onAlert(pet.id, level, item), Date.now())
       },
-      update,
+      update(next) {
+        update(next)
+        latest.current.onView?.(runtime, next)
+      },
     })
     active.current = source
     return () => {
       active.current = undefined
       source.close()
       ledger.clear()
+      latest.current.onView?.(runtime)
     }
   }, [api, enabled, ledger, runtime])
 
-  return <section className={'balance-source ' + runtime} aria-label={name + ' 额度'}>
+  return <section id={'balance-' + runtime} tabIndex={-1}
+    className={'balance-source ' + runtime} aria-label={name + ' 额度'}>
     <div className="balance-line">
       <div><h3>{name}</h3><small>{pets.map(p => p.name).join('、')}</small></div>
       <button className="balance-toggle" aria-pressed={enabled} onClick={() => {
@@ -140,11 +141,11 @@ export function QuotaPanel({ pets, api, epochs, muted, quiet: controlled, onQuie
         onQuiet?.(e.target.checked)
       }} />本次勿扰</label>
     </div>
-    <p>启用后通过官方 CLI 联网查询，窗口可见时每 5 分钟刷新。剩余 20%、10% 和用尽时提醒。</p>
+    <p>启用后通过本机官方运行时联网查询，窗口可见时每 5 分钟刷新。剩余 20%、10% 和用尽时提醒。</p>
     <div className="balance-grid">
       {runtimes.map(runtime => {
         const bound = pets.filter(p => p.runtime === runtime)
-        const key = JSON.stringify([runtime, epochs?.[runtime], bound.map(p => [p.id, p.generation])])
+        const key = JSON.stringify([runtime, epochs?.[runtime], bound.map(p => [p.id, p.generation, p.accountRef])])
         return <Source key={key} runtime={runtime} pets={bound} api={api}
           {...callbacks} muted={muted || quiet} />
       })}

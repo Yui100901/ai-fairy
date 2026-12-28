@@ -1,9 +1,6 @@
 //! Native authority for the shared panels. A floating window can reveal
 //! only its own chat. It cannot read metadata, launch a client or send text.
-use super::{
-    antigravity, certified, codex, dsh, protocol, Probe, Processes, Query, QuotaItem, AGY, CODEX,
-    DSH,
-};
+use super::{antigravity, certified, codex, dsh, protocol, Probe, Processes, Query, QuotaItem};
 use crate::core::Profiles;
 use ai_fairy::session::{Fault, Request, Runtime, Sessions, Target, HANDSHAKE};
 use serde::Serialize;
@@ -131,17 +128,18 @@ pub(super) async fn prepare(
     chat: bool,
 ) -> Result<(), Fault> {
     let runtime = probe.runtime;
-    let version = processes.output(probe, Query::Version).await?;
-    probe.version = protocol::version(&version)?;
-    // Normalized versions are adequate for diagnostics, never trust a
-    // stripped custom suffix when selecting an approved chat build.
-    if chat
-        && (!certified(probe)
+    if chat {
+        let version = processes.output(probe, Query::Version).await?;
+        probe.version = protocol::version(&version)?;
+        // Normalized versions are adequate for diagnostics, never trust a
+        // stripped custom suffix when selecting an approved chat build.
+        if !certified(probe)
             || !String::from_utf8_lossy(&version)
                 .split_whitespace()
-                .any(|v| v.trim_start_matches('v') == probe.version))
-    {
-        return Err(Fault::Restricted);
+                .any(|v| v.trim_start_matches('v') == probe.version)
+        {
+            return Err(Fault::Restricted);
+        }
     }
     let help = processes.output(probe, Query::Help).await?;
     let method = match (runtime, chat) {
@@ -175,15 +173,17 @@ pub(crate) async fn read_quota(
     } else {
         None
     };
-    let lock = match runtime {
-        Runtime::Codex => &CODEX,
-        Runtime::Antigravity => &AGY,
-        Runtime::Dsh => &DSH,
-    };
+    let lock = super::locations::gate(runtime);
     let _guard = lock.try_lock().map_err(|_| Fault::Busy)?;
     let result = timeout(HANDSHAKE, async {
         let processes = pool.as_deref().unwrap_or(&processes);
-        let mut probe = Probe::new(runtime)?;
+        let mut probe = super::locations::resolve(
+            super::locations::dir(&window)?,
+            processes,
+            runtime,
+            &mut None,
+        )
+        .await?;
         prepare(processes, &mut probe, false).await?;
         match runtime {
             Runtime::Codex => codex::quota(processes, &probe).await,
@@ -213,7 +213,10 @@ pub(crate) async fn read_quota(
             Ok(Snapshot::new(runtime, account, items))
         }
         Err(e) => {
-            if matches!(e, Fault::SignedOut | Fault::Stale) {
+            if matches!(
+                e,
+                Fault::SignedOut | Fault::SubscriptionRequired | Fault::Stale
+            ) {
                 sessions.account_changed(runtime, None);
             }
             Err(e)
@@ -239,7 +242,7 @@ pub(crate) async fn send_chat(
     let runtime = request.target.runtime;
     let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
     // Register the cancellable lease before the first async CLI operation.
-    let probe = Probe::new(runtime)?;
+    let probe = super::locations::first(&window, runtime).await?;
     match runtime {
         Runtime::Codex => {
             let push = |account, items| {

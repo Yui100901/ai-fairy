@@ -10,10 +10,13 @@ const runtimes = [
 type Client = (typeof runtimes)[number]
 
 const labels = {
-  untested: '未检测', ready: '可用', missing: '未找到 CLI', failed: '检测失败',
+  selectionMissing: '指定程序已失效', untested: '未检测', ready: '可用', missing: '未找到 CLI', failed: '检测失败',
   timeout: '检测超时', unsupported: '暂不支持', network: '网络异常',
   restricted: '账号或组织权限受限', quota: '额度受限',
   invalid: '未识别返回格式', signedOut: '需要登录', unverified: '隔离未验证，已关闭',
+}
+const sources = {
+  desktop: '桌面版内置', local: '本机安装', path: '系统 PATH', manual: '手动指定',
 }
 const logins = {
   unknown: '未确认', signedOut: '需要登录', chatgpt: 'ChatGPT', apiKey: 'API Key',
@@ -22,6 +25,7 @@ const logins = {
 
 type Check = keyof typeof labels
 export interface Report {
+  source?: keyof typeof sources | null
   accountRef: string | null
   version: string | null
   cli: Check
@@ -36,11 +40,13 @@ interface Props {
   dsh?: boolean
   running?: Partial<Record<Client['id'], boolean>>
   focus?: { runtime: Client['id']; serial: number }
+  onSourceChange?: (runtime: Client['id']) => void
   onProbe?: (runtime: Client['id']) => (report: Report) => boolean
   verified?: Partial<Record<Client['id'], boolean>>
 }
 
-function Row({ client, running, onProbe, verified }: {
+function Row({ client, running, onProbe, verified, onSourceChange }: {
+  onSourceChange?: Props['onSourceChange']
   client: Client
   running?: boolean
   onProbe?: Props['onProbe']
@@ -50,11 +56,32 @@ function Row({ client, running, onProbe, verified }: {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
 
+  const [message, setMessage] = useState('')
+  async function choose(clear: boolean) {
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    setMessage('')
+    try {
+      const changed = await invoke<boolean>('choose_runtime', { runtime: client.id, clear })
+      if (!changed) return
+      setReport(undefined)
+      onSourceChange?.(client.id)
+      setMessage((clear ? '已恢复自动查找。' : '已保存当前选择。') + '请重新检测或启用查询。')
+    } catch (reason) {
+      setMessage(reason === 'busy' ? '正在查额或检测，请稍后重试。'
+        : reason === 'restricted' ? '没有访问或保存权限，请检查本机设置。'
+        : clear ? '无法恢复自动查找，请稍后再试。'
+        : '未更改设置。请选择对应的官方命令行程序，不能使用桌面窗口主程序。')
+    } finally { setBusy(false) }
+  }
+
   async function probe(metadata: boolean) {
     if (busy) return
     setBusy(true)
     setFailed(false)
     setReport(undefined)
+    setMessage('')
     const accept = onProbe?.(client.id)
     try {
       const next = await invoke<Report>('probe_runtime', { runtime: client.id, metadata })
@@ -69,6 +96,7 @@ function Row({ client, running, onProbe, verified }: {
 
   const rows = [
     ['桌面程序', running == null ? '未检测' : running ? '运行中' : '未运行'],
+    ['运行时来源', report?.source ? sources[report.source] : '未确认'],
     ['CLI', report?.version ?? labels[report?.cli ?? 'untested']],
     [client.transport, labels[report?.transport ?? 'untested']],
     ['CLI 登录', logins[report?.login ?? 'unknown']],
@@ -86,8 +114,12 @@ function Row({ client, running, onProbe, verified }: {
         {report.dsh.chatPreset ? 'Chat 预设' : '未确认 Chat 预设'} ·
         {report.dsh.toolsDisabled ? ' 工具已关闭' : ' 工具限制未确认'} ·
         {report.dsh.webDisabled ? ' 检索已关闭' : ' 检索限制未确认'}</p>}
-      {report?.cli === 'missing' && <p>请检查系统 PATH。Windows 需要原生 exe。</p>}
-      {report?.login === 'signedOut' && <p>请在官方 CLI 中登录后重试。</p>}
+      {report?.cli === 'missing' && <p>未发现兼容的本机程序。请检查安装位置，或手动选择运行时。</p>}
+      {report?.cli === 'selectionMissing' && <p>已暂停查询。请重选程序或恢复自动查找。</p>}
+      {report?.login === 'signedOut' && <p>此运行时未识别到有效登录。请确认官方应用的账号和本机环境。</p>}
+      {client.id === 'codex' && report?.login === 'apiKey' && <p>API Key 无法查询 ChatGPT 订阅额度。</p>}
+      {client.id === 'codex' && report?.login === 'chatgpt' && report?.quota === 'ready' &&
+        <p>已识别 ChatGPT 登录。请在“官方额度”启用查询，查看各周期剩余。</p>}
       {failed && <p role="alert">检测未完成，请稍后重试。</p>}
       <div className="diagnostic-buttons">
         <button disabled={busy} onClick={() => void probe(false)}>检测版本</button>
@@ -95,11 +127,20 @@ function Row({ client, running, onProbe, verified }: {
           {client.id === 'dsh' ? '检测预设与权限' : '检测登录与额度'}
         </button>
       </div>
+      <details className="runtime-choice">
+        <summary>指定程序或恢复自动查找</summary>
+        <p>选择时会运行版本检查。请只选择信任的官方 {client.id === 'antigravity' ? 'agy' : client.id} 命令行程序。修改后会停用当前查询。</p>
+        <div className="diagnostic-buttons">
+          <button disabled={busy} onClick={() => void choose(false)}>选择程序</button>
+          <button disabled={busy} onClick={() => void choose(true)}>恢复自动查找</button>
+        </div>
+      </details>
+      {message && <p role="status">{message}</p>}
     </section>
   )
 }
 
-export function Diagnostics({ dsh, running, focus, onProbe, verified }: Props) {
+export function Diagnostics({ dsh, running, focus, onProbe, verified, onSourceChange }: Props) {
   const details = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
     if (!focus || !details.current) return
@@ -113,10 +154,10 @@ export function Diagnostics({ dsh, running, focus, onProbe, verified }: Props) {
   return (
     <details className="diagnostics" ref={details}>
       <summary>本机 AI 检测</summary>
-      <p>先检测版本。再点“检测登录与额度”会启动所选官方 CLI，可能联网读取当前登录和用量。检测不发送聊天内容，不修改模拟额度。</p>
+      <p>先检测版本，再检查登录和额度。Windows 会查找 Codex 桌面版附带的运行时。检测可能联网，不发送聊天内容。</p>
       <div className="diagnostic-grid">
         {runtimes.filter(client => client.id !== 'dsh' || dsh).map(client => <Row key={client.id} client={client} running={running?.[client.id]}
-          verified={verified?.[client.id]} onProbe={onProbe} />)}
+          verified={verified?.[client.id]} onProbe={onProbe} onSourceChange={onSourceChange} />)}
       </div>
     </details>
   )
