@@ -4,7 +4,7 @@ import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import type { Report } from './Diagnostics'
 
-interface Access { enabled: boolean; accountRef: string | null; epoch: number }
+interface Access { notice?: string; enabled: boolean; accountRef: string | null; epoch: number }
 
 export function useAccess(host: Desktop | undefined, pets: Profile[]) {
   const [access, set] = useState<Partial<Record<PetId, Access>>>({})
@@ -65,6 +65,16 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
       : { ...prev, [runtime]: { enabled: false, accountRef, epoch } })
   }
 
+  function revoked(runtime: PetId, reason: 'signedOut' | 'stale') {
+    const epoch = ++visits.current[runtime]
+    const notice = reason === 'signedOut' ? '登录已失效，请在官方应用登录后重新检测。'
+      : '账号或绑定已变化，请重新检测。'
+    observed.current[runtime] = null
+    setQuotaEpochs(prev => ({ ...prev, [runtime]: epoch }))
+    set(prev => ({ ...prev, [runtime]: { enabled: false, accountRef: null, epoch, notice } }))
+  }
+
+  const notices = { codex: access.codex?.notice, antigravity: access.antigravity?.notice }
   const targets = pets.map(pet => {
     const entry = access[pet.runtime]
     return entry ? { ...pet, accountRef: entry.accountRef } : pet
@@ -72,6 +82,6 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
   const enabled = { codex: access.codex?.enabled, antigravity: access.antigravity?.enabled }
   const epochs = { codex: access.codex?.epoch, antigravity: access.antigravity?.epoch }
   return {
-    targets, enabled, epochs, quotaEpochs, focus, open, close: () => setFocus(undefined), diagnostics, diagnose, probe, account,
+    targets, enabled, epochs, quotaEpochs, revoked, notices, focus, open, close: () => setFocus(undefined), diagnostics, diagnose, probe, account,
   }
 }

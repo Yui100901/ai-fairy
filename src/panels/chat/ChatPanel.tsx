@@ -11,6 +11,8 @@ interface Focus { petId: PetId; serial: number }
 export type ChatActivity = 'thinking' | 'done' | 'failed' | 'clear'
 
 interface Controls {
+  revoked?: (runtime: PetId, reason: 'signedOut' | 'stale') => void
+  notices?: Partial<Record<PetId, string>>
   diagnose?: (runtime: PetId) => void
   openOfficial?: (runtime: PetId) => Promise<void>
   onActivity?: (pet: PetId, action: ChatActivity) => void
@@ -83,7 +85,7 @@ function Conversation({ pet, target, visible, api, onActivity, ...controls }: Co
 }) {
   const [demo, setDemo] = useState(false)
   const [local] = useState(createDemo)
-  const live = useConversation(target, api)
+  const live = useConversation(target, api, controls.revoked)
   const practicing = demo && !api
   const rehearsal = useConversation(target, practicing ? local : undefined)
   useLayoutEffect(() => {
@@ -108,7 +110,7 @@ function Conversation({ pet, target, visible, api, onActivity, ...controls }: Co
     toggle={api ? undefined : () => setDemo(!demo)} />
 }
 
-function Thread({ pet, thread, demo, toggle, diagnose, openOfficial }: Controls & {
+function Thread({ pet, thread, demo, toggle, diagnose, openOfficial, notices }: Controls & {
   pet: Profile
   thread: ReturnType<typeof useConversation>
   demo: boolean
@@ -157,7 +159,7 @@ function Thread({ pet, thread, demo, toggle, diagnose, openOfficial }: Controls 
       ) : toggle ? (
         <div className="chat-notice">
           <span>{demo ? '使用固定回复，不发送给官方程序，不消耗额度。'
-            : '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
+            : notices?.[pet.runtime] ?? '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
           <div className="chat-options">
             {!demo && diagnose && <button onClick={() => diagnose(pet.runtime)}>重新检测</button>}
             {!demo && openOfficial && <button disabled={launch === 'busy'} onClick={() => void open()}>打开原应用</button>}
