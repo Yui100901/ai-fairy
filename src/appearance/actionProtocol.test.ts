@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LIMITS, validateActionLibrary, type ActionLibrary } from './actionProtocol'
+import { LIMITS, normalizeLegacyActionId, validateActionLibrary, type ActionLibrary } from './actionProtocol'
 
 const valid: ActionLibrary = {
   format: 'ai-fairy-actions', version: 1, id: 'demo', revision: 1,
@@ -24,6 +24,12 @@ const valid: ActionLibrary = {
 }
 
 describe('action protocol v1', () => {
+  it('normalizes legacy display keys without using names as protocol IDs', () => {
+    expect(normalizeLegacyActionId('idle')).toBe('core:idle')
+    expect(normalizeLegacyActionId('duet-give')).toBe('duet:give')
+    expect(normalizeLegacyActionId('picnic:bite')).toBe('picnic:bite')
+    expect(normalizeLegacyActionId('未注册')).toBeUndefined()
+  })
   it('accepts the single, duet and chained definitions used by the contract fixtures', () => {
     const result = validateActionLibrary(valid)
     expect(result.ok).toBe(true)
