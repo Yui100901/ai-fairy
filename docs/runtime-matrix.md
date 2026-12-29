@@ -31,7 +31,7 @@
 | [Antigravity usage](https://antigravity.google/docs/cli/commands/usage/) | 使用 `agy usage --json`，独立于 ACP 成功与否 | 按[样例与版本说明](provider-discovery.md)识别比例和次数。不同 ID 的同名组分别显示，重复行可补齐未知数值，空的 remaining_amount 可以取有效 remaining_count。未知格式不会显示成零 |
 | [DSH SDK](dsh.md) | 独立启用 DSH 后，检测 SDK 握手、登录状态、预设与插件能力 | 检测不请求余额。三路合成会话使用独立进程，可先撤销余额再关闭 DSH，核对另外两路继续收发 |
 
-在仓库根运行 `pnpm exec vitest run src/diagnostics` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked adapters::`。前端替身分别演示仅聊天、仅额度、两者均不可用。生产程序有独立的离线演示，真实消息通道仍然关闭。Rust 合成回放校验协议顺序、请求编号、无用户资料透传、异常回复和拒绝入站请求。每个运行时只允许一个检测在途，诊断总超时 10 秒，DSH 手动余额查询最多 40 秒。单个子进程标准输出最多读取 256 KiB。探测进程从临时空目录启动，仅 agy usage 额外读取最多 8 KiB 标准错误以分类失败原因，不保存或显示原文。
+在仓库根运行 `pnpm exec vitest run src/diagnostics` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked adapters::`。前端替身分别演示仅聊天、仅额度、两者均不可用。生产程序有独立的离线演示，官方真实消息通道仍然关闭。Rust 合成回放校验协议顺序、请求编号、无用户资料透传、异常回复和拒绝入站请求。每个运行时只允许一个检测在途，诊断总超时 10 秒，DSH 手动余额查询最多 40 秒。单个子进程标准输出最多读取 256 KiB。探测进程从临时空目录启动，仅 agy usage 额外读取最多 8 KiB 标准错误以分类失败原因，不保存或显示原文。
 
 ## 何时可以开放聊天
 
@@ -58,3 +58,16 @@
 | [#15](https://github.com/Yui100901/ai-fairy/issues/15)、[#21](https://github.com/Yui100901/ai-fairy/issues/21) | 自建子进程交错回复、故障隔离、第三路撤销，使用合成身份和协议 | 两个已授权测试账号联调，另行核验 DSH 真实供应商、可选余额插件及三路同时收发 |
 
 本轮没有调用模型、访问真实账号或增加认证条目。真实模型调用可能计费。测试进程能收发合成数据，仅能证明路由和回收行为。A11、A15、A21 的真实问答与隔离结论仍待实测。
+
+## 直连文字聊天 · 2026-12-29
+
+开发版 0.3.0-dev.0。直连与上方官方认证分开跟踪。配置步骤见[直连指南](direct-chat.md)。以下模拟结果不能替代 [#101](https://github.com/Yui100901/ai-fairy/issues/101) 或 [#20](https://github.com/Yui100901/ai-fairy/issues/20)。
+
+| 环境 | 目标和认证 | 结论 |
+| --- | --- | --- |
+| Linux 开发环境 | 回环 HTTP 模拟服务，免密或合成 Bearer | 自动化覆盖连续追问、SSE、取消、换绑和错误恢复。未测真实模型延迟 |
+| Windows 本机模型 | 需选择兼容服务和测试模型 | 待真机验证，未采集首字耗时 |
+| Windows 云端模型 | 需单独授权的测试资料 | 未测，无真实付费请求 |
+| Linux 桌面及 macOS | 真实服务、系统保管和音频设备 | 未测，macOS CI 暂缓 |
+
+实测时按同一提交分别记录系统、服务和模型版本、认证方式、首字耗时、两轮追问、停止、重试、重启、纠正和删除的结果。只提交脱敏结论，不记录私有地址、密钥或原始消息。

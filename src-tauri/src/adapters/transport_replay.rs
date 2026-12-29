@@ -90,6 +90,8 @@ impl Pair {
         let request = Request {
             request_id: id.into(),
             target: Target {
+                session_id: None,
+                direct: None,
                 pet_id: pet.into(),
                 runtime,
                 generation: 1,

@@ -19,6 +19,8 @@ export interface ChatTarget {
 
 export interface ChatRequest extends ChatTarget {
   requestId: string
+  previewId?: string
+  omitMemory?: boolean
 }
 
 export interface ChatApi {

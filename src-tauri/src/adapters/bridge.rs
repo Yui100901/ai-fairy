@@ -1,11 +1,13 @@
 //! Native authority for the shared panels. A floating window can reveal
 //! only its own chat. It cannot read metadata, launch a client or send text.
+use super::chat::Direct;
 use super::{
     antigravity, certified, codex, dsh, protocol,
     quota::{QuotaAdapter, Snapshot},
     Probe, Processes, Query,
 };
-use crate::core::Profiles;
+use crate::core::{chat::Keyring, Profiles};
+use crate::{core::chat::context::Previews, private_memory::Memory};
 use ai_fairy::session::{Fault, Request, Runtime, Sessions, Target};
 use std::process::{Command, Stdio};
 use tauri::{ipc::Channel, Emitter, Manager, State, WebviewWindow};
@@ -142,18 +144,41 @@ pub(crate) async fn send_chat(
     request: Request,
     text: String,
     stream: Channel<String>,
+    preview_id: Option<String>,
+    omit_memory: Option<bool>,
 ) -> Result<(), Fault> {
     main_only(window.label())?;
     let profiles = window.state::<Profiles>();
     let sessions = window.state::<Sessions>();
-    let current = |t: &Target| profiles.matches_target(t);
-    if !current(&request.target) {
-        return Err(Fault::Stale);
+    let current = |t: &Target| profiles.matches_chat_target(t);
+    let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
+    if request.target.direct.is_some() {
+        let service = profiles.direct_service(&request.target)?;
+        let app = window.app_handle().clone();
+        let target = request.target.clone();
+        let prompt = text.clone();
+        let prepare = async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                let key = app.state::<Keyring>().read(&service)?;
+                let context = app.state::<Previews>().context(
+                    &app.state::<Memory>(),
+                    &target,
+                    &prompt,
+                    preview_id,
+                    omit_memory.unwrap_or(false),
+                )?;
+                Ok(Direct::new(service, key, context))
+            })
+            .await
+            .map_err(|_| Fault::Failed)?
+        };
+        return sessions
+            .run_prepared(request, text, prepare, current, emit)
+            .await;
     }
     let runtime = request.target.runtime;
-    let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
     // Register the cancellable lease before the first async CLI operation.
-    let probe = super::locations::first(&window, runtime).await?;
+    let probe = super::locations::first(&window, runtime);
     match runtime {
         Runtime::Codex => {
             let push = |account, items| {
@@ -164,10 +189,10 @@ pub(crate) async fn send_chat(
                 );
             };
             sessions
-                .run(
+                .run_prepared(
                     request,
                     text,
-                    codex::Codex::new(&processes, probe, push),
+                    async { Ok(codex::Codex::new(&processes, probe.await?, push)) },
                     current,
                     emit,
                 )
@@ -179,15 +204,21 @@ pub(crate) async fn send_chat(
             }
             let owner = processes.dsh_pool(false)?;
             sessions
-                .run(request, text, dsh::Dsh::new(&owner, probe), current, emit)
+                .run_prepared(
+                    request,
+                    text,
+                    async { Ok(dsh::Dsh::new(&owner, probe.await?)) },
+                    current,
+                    emit,
+                )
                 .await
         }
         Runtime::Antigravity => {
             sessions
-                .run(
+                .run_prepared(
                     request,
                     text,
-                    antigravity::Agy::new(&processes, probe),
+                    async { Ok(antigravity::Agy::new(&processes, probe.await?)) },
                     current,
                     emit,
                 )

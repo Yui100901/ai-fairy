@@ -69,7 +69,7 @@ it('runs local → HTTP → local in order, deduplicates only pending turns and 
   await act(async () => speak.mock.calls[0]![0].onend!(new Event('end') as SpeechSynthesisEvent))
   expect(api.synthesize).toHaveBeenCalledExactlyOnceWith({
     text: turn.reply, params: expect.objectContaining({ volume: 20 }), requestId: expect.any(String),
-    serviceId: 'server', revision: 3, petId: 'antigravity', generation: 1,
+    serviceId: 'server', revision: 3, petId: 'antigravity', generation: 1, chatVersions: [1, 0, 0],
   })
   const player = contexts[0]!
   expect(player.gain.gain.value).toBe(0.2)
@@ -459,4 +459,24 @@ it('lets a new touch interrupt idle speech, and never starts a late line after i
   expect(result.current.phase).toBe('idle')
   expect(load).not.toHaveBeenCalled()
   expect(decode).not.toHaveBeenCalled()
+})
+
+it('discards queued speech for one changed memory space and leaves the other speaker alone', async () => {
+  const { api, speak, cancel } = audio()
+  const bound = { ...remotePet, chat: { mode: 'inherit' as const, serviceId: null, generation: 2,
+    model: null, authorized: true, personaRevision: 4, memoryRevision: 2 } }
+  const { result, rerender } = renderHook(({ owner }) => useSpeech(true, config, [localPet, owner], api),
+    { initialProps: { owner: bound } })
+  act(() => {
+    result.current.read(localPet, turn)
+    result.current.read(bound, turn)
+  })
+  expect(speak).toHaveBeenCalledOnce()
+  expect(result.current.waiting).toBe(1)
+  rerender({ owner: { ...bound, chat: { ...bound.chat, memoryRevision: 3 } } })
+  expect(result.current.waiting).toBe(0)
+  expect(cancel).not.toHaveBeenCalled()
+  act(() => result.current.read(bound, turn))
+  expect(result.current.waiting).toBe(0)
+  expect(api.synthesize).not.toHaveBeenCalled()
 })

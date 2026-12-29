@@ -1,3 +1,4 @@
+import { ChatSettings } from './panels/chat/settings'
 import { FairyStudio } from './studio/Workbench'
 import { defaultStudio } from './studio/model'
 import { actionPose, useLines } from './studio/runtime'
@@ -182,6 +183,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const [groupsOpen, setGroupsOpen] = useState(false)
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
+  const modelSettings = {
+    snapshot: profiles.snapshot, save: profiles.saveChat, status: host?.profiles?.chatStatus,
+    test: host?.profiles?.testChat, preview: !host, readOnly: !canEdit || (!!host && !host.profiles?.saveChat),
+  }
   const third = profiles.snapshot.pets.find(p => p.id === 'dsh')
   const pets = profiles.snapshot.pets.filter(p => p.id !== 'dsh' || (p.dshEnabled && canEdit))
   const pair = pets.slice(0, 2)
@@ -285,6 +290,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <div id="conversation" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>对话与语音</h2>}
         <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
+        <ChatSettings settings={modelSettings} />
         <TtsSettings config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
           save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />
         {host && isTauri() && <VoiceComponents />}
@@ -325,7 +331,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {host?.status && <SystemInfo host={host} />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </div>
-      <ChatPanel speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
+      <ChatPanel modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
         voice={host && canEdit && !externalRecording ? voiceApi : undefined}
         quiet={quiet || !!follow.status?.fullscreen || externalRecording}
         pets={access.targets} focus={access.focus} onClose={access.close}
@@ -334,7 +340,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       {studioOpen && <FairyStudio studio={studio} pets={pets} api={host?.studio}
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}
-      {editing && <Editor original={editing} tts={tts} speech={speech} ttsApi={host?.tts}
+      {editing && <Editor original={editing} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
         grouped={!!profiles.snapshot.groups?.[editing.id]?.copies.length} persistent={!!host?.profiles}
         custom={follow.status?.custom} onExecutable={host?.follow?.setExecutable ? follow.setExecutable : undefined}
         onClose={() => setEditing(undefined)} onSave={profiles.save} />}

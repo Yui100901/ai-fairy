@@ -1,3 +1,4 @@
+import { project, type SaveChat } from '../panels/chat/settings/model'
 import type { StudioEdit } from '../studio/model'
 import type { Change, TtsConfig } from '../voice/tts'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -108,6 +109,15 @@ export function useProfiles(api?: ProfileApi) {
     }
   }
 
+  const saveChat: SaveChat = (revision, edit) => write(async () => {
+    if (api?.saveChat) return api.saveChat(revision, edit)
+    if (api || edit.type === 'authorize' || (edit.type === 'save' &&
+      (edit.secret || edit.service.auth !== 'none' || edit.service.baseUrl !== 'http://localhost/demo'))) {
+      throw new Error('模型服务请在桌面版中管理')
+    }
+    return project(value, edit)
+  })
+
   async function saveTts(config: TtsConfig, change?: Change) {
     if (!api) {
       if (config.services.some(s => s.kind !== 'system') || change?.secret) {
@@ -125,7 +135,7 @@ export function useProfiles(api?: ProfileApi) {
     if (api) accept(await api.recover(source))
   }
 
-  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, saveTts, editStudio, recover }
+  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, saveTts, saveChat, editStudio, recover }
 }
 
 export function useVisual(pet: Pet, api?: ProfileApi) {

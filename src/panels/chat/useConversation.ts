@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import type { MemoryUse } from './memory/Review'
 import type { ChatApi, ChatRequest, ChatTarget } from './api'
 
 const explanations = {
@@ -14,6 +15,11 @@ const explanations = {
   cancelled: '已停止回复',
   quota: '当前账号额度不足，请在额度恢复后再试。',
   network: '网络不可用，请检查连接。',
+  credential: '模型服务密钥无效或不可用，请检查凭据。',
+  modelUnavailable: '当前模型不可用，请检查模型名称。',
+  rateLimited: '模型服务限流，请稍后手动重试。',
+  contextLength: '上下文过长，请新建会话或缩短消息。',
+  protocol: '服务返回格式错误或回复中断，请检查兼容性。',
   failed: '回复失败，请稍后再试。',
 }
 
@@ -22,9 +28,12 @@ function explain(reason: unknown) {
     ? explanations[reason as keyof typeof explanations] : explanations.failed
 }
 
+function uniqueId() {
+  return crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
+}
+
 export function requestFor(target: ChatTarget): ChatRequest {
-  const requestId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
-  return { ...target, requestId }
+  return { ...target, requestId: uniqueId() }
 }
 
 export interface Turn {
@@ -34,6 +43,7 @@ export interface Turn {
   reply: string
   error?: string
   stopped?: boolean
+  usedFacts?: string[]
 }
 
 export function readable(turn: Turn, streaming: boolean) {
@@ -52,8 +62,10 @@ export function tooLong(draft: string) {
 
 // One hook per binding, independent of which transcript is visible. Only the
 // active request may change a turn. Retire it before asynchronous cancellation.
-export function useConversation(target: ChatTarget, api?: ChatApi,
+export function useConversation(binding: ChatTarget, api?: ChatApi,
   revoked?: (runtime: ChatTarget['runtime'], reason: 'signedOut' | 'stale') => void) {
+  const [sessionId, setSessionId] = useState(uniqueId)
+  const target = { ...binding, sessionId }
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [boundaries, setBoundaries] = useState<Set<string>>(new Set())
@@ -109,18 +121,18 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     void task.client.cancel(task.request).catch(() => {})
   }, [])
 
-  function prepareVoice() {
-    const request = requestFor(target)
+  function prepareVoice(draftOnly?: ChatTarget) {
+    const request = requestFor(draftOnly ?? target)
     const started = session.current
     const revision = edits.current
     return {
       request,
       deliver(text: string, automatic: boolean) {
         if (session.current !== started) return false
-        if (automatic && api && connected.current && target.accountRef && !draft &&
+        if (automatic && !draftOnly && api && connected.current && (target.accountRef || target.direct) && !draft &&
             revision === edits.current && !running.current && !resettingNow.current &&
             !warning && !tooLong(text)) {
-          void send(undefined, { request, text })
+          void send(undefined, { request, text }, target.direct?.memoryRevision ? { omitMemory: true } : undefined)
           return true
         }
         edits.current++
@@ -134,15 +146,17 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
   // any pre-existing keyboard draft for this pet.
   function submitAddress(text: string) {
     if (!api || running.current || resettingNow.current || warning || !text.trim() || tooLong(text)) return false
-    void send(undefined, { request: requestFor(target), text, preserveDraft: true })
+    void send(undefined, { request: requestFor(target), text, preserveDraft: true }, target.direct?.memoryRevision ? { omitMemory: true } : undefined)
     return true
   }
 
-  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string; preserveDraft?: boolean }) {
+  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string; preserveDraft?: boolean }, memory?: MemoryUse) {
     const text = voice?.text ?? retry?.prompt ?? draft
     if (!api || running.current || resettingNow.current || warning ||
       !text.trim() || tooLong(text)) return
     const request = voice?.request ?? requestFor(target)
+    if (memory?.previewId) request.previewId = memory.previewId
+    if (memory?.omitMemory) request.omitMemory = true
     const task = { request, client: api, timeout: 0 }
     owner.current = api
     running.current = task
@@ -150,7 +164,7 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     if (!voice?.preserveDraft && (!retry || draft === text)) setDraft('')
     setPending(true)
     const sessionId = session.current
-    setTurns(old => [...old, { id: request.requestId, session: sessionId, prompt: text, reply: '' }])
+    setTurns(old => [...old, { id: request.requestId, session: sessionId, prompt: text, reply: '', usedFacts: memory?.usedFacts }])
 
     function fail(reason: unknown) {
       if (running.current !== task) return
@@ -162,12 +176,14 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
         setBoundaries(new Set())
         write('')
         setWarning(explanations[reason])
-        revoked?.(target.runtime, reason)
+        if (!target.direct) revoked?.(target.runtime, reason)
         return
       }
       if (edits.current === revision && reason !== 'cancelled') setDraft(old => old || text)
+      const error = target.direct && reason === 'restricted' ? '尚未授权，请先确认聊天目标。'
+        : target.direct && reason === 'disconnected' ? '模型服务连接已断开。' : explain(reason)
       update(task, turn => reason === 'cancelled'
-        ? { ...turn, stopped: true } : { ...turn, error: explain(reason) })
+        ? { ...turn, stopped: true } : { ...turn, error })
     }
     function refresh() {
       window.clearTimeout(task.timeout)
@@ -206,6 +222,7 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
       if (!resettingNow.current) return
       // A disabled runtime may still own an earlier in-memory context.
       await (owner.current ?? api)?.reset(target)
+      setSessionId(uniqueId())
       owner.current = undefined
       const end = turns.at(-1)
       if (!clear && end) setBoundaries(old => new Set(old).add(end.id))
@@ -218,5 +235,5 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     }
   }
 
-  return { draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice, submitAddress }
+  return { target, draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice, submitAddress }
 }

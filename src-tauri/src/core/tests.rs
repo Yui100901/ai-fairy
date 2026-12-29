@@ -439,6 +439,8 @@ fn a21_v1_pair_migration_opt_in_and_balance_are_independent() {
     let current = change_dsh(0, json!({"dshEnabled":true})).unwrap();
     assert_eq!(profiles.bindings().len(), 3);
     let target = ai_fairy::session::Target {
+        direct: None,
+        session_id: None,
         pet_id: "dsh".into(),
         runtime: ai_fairy::session::Runtime::Dsh,
         generation: current.config.pet(key).generation,

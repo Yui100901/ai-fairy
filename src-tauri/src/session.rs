@@ -40,12 +40,29 @@ pub enum Fault {
     Cancelled,
     Quota,
     Network,
+    Credential,
+    ModelUnavailable,
+    RateLimited,
+    ContextLength,
+    Protocol,
     Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectTarget {
+    pub service_id: String,
+    pub revision: u64,
+    pub model: String,
+    pub persona_revision: u64,
+    pub memory_revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
+    pub session_id: Option<String>,
+    pub direct: Option<DirectTarget>,
     pub pet_id: String,
     pub runtime: Runtime,
     pub generation: u64,
@@ -58,6 +75,40 @@ pub struct Request {
     #[serde(flatten)]
     pub target: Target,
     pub request_id: String,
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+impl Target {
+    fn reusable(&self) -> bool {
+        self.direct.is_some() || self.account_ref.is_some()
+    }
+
+    pub fn recording_only(&self) -> bool {
+        matches!(
+            self.session_id.as_deref(),
+            Some("voice-address" | "voice-draft")
+        )
+    }
+
+    fn valid(&self) -> bool {
+        matches!(self.pet_id.as_str(), "codex" | "antigravity" | "dsh")
+            && !self.recording_only()
+            && self.session_id.as_deref().is_none_or(valid_id)
+            && self.account_ref.as_ref().is_none_or(|id| id.len() <= 128)
+            && self.direct.as_ref().is_none_or(|d| {
+                self.session_id.is_some()
+                    && self.account_ref.is_none()
+                    && valid_id(&d.service_id)
+                    && !d.model.is_empty()
+                    && d.model.len() <= 640
+            })
+    }
 }
 
 pub struct Access {
@@ -103,7 +154,17 @@ struct Slot {
     owner: Option<Target>,
     history: Vec<Exchange>,
     recent: VecDeque<String>,
+    // Tauri may dispatch a synchronous stop/reset ahead of the async send.
+    cancelled: VecDeque<Request>,
+    retired: VecDeque<String>,
     lease: u64,
+}
+
+fn remember<T>(queue: &mut VecDeque<T>, value: T) {
+    queue.push_back(value);
+    if queue.len() > 64 {
+        queue.pop_front();
+    }
 }
 
 impl Slot {
@@ -156,7 +217,7 @@ impl Turn<'_> {
             .get_mut(&self.request.target.pet_id)
             .filter(|s| self.owns(s))
             .ok_or(Fault::Cancelled)?;
-        if self.request.target.account_ref.is_some() {
+        if self.request.target.reusable() {
             self.history.push(Exchange { question, answer });
             if self.history.len() > 6 {
                 self.history.remove(0);
@@ -192,34 +253,32 @@ impl Sessions {
         request: &'a Request,
     ) -> Result<(Turn<'a>, oneshot::Receiver<()>), Fault> {
         let id = &request.request_id;
-        if !matches!(
-            request.target.pet_id.as_str(),
-            "codex" | "antigravity" | "dsh"
-        ) || id.is_empty()
-            || id.len() > 64
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
+        if !request.target.valid() || !valid_id(id) {
             return Err(Fault::Invalid);
         }
         let mut state = self.lock();
         let slot = state.entry(request.target.pet_id.clone()).or_default();
+        if slot.cancelled.contains(request) {
+            return Err(Fault::Cancelled);
+        }
         if slot.active.is_some() {
             return Err(Fault::Busy);
         }
-        if slot.recent.contains(id) {
+        if slot.recent.contains(id)
+            || request
+                .target
+                .session_id
+                .as_ref()
+                .is_some_and(|s| slot.retired.contains(s))
+        {
             return Err(Fault::Stale);
         }
-        if slot.owner.as_ref() != Some(&request.target) || request.target.account_ref.is_none() {
+        if slot.owner.as_ref() != Some(&request.target) || !request.target.reusable() {
             slot.clear();
         }
         slot.owner = Some(request.target.clone());
         slot.lease = slot.lease.wrapping_add(1);
-        slot.recent.push_back(id.clone());
-        if slot.recent.len() > 64 {
-            slot.recent.pop_front();
-        }
+        remember(&mut slot.recent, id.clone());
         let (stop, cancelled) = oneshot::channel();
         slot.active = Some(Active {
             request: request.clone(),
@@ -237,23 +296,46 @@ impl Sessions {
         ))
     }
 
+    pub fn accepts_recording(&self, target: &Target) -> bool {
+        target.valid()
+            && !self.lock().get(&target.pet_id).is_some_and(|slot| {
+                target
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|id| slot.retired.contains(id))
+            })
+    }
+
     pub fn busy(&self, id: &str) -> bool {
         self.lock().get(id).is_some_and(|s| s.active.is_some())
     }
 
     pub fn cancel(&self, request: &Request) {
-        if let Some(s) = self.lock().get_mut(&request.target.pet_id) {
-            if s.active.as_ref().is_some_and(|a| &a.request == request) {
-                s.revoke();
-            }
+        if !request.target.valid() || !valid_id(&request.request_id) {
+            return;
+        }
+        let mut state = self.lock();
+        let slot = state.entry(request.target.pet_id.clone()).or_default();
+        if slot.active.as_ref().is_some_and(|a| &a.request == request) {
+            slot.revoke();
+        } else if !slot.recent.contains(&request.request_id) && !slot.cancelled.contains(request) {
+            remember(&mut slot.cancelled, request.clone());
         }
     }
 
     pub fn reset(&self, target: &Target) {
-        if let Some(s) = self.lock().get_mut(&target.pet_id) {
-            if s.owner.as_ref() == Some(target) {
-                s.clear();
+        if !target.valid() {
+            return;
+        }
+        let mut state = self.lock();
+        let slot = state.entry(target.pet_id.clone()).or_default();
+        if let Some(id) = &target.session_id {
+            if !slot.retired.contains(id) {
+                remember(&mut slot.retired, id.clone());
             }
+        }
+        if slot.owner.as_ref() == Some(target) {
+            slot.clear();
         }
     }
 
@@ -266,7 +348,8 @@ impl Sessions {
     pub fn account_changed(&self, runtime: Runtime, current: Option<&str>) {
         for slot in self.lock().values_mut() {
             if slot.owner.as_ref().is_some_and(|owner| {
-                owner.runtime == runtime
+                owner.direct.is_none()
+                    && owner.runtime == runtime
                     && (current.is_none() || owner.account_ref.as_deref() != current)
             }) {
                 slot.clear();
@@ -284,7 +367,21 @@ impl Sessions {
         &self,
         request: Request,
         text: String,
-        mut driver: impl Driver,
+        driver: impl Driver,
+        current: impl Fn(&Target) -> bool + Send + Sync,
+        emit: impl Fn(String) -> Result<(), Fault> + Send + Sync,
+    ) -> Result<(), Fault> {
+        self.run_prepared(request, text, std::future::ready(Ok(driver)), current, emit)
+            .await
+    }
+
+    // Register before discovery or reading from a system keyring. Dropping
+    // preparation on cancellation can never start a network request.
+    pub async fn run_prepared<D: Driver>(
+        &self,
+        request: Request,
+        text: String,
+        prepare: impl Future<Output = Result<D, Fault>> + Send,
         current: impl Fn(&Target) -> bool + Send + Sync,
         emit: impl Fn(String) -> Result<(), Fault> + Send + Sync,
     ) -> Result<(), Fault> {
@@ -294,6 +391,17 @@ impl Sessions {
         let check = || current(&request.target).then_some(()).ok_or(Fault::Stale);
         check()?;
         let (mut turn, mut cancelled) = self.reserve(&request)?;
+        let mut driver = tokio::select! {
+            biased;
+            _ = &mut cancelled => return Err(Fault::Cancelled),
+            ready = timeout(HANDSHAKE, prepare) => ready.map_err(|_| Fault::Timeout)??,
+        };
+        check()?;
+        let submission = if request.target.direct.is_some() {
+            SILENCE
+        } else {
+            HANDSHAKE
+        };
         let mut answer = String::new();
         let result = tokio::select! {
             biased;
@@ -304,12 +412,12 @@ impl Sessions {
                 if access.account_ref != request.target.account_ref { return Err(Fault::Stale); }
                 check()?;
                 turn.deliver(|| Ok(()))?;
-                timeout(HANDSHAKE,driver.submit(&turn.history,&text)).await.map_err(|_|Fault::Timeout)??;
+                timeout(submission,driver.submit(&turn.history,&text)).await.map_err(|_|Fault::Timeout)??;
                 loop {
                     let event = timeout(SILENCE,driver.next()).await.map_err(|_|Fault::Timeout)??;
                     check()?;
                     match event {
-                        Event::Done if answer.is_empty() => return Err(Fault::Invalid),
+                        Event::Done if answer.trim().is_empty() => return Err(Fault::Invalid),
                         Event::Done => return Ok(()),
                         Event::Text(part) => {
                             if part.is_empty() || answer.len()+part.len()>256*1024 { return Err(Fault::Invalid); }

@@ -1,3 +1,4 @@
+import type { ChatStatus, ConnectionTest, SaveChat } from '../panels/chat/settings/model'
 import { defaultBinding, defaultChat, type ChatBinding, type ChatConfig } from '../panels/chat/binding'
 import type { Dialogue, Grant, Studio, StudioEdit } from '../studio/model'
 import type { Preferences, TtsConfig, Change } from '../voice/tts'
@@ -60,6 +61,9 @@ export type Patch = Partial<Pick<Profile,
 export type Recovery = 'defaults' | 'backup'
 
 export interface ProfileApi {
+  saveChat?: SaveChat
+  chatStatus?(): Promise<ChatStatus>
+  testChat?(revision: number, test: ConnectionTest): Promise<void>
   editStudio?(revision: number, edit: StudioEdit): Promise<Snapshot>
   saveTts?(config: TtsConfig, change?: Change): Promise<Snapshot>
   list(): Promise<Snapshot>

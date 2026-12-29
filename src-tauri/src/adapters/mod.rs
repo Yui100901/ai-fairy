@@ -1,6 +1,7 @@
 //! Local CLI discovery and capability checks. The caller can select a runtime and the depth of the
 //! check, never an executable, working directory, protocol message or prompt.
 pub(crate) mod bridge;
+pub(crate) mod chat;
 mod discovery;
 mod installations;
 pub(crate) mod locations;

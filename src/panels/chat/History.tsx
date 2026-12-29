@@ -2,7 +2,10 @@ import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import type { Profile } from '../../profiles/model'
 import { readable, type Turn } from './useConversation'
 
+import { Remember } from './memory/Remember'
+
 interface Props {
+  remember?: boolean
   pet: Profile
   turns: Turn[]
   boundaries: Set<string>
@@ -12,7 +15,7 @@ interface Props {
   read?: (turn: Turn) => void
 }
 
-export function History({ pet, turns, boundaries, pending, disabled, retry, read }: Props) {
+export function History({ remember, pet, turns, boundaries, pending, disabled, retry, read }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const latest = turns.at(-1)
@@ -36,6 +39,11 @@ export function History({ pet, turns, boundaries, pending, disabled, retry, read
         const streaming = pending && turn === latest
         return <Fragment key={turn.id}>
           <p className="chat-question" dir="auto">{turn.prompt}</p>
+          {remember && readable(turn, streaming) && !pending && <Remember pet={pet} prompt={turn.prompt} />}
+          {readable(turn, streaming) && !!turn.usedFacts?.length && <details className="chat-facts">
+            <summary>已采用 {turn.usedFacts.length} 条记忆</summary>
+            {turn.usedFacts.map((text, i) => <p key={i}>{text}</p>)}
+          </details>}
           {turn.reply && <Reply text={turn.reply}
             read={read && readable(turn, streaming) ? () => read(turn) : undefined} />}
           {streaming && <p className="chat-progress">{turn.reply ? '正在回复…' : '正在思考…'}</p>}

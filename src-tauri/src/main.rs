@@ -2,9 +2,11 @@
 
 mod adapters;
 mod core;
+mod credentials;
 mod desktop;
 mod follow;
 mod packs;
+mod private_memory;
 mod tts;
 mod voice;
 
@@ -26,6 +28,8 @@ fn main() {
         .manage(tauri::async_runtime::Mutex::new(()))
         .manage(ai_fairy::session::Sessions::default())
         .manage(tts::Tts::default())
+        .manage(core::chat::Keyring::default())
+        .manage(core::chat::context::Previews::default())
         .manage(adapters::Processes::default())
         .manage(adapters::watch::Watches::default())
         .manage(adapters::work::Work::default())
@@ -35,6 +39,9 @@ fn main() {
                 .set_dsh_enabled(profiles.dsh_enabled());
             app.state::<adapters::Processes>()
                 .set_dsh_balance_enabled(profiles.dsh_balance_enabled());
+            let memory = private_memory::Memory::new(app.path().app_local_data_dir()?);
+            profiles.sync_private(&memory);
+            app.manage(memory);
             app.manage(profiles);
             app.manage(voice::Voice::new(
                 app.path().app_local_data_dir()?.join("voice"),
@@ -100,6 +107,12 @@ fn main() {
             core::update_group,
             core::studio::edit_studio,
             core::speech::generate_line_audio,
+            core::chat::save_chat,
+            core::chat::test_chat,
+            core::chat::chat_status,
+            core::chat::context::private_profile,
+            core::chat::context::edit_private,
+            core::chat::context::preview_chat,
             core::speech::save_tts,
             core::speech::tts_status,
             core::speech::synthesize_tts,

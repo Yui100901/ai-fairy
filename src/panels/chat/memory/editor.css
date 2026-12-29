@@ -1,0 +1,21 @@
+.private-editor { min-width: 0; overflow-wrap: anywhere; }
+.private-editor section { margin-top: 14px; }
+.private-editor h4 { margin: 0; font-size: 14px; color: #283d53; }
+.private-editor article { padding: 12px 0 6px; border-top: 1px solid #e4e8ef; }
+.private-editor article small { display: block; color: #617185; line-height: 1.65; }
+.editor .private-editor p.private-text { color: #27364a; white-space: pre-wrap; margin: 5px 0; font-size: 14px; }
+.editor .private-editor label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 10px 0; font-size: 13px; }
+.editor .private-editor label.private-check { display: flex; justify-content: flex-start; gap: 6px; }
+.private-editor input:not([type=checkbox]), .private-editor textarea {
+  width: 100%; min-width: 0; box-sizing: border-box; font: inherit; color: inherit;
+  background: #f9fafc; border: 1px solid #d7dfeb; border-radius: 10px; padding: 8px 10px;
+}
+.private-editor textarea { resize: vertical; line-height: 1.5; }
+.private-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0; }
+.private-editor button { color: var(--accent, #216b5e); background: var(--tint, #e4f1ec); padding: 7px 10px; border-radius: 10px; }
+.private-editor button.private-primary { color: #fff; background: #216b5e; }
+.private-editor button.private-danger { color: #953e30; background: #fff1e8; }
+.private-editor button:disabled { opacity: .5; cursor: default; }
+.private-review { flex: 1 0 100%; min-width: 0; padding: 8px 12px; box-sizing: border-box; border-radius: 10px; background: #f3f6fa; }
+.editor .private-editor [role=alert] { color: #953e30; }
+.editor .private-editor [role=status] { color: #216b5e; }

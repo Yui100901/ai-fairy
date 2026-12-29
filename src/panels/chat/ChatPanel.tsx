@@ -1,9 +1,12 @@
+import { Review } from './memory/Review'
+import { destination, TargetNotice, type Destination } from './Target'
+import type { ModelSettings } from './settings/model'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { PetId } from '../../preview/model'
 import { appNames, type Profile } from '../../profiles/model'
 import { PackFairy } from '../../appearance/PackFairy'
 import { createDemo, type ChatApi, type ChatTarget } from './api'
-import { readable, tooLong, useConversation } from './useConversation'
+import { readable, tooLong, useConversation, type Turn } from './useConversation'
 import { History } from './History'
 import type { VoiceApi } from '../../voice/api'
 import { useMicrophone, type Microphone } from '../../voice/useMicrophone'
@@ -16,6 +19,7 @@ interface Focus { petId: PetId; serial: number }
 export type ChatActivity = 'thinking' | 'done' | 'failed' | 'clear'
 
 interface Controls {
+  modelSettings?: ModelSettings
   revoked?: (runtime: PetId, reason: 'signedOut' | 'stale') => void
   notices?: Partial<Record<PetId, string>>
   diagnose?: (runtime: PetId) => void
@@ -65,6 +69,7 @@ function Dialog({
   const { stopChat } = speech
   const address = useAddressing(pets, mic, open, !!api, epochs, enabled)
   const review = address.review
+  const routes = pets.map(p => destination(p, controls.modelSettings?.snapshot.chat))
 
   useLayoutEffect(() => {
     if (!open) {
@@ -94,11 +99,11 @@ function Dialog({
       }}>
       {active && focus && <div className="chat-bar">
         <div role="group" aria-label={review ? "选择点名对象" : "选择聊天对象"} className="chat-choices">
-          {pets.map(pet => (
+          {pets.map((pet, index) => (
             <button key={pet.id} className={pet.appearance} aria-pressed={(review ? review.selected : active.id) === pet.id}
               onClick={() => review ? address.choose(pet.id) : select({ origin: focus, id: pet.id })}>
               <PackFairy size={40} petId={pet.appearance} packId={pet.packId} pose="idle" />
-              <span><bdi title={pet.name}>{pet.name}</bdi><small>{appNames[pet.runtime]}</small></span>
+              <span><bdi title={pet.name}>{pet.name}</bdi><small>{routes[index]!.label}</small></span>
             </button>
           ))}
         </div>
@@ -113,17 +118,20 @@ function Dialog({
       {open && speech.chatError && <div role="status" className="chat-notice">{speech.chatError}</div>}
       <VoiceStatus mic={mic} />
       {active && mic.available && <AddressEntry active={active} mic={mic} address={address} pets={pets} />}
-      {pets.map(pet => {
-        const target = {
-          petId: pet.id, runtime: pet.runtime, generation: pet.generation, accountRef: pet.accountRef,
-        }
-        return <Conversation key={JSON.stringify([target, epochs?.[pet.runtime]])} target={target} pet={pet} {...controls}
+      {pets.map((pet, index) => {
+        const route = routes[index]!
+        const { target, kind } = route
+        const available = !route.error && (kind === 'official' ? enabled?.[pet.runtime] === true
+          : kind === 'direct' && target.direct && pet.chat?.authorized && controls.modelSettings &&
+            !controls.modelSettings.preview && !controls.modelSettings.readOnly)
+        const key = JSON.stringify([kind, target, kind === 'official' ? epochs?.[pet.runtime] : null])
+        return <Conversation key={key} route={route} target={target} pet={pet} {...controls}
           mic={mic} speech={speech} address={address} visible={!mic.view?.address && (review ? review.selected === pet.id : active?.id === pet.id)}
           onAddressSent={() => {
             address.dismiss()
             if (focus) select({ origin: focus, id: pet.id })
           }}
-          api={enabled?.[pet.runtime] === true ? api : undefined} />
+          api={available ? api : undefined} />
       })}
     </dialog>
   )
@@ -132,12 +140,13 @@ function Dialog({
 // Keep each binding mounted even while its transcript is hidden. Practice
 // gets an independent client, draft, and history, never an automatic fallback.
 function Conversation({
-  pet, target, visible, api, onActivity, mic, speech, address, onAddressSent, ...controls
+  pet, target, route, visible, api, onActivity, mic, speech, address, onAddressSent, ...controls
 }: Controls & AudioControls & {
   pet: Profile
   address: ReturnType<typeof useAddressing>
   onAddressSent: () => void
   target: ChatTarget
+  route: Destination
   visible: boolean
   api?: ChatApi
 }) {
@@ -174,20 +183,22 @@ function Conversation({
 
   if (!visible) return null
   if (address.review) return <AddressDraft pet={pet} review={address.review} thread={live}
-    ready={!!api} cancel={address.dismiss} sent={onAddressSent} />
+    label={route.label} ready={!!api} cancel={address.dismiss} sent={onAddressSent} />
   return <Thread key={practicing ? 'demo' : 'live'} pet={pet}
-    thread={thread} demo={practicing} mic={mic} speech={speech} {...controls}
+    thread={thread} route={route} demo={practicing} mic={mic} speech={speech} {...controls}
     toggle={api ? undefined : () => setDemo(!demo)} />
 }
 
 function Thread({
-  pet, thread, demo, toggle, diagnose, openOfficial, notices, mic, speech,
+  pet, thread, demo, route, modelSettings, toggle, diagnose, openOfficial, notices, mic, speech,
 }: Controls & AudioControls & {
   pet: Profile
   thread: ReturnType<typeof useConversation>
   demo: boolean
+  route: Destination
   toggle?: () => void
 }) {
+  const [review, reviewFor] = useState<{ text: string; retry?: Turn }>()
   const [confirm, setConfirm] = useState(false)
   const [automatic, setAutomatic] = useState(false)
   const [launch, setLaunch] = useState<'busy' | 'failed'>()
@@ -207,23 +218,30 @@ function Thread({
     mic.cancel(pet.id)
     speech.stopChat(pet.id)
     setAutomatic(false)
+    reviewFor(undefined)
     return thread.reset(clear)
   }
   const reading = !mic.view && !resetting && turns.some((turn, i) => readable(turn, pending && i === turns.length - 1))
     ? speech.options(pet) : undefined
   const oversize = tooLong(draft)
   const disabled = !!toggle && !demo
-  const canSend = !disabled && !pending && !resetting && !warning && !confirm
-  const allowSend = canSend && !!pet.accountRef && !demo && !draft
-  const submit = () => {
-    if (canSend && !composing.current) void send()
+  const official = route.kind === 'official'
+  const canSend = !disabled && !pending && !resetting && !warning && !confirm && !review
+  const direct = !demo && route.kind === 'direct' && route.target.direct
+  const allowSend = canSend && !!(direct || pet.accountRef) && !demo && !draft
+  const submit = (retry?: Turn) => {
+    const text = retry?.prompt ?? draft
+    if (!canSend || composing.current || tooLong(text) || !text.trim()) return
+    if (direct && direct.memoryRevision) reviewFor({ text, retry })
+    else void send(retry)
   }
 
   return (
     <section className="chat-thread" aria-label={pet.name + '的对话'}>
       <div className="chat-tools">
-        <span>{demo ? '离线演示' : pet.accountRef ? '已绑定账号' : '当前 CLI 登录'}
-          {!demo && !disabled && <small>{pet.accountRef ? ' · 最多附带最近 6 轮' : ' · 每条独立发送'}</small>}
+        <span>{demo ? '离线演示' : !official ? (route.kind === 'off' ? '聊天已关闭' : '模型直连')
+          : pet.accountRef ? '已绑定账号' : '当前 CLI 登录'}
+          {official && !demo && !disabled && <small>{pet.accountRef ? ' · 最多附带最近 6 轮' : ' · 每条独立发送'}</small>}
         </span>
         <button disabled={disabled || resetting || confirm} onClick={() => void reset(false)}>
           新建会话
@@ -232,19 +250,20 @@ function Thread({
           清空本地历史
         </button>
       </div>
+      {!demo && <TargetNotice route={route} settings={modelSettings} pet={pet} />}
       {confirm ? (
         <div className="chat-notice" role="alert">
-          <span>清空与{pet.name}的本地历史并停止回复？未发草稿会保留，官方历史不受影响。</span>
+          <span>清空与{pet.name}的本地历史并停止回复？未发草稿会保留，长期记忆和服务端记录不受影响。</span>
           <button onClick={() => setConfirm(false)}>取消</button>
           <button onClick={() => { setConfirm(false); void reset(true) }}>确认清空</button>
         </div>
       ) : toggle ? (
         <div className="chat-notice">
           <span>{demo ? '使用固定回复，不发送给官方程序，不消耗额度。'
-            : notices?.[pet.runtime] ?? '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
+            : !official ? '可单独体验离线演示。' : notices?.[pet.runtime] ?? '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
           <div className="chat-options">
-            {!demo && diagnose && <button onClick={() => diagnose(pet.runtime)}>重新检测</button>}
-            {!demo && pet.runtime !== 'dsh' && openOfficial && <button disabled={launch === 'busy'} onClick={() => void open()}>打开原应用</button>}
+            {official && !demo && diagnose && <button onClick={() => diagnose(pet.runtime)}>重新检测</button>}
+            {official && !demo && pet.runtime !== 'dsh' && openOfficial && <button disabled={launch === 'busy'} onClick={() => void open()}>打开原应用</button>}
             <button onClick={toggle}>{demo ? '退出演示' : '离线演示'}</button>
           </div>
         </div>
@@ -252,8 +271,15 @@ function Thread({
       {reading?.hint && (reading.available || !speech.chatError) &&
         <div className="chat-notice"><span>{reading.hint}</span></div>}
       <History pet={pet} turns={turns} boundaries={thread.boundaries} pending={pending}
-        disabled={disabled} retry={canSend ? send : undefined}
+        disabled={disabled} retry={canSend ? submit : undefined}
+        remember={!!direct && !disabled && !!modelSettings && !modelSettings.preview}
         read={reading?.available ? turn => speech.read(pet, turn) : undefined} />
+      {review && !disabled && !confirm && <Review target={thread.target} prompt={review.text}
+        cancel={() => reviewFor(undefined)}
+        confirm={use => {
+          reviewFor(undefined)
+          if (review.retry || review.text === draft) void send(review.retry, undefined, use)
+        }} />}
       <div className="chat-composer">
         {warning && <p role="alert">{warning}</p>}
         {launch === 'failed' && <p role="alert">无法启动{appNames[pet.runtime]}，请手动打开官方程序。</p>}
@@ -261,7 +287,7 @@ function Thread({
         <div className="chat-write">
           <textarea aria-label={'写给' + pet.name} autoComplete="off" spellCheck={false}
             rows={2} placeholder={disabled ? '可以先写草稿' : '写给' + pet.name + '…'}
-            value={draft} onChange={event => write(event.currentTarget.value)}
+            value={draft} onChange={event => { reviewFor(undefined); write(event.currentTarget.value) }}
             onBlur={() => { composing.current = false }}
             onCompositionStart={() => { composing.current = true }}
             onCompositionEnd={() => { composing.current = false }}
@@ -271,21 +297,23 @@ function Thread({
               event.preventDefault()
               if (!event.repeat) submit()
             }} />
-          {mic.available && <VoiceButton mic={mic} locked={resetting || confirm}
+          {mic.available && <VoiceButton mic={mic} locked={resetting || confirm || !!review}
             allowSend={automatic && allowSend}
-            destination={() => ({ label: pet.name + ' · ' + appNames[pet.runtime], ...thread.prepareVoice() })} />}
+            destination={() => ({ label: pet.name + ' · ' + route.label, ...thread.prepareVoice(disabled || demo ? {
+              petId: pet.id, generation: pet.generation, runtime: pet.runtime, accountRef: null, sessionId: 'voice-draft',
+            } : undefined) })} />}
           {pending
             ? <button className="chat-stop" onClick={() => void stop()}>停止回复</button>
-            : <button disabled={!canSend || !draft.trim() || oversize} onClick={submit}>
+            : <button disabled={!canSend || !draft.trim() || oversize} onClick={() => submit()}>
               {demo ? '模拟发送' : '发送'}
             </button>}
         </div>
         <div className="chat-hint">
           <span>{demo ? '演示与正式对话分开保存，退出应用后清除。'
-            : '发送可能消耗当前账号的订阅额度或余额。'}</span>
+            : !official ? '按所选模型服务计费。' : '发送可能消耗当前账号的订阅额度或余额。'}</span>
           {mic.available && <label title="已绑定账号、在线且没有其他草稿时生效">
             <input type="checkbox" checked={automatic && allowSend} disabled={!allowSend || !!mic.view}
-              onChange={event => setAutomatic(event.currentTarget.checked)} />松手即发
+              onChange={event => setAutomatic(event.currentTarget.checked)} />松手即发{direct && !!direct.memoryRevision && '（不带记忆及历史）'}
           </label>}
           <span>Shift + Enter 换行</span>
         </div>
