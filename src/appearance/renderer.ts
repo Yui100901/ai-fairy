@@ -1,7 +1,7 @@
 import { ACTION_ID, type ActionId } from './actionProtocol'
 import type { Track } from './duetClock'
 import { isDuet, type DuetAction } from './duetCatalog'
-import type { PlaybackSettings } from './model3d'
+import type { ModelSample, ModelTake, PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
 import type { RenderFrame } from './frame'
@@ -23,6 +23,7 @@ export interface VisualInput {
   track?: Track
   candidate?: number
   modelSettings?: PlaybackSettings
+  modelSample?: ModelSample
 }
 
 export interface Viewport {
@@ -35,6 +36,7 @@ export interface Selection {
   history: Map<string, number>
   selected?: Candidate
   modelFailure?: string
+  take?: ModelTake
 }
 
 export interface RenderContext extends Viewport {
@@ -50,6 +52,7 @@ export interface RenderContext extends Viewport {
   track?: Track
   candidate?: number
   modelSettings?: PlaybackSettings
+  modelSample?: ModelSample
   selection: Selection
   signal: AbortSignal
   invalidate(): void
@@ -65,6 +68,7 @@ export interface RenderContext extends Viewport {
 export interface ModelUpdate extends Viewport {
   action: Action
   modelSettings?: PlaybackSettings
+  modelSample?: ModelSample
 }
 
 export interface Player {
@@ -174,6 +178,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         track: kind === 'pack' && purpose === 'wardrobe' ? input.track : undefined,
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
         modelSettings: kind === 'pack' ? playbackSettings(input) : undefined,
+        modelSample: kind === 'pack' && purpose === 'wardrobe' ? input.modelSample : undefined,
         candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
         notice(message) { if (current()) events.notice?.(message) },
         rejectModel(reason) { if (current()) modelFailure(reason) },
@@ -219,7 +224,9 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
       const newRound = input?.round !== next.round || input?.sourceId !== next.sourceId
       const atomicChange = !!(input?.action && ACTION_ID.test(input.action)) || !!(next.action && ACTION_ID.test(next.action))
-      const actionChanged = !input || newRound || modeChanged || (next.action ?? next.pose) !== (input.action ?? input.pose)
+      const mappingChanged = atomicChange && (input?.modelSettings?.clips !== next.modelSettings?.clips
+        || input?.modelSettings?.previewClip !== next.modelSettings?.previewClip)
+      const actionChanged = !input || mappingChanged || newRound || modeChanged || (next.action ?? next.pose) !== (input.action ?? input.pose)
         || next.candidate !== input.candidate || next.plan !== input.plan || next.track !== input.track
       // A different quality budget can rescue a failed model. Healthy
       // scenes still switch quality in place without losing their clock.
@@ -227,6 +234,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         !!playbackSettings(input)?.lightweight !== !!playbackSettings(next)?.lightweight
       if (resourceChanged || retryModel || input?.modelSettings?.mode !== next.modelSettings?.mode) modelFailure()
       const changed = resourceChanged || actionChanged || (presentationChanged && !shared)
+        || input?.modelSample !== next.modelSample
         || input?.modelSettings !== next.modelSettings || input?.pose !== next.pose
         || input?.appearance !== next.appearance || view?.size !== viewport.size
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
@@ -243,6 +251,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       if (canUpdate && active?.player?.update?.({
         ...viewport, action: standard(next.action, next.pose),
         modelSettings: playbackSettings(next),
+        modelSample: next.purpose === 'wardrobe' ? next.modelSample : undefined,
       })) return
       if (resourceChanged || actionChanged) {
         selection = { history: resourceChanged ? new Map() : selection.history,

@@ -473,5 +473,29 @@ impl Shelf {
     }
 }
 
+impl Packs {
+    /// Only export the original, portable v1 definition. A linked library would
+    /// silently embed its dependencies and include unavailable local sources.
+    pub(super) fn write_public_actions(
+        &self,
+        path: &Path,
+        id: &str,
+        revision: u64,
+    ) -> Result<String, String> {
+        let bytes = {
+            let shelf = self.shelf()?;
+            if shelf.revision() != revision {
+                return Err("目录已变化，请重新选择".into());
+            }
+            let source = shelf.sources.get(id).ok_or("找不到此动作库")?;
+            editable(&source.library.id).map_err(|_| "请先复制为自定义库并发布")?;
+            encoded(&source.library)?
+        };
+        self.publish(path, "Actions", |out| {
+            fs::write(out.join("actions.json"), &bytes).map_err(|_| "无法写入动作库".to_string())
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests;

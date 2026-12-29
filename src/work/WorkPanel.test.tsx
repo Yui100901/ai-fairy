@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mark } from '../../scripts/work-signal.mjs'
 import { FloatingPet, Workbench } from '../App'
+import { builtinSnapshot } from '../appearance/catalog'
 import { pets, type PetId } from '../preview/model'
 import { defaults, type Profile } from '../profiles/model'
 import { useWork, WorkDemo, WorkPanel, WorkTarget, type WorkApi } from './WorkPanel'
@@ -331,7 +332,10 @@ it('yields simulation to touch, drag and recording, then resumes only unexpired 
   expect(screen.queryByRole('button', { name: '忙碌' })).toBeNull()
   expect(row().getByRole('status').textContent).toContain('模拟状态')
   close()
-  openDemo()
+  invoke.mockResolvedValueOnce(builtinSnapshot({ entry: 'demo' }))
+  await act(async () => openDemo())
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('query_action_catalog', { filter: { entry: 'demo' } })
+  invoke.mockClear()
   demoAction('忙碌')
   expect(message()).toBe('')
   expect(card().getByRole('status').textContent).toContain('工作进行中')

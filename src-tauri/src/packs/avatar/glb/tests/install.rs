@@ -94,6 +94,121 @@ fn write_mixed(root: &std::path::Path) -> (Vec<u8>, Value) {
     (data, appearance)
 }
 
+impl Packs {
+    pub(crate) fn solo_model_fixture(
+        &self,
+        kind: &str,
+        permission: Option<bool>,
+    ) -> (String, Vec<u8>) {
+        let source = tempdir().unwrap();
+        let root = source.path();
+        let (mut doc, mut bin) = if kind == "vrm" {
+            let (doc, bin, _) = humanoid();
+            (doc, bin)
+        } else {
+            triangle()
+        };
+        let file = match kind {
+            "mixed" => {
+                let (_, mut appearance) = write_mixed(root);
+                appearance["poster"] = json!("still.png");
+                fs::write(root.join("art/appearance.json"), appearance.to_string()).unwrap();
+                add_motion(&mut doc, &mut bin);
+                let animation = doc["animations"][0].clone();
+                doc["animations"] = json!([animation, animation]);
+                root.join("art/figure.glb")
+            }
+            "vrm" => root.join("subject.vrm"),
+            _ => root.join("subject.glb"),
+        };
+        if let Some(allowed) = permission {
+            if kind == "vrm" {
+                doc["extensions"]["VRMC_vrm"]["meta"]["allowRedistribution"] = json!(allowed);
+            } else {
+                doc["asset"]["extras"] = json!({"author":"Creator","allowRedistribution":allowed});
+            }
+        }
+        let data = encode(&doc.to_string(), &bin);
+        fs::write(&file, &data).unwrap();
+        let preview = if kind == "mixed" {
+            self.stage(root, Kind::Folder)
+        } else {
+            self.stage(&file, Kind::Model)
+        }
+        .unwrap();
+        let id = preview.info.pack_id;
+        self.finish(&id, true).unwrap();
+        assert!(self.export(&id, root).is_err());
+        (id, data)
+    }
+}
+
+#[test]
+fn v3_binds_clip_zero_and_rejects_a_stale_model_handle_after_reinstallation() {
+    let home = tempdir().unwrap();
+    let source = tempdir().unwrap();
+    let root = source.path();
+    let (_, mut appearance) = write_mixed(root);
+    let (mut doc, mut bin) = triangle();
+    doc["nodes"][0]["name"] = json!("hand");
+    add_motion(&mut doc, &mut bin);
+    let data = encode(&doc.to_string(), &bin);
+    fs::write(root.join("art/figure.glb"), &data).unwrap();
+    appearance.as_object_mut().unwrap().remove("assets");
+    appearance.as_object_mut().unwrap().remove("actions");
+    fs::write(root.join("art/appearance.json"), appearance.to_string()).unwrap();
+    fs::write(root.join("manifest.json"),json!({"format":"ai-fairy","schemaVersion":3,"name":"Solo","appearance":"art/appearance.json",
+    "actionLibrary":"library.json","actionBindings":"bindings.json"}).to_string()).unwrap();
+    fs::write(
+        root.join("library.json"),
+        include_bytes!("../../../../../../schemas/ai-fairy-actions-v1.sample.json"),
+    )
+    .unwrap();
+    let binding = json!({"picnic:bite":[{"clip":0,"inMs":100,"outMs":1200,"markers":[
+        {"id":"catch","atMs":450,"node":"hand"},{"id":"end","atMs":1100,"node":"missing"}
+    ]}]});
+    fs::write(root.join("bindings.json"), binding.to_string()).unwrap();
+    let packs = Packs::new(home.path().into());
+    let mut previous = None;
+    for _ in 0..2 {
+        let id = packs.stage(root, Kind::Folder).unwrap().info.pack_id;
+        packs.finish(&id, true).unwrap();
+        let plan = serde_json::to_value(
+            packs
+                .atomic_plan(&id, "picnic:bite", false, None, None)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(plan["candidates"], json!([]));
+        let model = &plan["modelBinding"];
+        assert_eq!(model["packId"], id);
+        let first = &model["slots"][0];
+        assert_eq!(first["action"], "picnic:bite");
+        let clip = &first["clips"][0];
+        assert_eq!(clip["index"], 0);
+        assert_eq!(clip["cut"]["inMs"], 100);
+        assert_eq!(clip["cut"]["markers"][0]["node"], "hand");
+        assert!(clip["cut"]["markers"][1].get("node").is_none());
+        let revision = model["revision"].as_str().unwrap();
+        assert_eq!(
+            packs.bound_model(&id, 0, false, Some(revision)).unwrap(),
+            data
+        );
+        if previous.is_some() {
+            assert!(packs
+                .bound_model(&id, 0, false, previous.as_deref())
+                .is_err())
+        }
+        previous = Some(revision.to_owned());
+    }
+    for (key, value) in [("clip", 1), ("inMs", 1199), ("outMs", 2600)] {
+        let mut invalid = binding.clone();
+        invalid["picnic:bite"][0][key] = json!(value);
+        fs::write(root.join("bindings.json"), invalid.to_string()).unwrap();
+        assert!(packs.stage(root, Kind::Folder).is_err());
+    }
+}
+
 #[test]
 fn mixed_v2_keeps_independent_image_animation_and_composition_but_cannot_be_reshared() {
     let home = tempdir().unwrap();

@@ -54,6 +54,19 @@ pub(super) fn notify(window: &WebviewWindow, revision: u64, removed: Option<Stri
     let _ = window.emit("action-catalog-changed", Change { revision, removed });
 }
 
+/// An advisory, side-effect-free preview. No desktop session can be started
+/// from the returned data. The editor can also inspect unpublished drafts.
+#[tauri::command]
+pub(crate) fn inspect_action(
+    window: WebviewWindow,
+    library: ai_fairy::actions::Library,
+    action: String,
+    materials: Vec<ai_fairy::timeline::preview::Material>,
+) -> Result<ai_fairy::timeline::preview::Projection, String> {
+    main_only(window.label())?;
+    ai_fairy::timeline::preview::project(&library, &action, materials)
+}
+
 #[tauri::command]
 pub(crate) fn query_action_catalog(
     window: WebviewWindow,
@@ -218,18 +231,7 @@ pub(crate) async fn export_action_library(
         };
         let path = folder.into_path().map_err(|_| "仅支持本地目录")?;
         let packs = window.state::<Packs>();
-        let shelf = packs.shelf()?;
-        if shelf.revision() != revision {
-            return Err("目录已变化，请重新选择".into());
-        }
-        let source = shelf.sources.get(&id).ok_or("找不到此动作库")?;
-        let bytes = serde_json::to_vec(&source.library).map_err(|_| "无法编码动作库")?;
-        packs
-            .publish(&path, "Actions", |out| {
-                std::fs::write(out.join("actions.json"), &bytes)
-                    .map_err(|_| "无法写入动作库".to_string())
-            })
-            .map(Some)
+        packs.write_public_actions(&path, &id, revision).map(Some)
     })
     .await
     .map_err(|_| "无法导出动作库")?

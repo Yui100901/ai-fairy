@@ -1,5 +1,6 @@
 //! Window-independent coordinator. All times are supplied by the same host clock.
 mod plan;
+pub mod preview;
 use crate::social::Ack;
 pub use plan::{inspect, Actor, Choice, Cue, Error, Part, Plan};
 use std::collections::{BTreeMap, BTreeSet};

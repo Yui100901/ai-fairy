@@ -178,6 +178,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
   const [duetOpen, setDuetOpen] = useState(false)
+  const [story, setStory] = useState(0)
   const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' }>()
   const editing = editor?.pet
   const [studioOpen, setStudioOpen] = useState(false)
@@ -356,7 +357,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             onHead={id => { if (link.active) lines.trigger(id, 'head') }}
             disabled={demoDisabled || duetOpen || !!playPanel} unavailable={unavailable || !!duetBusy.length}
             reduced={lifeConfig?.reduced} preview={!host}
-            open={action => action === 'duet' ? setDuetOpen(true) : setPlayPanel(action)} />
+            open={(action, initial = 0) => {
+              if (action === 'duet') { setStory(initial); setDuetOpen(true) }
+              else setPlayPanel(action)
+            }} />
           {Object.entries(local).map(([id, preview]) => <PreviewTimer key={id} preview={preview} />)}
         </CoveredPreviews.Provider>}
       </HousePanel>
@@ -417,7 +421,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
       {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
-      {duetOpen && !duetBlocked && <DuetStage pets={cast} occupied={duetBusy}
+      {duetOpen && !duetBlocked && <DuetStage pets={cast} occupied={duetBusy} initial={story}
         reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
       {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}

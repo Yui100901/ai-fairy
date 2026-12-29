@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Fairy } from './Fairy'
+import { Fairy, WardrobeFrame } from './Fairy'
+import type { Plan } from './pack'
 import { getFrame } from './frame'
 import { autoView } from './model3d'
 import { finishDiagnostics, startDiagnostics } from './diagnostics'
@@ -54,6 +55,37 @@ afterEach(() => {
   invoke.mockReset()
 })
 const reads = () => invoke.mock.calls.filter(([name]) => name === 'read_pack_model')
+
+it('passes the model revision, seeks without restarting and retires the previous round on replay', async () => {
+  const one = { ...scene(true), seek: vi.fn() }
+  const two = { ...scene(true), seek: vi.fn() }
+  openScene.mockResolvedValueOnce(one).mockResolvedValueOnce(two)
+  const plan: Plan = {
+    ...base, model: { ...model, type: 'glb', animations: [{ name: '', duration: 1 }] },
+    requestedAction: 'picnic:bite', resolvedAction: 'core:idle', idleStillId: null,
+    modelBinding: { revision: 'model-v1', packId: 'p', slots: [{ action: 'picnic:bite', clips: [
+      { index: 0, weight: 1, cut: { mode: 'hold', markers: [], inMs: 100, outMs: 800 } },
+    ] }] },
+  }
+  const sample = (round: number, elapsedMs: number) =>
+    <WardrobeFrame packId="p" size={140} plan={plan} round={round} action="picnic:bite" modelSample={{ elapsedMs }} />
+  const view = render(sample(1, 123))
+  await run()
+  expect(reads()).toEqual([['read_pack_model', { packId: 'p', assetId: 0, revision: 'model-v1' }]])
+  expect(one.seek).toHaveBeenCalledWith({ elapsedMs: 123 })
+  view.rerender(sample(1, 450))
+  await run(2000)
+  expect(one.seek).toHaveBeenCalledTimes(2)
+  expect(one.seek).toHaveBeenLastCalledWith({ elapsedMs: 450 })
+  expect(one.dispose).not.toHaveBeenCalled()
+  view.rerender(sample(2, 0))
+  await run()
+  expect(one.dispose).toHaveBeenCalledOnce()
+  expect(two.seek).toHaveBeenCalledWith({ elapsedMs: 0 })
+  view.unmount()
+  expect(two.dispose).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
 
 it('loads only the selected model and keeps a still scene through resize, action and view changes', async () => {
   const instance = scene()

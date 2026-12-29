@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { Fairy } from '../appearance/Fairy'
 import { actionNames, type Action } from '../appearance/actions'
-import { actionName, feedback, shortcutIds, type Shortcut } from '../pet/Play'
+import { feedback, type Shortcut } from '../pet/Play'
 import { describe, type Reaction } from '../pet/reactions'
 import type { CardPreview } from '../preview/usePreview'
 import { petLabel, type Profile } from '../profiles/model'
@@ -9,7 +9,9 @@ import { actionPose, type Cue } from '../studio/scenes'
 import { WorkDemo, type useWork } from '../work/WorkPanel'
 import { useStill } from './Playroom'
 import type { usePaper } from './Paper'
-import { mailScore, starMail, type Score } from './score'
+import { fits, mail, registered, type DemoEntry } from './demoCatalog'
+import { DemoLibrary, useDemoDirectory } from './DemoLibrary'
+import { legacyKeys, mailScore, type Score } from './score'
 import { ScorePreview } from './ScorePreview'
 import './demo.css'
 
@@ -61,13 +63,12 @@ interface Props {
   unavailable: boolean
   reduced?: boolean
   preview: boolean
-  open(action: 'sling' | 'gather' | 'duet'): void
+  open(action: 'sling' | 'gather' | 'duet', story?: number): void
   link: ReturnType<typeof useDemoLink>
   work: ReturnType<typeof useWork>['demo']
 }
 
 type Take = { action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction }
-const poses = Object.entries(actionNames).filter(([key]) => key !== 'touched' && key !== 'sleep')
 
 export function ActionDemo({ pets, selection, previews, paper, cues, effects, onHead,
   disabled, unavailable, reduced, preview, open, link, work }: Props) {
@@ -76,6 +77,13 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const [score, stage] = useState<Score>()
   const [turn, advance] = useState(0)
   const [pose, select] = useState<Action>('happy')
+  const directory = useDemoDirectory(link.identity)
+  const poses = directory.snapshot.items.flatMap(item => {
+    const key = legacyKeys.get(item.actionId)
+    return item.sourceKind === 'builtin' && item.entries.includes('demo') && item.kind === 'atom' &&
+      key && key !== 'touched' && key !== 'sleep' && Object.hasOwn(actionNames, key)
+      ? [[key, item.name] as const] : []
+  })
   const still = useStill(reduced)
   const count = cast.length
   const asleep = cast.some(p => previews[p.id]!.state.sleeping)
@@ -84,7 +92,8 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const playing = !!paper.ball
   const ready = !locked && !playing && !unavailable && !take
   useLayoutEffect(() => { perform(undefined); stage(undefined) }, [link.identity, link.active, disabled, playing])
-  useLayoutEffect(() => { if (unavailable) stage(undefined) }, [unavailable])
+  useLayoutEffect(() => { if (unavailable || directory.loading) stage(undefined) }, [unavailable, directory.loading])
+  useLayoutEffect(() => { stage(undefined) }, [directory.snapshot.revision])
   useEffect(() => {
     if (!take) return
     const stop = () => perform(undefined)
@@ -111,6 +120,32 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         } else if (state.sleeping === asleep) send({ type: 'nap' })
       }
     } else run({ ...feedback[id], toy: id })
+  }
+
+  function control(e: DemoEntry) {
+    const c = e.controller
+    if (!c) return null
+    if (c.kind === 'work') return <WorkDemo key={e.key} pets={cast} demo={work} disabled={locked || playing || asleep}
+      rehearse={link.active ? undefined : phase => run(describe({ action: `work-${phase}` }))} />
+    if (c.kind === 'toy') return <button key={e.key} type="button"
+      disabled={locked || (playing && c.id !== 'sleep') || (asleep && c.id !== 'sleep' && c.id !== 'head')}
+      onClick={() => basic(c.id)}>{c.id === 'sleep' && asleep ? '叫醒' : e.label}</button>
+    if (c.kind === 'quota') return link.active ? null : <button key={e.key} type="button" disabled={locked || playing} onClick={() => {
+      perform(undefined)
+      for (const pet of cast) previews[pet.id]!.send({ type: 'sample', remaining: low ? 85 : 8 })
+    }}>{low ? '恢复额度' : e.label}</button>
+    if (c.kind === 'pass') return <fieldset key={e.key} className="demo-pass"
+      disabled={!!take || (unavailable && !playing)}>{paper.button}</fieldset>
+    const blocked = !ready || !fits(e, count)
+    if (c.kind === 'clap' || c.kind === 'comfort') return <button key={e.key} type="button" disabled={blocked}
+      onClick={() => run(c.kind === 'clap'
+        ? { ...describe({ action: 'work-done' }), partner: { action: 'buddy-cheer' } }
+        : { ...describe({ action: 'work-failed' }), partner: { action: 'buddy-comfort' } })}>{e.label}</button>
+    return <button key={e.key} type="button" aria-haspopup="dialog" disabled={blocked}
+      onClick={() => {
+        if (c.kind === 'duet') open('duet', c.story)
+        else if (c.kind === 'gather' || c.kind === 'sling') open(c.kind)
+      }}>{e.label}</button>
   }
 
   return <div className="action-demo">
@@ -164,47 +199,37 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
       {paper.ball}
     </div>}
     <div className="demo-controls">
-      <div className="demo-row" role="group" aria-label="基础动作">
-        {shortcutIds.map(id => <button key={id} type="button"
-          disabled={locked || (playing && id !== 'sleep') || (asleep && id !== 'sleep' && id !== 'head')}
-          onClick={() => basic(id)}>{id === 'sleep' && asleep ? '叫醒' : actionName(id)}</button>)}
-        {!link.active && <button type="button" disabled={locked || playing} onClick={() => {
-          perform(undefined)
-          for (const pet of cast) previews[pet.id]!.send({ type: 'sample', remaining: low ? 85 : 8 })
-        }}>{low ? '恢复额度' : '模拟低额'}</button>}
-      </div>
-      <div className="demo-row">
-        <select aria-label="标准动作" value={pose} onChange={event => select(event.target.value as Action)}>
-          {poses.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        <button className="demo-primary" type="button" disabled={locked || playing || asleep}
-          onClick={() => run({ action: pose, message: actionNames[pose] })}>{count > 1 ? '同步演示' : '开始演示'}</button>
-        {take && <button type="button" onClick={() => perform(undefined)}>停止演示</button>}
-      </div>
-      <div className="demo-row demo-scenes" role="group" aria-label="互动动作">
-        <button type="button" aria-haspopup="dialog" disabled={!ready || count !== 1} onClick={() => open('sling')}>抛纸团</button>
-        <fieldset className="demo-pass" disabled={!!take || (unavailable && !playing)}>{paper.button}</fieldset>
-        <button type="button" aria-haspopup="dialog" disabled={!ready || count !== 2} onClick={() => open('duet')}>双宠小剧场</button>
-        <button type="button" disabled={!ready || count !== 2}
-          onClick={() => run({ ...describe({ action: 'work-done' }), partner: { action: 'buddy-cheer' } })}>击掌</button>
-        <button type="button" disabled={!ready || count !== 2}
-          onClick={() => run({ ...describe({ action: 'work-failed' }), partner: { action: 'buddy-comfort' } })}>安慰</button>
-        <button type="button" aria-haspopup="dialog" disabled={!ready || count < 2} onClick={() => open('gather')}>叫大家过来</button>
-      </div>
-      <div className="demo-row" role="group" aria-label="星邮局">
-        <strong>星邮局</strong>
-        {starMail.composites.filter(action => action.slots === count).map(action =>
-          <button key={action.id} type="button" aria-haspopup="dialog" disabled={!ready}
-            onClick={() => stage(mailScore(action, cast.map(pet => !!pet.packId)))}>{action.name}</button>)}
-      </div>
+      <DemoLibrary directory={directory} cast={cast} identity={link.identity} linked={link.active}
+        ready={ready} control={control} stage={stage}>
+        <div className="demo-row" role="group" aria-label="基础动作">
+          {registered.filter(e => e.controller?.kind === 'toy' || e.controller?.kind === 'quota').map(control)}
+        </div>
+        <div className="demo-row">
+          <select aria-label="标准动作" value={pose} onChange={event => select(event.target.value as Action)}>
+            {poses.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <button className="demo-primary" type="button" disabled={locked || playing || asleep || !poses.some(([id]) => id === pose)}
+            onClick={() => run({ action: pose, message: actionNames[pose] })}>{count > 1 ? '同步演示' : '开始演示'}</button>
+        </div>
+        <div className="demo-row demo-scenes" role="group" aria-label="互动动作">
+          {registered.filter(e => e.controller && !['toy', 'quota', 'work'].includes(e.controller.kind) &&
+            (e.controller.kind !== 'duet' || e.controller.story === undefined)).map(control)}
+        </div>
+        <div className="demo-row" role="group" aria-label="星邮局">
+          <strong>星邮局</strong>
+          {mail.filter(e => fits(e, count)).map(e =>
+            <button key={e.key} type="button" aria-haspopup="dialog" disabled={!ready}
+              onClick={() => stage(mailScore(e.mail!, cast.map(pet => !!pet.packId)))}>{e.label}</button>)}
+        </div>
+        {registered.filter(e => e.controller?.kind === 'work').map(control)}
+      </DemoLibrary>
+      {take && <button type="button" className="demo-stop" onClick={() => perform(undefined)}>停止演示</button>}
       {score && score.actions.length === count &&
-        <ScorePreview cast={cast} score={score} still={still} close={() => stage(undefined)} />}
+        <ScorePreview cast={score.order?.map(i => cast[i]!) ?? cast} score={score} still={still} close={() => stage(undefined)} />}
       <p>{disabled ? '请等待当前操作结束，或检查勿扰和互动暂停设置。'
         : !count ? '先选择一至三只出场精灵。' : asleep ? '先叫醒打盹的精灵，再一起玩。'
         : unavailable || take ? '等选中的精灵都空闲后，就能开始互动。'
         : '选一只抛纸团，两只传纸团或演短剧，两到三只可以聚会。'}</p>
-      <WorkDemo pets={cast} demo={work} disabled={locked || playing || asleep}
-        rehearse={link.active ? undefined : phase => run(describe({ action: `work-${phase}` }))} />
     </div>
   </div>
 }

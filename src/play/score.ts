@@ -1,7 +1,8 @@
 import {
   LEGACY_ACTION_ALIASES, validateActionLibrary,
-  type ActionId, type CompositeAction, type Step,
+  type ActionId, type AtomicAction, type CompositeAction, type Step,
 } from '../appearance/actionProtocol'
+import type { Plan } from '../appearance/pack'
 import library from './starMail.json'
 import captions from './starMailLines.json'
 
@@ -13,6 +14,12 @@ export interface Score {
   /** Render keys in cast order, keyed by the originally requested atom. */
   actions: ReadonlyMap<ActionId, string>[]
   sourceId?: string
+  sources?: ReadonlyMap<ActionId, string>
+  plans?: ReadonlyMap<ActionId, Plan>[]
+  atoms?: ReadonlyMap<ActionId, AtomicAction>
+  /** Original cast index for each role when inspection swaps actors. */
+  order?: number[]
+  seekable?: boolean
 }
 
 const checked = validateActionLibrary(library)
@@ -55,7 +62,7 @@ export function sample(score: Score, ms: number) {
     const line = active.find(s => s.slot === slot && s.kind === 'dialogue')
     return {
       action: body?.action && bindings.get(body.action) || 'idle',
-      message: line && score.lines[line.id] || '',
+      message: line && (line.text ?? score.lines[line.id]) || '',
       body,
     }
   })
@@ -66,5 +73,5 @@ export function sample(score: Score, ms: number) {
   const from = prop.slot ?? owners.find(s => s.atMs + s.durationMs === prop.atMs)?.slot ?? 0
   const to = prop.slot ?? owners.find(s => s.atMs === prop.atMs + prop.durationMs)?.slot ?? roles.length - 1
   const x = (from + .5 + (to - from) * t) / roles.length
-  return { roles, prop: { id: prop.id, x, lift: from === to ? 0 : 4 * t * (1 - t) } }
+  return { roles, prop: { id: prop.prop ?? prop.id, x, lift: from === to || prop.route === 'line' ? 0 : 4 * t * (1 - t) } }
 }

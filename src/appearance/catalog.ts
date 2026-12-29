@@ -44,6 +44,10 @@ function builtin(): ActionLibrary {
 // information. Each query returns a detached copy suitable for preview only.
 export async function queryCatalog(filter: CatalogFilter = {}): Promise<CatalogSnapshot> {
   if (isTauri()) return invoke('query_action_catalog', { filter })
+  return builtinSnapshot(filter)
+}
+
+export function builtinSnapshot(filter: CatalogFilter = {}): CatalogSnapshot {
   const library = builtin()
   const items = library.atoms.map((atom): CatalogItem => ({
     sourceId: library.id, sourceKind: 'builtin', version: library.revision,
