@@ -24,6 +24,8 @@ pub(crate) struct RuleOverride {
     #[serde(default)]
     pub allow_fallback: bool,
     pub order: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +77,10 @@ impl RuleOverride {
             && (1..=1000).contains(&self.weight)
             && self.cooldown_ms <= 86_400_000
             && self.after_ms <= 86_400_000
+            && matches!(
+                self.condition.as_deref(),
+                None | Some("always" | "alone" | "near" | "familiar")
+            )
             && action_id(&self.rule_id)
     }
 }
