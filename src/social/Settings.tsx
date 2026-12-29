@@ -7,6 +7,7 @@ import './settings.css'
 interface Props {
   pets: Profile[]
   value: Settings
+  refreshTimings?: () => Promise<void>
   save(config: Config): Promise<void>
   pair(a: string, b: string, action: 'pause' | 'resume' | 'clear'): Promise<void>
 }
@@ -253,7 +254,22 @@ function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children
   return children(view('user'), view('social'))
 }
 
-export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
+function FrameStats({ timings, refresh }: {
+  timings: NonNullable<Settings['timings']>; refresh?: () => Promise<void>
+}) {
+  const { paired, unpaired, p50, p95, max, last } = timings
+  return <details className="life-album">
+    <summary>跨窗起播偏差 · {paired} 段</summary>
+    <p>取本次运行最近 128 个有画面回报的分段。按两窗首帧出现的时间差估算，另有 {unpaired} 段只有单窗回报，未计入分布。</p>
+    {last ? <>
+      <p>中位数 {p50} ms · P95 {p95} ms · 最大 {max} ms</p>
+      <p>最近一段计划在第 {last.planned} ms 开始，两窗首帧分别在第 {last.frames[0]} 和 {last.frames[1]} ms 出现，相差 {last.skew} ms。</p>
+    </> : <p>等待两只桌面精灵完成一次相遇。小屋预演不会产生记录。</p>}
+    {refresh && <button type="button" onClick={() => void refresh()}>刷新起播统计</button>}
+  </details>
+}
+
+export function DesktopLifeSettings({ pets, value, save, pair, refreshTimings }: Props) {
   const [draft, set] = useState<Config>()
   const [source, selectSource] = useState<string>()
   const [busy, lock] = useState(false)
@@ -329,6 +345,7 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
       {conflict && <p role="alert">其他窗口已更新互动设置。当前草稿仍在，请先核对再载入最新设置。</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>
+    {value.timings && <FrameStats timings={value.timings} refresh={refreshTimings} />}
     <fieldset className="life-divider" disabled={busy || !!draft}>
       <div className="life-row">
         <h4>伙伴关系</h4>
