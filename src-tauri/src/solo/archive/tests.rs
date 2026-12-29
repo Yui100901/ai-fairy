@@ -65,5 +65,7 @@ fn template_identity_build_architecture_and_required_capabilities_must_match() {
     assert!(t.check(&manifest).is_err());
     manifest.runtime.build = BUILD;
     manifest.required.push("chat".into());
+    t.check(&manifest).unwrap();
+    manifest.required.push("unknownFeature".into());
     assert!(t.check(&manifest).is_err());
 }
