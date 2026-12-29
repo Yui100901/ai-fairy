@@ -139,6 +139,7 @@ it('ends the round if an open receiving window disappears', async () => {
   const { container } = render(<Workbench host={host} />)
   await screen.findAllByText('从桌面收起')
   openDemo('星星')
+  fireEvent.click(screen.getByRole('checkbox', { name: '联动桌面' }))
   demoAction('传纸团')
   expect(container.querySelector('.paper-ball')).toBeTruthy()
   host.list.mockResolvedValue(['codex'])
@@ -213,6 +214,7 @@ it('finishes the offline welcome, plays twice, and never sends an end cue to a l
   fireEvent.click(screen.getByText('跳过'))
   await screen.findByText('从桌面收起')
   openDemo('星星')
+  fireEvent.click(screen.getByRole('checkbox', { name: '联动桌面' }))
   vi.useFakeTimers()
   for (let i = 0; i < 2; i++) {
     demoAction('传纸团')

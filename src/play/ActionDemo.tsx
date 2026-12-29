@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { Fairy } from '../appearance/Fairy'
 import { actionNames, type Action } from '../appearance/actions'
 import { actionName, feedback, shortcutIds, type Shortcut } from '../pet/Play'
@@ -6,6 +6,7 @@ import { describe, type Reaction } from '../pet/reactions'
 import type { CardPreview } from '../preview/usePreview'
 import { petLabel, type Profile } from '../profiles/model'
 import { actionPose, type Cue } from '../studio/scenes'
+import { WorkDemo, type useWork } from '../work/WorkPanel'
 import { useStill } from './Playroom'
 import type { usePaper } from './Paper'
 import { mailScore, starMail, type Score } from './score'
@@ -30,6 +31,24 @@ export function useDemoCast(pets: Profile[], active: boolean) {
   return { cast, toggle }
 }
 
+export function useDemoLink(cast: Profile[], enabled: boolean, desktop: boolean) {
+  const [hidden, hide] = useState(document.hidden)
+  const [consent, grant] = useState<string>()
+  const identity = JSON.stringify(cast.map(p => [p.id, p.generation, p.packId, p.appearance, p.modelSettings]))
+  useLayoutEffect(() => {
+    const visibility = () => {
+      if (document.hidden) grant(undefined)
+      hide(document.hidden)
+    }
+    document.addEventListener('visibilitychange', visibility)
+    return () => document.removeEventListener('visibilitychange', visibility)
+  }, [])
+  const mayLink = desktop && enabled && !hidden && !!cast.length
+  const active = mayLink && consent === identity
+  useLayoutEffect(() => { if (!active) grant(undefined) }, [active, identity])
+  return { hidden, active, identity, mayLink, change: (yes: boolean) => grant(yes && mayLink ? identity : undefined) }
+}
+
 interface Props {
   pets: Profile[]
   selection: ReturnType<typeof useDemoCast>
@@ -43,14 +62,15 @@ interface Props {
   reduced?: boolean
   preview: boolean
   open(action: 'sling' | 'gather' | 'duet'): void
-  children: ReactNode
+  link: ReturnType<typeof useDemoLink>
+  work: ReturnType<typeof useWork>['demo']
 }
 
 type Take = { action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction }
 const poses = Object.entries(actionNames).filter(([key]) => key !== 'touched' && key !== 'sleep')
 
 export function ActionDemo({ pets, selection, previews, paper, cues, effects, onHead,
-  disabled, unavailable, reduced, preview, open, children }: Props) {
+  disabled, unavailable, reduced, preview, open, link, work }: Props) {
   const { cast, toggle } = selection
   const [take, perform] = useState<Take>()
   const [score, stage] = useState<Score>()
@@ -63,8 +83,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const locked = disabled || !count
   const playing = !!paper.ball
   const ready = !locked && !playing && !unavailable && !take
-  const identity = JSON.stringify(cast.map(p => [p.id, p.generation, p.packId, p.appearance]))
-  useLayoutEffect(() => { perform(undefined); stage(undefined) }, [identity, disabled, playing])
+  useLayoutEffect(() => { perform(undefined); stage(undefined) }, [link.identity, link.active, disabled, playing])
   useLayoutEffect(() => { if (unavailable) stage(undefined) }, [unavailable])
   useEffect(() => {
     if (!take) return
@@ -111,6 +130,13 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         </label>
       })}
     </div>}
+    <div className="demo-link" data-linked={link.active || undefined}>
+      <strong>{link.active ? '桌面联动中' : '静音预演'}</strong>
+      {!preview && <label><input type="checkbox" checked={link.active} disabled={!link.mayLink || playing}
+        aria-describedby="demo-impact" onChange={event => link.change(event.target.checked)} />联动桌面</label>}
+      <small id="demo-impact">{preview || !count ? '仅在小屋中试演，退出后清空临时状态。' :
+        <>勾选后，<bdi>{cast.map(p => petLabel(p, pets)).join('、')}</bdi> 的摸头可触发语音，打盹影响小屋卡片，传纸团与工作模拟会通知已召唤的小窗。换人、隐藏或离开本页即取消授权。</>}</small>
+    </div>
     {count > 0 && <div className="room demo-stage" data-count={count} data-still={still || undefined}>
       {cast.map(pet => {
         const label = petLabel(pet, pets)
@@ -124,7 +150,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         const action = cue?.action ?? (muted ? 'idle' : state.reaction === 'pet' ? 'touched' : state.reaction)
         return <article className={'card ' + pet.appearance} key={pet.id} data-pet-id={pet.id} aria-label={label}>
           <div className="meadow">
-            <div className="identity"><strong>{label}</strong>{preview && <small>{state.remaining}%</small>}</div>
+            <div className="identity"><strong>{label}</strong>{!link.active && <small>{state.remaining}%</small>}</div>
             <div className="touch">
               <Fairy target="home" instanceId={pet.id} revision={pet.generation}
                 packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
@@ -142,7 +168,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         {shortcutIds.map(id => <button key={id} type="button"
           disabled={locked || (playing && id !== 'sleep') || (asleep && id !== 'sleep' && id !== 'head')}
           onClick={() => basic(id)}>{id === 'sleep' && asleep ? '叫醒' : actionName(id)}</button>)}
-        {preview && <button type="button" disabled={locked || playing} onClick={() => {
+        {!link.active && <button type="button" disabled={locked || playing} onClick={() => {
           perform(undefined)
           for (const pet of cast) previews[pet.id]!.send({ type: 'sample', remaining: low ? 85 : 8 })
         }}>{low ? '恢复额度' : '模拟低额'}</button>}
@@ -177,7 +203,8 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         : !count ? '先选择一至三只出场精灵。' : asleep ? '先叫醒打盹的精灵，再一起玩。'
         : unavailable || take ? '等选中的精灵都空闲后，就能开始互动。'
         : '选一只抛纸团，两只传纸团或演短剧，两到三只可以聚会。'}</p>
-      {children}
+      <WorkDemo pets={cast} demo={work} disabled={locked || playing || asleep}
+        rehearse={link.active ? undefined : phase => run(describe({ action: `work-${phase}` }))} />
     </div>
   </div>
 }
