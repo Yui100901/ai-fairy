@@ -1,0 +1,211 @@
+import { useEffect, useState } from 'react'
+import { petLabel, type Profile } from '../profiles/model'
+import { AnchorEditor } from './AnchorEditor'
+import { abilityFor, standard, type Config, type Preferences, type Settings } from './model'
+import './settings.css'
+
+interface Props {
+  pets: Profile[]
+  value: Settings
+  save(config: Config): Promise<void>
+  pair(a: string, b: string, action: 'pause' | 'resume' | 'clear'): Promise<void>
+}
+
+const labels = {
+  paused: '暂停这只的互动', fixed: '固定位置', initiate: '主动邀请', respond: '回应伙伴',
+  move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
+  gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱',
+} satisfies Record<Exclude<keyof Preferences, 'temperament'>, string>
+
+const recent: Record<string, string> = {
+  greet: '问好', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
+  mimic: '模仿', paper: '传纸团', carry: '搭乘', chase: '追逐', snuggle: '蹭蹭',
+  fly: '伴飞', warn: '守窝', retreat: '让路', counter: '回敬', tease: '假动作',
+}
+
+function Exclusions({ areas, change }: { areas: number[][]; change(areas: number[][]): void }) {
+  return <details className="life-areas">
+    <summary>活动禁区 · {areas.length} / 16</summary>
+    <p>每块屏幕以工作区左上角为原点，单位为逻辑像素。自动移动会避开这些矩形。</p>
+    {areas.map((area, index) => <div className="life-row" key={index}>
+      {['左边距', '上边距', '宽度', '高度'].map((name, axis) => <label key={name}>{name}
+        <input type="number" aria-label={'禁区 ' + (index + 1) + ' ' + name}
+          value={Number.isFinite(area[axis]) ? area[axis] : ''} min={0} max={1_000_000} step="any"
+          onChange={event => {
+            const next = area.slice()
+            next[axis] = event.target.valueAsNumber
+            change(areas.map((row, i) => i === index ? next : row))
+          }} />
+      </label>)}
+      <button type="button" aria-label={'移除禁区 ' + (index + 1)}
+        onClick={() => change(areas.filter((_, i) => i !== index))}>移除</button>
+    </div>)}
+    <button type="button" disabled={areas.length >= 16}
+      onClick={() => change([...areas, [0, 0, 160, 120]])}>添加禁区</button>
+  </details>
+}
+
+function Partners({ pets, source, value, run }: {
+  pets: Profile[]
+  source: Profile
+  value: Settings
+  run: (partner: string, action: 'pause' | 'resume' | 'clear') => void
+}) {
+  const [target, select] = useState<string>()
+  const [confirm, setConfirm] = useState<string>()
+  const others = pets.filter(p => p.id !== source.id)
+  const other = others.find(p => p.id === target) ?? others[0]
+  if (!other) return <p>再添加一只独立精灵，就能管理它们之间的关系。</p>
+  const found = value.pairs.find(({ a, b }) => (a === source.id && b === other.id) ||
+    (b === source.id && a === other.id))
+  const score = found?.score ?? 0
+  const stage = score >= 6 ? '亲密' : score >= 3 ? '熟悉' : '初识'
+  return <>
+    <div className="life-row">
+      <label>选择伙伴<select value={other.id} onChange={event => {
+        setConfirm(undefined)
+        select(event.target.value)
+      }}>
+        {others.map(p => <option key={p.id} value={p.id}>{petLabel(p, pets)}</option>)}
+      </select></label>
+      <strong>{stage} · {score} / 6</strong>
+      <button type="button" onClick={() => run(other.id, found?.paused ? 'resume' : 'pause')}>
+        {found?.paused ? '恢复这对' : '暂停这对'}</button>
+      {found && (confirm !== other.id
+        ? <button type="button" onClick={() => setConfirm(other.id)}>清除这对记录</button>
+        : <>
+          <button type="button" className="life-danger" onClick={() => {
+            setConfirm(undefined)
+            run(other.id, 'clear')
+          }}>确认清除</button>
+          <button type="button" onClick={() => setConfirm(undefined)}>保留记录</button>
+        </>)}
+    </div>
+    <p>{found?.recent.length ? '近期相遇 · ' + found.recent.map(id =>
+      Object.hasOwn(recent, id) ? recent[id] : '互动').join('、') : '还没有共同经历。'}</p>
+  </>
+}
+
+export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
+  const [draft, set] = useState<Config>()
+  const [selected, select] = useState<string>()
+  const [editing, edit] = useState<string>()
+  const [busy, lock] = useState(false)
+  const [error, fail] = useState('')
+  const [notice, tell] = useState('')
+  const config = draft ?? value.config
+  const pet = pets.find(p => p.id === selected) ?? pets[0]
+  const pref = pet && (config.pets[pet.id] ?? standard)
+  const conflict = config.revision !== value.config.revision
+  const invalidNode = pets.find(p => new TextEncoder().encode(config.abilities[p.id]?.node ?? '').length > 96)
+  const invalidArea = config.exclusions.some(area => area.length !== 4 ||
+    area.some((n, i) => !Number.isFinite(n) || n < 0 || n > 1_000_000 || (i >= 2 && !n)))
+  const invalid = invalidArea || !!invalidNode
+  const until = value.config.pauseUntil * 1000
+  const [, refresh] = useState(0)
+  useEffect(() => {
+    const remaining = until - Date.now()
+    if (remaining <= 0) return
+    const timer = window.setTimeout(() => refresh(n => n + 1), Math.min(remaining + 100, 2_147_000_000))
+    return () => window.clearTimeout(timer)
+  }, [until])
+  const paused = until > Date.now()
+
+  function clear() { tell(''); fail('') }
+  function change(patch: Partial<Config>) {
+    clear()
+    set({ ...config, ...patch })
+  }
+  function update(patch: Partial<Preferences>) {
+    if (pet && pref) change({ pets: { ...config.pets, [pet.id]: { ...pref, ...patch } } })
+  }
+  function toggles(...keys: (keyof typeof labels)[]) {
+    return <div className="life-grid">
+      {keys.map(id => <label key={id}>
+        <input type="checkbox" checked={!!pref?.[id]} onChange={e => update({ [id]: e.target.checked })} />
+        {labels[id]}
+      </label>)}
+    </div>
+  }
+  async function apply(action: () => Promise<void>, message: string) {
+    if (busy || conflict || invalid) return
+    lock(true)
+    clear()
+    try {
+      await action()
+      set(undefined)
+      tell(message)
+    } catch {
+      fail('未能应用更改。请检查最新设置后重试。')
+    } finally { lock(false) }
+  }
+
+  return <section className="life-settings" aria-label="桌面互动">
+    <fieldset disabled={busy}>
+      <div className="life-row">
+        <h3>桌面互动</h3>
+        <label>社交频率<select value={config.mode} onChange={e => change({ mode: e.target.value as Config['mode'] })}>
+          <option value="off">关闭社交</option><option value="quiet">安静</option>
+          <option value="daily">日常</option><option value="lively">活泼</option>
+        </select></label>
+        <button type="button" disabled={!!draft} onClick={() => void apply(() => save({
+          ...config, pauseUntil: paused ? 0 : Math.floor(Date.now() / 1000) + 1800,
+        }), paused ? '已恢复互动' : '已暂停全部互动')}>{paused ? '恢复互动' : '全部暂停 30 分钟'}</button>
+      </div>
+      <p>{paused ? '暂停至 ' + new Date(until).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + '。' : ''}
+        关闭社交后停止伙伴互动和自主散步，仍可单独开启与你的互动。</p>
+      <div className="life-grid">
+        <label><input type="checkbox" checked={config.memory} onChange={e => change({ memory: e.target.checked })} />
+          在本机记住共同经历</label>
+        <label><input type="checkbox" checked={config.reduced} onChange={e => change({ reduced: e.target.checked })} />
+          减动，仅保留原地社交</label>
+        <label><input type="checkbox" checked={config.experimental} onChange={e => change({ experimental: e.target.checked })} />
+          低空搭乘实验</label>
+      </div>
+      <p>搭乘需要双方许可、匹配的接点和安全路线，默认仅伴飞。</p>
+      <Exclusions areas={config.exclusions} change={exclusions => change({ exclusions })} />
+      {invalidArea && <p role="alert">禁区各项须在 0 至 1,000,000 之间，宽高须大于 0。</p>}
+      {pet && pref && <>
+        <div className="life-row life-divider">
+          <label>精灵偏好<select value={pet.id} onChange={e => { select(e.target.value); edit(undefined) }}>
+            {pets.map(p => <option key={p.id} value={p.id}>{petLabel(p, pets)}</option>)}
+          </select></label>
+          <label>性格<select value={pref.temperament} onChange={e =>
+            update({ temperament: e.target.value as Preferences['temperament'] })}>
+            <option value="calm">沉稳</option><option value="playful">活泼好玩</option>
+            <option value="shy">胆小</option><option value="brave">勇敢</option>
+          </select></label>
+        </div>
+        {toggles('paused', 'fixed', 'initiate', 'respond', 'move', 'wander', 'contact', 'lift', 'threat')}
+        <button type="button" aria-expanded={editing === pet.id}
+          onClick={() => edit(editing === pet.id ? undefined : pet.id)}>
+          {editing === pet.id ? '收起形象能力与接点' : '编辑形象能力与接点'}
+        </button>
+        {editing === pet.id && <AnchorEditor key={pet.id + '/' + (pet.packId ?? pet.appearance)}
+          pet={pet} value={config.abilities[pet.id] ?? abilityFor(pet)}
+          change={ability => change({ abilities: { ...config.abilities, [pet.id]: ability } })} />}
+        <h4>与你互动</h4>
+        {toggles('gaze', 'flee', 'typing', 'escape')}
+        <p>跟打仅响应小屋内普通文本框和搜索框的匿名节奏，不读取按键内容。按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>
+        <p>固定位置会停用所有自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
+      </>}
+      <div className="life-row life-actions">
+        <button type="button" className="life-save" disabled={!draft || invalid || conflict}
+          onClick={() => void apply(() => save(config), '已保存互动设置')}>保存互动设置</button>
+        {draft && <button type="button" onClick={() => { set(undefined); clear() }}>
+          {conflict ? '放弃更改并载入最新设置' : '撤销未保存的更改'}</button>}
+        {draft && !conflict && <span>保存后可操作全局暂停和伙伴关系。</span>}
+        {notice && <span role="status">{notice}</span>}
+      </div>
+      {invalidNode && <p role="alert">{petLabel(invalidNode, pets)} 的三维节点名最多可用 96 个 UTF-8 字节。</p>}
+      {conflict && <p role="alert">其他窗口已更新互动设置。当前草稿仍在，请先核对再载入最新设置。</p>}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
+    <fieldset className="life-divider" disabled={busy || !!draft}>
+      <h4>伙伴关系{pet && ' · ' + petLabel(pet, pets)}</h4>
+      {!value.storage ? <p>本机关系列表暂不可用，仍可进行基础互动。</p> : pet &&
+        <Partners key={pet.id} pets={pets} source={pet} value={value} run={(other, action) =>
+          void apply(() => pair(pet.id, other, action), '已更新伙伴关系')} />}
+    </fieldset>
+  </section>
+}

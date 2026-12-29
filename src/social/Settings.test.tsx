@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { defaults } from '../profiles/model'
+import { abilityFor, standard, type Config, type Settings } from './model'
+import { DesktopLifeSettings } from './Settings'
+
+vi.mock('../appearance/Fairy', () => ({ Fairy: () => null }))
+
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+const pets = defaults().pets
+function setup() {
+  const value: Settings = {
+    storage: true,
+    config: {
+      revision: 3, mode: 'off', memory: false, reduced: false, experimental: false,
+      pauseUntil: 0, pets: {}, abilities: {}, exclusions: [],
+    },
+    pairs: [{ a: pets[1]!.id, b: pets[0]!.id, score: 5, paused: false, recent: ['mimic', 'paper'] }],
+  }
+  const save = vi.fn(async (_config: Config) => {})
+  const pair = vi.fn(async (_a: string, _b: string, _action: string) => {})
+  const props = { value, pets, save, pair }
+  const ui = render(<DesktopLifeSettings {...props} />)
+  return {
+    save, pair, value, rerender: (next: Partial<Settings>) =>
+      ui.rerender(<DesktopLifeSettings {...props} value={{ ...value, ...next }} />),
+  }
+}
+const pick = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const click = (name: string) => fireEvent.click(screen.getByText(name))
+const submit = async () => { await act(async () => { click('保存互动设置') }) }
+
+it('keeps independent choices across pet switches and never grants movement through a capability', async () => {
+  const { save, value } = setup()
+  expect(screen.queryByText('会飞')).toBeNull()
+  pick('社交频率', 'daily')
+  click('在本机记住共同经历')
+  click('编辑形象能力与接点')
+  click('会飞')
+  click('注视鼠标')
+  click('跟着敲键盘')
+  pick('精灵偏好', pets[1]!.id)
+  expect(screen.queryByText('会飞')).toBeNull()
+  expect(screen.getByLabelText<HTMLInputElement>('注视鼠标').checked).toBe(false)
+  click('鼠标靠近时偶尔躲开')
+  click('长拖时偶尔挣脱')
+  pick('性格', 'brave')
+  await submit()
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    ...value.config, mode: 'daily', memory: true,
+    abilities: { [pets[0]!.id]: { ...abilityFor(pets[0]!), flies: true } },
+    pets: {
+      [pets[0]!.id]: { ...standard, gaze: true, typing: true },
+      [pets[1]!.id]: { ...standard, flee: true, escape: true, temperament: 'brave' },
+    },
+  })
+  expect(value.config.pets).toEqual({})
+})
+
+it('validates work-area coordinates and preserves the draft after a failed save or external edit', async () => {
+  const { save, value, rerender } = setup()
+  fireEvent.click(screen.getByText(/活动禁区/))
+  click('添加禁区')
+  pick('禁区 1 宽度', '0')
+  await submit()
+  expect(save).not.toHaveBeenCalled()
+  pick('禁区 1 宽度', '80')
+  pick('禁区 1 左边距', '5')
+  save.mockRejectedValueOnce(new Error('local'))
+  await submit()
+  expect(save).toHaveBeenCalledWith({ ...value.config, exclusions: [[5, 0, 80, 120]] })
+  expect(screen.getByRole('alert').textContent).toContain('未能应用')
+  rerender({ config: { ...value.config, revision: 4 } })
+  expect(screen.getByLabelText<HTMLInputElement>('禁区 1 宽度').value).toBe('80')
+  await submit()
+  expect(save).toHaveBeenCalledOnce()
+  click('放弃更改并载入最新设置')
+  expect(screen.queryByLabelText('禁区 1 宽度')).toBeNull()
+})
+
+it('pauses for 30 minutes in Unix seconds and restores the control when the deadline passes', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(1_800_000_000_000)
+  const { save, value, rerender } = setup()
+  await act(async () => { click('全部暂停 30 分钟') })
+  const paused = { ...value.config, pauseUntil: 1_800_001_800 }
+  expect(save).toHaveBeenCalledWith(paused)
+  rerender({ config: paused })
+  expect(screen.getByText('恢复互动')).toBeTruthy()
+  act(() => vi.advanceTimersByTime(1_801_000))
+  expect(screen.getByText('全部暂停 30 分钟')).toBeTruthy()
+})
+
+it('shows reverse pair history, requires explicit clearing and handles unavailable storage', async () => {
+  const { pair, value, rerender } = setup()
+  expect(screen.getByText('熟悉 · 5 / 6')).toBeTruthy()
+  expect(screen.getByText(/模仿、传纸团/)).toBeTruthy()
+  await act(async () => { click('暂停这对') })
+  expect(pair).toHaveBeenLastCalledWith(pets[0]!.id, pets[1]!.id, 'pause')
+  rerender({ pairs: [{ ...value.pairs[0]!, paused: true }] })
+  await act(async () => { click('恢复这对') })
+  expect(pair).toHaveBeenLastCalledWith(pets[0]!.id, pets[1]!.id, 'resume')
+  click('清除这对记录')
+  expect(pair).toHaveBeenCalledTimes(2)
+  await act(async () => { click('确认清除') })
+  expect(pair).toHaveBeenLastCalledWith(pets[0]!.id, pets[1]!.id, 'clear')
+  rerender({ storage: false })
+  expect(screen.queryByText('清除这对记录')).toBeNull()
+  expect(screen.getByText(/关系列表暂不可用/)).toBeTruthy()
+})

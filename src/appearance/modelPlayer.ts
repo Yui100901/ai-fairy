@@ -36,6 +36,8 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       else output.clearRect(0, 0, edge, edge)
       output.drawImage(frame, 0, 0, edge, edge)
       published = modelFrame(canvas, output, plan.regions)
+      const active = published
+      active.frame.project = name => current() && active === published ? scene?.project?.(name) : undefined
       return published.frame
     }, refreshMask)
     refreshMask = false

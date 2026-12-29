@@ -1,0 +1,56 @@
+.life-settings {
+  margin: 16px 0;
+  padding: 16px 18px;
+  border: 1px solid #e4e8ef;
+  background: white;
+  border-radius: 18px;
+  color: #435369;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.life-settings fieldset {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.life-settings h3, .life-settings h4 { margin: 0; color: #254d4a; }
+.life-settings h3 { margin-right: auto; font-size: 16px; }
+.life-settings h4 { font-size: 14px; }
+.life-settings p, .life-actions span { color: #617185; font-size: 12px; line-height: 1.6; }
+.life-settings p[role=alert], .life-settings button.life-danger { color: #a23421; }
+.life-settings .life-divider { padding-top: 13px; margin-top: 4px; border-top: 1px solid #e6ebf0; }
+.life-settings fieldset.life-divider { margin-top: 14px; }
+.life-settings .life-row, .life-settings label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.life-settings .life-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 6px 10px;
+}
+.life-settings .life-grid label { cursor: pointer; padding: 5px 0; flex-wrap: nowrap; }
+.life-settings input, .life-settings select { color: inherit; font: inherit; max-width: 100%; min-width: 0; }
+.life-settings input[type=checkbox] { accent-color: #217468; margin: 0; width: 16px; height: 16px; flex: none; }
+.life-settings select, .life-areas input {
+  padding: 5px 8px;
+  background: #f9fafc;
+  border-radius: 9px;
+  border: 1px solid #d7dfeb;
+  min-height: 32px;
+}
+.life-settings button {
+  justify-self: start;
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-weight: 600;
+  color: #216b5e;
+  background: #e4f6ef;
+}
+.life-settings .life-save { background: #216b5e; color: white; }
+.life-settings button:enabled:hover { filter: brightness(.95); }
+.life-settings button:disabled { cursor: default; }
+.life-settings .life-areas summary { cursor: pointer; font-weight: 600; color: #216b5e; }
+.life-settings .life-areas > * + * { margin-top: 8px; }
+.life-settings .life-areas input { width: 7.3em; }
+.life-settings .life-actions { margin-top: 5px; }
