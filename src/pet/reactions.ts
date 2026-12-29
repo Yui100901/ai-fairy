@@ -1,3 +1,4 @@
+import { openChannel } from '../runtime/channel'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import { workPoses, type WorkAction } from '../work/model'
 import type { ChatActivity } from '../panels/chat/ChatPanel'
@@ -65,12 +66,12 @@ export function useReactions() {
 // Only send an animation name, optional percentage, and visual identity.
 // Keep prompts, account references and provider-supplied labels in main.
 function channel() {
-  try { return new window.BroadcastChannel('ai-fairy:reactions:v1') }
+  try { return openChannel('ai-fairy:reactions:v1') }
   catch { return undefined }
 }
 
 function readiness() {
-  try { return new window.BroadcastChannel('ai-fairy:work-ready:v1') }
+  try { return openChannel('ai-fairy:work-ready:v1') }
   catch { return undefined }
 }
 

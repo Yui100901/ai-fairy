@@ -1,3 +1,4 @@
+import { openChannel } from '../runtime/channel'
 import { useEffect, useRef, useState } from 'react'
 import { DiagnosticPanel, diagnosticTarget } from './DiagnosticPanel'
 import type { PetId } from '../preview/model'
@@ -12,7 +13,7 @@ export function useFrameMeter(id?: PetId) {
   useEffect(() => {
     if (!id) return
     let bus: BroadcastChannel
-    try { bus = new window.BroadcastChannel(channel) } catch { return }
+    try { bus = openChannel(channel) } catch { return }
     const target = diagnosticTarget(bus, id)
     bus.onmessage = ({ data }) => {
       if (Number.isSafeInteger(data?.query)) {
@@ -40,7 +41,7 @@ export function FrameMeter({ pets, open }: { pets: Profile[]; open: PetId[] }) {
     close()
     set({})
     try {
-      const client = new window.BroadcastChannel(channel)
+      const client = openChannel(channel)
       bus.current = client
       client.onmessage = ({ data }) => {
         if (client !== bus.current || data?.ticket !== ticket.current ||
