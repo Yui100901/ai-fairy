@@ -7,7 +7,7 @@ import { RenderSurface, type SurfaceProps } from './RenderSurface'
 const registry = { builtin: builtinAdapter, pack: packAdapter }
 
 type Display = Pick<SurfaceProps, 'instanceId' | 'target' | 'gaze' | 'appearance' | 'pose' | 'size'
-  | 'action' | 'packId' | 'onNotice' | 'onModelFailure' | 'revision' | 'onPaint' | 'onInvalidate'> & (
+  | 'still' | 'action' | 'packId' | 'onNotice' | 'onModelFailure' | 'revision' | 'onPaint' | 'onInvalidate'> & (
   | { purpose?: 'preview'; modelSettings?: PlaybackSettings }
   | { purpose: 'desktop' | 'group'; modelSettings?: ModelSettings & { previewClip?: never } }
 )

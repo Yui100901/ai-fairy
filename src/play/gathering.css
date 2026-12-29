@@ -1,0 +1,46 @@
+.editor .gather-roster { max-height: 24vh; overflow: auto; }
+.editor .gather-roster legend { padding: 0; font-weight: 600; color: #2b6358; }
+.editor .gather-roster label {
+  display: inline-flex; justify-content: flex-start; margin: 8px 15px 4px 0;
+  overflow-wrap: anywhere; max-width: 100%; gap: 4px;
+}
+.gather-roster input { flex: none; margin: 0; }
+.gather-table {
+  position: relative; height: 290px; border-radius: 20px; overflow: hidden;
+  background: radial-gradient(ellipse 75% 45% at 50% 100%, #bbdec3, transparent),
+    linear-gradient(#e5f7ef, #f8f5df);
+}
+.gather-table.stage {
+  background: radial-gradient(ellipse at 50% 30%, #fffbed, transparent 55%), linear-gradient(#dcdcfb, #ffecdc);
+}
+.gather-center {
+  position: absolute; width: 34%; top: 54%; height: 30%; left: 33%; border-radius: 50%;
+  background: #ffebc5; box-shadow: 0 9px #e5b68c, 0 17px 18px #7d704426;
+  display: flex; justify-content: center; align-items: center; gap: 5%;
+}
+.gather-center i {
+  width: 23%; height: 28%; background: radial-gradient(#e79253 48%, #fff 50%);
+  border-radius: 50%; box-shadow: 0 3px #d4b397;
+}
+.gather-center i:nth-child(2) { margin-top: 12%; background: radial-gradient(#83b699 48%, white 50%); }
+.stage .gather-center {
+  color: #d68c32; font-size: 34px; background: #fffcde; box-shadow: 0 6px #fed8af;
+}
+.gather-seat {
+  width: min(31%, 118px); position: absolute; top: 62%; left: 18%;
+  translate: -50% -50%; text-align: center; user-select: none; cursor: grab; touch-action: none;
+}
+.gather-seat:active { z-index: 2; cursor: grabbing; }
+.gather-seat:nth-child(3) { left: 82%; }
+.gather-seat:nth-child(4) { left: 50%; top: 26%; }
+.gather-seat canvas { width: 100% !important; height: auto !important; }
+.gather-seat span {
+  display: inline-block; max-width: 100%; padding: 1px 9px; color: var(--accent); background: #ffffffc4;
+  border-radius: 15px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gather-seat[data-active=true] span { color: white; background: var(--accent); }
+.gather-table[data-still=false] .gather-seat[data-active=true] canvas { animation: gather-bow .7s ease; }
+@keyframes gather-bow {
+  40% { transform: rotate(-8deg) translateY(4px); }
+  70% { transform: rotate(4deg) translateY(-4px); }
+}

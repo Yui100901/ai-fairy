@@ -1,0 +1,13 @@
+.editor.playroom {
+  width: min(94vw, 600px); padding: clamp(12px, 4vw, 24px);
+  font-size: 14px; line-height: 1.6;
+}
+.playroom p { color: #55677a; font-size: 13px; margin: 8px 0 12px; }
+.playroom .play-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.playroom .play-tools button {
+  padding: 7px 14px; border-radius: 14px; background: var(--tint);
+  color: var(--accent); font-weight: 600;
+}
+.playroom .play-tools button:first-child { background: var(--accent); color: white; }
+.playroom button:disabled { cursor: default; opacity: .5; }
+.playroom .play-tools button:enabled:hover { filter: brightness(.95); }
