@@ -316,6 +316,9 @@ fn choices(event: &Opportunity<'_>, bond: Affinity) -> Vec<Choice> {
             }
             add(Action::Paper, if playful { 20 } else { 12 }, !direct);
             add(Action::Greet, 17, !direct);
+            if event.reason == Reason::Approach {
+                add(Action::Snack, if playful { 16 } else { 9 }, !direct);
+            }
             add(
                 Action::Rest,
                 if event.reason == Reason::Company {

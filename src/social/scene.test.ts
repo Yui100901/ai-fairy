@@ -3,7 +3,7 @@ import { actionNames } from '../appearance/actions'
 import { perform, type Cue } from './scene'
 
 const durations: Record<Cue['action'], number> = {
-  greet: 1600, welcome: 1600, watch: 800, mimic: 2200, rest: 2800, snuggle: 2000, paper: 2400,
+  snack: 4200, greet: 1600, welcome: 1600, watch: 800, mimic: 2200, rest: 2800, snuggle: 2000, paper: 2400,
   threat: 2000, retreat: 2000, counter: 2000, tease: 2000, chase: 3000, fly: 4000, carry: 7000,
 }
 
@@ -54,4 +54,15 @@ it('uses supported local actions and a brief quiet response with reduced motion'
       }
     }
   }
+})
+
+it('keeps both snack endings aligned without a second client-side draw', () => {
+  const a = cue('snack', 0), b = cue('snack', 1)
+  expect(perform(a, 1300, false)?.duet).toBe('duet-snack')
+  expect(perform({ ...a, spotted: true }, 3000, false)?.message).toContain('望风')
+  expect(perform(a, 3700, false)?.message).toBe('分你一半！')
+  expect(perform(b, 3700, false)?.message).toBe('好脆！')
+  expect(perform({ ...a, spotted: true }, 3700, false)?.message).toBe('我什么都没拿！')
+  expect(perform({ ...b, spotted: true }, 3700, false)?.duet).toBe('duet-startle')
+  expect(perform(b, 5200, false)).toBeUndefined()
 })

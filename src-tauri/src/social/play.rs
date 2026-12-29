@@ -7,6 +7,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cue {
+    pub spotted: bool,
     pub interaction: u64,
     pub segment: u8,
     pub action: Action,
@@ -35,6 +36,7 @@ pub struct Settlement {
 
 pub(super) struct Play {
     pub scene: Scene,
+    pub spotted: bool,
     owners: [Member; 2],
     reserved: u64,
     ready: [bool; 2],
@@ -50,6 +52,7 @@ impl Play {
         owners: [&Member; 2],
     ) -> Self {
         Self {
+            spotted: false,
             scene: Scene {
                 interaction,
                 segment,
@@ -84,6 +87,7 @@ impl Play {
         let role = self.role(m)?;
         let s = &self.scene;
         Some(Cue {
+            spotted: self.spotted,
             interaction: s.interaction,
             segment: s.segment,
             action: s.action,

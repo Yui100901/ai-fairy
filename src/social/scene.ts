@@ -5,7 +5,8 @@ import type { Action } from '../appearance/actions'
 export interface Cue {
   interaction: number
   segment: number
-  action: 'greet' | 'welcome' | 'watch' | 'mimic' | 'rest' | 'snuggle' | 'paper' |
+  spotted?: boolean
+  action: 'snack' | 'greet' | 'welcome' | 'watch' | 'mimic' | 'rest' | 'snuggle' | 'paper' |
     'threat' | 'retreat' | 'counter' | 'tease' | 'chase' | 'fly' | 'carry'
   role: 0 | 1
   start: number | null
@@ -18,6 +19,10 @@ type Duet = readonly [readonly Beat[], readonly Beat[]]
 // Times are relative to the shared start in milliseconds. Use the current
 // beat directly, so a late frame never plays a backlog of previous gestures.
 const duets: Record<Cue['action'], Duet> = {
+  snack: [
+    [[0, 'playing', '嘘，帮我望风！'], [2100, 'happy', '分你一半！']],
+    [[0, 'listening'], [550, 'listening', '我看着呢'], [2500, 'playing', '好脆！']],
+  ],
   greet: [
     [[0, 'happy', '嗨！'], [850, 'listening']],
     [[0, 'listening'], [550, 'happy', '你好呀']],
@@ -78,7 +83,7 @@ const duets: Record<Cue['action'], Duet> = {
   ],
 }
 
-export function perform(cue: Cue, now: number, reduced: boolean): { action: Action; message: string } | undefined {
+export function perform(cue: Cue, now: number, reduced: boolean): { action: Action; message: string; duet?: string } | undefined {
   if (cue.start === null || !Number.isFinite(cue.duration) || cue.duration <= 0) return
   const elapsed = now - cue.start
   if (!(elapsed >= 0 && elapsed < cue.duration)) return
@@ -87,6 +92,15 @@ export function perform(cue: Cue, now: number, reduced: boolean): { action: Acti
   if (reduced) {
     const local = elapsed - cue.role * 250
     return { action: local >= 0 && local < 550 ? 'listening' : 'idle', message: '' }
+  }
+  if (cue.action === 'snack') {
+    if (elapsed >= 2100 && cue.spotted) {
+      return cue.role === 0
+        ? { action: 'idle', message: '我什么都没拿！' }
+        : { action: 'touched', duet: 'duet-startle', message: '有人来了！' }
+    }
+    if (cue.role === 0 && elapsed < 2100)
+      return { action: 'playing', duet: 'duet-snack', message: '嘘，帮我望风！' }
   }
   for (let i = beats.length - 1; i >= 0; --i) {
     const [at, action, message = ''] = beats[i]!
