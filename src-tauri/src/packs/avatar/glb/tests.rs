@@ -303,4 +303,5 @@ fn offline_matrix_agrees_with_native_inspection() {
             assert_eq!(n, 8);
         }
     }
+    install::round_trip_matrix(dir, &folder);
 }

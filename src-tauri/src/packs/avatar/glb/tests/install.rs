@@ -267,3 +267,131 @@ impl Packs {
         id
     }
 }
+
+// Reuse the inspection test's single generator run. Only the installation
+// directory survives between preview and reopening the wardrobe.
+pub(super) fn round_trip_matrix(source: tempfile::TempDir, folder: &std::path::Path) {
+    let home = tempdir().unwrap();
+    let packs = Packs::new(home.path().into());
+    for n in 1..=7 {
+        let name = format!("E{n:02}.glb");
+        assert!(
+            packs.stage(&folder.join(&name), Kind::Model).is_err(),
+            "{name}"
+        );
+        assert!(packs.pending.lock().unwrap().is_none(), "{name}");
+        assert!(packs.list().unwrap().is_empty(), "{name}");
+        assert!(
+            fs::read_dir(home.path()).unwrap().next().is_none(),
+            "{name}"
+        );
+    }
+
+    let mut saved = Vec::new();
+    for n in 1..=9 {
+        let (name, kind) = match n {
+            1 | 2 => (format!("M{n:02}.glb"), Kind::Model),
+            3 => ("M03.vrm".into(), Kind::Model),
+            _ => (format!("M{n:02}"), Kind::Folder),
+        };
+        let path = folder.join(&name);
+        let preview = packs
+            .stage(&path, kind)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let id = &preview.info.pack_id;
+        assert!(!packs.contains(id), "{name}");
+        let plans = |action| serde_json::to_value(packs.plan(id, action, true).unwrap()).unwrap();
+        let idle = plans("idle");
+        let touched = plans("touched");
+        let flat = (5..=8).contains(&n);
+        assert_eq!(
+            touched["resolvedAction"],
+            if flat { "idle" } else { "touched" },
+            "{name}"
+        );
+        assert_eq!(
+            touched["candidates"].as_array().unwrap().len(),
+            usize::from(flat),
+            "{name}"
+        );
+        assert_eq!(touched["posterAvailable"], n == 4, "{name}");
+        assert_eq!(touched.get("model").is_some(), n != 8, "{name}");
+        assert_eq!(
+            touched["preferred"],
+            match n {
+                5 => json!("3d"),
+                6 => json!("2d"),
+                _ => Value::Null,
+            },
+            "{name}"
+        );
+        if (4..=7).contains(&n) {
+            assert_eq!(
+                touched["model"]["clips"],
+                json!({"idle":0,"touched":1}),
+                "{name}"
+            );
+        }
+        if n == 9 {
+            assert_eq!(touched["regions"][0]["id"], "head");
+            assert_eq!(touched["regions"][1]["id"], "body");
+        }
+
+        let model = if n == 8 {
+            assert!(packs.model(id, 0, true).is_err());
+            None
+        } else {
+            let original = match n {
+                4..=7 => path.join("shape.glb"),
+                9 => path.join("pilot.vrm"),
+                _ => path,
+            };
+            let bytes = fs::read(original).unwrap();
+            assert!(packs.model(id, 0, true).unwrap() == bytes, "{name}");
+            Some(bytes)
+        };
+        assert_eq!(preview.preview.is_empty(), !(4..=8).contains(&n), "{name}");
+        let image_id = flat.then_some(0);
+        if !preview.preview.is_empty() {
+            assert!(
+                packs.still(id, image_id, true).unwrap() == preview.preview,
+                "{name}"
+            );
+        }
+        packs.finish(id, true).unwrap();
+        saved.push((
+            name,
+            id.clone(),
+            idle,
+            touched,
+            model,
+            image_id,
+            preview.preview,
+        ));
+    }
+    drop(packs);
+    source.close().unwrap();
+    assert!(!folder.exists());
+    let reopened = Packs::new(home.path().into());
+    assert_eq!(reopened.list().unwrap().len(), 9);
+    for (name, id, idle, touched, model, image_id, image) in saved {
+        for (action, expected) in [("idle", idle), ("touched", touched)] {
+            let actual = reopened.plan(&id, action, false).unwrap();
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                expected,
+                "{name} {action}"
+            );
+        }
+        match model {
+            Some(bytes) => assert!(reopened.model(&id, 0, false).unwrap() == bytes, "{name}"),
+            None => assert!(reopened.model(&id, 0, false).is_err(), "{name}"),
+        }
+        if !image.is_empty() {
+            assert!(
+                reopened.still(&id, image_id, false).unwrap() == image,
+                "{name}"
+            );
+        }
+    }
+}
