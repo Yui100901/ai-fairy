@@ -88,7 +88,12 @@ function Measure-FairyInterval($Previous, $Current, [int]$Cores) {
     # are unknown. Never substitute zero or a replacement's lifetime total.
     $started = $Current.Owned.Count - $matched
     $exited = $Previous.Owned.Count - $matched
-    $percent = if ($started + $exited -eq 0) { 100.0 * $cpu / $ticks / $Cores }
+    # PowerShell 5.1 serializes an if-expression with no false branch as an
+    # empty object. Keep an unavailable CPU sample as an explicit JSON null.
+    $percent = $null
+    if ($started + $exited -eq 0) {
+        $percent = 100.0 * $cpu / $ticks / $Cores
+    }
     [ordered]@{
         intervalMs = $ticks / 10000.0
         cpuPercent = $percent
