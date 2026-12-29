@@ -4,6 +4,8 @@ import { useFrameMeter } from '../appearance/frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Desktop } from '../desktop'
 import { usePetQuota } from '../panels/quota/petQuota'
+import { usePublishedPins } from './publishedPins'
+import { validReference } from '../runtime/single'
 import { usePaperCue } from '../play/paperCue'
 import type { Pet } from '../preview/model'
 import { appNames, type Visual } from '../profiles/model'
@@ -133,21 +135,23 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const kind = recording ? 'record' : activity.kind
   const stroking = kind === 'pat' || kind === 'tickle'
   const occupied = hidden || kind === 'drag' || kind === 'record'
-  const cue = usePaperCue(pet.id, menu || hidden || (!stroking && kind !== 'idle'))
+  const pins = usePublishedPins(visual, host, menu, occupied || failed || error)
+  const custom = pins.frame
+  const cue = usePaperCue(pet.id, menu || !!custom || hidden || (!stroking && kind !== 'idle'))
   const companionBusy = useRef(true)
-  const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
-  const { cue: line, gesture } = useWindowLines(visual, !!host, occupied || menu || !!cue || !!live ||
+  const live = useWindowReaction(visual, !host || menu || !!custom || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
+  const { cue: line, gesture } = useWindowLines(visual, !!host, occupied || !!custom || menu || !!cue || !!live ||
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, compatible, original: members[0]!,
-    busy: menu || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
-  useRandomActivity(members.length, free, occupied || menu || !!cue || !!live || !!line || life.reserved, activity.play)
+    busy: menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
+  useRandomActivity(members.length, free, occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
-    blocked: life.reserved || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
+    blocked: life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
-  const available = !menu && !hidden && !cue && !live && !line && !failed && !error
+  const available = !menu && !custom && !hidden && !cue && !live && !line && !failed && !error
   const handFree = available && (!life.reserved || !!life.watch?.playing)
   const affection = useAffection({
     enabled: life.affection && attention.motion, revision: interaction,
@@ -163,9 +167,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [stroking, attention.caress, handFree, activity.play])
 
   useLayoutEffect(() => {
-    companionBusy.current = life.reserved || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
+    companionBusy.current = life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
   const frames = members.map(({ size }, index) => {
+    if (custom && (!free || custom.member === index)) {
+      return { size, pose: actionPose(custom.action), action: custom.action, sourceId: custom.sourceId, round: custom.round }
+    }
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action }
     }
@@ -197,6 +204,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index) => {
+    pins.stop()
     if ((next === 'head' || next === 'pat') && !member) {
       life.head()
       affection.head()
@@ -204,7 +212,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (next !== 'pat' && next !== 'tickle') gesture(next, member)
     activity.play(next, index)
     setPanel(undefined)
-  }, [activity.play, gesture, life.head, affection.head])
+  }, [activity.play, gesture, life.head, affection.head, pins.stop])
 
   useLayoutEffect(() => {
     if (!menu && keyboard.current) {
@@ -417,7 +425,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>
         ))}
-        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || scene?.message || (line ? line.message :
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.message || live?.message || scene?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             attention.escape?.struggling ? '扭一扭，想溜走…' : message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
@@ -441,6 +449,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           </>}
           {actions.length > 0 && <div className="fairy-pins" role="group" aria-label="快捷动作">
           {actions.map((id, index) => {
+            if (validReference(id)) {
+              const item = pins.items.get(id)
+              const label = item?.name ?? (item === null ? '动作缺失' : '读取中…')
+              return <button key={id} type="button" className="fairy-action" aria-keyshortcuts={String(index + 1)}
+                disabled={!item || pins.reading} aria-label={label}
+                title={item ? label + ' · ' + id : id + ' · 请在用户互动里重新选择已发布的单宠动作'}
+                onClick={() => void pins.start(id, selected, () => play('idle', selected))}><span>{label}</span></button>
+            }
             const wake = id === 'sleep' && selectedKind === 'sleep'
             return <button key={id} type="button" className="fairy-action"
               aria-keyshortcuts={String(index + 1)} aria-label={wake ? '叫醒' : actionName(id)}
@@ -448,6 +464,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               onClick={() => play(wake ? 'idle' : id, selected)}>{wake ? '叫醒' : actionName(id)}</button>
           })}
           </div>}
+          {pins.issue && <span className="fairy-pin-error" role="alert">{pins.issue}</span>}
           {selectedKind !== 'idle' && <button className="fairy-stop" type="button" onClick={() => play('idle', selected)}>取消动作</button>}
           {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
           {host?.solo ? <>

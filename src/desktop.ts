@@ -1,3 +1,5 @@
+import type { CatalogItem } from './appearance/catalog'
+import type { SingleResolver } from './runtime/single'
 import { studioApi } from './studio/api'
 import type { StudioApi } from './studio/model'
 import type { TtsApi } from './voice/tts'
@@ -13,6 +15,8 @@ import type { ProfileApi, Visual } from './profiles/model'
 import type { FollowApi } from './profiles/useFollow'
 
 export interface Desktop {
+  shortcut?(key: string, revision: number): Promise<CatalogItem>
+  resolveSingle?: SingleResolver
   solo?: { visual: Visual; exit(): Promise<void> }
   life?: boolean
   welcome?: boolean
@@ -45,6 +49,7 @@ export interface Desktop {
 }
 
 export const desktop: Desktop | undefined = isTauri() ? {
+  shortcut: (key, revision) => invoke('get_pet_shortcut', { key, revision }),
   welcome: true,
   life: true,
   studio: studioApi,

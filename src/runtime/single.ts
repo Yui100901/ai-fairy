@@ -1,0 +1,112 @@
+import { ACTION_ID, LEGACY_ACTION_ALIASES, type ActionId, type Step } from '../appearance/actionProtocol'
+import type { CatalogItem } from '../appearance/catalog'
+import { displayOrder, modelChoices } from '../appearance/model3d'
+import { resolveAction } from '../appearance/pack'
+import type { Visual } from '../profiles/model'
+
+const source = /^[a-zA-Z0-9_-](?:[.a-zA-Z0-9_-]{0,62}[a-zA-Z0-9_-])?$/
+export type ActionRef = `${string}/${ActionId}`
+export function reference(item: Pick<CatalogItem, 'sourceId' | 'actionId'>): ActionRef {
+  return `${item.sourceId}/${item.actionId}`
+}
+export function validReference(key: string): key is ActionRef {
+  const parts = key.split('/')
+  return parts.length === 2 && source.test(parts[0]!) && ACTION_ID.test(parts[1]!)
+}
+export function permitted(item: CatalogItem, entry: 'shortcut' | 'rule') {
+  if (item.reason || !item.entries.includes(entry) || item.slots !== 1 || !validReference(reference(item))) return false
+  if (item.kind === 'atom') return item.atom?.id === item.actionId && (item.atom.requiredSlots ?? 1) === 1
+  return item.kind === 'composite' && item.composite?.id === item.actionId && item.composite.slots === 1
+}
+export interface Beat {
+  at: number
+  action: ActionId
+  message?: string
+}
+export interface SingleSequence {
+  sourceId: string
+  actionId: ActionId
+  duration: number
+  substitute: boolean
+  beats: Beat[]
+}
+
+function track(item: CatalogItem) {
+  const steps: Step[] = []
+  let duration = 0
+  if (item.atom) {
+    duration = item.atom.durationMs
+    if (item.atom.capabilities?.some(c => c !== 'body')) throw new Error('需要其他舞台能力')
+    steps.push({ id: 'single', atMs: 0, durationMs: duration, slot: 0, kind: 'body', action: item.actionId })
+  } else if (item.composite) {
+    const { segments } = item.composite
+    const visited = new Set<string>()
+    let segment = segments[0]
+    while (segment) {
+      if (visited.has(segment.id) || segment.startMs < duration) throw new Error('无效的动作时间线')
+      visited.add(segment.id)
+      duration = segment.startMs + segment.durationMs
+      for (const s of segment.steps) {
+        if (s.slot !== 0 || (s.kind !== 'body' && s.kind !== 'dialogue')) {
+          if (s.optional) continue
+          throw new Error('需要多人或舞台能力')
+        }
+        const length = Math.min(s.durationMs, segment.durationMs - s.atMs)
+        if (length > 0) steps.push({ ...s, atMs: segment.startMs + s.atMs, durationMs: length })
+      }
+      const target = segment.next?.find(t => !t.when)?.id
+      segment = segments.find(s => s.id === target)
+    }
+  }
+  if (!duration || duration > 60_000 || !steps.some(s => s.kind === 'body' && s.action)) throw new Error('没有单宠动作')
+  return { duration, steps }
+}
+
+export type SingleResolver = (pet: Visual, sourceId: string, id: ActionId) => Promise<ActionId | undefined>
+const standard = new Set(Object.values(LEGACY_ACTION_ALIASES).filter(id => id.startsWith('core:')))
+export const resolveSingle: SingleResolver = async (pet, sourceId, id) => {
+  if (!pet.packId) return standard.has(id) ? id : undefined
+  const plan = await resolveAction(pet.packId, id, { petId: pet.id, sourceId })
+  const mode = displayOrder(plan, pet.packId, pet.modelSettings ?? undefined)[0]
+  if (mode === '3d' && plan.model && plan.modelBinding) {
+    const actual = modelChoices(plan.model, plan.modelBinding, pet.modelSettings ?? undefined)?.action
+    return actual && ACTION_ID.test(actual) ? actual as ActionId : undefined
+  }
+  return mode === '2d' && plan.candidates.length && ACTION_ID.test(plan.resolvedAction)
+    ? plan.resolvedAction as ActionId : undefined
+}
+
+// Only direct single-role body tracks and text reach a floating surface.
+// Resolve each distinct atom once before entering the first beat.
+export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule' | 'shortcut',
+  allowFallback = false, resolve: SingleResolver = resolveSingle): Promise<SingleSequence> {
+  if (!permitted(item, entry)) throw new Error('动作入口已停用')
+  const { duration, steps } = track(item)
+  const keys = new Map<ActionId, ActionId>()
+  let substitute = false
+  for (const s of steps) {
+    if (s.kind !== 'body') continue
+    if (!s.action || !ACTION_ID.test(s.action)) throw new Error('无效的动作编号')
+    if (keys.has(s.action)) continue
+    let actual = await resolve(pet, item.sourceId, s.action)
+    if (!actual && allowFallback && item.atom?.fallback) actual = await resolve(pet, item.sourceId, item.atom.fallback)
+    if (!actual || (!allowFallback && actual !== s.action)) throw new Error('当前形象缺少动作素材')
+    if (actual !== s.action) substitute = true
+    keys.set(s.action, actual)
+  }
+  const times = new Set([0, ...steps.flatMap(s => [s.atMs, s.atMs + s.durationMs])])
+  const beats = [...times].filter(t => t < duration).sort((a, b) => a - b).map(at => {
+    const current = steps.filter(s => s.atMs <= at && at < s.atMs + s.durationMs)
+    const body = current.find(s => s.kind === 'body')
+    const line = current.find(s => s.kind === 'dialogue')
+    return { at, action: body?.action && keys.get(body.action) || 'core:idle' as const, message: line?.text }
+  })
+  return { sourceId: item.sourceId, actionId: keys.get(item.actionId) ?? item.actionId, duration, substitute, beats }
+}
+
+export function beatAt(sequence: SingleSequence, elapsed: number) {
+  if (elapsed < 0 || elapsed >= sequence.duration) return
+  const next = sequence.beats.findIndex(b => b.at > elapsed)
+  const current = sequence.beats[(next < 0 ? sequence.beats.length : next) - 1]
+  return current && { ...current, next: sequence.beats[next]?.at ?? sequence.duration }
+}

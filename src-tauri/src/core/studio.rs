@@ -370,6 +370,13 @@ impl Profiles {
         }
         match &edit {
             StudioEdit::Save { work } => {
+                let prior = studio
+                    .works
+                    .iter()
+                    .find(|w| w.id == work.id)
+                    .map(|w| w.shortcuts.as_slice())
+                    .unwrap_or_default();
+                super::shortcut::validate_new(packs, prior, &work.shortcuts)?;
                 work.check_assets(&studio, packs)?;
             }
             StudioEdit::Apply { id, grant, .. } => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { CatalogItem } from '../appearance/catalog'
 import type { Desktop } from '../desktop'
 import { usePetQuota } from '../panels/quota/petQuota'
 import { pets } from '../preview/model'
@@ -65,8 +66,9 @@ it('keeps the selected order, omits invalid and duplicate actions, and respects 
     .toEqual(['star', 'head', 'spin', 'bubble'])
 })
 
-async function withShortcuts(ids: string[]) {
+async function withShortcuts(ids: string[], shortcut?: Desktop['shortcut']) {
   const host = {
+    shortcut,
     ...desktop(),
     profiles: {
       list: async () => defaults(),
@@ -82,6 +84,57 @@ async function withShortcuts(ids: string[]) {
   await act(async () => {})
   return { host, touch: screen.getByLabelText('摸摸小白的头') }
 }
+
+const custom: CatalogItem = {
+  sourceId: 'tea', sourceKind: 'library', actionId: 'tea:drink', version: 0, name: '喝杯茶',
+  entries: ['shortcut'], tags: [], kind: 'composite', slots: 1, broadcast: false,
+  composite: { id: 'tea:drink', name: '喝杯茶', entries: ['shortcut'], slots: 1, tags: [], segments: [{
+    id: 'cup', startMs: 0, durationMs: 1000, steps: [
+      { id: 'body', kind: 'body', action: 'core:happy', slot: 0, atMs: 0, durationMs: 1000 },
+      { id: 'talk', kind: 'dialogue', text: '一起喝茶吧', slot: 0, atMs: 0, durationMs: 500 },
+    ],
+  }] },
+}
+
+it('only looks up saved keys on demand and rechecks the selected item before playing it', async () => {
+  vi.useFakeTimers()
+  const lookup = vi.fn(async (id: string) => {
+    if (id !== 'tea/tea:drink') throw new Error('missing')
+    return custom
+  })
+  const { touch } = await withShortcuts(['star', 'tea/tea:lost', 'tea/tea:drink'], lookup)
+  expect(lookup).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.contextMenu(touch) })
+  expect(lookup).toHaveBeenCalledTimes(2)
+  expect(screen.getByRole('button', { name: '动作缺失' }).hasAttribute('disabled')).toBe(true)
+  const tea = screen.getByRole('button', { name: '喝杯茶' })
+  expect(tea.getAttribute('aria-keyshortcuts')).toBe('3')
+  await act(async () => { fireEvent.keyDown(tea, { key: '3' }) })
+  expect(lookup).toHaveBeenLastCalledWith('tea/tea:drink', 2)
+  expect(lookup).toHaveBeenCalledTimes(3)
+  expect(screen.queryByText('聊天')).toBeNull()
+  expect(screen.getByRole('status').textContent).toBe('一起喝茶吧')
+  act(() => vi.advanceTimersByTime(500))
+  expect(screen.getByRole('status').textContent).toBe('')
+  act(() => vi.advanceTimersByTime(500))
+  expect(screen.getByRole('status').textContent).toBe('')
+})
+
+it('keeps the menu open after a stale library click and drops a late result after Escape', async () => {
+  const lookup = vi.fn(async () => custom)
+  const { touch } = await withShortcuts(['tea/tea:drink'], lookup)
+  await act(async () => { fireEvent.keyDown(touch, { key: 'F10', shiftKey: true }) })
+  lookup.mockResolvedValueOnce({ ...custom, version: 1 })
+  await act(async () => { fireEvent.click(screen.getByText('喝杯茶')) })
+  expect(screen.getByRole('alert').textContent).toContain('动作已更新')
+  let reply!: (value: CatalogItem) => void
+  lookup.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+  fireEvent.click(screen.getByText('喝杯茶'))
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await act(async () => { reply(custom) })
+  expect(screen.queryByText('一起喝茶吧')).toBeNull()
+  expect(document.activeElement).toBe(touch)
+})
 
 it('supports the keyboard and keeps chat and window controls even without pinned actions', async () => {
   const { host, touch } = await withShortcuts([])
