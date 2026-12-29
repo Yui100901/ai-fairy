@@ -8,6 +8,7 @@ import './travel.css'
 interface Context {
   enabled: boolean
   desktop: boolean
+  roomHidden?: boolean
   roster: Profile[]
   open: string[]
   busy: boolean
@@ -21,7 +22,7 @@ function ready(context: Context, duo: Duo, automatic = false) {
   const { roster, busy, enabled, settings, desktop, open, blocked } = context
   const config = settings?.config
   if (!enabled || busy || document.querySelector('dialog[open]') || (desktop && !config) || (config && config.pauseUntil * 1000 > Date.now())) return false
-  if (automatic && (!config || config.mode === 'off' || config.reduced ||
+  if (automatic && (context.roomHidden || !config || config.mode === 'off' || config.reduced ||
       window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches || !duo.every(id => open.includes(id)))) return false
   if (settings?.pairs.some(p => p.paused && samePair(duo, [p.a, p.b]))) return false
   return duo.every(id => roster.some(p => p.enabled && p.id === id) && !blocked.includes(id) && !config?.pets[id]?.paused)

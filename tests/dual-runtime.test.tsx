@@ -109,6 +109,7 @@ function replay() {
 async function boot() {
   const ui = render(<Workbench host={{ ...desktop!, quota: { ...desktop!.quota!, sources: undefined }, welcome: false }} />)
   await act(async () => {})
+  tab('对话设置')
   fireEvent.click(screen.getByText('本机 AI 检测'))
   return ui
 }
@@ -121,12 +122,18 @@ function emit(name: string, payload: unknown) {
 
 // Scope repeated accessible queries to the active surface. A full-room role
 // scan for every keystroke also walks unrelated diagnostics and settings.
+const tab = (name: string) => {
+  const nav = within(document.querySelector<HTMLElement>('[role="tablist"]')!)
+  fireEvent.click(nav.getByText(name, { selector: '[role=tab]' }))
+}
 const chat = () => document.querySelector<HTMLElement>('dialog[open]')
-async function click(name: string, root: HTMLElement = chat() ?? screen.getByLabelText('我的精灵')) {
-  const button = within(root).getByRole('button', { name })
+async function click(name: string, root: HTMLElement = chat() ?? region('我的精灵')) {
+  const scope = within(root)
+  const button = scope.queryByText(name, { selector: 'button' }) ?? scope.getByRole('button', { name })
   await act(async () => { fireEvent.click(button) })
 }
-const region = (name: string) => screen.getByLabelText(name, { selector: 'section' })
+const region = (name: string) => within(document.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!)
+  .getByLabelText(name, { selector: 'section' })
 const balance = (id: Builtin) => region(appNames[id] + ' 额度')
 async function diagnose(id: Builtin) {
   const row = region(appNames[id] + ' 检测')
@@ -134,10 +141,10 @@ async function diagnose(id: Builtin) {
   await click('检测登录与额度', row)
 }
 
-const draft = () => within(chat()!).getByRole('textbox') as HTMLTextAreaElement
+const draft = () => within(chat()!).getByLabelText(/^写给/, { selector: 'textarea' }) as HTMLTextAreaElement
 const write = (value: string) => fireEvent.change(draft(), { target: { value } })
 const send = async (text: string) => { write(text); await click('发送') }
-const history = () => within(chat()!).getByRole('log').textContent
+const history = () => within(chat()!).getByLabelText(/的聊天记录$/, { selector: '[role=log]' }).textContent
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
 it('retires just the changed binding on quota account switch and logout during two streams', async () => {
@@ -146,6 +153,7 @@ it('retires just the changed binding on quota account switch and logout during t
   expect(ipc.invoke.mock.calls.map(([name]) => name)).not.toContain('read_quota')
   await diagnose('codex')
   await diagnose('antigravity')
+  tab('提醒与状态')
   await click('启用查询', balance('codex'))
   await click('启用查询', balance('antigravity'))
   emit('open-chat', 'codex')
@@ -183,11 +191,13 @@ it('retires just the changed binding on quota account switch and logout during t
   expect(turns).toHaveLength(2)
   await click('重新检测')
   await diagnose('codex')
+  tab('我的精灵')
   await click('和小白聊天')
   await send('new-account')
   expect(turns[2]!.request.accountRef).toBe(account.codex)
   await click('关闭对话')
   errors.codex = 'signedOut'
+  tab('提醒与状态')
   await click('刷新', balance('codex'))
   expect(ipc.invoke).toHaveBeenCalledWith('cancel_chat', { request: turns[2]!.request })
   expect(balance('codex').textContent).not.toContain('60%')
@@ -205,7 +215,9 @@ it('requires manual retry after disconnect and gates an unknown upgrade independ
   await boot()
   await diagnose('antigravity')
   await diagnose('codex')
+  tab('提醒与状态')
   await click('启用查询', balance('antigravity'))
+  tab('我的精灵')
   await click('和星星聊天')
   await send('B-first')
   await act(async () => { turns[0]!.fail('disconnected') })
@@ -231,9 +243,12 @@ it('requires manual retry after disconnect and gates an unknown upgrade independ
   expect(history()).not.toContain('late')
   await click('关闭对话')
   chat.antigravity = 'unverified'
+  tab('对话设置')
   await diagnose('antigravity')
+  tab('提醒与状态')
   await click('刷新', balance('antigravity'))
   expect(balance('antigravity').textContent).toContain('72%')
+  tab('我的精灵')
   await click('和星星聊天')
   await send('blocked-on-upgrade')
   expect(turns).toHaveLength(3)
@@ -249,7 +264,9 @@ it('defers alerts while chatting, survives network loss and restarts without rep
   const { remaining, errors, turns, snapshot, account } = replay()
   const ui = await boot()
   await diagnose('codex')
+  tab('提醒与状态')
   await click('启用查询', balance('codex'))
+  tab('我的精灵')
   await click('和小白聊天')
   await send('private-question')
   remaining.codex = 8
@@ -265,6 +282,7 @@ it('defers alerts while chatting, survives network loss and restarts without rep
   // The current App Server verified the same account before losing its connection.
   errors.codex = { reason: 'network', accountRef: account.codex! }
   await tick(300_000)
+  tab('提醒与状态')
   expect(balance('codex').textContent).toMatch(/已过期.*8%/)
   expect(turns).toHaveLength(1)
   ui.unmount()
@@ -273,6 +291,7 @@ it('defers alerts while chatting, survives network loss and restarts without rep
   expect(JSON.stringify(effects)).not.toMatch(/acct-|private-question|FixtureGroup/)
   delete errors.codex
   await boot()
+  tab('提醒与状态')
   expect(balance('codex').textContent).not.toContain('8%')
   await click('启用查询', balance('codex'))
   expect(balance('codex').textContent).toContain('8%')
@@ -280,7 +299,9 @@ it('defers alerts while chatting, survives network loss and restarts without rep
   remaining.codex = 85
   await tick(300_000)
   expect(effects.filter(e => e.action === 'restored')).toHaveLength(1)
+  tab('对话设置')
   await diagnose('codex')
+  tab('我的精灵')
   await click('和小白聊天')
   expect(draft().value).toBe('')
   expect(history()).not.toContain('private-question')
@@ -291,7 +312,9 @@ it('revokes anonymous access even when logout carries the same null account refe
   const { account, errors, turns } = replay()
   account.antigravity = null
   await boot()
+  tab('提醒与状态')
   await click('启用查询', balance('antigravity'))
+  tab('对话设置')
   await diagnose('antigravity')
   emit('open-chat', 'antigravity')
   await send('anonymous-turn')
@@ -299,6 +322,7 @@ it('revokes anonymous access even when logout carries the same null account refe
   write('anonymous-draft')
   errors.antigravity = 'signedOut'
   await click('关闭对话')
+  tab('提醒与状态')
   await click('刷新', balance('antigravity'))
   expect(ipc.invoke).toHaveBeenCalledWith('cancel_chat', { request: turns[0]!.request })
   emit('open-chat', 'antigravity')
@@ -311,7 +335,9 @@ it('revokes anonymous access even when logout carries the same null account refe
 it('discards a successful login probe overtaken by a different account before allowing recheck', async () => {
   const { account, snapshot, turns } = replay()
   await boot()
+  tab('提醒与状态')
   await click('启用查询', balance('codex'))
+  tab('对话设置')
   const row = region('Codex 检测')
   await click('检测版本', row)
   const previous = account.codex
@@ -340,6 +366,7 @@ it.each(['signedOut', 'stale'])('a direct chat %s response revokes the old quota
   const { turns } = replay()
   await boot()
   await diagnose('codex')
+  tab('提醒与状态')
   await click('启用查询', balance('codex'))
   expect(balance('codex').textContent).toContain('60%')
   emit('open-chat', 'codex')
@@ -366,6 +393,7 @@ it('denied usage access does not interrupt an authorized ACP stream', async () =
   await send('keep-answering')
   await click('关闭对话')
   errors.antigravity = 'restricted'
+  tab('提醒与状态')
   await click('启用查询', balance('antigravity'))
   expect(balance('antigravity').textContent).toContain('账号权限不足')
   expect(ipc.invoke).not.toHaveBeenCalledWith('cancel_chat', { request: turns[0]!.request })
@@ -386,10 +414,12 @@ it('dispatches automatic sources through the desktop bridge without using chat o
   expect(calls('read_quota').map(a => a.runtime).sort()).toEqual(['antigravity', 'claude', 'codex', 'glm', 'qwen', 'zai'])
   expect(calls('send_chat')).toEqual([])
   expect(calls('probe_runtime')).toEqual([])
+  tab('提醒与状态')
   expect(screen.queryByRole('region', { name: 'Antigravity 额度' })).toBeNull()
   expect(region('Claude Code 额度').textContent).toContain('60%')
   expect(balance('codex').textContent).toContain('60%')
   fireEvent.change(screen.getByLabelText('星星的额度来源'), { target: { value: 'qwen' } })
+  tab('我的精灵')
   expect(screen.getByRole('article', { name: '星星' }).textContent).toContain('千问 · 百炼')
   expect(calls('read_quota')).toHaveLength(6)
   expect(calls('send_chat')).toHaveLength(0)

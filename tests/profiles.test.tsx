@@ -97,7 +97,7 @@ it('keeps the preview separate and suppresses only the muted reminder', async ()
 
 it('keeps browser speech preferences on this page and omits network and credential controls', async () => {
   const preview = render(<Workbench />)
-  fireEvent.click(screen.getByText('语音服务'))
+  fireEvent.click(screen.getByRole('tab', { name: '语音设置' }))
   expect(await screen.findByText(/浏览器预览仅本页生效/)).toBeTruthy()
   expect(screen.queryByText(/新增OpenAI|新增自定义 HTTP/)).toBeNull()
   fireEvent.click(screen.getByText('全局朗读'))
@@ -105,6 +105,7 @@ it('keeps browser speech preferences on this page and omits network and credenti
   fireEvent.change(screen.getByLabelText('语速'), { target: { value: '0.9' } })
   fireEvent.click(screen.getByText('保存全局设置'))
   await screen.findByText('语音设置已保存。')
+  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
   fireEvent.click(screen.getByLabelText('设置星星'))
   fireEvent.click(screen.getByText(/^朗读设置/))
   expect(await screen.findByText('0.9×')).toBeTruthy()
@@ -221,6 +222,7 @@ it('changes only the selected pet launch policy and never opts into login startu
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(profiles.update).toHaveBeenCalledWith('antigravity', 0, { mode: 'follow', app: 'codex' })
   expect(follow.setAutostart).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('tab', { name: '通用设置' }))
   const checkbox = screen.getByLabelText('登录系统时启动 AI精灵') as HTMLInputElement
   fireEvent.click(checkbox)
   await waitFor(() => expect(checkbox.checked).toBe(true))
@@ -259,8 +261,16 @@ it('can summon the DSH pet with Codex while keeping its chat and independent wal
     appearance: 'dsh', runtime: 'dsh', app: 'dsh',
   })
   const { host, profiles } = mock(snapshot)
-  render(<Workbench host={host} />)
-  fireEvent.click(await screen.findByLabelText('设置小鲸'))
+  const read = vi.fn()
+  render(<Workbench host={{ ...host, quota: { read } }} />)
+  fireEvent.click(await screen.findByRole('button', { name: '钱包设置' }))
+  expect(screen.getByRole('tab', { name: '提醒与状态', selected: true })).toBeTruthy()
+  const wallet = screen.getByRole('region', { name: 'DSH 设置' }).closest('details')!
+  expect(wallet.open).toBe(true)
+  expect(document.activeElement).toBe(wallet.querySelector('summary'))
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
+  fireEvent.click(screen.getByLabelText('设置小鲸'))
   fireEvent.click(screen.getByLabelText('关联启动'))
   expect((screen.getByLabelText('跟随软件') as HTMLSelectElement).value).toBe('dsh')
   fireEvent.change(screen.getByLabelText('跟随软件'), { target: { value: 'codex' } })
@@ -278,6 +288,7 @@ it('does not claim startup was enabled after the OS rejects a change', async () 
     watch: vi.fn(async () => vi.fn()),
   }
   render(<Workbench host={{ ...host, follow }} />)
+  fireEvent.click(screen.getByRole('tab', { name: '通用设置' }))
   const checkbox = screen.getByLabelText('登录系统时启动 AI精灵') as HTMLInputElement
   await waitFor(() => expect(checkbox.disabled).toBe(false))
   fireEvent.click(checkbox)
@@ -291,14 +302,18 @@ it('navigates desktop settings using focus and explains degraded desktop capabil
   render(<Workbench host={{ ...host,
     status: vi.fn(async () => ({ mode: 'wayland' as const, tray: false, canPosition: false })),
   }} />)
-  const nav = within(screen.getByRole('navigation', { name: '小屋设置' }))
+  const nav = within(screen.getByRole('tablist', { name: '小屋设置' }))
   for (const [name, id] of [
-    ['精灵', 'companions'], ['对话', 'conversation'], ['提醒', 'alerts'], ['通用', 'general'],
+    ['我的精灵', 'companions'], ['互动与旅行', 'play'], ['对话设置', 'conversation'],
+    ['语音设置', 'voice'], ['提醒与状态', 'alerts'], ['通用设置', 'general'],
   ] as const) {
-    const button = nav.getByRole('button', { name })
-    expect(button.getAttribute('aria-controls')).toBe(id)
-    fireEvent.click(button)
-    expect(document.activeElement?.id).toBe(id)
+    const tab = nav.getByRole('tab', { name })
+    expect(tab.getAttribute('aria-controls')).toBe(id)
+    tab.focus()
+    fireEvent.click(tab)
+    expect(tab.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel', { name }).id).toBe(id)
+    expect(document.activeElement).toBe(tab)
   }
   expect(await screen.findByText(/Wayland 兼容窗 · 通过小屋管理 · 位置由桌面管理/)).toBeTruthy()
 })

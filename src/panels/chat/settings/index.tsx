@@ -92,9 +92,9 @@ function Manager({ settings }: { settings: ModelSettings }) {
   </section>
 }
 
-export function ChatSettings({ settings }: { settings: ModelSettings }) {
-  const [open, setOpen] = useState(false)
-  return <details className="voice-components" onToggle={e => setOpen(e.currentTarget.open)}>
+export function ChatSettings({ settings, defaultOpen = false }: { settings: ModelSettings; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return <details className="voice-components" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>模型服务</summary>
     {open && <Manager settings={settings} />}
   </details>
