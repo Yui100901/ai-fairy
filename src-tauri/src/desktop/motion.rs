@@ -49,14 +49,26 @@ impl Ticket {
     }
 }
 
+struct Control {
+    start: Option<Point>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum Home {
+    Wait,
+    Remember,
+    Restore,
+}
+
 #[derive(Default)]
 struct Track {
     // Keep this flag after animation end. Position callbacks have no source ID
     // and can arrive arbitrarily late. A real drag or explicit recall releases it.
     temporary: bool,
-    control: Option<Point>,
+    control: Option<Control>,
     ticket: Option<Arc<Ticket>>,
     issued: Option<Point>,
+    deferred: Option<native::Rollback>,
 }
 
 impl Track {
@@ -67,26 +79,46 @@ impl Track {
     }
 
     fn interrupt(&mut self) {
+        self.deferred = None;
         if let Some(run) = self.ticket.take() {
             run.finish(Outcome::Cancelled);
         }
     }
 
+    fn home(&mut self) -> Home {
+        if self.control.is_some() {
+            return Home::Wait;
+        }
+        if !self.temporary {
+            return Home::Remember;
+        }
+        self.interrupt();
+        Home::Restore
+    }
+
     fn may_save(&mut self, point: Point) -> bool {
-        if self.control.is_some_and(|start| start != point) && Some(point) != self.issued {
+        let start = self.control.as_ref().and_then(|c| c.start);
+        if start.is_some_and(|p| p != point) && Some(point) != self.issued {
+            // Only a real move relinquishes ownership of the cancelled frame.
+            self.interrupt();
             self.temporary = false;
             self.issued = None;
         }
         !self.temporary
     }
 
-    fn interact(&mut self, active: bool, point: Point) {
+    fn interact(&mut self, active: bool, point: Point) -> Option<native::Rollback> {
         if active {
             // Overlapping menu and drag requests must keep the first origin.
-            self.control.get_or_insert(point);
+            self.control.get_or_insert(Control { start: Some(point) });
+            if let Some(ticket) = &self.ticket {
+                ticket.finish(Outcome::Cancelled);
+            }
+            None
         } else {
             self.may_save(point);
             self.control = None;
+            self.deferred.take()
         }
     }
 }
@@ -146,6 +178,16 @@ pub(crate) fn set_exclusions(app: &AppHandle, areas: &[[f64; 4]]) -> bool {
     true
 }
 
+pub(super) fn controlled(window: &WebviewWindow) -> bool {
+    window
+        .state::<State>()
+        .0
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .is_some_and(|track| track.control.is_some())
+}
+
 pub(super) fn may_save(window: &WebviewWindow, point: Point) -> bool {
     window
         .state::<State>()
@@ -161,13 +203,15 @@ pub(super) fn interaction(window: &WebviewWindow, active: bool) {
     let state = window.state::<State>();
     let mut tracks = state.0.lock().unwrap();
     let track = tracks.entry(window.label().to_owned()).or_default();
-    if active {
+    let Some(point) = point else {
+        // An unknown position cannot distinguish a drag from a menu.
         track.interrupt();
-    }
-    if let Some(point) = point {
-        track.interact(active, point);
-    } else if !active {
-        track.control = None;
+        track.control = active.then_some(Control { start: None });
+        return;
+    };
+    if let Some(rollback) = track.interact(active, point) {
+        drop(tracks);
+        rollback.restore(window.app_handle(), window.label());
     }
 }
 
@@ -188,20 +232,25 @@ pub(crate) fn home(app: &AppHandle, label: &str) {
     let Some(view) = app.get_webview_window(label) else {
         return;
     };
-    let Some(saved) = app.state::<Profiles>().position(pet.id.as_str()) else {
-        return;
-    };
     let state = app.state::<State>();
-    {
-        let mut tracks = state.0.lock().unwrap();
-        let track = tracks.entry(label.to_owned()).or_default();
-        if track.control.is_some() {
-            return;
+    let action = state
+        .0
+        .lock()
+        .unwrap()
+        .entry(label.to_owned())
+        .or_default()
+        .home();
+    match action {
+        Home::Wait => {}
+        // Home may beat the debounced layout watcher. The last user
+        // placement is already home and must win over the older profile.
+        Home::Remember => layout::remember(&view, &pet),
+        Home::Restore => {
+            if let Some(saved) = app.state::<Profiles>().position(pet.id.as_str()) {
+                layout::place(&view, &pet, Some(&saved));
+            }
         }
-        track.interrupt();
-        track.temporary = true;
     }
-    layout::place(&view, &pet, Some(&saved));
 }
 
 #[cfg(test)]
@@ -264,6 +313,24 @@ mod tests {
         assert!(!track.may_save(pending));
         track.interact(false, pending);
         assert!(!track.may_save(pending));
+    }
+
+    #[test]
+    fn home_before_layout_debounce_respects_the_latest_drag() {
+        let mut track = Track {
+            temporary: true,
+            ..Track::default()
+        };
+        let a = Point::new(250, 110);
+        let b = Point::new(363, 235);
+        track.interact(true, a);
+        assert_eq!(track.home(), Home::Wait);
+        track.interact(false, a);
+        assert_eq!(track.home(), Home::Restore);
+        track.interact(true, a);
+        track.interact(false, b);
+        assert_eq!(track.home(), Home::Remember);
+        assert!(track.may_save(b));
     }
 
     #[test]

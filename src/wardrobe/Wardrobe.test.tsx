@@ -78,7 +78,7 @@ it('previews one local copy, handles a name collision, and only changes the draf
   await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('read_pack_still', { packId: 'two', assetId: 0 }))
   fireEvent.click(screen.getByText('低额'))
   await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('resolve_pack_action', { packId: 'two', action: 'low' }))
-  expect(native.invoke).toHaveBeenCalledWith('read_pack_still', { packId: 'two', assetId: 1 })
+  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('read_pack_still', { packId: 'two', assetId: 1 }))
   fireEvent.click(screen.getByText('用新版换装'))
   await waitFor(() => expect(choose).toHaveBeenCalledWith('two'))
   expect(native.invoke).toHaveBeenCalledWith('commit_pack', { packId: 'two' })

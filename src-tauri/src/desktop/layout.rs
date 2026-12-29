@@ -513,6 +513,11 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
             {
                 continue;
             }
+            // Don't clamp a stationary pointer mid-drag. Keep the timestamp
+            // pending for normal placement checks once control is released.
+            if super::motion::controlled(&target) {
+                continue;
+            }
             last_check = Instant::now();
             let Ok(point) = target.outer_position() else {
                 continue;

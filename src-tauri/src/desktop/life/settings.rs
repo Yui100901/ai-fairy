@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Preferences {
     pub paused: bool,
@@ -28,7 +28,7 @@ pub(super) struct Preferences {
     pub escape: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Ability {
     pub look: String,
@@ -56,6 +56,21 @@ pub(crate) struct Config {
 }
 
 impl Config {
+    // A workbench save carries the whole roster, even when the user has
+    // only paused one bystander. Keep other pairs and their receipts live.
+    pub(super) fn global_change(&self, next: &Self) -> bool {
+        self.mode != next.mode
+            || self.memory != next.memory
+            || self.reduced != next.reduced
+            || self.pause_until != next.pause_until
+            || self.experimental != next.experimental
+            || self.exclusions != next.exclusions
+    }
+
+    pub(super) fn changed_for(&self, next: &Self, id: &str) -> bool {
+        self.prefs(id) != next.prefs(id) || self.abilities.get(id) != next.abilities.get(id)
+    }
+
     pub(super) fn prefs(&self, id: &str) -> Preferences {
         self.pets.get(id).cloned().unwrap_or_else(|| Preferences {
             respond: true,
@@ -117,6 +132,33 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editing_a_bystander_keeps_the_other_two_performing() {
+        let base = Config {
+            mode: Mode::Daily,
+            ..Default::default()
+        };
+        let mut next = base.clone();
+        next.revision += 1;
+        next.pets.insert("a".into(), base.prefs("a"));
+        next.pets.insert(
+            "c".into(),
+            Preferences {
+                paused: true,
+                ..base.prefs("c")
+            },
+        );
+        assert!(!base.global_change(&next));
+        assert!(!base.changed_for(&next, "a"));
+        assert!(!base.changed_for(&next, "b"));
+        assert!(base.changed_for(&next, "c"));
+        next.exclusions.push([0., 0., 80., 80.]);
+        assert!(base.global_change(&next));
+        next.exclusions.clear();
+        next.pause_until = 1800;
+        assert!(base.global_change(&next));
+    }
+
     #[test]
     fn no_movement_or_input_by_default_and_unknown_grants_fail_closed() {
         let temp = tempfile::tempdir().unwrap();

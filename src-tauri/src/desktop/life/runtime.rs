@@ -277,14 +277,20 @@ impl State {
             .moving
             .as_ref()
             .and_then(|label| motion::outcome(app, label));
-        if self.moving.is_some() && matches!(outcome, None | Some(Outcome::Cancelled)) {
-            self.engine.clear();
-            self.moving = None;
-        }
+        let interrupted =
+            self.moving.is_some() && matches!(outcome, None | Some(Outcome::Cancelled));
+        // A menu can cancel the shared motion ticket just before its owner's
+        // refusal arrives. Preserve that refusal, but never confirm a lost trip.
         if let Some((scene, segment, ack)) = sample.receipt {
-            if ack != Ack::Done || outcome != Some(Outcome::Running) {
+            if ack == Ack::Refuse
+                || (!interrupted && (ack != Ack::Done || outcome != Some(Outcome::Running)))
+            {
                 self.engine.ack(now, member, scene, segment, ack);
             }
+        }
+        if interrupted {
+            self.engine.clear();
+            self.moving = None;
         }
         let mut changed = false;
         if self.config.mode != Mode::Off
@@ -422,7 +428,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     };
     if let Some(travel) = travel {
         let labels: Vec<_> = travel.labels.iter().map(String::as_str).collect();
-        let dock = match &travel.kind {
+        let mut dock = match &travel.kind {
             Kind::Lift { from, to } => Some(Dock {
                 offset: (from.0 - to.0, from.1 - to.1),
                 misses: 0,
@@ -430,7 +436,17 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             }),
             _ => None,
         };
-        let started = motion::start(app, &labels, travel.kind, travel.ms);
+        let mut started = motion::start(app, &labels, travel.kind, travel.ms);
+        if !started && dock.take().is_some() {
+            let can_fly = {
+                let mut state = life.lock().unwrap();
+                let mode = state.config.mode;
+                state.engine.companion_flight(mode)
+            };
+            if can_fly {
+                started = motion::start(app, &labels, Kind::Fly, Action::Fly.duration());
+            }
+        }
         if labels.len() == 2 {
             let mut s = life.lock().unwrap();
             if started && s.engine.scene().is_some() {

@@ -59,13 +59,41 @@ impl State {
         self.next_walk.clear();
         self.rhythm.clear();
     }
+    fn retire(&mut self, app: &AppHandle, id: &str) {
+        self.engine.cancel(id);
+        if let Some(member) = self.samples.remove(id) {
+            motion::cancel(app, &member.label);
+        }
+        self.anchors.remove(id);
+        self.next_walk.remove(id);
+        self.rhythm.remove(id);
+        if self.engine.scene().is_none() {
+            self.dock = None;
+            if let Some(owner) = self.moving.take() {
+                motion::cancel(app, &owner);
+            }
+        }
+    }
+
     fn save(&mut self, app: &AppHandle, mut config: Config) -> Result<(), String> {
         if config.revision != self.config.revision {
             return Err("互动设置已变化，请刷新后重试".into());
         }
         config.revision += 1;
         config.write(&self.path)?;
-        self.clear(app);
+        if self.config.global_change(&config) {
+            self.clear(app);
+        } else {
+            let changed: Vec<_> = self
+                .samples
+                .keys()
+                .filter(|id| self.config.changed_for(&config, id))
+                .cloned()
+                .collect();
+            for id in changed {
+                self.retire(app, &id);
+            }
+        }
         motion::set_exclusions(app, &config.exclusions);
         self.config = config;
         Ok(())
@@ -133,17 +161,8 @@ pub(super) fn remove(app: &AppHandle, label: &str) {
         .find(|m| m.label == label)
         .map(|m| m.id.clone())
     {
-        state.engine.cancel(&id);
-        state.samples.remove(&id);
-        state.anchors.remove(&id);
-        state.next_walk.remove(&id);
+        state.retire(app, &id);
         state.evaded.remove(&id);
-        state.rhythm.remove(&id);
-        if state.engine.scene().is_none() {
-            if let Some(owner) = state.moving.take() {
-                motion::cancel(app, &owner);
-            }
-        }
     }
 }
 
@@ -330,15 +349,9 @@ pub(crate) async fn life_control(window: WebviewWindow, action: Control) -> Resu
             c.revision += 1;
             c.write(&state.path)?;
             state.config = c;
-            state.rhythm.remove(id);
-            state.engine.cancel(id);
-            state.samples.remove(id);
-            motion::cancel(app, window.label());
-        } else {
-            state.engine.cancel(id);
-            state.samples.remove(id);
-            motion::cancel(app, window.label());
         }
+        state.retire(app, id);
+        motion::cancel(app, window.label());
     }
     if matches!(action, Control::Home) {
         motion::interaction(&window, false);
