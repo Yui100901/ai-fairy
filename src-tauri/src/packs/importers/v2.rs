@@ -75,15 +75,14 @@ pub(super) fn load(root: &Path, data: Value, pack: &mut PackSpec) -> Result<(), 
                     ) {
                         return Err("appearance 含未声明的字段".into());
                     }
-                    // Never install a mixed package as plain 2D before binary
-                    // validation, storage and authorized playback are available.
-                    if let Some(model) = avatar::declaration(dir, &module)?.1 {
-                        let bytes = crate::packs::decode::bytes(
-                            &child(dir, &model.src)?,
-                            avatar::glb::MAX_FILE,
-                        )?;
-                        avatar::glb::inspect(&bytes, &model).map_err(|e| format!("model · {e}"))?;
-                        return Err("model · 当前版本尚未接通模型导入。".into());
+                    let (preferred, model) = avatar::declaration(dir, &module)?;
+                    pack.preferred = preferred;
+                    if let Some(model) = model {
+                        pack.model = Some(avatar::install::Source {
+                            standalone: false,
+                            path: child(dir, &model.src)?,
+                            model,
+                        });
                     }
                     pack.appearance_file = format!("{file} · appearance");
                     used = native::appearance(dir, &mut module, pack)?;

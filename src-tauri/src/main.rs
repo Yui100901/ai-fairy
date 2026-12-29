@@ -87,6 +87,7 @@ fn main() {
             packs::read_pack_still,
             packs::read_pack_strip,
             packs::read_pack_media,
+            packs::read_pack_model,
             packs::rename_pack,
             packs::export_pack,
             packs::delete_pack,

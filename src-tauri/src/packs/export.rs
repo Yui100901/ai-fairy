@@ -200,6 +200,15 @@ impl Writer<'_> {
     }
 }
 
+impl Info {
+    pub(super) fn ensure_shareable(&self) -> Result<(), String> {
+        if self.model.is_some() {
+            return Err("含模型的角色包不能直接导出。请先确认再分发授权并自行制作分享包。".into());
+        }
+        Ok(())
+    }
+}
+
 impl Packs {
     #[cfg(test)]
     pub(super) fn export(&self, id: &str, destination: &Path) -> Result<String, String> {
@@ -230,6 +239,7 @@ impl Packs {
             return Err(EXPIRED.into());
         }
         let info = self.installed(id)?;
+        info.ensure_shareable()?;
         let dir = child(&self.dir, id)?;
         self.publish(destination, &info.display_name, |root| {
             let mut writer = Writer { root, used: 0 };

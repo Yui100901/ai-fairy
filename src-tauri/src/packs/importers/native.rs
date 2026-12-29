@@ -197,6 +197,9 @@ pub(super) fn appearance(
                 .map_err(|e| format!("poster · {e}"))?,
         );
     }
+    if pack.model.is_some() && data.get("assets").is_none() {
+        return Ok(media.total);
+    }
     let assets = data["assets"]
         .as_object_mut()
         .filter(|items| (1..=LIMIT).contains(&items.len()))

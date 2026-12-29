@@ -1,6 +1,7 @@
 //! Data-only declarations for the optional v2 model. Paths belong to the
 //! import phase and must never be serialized into a playback plan.
 pub(super) mod glb;
+pub(super) mod install;
 use super::{decode, valid_action};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

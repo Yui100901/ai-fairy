@@ -13,6 +13,10 @@ use std::path::Path;
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub(super) resolved_action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<super::avatar::glb::Details>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preferred: Option<super::avatar::Preferred>,
     regions: Vec<Region>,
     pub(super) poster_available: bool,
     pub(super) idle_still_id: Option<u16>,
@@ -63,9 +67,16 @@ impl Info {
         if !valid_action(requested) {
             return Err("未知动作".into());
         }
-        let name = self.resolve(requested);
-        let candidates = self.actions[name]
-            .iter()
+        let name = if self.actions.is_empty() {
+            requested
+        } else {
+            self.resolve(requested)
+        };
+        let candidates = self
+            .actions
+            .get(name)
+            .into_iter()
+            .flatten()
             .map(|&id| {
                 let asset = &self.assets[&id];
                 let (frame_count, fps) = match asset {
@@ -93,6 +104,8 @@ impl Info {
             .collect();
         Ok(Plan {
             resolved_action: name.into(),
+            model: self.model.as_ref().map(|m| m.details.clone()),
+            preferred: self.preferred,
             regions: self.regions.clone(),
             poster_available: self.poster.is_some(),
             idle_still_id: self.idle_still(),
@@ -101,9 +114,13 @@ impl Info {
     }
 
     pub(super) fn thumbnail(&self, dir: &Path) -> Result<String, String> {
-        let first = &self.assets[&self.actions["idle"][0]];
+        let first = self
+            .actions
+            .get("idle")
+            .and_then(|pool| pool.first())
+            .and_then(|i| self.assets.get(i));
         let name = first
-            .still()
+            .and_then(Asset::still)
             .or(self.poster.as_deref())
             .or_else(|| self.idle_still().and_then(|id| self.assets[&id].still()));
         name.map_or_else(|| Ok(String::new()), |name| png(dir, name, 1))
@@ -178,6 +195,23 @@ impl Packs {
             })
         })
     }
+    pub(super) fn model(&self, id: &str, asset_id: u16, main: bool) -> Result<Vec<u8>, String> {
+        let bytes = self.read(id, main, |info, dir| {
+            let model = info
+                .model
+                .as_ref()
+                .filter(|m| m.details.asset_id == asset_id)
+                .ok_or(BROKEN)?;
+            model.read(dir)
+        })?;
+        if main {
+            // Cancellation (or a new selection) revokes even an in-flight
+            // draft. A successful commit keeps the same immutable pack id.
+            self.read(id, true, |_, _| Ok(()))?;
+        }
+        Ok(bytes)
+    }
+
     pub(super) fn media(
         &self,
         id: &str,

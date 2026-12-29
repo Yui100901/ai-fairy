@@ -21,7 +21,7 @@ impl<'a> Output<'a> {
         }
     }
 
-    fn save(&mut self, file: &str, data: &[u8], limit: u64) -> Result<(), String> {
+    pub(super) fn save(&mut self, file: &str, data: &[u8], limit: u64) -> Result<(), String> {
         let size = data.len() as u64;
         if size == 0 || size > limit || size > STORAGE - self.bytes {
             return Err("动作数据超出容量，请缩减动作或图片尺寸。".into());

@@ -70,6 +70,9 @@ fn indexed(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
 }
 
 fn validate(mut pack: PackSpec) -> Result<PackSpec, String> {
+    if pack.model.is_some() && pack.actions.is_empty() && pack.assets.is_empty() {
+        return Ok(pack);
+    }
     let module = &pack.appearance_file;
     if !pack.actions.contains_key("idle") {
         return Err(format!("{module}.actions.idle · 角色缺少待机姿态。"));
@@ -117,6 +120,7 @@ pub(super) fn load(kind: Kind, path: &Path) -> Result<PackSpec, String> {
     }
     let parent = || path.parent().ok_or("角色目录无效");
     match kind {
+        Kind::Model => pack.model = Some(super::avatar::install::Source::single(path)?),
         Kind::Image => {
             // A single picked image never grants access to its siblings.
             let dir = parent()?;
