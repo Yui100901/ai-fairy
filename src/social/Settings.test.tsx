@@ -106,43 +106,22 @@ it('clears dirty state when edits are reversed and never carries drafts to anoth
   expect(onDirty).toHaveBeenLastCalledWith(false)
 })
 
-it('opts each pet into local strokes separately from gaze and movement', async () => {
-  const { save, value } = setup()
-  expect(screen.getByLabelText<HTMLInputElement>('轻抚与挠痒').checked).toBe(false)
-  click('轻抚与挠痒')
-  pick('精灵偏好', pets[1]!.id)
-  expect(screen.getByLabelText<HTMLInputElement>('轻抚与挠痒').checked).toBe(false)
-  await submit()
-  expect(save).toHaveBeenCalledWith({
-    ...value.config, pets: { [pets[0]!.id]: { ...standard, caress: true } },
-  })
+it('keeps house settings free of per-pet preference editors', () => {
+  setup()
+  expect(screen.queryByLabelText('精灵偏好')).toBeNull()
+  expect(screen.queryByLabelText('轻抚与挠痒')).toBeNull()
+  expect(screen.queryByText('编辑形象能力与接点')).toBeNull()
 })
 
-it('keeps independent choices across pet switches and never grants movement through a capability', async () => {
-  const { save, value } = setup()
-  expect(screen.queryByText('会飞')).toBeNull()
-  pick('社交频率', 'daily')
-  click('在本机记住共同经历')
-  click('编辑形象能力与接点')
+it('saves shape abilities from the single-pet interaction editor', async () => {
+  const { pet, value, save } = setupPet()
   click('会飞')
-  click('注视鼠标')
-  click('跟着敲键盘')
-  pick('精灵偏好', pets[1]!.id)
-  expect(screen.queryByText('会飞')).toBeNull()
-  expect(screen.getByLabelText<HTMLInputElement>('注视鼠标').checked).toBe(false)
-  click('鼠标靠近时偶尔躲开')
-  click('长拖时偶尔挣脱')
-  pick('性格', 'brave')
-  await submit()
+  await act(async () => { click('保存互动偏好') })
   expect(save).toHaveBeenCalledExactlyOnceWith({
-    ...value.config, mode: 'daily', memory: true,
-    abilities: { [pets[0]!.id]: { ...abilityFor(pets[0]!), flies: true } },
-    pets: {
-      [pets[0]!.id]: { ...standard, gaze: true, typing: true },
-      [pets[1]!.id]: { ...standard, flee: true, escape: true, temperament: 'brave' },
-    },
+    ...value.config,
+    pets: { [pet.id]: standard },
+    abilities: { [pet.id]: { ...abilityFor(pet), flies: true } },
   })
-  expect(value.config.pets).toEqual({})
 })
 
 it('validates work-area coordinates and preserves the draft after a failed save or external edit', async () => {
@@ -197,28 +176,14 @@ it('shows reverse pair history, requires explicit clearing and handles unavailab
   expect(screen.getByText(/关系列表暂不可用/)).toBeTruthy()
 })
 
-it('offers desktop rhythm only with Windows support, independently of in-app typing and other pets', async () => {
-  const { save, rerender } = setup()
-  const name = '在 Windows 桌面估算打字节奏'
-  expect(screen.queryByLabelText(name)).toBeNull()
-  rerender({ desktopRhythm: false })
-  expect(screen.queryByLabelText(name)).toBeNull()
+it('does not expose per-pet desktop rhythm in house settings', () => {
+  const { rerender } = setup()
+  expect(screen.queryByLabelText('在 Windows 桌面估算打字节奏')).toBeNull()
   rerender({ desktopRhythm: true })
-  expect(screen.getByLabelText<HTMLInputElement>(name).checked).toBe(false)
-  expect(screen.getByText(/滚动滚轮、点击鼠标也可能触发/)).toBeTruthy()
-  click(name)
-  expect(screen.getByLabelText<HTMLInputElement>('跟着敲键盘').checked).toBe(false)
-  pick('精灵偏好', pets[1]!.id)
-  expect(screen.getByLabelText<HTMLInputElement>(name).checked).toBe(false)
-  click('跟着敲键盘')
-  await submit()
-  expect(save.mock.calls[0]?.[0].pets).toEqual({
-    [pets[0]!.id]: { ...standard, desktopRhythm: true },
-    [pets[1]!.id]: { ...standard, typing: true },
-  })
+  expect(screen.queryByLabelText('在 Windows 桌面估算打字节奏')).toBeNull()
 })
 
-it('shows the first successful handoff with its original roles after changing the selected pet', () => {
+it('shows the first successful handoff with its original roles', () => {
   const { value, rerender } = setup()
   const record = value.pairs[0]!
   rerender({ pairs: [{ ...record, cards: [{ day: 20261229, event: 'paper', reversed: true }] }] })
@@ -226,20 +191,11 @@ it('shows the first successful handoff with its original roles after changing th
   expect(screen.getByText('2026.12.29 · 第一次传纸团')).toBeTruthy()
   const text = pets[1]!.name + ' 接住了 ' + pets[0]!.name + ' 的纸团'
   expect(screen.getByText(text)).toBeTruthy()
-  pick('精灵偏好', pets[1]!.id)
-  expect(screen.getByText(text)).toBeTruthy()
   rerender({ pairs: [] })
   expect(screen.queryByText(text)).toBeNull()
 })
 
-it('keeps jealousy optional and independent of hover and desktop motion', async () => {
-  const { save, value } = setup()
-  expect(screen.getByLabelText<HTMLInputElement>('围观时会争宠').checked).toBe(false)
-  click('围观时会争宠')
-  pick('精灵偏好', pets[1]!.id)
-  expect(screen.getByLabelText<HTMLInputElement>('围观时会争宠').checked).toBe(false)
-  await submit()
-  expect(save).toHaveBeenCalledWith({
-    ...value.config, pets: { [pets[0]!.id]: { ...standard, affection: true } },
-  })
+it('does not expose jealousy controls in house settings', () => {
+  setup()
+  expect(screen.queryByLabelText('围观时会争宠')).toBeNull()
 })
