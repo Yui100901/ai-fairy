@@ -147,6 +147,9 @@ impl Work {
 
     fn check_assets(&self, studio: &Studio, packs: &Packs) -> Result<bool, String> {
         self.validate()?;
+        if let Some(settings) = &self.model_settings {
+            packs.check_model_clips(&settings.pack_id, &settings.clips)?;
+        }
         let key = self.pack_id.as_deref().unwrap_or(self.appearance.as_str());
         if let Some(b) = &self.behavior {
             packs.validate_behavior(
@@ -196,6 +199,9 @@ impl Config {
     }
 
     pub(super) fn validate_rules(&self, p: &Profile, packs: &Packs) -> Result<(), String> {
+        if let Some(settings) = &p.model_settings {
+            packs.check_model_clips(&settings.pack_id, &settings.clips)?;
+        }
         let key = p.pack_id.as_deref().unwrap_or(p.appearance.as_str());
         let library = p
             .dialogue

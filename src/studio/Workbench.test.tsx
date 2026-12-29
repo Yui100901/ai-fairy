@@ -420,3 +420,61 @@ it('keeps a local model out of sharing while allowing the selected dialogue libr
   expect(api.exportBook).toHaveBeenCalledWith(pack)
   expect(api.exportPack).not.toHaveBeenCalled()
 })
+
+it('keeps auditions transient and saves indexed overrides only on the selected work', async () => {
+  const { api, edit, state, summon, preview, sample, ttsApi, reopen } = await mount(work, [], {
+    assetId: 0, type: 'glb', view: { yaw: 0, zoom: 1, x: 0, y: 0 },
+    clips: {}, expressions: [], animations: ['Drift', 'Hop', 'Hop', ''].map((name, i) => ({ name, duration: i + 1 })),
+  })
+  click('编辑模型动作')
+  set('动画片段', '3')
+  click('点播片段')
+  click('停止播放')
+  expect(edit).not.toHaveBeenCalled()
+  set('对应片段', '0')
+  set('标准动作', 'touched')
+  set('对应片段', '2')
+  click('预览标准动作')
+  expect(edit).not.toHaveBeenCalled()
+  await submit('保存作品')
+  expect(state().studio?.works[0]?.modelSettings).toEqual({ packId: pack, clips: { idle: 0, touched: 2 } })
+  expect(JSON.stringify(edit.mock.calls)).not.toContain('previewClip')
+  await reopen()
+  click('编辑模型动作')
+  set('标准动作', 'touched')
+  expect(field('对应片段').value).toBe('2')
+  for (const fn of [summon, preview, sample, api.generate, api.readAudio, ttsApi.synthesize]) expect(fn).not.toHaveBeenCalled()
+})
+
+
+it('asks before dropping mappings and never reuses an index on a different model', async () => {
+  const { edit, state } = await mount({ ...work, modelSettings: { packId: pack, clips: { touched: 0 } } }, [], {
+    assetId: 0, type: 'glb', view: { yaw: 0, zoom: 1, x: 0, y: 0 },
+    clips: {}, expressions: [], animations: [{ name: 'Hop', duration: 1 }],
+  })
+  click('编辑模型动作')
+  set('标准动作', 'touched')
+  set('形象', 'codex')
+  expect(screen.getByText(/清除当前作品的动画映射/)).toBeTruthy()
+  click('取消')
+  expect(field('形象').value).toBe(pack)
+  expect(field('对应片段').value).toBe('0')
+  expect(edit).not.toHaveBeenCalled()
+  set('形象', 'codex')
+  click('切换形象')
+  expect(screen.queryByLabelText('对应片段')).toBeNull()
+  await submit('保存作品')
+  expect(state().studio?.works[0]?.modelSettings).toBeUndefined()
+})
+
+it('blocks a stale mapping until repaired without losing the camera', async () => {
+  const view = { yaw: 45, zoom: 1, x: 0, y: 0 }
+  const { state } = await mount({ ...work, modelSettings: { packId: pack, view, clips: { touched: 1 } } }, [], {
+    assetId: 0, type: 'glb', view, clips: {}, expressions: [], animations: [],
+  })
+  expect(screen.getByText(/摸头引用的动画已失效/)).toBeTruthy()
+  expect((screen.getByText('保存作品') as HTMLButtonElement).disabled).toBe(true)
+  click('恢复全部默认映射')
+  await submit('保存作品')
+  expect(state().studio?.works[0]?.modelSettings).toEqual({ packId: pack, view })
+})

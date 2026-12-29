@@ -1,6 +1,9 @@
 import type { Action } from './actions'
 
 export type DisplayMode = '2d' | '3d'
+// The author always points at a clip. A local null explicitly removes a
+// direct binding, so resolution may continue through related actions.
+export type ClipOverrides = Partial<Record<Action, number | null>>
 export type ClipMap = Partial<Record<Action, number>>
 export interface ModelView { yaw: number; zoom: number; x: number; y: number }
 export const autoView: Readonly<ModelView> = { yaw: 0, zoom: 1, x: 0, y: 0 }
@@ -24,7 +27,7 @@ export interface ModelSettings {
   mode?: DisplayMode
   lightweight?: boolean
   view?: ModelView
-  clips?: ClipMap
+  clips?: ClipOverrides
 }
 
 // Transient playback controls. Only preview targets may select a raw clip.
@@ -66,9 +69,11 @@ const related: Partial<Record<Action, Action[]>> = {
 }
 
 // Resolve by index, not display name. Empty and duplicate clip names are valid.
-export function modelClip(model: ModelInfo, action: Action, overrides?: ClipMap) {
+export function modelClip(model: ModelInfo, action: Action, overrides?: ClipOverrides) {
   for (const key of [action, ...(related[action] ?? []), 'idle'] as const) {
-    const index = overrides?.[key] ?? model.clips[key]
+    const local = overrides?.[key]
+    if (local === null) continue
+    const index = local ?? model.clips[key]
     if (index !== undefined && Number.isInteger(index) && model.animations[index]) return index
   }
   return undefined

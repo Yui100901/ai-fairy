@@ -263,3 +263,37 @@ fn model_view_belongs_to_the_saved_work_even_when_only_appearance_is_applied() {
         reset
     );
 }
+
+#[test]
+fn saved_animation_bindings_are_checked_against_the_installed_model_and_isolated_on_apply() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let packs = Packs::new(dir.path().into());
+    let id = packs.animated_glb_fixture();
+    let edit = |rev, v| change(&profiles, &packs, rev, v);
+    let mut saved = work("one");
+    saved["packId"] = json!(id);
+    let save = |clips: Value| {
+        let mut item = saved.clone();
+        item["modelSettings"] = json!({"packId":id, "clips":clips});
+        json!({"type":"save","work":item})
+    };
+    let apply = |pet| json!({"type":"apply","id":"one","petId":pet,"revision":0,"details":false});
+    let mapping = json!({"idle":null, "touched":0});
+    let first = edit(0, save(mapping.clone())).unwrap();
+    assert!(edit(1, save(json!({"idle":1}))).is_err());
+    assert_eq!(profiles.store().unwrap().snapshot, first);
+    edit(1, apply("codex")).unwrap();
+    edit(2, save(json!({"idle":0}))).unwrap();
+    edit(3, apply("antigravity")).unwrap();
+    let reopened = Profiles::open(dir.path().into());
+    let visual = |pet| serde_json::to_value(reopened.visual(pet).unwrap()).unwrap();
+    for (pet, clips) in [
+        (PetId::Codex, mapping),
+        (PetId::Antigravity, json!({"idle":0})),
+    ] {
+        let view = visual(pet);
+        assert_eq!(view["packId"], id);
+        assert_eq!(view["modelSettings"], json!({"packId":id, "clips":clips}));
+    }
+}
