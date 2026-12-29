@@ -9,8 +9,8 @@ import { Wardrobe } from '../wardrobe/Wardrobe'
 import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
-import { dshPet, pets, type PetId } from '../preview/model'
-import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from './model'
+import { dshPet, pets, type Builtin, type Provider } from '../preview/model'
+import { appNames, shortId, type Patch, type Profile, type Recovery, type Snapshot } from './model'
 
 interface EditorProps {
   original: Profile
@@ -20,8 +20,8 @@ interface EditorProps {
   ttsApi?: TtsApi
   speech?: Speech
   grouped?: boolean
-  custom?: Partial<Record<PetId, boolean>>
-  onExecutable?: (appId: PetId, clear: boolean) => Promise<void>
+  custom?: Partial<Record<Builtin, boolean>>
+  onExecutable?: (appId: Builtin, clear: boolean) => Promise<void>
   onSave: (pet: Profile, changes: Patch) => Promise<void>
   onClose: () => void
 }
@@ -33,6 +33,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
   const [modelDirty, setModelDirty] = useState(false)
   const [base, setBase] = useState(original)
   const [draft, setDraft] = useState(original)
+  const [aliasList, setAliasList] = useState(original.aliases?.join('，') ?? '')
   const unlinkedMode = useRef<Profile['mode']>('manual')
   const [saving, setBusy] = useState(false)
   const [renaming, setRenaming] = useState(false)
@@ -50,7 +51,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
 
   const change = (patch: Patch) => setDraft(prev => ({ ...prev, ...patch }))
   const selectProgram = async (clear: boolean) => {
-    if (!onExecutable || busy) return
+    if (!onExecutable || busy || draft.app === 'unbound') return
     setSelecting(true)
     setMessage('')
     try { await onExecutable(draft.app, clear) }
@@ -62,6 +63,16 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
   const submit = async () => {
     if (busy || renaming || modelDirty || !draft.name.trim()) return
     const patch: Patch = {}
+    const aliases = [...new Set(aliasList.split(/[,，、]/).map(a => a.trim()).filter(Boolean))]
+    if (aliases.length > 8 || aliases.some(a => Array.from(a).length > 12 || /\p{Cc}/u.test(a))) {
+      setMessage('最多可设置 8 个别名，每个别名限 12 个可见字符。')
+      return
+    }
+    if (JSON.stringify(aliases) !== JSON.stringify(original.aliases ?? [])) patch.aliases = aliases
+    if (original.runtime === 'dsh' && original.runtime !== draft.runtime) {
+      patch.dshEnabled = false
+      patch.dshBalance = false
+    }
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
     for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
       if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
@@ -89,11 +100,15 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
       <form onSubmit={event => { event.preventDefault(); void submit() }}>
         <div className="editor-heading">
           <h2 id="edit-title">精灵设置</h2>
+          <small title={base.id}>{shortId(base.id)}</small>
           <button type="button" aria-label="关闭设置" onClick={onClose} disabled={busy}>×</button>
         </div>
         <fieldset disabled={busy}>
           <label>昵称<input required maxLength={12} value={draft.name}
             onChange={event => change({ name: event.target.value })} /></label>
+          <label>语音别名<input placeholder="用逗号分隔，最多 8 个" value={aliasList}
+            onChange={event => setAliasList(event.target.value)} /></label>
+          <p className="follow-note">仅换装会保留这只精灵的身份、聊天设置与私人资料。</p>
           <div className="choices" aria-label="选择形象" role="group">
             {[...pets, dshPet].map(p => (
               <button className={p.id} key={p.id} type="button"
@@ -115,7 +130,8 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
           {persistent && <label>关联启动
             <input type="checkbox" checked={draft.mode === 'follow'} onChange={e => {
               if (e.target.checked) unlinkedMode.current = draft.mode
-              change({ mode: e.target.checked ? 'follow' : unlinkedMode.current })
+              change({ mode: e.target.checked ? 'follow' : unlinkedMode.current,
+                app: e.target.checked && draft.app === 'unbound' ? 'codex' : draft.app })
             }} />
           </label>}
           {persistent && draft.mode !== 'follow' && <label>出场方式
@@ -126,7 +142,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
           </label>}
           {persistent && draft.mode === 'follow' && <>
             <label>跟随软件
-              <select value={draft.app} onChange={e => change({ app: e.target.value as PetId })}>
+              <select value={draft.app} onChange={e => change({ app: e.target.value as Builtin })}>
                 {[...pets, dshPet].map(p => <option key={p.id} value={p.id}>
                   {p.id === 'dsh' ? 'DeepSeek Harness' : appNames[p.id]}
                 </option>)}
@@ -135,7 +151,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             <p className="follow-note">AI精灵运行时，打开所选桌面软件会召唤这只精灵，检测到软件退出约 15 秒后自动收起。
               手动召唤的精灵会保留。此设置不改变对话程序或系统登录启动。</p>
           </>}
-          {persistent && draft.mode === 'follow' && onExecutable &&
+          {persistent && draft.mode === 'follow' && draft.app !== 'unbound' && onExecutable &&
             <details>
               <summary>{appNames[draft.app]} · {custom?.[draft.app] ? '已指定主程序' : '自动识别安装位置'}</summary>
               <p>非标准安装可选择桌面主程序，macOS 请选择 .app。仅在本机比对路径，不会运行该文件。
@@ -144,7 +160,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
               {custom?.[draft.app] && <button type="button" className="edit"
                 onClick={() => void selectProgram(true)}>恢复自动识别</button>}
             </details>}
-          {draft.id !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
+          {draft.runtime !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
             onChange={e => change({ alerts: e.target.checked })} /></label>}
           <Shortcuts value={draft.shortcuts} onChange={shortcuts => change({ shortcuts })} disabled={busy} />
           {modelSettings && <PetModel settings={modelSettings} pet={base} grouped={grouped} onDirty={setModelDirty} lock={setBusy} saved={setBase} />}
@@ -154,8 +170,9 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
           <details>
             <summary>{tts ? '软件绑定' : '软件绑定与音色偏好'}</summary>
             <label>对话程序
-              <select disabled={draft.id === 'dsh'} value={draft.runtime} onChange={e => change({ runtime: e.target.value as PetId })}>
-                {(draft.id === 'dsh' ? [dshPet] : pets).map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
+              <select value={draft.runtime} onChange={e => change({ runtime: e.target.value as Provider })}>
+                <option value="unbound">未关联</option>
+                {[...pets, dshPet].map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
               </select>
             </label>
             {!tts && <label>离线朗读音色
@@ -194,7 +211,8 @@ export function ConfigNotice({ snapshot, failed, recover, reload }: {
     catch { setMessage('恢复失败，原始配置仍保留。') }
     finally { setBusy(false) }
   }
-  if (!failed && snapshot.status === 'ready') return null
+  if (!failed && snapshot.status === 'ready') return snapshot.legacyIsolated
+    ? <p className="config-note" role="status">已隔离旧版数据，原件仍保留。当前档案独立保存。</p> : null
   return (
     <div className="config-note" role="alert">
       {failed || snapshot.status === 'unavailable' ? <>

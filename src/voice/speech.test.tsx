@@ -480,3 +480,32 @@ it('discards queued speech for one changed memory space and leaves the other spe
   expect(result.current.waiting).toBe(0)
   expect(api.synthesize).not.toHaveBeenCalled()
 })
+
+it('routes a single utterance by instance across reorder, disabling and a stale playback callback', async () => {
+  const { api, speak, cancel } = audio()
+  const a = { ...localPet, name: '星星', id: 'pet-' + '4'.repeat(32) }
+  const b = { ...a, id: 'pet-' + '5'.repeat(32) }
+  const { result, rerender } = renderHook(roster => useSpeech(true, config, roster, api),
+    { initialProps: [a, b] })
+  act(() => {
+    result.current.read(a, { ...turn, reply: '发给甲' })
+    result.current.read(a, { ...turn, reply: '发给甲' })
+    result.current.read(b, { ...turn, reply: '发给乙' })
+  })
+  expect(result.current.speaking).toBe(a.id)
+  expect(result.current.waiting).toBe(1)
+  const stale = speak.mock.calls[0]![0].onend!
+  rerender([b, a])
+  expect(result.current.speaking).toBe(a.id)
+  expect(speak).toHaveBeenCalledOnce()
+  await act(async () => { rerender([b, { ...a, enabled: false }]) })
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(result.current.speaking).toBe(b.id)
+  expect(speak.mock.calls.map(([entry]) => entry.text)).toEqual(['发给甲', '发给乙'])
+  await act(async () => stale.call(speak.mock.calls[0]![0], new Event('end') as SpeechSynthesisEvent))
+  expect(result.current.speaking).toBe(b.id)
+  rerender([])
+  expect(result.current.speaking).toBeUndefined()
+  expect(cancel).toHaveBeenCalledTimes(2)
+  expect(api.synthesize).not.toHaveBeenCalled()
+})

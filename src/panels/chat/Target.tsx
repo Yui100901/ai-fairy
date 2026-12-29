@@ -18,7 +18,7 @@ export function destination(pet: Profile, config?: ChatConfig): Destination {
   const resolved = resolveChat(config, pet)
   const native = config?.targets?.[pet.id]
   const target: ChatTarget = {
-    petId: pet.id, generation: resolved.generation, runtime: pet.id, accountRef: null,
+    petId: pet.id, generation: resolved.generation, runtime: 'unbound', accountRef: null,
   }
   const stale = '配置已更新，请重新核对聊天目标。'
   if (resolved.kind === 'off') return { kind: 'off', target, label: '聊天已关闭', error: resolved.error }

@@ -10,12 +10,20 @@ const inline = /data:[^,\s]{0,150};base64,|<svg(?:\s|>)|^version https:\/\/git-l
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 const entries = git('ls-files', '--stage', '-z').toString().split('\0').filter(Boolean)
 let violations = 0
+const modules = new Map()
 function check(entry) {
   const sep = entry.indexOf('\t')
   const [mode, hash, stage] = entry.slice(0, sep).split(' ')
   const path = entry.slice(sep + 1)
   const fail = msg => { console.error(path, msg); violations++ }
   if (stage !== '0' || !['100644', '100755'].includes(mode)) return fail('仅接受无冲突的普通文件')
+  // On a case-insensitive filesystem TypeScript probes .ts before .tsx.
+  // An extensionless import of a component can silently pick a different module.
+  if (/\.tsx?$/i.test(path)) {
+    const key = path.toLowerCase().replace(/\.tsx?$/, '')
+    if (modules.has(key)) fail('Windows 上的 TypeScript 模块名冲突，另一个文件为 ' + modules.get(key))
+    modules.set(key, path)
+  }
   // Only the Rust source namespace is exempt from the packs directory rule.
   const checked = path.endsWith('.rs') ? path.replace(/^src-tauri\/src\/packs\//, 'src-tauri/src/') : path
   if (deniedDir.test(checked) || deniedExt.test(path)) return fail('素材、模型、缓存和打包文件请移至仓库外')

@@ -1,11 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import type { PetId } from '../preview/model'
-import { appNames, type Profile } from '../profiles/model'
+import type { PetId, Builtin } from '../preview/model'
+import { appNames, petLabel, type Profile } from '../profiles/model'
 import type { Reaction } from '../pet/reactions'
 import { labels, WorkBoard, type Phase } from './model'
 
-interface Binding { petId: PetId; runtime: PetId; generation: number }
+interface Binding { petId: PetId; runtime: Builtin; generation: number }
 export interface WorkApi {
   open: (binding: Binding) => Promise<string>
   poll: (code: string) => Promise<unknown[]>
@@ -99,7 +99,7 @@ function Subscription({ pet, api, change, failed }: RowProps & { failed: () => v
     document.addEventListener('visibilitychange', resume)
     window.addEventListener('focus', resume)
     window.addEventListener('pageshow', resume)
-    if (api) {
+    if (api && runtime !== 'unbound') {
       void api.open({ petId: id, runtime, generation }).then(value => {
         if (closed) return api.close(value)
         channel = value
@@ -162,6 +162,6 @@ export function WorkPanel({ pets, epochs, api = native, change }: {
     <summary>工作状态联动</summary>
     <p>暂不自动连接官方客户端。只接收匿名任务状态，不读取正文或代为审批。每次绑定或重启后需重新开启。</p>
     {pets.map(pet => <Row key={[pet.id, pet.runtime, pet.generation, epochs[pet.runtime]].join('/')}
-      pet={pet} api={api} change={change} />)}
+      pet={{ ...pet, name: petLabel(pet, pets) }} api={pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled) ? undefined : api} change={change} />)}
   </details>
 }

@@ -34,20 +34,20 @@ fn main() {
         .manage(adapters::watch::Watches::default())
         .manage(adapters::work::Work::default())
         .setup(|app| {
-            let profiles = core::Profiles::open(app.path().app_config_dir()?);
+            let profiles = core::Profiles::open(app.path().app_config_dir()?.join("v7"));
+            let memory = private_memory::Memory::new(app.path().app_local_data_dir()?.join("v7"));
+            profiles.sync_private(&memory);
             app.state::<adapters::Processes>()
                 .set_dsh_enabled(profiles.dsh_enabled());
             app.state::<adapters::Processes>()
                 .set_dsh_balance_enabled(profiles.dsh_balance_enabled());
-            let memory = private_memory::Memory::new(app.path().app_local_data_dir()?);
-            profiles.sync_private(&memory);
             app.manage(memory);
             app.manage(profiles);
             app.manage(voice::Voice::new(
-                app.path().app_local_data_dir()?.join("voice"),
+                app.path().app_local_data_dir()?.join("v7/voice"),
             ));
             voice::observe_window(app.handle());
-            app.manage(packs::Packs::new(app.path().app_data_dir()?));
+            app.manage(packs::Packs::new(app.path().app_data_dir()?.join("v7")));
             desktop::setup(app.handle());
             follow::setup(app.handle());
             Ok(())
@@ -103,6 +103,7 @@ fn main() {
             core::get_pet_visual,
             core::get_profiles,
             core::recover_profiles,
+            core::roster::edit_roster,
             core::update_profile,
             core::update_group,
             core::studio::edit_studio,
@@ -120,6 +121,7 @@ fn main() {
             desktop::desktop_status,
             desktop::pet_control,
             desktop::recall_pets,
+            desktop::show_all_pets,
             desktop::hide_all_pets,
             desktop::resize_pet,
             desktop::set_pet_hit_map,

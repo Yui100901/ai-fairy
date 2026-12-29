@@ -1,4 +1,4 @@
-import type { PetId } from '../../preview/model'
+import type { PetId, Provider } from '../../preview/model'
 
 export interface DirectTarget {
   serviceId: string
@@ -12,7 +12,7 @@ export interface ChatTarget {
   sessionId?: string
   direct?: DirectTarget
   petId: PetId
-  runtime: PetId
+  runtime: Provider
   generation: number
   accountRef: string | null
 }

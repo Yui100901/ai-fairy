@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Yui100901/ai-fairy/main/docs/manifest.schema.json",
+  "title": "AI Fairy v2 角色包主清单",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format","schemaVersion","name","appearance"],
+  "properties": {
+    "format": {"const":"ai-fairy"},
+    "schemaVersion": {
+      "type": "integer",
+      "const": 2
+    },
+    "name": {"$ref":"#/$defs/text"},
+    "author": {"$ref":"#/$defs/text"},
+    "license": {"$ref":"#/$defs/text"},
+    "attribution": {"$ref":"#/$defs/text"},
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "://|^\\s*(?://|\\\\\\\\)|(?:[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Vv][Bb][Ss][Cc][Rr][Ii][Pp][Tt]|[Dd][Aa][Tt][Aa]|[Ff][Ii][Ll][Ee]|[Hh][Tt][Tt][Pp][Ss]?):|<[Ss][Cc][Rr][Ii][Pp][Tt]"
+      }
+    },
+    "appearance": {"$ref":"#/$defs/module"},
+    "lines": {"$ref":"#/$defs/module"},
+    "persona": {"$ref":"#/$defs/module"},
+    "behavior": {"$ref":"#/$defs/module"}
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "://|^\\s*(?://|\\\\\\\\)|(?:[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Vv][Bb][Ss][Cc][Rr][Ii][Pp][Tt]|[Dd][Aa][Tt][Aa]|[Ff][Ii][Ll][Ee]|[Hh][Tt][Tt][Pp][Ss]?):|<[Ss][Cc][Rr][Ii][Pp][Tt]"
+      }
+    },
+    "module": {
+      "type": "string",
+      "description": "仅接受包内相对路径，使用 / 分隔。导入器按 UTF-8 校验最多 1024 字节，并逐级检查路径、设备名和文件是否存在。",
+      "minLength": 1,
+      "maxLength": 1024,
+      "not": {
+        "pattern": "^/|//|/$|[. ](?:/|$)|[:\\\\*?\"<>|\\u0000-\\u001F\\u007F-\\u009F]|(?:^|/)(?:[Cc][Oo][Nn](?:[Ii][Nn]\\$|[Oo][Uu][Tt]\\$)?|[Nn][Uu][Ll]|[Aa][Uu][Xx]|[Pp][Rr][Nn]|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[1-9¹²³])\\s*(?:\\.|/|$)"
+      },
+      "pattern": "\\.json$"
+    }
+  }
+}

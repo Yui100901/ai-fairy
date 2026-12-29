@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { PetId } from '../preview/model'
-import type { Group, GroupEdit, Profile, Snapshot } from './model'
+import { petLabel, type Group, type GroupEdit, type Profile, type Snapshot } from './model'
 import './groups.css'
 
 type Target = Extract<GroupEdit, { type: 'scale' }>['target']
@@ -15,16 +15,17 @@ export function GroupPanel({ pets, groups, open, ...actions }: Actions & {
   groups: Snapshot['groups']
   open: PetId[]
 }) {
-  const [selected, select] = useState<PetId>()
-  const pet = pets.find(p => p.id === selected) ?? pets[0]
-  if (!pet) return null
+  const [selected, select] = useState<PetId | undefined>(pets[0]?.id)
+  const pet = pets.find(p => p.id === selected)
+  if (!pet) return <p role="status">目标已停用或移除，请重新打开临时分身设置。</p>
   const group = groups?.[pet.id] ?? { mode: 'sync', copies: [] }
   const visible = open.includes(pet.id)
   return <section id="fairy-groups" className={'fairy-groups ' + pet.appearance} aria-label="复制与大小">
+    <p>临时分身与原件共用会话和记忆，退出后不保留。</p>
     <div className="group-heading">
       <label>选择精灵
         <select value={pet.id} disabled={actions.busy} onChange={e => select(e.target.value as PetId)}>
-          {pets.map((p, index) => <option key={p.id} value={p.id}>{index + 1} · {p.name}</option>)}
+          {pets.map((p, index) => <option key={p.id} value={p.id}>{index + 1} · {petLabel(p, pets)}</option>)}
         </select>
       </label>
       <span role="status">{visible ? '桌面上' : '已收起'} · {group.copies.length + 1} 只

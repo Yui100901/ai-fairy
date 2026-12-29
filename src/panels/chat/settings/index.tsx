@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { petLabel } from '../../../profiles/model'
 import { defaultChat, type ChatService } from '../binding'
 import { Commit } from './Commit'
 import { keyState, ServiceForm } from './ServiceForm'
@@ -76,7 +77,7 @@ function Manager({ settings }: { settings: ModelSettings }) {
             <strong>{serviceLabel(s)}{current && ' · 默认服务'}</strong>
             <p>{s.defaultModel} · {s.enabled ? '已启用' : '已停用'} · {s.auth === 'bearer' && 'Bearer · '}{keyState(s, credentials[s.serviceId])}</p>
             <p><bdi>{endpoint(s.baseUrl)}</bdi></p>
-            <p>{people.length ? '使用中 · ' + people.map(p => p.name).join('、') : '暂无精灵使用'}</p>
+            <p>{people.length ? '使用中 · ' + people.map(p => petLabel(p, snapshot.pets)).join('、') : '暂无精灵使用'}</p>
             <div className="model-actions">
               <button type="button" onClick={() => page({ type: 'edit', service: s, revision })}>编辑</button>
               <button type="button" onClick={() => page({ type: 'delete', service: s, revision })}>删除</button>

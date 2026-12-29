@@ -63,8 +63,9 @@ export function useWindows(host?: Desktop) {
   const toggle = (id: PetId) => perform(() => host!.show(id, !open.includes(id)))
   const summon = (id: PetId) => perform(() => host!.show(id, true))
   const hideAll = host?.hideAll ? () => perform(host.hideAll!) : undefined
+  const showAll = host?.showAll ? () => perform(host.showAll!) : undefined
   const recall = host?.recall
     ? () => perform(host.recall!)
     : undefined
-  return { open, busy, error, toggle, summon, hideAll, recall }
+  return { open, busy, error, toggle, summon, hideAll, showAll, recall }
 }

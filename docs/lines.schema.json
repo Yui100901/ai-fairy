@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Yui100901/ai-fairy/main/docs/lines.schema.json",
+  "title": "AI Fairy v2 台词库",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name","lines"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "://|^\\s*(?://|\\\\\\\\)|(?:[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Vv][Bb][Ss][Cc][Rr][Ii][Pp][Tt]|[Dd][Aa][Tt][Aa]|[Ff][Ii][Ll][Ee]|[Hh][Tt][Tt][Pp][Ss]?):|<[Ss][Cc][Rr][Ii][Pp][Tt]"
+      }
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {"$ref":"#/$defs/line"}
+    }
+  },
+  "$defs": {
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id","scene","text","priority","weight","cooldown","voice"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "scene": {
+          "enum": ["summon","head","idle","play","land"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "://|^\\s*(?://|\\\\\\\\)|(?:[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Vv][Bb][Ss][Cc][Rr][Ii][Pp][Tt]|[Dd][Aa][Tt][Aa]|[Ff][Ii][Ll][Ee]|[Hh][Tt][Tt][Pp][Ss]?):|<[Ss][Cc][Rr][Ii][Pp][Tt]"
+          }
+        },
+        "action": {
+          "enum": ["idle","happy","tired","sleep","listening","thinking","talking","touched","moving","dragging","playing","low","empty","done","restored"]
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cooldown": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "voice": {
+          "enum": ["silent","audio","tts","preferAudio","preferTts"]
+        },
+        "audio": {
+          "type": "string",
+          "description": "仅接受包内相对路径，使用 / 分隔。导入器按 UTF-8 校验最多 1024 字节，并逐级检查路径、设备名和文件是否存在。",
+          "minLength": 1,
+          "maxLength": 1024,
+          "not": {
+            "pattern": "^/|//|/$|[. ](?:/|$)|[:\\\\*?\"<>|\\u0000-\\u001F\\u007F-\\u009F]|(?:^|/)(?:[Cc][Oo][Nn](?:[Ii][Nn]\\$|[Oo][Uu][Tt]\\$)?|[Nn][Uu][Ll]|[Aa][Uu][Xx]|[Pp][Rr][Nn]|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[1-9¹²³])\\s*(?:\\.|/|$)"
+          },
+          "pattern": "[^/]\\.(?:[Ww][Aa][Vv]|[Mm][Pp]3)$"
+        }
+      }
+    }
+  }
+}

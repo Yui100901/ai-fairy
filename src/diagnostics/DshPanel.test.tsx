@@ -25,7 +25,7 @@ it('uses explicit switches and only reads the active wallet on request', async (
   rerender(show(true, true))
   expect(read).not.toHaveBeenCalled()
   await act(async () => { fireEvent.click(screen.getByText('查询当前钱包')) })
-  expect(read).toHaveBeenCalledWith('dsh')
+  expect(read).toHaveBeenCalledWith('dsh', profile.id)
   expect(screen.getByText(/6 CNY/)).toBeTruthy()
   expect(screen.getByText(/7 USD/)).toBeTruthy()
   expect(screen.queryByText(/13|%/, { selector: '.dsh-wallet > p' })).toBeNull()

@@ -4,6 +4,7 @@ import type { QuotaApi, Snapshot } from '../quota/api'
 import type { Profile, Patch } from '../profiles/model'
 
 type Props = {
+  label?: string
   profile: Profile
   save: (profile: Profile, patch: Patch) => Promise<void>
   api?: QuotaApi
@@ -23,7 +24,7 @@ const errors = {
   timeout: '余额查询超时，请重试。',
 }
 
-export function DshPanel({ profile, save, api }: Props) {
+export function DshPanel({ label, profile, save, api }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, show] = useState('')
   const enabled = !!profile.dshEnabled
@@ -35,17 +36,17 @@ export function DshPanel({ profile, save, api }: Props) {
     catch { show('未能更新 DSH，请检查设置后重试。') }
     finally { setBusy(false) }
   }
-  return <details className="voice-components dsh-options">
-    <summary>第三只精灵 · DSH{enabled ? ' · 已启用' : ''}</summary>
+  return <details id={'dsh-options-' + profile.id} className="voice-components dsh-options">
+    <summary>{label ?? profile.name} · DSH{enabled ? ' · 已启用' : ''}</summary>
     <section aria-label="DSH 设置">
       <label><input type="checkbox" checked={enabled} disabled={busy}
-        onChange={e => void change({ dshEnabled: e.target.checked })} />启用 DSH 精灵</label>
+        onChange={e => void change(e.target.checked ? { dshEnabled: true } : { dshEnabled: false, dshBalance: false })} />启用 DSH 精灵</label>
       <p>使用本机 dsh 的 SDK 预设。需单独检测权限，未通过隔离验证时只提供陪伴和本地演示。</p>
       {enabled && <>
         <label><input type="checkbox" disabled={busy} checked={!!profile.dshBalance}
           onChange={e => void change({ dshBalance: e.target.checked })} />允许使用 DeepSeek 余额插件</label>
         <p>需在 DSH 的 sdk-preset 中单独安装插件。{api?.sources ? '授权后自动查询，按钱包和币种分列。' : '仅在点击查询后请求余额，按钱包和币种分列。'}</p>
-        {profile.dshBalance && api && !api.sources && <Wallet api={api} key={profile.generation}/>}
+        {profile.dshBalance && api && !api.sources && <Wallet api={api} petId={profile.id} key={profile.id + '/' + profile.generation}/>}
       </>}
       {error && <p role="alert">{error}</p>}
     </section>
@@ -54,7 +55,7 @@ export function DshPanel({ profile, save, api }: Props) {
 
 // The DSH wallet does not identify its owner. Never feed these results into
 // access decisions, percentage thresholds, persistent ledgers or other pets.
-function Wallet({ api }: { api: QuotaApi }) {
+function Wallet({ api, petId }: { api: QuotaApi; petId: Profile['id'] }) {
   const [snapshot, set] = useState<Snapshot>()
   const [status, show] = useState('')
   const pending = useRef(false)
@@ -72,7 +73,7 @@ function Wallet({ api }: { api: QuotaApi }) {
     set(undefined)
     show('查询中…')
     try {
-      const response = await api.read('dsh')
+      const response = await api.read('dsh', petId)
       if (ticket !== serial.current) return
       if (!validWallet(response)) throw 'invalid'
       set(response)

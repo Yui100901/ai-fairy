@@ -72,7 +72,7 @@ fn account_switches_and_rebinds_invalidate_old_generations() {
     let alias = "acct-1234567890abcdef";
     let p = store
         .edit(id, None, |pet| {
-            pet.bind(id, Some(alias.into()));
+            pet.bind(Provider::Codex, Some(alias.into()));
             pet.validate()
         })
         .unwrap();
@@ -100,10 +100,10 @@ fn visual_projection_exposes_runtime_and_shortcuts_but_no_account_data() {
     for label in ["pet-codex", "pet-antigravity", "other"] {
         assert!(main_only(label).is_err());
     }
-    for label in ["main", "codex", "pet-codex-other"] {
-        assert!(profiles.visual(label).is_err());
+    for label in ["main", "pet-codex", "pet-codex-other"] {
+        assert!(PetId::parse(label).is_err());
     }
-    let visual = profiles.visual("pet-antigravity").unwrap();
+    let visual = profiles.visual(PetId::Antigravity).unwrap();
     assert_eq!(
         serde_json::to_value(visual).unwrap(),
         json!({
@@ -147,41 +147,28 @@ fn unsupported_fields_or_invalid_values_never_change_a_valid_config() {
 }
 
 #[test]
-fn migrates_v0_without_overwriting_until_explicit_edit() {
+fn earlier_versions_stay_isolated_and_unchanged() {
     let dir = tempdir().unwrap();
-    let root = dir.path();
-    let path = root.join("profiles.json");
-    let bytes =
-        br#"{"schemaVersion":0,"pets":[{"id":"antigravity","name":"Mint","appearance":"codex"}]}"#;
-    fs::write(&path, bytes).unwrap();
-    let mut store = Store::open(root.into());
-    assert_eq!(store.snapshot.config.pet(PetId::Antigravity).name, "Mint");
-    assert_eq!(
-        store.snapshot.config.pet(PetId::Antigravity).appearance,
-        PetId::Codex
-    );
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    change(&mut store, PetId::Codex, 0, json!({"name":"Coco"})).unwrap();
-    assert_eq!(fs::read(root.join("profiles.backup.json")).unwrap(), bytes);
-    assert_eq!(Store::open(root.into()).snapshot, store.snapshot);
+    let path = dir.path().join("profiles.json");
+    for version in 0..VERSION {
+        let bytes = serde_json::to_vec(&json!({"schemaVersion":version,"pets":[]})).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut store = Store::open(dir.path().into());
+        assert_eq!(store.snapshot.status, Status::Future);
+        assert!(store.recover(Recovery::Defaults).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
 }
 
 #[test]
-fn v2_migration_preserves_modes_and_allows_empty_or_ordered_shortcuts_per_pet() {
+fn current_format_preserves_modes_and_allows_empty_or_ordered_shortcuts_per_pet() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let path = root.join("profiles.json");
     let mut old = serde_json::to_value(Config::default()).unwrap();
-    old["schemaVersion"] = json!(2);
-    old.as_object_mut().unwrap().remove("chat");
-    old.as_object_mut().unwrap().remove("studio");
-    old.as_object_mut().unwrap().remove("tts");
     old["pets"][0]["mode"] = json!("resident");
     old["pets"][1]["mode"] = json!("follow");
     old["pets"][1]["app"] = json!("codex");
-    for pet in old["pets"].as_array_mut().unwrap() {
-        pet.as_object_mut().unwrap().remove("shortcuts");
-    }
     let bytes = serde_json::to_vec(&old).unwrap();
     fs::write(&path, &bytes).unwrap();
     let mut store = Store::open(root.into());
@@ -201,10 +188,10 @@ fn v2_migration_preserves_modes_and_allows_empty_or_ordered_shortcuts_per_pet() 
     )
     .unwrap();
     let profiles = Profiles::open(root.into());
-    let first = profiles.visual("pet-codex").unwrap();
+    let first = profiles.visual(PetId::Codex).unwrap();
     assert!(first.shortcuts.is_empty());
-    let second = profiles.visual("pet-antigravity").unwrap();
-    assert_eq!(second.runtime, PetId::Antigravity);
+    let second = profiles.visual(PetId::Antigravity).unwrap();
+    assert_eq!(second.runtime, Provider::Antigravity);
     assert_eq!(
         second.shortcuts,
         [
@@ -217,8 +204,8 @@ fn v2_migration_preserves_modes_and_allows_empty_or_ordered_shortcuts_per_pet() 
     assert_eq!(
         profiles.bindings(),
         [
-            (PetId::Codex, Mode::Resident, PetId::Codex),
-            (PetId::Antigravity, Mode::Follow, PetId::Codex),
+            (PetId::Codex, Mode::Resident, Provider::Codex),
+            (PetId::Antigravity, Mode::Follow, Provider::Codex),
         ]
     );
     assert_eq!(
@@ -238,23 +225,34 @@ fn desktop_triggers_are_independent_of_dsh_chat_and_balance_opt_in() {
     use PetId::{Codex, Dsh};
     let dir = tempdir().unwrap();
     let profiles = Profiles::open(dir.path().into());
+    profiles
+        .store()
+        .unwrap()
+        .snapshot
+        .config
+        .require_mut(Dsh)
+        .unwrap()
+        .enabled = true;
     let edit = |id, rev, patch| change(&mut profiles.store().unwrap(), id, rev, patch).unwrap();
     edit(Codex, 0, json!({"app":"dsh","mode":"follow"}));
-    assert_eq!(profiles.bindings()[0], (Codex, Mode::Follow, Dsh));
-    assert_eq!(profiles.visual("pet-codex").unwrap().runtime, Codex);
+    assert_eq!(profiles.bindings()[0], (Codex, Mode::Follow, Provider::Dsh));
+    assert_eq!(
+        profiles.visual(PetId::Codex).unwrap().runtime,
+        Provider::Codex
+    );
     assert!(!profiles.dsh_enabled());
     edit(
         Dsh,
         0,
         json!({"dshEnabled":true,"app":"codex","mode":"follow"}),
     );
-    assert_eq!(profiles.bindings()[2], (Dsh, Mode::Follow, Codex));
-    assert_eq!(profiles.visual("pet-dsh").unwrap().runtime, Dsh);
+    assert_eq!(profiles.bindings()[2], (Dsh, Mode::Follow, Provider::Codex));
+    assert_eq!(profiles.visual(PetId::Dsh).unwrap().runtime, Provider::Dsh);
     assert!(!profiles.dsh_balance_enabled());
     edit(Dsh, 1, json!({"dshEnabled":false}));
-    assert_eq!(profiles.bindings().len(), 2);
+    assert_eq!(profiles.bindings().len(), 3);
     edit(Dsh, 2, json!({"dshEnabled":true}));
-    assert_eq!(profiles.bindings()[2], (Dsh, Mode::Follow, Codex));
+    assert_eq!(profiles.bindings()[2], (Dsh, Mode::Follow, Provider::Codex));
     assert!(!profiles.dsh_balance_enabled());
 }
 
@@ -299,10 +297,12 @@ fn duplicate_ids_or_unknown_fields_require_explicit_recovery() {
     let mut store = Store::open(root.into());
     assert_eq!(store.snapshot.status, Status::Damaged);
     assert!(store.recover(Recovery::Backup).is_err());
-    assert_eq!(
-        store.recover(Recovery::Defaults).unwrap().config,
-        Config::default()
-    );
+    let mut expected = Config {
+        roster_revision: 1,
+        ..Config::default()
+    };
+    expected.refresh_chat(&Config::default(), true);
+    assert_eq!(store.recover(Recovery::Defaults).unwrap().config, expected);
     json["pets"][1]["id"] = json!("antigravity");
     json["pets"][1]["token"] = json!("unexpected");
     fs::write(root.join("profiles.json"), json.to_string()).unwrap();
@@ -366,8 +366,8 @@ fn pack_switch_and_undo_are_per_pet_and_distinguish_missing_from_null() {
     }
     let profiles = Profiles::open(dir.path().into());
     assert!(profiles.pack_referenced(pack));
-    assert!(profiles.window_uses_pack("pet-codex", pack));
-    assert!(!profiles.window_uses_pack("pet-antigravity", pack));
+    assert!(profiles.window_uses_pack(PetId::Codex, pack));
+    assert!(!profiles.window_uses_pack(PetId::Antigravity, pack));
     {
         let mut store = profiles.store().unwrap();
         let reset = change(&mut store, id, 2, json!({"packId":null})).unwrap();
@@ -383,66 +383,28 @@ fn pack_switch_and_undo_are_per_pet_and_distinguish_missing_from_null() {
 }
 
 #[test]
-fn reads_profiles_written_before_external_packs_were_supported() {
+fn a21_official_opt_in_and_balance_are_independent() {
     let dir = tempdir().unwrap();
-    let mut data = serde_json::to_value(Config::default()).unwrap();
-    for pet in data["pets"].as_array_mut().unwrap() {
-        pet.as_object_mut().unwrap().remove("packId");
-        pet.as_object_mut().unwrap().remove("previousLook");
-    }
-    fs::write(dir.path().join("profiles.json"), data.to_string()).unwrap();
     let profiles = Profiles::open(dir.path().into());
-    assert_eq!(profiles.store().unwrap().snapshot.status, Status::Ready);
-    assert_eq!(
-        profiles.bindings()[0],
-        (PetId::Codex, Mode::Manual, PetId::Codex)
-    );
-}
-
-#[test]
-fn a21_v1_pair_migration_opt_in_and_balance_are_independent() {
-    let dir = tempdir().unwrap();
-    let old_path = dir.path().join("profiles.json");
-    let mut data = serde_json::to_value(Config::default()).unwrap();
-    data["schemaVersion"] = json!(1);
-    data.as_object_mut().unwrap().remove("chat");
-    data.as_object_mut().unwrap().remove("studio");
-    data.as_object_mut().unwrap().remove("tts");
-    let pets = data["pets"].as_array_mut().unwrap();
-    pets.pop();
-    pets[0]["name"] = json!("故人");
-    pets[1]["scale"] = json!(1.25);
-    for profile in &mut *pets {
-        profile.as_object_mut().unwrap().remove("dshEnabled");
-        profile.as_object_mut().unwrap().remove("dshBalance");
-    }
-    let bytes = serde_json::to_vec(&data).unwrap();
-    fs::write(&old_path, &bytes).unwrap();
-    let profiles = Profiles::open(dir.path().into());
-    assert_eq!(profiles.bindings().len(), 2);
-    assert!(!profiles.dsh_enabled());
-    assert_eq!(fs::read(&old_path).unwrap(), bytes);
+    profiles
+        .store()
+        .unwrap()
+        .snapshot
+        .config
+        .require_mut(PetId::Dsh)
+        .unwrap()
+        .enabled = true;
     let initial = profiles.store().unwrap().snapshot.config.clone();
-    assert_eq!(initial.pet(PetId::Codex).name, "故人");
-    assert_eq!(initial.pet(PetId::Antigravity).scale, 1.25);
     let key = PetId::Dsh;
     let change_dsh = |rev, patch| change(&mut profiles.store().unwrap(), key, rev, patch);
     assert!(change_dsh(0, json!({"dshBalance":true})).is_err());
-    assert!(change_dsh(0, json!({"mode":"follow"})).is_err());
-    assert!(change(
-        &mut profiles.store().unwrap(),
-        PetId::Codex,
-        0,
-        json!({"runtime":"dsh"})
-    )
-    .is_err());
     let current = change_dsh(0, json!({"dshEnabled":true})).unwrap();
     assert_eq!(profiles.bindings().len(), 3);
     let target = ai_fairy::session::Target {
         direct: None,
         session_id: None,
         pet_id: "dsh".into(),
-        runtime: ai_fairy::session::Runtime::Dsh,
+        runtime: Some(ai_fairy::session::Runtime::Dsh),
         generation: current.config.pet(key).generation,
         account_ref: None,
     };
@@ -452,11 +414,16 @@ fn a21_v1_pair_migration_opt_in_and_balance_are_independent() {
     change_dsh(2, json!({"dshBalance":false})).unwrap();
     assert!(!profiles.dsh_balance_enabled());
     assert!(profiles.matches_target(&target));
-    change_dsh(3, json!({"dshEnabled":false})).unwrap();
+    let disabled = change_dsh(3, json!({"dshEnabled":false})).unwrap();
     assert!(!profiles.matches_target(&target));
-    assert_eq!(profiles.bindings().len(), 2);
+    let mut latest = target;
+    latest.generation = disabled.config.pet(key).generation;
+    assert!(!profiles.matches_target(&latest));
+    latest.session_id = Some("voice-draft".into());
+    assert!(profiles.matches_target(&latest));
+    assert_eq!(profiles.bindings().len(), 3);
     let reopened = Profiles::open(dir.path().into());
-    assert_eq!(reopened.bindings().len(), 2);
+    assert_eq!(reopened.bindings().len(), 3);
     assert_eq!(
         &reopened.store().unwrap().snapshot.config.pets[..2],
         &initial.pets[..2]
@@ -544,6 +511,9 @@ fn a05_two_positions_survive_reopen_and_explicit_backup_recovery() {
     assert!(damaged.save_position("codex", None).is_err());
     assert_eq!(fs::read(path).unwrap(), b"partial");
     let restored = damaged.store().unwrap().recover(Recovery::Backup).unwrap();
+    let mut pair = pair;
+    pair.roster_revision += 1;
+    pair.refresh_chat(&Config::default(), true);
     assert_eq!(restored.config, pair);
     assert_eq!(
         Profiles::open(dir.path().into())
@@ -562,7 +532,7 @@ fn group_edit(store: &mut Store, id: PetId, rev: u64, edit: Value) -> Result<Vec
 
 #[test]
 fn copies_survive_look_changes_and_preserve_original_identity_until_cancelled() {
-    use PetId::{Antigravity, Codex};
+    use PetId::Codex;
     let dir = tempdir().unwrap();
     let profiles = Profiles::open(dir.path().into());
     let mut store = profiles.store().unwrap();
@@ -598,13 +568,13 @@ fn copies_survive_look_changes_and_preserve_original_identity_until_cancelled() 
     assert_eq!(snapshot["groups"]["antigravity"]["copies"], json!([]));
     drop(store);
     assert_eq!(profiles.group_scales("codex"), [1.25, 0.75, 1.25]);
-    let visual = serde_json::to_value(profiles.visual("pet-codex").unwrap()).unwrap();
+    let visual = serde_json::to_value(profiles.visual(PetId::Codex).unwrap()).unwrap();
     assert_eq!(visual["group"], snapshot["groups"]["codex"]);
     assert!(visual.get("groups").is_none());
     assert_eq!(profiles.bindings().len(), 2);
     let mut store = profiles.store().unwrap();
     let mut original = store.snapshot.config.pet(Codex).clone();
-    assert_eq!(original.appearance, Antigravity);
+    assert_eq!(original.appearance, Provider::Antigravity);
     original.revision += 1;
     group_edit(
         &mut store,
@@ -614,7 +584,10 @@ fn copies_survive_look_changes_and_preserve_original_identity_until_cancelled() 
     )
     .unwrap();
     assert_eq!(store.snapshot.config.pet(Codex), &original);
-    assert_eq!(store.snapshot.groups, groups::defaults());
+    assert_eq!(
+        store.snapshot.groups,
+        groups::defaults(&store.snapshot.config)
+    );
     let saved: Value =
         serde_json::from_slice(&fs::read(dir.path().join("profiles.json")).unwrap()).unwrap();
     assert!(saved.get("groups").is_none());
@@ -704,13 +677,17 @@ fn invalid_edits_and_failed_batch_save_leave_every_group_intact() {
 }
 
 #[test]
-fn disabling_dsh_drops_its_copies_and_all_includes_it_only_when_enabled() {
+fn toggling_the_dsh_provider_keeps_an_independent_instance_and_its_copies() {
     let dir = tempdir().unwrap();
     let mut store = Store::open(dir.path().into());
     let id = PetId::Dsh;
+    store.snapshot.config.require_mut(id).unwrap().enabled = true;
     change(&mut store, id, 0, json!({"dshEnabled":true})).unwrap();
     let all = json!({"type":"scale","target":"all","percent":110});
-    assert_eq!(group_edit(&mut store, id, 1, all).unwrap(), PetId::IDS);
+    assert_eq!(
+        group_edit(&mut store, id, 1, all).unwrap(),
+        PetId::TEMPLATES
+    );
     assert_eq!(store.snapshot.config.pet(id).scale, 1.1);
     group_edit(
         &mut store,
@@ -720,5 +697,5 @@ fn disabling_dsh_drops_its_copies_and_all_includes_it_only_when_enabled() {
     )
     .unwrap();
     change(&mut store, id, 3, json!({"dshEnabled":false})).unwrap();
-    assert_eq!(store.snapshot.groups[&id], groups::Group::default());
+    assert_eq!(store.snapshot.groups[&id].copies.len(), 1);
 }

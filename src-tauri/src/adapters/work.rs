@@ -110,7 +110,11 @@ impl Inbox {
                 .set_modified(std::time::SystemTime::now())
                 .map_err(|_| "closed")?;
         }
-        drain(self.dir.path(), self.target.runtime, false)
+        drain(
+            self.dir.path(),
+            self.target.runtime.ok_or("restricted")?,
+            false,
+        )
     }
 }
 
@@ -152,7 +156,9 @@ impl Drop for Inbox {
     fn drop(&mut self) {
         drop(self.active.take());
         self.dir.disable_cleanup(true);
-        let _ = drain(self.dir.path(), self.target.runtime, true);
+        if let Some(runtime) = self.target.runtime {
+            let _ = drain(self.dir.path(), runtime, true);
+        }
         let _ = fs::remove_dir(self.dir.path());
     }
 }
@@ -189,7 +195,7 @@ pub(crate) fn open_work(
         session_id: None,
         direct: None,
         pet_id,
-        runtime,
+        runtime: Some(runtime),
         generation,
         account_ref: None,
     };
@@ -237,7 +243,7 @@ mod tests {
             session_id: None,
             direct: None,
             pet_id: "codex".into(),
-            runtime: Runtime::Codex,
+            runtime: Some(Runtime::Codex),
             generation: 1,
             account_ref: None,
         }

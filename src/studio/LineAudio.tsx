@@ -127,7 +127,7 @@ function Sample({ api, ttsApi, tts, pet, line, bind, speech, run, generating }: 
       </>}
     </div>
     <p>每份音频最多 8 MiB。绑定后此句设为仅原音，保存台词库即可复用。</p>
-    {!pet ? <p>选择运行位置后，可用该位置的声音试听或生成音频。</p> : <>
+    {!pet ? <p>选择目标精灵后，可用它的声音试听或生成音频。</p> : <>
       {service && <p><strong>{serviceLabel(service)}</strong> · {voiceLabel(service, params, voices)} · {params.speed}×</p>}
       {error && <p className="fs-warning">{error}</p>}
       {local && <p>系统语音仅可直接朗读。生成文件请在语音服务中配置返回 WAV / MP3 的服务。</p>}

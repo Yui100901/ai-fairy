@@ -2,7 +2,7 @@
 //! private index pins the visible sidecar and defines the removal allowlist.
 use super::*;
 
-const LIB_MANIFEST: &str = "ai-fairy-lines-v1.json";
+const LIB_MANIFEST: &str = "library.json";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -81,7 +81,7 @@ impl Packs {
         Ok(Some(book))
     }
 
-    // A valid legacy or visual-only pack legitimately has no dialogue.
+    // A visual-only pack legitimately has no dialogue.
     // A declared sidecar with unreadable clips must fail the same verification
     // whether it was explicitly selected or inherited from the look.
     pub fn check_selection(
@@ -176,12 +176,9 @@ impl Packs {
         Ok(stored.library(id))
     }
 
-    pub(super) fn import_library(&self, file: &Path) -> Result<Library, String> {
-        let root = file
-            .parent()
-            .filter(|_| file.file_name().is_some_and(|s| s == SIDECAR))
-            .ok_or("请选择 fairy.lines.json。")?;
-        let source = Source::open(root, 0)?;
+    pub(in crate::packs) fn import_library(&self, file: &Path) -> Result<Library, String> {
+        let root = file.parent().ok_or(INVALID)?;
+        let source = importers::standalone(file)?;
         self.save_library(source.book, Some(root))
     }
 

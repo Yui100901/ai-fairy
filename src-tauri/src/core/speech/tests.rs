@@ -37,22 +37,12 @@ fn patch(p: &Profiles, id: PetId, revision: u64, value: Value) -> Result<Snapsho
 }
 
 #[test]
-fn system_migration_is_offline_and_does_not_touch_old_files_until_a_save() {
-    for version in 1..=3 {
+fn system_voice_is_offline_and_keeps_current_files_until_a_save() {
+    {
         let dir = tempdir().unwrap();
         let mut doc = serde_json::to_value(Config::default()).unwrap();
-        doc["schemaVersion"] = json!(version);
-        doc.as_object_mut().unwrap().remove("chat");
-        doc.as_object_mut().unwrap().remove("studio");
-        doc.as_object_mut().unwrap().remove("tts");
-        let pets = doc["pets"].as_array_mut().unwrap();
-        if version == 1 {
-            pets.pop();
-        }
-        for pet in &mut *pets {
-            pet.as_object_mut().unwrap().remove("tts");
-        }
-        pets[0]["voice"] = json!("local-17");
+        doc["pets"][0]["voice"] = json!("local-17");
+        doc["pets"][0]["tts"] = serde_json::to_value(Preferences::migrate("local-17")).unwrap();
         let bytes = serde_json::to_vec(&doc).unwrap();
         let path = dir.path().join("profiles.json");
         fs::write(&path, &bytes).unwrap();
@@ -74,7 +64,7 @@ fn system_migration_is_offline_and_does_not_touch_old_files_until_a_save() {
             fs::read(dir.path().join("profiles.backup.json")).unwrap(),
             bytes
         );
-        assert!(!serde_json::to_string(&p.visual("pet-codex").unwrap())
+        assert!(!serde_json::to_string(&p.visual(PetId::Codex).unwrap())
             .unwrap()
             .contains("tts"));
         assert!(main_only("pet-codex").is_err());
@@ -114,10 +104,14 @@ fn global_edits_leave_three_independent_pets_and_incompatible_scopes_intact() {
         .config;
     let resolved = loaded
         .pets
-        .each_ref()
-        .map(|pet| loaded.tts.resolve(&pet.tts).unwrap().1);
+        .iter()
+        .map(|pet| loaded.tts.resolve(&pet.tts).unwrap().1)
+        .collect::<Vec<_>>();
     assert_eq!(
-        resolved.each_ref().map(|s| s.speed.unwrap()),
+        resolved
+            .iter()
+            .map(|s| s.speed.unwrap())
+            .collect::<Vec<_>>(),
         [0.9, 1.2, 0.9]
     );
     assert_eq!(resolved[2].voice.as_deref(), Some("不同音色"));
@@ -209,7 +203,7 @@ fn secrets_rotate_only_after_commit_and_deletion_replaces_all_references_atomica
 }
 
 #[test]
-fn over_budget_and_interrupted_credentials_leave_prior_profile_and_secret_intact() {
+fn larger_profiles_and_interrupted_credentials_leave_prior_profile_and_secret_intact() {
     let dir = tempdir().unwrap();
     let p = Profiles::open(dir.path().into());
     let tts = Tts::default();
@@ -237,8 +231,7 @@ fn over_budget_and_interrupted_credentials_leave_prior_profile_and_secret_intact
             .collect(),
     );
     assert!(serde_json::to_vec_pretty(&many).unwrap().len() > 128 * 1024);
-    let msg = p.save_speech(&tts, many, Some(&c)).unwrap_err();
-    assert!(msg.contains("128 KiB"));
+    let saved = p.save_speech(&tts, many, Some(&c)).unwrap();
     let file = dir.path().join("profiles.json");
     let old = fs::read(&file).unwrap();
     fs::write(&file, b"changed").unwrap();
@@ -340,7 +333,8 @@ async fn studio_validates_auto_lines_and_generates_only_on_explicit_request() {
     )
     .unwrap();
     studio(1, json!({"type":"save","work":work})).unwrap();
-    let mut apply = json!({"type":"apply","petId":"codex","id":"star","revision":0});
+    let mut apply =
+        json!({"type":"apply","dialogue":true,"petId":"codex","id":"star","revision":0});
     studio(2, apply.clone()).unwrap();
     let mut request = Request {
         chat_versions: None,

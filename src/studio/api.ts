@@ -14,5 +14,5 @@ export const studioApi: StudioApi = {
   discardAudio: audio => invoke('discard_audio', { audio }),
   generate: request => invoke('generate_line_audio', { request }),
   exportBook: id => invoke('export_book', { id }),
-  exportPack: (packId, libraryId) => invoke('export_pack', { packId, libraryId }),
+  exportPack: (packId, libraryId, modules) => invoke('export_pack', { packId, libraryId, modules }),
 }

@@ -7,7 +7,7 @@ pub(super) fn roundtrip(packs: &Packs, id: &str) -> Value {
     let parent = tempdir().unwrap();
     let receiver = Packs::new(home.path().into());
     let dest = parent.path().join(packs.export(id, parent.path()).unwrap());
-    let file = dest.join("fairy.json");
+    let file = dest.join("manifest.json");
     let raw = fs::read_to_string(&file).unwrap();
     for private in [
         id,
@@ -25,10 +25,15 @@ pub(super) fn roundtrip(packs: &Packs, id: &str) -> Value {
     ] {
         assert!(!raw.contains(private));
     }
-    assert!(!dest.join(MANIFEST).exists() && !dest.join(LEGACY).exists());
+    assert!(!dest.join(MANIFEST).exists() && !dest.join("fairy.json").exists());
+    let appearance: Value =
+        serde_json::from_slice(&fs::read(dest.join("appearance.json")).unwrap()).unwrap();
     let old = packs.installed(id).unwrap();
     let new = receiver.stage(&file, Kind::Native).unwrap().info;
     assert_ne!(old.pack_id, new.pack_id);
+    assert_eq!(old.description, new.description);
+    assert_eq!(old.persona, new.persona);
+    assert_eq!(old.behavior, new.behavior);
     assert_eq!(new.display_name, old.display_name);
     assert_eq!(new.attribution, old.attribution);
     assert_eq!(json!(new.regions), json!(old.regions));
@@ -86,7 +91,16 @@ pub(super) fn roundtrip(packs: &Packs, id: &str) -> Value {
             }
         }
     }
-    serde_json::from_str(&raw).unwrap()
+    let mut root: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(root["schemaVersion"], 2);
+    assert_eq!(root["format"], "ai-fairy");
+    for key in ["assets", "actions", "regions", "poster"] {
+        assert!(root.get(key).is_none());
+        if let Some(value) = appearance.get(key) {
+            root[key] = value.clone();
+        }
+    }
+    root
 }
 
 #[test]
@@ -105,14 +119,14 @@ fn rename_then_export_an_installed_image_twice_without_overwriting_or_copying_ex
     fs::write(store.dir.join(id).join("extra.txt"), "unrelated").unwrap();
     assert_eq!(roundtrip(&store, id)["name"], "小白 / 睡衣");
     let first = out.path().join(store.export(id, out.path()).unwrap());
-    let file = first.join("fairy.json");
+    let file = first.join("manifest.json");
     let raw = fs::read(&file).unwrap();
     let second = out.path().join(store.export(id, out.path()).unwrap());
     assert_ne!(first, second);
     assert_eq!(first.parent(), Some(out.path()));
     assert_eq!(fs::read(file).unwrap(), raw);
-    assert_eq!(fs::read(second.join("fairy.json")).unwrap(), raw);
-    assert_eq!(first.read_dir().unwrap().count(), 2);
+    assert_eq!(fs::read(second.join("manifest.json")).unwrap(), raw);
+    assert_eq!(first.read_dir().unwrap().count(), 3);
     assert_eq!(
         image::image_dimensions(first.join("image-0.png"))
             .unwrap()
@@ -150,7 +164,7 @@ fn invalid_destination_busy_or_missing_media_leave_no_partial_export() {
 }
 
 #[test]
-fn old_installation_with_joined_credit_keeps_the_existing_label() {
+fn structured_attribution_is_shared_without_guessing_the_license() {
     let root = tempdir().unwrap();
     let store = Packs::new(root.path().into());
     let src = root.path().join("one.png");
@@ -159,6 +173,7 @@ fn old_installation_with_joined_credit_keeps_the_existing_label() {
     store.finish(&id, true).unwrap();
     let path = store.dir.join(&id).join(MANIFEST);
     let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    data["credits"] = json!(["", "", "云 · 本机使用"]);
     data["attribution"] = json!("云 · 本机使用");
     fs::write(path, data.to_string()).unwrap();
     let result = roundtrip(&store, &id);

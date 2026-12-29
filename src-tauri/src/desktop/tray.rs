@@ -1,4 +1,4 @@
-use super::{recall, show_all, PETS};
+use super::{recall, show_all, PetId, Profiles};
 use tauri::{
     async_runtime::{self, Mutex},
     menu::{CheckMenuItem, Menu, MenuItem},
@@ -6,25 +6,50 @@ use tauri::{
     AppHandle, Manager,
 };
 
-pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
-    let Some(icon) = app.default_window_icon() else {
-        return Ok(());
-    };
+fn menu(
+    app: &AppHandle,
+    pets: &[(PetId, String)],
+    quiet: &CheckMenuItem<tauri::Wry>,
+) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, title: &str| MenuItem::with_id(app, id, title, true, None::<&str>);
     let open = item("fairy-open", "打开精灵小屋与设置")?;
-    let quiet = CheckMenuItem::with_id(app, "fairy-quiet", "本次勿扰", true, false, None::<&str>)?;
     let summon = item("fairy-summon", "召唤全部精灵")?;
     let reset = item("fairy-reset", "找回桌面精灵")?;
     let hide = item("fairy-hide", "收起全部精灵")?;
     let quit = item("fairy-quit", "完全退出")?;
     let menu = Menu::with_items(app, &[&open, &summon, &reset, &hide])?;
-    for pet in PETS {
-        let title = pet.title.trim_start_matches("AI Fairy · ");
-        let single = item(&format!("fairy-hide-{}", pet.id), &format!("收起{title}"))?;
-        menu.append(&single)?;
+    for (index, (id, name)) in pets.iter().enumerate() {
+        let title = format!("{} · {}", index + 1, name.replace('&', "&&"));
+        for (verb, caption) in [("show", "召唤"), ("hide", "收起")] {
+            menu.append(&item(
+                &format!("fairy-{verb}-{}", id.as_str()),
+                &format!("{caption} {title}"),
+            )?)?;
+        }
     }
-    menu.append(&quiet)?;
+    menu.append(quiet)?;
     menu.append(&quit)?;
+    Ok(menu)
+}
+
+// Rebuild only menu contents. The check item's state and the single event
+// handler on the existing tray survive renames, creation and reordering.
+pub(super) fn refresh(app: &AppHandle, pets: &[(PetId, String)]) -> tauri::Result<()> {
+    let (Some(tray), Some(quiet)) = (
+        app.tray_by_id("fairy"),
+        app.try_state::<CheckMenuItem<tauri::Wry>>(),
+    ) else {
+        return Ok(());
+    };
+    tray.set_menu(Some(menu(app, pets, &quiet)?))
+}
+
+pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
+    let Some(icon) = app.default_window_icon() else {
+        return Ok(());
+    };
+    let quiet = CheckMenuItem::with_id(app, "fairy-quiet", "本次勿扰", true, false, None::<&str>)?;
+    let menu = menu(app, &app.state::<Profiles>().desktop_pets(), &quiet)?;
     TrayIconBuilder::with_id("fairy")
         .icon(icon.clone())
         .tooltip("AI Fairy · AI精灵")
@@ -39,16 +64,6 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                 match event.id().as_ref() {
                     "fairy-open" => crate::follow::activate(&app),
                     "fairy-quiet" => crate::follow::change_quiet(&app, None),
-                    id if id.starts_with("fairy-hide-") => {
-                        if let Some(pet) = PETS
-                            .iter()
-                            .find(|p| Some(p.id) == id.strip_prefix("fairy-hide-"))
-                        {
-                            if super::apply_visibility(&app, pet.id, false).is_ok() {
-                                crate::follow::manual(&app, pet.id, false);
-                            }
-                        }
-                    }
                     "fairy-summon" | "fairy-hide" => {
                         let visible = event.id().as_ref() == "fairy-summon";
                         let _ = show_all(&app, visible);
@@ -57,7 +72,17 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                         let _ = recall(&app);
                     }
                     "fairy-quit" => super::quit(&app),
-                    _ => {}
+                    id => {
+                        if let Some((key, visible)) = id
+                            .strip_prefix("fairy-show-")
+                            .map(|key| (key, true))
+                            .or_else(|| id.strip_prefix("fairy-hide-").map(|key| (key, false)))
+                        {
+                            if super::apply_visibility(&app, key, visible).is_ok() {
+                                crate::follow::manual(&app, key, visible);
+                            }
+                        }
+                    }
                 }
             });
         })

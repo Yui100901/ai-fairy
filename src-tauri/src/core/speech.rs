@@ -128,7 +128,7 @@ impl Profiles {
             if deleting {
                 for pet in &mut candidate.config.pets {
                     if pet.tts.service_id.as_deref() == target {
-                        if pet.tts != snapshot.config.pet(pet.id).tts {
+                        if pet.tts != snapshot.config.require(pet.id)?.tts {
                             return Err(CONFLICT.into());
                         }
                         let id = change
@@ -265,8 +265,8 @@ impl Request {
             (&preview.config, prefs)
         } else {
             let id = self.pet_id.ok_or(STALE)?;
-            let pet = snapshot.config.pet(id);
-            if (id == PetId::Dsh && !pet.dsh_enabled) || Some(pet.generation) != self.generation {
+            let pet = snapshot.config.find(id).ok_or(STALE)?;
+            if !pet.enabled || Some(pet.generation) != self.generation {
                 return Err(STALE.into());
             }
             if self.chat_versions.is_some_and(|versions| {
@@ -321,7 +321,10 @@ impl Request {
         let snapshot = profiles.speech_snapshot().map_err(|_| STALE)?;
         let service = self.authorized(&snapshot)?;
         if let Some(line) = &self.line {
-            let pet = snapshot.config.pet(self.pet_id.ok_or(STALE)?);
+            let pet = snapshot
+                .config
+                .find(self.pet_id.ok_or(STALE)?)
+                .ok_or(STALE)?;
             if !packs.line_matches(
                 &line.library_id,
                 &line.id,

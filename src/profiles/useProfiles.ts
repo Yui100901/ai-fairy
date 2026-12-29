@@ -2,8 +2,9 @@ import { project, type SaveChat } from '../panels/chat/settings/model'
 import type { StudioEdit } from '../studio/model'
 import type { Change, TtsConfig } from '../voice/tts'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Pet } from '../preview/model'
-import { defaults, type GroupEdit, type Patch, type Profile, type ProfileApi, type Recovery, type Snapshot, type Visual } from './model'
+import { dshPet, isBuiltin, type Pet } from '../preview/model'
+import { defaults, type CreatePet, type GroupEdit, type Patch, type Profile, type ProfileApi, type Recovery, type RosterEdit, type Snapshot, type Visual } from './model'
+import { previewRoster } from './previewRoster'
 
 // Resolve only the most recent read. Subscribe before the first read so a
 // change while the webview is loading cannot be missed.
@@ -56,8 +57,16 @@ function useSnapshot<T>(api: ProfileApi | undefined, load: (api: ProfileApi) => 
 const list = (api: ProfileApi) => api.list()
 const visual = (api: ProfileApi) => api.visual()
 
+function browserTemplates() {
+  const snapshot = defaults()
+  const { id, name } = dshPet
+  snapshot.pets.push({ ...snapshot.pets[0]!, id, name, appearance: id, app: id, runtime: id,
+    chat: { ...snapshot.pets[0]!.chat! }, enabled: false })
+  return snapshot
+}
+
 export function useProfiles(api?: ProfileApi) {
-  const { value, accept, failed, loading, read } = useSnapshot(api, list, defaults)
+  const { value, accept, failed, loading, read } = useSnapshot(api, list, api ? defaults : browserTemplates)
   const [saving, setSaving] = useState(false)
   const writing = useRef(false)
 
@@ -81,6 +90,15 @@ export function useProfiles(api?: ProfileApi) {
   }
 
   const updateGroup = api?.updateGroup
+  const editRoster = !api || api.editRoster ? (edit: RosterEdit) =>
+    write(async () => api ? api.editRoster!(value.rosterRevision, edit) : previewRoster(value, edit)) : undefined
+  const create = editRoster && (async (draft: CreatePet) => {
+    const result = await editRoster({ type: 'create', ...draft })
+    const before = new Set(value.pets.map(p => p.id))
+    const added = result.pets.filter(p => !before.has(p.id))
+    if (added.length !== 1) throw new Error('名单已变更，请重新核对。')
+    return added[0]!
+  })
   const saveGroup = updateGroup ? async (pet: Profile, edit: GroupEdit) => {
     await write(() => updateGroup(pet.id, pet.revision, edit))
   } : undefined
@@ -92,6 +110,9 @@ export function useProfiles(api?: ProfileApi) {
   }
 
   async function save(original: Profile, patch: Patch) {
+    if (!value.pets.some(p => p.id === original.id && p.revision === original.revision)) {
+      throw new Error('这只精灵已更改，请重新打开设置。')
+    }
     if (api) {
       await write(() => api.update(original.id, original.revision, patch))
     } else {
@@ -135,12 +156,20 @@ export function useProfiles(api?: ProfileApi) {
     if (api) accept(await api.recover(source))
   }
 
-  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, saveTts, saveChat, editStudio, recover }
+  async function patch(id: string, revision: number, changes: Patch) {
+    const pet = value.pets.find(p => p.id === id && p.revision === revision)
+    if (!pet) throw new Error('目标精灵已变更，请重新核对。')
+    return save(pet, changes)
+  }
+
+  return { snapshot: value, failed, loading, reload: read, saving, save, patch, editRoster, create, saveGroup, saveTts, saveChat, editStudio, recover }
 }
 
 export function useVisual(pet: Pet, api?: ProfileApi) {
   const { value, failed } = useSnapshot<Visual>(api, visual, () => ({
-    id: pet.id, app: pet.id, appearance: pet.id, packId: null, name: pet.name, scale: 1, revision: 0,
+    id: pet.id, app: isBuiltin(pet.id) ? pet.id : 'unbound',
+    appearance: pet.appearance ?? (isBuiltin(pet.id) ? pet.id : 'codex'),
+    packId: null, name: pet.name, scale: 1, revision: 0,
   }))
-  return { value, failed }
+  return { value, failed: failed || value.id !== pet.id }
 }

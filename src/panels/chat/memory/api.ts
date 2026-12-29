@@ -46,8 +46,12 @@ export function load(petId: PetId, sessionOnly = false) {
   return invoke<PrivateProfile>('private_profile', { petId, sessionOnly })
 }
 
-export function save({ petId, sessionOnly, revision }: PrivateProfile, edit: Edit) {
-  return invoke<PrivateProfile>('edit_private', { petId, sessionOnly, revision, edit })
+export function templateTarget(petId: PetId, sessionOnly = false) {
+  return invoke<PrivateProfile>('private_profile', { petId, sessionOnly, personaOnly: true })
+}
+
+export function save({ petId, sessionOnly, revision, spaceId }: PrivateProfile, edit: Edit, personaOnly?: boolean) {
+  return invoke<PrivateProfile>('edit_private', { petId, sessionOnly, revision, spaceId, edit, personaOnly })
 }
 
 export interface Preview {

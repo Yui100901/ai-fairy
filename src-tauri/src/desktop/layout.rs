@@ -1,4 +1,4 @@
-use super::{Pet, Platform, MAIN, PETS};
+use super::{Pet, Platform, Registry, MAIN};
 use crate::core::{Position, Profiles};
 use std::{
     sync::{Arc, Mutex},
@@ -63,15 +63,15 @@ fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64> {
 
 pub(super) fn size(app: &AppHandle, pet: &Pet) -> LogicalSize<f64> {
     let profiles = app.state::<Profiles>();
-    let scales = profiles.group_scales(pet.id);
+    let scales = profiles.group_scales(pet.id.as_str());
     if let [single] = scales.as_slice() {
         return dimensions(*single);
     }
     let current = app
-        .get_webview_window(pet.label)
+        .get_webview_window(&pet.label)
         .and_then(|w| w.current_monitor().ok().flatten());
     let saved = || {
-        let name = profiles.position(pet.id)?.monitor;
+        let name = profiles.position(pet.id.as_str())?.monitor;
         areas(app).into_iter().find(|area| area.name == name)
     };
     let area = current
@@ -225,7 +225,16 @@ impl Area {
             let room = sizes
                 .iter()
                 .all(|s| s.width < self.size.width && s.height < self.size.height);
-            if sizes.len() == 3 && room {
+            // If a larger set fits a grid, use rows before resorting to
+            // overlap. Every position stays within the current work area.
+            let tile_width = sizes.iter().map(|s| s.width).max().unwrap_or(1).max(1);
+            let tile_height = sizes.iter().map(|s| s.height).max().unwrap_or(1).max(1);
+            let cols = (self.size.width / tile_width).max(1);
+            let rows = self.size.height / tile_height;
+            if sizes.len() > 3 && cols.saturating_mul(rows) >= sizes.len() as u32 {
+                x = right.saturating_sub((slot as u32 % cols) * tile_width);
+                y = bottom.saturating_sub((slot as u32 / cols) * tile_height);
+            } else if sizes.len() == 3 && room {
                 let corner = (0..3)
                     .rev()
                     .min_by_key(|&i| sizes[i].width + sizes[i].height)
@@ -287,7 +296,7 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub(super) fn capture(app: &AppHandle) -> Option<Self> {
+    pub(super) fn capture(app: &AppHandle, pets: &[Pet]) -> Option<Self> {
         if !app.state::<Platform>().can_position {
             return None;
         }
@@ -302,10 +311,10 @@ impl Layout {
             primary.as_ref().map(Area::from),
         )?;
         let mut visible = Vec::new();
-        let mut sizes = Vec::with_capacity(PETS.len());
-        for (slot, pet) in PETS.iter().enumerate() {
+        let mut sizes = Vec::with_capacity(pets.len());
+        for (slot, pet) in pets.iter().enumerate() {
             let mut dimensions = size(app, pet);
-            if let Some(window) = app.get_webview_window(pet.label) {
+            if let Some(window) = app.get_webview_window(&pet.label) {
                 if window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
                     visible.push(slot);
                     // A compatibility window also needs room for its title bar.
@@ -424,15 +433,21 @@ pub(crate) fn restore_main(window: &WebviewWindow) {
             return;
         }
     }
-    if let Some(layout) = Layout::capture(window.app_handle()) {
+    if let Some(layout) = Layout::capture(window.app_handle(), &[]) {
         let area = layout.active;
         let _ = window.set_position(area.native(area.center(size)));
     }
 }
 
-fn recover(window: &WebviewWindow, slot: usize) {
-    if let Some(layout) = Layout::capture(window.app_handle()) {
-        let _ = window.set_position(layout.destination(slot, None));
+// The index is ephemeral and belongs to this one immutable snapshot. The
+// deferred watcher keeps the exact registry entry, never this index.
+pub(super) fn place(window: &WebviewWindow, pet: &Pet, saved: Option<&Position>) {
+    let pets = window.state::<Registry>().all();
+    let Some(slot) = pets.iter().position(|entry| entry == pet) else {
+        return;
+    };
+    if let Some(layout) = Layout::capture(window.app_handle(), &pets) {
+        let _ = window.set_position(layout.destination(slot, saved));
     }
 }
 
@@ -449,14 +464,14 @@ pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
     }
     let position = area.logical(point);
     let profiles = window.state::<Profiles>();
-    if profiles.position(pet.id).as_ref() != Some(&position) {
-        let _ = profiles.save_position(pet.id, Some(position));
+    if profiles.position(pet.id.as_str()).as_ref() != Some(&position) {
+        let _ = profiles.save_position(pet.id.as_str(), Some(position));
     }
 }
 
 // A single timer for each open desktop pet. Never write once per drag event.
 // On display changes the compositor may leave an orphaned window off screen.
-pub(super) fn watch(window: &WebviewWindow, slot: usize) {
+pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
     if !window.state::<Platform>().can_position {
         return;
     }
@@ -475,6 +490,9 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
         let mut last_check = Instant::now();
         loop {
             tokio::time::sleep(Duration::from_millis(450)).await;
+            if target.state::<Registry>().owner(target.label()) != Some(owner.id) {
+                break;
+            }
             let Some(timestamp) = *activity.lock().unwrap() else {
                 break;
             };
@@ -488,6 +506,9 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
             // A delayed move must never undo a newer recall or hide.
             let gate = target.state::<tauri::async_runtime::Mutex<()>>();
             let _guard = gate.lock().await;
+            if target.state::<Registry>().owner(target.label()) != Some(owner.id) {
+                break;
+            }
             if *activity.lock().unwrap() != Some(timestamp) || !target.is_visible().unwrap_or(false)
             {
                 continue;
@@ -496,12 +517,12 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
             let Ok(point) = target.outer_position() else {
                 continue;
             };
-            let pet = &PETS[slot];
+            let pet = &owner;
             match live_area(&target) {
                 Ok(Some(area)) => {
                     // Refit a group after a cross-monitor move or work-area
                     // change. Leave ordinary single-pet sizing untouched.
-                    let scales = target.state::<Profiles>().group_scales(pet.id);
+                    let scales = target.state::<Profiles>().group_scales(pet.id.as_str());
                     if scales.len() > 1 {
                         let desired = grid_size(&scales, Some(&area));
                         let expected = desired.to_physical::<u32>(area.scale);
@@ -515,7 +536,7 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
                     let dimensions =
                         outer_size(&target).unwrap_or_else(|| size(target.app_handle(), pet));
                     if !area.intersects(dimensions, point) {
-                        recover(&target, slot);
+                        place(&target, pet, None);
                     } else {
                         let clamped = area.restore(dimensions, &area.logical(point));
                         if clamped != point {
@@ -525,7 +546,7 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
                         }
                     }
                 }
-                Ok(None) => recover(&target, slot),
+                Ok(None) => place(&target, pet, None),
                 Err(_) => {}
             }
             last_saved = Some(timestamp);
@@ -609,6 +630,24 @@ mod tests {
             PhysicalPosition::new(-1720, 50).into()
         };
         assert_eq!(destination, expected);
+    }
+
+    #[test]
+    fn wraps_five_saved_slots_across_rows_when_work_area_allows() {
+        let area = Area {
+            origin: PhysicalPosition::new(0, 0),
+            size: PhysicalSize::new(580, 430),
+            scale: 1.,
+            ..left_screen()
+        };
+        let slots = [dimensions(1.); 5];
+        let mut positions = std::collections::HashSet::new();
+        for slot in 0..slots.len() {
+            let point = area.arrange(&slots, slot);
+            assert!(positions.insert((point.x, point.y)));
+            assert!((0..=580 - 176).contains(&point.x));
+            assert!((0..=430 - 200).contains(&point.y));
+        }
     }
 
     fn left_screen() -> Area {

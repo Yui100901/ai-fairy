@@ -372,17 +372,42 @@ mod tests {
                 session_id: None,
                 direct: None,
                 pet_id: id.into(),
-                runtime: if id == "codex" {
+                runtime: Some(if id == "codex" {
                     Runtime::Codex
                 } else {
                     Runtime::Antigravity
-                },
+                }),
                 generation: 1,
                 account_ref: None,
             },
             request_id: format!("req-{id}"),
         }
     }
+    #[test]
+    fn draft_recording_and_late_detach_are_bound_to_the_exact_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let voice = Voice::new(dir.path().into());
+        let mut a = pet(&format!("pet-{:032x}", 4));
+        a.target.runtime = Some(Runtime::Dsh);
+        a.target.session_id = Some("voice-draft".into());
+        let mut b = a.clone();
+        b.target.pet_id = format!("pet-{:032x}", 5);
+        // Even reusing the same request number cannot arm another instance.
+        voice.lock().reserve(a.clone()).unwrap();
+        voice.detach(&b.target.pet_id);
+        assert_eq!(voice.lock().arm(&b, true), Err("stale"));
+        voice.lock().arm(&a, true).unwrap();
+        let (owner, mut cancellation) = voice.lock().start(Some(&a.request_id)).unwrap();
+        assert_eq!(owner, Some(a.clone()));
+        voice.detach(&b.target.pet_id);
+        assert!(matches!(
+            cancellation.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        voice.detach(&a.target.pet_id);
+        assert_eq!(cancellation.try_recv(), Ok(()));
+    }
+
     #[test]
     fn one_mic_bound_to_one_request_including_late_cancel_and_duplicate_release() {
         let (a, b) = (pet("codex"), pet("antigravity"));

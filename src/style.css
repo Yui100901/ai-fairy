@@ -190,4 +190,3 @@ footer { margin: 17px 0 0; color: #687488; font-size: 12px; gap: 6px; flex-wrap:
 @media (min-width: 842px) {
   .room:has(> .card:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.chat-choices { flex-wrap: wrap; }

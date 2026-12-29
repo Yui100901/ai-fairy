@@ -258,3 +258,128 @@ it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions i
   await advance()
   expect(text()).toBe('再摸一下！')
 })
+
+it('keeps independent per-instance behavior, cooldowns and idle clocks with one shared preset', async () => {
+  const { setup, options, pet, line, loadBook } = fixture()
+  const preset = { idleSeconds: 20, events: {
+    summon: { enabled: false }, head: { action: 'happy', cooldown: 2 }, idle: { action: 'restored' },
+  } }
+  const base = { ...pet, packId: 'pack-blue' }
+  const first = { ...base, id: 'pet-' + '4'.repeat(32),
+    behavior: { idleSeconds: 10, events: { head: { action: 'low' } } } }
+  const second = { ...base, id: 'pet-' + '5'.repeat(32) }
+  const config = { ...options, presets: { 'pack-blue': preset }, pets: [first, second], open: [first.id, second.id] }
+  const { result, rerender } = setup(config)
+  const head = (id: string) => act(async () => { result.current.trigger(id, 'head') })
+  await advance()
+  expect(loadBook).not.toHaveBeenCalled()
+  await head(first.id)
+  await head(first.id)
+  await head(second.id)
+  expect(line).toHaveBeenCalledTimes(2)
+  expect(result.current.cues[first.id]?.action).toBe('low')
+  expect(result.current.cues[second.id]?.action).toBe('happy')
+  await advance(9999)
+  expect(line).toHaveBeenCalledTimes(2)
+  await advance(1)
+  expect(result.current.cues[first.id]?.action).toBe('restored')
+  expect(result.current.cues[second.id]).toBeUndefined()
+  await advance(10000)
+  expect(line).toHaveBeenCalledTimes(5)
+  expect(result.current.cues[second.id]?.action).toBe('restored')
+  rerender({ ...config, pets: [{ ...first, behavior: undefined }, second] })
+  await head(first.id)
+  expect(result.current.cues[first.id]?.action).toBe('happy')
+  expect(result.current.cues[second.id]?.action).toBe('restored')
+  await advance(10000)
+  expect(line).toHaveBeenCalledTimes(6)
+})
+
+it('supports silent action-only feedback on a static or built-in appearance with no services', async () => {
+  const { setup, options, pet, line, loadBook } = fixture()
+  const local = { ...pet, dialogue: { ...pet.dialogue, libraryId: 'none' },
+    behavior: { idleSeconds: 10, events: {
+      summon: { action: 'happy' }, head: { action: 'tired' }, idle: { action: 'thinking', cooldown: 20 },
+    } } }
+  const config = { ...options, api: undefined, pets: [local] }
+  const { result, rerender, unmount } = setup(config)
+  await advance()
+  expect(result.current.cues[pet.id]).toEqual({ message: '', action: 'happy' })
+  await act(async () => { result.current.trigger(pet.id, 'head') })
+  expect(result.current.cues[pet.id]).toEqual({ message: '', action: 'tired' })
+  await advance(10000)
+  expect(result.current.cues[pet.id]?.action).toBe('thinking')
+  await advance(10000)
+  expect(result.current.cues[pet.id]).toBeUndefined()
+  await advance(10000)
+  expect(result.current.cues[pet.id]?.action).toBe('thinking')
+  rerender({ ...config, pets: [{ ...local, behavior: { ...local.behavior, idleSeconds: 0 } }] })
+  await advance(60000)
+  expect(result.current.cues[pet.id]).toBeUndefined()
+  expect(loadBook).not.toHaveBeenCalled()
+  expect(line).not.toHaveBeenCalled()
+  unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('cancels old timers on pack changes, suspension, deletion and hiding without catching up on resume', async () => {
+  const { setup, options, pet, line } = fixture()
+  const first = { ...pet, packId: 'pack-a' }
+  const second = { ...pet, packId: 'pack-b' }
+  const config = { ...options, pets: [first], presets: {
+    'pack-a': { idleSeconds: 10, events: { summon: { enabled: false } } },
+    'pack-b': { idleSeconds: 20, events: { summon: { enabled: false } } },
+  } }
+  const { rerender } = setup(config)
+  const next = { ...config, pets: [second] }
+  await advance(9999)
+  rerender(next)
+  await advance(19999)
+  rerender({ ...next, muted: true })
+  await advance(60000)
+  rerender(next)
+  await advance(19999)
+  expect(line).not.toHaveBeenCalled()
+  await advance(1)
+  expect(line).toHaveBeenCalledOnce()
+  rerender({ ...next, open: [] })
+  await advance(60000)
+  rerender(next)
+  await advance(1000)
+  rerender({ ...next, pets: [{ ...second, enabled: false }] })
+  await advance(60000)
+  rerender(next)
+  await advance(1000)
+  rerender({ ...next, pets: [] })
+  await advance(60000)
+  expect(line).toHaveBeenCalledOnce()
+  expect(Channel.all.size).toBe(0)
+})
+
+it('sends a single action and no line or voice to the floating view when all books are disabled', async () => {
+  const { setup, options, pet, line, loadBook } = fixture()
+  const local = { ...pet, dialogue: { ...pet.dialogue, libraryId: 'none' },
+    behavior: { events: { head: { action: 'restored', cooldown: 5 }, play: { enabled: false } } } }
+  setup({ ...options, pets: [local] })
+  const host = {
+    list: async () => [], show: vi.fn(), watch: vi.fn(), drag: vi.fn(async () => {}),
+    profiles: { list: vi.fn(), update: vi.fn(), recover: vi.fn(),
+      visual: async () => local, watch: async () => () => {} },
+  }
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  await advance()
+  const member = screen.getByRole('button', { name: '摸摸小白的头' })
+  fireEvent.click(member)
+  fireEvent.click(member)
+  await advance()
+  expect(document.querySelector('canvas')?.dataset.action).toBe('restored')
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.contextMenu(member)
+  await advance()
+  fireEvent.click(screen.getByText('抛球'))
+  await advance()
+  expect(screen.getByRole('status').textContent).toBe('看我接球！')
+  expect(Channel.sent.filter(data => (data as { type?: string }).type === 'show')).toHaveLength(1)
+  expect(loadBook).not.toHaveBeenCalled()
+  expect(line).not.toHaveBeenCalled()
+})

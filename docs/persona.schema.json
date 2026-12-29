@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Yui100901/ai-fairy/main/docs/persona.schema.json",
+  "title": "AI Fairy v2 公开人设",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "address": {
+      "$ref": "#/$defs/text",
+      "maxLength": 64
+    },
+    "relationship": {
+      "$ref": "#/$defs/text",
+      "maxLength": 128
+    },
+    "personality": {
+      "$ref": "#/$defs/text",
+      "maxLength": 500
+    },
+    "style": {
+      "$ref": "#/$defs/text",
+      "maxLength": 500
+    },
+    "boundaries": {
+      "$ref": "#/$defs/text",
+      "maxLength": 500
+    },
+    "instructions": {
+      "$ref": "#/$defs/text",
+      "maxLength": 1000
+    },
+    "examples": {
+      "$ref": "#/$defs/text",
+      "maxLength": 1000
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "://|^\\s*(?://|\\\\\\\\)|(?:[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Vv][Bb][Ss][Cc][Rr][Ii][Pp][Tt]|[Dd][Aa][Tt][Aa]|[Ff][Ii][Ll][Ee]|[Hh][Tt][Tt][Pp][Ss]?):|<[Ss][Cc][Rr][Ii][Pp][Tt]"
+      }
+    }
+  }
+}

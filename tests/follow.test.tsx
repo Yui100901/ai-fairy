@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Workbench } from '../src/App'
 import type { Desktop } from '../src/desktop'
 import { ChatPanel } from '../src/panels/chat/ChatPanel'
-import type { PetId } from '../src/preview/model'
+import type { Builtin } from '../src/preview/model'
 import { defaults } from '../src/profiles/model'
 
 beforeEach(() => {
@@ -28,7 +28,7 @@ async function mount() {
       state.quiet = enabled
       return snapshot()
     }),
-    setExecutable: vi.fn(async (app: PetId, clear: boolean) => {
+    setExecutable: vi.fn(async (app: Builtin, clear: boolean) => {
       state.custom[app] = !clear
       return snapshot()
     }),

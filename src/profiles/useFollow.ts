@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PetId } from '../preview/model'
+import type { Builtin } from '../preview/model'
 
 interface Status {
-  custom?: Partial<Record<PetId, boolean>>
+  custom?: Partial<Record<Builtin, boolean>>
   quiet?: boolean
   autostart: boolean | null
-  running: Partial<Record<PetId, boolean>>
+  running: Partial<Record<Builtin, boolean>>
   fullscreen: boolean
 }
 export interface FollowApi {
   status(): Promise<Status>
   setAutostart(enabled: boolean): Promise<Status>
   setQuiet?(enabled: boolean): Promise<Status>
-  setExecutable?(appId: PetId, clear: boolean): Promise<Status>
+  setExecutable?(appId: Builtin, clear: boolean): Promise<Status>
   watch(listener: () => void): Promise<() => void>
 }
 
@@ -82,7 +82,7 @@ export function useFollow(api?: FollowApi) {
     }
   }
 
-  async function setExecutable(appId: PetId, clear: boolean) {
+  async function setExecutable(appId: Builtin, clear: boolean) {
     if (!api?.setExecutable) return
     const next = await api.setExecutable(appId, clear)
     // The native file dialog may cause a focus refresh before it commits.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Profile } from '../../profiles/model'
+import { petLabel, type Profile } from '../../profiles/model'
 import type { Speech } from '../speech'
 import { initialService, resolveSpeech, type Change, type Service, type TtsApi, type TtsConfig } from '../tts'
 import { Audition, Destination } from './Audition'
@@ -23,12 +23,12 @@ type Save = (config: TtsConfig, change?: Change) => void
 function impact(config: TtsConfig, pets: Profile[], serviceId: string) {
   const shared = config.global.serviceId === serviceId
   const users = pets.filter(p => p.tts?.serviceId ? p.tts.serviceId === serviceId : shared && followsGlobal(p))
-  return [shared ? '全局默认' : '', ...users.map(p => p.name + (p.tts?.disabled || (p.id === 'dsh' && !p.dshEnabled) ? '（已关闭）' : ''))]
+  return [shared ? '全局默认' : '', ...users.map(p => petLabel(p, pets) + (p.tts?.disabled || !p.enabled ? '（已关闭）' : ''))]
     .filter(Boolean).join('、')
 }
 
 function followsGlobal(pet: Profile) {
-  return (pet.id !== 'dsh' || !!pet.dshEnabled) && !pet.tts?.disabled && !pet.tts?.serviceId
+  return pet.enabled && !pet.tts?.disabled && !pet.tts?.serviceId
 }
 
 function GlobalEditor({ config, previewService, pets, speech, network, save, cancel }: {
@@ -49,11 +49,11 @@ function GlobalEditor({ config, previewService, pets, speech, network, save, can
     <div className="tts-row"><strong>全局朗读</strong><button type="button" onClick={cancel}>取消编辑</button></div>
     <ServiceChoice services={config.services} label="默认语音服务" value={global.serviceId ?? ''}
       change={serviceId => change({ ...global, serviceId })} />
-    <p>跟随全局服务 · {follows.map(p => p.name).join('、') || '暂无'}</p>
+    <p>跟随全局服务 · {follows.map(p => petLabel(p, pets)).join('、') || '暂无'}</p>
     {switching && follows.map(pet => {
       const result = resolveSpeech(next, pet)
       const notes = [...result.warnings, result.error].filter(Boolean)
-      return notes.length ? <p className="tts-warning" key={pet.id}>{pet.name} · {notes.join('。')}</p> : null
+      return notes.length ? <p className="tts-warning" key={pet.id}>{petLabel(pet, pets)} · {notes.join('。')}</p> : null
     })}
     {resolved.service && resolved.service.kind !== 'system' && <>
       <Destination service={resolved.service} />

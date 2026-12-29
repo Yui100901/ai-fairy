@@ -3,8 +3,8 @@ import { flushSync } from 'react-dom'
 import { PackFairy } from '../appearance/PackFairy'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
-import type { PetId } from '../preview/model'
-import { appNames, type Profile, type Snapshot } from '../profiles/model'
+import type { Builtin, PetId } from '../preview/model'
+import { shortId, type CreatePet, type Profile, type Snapshot } from '../profiles/model'
 import type { Speech } from '../voice/speech'
 import { Destination } from '../voice/settings/Audition'
 import { resolveSpeech, type TtsApi, type TtsConfig } from '../voice/tts'
@@ -13,9 +13,12 @@ import type { Run } from './LineAudio'
 import { actions, defaultDialogue, lookKey, newId, scenes, voiceModes, type Dialogue, type Grant,
   type Studio, type StudioApi, type StudioEdit, type Work } from './model'
 import { actionPose, sceneAction } from './scenes'
+import { ApplyPersona, LocalRules, PublicEditor, moduleError, type PatchPet } from './Modules'
 import './studio.css'
 
 interface Props {
+  create?: (value: CreatePet) => Promise<Profile>
+  patch?: PatchPet
   studio: Studio
   pets: Profile[]
   api?: StudioApi
@@ -27,8 +30,8 @@ interface Props {
   close: () => void
 }
 
-const builtins: Record<PetId, string> = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
-const pages = ['形象搭配', '台词与语音', '应用与导出']
+const builtins: Record<Builtin, string> = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
+const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为']
 
 function blank(id: string = newId()): Work {
   return { id, name: '', appearance: 'codex', packId: null, scale: 1,
@@ -58,18 +61,25 @@ function Ask({ question, yes, proceed, cancel }: Question & { cancel: () => void
   </dialog>
 }
 
-function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run }: {
+type Choices = { grant?: Grant; dialogue?: boolean; details?: boolean; behavior?: boolean }
+function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, create, patch, studio }: {
+  create?: () => void
+  patch?: PatchPet
+  studio: Studio
   work: Work
   pet?: Profile
   shelf: Shelf
   api?: StudioApi
   tts: TtsConfig
   disabled: boolean
-  apply: (summon: boolean, grant?: Grant) => void
+  apply: (summon: boolean, choices: Choices) => void
   revoke: () => void
   run: Run
 }) {
   const [allow, setAllow] = useState(false)
+  const [dialogue, setDialogue] = useState(false)
+  const [details, setDetails] = useState(false)
+  const [behavior, setBehavior] = useState(false)
   const { library } = shelf
   const { service, error } = resolveSpeech(tts, pet)
   const strategy = work.dialogue.voice
@@ -78,29 +88,51 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run }: {
     : strategy !== 'audio' && strategy !== 'silent'
   const network = !!pet && !!library && service && !error && service.kind !== 'system' &&
     usesTts
-  const grant = network && allow ? { libraryId: library.id, serviceId: service.serviceId, revision: service.revision } : undefined
+  const grant = network && dialogue && allow ? { libraryId: library.id, serviceId: service.serviceId, revision: service.revision } : undefined
+  const choices: Choices = { ...(dialogue && { dialogue, grant }), ...(details && { details }), ...(behavior && { behavior }) }
   const pack = work.packId
+  const selected = shelf.packs.find(p => p.packId === pack)
+  const files = ['manifest.json', 'appearance.json', '动作素材', ...(library ? ['lines.json', ...(library.lines.some(l => l.audio) ? ['台词原音'] : [])] : []),
+    ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : [])]
   return <>
-    <strong>应用到{pet ? ' ' + pet.name + ' · ' + appNames[pet.id] : '运行位置'}</strong>
-    <p>{pet ? '将替换昵称、形象、大小、快捷动作和台词设置。保留账号、会话、额度、位置、软件绑定及 TTS 偏好。' :
-      '请先选择运行位置。一个位置同时应用一份作品，临时副本共用原件。'}</p>
-    {pet?.grant && <div className="fs-row"><span>此位置已授权自动联网，应用时将重置。</span>
+    {create && <div className="fs-module">
+      <strong>新建 · {work.name}</strong>
+      <p>使用作品的形象、大小、快捷动作、台词和行为。新身份默认关闭聊天，使用空白私人空间。人设需另行确认。</p>
+      <button disabled={disabled} onClick={create}>从作品新建独立精灵</button>
+    </div>}
+    <strong>应用到{pet ? ' ' + pet.name + ' · ' + shortId(pet.id) : '已有精灵'}</strong>
+    {pet ? <>
+      <p>默认仅换装为 {selected?.displayName ?? builtins[work.appearance]}。保留模型、账号、私人人设、记忆及 TTS 偏好。跟随形象的台词与行为会随换装改变。</p>
+      <label className="fs-check"><input type="checkbox" checked={details} onChange={e => setDetails(e.target.checked)} />
+        同时更改昵称、大小和快捷动作 · {work.name} · {Math.round(work.scale * 100)}% · {work.shortcuts.length} 项</label>
+      <label className="fs-check"><input type="checkbox" checked={dialogue} onChange={e => {
+        setDialogue(e.target.checked)
+        setAllow(false)
+      }} />同时应用台词与语音 · {library?.name ?? '无自定义台词'} · {strategy === 'line' ? '按每句设置' : voiceModes[strategy]}</label>
+      <label className="fs-check"><input type="checkbox" checked={behavior} onChange={e => setBehavior(e.target.checked)} />
+        同时应用行为 · {work.behavior ? '以作品预设替换本机覆盖' : '清除本机覆盖，恢复继承'}</label>
+    </> : <p>从左侧选择要更新的精灵。临时分身随原件同步。</p>}
+    {pet?.grant && <div className="fs-row"><span>当前已授权自动联网。替换台词时将重置，库或服务变更后失效。</span>
       <button onClick={revoke}>撤销当前授权</button></div>}
     {pet && usesTts && error && <p className="fs-warning">{error}</p>}
-    {network && <div className="fs-confirm">
+    {dialogue && network && <div className="fs-confirm">
       <Destination service={service} />
       <p>允许后，互动和空闲时可自动发送“{library.name}”中的台词及合成参数给“{service.name}”，可能产生费用。
         变更库或服务后需重新授权。未勾选时可显示文字或使用原音。</p>
       <label className="fs-check"><input type="checkbox" checked={allow}
-        onChange={event => setAllow(event.target.checked)} />允许此位置自动联网朗读该库</label>
+        onChange={event => setAllow(event.target.checked)} />允许此精灵自动联网朗读该库</label>
     </div>}
     <div className="fs-row">
-      <button disabled={!pet || disabled} onClick={() => apply(false, grant)}>仅应用</button>
+      <button disabled={!pet || disabled} onClick={() => apply(false, choices)}>仅应用</button>
       <button className="fs-primary" disabled={!pet || disabled}
-        onClick={() => apply(true, grant)}>应用并召唤</button>
+        onClick={() => apply(true, choices)}>应用并召唤</button>
     </div>
     <div className="fs-separator" />
+    {pet && work.persona && !disabled && <ApplyPersona run={run} pet={pet} persona={work.persona} />}
+    {pet && api && patch && <LocalRules key={studio.revision} pet={pet} studio={studio} patch={patch} run={run} api={api}
+      inherited={shelf.packs.find(p => p.packId === pet.packId)?.behavior} />}
     <strong>导出素材</strong>
+    {pack && <p>分享清单 · {files.join('、')}</p>}
     <p>{pack ? '形象包包含形象、动作、当前选定的台词库及其原音。' : '内置形象由程序绘制，仅支持单独导出台词库。'}
       作品设置、TTS 配置、密钥、授权和账号不会导出。</p>
     <div className="fs-row">
@@ -108,13 +140,13 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run }: {
         if (await api.exportBook(library.id)) return '已导出台词库和原音。'
       })}>导出台词库</button>}
       {api && pack && <button disabled={disabled} onClick={() => run(async () => {
-        if (await api.exportPack(pack, library?.id ?? 'none')) return '已导出形象包。'
+        if (await api.exportPack(pack, library?.id ?? 'none', { persona: work.persona, behavior: work.behavior })) return '已导出形象包。'
       })}>导出作品形象包</button>}
     </div>
   </>
 }
 
-export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summon, close }: Props) {
+export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech, tts, ttsApi, edit, summon, close }: Props) {
   const dialog = useModal()
   const body = useRef<HTMLDivElement>(null)
   const [initial, setInitial] = useState<Work | undefined>(studio.works[0])
@@ -150,7 +182,7 @@ export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summ
   const update = (dialogue: Partial<Dialogue>) => patch({ dialogue: { ...work.dialogue, ...dialogue } })
   const shelf = useLibrary(api, work, studio, libraryId => update({ libraryId }), run, confirm)
   const { line, draft, library, packs } = shelf
-  const pet = pets.find(item => item.id === target)
+  const pet = pets.find(item => item.enabled && item.id === target)
   const look = lookKey(work)
   const lookName = work.packId ? packs.find(pack => pack.packId === work.packId)?.displayName ?? '本地形象' : builtins[work.appearance]
   const action = line ? line.action ?? sceneAction[line.scene] : 'idle'
@@ -161,7 +193,7 @@ export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summ
   const seconds = work.dialogue.idleSeconds
   const invalid = !work.name.trim() || [...work.name.trim()].length > 12 ? '请填写 1–12 个字符的作品名称。' :
     !Number.isInteger(seconds) || (seconds !== 0 && (seconds < 10 || seconds > 3600)) ?
-      '空闲间隔可填 0 或 10–3600 的整数。' : ''
+      '空闲间隔可填 0 或 10–3600 的整数。' : moduleError(work, shelf.book)
   const blocked = !api || !!invalid || !!shelf.error || shelf.loading || !!draft || generating
   const canDeploy = !blocked && !!saved && !dirty && !conflict
   const defaultId = studio.defaults[look]
@@ -192,18 +224,18 @@ export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summ
       const stored = result.studio?.works.find(item => item.id === value.id) ?? value
       setInitial(stored)
       setWork(stored)
-      return '作品已保存。选择运行位置后即可应用。'
+      return '作品已保存。可新建独立精灵或应用到已有精灵。'
     })
   }
 
-  function apply(show: boolean, grant?: Grant) {
+  function apply(show: boolean, choices: Choices) {
     if (!pet || !canDeploy) return
     run(async () => {
-      await edit({ type: 'apply', id: work.id, petId: pet.id, revision: pet.revision, grant })
+      await edit({ type: 'apply', id: work.id, petId: pet.id, revision: pet.revision, ...choices })
       if (show) {
         flushSync(close)
         await summon(pet.id)
-      } else return '已应用到 ' + appNames[pet.id] + ' 位置。'
+      } else return '已应用到 ' + pet.name + ' · ' + shortId(pet.id) + '。'
     })
   }
 
@@ -250,12 +282,12 @@ export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summ
             <strong>{work.name.trim() || '未命名作品'}</strong>
             <span>{lookName} · {line && scenes[line.scene] + ' / '}{actions[action]}</span>
           </div>
-          <label>运行位置<select aria-label="运行位置" value={pet?.id ?? ''}
+          <label>目标精灵<select aria-label="目标精灵" value={pet?.id ?? ''}
             onChange={event => { setTarget(event.target.value); setStatus(undefined) }}>
-            <option value="">选择精灵位置</option>
-            {pets.map(item => <option value={item.id} key={item.id}>{item.name} · {appNames[item.id]}</option>)}
+            <option value="">选择已有精灵</option>
+            {pets.filter(item => item.enabled).map(item => <option value={item.id} key={item.id}>{item.name} · {shortId(item.id)}</option>)}
           </select></label>
-          <p>{pet ? '沿用此位置的声音和账号。' : '试听 TTS 或应用前请选择位置。'}</p>
+          <p>{pet ? '沿用此精灵的声音和账号。' : '试听 TTS 或应用前请选择精灵。'}</p>
         </div>
         <div className="fs-main">
           <div className="fs-tabs" role="group" aria-label="工作台页面">
@@ -272,12 +304,16 @@ export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summ
               <button onClick={() => guard(() => open(saved))}>重新载入</button></p>}
             {page === 0 ? <>
               <div className="fs-fields">
-                <label>作品名称<input value={work.name} placeholder="也是应用后的昵称"
+                <label>作品名称<input value={work.name} placeholder="也是新建时的昵称"
                   onChange={event => patch({ name: event.target.value })} /></label>
                 <label>形象<select aria-label="形象" value={look} disabled={!!draft}
                   onChange={event => {
                     const id = event.target.value
-                    patch(Object.hasOwn(builtins, id) ? { appearance: id as PetId, packId: null } : { packId: id })
+                    const source = packs.find(pack => pack.packId === id)
+                    const select = () => patch({ ...(source ? { packId: id } : { appearance: id as Builtin, packId: null }),
+                      persona: source?.persona, behavior: source?.behavior })
+                    if (work.persona || work.behavior) confirm('切换形象会重新载入对应公开人设和行为，替换当前作品草稿中的两项设置。', '切换形象', select)
+                    else select()
                   }}>
                   <optgroup label="内置形象">{Object.entries(builtins).map(([key, name]) =>
                     <option key={key} value={key}>{name}</option>)}</optgroup>
@@ -318,7 +354,13 @@ export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summ
               {!draft && choose}
               <LibraryEditor shelf={shelf} confirm={confirm} api={api} pet={pet} speech={speech}
                 tts={tts} ttsApi={ttsApi} run={run} generating={setGenerating} />
-            </> : <Deploy key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
+            </> : page === 3 ? <PublicEditor work={work} patch={patch} book={shelf.book} /> :
+              <Deploy studio={studio} patch={patchPet} create={create && (() => run(async () => {
+                const created = await create({ name: work.name, appearance: work.appearance, packId: work.packId,
+                  workId: work.id, studioRevision: studio.revision })
+                setTarget(created.id)
+                return '已新建 ' + created.name + ' · ' + shortId(created.id) + '。'
+              }))} key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
               work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
               apply={apply} run={run} revoke={() => {
                 if (pet) run(async () => {
@@ -331,9 +373,9 @@ export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summ
       </div>
       <div className="fs-bottom fs-row">
         <div className="fs-message" role={status?.error ? 'alert' : 'status'}>
-          {busy ? '处理中…' : generating ? '正在生成语音，修改台词或切换位置将停止。' : status?.text ||
+          {busy ? '处理中…' : generating ? '正在生成语音，修改台词或切换精灵将停止。' : status?.text ||
             (draft ? shelf.invalid || '台词库尚未保存。' : shelf.loading ? '正在读取素材…' : invalid ||
-              (dirty || !saved ? '保存作品不会更改运行位置。' : '已保存到本机'))}
+              (dirty || !saved ? '保存作品不会更改目标精灵。' : '已保存到本机'))}
         </div>
         {draft ? <>
           <button onClick={() => confirm('放弃台词修改和临时语音？', '放弃修改', shelf.reset)}>放弃草稿</button>

@@ -133,10 +133,12 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
     }
     let mut output = Output::new(dir);
     let mut sources = Sources::default();
+    let module = &spec.appearance_file;
     let poster = if let Some(file) = spec.poster {
-        let image = decode::image(&file)?;
+        let context = |e: String| format!("{module}.poster · {e}");
+        let image = decode::image(&file).map_err(context)?;
         sources.account(&image)?;
-        Some(output.still("poster.png".into(), &image)?)
+        Some(output.still("poster.png".into(), &image).map_err(context)?)
     } else {
         None
     };
@@ -156,18 +158,19 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         let mut pool = Vec::new();
         for name in names {
             let source = spec.assets.get(&name).ok_or("动作引用了未知资产。")?;
-            let key = paths(source)?;
+            let context = |e: String| format!("{module}.assets.{name} · {e}");
+            let key = paths(source).map_err(context)?;
             let id = if let Some(id) = by_path.get(&key) {
                 *id
             } else {
-                let input = key.load()?;
+                let input = key.load().map_err(context)?;
                 let digest = sources.key(&input)?;
                 let id = if let Some(id) = by_content.get(&digest) {
                     *id
                 } else {
                     // Each candidate comes from one of at most 256 declarations.
                     let id = assets.len() as u16;
-                    let asset = output.write(id, source, input)?;
+                    let asset = output.write(id, source, input).map_err(context)?;
                     assets.insert(id, asset);
                     by_content.insert(digest, id);
                     id
@@ -187,7 +190,11 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
     }
     let lines = spec
         .lines
-        .map(|source| source.install(dir, &mut output.bytes))
+        .map(|source| {
+            source
+                .install(dir, &mut output.bytes)
+                .map_err(|e| format!("{} · {e}", spec.lines_file))
+        })
         .transpose()?;
     Ok(Info {
         lines,
@@ -196,13 +203,15 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         display_name: spec.display_name,
         attribution: spec.attribution,
         credits: spec.credits,
+        description: spec.description,
+        persona: spec.persona,
+        behavior: spec.behavior,
         bytes: output.bytes,
         warnings,
         regions: spec.regions,
         poster,
         assets,
         actions,
-        legacy: false,
     })
 }
 

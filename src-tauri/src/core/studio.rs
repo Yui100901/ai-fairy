@@ -1,8 +1,8 @@
 //! Works are reusable visual presets. Applying one never takes ownership of
 //! the target's runtime identity, speech preferences or temporary copies.
 use super::{
-    main_only, valid_pack, Config, PetId, Profile, ProfilePatch, Profiles, Shortcut, Snapshot,
-    Status, MAX_JS_INTEGER, PACK_WRITES,
+    main_only, valid_pack, Config, PetId, Profile, ProfilePatch, Profiles, Provider, Shortcut,
+    Snapshot, Status, MAX_JS_INTEGER, PACK_WRITES,
 };
 use crate::{packs::Packs, tts::model::Kind};
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,7 @@ fn valid_book(id: &str) -> bool {
 }
 
 fn valid_key(key: &str) -> bool {
-    valid_pack(key) || PetId::parse(key).is_ok()
+    valid_pack(key) || matches!(key, "codex" | "antigravity" | "dsh")
 }
 
 impl Dialogue {
@@ -89,11 +89,15 @@ pub struct Grant {
 pub struct Work {
     id: String,
     name: String,
-    appearance: PetId,
+    appearance: Provider,
     pack_id: Option<String>,
     scale: f64,
     shortcuts: Vec<Shortcut>,
     dialogue: Dialogue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<crate::packs::Persona>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    behavior: Option<crate::packs::Behavior>,
 }
 
 impl Work {
@@ -120,6 +124,12 @@ impl Work {
         if self.name.trim() != self.name {
             return Err("作品名称首尾不能含空白".into());
         }
+        if let Some(p) = &self.persona {
+            p.validate()?;
+        }
+        if let Some(b) = &self.behavior {
+            b.validate()?;
+        }
         self.dialogue.validate()?;
         // Keep scale, name, look and menu validation identical to the editor.
         Profile::new(PetId::Codex).apply(self.patch())
@@ -128,6 +138,14 @@ impl Work {
     fn check_assets(&self, studio: &Studio, packs: &Packs) -> Result<bool, String> {
         self.validate()?;
         let key = self.pack_id.as_deref().unwrap_or(self.appearance.as_str());
+        if let Some(b) = &self.behavior {
+            packs.validate_behavior(
+                b,
+                self.dialogue
+                    .selection(studio, key)
+                    .or(self.pack_id.as_deref()),
+            )?;
+        }
         packs.check_selection(
             self.pack_id.as_deref(),
             self.dialogue.selection(studio, key),
@@ -144,6 +162,54 @@ pub(super) struct Studio {
 }
 
 impl Config {
+    pub(super) fn apply_new_work(
+        &self,
+        p: &mut Profile,
+        key: &str,
+        revision: Option<u64>,
+        packs: &Packs,
+    ) -> Result<(), String> {
+        if revision != Some(self.studio.revision) {
+            return Err("工作台已更改，请重新选择作品".into());
+        }
+        let work = self
+            .studio
+            .works
+            .iter()
+            .find(|w| w.id == key)
+            .ok_or("作品已删除")?;
+        work.check_assets(&self.studio, packs)?;
+        p.apply(work.patch())?;
+        p.dialogue = work.dialogue.clone();
+        p.behavior = work.behavior.clone();
+        Ok(())
+    }
+
+    pub(super) fn validate_rules(&self, p: &Profile, packs: &Packs) -> Result<(), String> {
+        let key = p.pack_id.as_deref().unwrap_or(p.appearance.as_str());
+        let library = p
+            .dialogue
+            .selection(&self.studio, key)
+            .or(p.pack_id.as_deref());
+        if let Some(local) = &p.behavior {
+            packs.validate_behavior(local, library)?;
+        }
+        if let Some(id) = &p.pack_id {
+            if let Some(mut preset) = packs.behavior(id)? {
+                // A locally selected candidate list supersedes the pack's list.
+                preset.events.retain(|scene, _| {
+                    p.behavior
+                        .as_ref()
+                        .and_then(|b| b.events.get(scene))
+                        .and_then(|r| r.line_ids.as_ref())
+                        .is_none()
+                });
+                packs.validate_behavior(&preset, library)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn studio_references(&self, id: &str) -> bool {
         self.studio.defaults.contains_key(id)
             || self.studio.defaults.values().any(|v| v == id)
@@ -164,7 +230,7 @@ impl Config {
             .or(pet.pack_id.as_deref());
         library == Some(grant.library_id.as_str())
             && valid_book(&grant.library_id)
-            && (pet.id != PetId::Dsh || pet.dsh_enabled)
+            && pet.enabled
             && !matches!(pet.dialogue.voice, Voice::Silent | Voice::Audio)
             && self.tts.resolve(&pet.tts).is_ok_and(|(service, _)| {
                 service.kind != Kind::System
@@ -176,13 +242,13 @@ impl Config {
     // Shared by every write including regular wardrobe and TTS edits.
     // Revoked permission must not return on switching back or restoring a backup.
     pub(super) fn refresh_grants(&mut self, recovering: bool) {
-        for id in PetId::IDS {
-            let p = self.pet(id);
+        for i in 0..self.pets.len() {
+            let p = &self.pets[i];
             if p.grant
                 .as_ref()
                 .is_some_and(|g| recovering || !self.grant_matches(p, g))
             {
-                self.pet_mut(id).grant = None;
+                self.pets[i].grant = None;
             }
         }
     }
@@ -241,6 +307,12 @@ pub enum StudioEdit {
         pet_id: PetId,
         revision: u64,
         grant: Option<Grant>,
+        #[serde(default)]
+        details: bool,
+        #[serde(default)]
+        dialogue: bool,
+        #[serde(default)]
+        behavior: bool,
     },
     Revoke {
         pet_id: PetId,
@@ -314,8 +386,8 @@ impl Profiles {
             return Err("工作台已更改，请重新打开作品后再试".into());
         }
         if let Some((id, expected)) = edit.target() {
-            let pet = config.pet_mut(id);
-            if pet.revision != expected || (id == PetId::Dsh && !pet.dsh_enabled) {
+            let pet = config.require_mut(id)?;
+            if pet.revision != expected || !pet.enabled {
                 return Err("目标位置已更改，请重新选择".into());
             }
             pet.revision += 1;
@@ -340,30 +412,67 @@ impl Profiles {
             }
             StudioEdit::Default { key, library_id } => {
                 if let Some(id) = library_id {
-                    studio.defaults.insert(key, id);
+                    studio.defaults.insert(key.clone(), id);
                 } else {
                     studio.defaults.remove(&key);
                 }
+                for w in &studio.works {
+                    if w.dialogue.library_id.is_none()
+                        && w.pack_id.as_deref().unwrap_or(w.appearance.as_str()) == key
+                    {
+                        w.check_assets(studio, packs)?;
+                    }
+                }
+                for p in &config.pets {
+                    if p.dialogue.library_id.is_none()
+                        && p.pack_id.as_deref().unwrap_or(p.appearance.as_str()) == key
+                    {
+                        config.validate_rules(p, packs)?;
+                    }
+                }
             }
             StudioEdit::Apply {
-                id, pet_id, grant, ..
+                id,
+                pet_id,
+                grant,
+                details,
+                dialogue,
+                behavior,
+                ..
             } => {
                 let work = studio
                     .works
                     .iter()
                     .find(|w| w.id == id)
                     .ok_or("请先保存作品")?;
-                let pet = &mut config.pets[pet_id as usize];
-                pet.apply(work.patch())?;
-                pet.dialogue = work.dialogue.clone();
-                pet.grant = grant;
-                if let Some(grant) = &config.pet(pet_id).grant {
-                    if !config.grant_matches(config.pet(pet_id), grant) {
+                let work = work.clone();
+                let pet = config.require_mut(pet_id)?;
+                let patch = if details {
+                    work.patch()
+                } else {
+                    ProfilePatch {
+                        appearance: Some(work.appearance),
+                        pack_id: Some(work.pack_id),
+                        ..Default::default()
+                    }
+                };
+                pet.apply(patch)?;
+                if behavior {
+                    pet.behavior = work.behavior;
+                }
+                if dialogue {
+                    pet.dialogue = work.dialogue;
+                    pet.grant = grant.clone();
+                }
+                let pet = config.require(pet_id)?;
+                config.validate_rules(pet, packs)?;
+                if let Some(grant) = &grant {
+                    if !dialogue || !config.grant_matches(pet, grant) {
                         return Err("台词库或语音服务已变化，请重新确认自动朗读".into());
                     }
                 }
             }
-            StudioEdit::Revoke { pet_id, .. } => config.pet_mut(pet_id).grant = None,
+            StudioEdit::Revoke { pet_id, .. } => config.require_mut(pet_id)?.grant = None,
         }
         config.studio.revision += 1;
         store.commit(next, false)
@@ -398,6 +507,7 @@ pub async fn edit_studio(
     main_only(window.label())?;
     let app = window.app_handle().clone();
     let target = edit.target();
+    let rename = matches!(edit, StudioEdit::Apply { details: true, .. });
     let snapshot = tauri::async_runtime::spawn_blocking(move || {
         let packs = app.state::<Packs>();
         let applied = matches!(edit, StudioEdit::Apply { .. });
@@ -405,7 +515,7 @@ pub async fn edit_studio(
             .state::<Profiles>()
             .edit_studio(&packs, revision, edit)?;
         if let Some((id, _)) = target.filter(|_| applied) {
-            if let Some(key) = &snapshot.config.pet(id).pack_id {
+            if let Some(key) = &snapshot.config.require(id)?.pack_id {
                 packs.mark_used(key);
             }
         }
@@ -413,8 +523,11 @@ pub async fn edit_studio(
     })
     .await
     .map_err(|_| "无法保存工作台设置")??;
+    if rename {
+        crate::desktop::reconcile(window.app_handle());
+    }
     if let Some((id, _)) = target {
-        let _ = window.emit_to(id.label(), "profiles-changed", ());
+        crate::desktop::notify_profile(window.app_handle(), id);
     }
     let _ = window.emit_to("main", "profiles-changed", ());
     Ok(snapshot)

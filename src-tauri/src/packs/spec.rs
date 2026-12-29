@@ -2,9 +2,15 @@
 use super::{decode::Sheet, Region};
 use std::{collections::BTreeMap, path::PathBuf};
 pub(super) struct PackSpec {
+    // Diagnostic locations only. Neither path is copied to installed metadata.
+    pub appearance_file: String,
+    pub lines_file: String,
     pub display_name: String,
     pub attribution: String,
     pub credits: Option<[String; 3]>,
+    pub description: Option<String>,
+    pub persona: Option<super::Persona>,
+    pub behavior: Option<super::Behavior>,
     pub warnings: Vec<String>,
     pub regions: Vec<Region>,
     pub lines: Option<super::lines::Source>,
@@ -15,9 +21,14 @@ pub(super) struct PackSpec {
 impl Default for PackSpec {
     fn default() -> Self {
         Self {
+            appearance_file: "appearance".into(),
+            lines_file: super::lines::SIDECAR.into(),
             display_name: "本地形象".into(),
-            attribution: "未提供授权说明".into(),
+            attribution: String::new(),
             credits: None,
+            description: None,
+            persona: None,
+            behavior: None,
             warnings: Vec::new(),
             regions: Vec::new(),
             lines: None,

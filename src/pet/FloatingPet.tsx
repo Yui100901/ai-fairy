@@ -21,7 +21,7 @@ import './play.css'
 const dragDistance = 6
 interface Props { pet: Pet; host?: Desktop; recording?: boolean }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
-type Panel = 'play' | 'desktop' | 'confirm'
+type Panel = 'play' | 'desktop'
 type Pointer = { pointerId: number; clientX: number; clientY: number }
 
 // No audio, transcripts or account data cross window boundaries. A crashed
@@ -75,6 +75,7 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
 
   // Never transfer a menu, captured pointer or a delayed callback to a new
   // visual, or allow a pending play action to interrupt a microphone session.
+  if (value.id !== pet.id) return null
   return <PetSurface key={[pet.id, value.revision, value.appearance, value.packId, recording, scales, value.group?.mode].join('/')}
     pet={pet} host={host} status={status} visual={value} recording={recording} failed={failed || resizeFailed} />
 }
@@ -229,7 +230,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (host?.openChat) void host.openChat().catch(fail)
   }
 
-  function manage(action: 'settings' | 'recall' | 'quit') {
+  function manage(action: 'settings' | 'recall') {
     if (occupied || !host?.petControl) return
     setPanel(undefined)
     setError(false)
@@ -320,12 +321,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>
         ))}
-        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || line?.message ||
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
-            message || (failed || error ? '请回主窗口' : hint)))}</div>
+            message || (failed || error ? '请回主窗口' : hint))))}</div>
       </div>
       {host && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
-      {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : panel === 'desktop' ? '管理精灵' : '退出确认'}
+      {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
         close={() => setPanel(undefined)}>
         {panel === 'play' ? <>
           <div className="fairy-menu-title">
@@ -346,18 +347,13 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             setPanel(undefined)
             void host.show(pet.id, false).catch(fail)
           }}>{grouped ? '收起整组' : '收起'}</button>}
-        </> : panel === 'desktop' ? <>
+        </> : <>
           <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>
           <button type="button" onClick={() => manage('settings')}>打开小屋</button>
           <button type="button" onClick={() => manage('recall')}>
-            {status?.canPosition === false ? '唤起精灵' : '找回精灵'}
+            {status?.canPosition === false ? '唤起本只' : '找回本只'}
           </button>
-          <button type="button" onClick={() => setPanel('confirm')}>完全退出</button>
           <button type="button" onClick={() => setPanel('play')}>返回</button>
-        </> : <>
-          <strong>退出小屋和全部精灵？</strong>
-          <button type="button" onClick={() => setPanel('desktop')}>返回</button>
-          <button type="button" onClick={() => manage('quit')}>确认退出</button>
         </>}
       </Menu>}
     </main>

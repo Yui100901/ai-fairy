@@ -22,15 +22,11 @@ fn service(id: &str) -> Service {
 }
 
 #[test]
-fn upgrade_preserves_v5_studio_dialogue_grant_and_voice_but_never_invents_chat_permission() {
+fn reopening_preserves_studio_dialogue_grant_and_voice_but_never_invents_chat_permission() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("profiles.json");
     let mut doc = serde_json::to_value(Config::default()).unwrap();
-    doc["schemaVersion"] = json!(5);
-    doc.as_object_mut().unwrap().remove("chat");
-    for p in doc["pets"].as_array_mut().unwrap() {
-        p.as_object_mut().unwrap().remove("chat");
-    }
+    doc["pets"][0]["chat"]["generation"] = json!(12);
     let lib = "lib-abcdefghijklmnopqrstuvwx";
     doc["pets"][0]["generation"] = json!(12);
     doc["pets"][0]["dialogue"] = json!({"libraryId":lib,"voice":"tts","idleSeconds":45});
@@ -85,10 +81,14 @@ fn only_actual_target_changes_revoke_a_direct_binding() {
     let mut next = store.commit(next, false).unwrap();
     next.config.chat.services[0].default_model = "two".into();
     next.config.chat.services[0].revision += 1;
-    next.config.pets[1].app = PetId::Codex;
+    next.config.pets[1].app = crate::core::Provider::Codex;
     let mut next = store.commit(next, false).unwrap();
     assert_eq!(
-        next.config.pets.each_ref().map(|p| p.chat.generation),
+        next.config
+            .pets
+            .iter()
+            .map(|p| p.chat.generation)
+            .collect::<Vec<_>>(),
         [3, 2, 1]
     );
     assert!(!next.config.pets[0].chat.authorized);
@@ -108,7 +108,12 @@ fn only_actual_target_changes_revoke_a_direct_binding() {
     next.config.chat.default_service_id = Some("b".into());
     let restored = store.commit(next, false).unwrap();
     assert_eq!(
-        restored.config.pets.each_ref().map(|p| p.chat.generation),
+        restored
+            .config
+            .pets
+            .iter()
+            .map(|p| p.chat.generation)
+            .collect::<Vec<_>>(),
         [5, 5, 1]
     );
     assert_eq!(Store::open(dir.path().into()).snapshot, restored);
@@ -130,7 +135,7 @@ fn private_handles_are_not_ipc_data_and_oversize_or_stale_writes_are_rejected() 
     assert!(stale.commit(stale.snapshot.clone(), false).is_err());
     let path = dir.path().join("profiles.json");
     let mut bytes = fs::read(&path).unwrap();
-    bytes.resize(128 * 1024, b' ');
+    bytes.resize(16 * 1024 * 1024, b' ');
     fs::write(&path, &bytes).unwrap();
     assert_eq!(
         Store::open(dir.path().into()).snapshot.status,

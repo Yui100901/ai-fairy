@@ -8,7 +8,7 @@ import { desktop } from '../src/desktop'
 import type { Report } from '../src/diagnostics/Diagnostics'
 import type { ChatRequest } from '../src/panels/chat/api'
 import type { Snapshot } from '../src/quota/api'
-import type { PetId } from '../src/preview/model'
+import type { Builtin } from '../src/preview/model'
 import { appNames, defaults } from '../src/profiles/model'
 
 type Listener = (event: { payload: unknown }) => void
@@ -31,7 +31,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 type Send = { request: ChatRequest; text: string; stream: { onmessage: (text: string) => void } }
 type Turn = Send & { finish: () => void; fail: (reason: string) => void }
 const start = 1_800_000_000_000
-const effects: { id: PetId; action: string; percent?: number }[] = []
+const effects: { id: Builtin; action: string; percent?: number }[] = []
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -60,21 +60,21 @@ afterEach(() => {
 })
 
 function replay() {
-  const account: Record<PetId, string | null> = {
+  const account: Record<Builtin, string | null> = {
     codex: 'acct-' + '0123456789abcdef'.repeat(4), antigravity: 'acct-fedcba9876543210', dsh: null,
   }
-  const chat: Record<PetId, Report['chat']> = { codex: 'ready', antigravity: 'ready', dsh: 'unverified' }
+  const chat: Record<Builtin, Report['chat']> = { codex: 'ready', antigravity: 'ready', dsh: 'unverified' }
   const remaining = { codex: 60, antigravity: 72, dsh: null }
-  const errors: Partial<Record<PetId, string | { reason: 'network'; accountRef: string }>> = {}
+  const errors: Partial<Record<Builtin, string | { reason: 'network'; accountRef: string }>> = {}
   const turns: Turn[] = []
-  function snapshot(runtime: PetId): Snapshot {
+  function snapshot(runtime: Builtin): Snapshot {
     return { runtime, accountRef: account[runtime], observedAt: Date.now(), items: [{
       id: 'primary', group: 'FixtureGroup', window: '5h', unit: 'percent',
       remaining: remaining[runtime], resetAt: start + 3_600_000,
     }] }
   }
   ipc.invoke.mockImplementation(async (command: string, args) => {
-    const id: PetId = args?.runtime
+    const id: Builtin = args?.runtime
     switch (command) {
       case 'get_profiles': return defaults()
       case 'quota_sources': return ['codex', 'antigravity', 'claude', 'qwen', 'glm', 'zai']
@@ -122,8 +122,8 @@ async function click(name: string, root: HTMLElement = chat() ?? screen.getByLab
   await act(async () => { fireEvent.click(button) })
 }
 const region = (name: string) => screen.getByLabelText(name, { selector: 'section' })
-const balance = (id: PetId) => region(appNames[id] + ' 额度')
-async function diagnose(id: PetId) {
+const balance = (id: Builtin) => region(appNames[id] + ' 额度')
+async function diagnose(id: Builtin) {
   const row = region(appNames[id] + ' 检测')
   await click('检测版本', row)
   await click('检测登录与额度', row)

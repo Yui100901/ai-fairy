@@ -190,7 +190,12 @@ pub(super) fn watch(window: &WebviewWindow) {
         let mut checked = std::time::Instant::now();
         loop {
             tokio::time::sleep(Duration::from_millis(25)).await;
-            if !running.load(Ordering::Acquire) {
+            if !running.load(Ordering::Acquire)
+                || target
+                    .state::<super::Registry>()
+                    .owner(target.label())
+                    .is_none()
+            {
                 break;
             }
             let mask = target.state::<Masks>().read(target.label());

@@ -1,5 +1,4 @@
 use super::*;
-use sha2::{Digest, Sha256};
 
 #[test]
 fn native_mixed_pool_survives_removal_of_originals_and_preserves_audio_boundaries() {
@@ -55,8 +54,8 @@ fn native_mixed_pool_survives_removal_of_originals_and_preserves_audio_boundarie
     assert!(!audio.is_empty());
     assert!(store.media(id, 1, true, false).is_err());
     assert!(store.plan(id, "idle", false).is_err());
-    drop(source);
     store.finish(id, true).unwrap();
+    drop(source);
     let saved = store.dir.join(id);
     let written = fs::read_to_string(saved.join(MANIFEST)).unwrap();
     let info: Value = serde_json::from_str(&written).unwrap();
@@ -73,7 +72,7 @@ fn native_mixed_pool_survives_removal_of_originals_and_preserves_audio_boundarie
         assert!(!public.contains(raw));
     }
     assert!(!public.contains("pictureSha256") && !public.contains("movie-0.webm"));
-    assert!(!saved.join(LEGACY).exists());
+    assert!(!saved.join("ai-fairy-v1.json").exists());
     let reopened = Packs::new(home.path().into());
     assert_eq!(reopened.media(id, 0, false, false).unwrap(), tracks.video);
     assert_eq!(reopened.media(id, 1, true, true).unwrap(), audio);
@@ -99,54 +98,18 @@ fn native_mixed_pool_survives_removal_of_originals_and_preserves_audio_boundarie
 }
 
 #[test]
-fn v1_static_animation_and_video_are_read_in_place_without_migrating_files() {
+fn obsolete_cache_is_not_loaded_or_migrated() {
     let home = tempdir().unwrap();
     let store = Packs::new(home.path().into());
-    let profiles = Profiles::open(home.path().join("settings"));
-    let tracks = webm::split(&fake_webm(Some("A_OPUS"), 40)).unwrap();
-    let picture: [u8; 32] = Sha256::digest(&tracks.video).into();
-    let sound = tracks.audio.unwrap();
-    let hash: [u8; 32] = Sha256::digest(&sound).into();
-    for (i, kind) in ["still", "strip", "video"].iter().enumerate() {
-        let id = format!("pack-{i:024}");
-        let dir = store.dir.join(&id);
+    let id = "pack-000000000000000000000000";
+    for parent in [home.path().join("packs-v1"), store.dir.clone()] {
+        let dir = parent.join(id);
         fs::create_dir_all(&dir).unwrap();
-        image(&dir.join("idle.png"), 2, 55);
-        let mut original = json!({"packId":id,"displayName":"旧形象","attribution":"本机","warnings":[],
-            "bytes":1024,"actions":["idle"],"regions":[]});
-        if i == 1 {
-            image(&dir.join("idle-0.png"), 4, 55);
-            original["clips"] = json!({"idle":{"frameCount":2,"fps":12.5}});
-        }
-        if i == 2 {
-            fs::write(dir.join("movie-5.webm"), &tracks.video).unwrap();
-            fs::write(dir.join("sound-5.webm"), &sound).unwrap();
-            original["videos"] =
-                json!({"photo":true,"pools":{"idle":[{"id":5,"picture":picture,"sound":hash}]}});
-        }
-        let file = dir.join(LEGACY);
-        fs::write(&file, original.to_string()).unwrap();
-        let plan = store.plan(&id, "restored", false).unwrap();
-        assert_eq!(plan.candidates[0].kind, *kind);
-        assert!(!store.frame(&id, "idle", false).unwrap().is_empty());
-        if i == 1 {
-            assert_eq!(store.strip(&id, 0, 0, false).unwrap().frames, 2)
-        }
-        if i == 2 {
-            assert_eq!(store.media(&id, 5, false, false).unwrap(), tracks.video);
-            assert_eq!(store.media(&id, 5, true, true).unwrap(), sound);
-            assert!(store.media(&id, 5, true, false).is_err());
-        }
-        export::roundtrip(&store, &id);
-        store.mark_used(&id);
-        assert_eq!(fs::read_to_string(&file).unwrap(), original.to_string());
-        assert!(!dir.join(MANIFEST).exists());
-        assert!(store.inventory(&profiles).unwrap()[0].can_remove);
-        fs::write(dir.join(MANIFEST), r#"{"schemaVersion":3}"#).unwrap();
-        assert!(!store.contains(&id));
-        fs::remove_file(dir.join(MANIFEST)).unwrap();
-        store.remove_if_unused(&profiles, &id).unwrap();
-        assert!(!dir.exists());
+        let file = dir.join("ai-fairy-v1.json");
+        fs::write(&file, b"obsolete").unwrap();
+        assert!(!store.contains(id));
+        assert!(store.list().unwrap().is_empty());
+        assert_eq!(fs::read(file).unwrap(), b"obsolete");
     }
 }
 
@@ -162,8 +125,8 @@ fn generated_native_and_aboutme_packs_share_frame_encoding_and_plans() {
             env!("CARGO_MANIFEST_DIR"),
             "/../scripts/generate-test-pack.mjs"
         ));
-        if native {
-            command.arg("--fairy");
+        if !native {
+            command.arg("--aboutme");
         }
         if lines {
             command.arg("--lines");

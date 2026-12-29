@@ -41,10 +41,20 @@ impl Memory {
         &self,
         id: &str,
     ) -> Result<std::sync::MutexGuard<'_, HashMap<String, Snapshot>>, String> {
-        if !matches!(id, "codex" | "antigravity" | "dsh") {
+        if !ai_fairy::session::valid_pet_id(id) {
             return Err("未知精灵".into());
         }
         self.temporary.lock().map_err(|_| STORAGE.into())
+    }
+
+    pub(crate) fn retired(&self) -> Result<std::collections::BTreeSet<String>, String> {
+        Database::retired(&self.directory)
+    }
+    pub(crate) fn retire(&self, id: &str) -> Result<(), String> {
+        let mut temporary = self.lock(id)?;
+        Database::retire(&self.directory, self.keyring.as_ref(), id)?;
+        temporary.remove(id);
+        Ok(())
     }
 
     pub(crate) fn versions(&self, id: &str) -> Result<(u64, u64), String> {
@@ -58,6 +68,10 @@ impl Memory {
     // Editing can inspect and delete even disabled facts. Chat cannot.
     pub(crate) fn load(&self, id: &str, session_only: bool) -> Result<Snapshot, String> {
         self.read(id, session_only, None)
+    }
+
+    pub(crate) fn for_template(&self, id: &str, session_only: bool) -> Result<Snapshot, String> {
+        self.read(id, session_only, Some(false))
     }
 
     pub(crate) fn for_chat(&self, id: &str, include_facts: bool) -> Result<Snapshot, String> {

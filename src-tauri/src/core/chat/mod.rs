@@ -1,6 +1,6 @@
 //! Chat is independent of follow, official quota lookup, wardrobe and TTS.
 //! Only the native resolver chooses the destination and advances generations.
-use super::{Config, PetId, Profile, MAX_JS_INTEGER};
+use super::{Config, PetId, Profile, Provider, MAX_JS_INTEGER};
 use serde::{Deserialize, Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +173,7 @@ impl Binding {
 pub(crate) enum Effective<'a> {
     Off,
     Official {
-        runtime: PetId,
+        runtime: Provider,
         generation: u64,
     },
     Missing {
@@ -191,7 +191,9 @@ pub(crate) enum Effective<'a> {
 
 impl Config {
     pub(crate) fn effective(&self, id: PetId) -> Effective<'_> {
-        let p = self.pet(id);
+        let Some(p) = self.find(id) else {
+            return Effective::Off;
+        };
         let c = &p.chat.choice;
         let key = match c.mode {
             Mode::Off => return Effective::Off,
@@ -234,27 +236,25 @@ impl Config {
     }
 
     pub(super) fn refresh_chat(&mut self, previous: &Config, recovering: bool) {
-        for id in PetId::IDS {
-            let p = self.pet(id);
-            let old = previous.pet(id);
-            if (recovering && p.chat.authorized)
-                || active(old) != active(p)
-                || previous.effective(id) != self.effective(id)
+        for index in 0..self.pets.len() {
+            let p = &self.pets[index];
+            let id = p.id;
+            let old = previous.find(id);
+            if recovering
+                || old.is_some_and(|before| {
+                    active(before) != active(p) || previous.effective(id) != self.effective(id)
+                })
             {
-                let b = &mut self.pet_mut(id).chat;
+                let b = &mut self.pets[index].chat;
                 b.authorized = false;
-                b.generation = if recovering {
-                    b.generation.max(old.chat.generation)
-                } else {
-                    old.chat.generation
-                } + 1;
+                b.generation = b.generation.max(old.map_or(0, |o| o.chat.generation)) + 1;
             }
         }
     }
 }
 
 fn active(p: &Profile) -> bool {
-    p.id != PetId::Dsh || p.dsh_enabled
+    p.enabled
 }
 
 // Disk Config contains native handles. The ordinary IPC projection never does.
@@ -280,9 +280,10 @@ pub(super) fn project<S: Serializer>(config: &Config, serializer: S) -> Result<S
         }
     }
     json["chat"]["targets"] = serde_json::to_value(
-        PetId::IDS
-            .map(|id| (id, config.effective(id)))
-            .into_iter()
+        config
+            .pets
+            .iter()
+            .map(|p| (p.id, config.effective(p.id)))
             .collect::<std::collections::BTreeMap<_, _>>(),
     )
     .map_err(serde::ser::Error::custom)?;

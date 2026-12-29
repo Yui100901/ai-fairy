@@ -23,7 +23,7 @@ function desktop() {
   } satisfies Desktop
 }
 
-it('A18 offers local management without a tray and asks before quitting both pets', async () => {
+it('A18 offers only owner-local management without a tray', async () => {
   const host = {
     ...desktop(),
     status: async () => ({ tray: false, mode: 'desktop' as const, canPosition: true }),
@@ -40,25 +40,17 @@ it('A18 offers local management without a tray and asks before quitting both pet
   fireEvent.click(screen.getByText('打开小屋'))
   expect(host.interaction).toHaveBeenLastCalledWith(false)
   open()
-  fireEvent.click(screen.getByText('找回精灵'))
+  fireEvent.click(screen.getByText('找回本只'))
   open()
-  fireEvent.click(screen.getByText('完全退出'))
-  fireEvent.click(screen.getByText('返回'))
-  fireEvent.click(screen.getByText('完全退出'))
-  fireEvent.keyDown(window, { key: 'Escape' })
-  expect(screen.queryByText('确认退出')).toBeNull()
+  expect(screen.queryByText('完全退出')).toBeNull()
   expect(host.petControl.mock.calls).toEqual([['settings'], ['recall']])
-  open()
-  fireEvent.click(screen.getByText('完全退出'))
-  fireEvent.click(screen.getByText('确认退出'))
-  expect(host.petControl.mock.calls).toEqual([['settings'], ['recall'], ['quit']])
   expect(host.show).not.toHaveBeenCalled()
 })
 
 it.each([
-  ['wayland', 'Wayland · 拖动标题栏', '唤起精灵'],
-  ['uncomposited', 'X11 · 普通窗口', '找回精灵'],
-  ['compatibility', '兼容模式 · 普通窗口', '找回精灵'],
+  ['wayland', 'Wayland · 拖动标题栏', '唤起本只'],
+  ['uncomposited', 'X11 · 普通窗口', '找回本只'],
+  ['compatibility', '兼容模式 · 普通窗口', '找回本只'],
 ] as const)('A18 keeps ordinary controls and avoids hit maps in %s mode', async (mode, hint, label) => {
   window.history.replaceState(null, '', '/?pet=codex&compat=1')
   const host = {

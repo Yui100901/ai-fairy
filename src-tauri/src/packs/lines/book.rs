@@ -5,7 +5,7 @@ use serde::Deserializer;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 
-pub(in crate::packs) const SIDECAR: &str = "fairy.lines.json";
+pub(in crate::packs) const SIDECAR: &str = "lines.json";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -83,12 +83,20 @@ impl Index {
 
 pub(in crate::packs) struct Source {
     root: PathBuf,
-    pub(super) book: Book,
+    pub(in crate::packs) book: Book,
 }
 
 impl Source {
     pub(in crate::packs) fn open(root: &Path, used: u64) -> Result<Self, String> {
-        let book = Book::read(root)?;
+        Self::from_value(root, importers::metadata(root, SIDECAR)?, used)
+    }
+
+    pub(in crate::packs) fn from_value(
+        root: &Path,
+        data: serde_json::Value,
+        used: u64,
+    ) -> Result<Self, String> {
+        let book = Book::parse(data)?;
         book.check_media(root, used)?;
         Ok(Self {
             root: root.into(),
@@ -112,6 +120,11 @@ fn charge(total: &mut u64, size: u64) -> Result<(), String> {
 }
 
 impl Book {
+    pub(in crate::packs) fn has_line(&self, scene: &str, id: &str) -> bool {
+        self.lines
+            .iter()
+            .any(|line| line.scene == scene && line.id == id)
+    }
     fn validate(&self) -> Result<(), String> {
         if self.name.chars().count() > 48
             || self.name.chars().any(char::is_control)
@@ -157,15 +170,10 @@ impl Book {
     }
 
     pub(super) fn read(root: &Path) -> Result<Self, String> {
-        let mut data = importers::metadata(root, SIDECAR)?;
-        if data
-            .as_object_mut()
-            .and_then(|obj| obj.remove("schemaVersion"))
-            .and_then(|v| v.as_u64())
-            != Some(1)
-        {
-            return Err("仅支持 schemaVersion 为整数 1 的 fairy.lines.json。".into());
-        }
+        Self::parse(importers::metadata(root, SIDECAR)?)
+    }
+
+    fn parse(data: serde_json::Value) -> Result<Self, String> {
         let book: Self = serde_json::from_value(data)
             .map_err(|_| "台词库格式错误，请检查必填项、类型和多余字段。")?;
         book.validate()?;
@@ -190,7 +198,7 @@ impl Book {
 
     pub(super) fn check_media(&self, root: &Path, mut used: u64) -> Result<u64, String> {
         for file in self.clips() {
-            let path = child(root, &file)?;
+            let path = child(root, &file).map_err(|e| format!("lines[].audio · {file} · {e}"))?;
             Clip::format(&path)?;
             let meta = not_link(&path)?;
             if !meta.is_file() || !(1..=MAX_AUDIO).contains(&meta.len()) {
@@ -219,7 +227,7 @@ impl Book {
                 .map_err(|_| WRITE_FAILED.into())
         };
         for token in self.clips() {
-            let clip = load(&token)?;
+            let clip = load(&token).map_err(|e| format!("lines[].audio · {e}"))?;
             let file = clip.name();
             if written.insert(file.clone()) {
                 put(&file, &clip.data)?;
@@ -231,9 +239,7 @@ impl Book {
                 *audio = names[audio].clone();
             }
         }
-        let mut data = serde_json::to_value(&self).map_err(|_| WRITE_FAILED)?;
-        data["schemaVersion"] = 1.into();
-        let bytes = serde_json::to_vec_pretty(&data).map_err(|_| WRITE_FAILED)?;
+        let bytes = serde_json::to_vec_pretty(&self).map_err(|_| WRITE_FAILED)?;
         if bytes.len() as u64 > MAX_JSON {
             return Err("台词清单超过 1 MiB。".into());
         }

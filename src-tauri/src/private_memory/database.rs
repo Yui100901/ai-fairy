@@ -15,6 +15,7 @@ CREATE TABLE vault (
     key_id TEXT NOT NULL,
     ready INTEGER NOT NULL CHECK(ready IN (0,1))
 ) STRICT;
+CREATE TABLE retired (pet_id TEXT PRIMARY KEY) STRICT;
 CREATE TABLE owners (
     pet_id TEXT PRIMARY KEY,
     persona_ref TEXT NOT NULL,
@@ -33,7 +34,7 @@ CREATE TABLE facts (
     PRIMARY KEY(pet_id,space_id,item_id),
     FOREIGN KEY(pet_id,space_id) REFERENCES owners(pet_id,space_id) ON DELETE CASCADE
 ) STRICT;
-PRAGMA user_version=1;";
+PRAGMA user_version=2;";
 
 #[derive(Serialize, Deserialize)]
 struct Owner {
@@ -110,16 +111,59 @@ impl Database {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(db_error)?;
-        if version != 1 {
+        if version != 2 {
             return Err(STORAGE.into());
         }
         Ok(Some(Self(connection)))
+    }
+
+    fn check_owner(db: &Connection, id: &str) -> Result<(), String> {
+        let retired: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM retired WHERE pet_id=?)",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if retired {
+            Err("精灵已永久删除".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn retired(dir: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+        let Some(db) = Self::open(dir, false)? else {
+            return Ok(Default::default());
+        };
+        let mut stmt =
+            db.0.prepare("SELECT pet_id FROM retired")
+                .map_err(db_error)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(db_error)?;
+        rows.collect::<Result<_, _>>().map_err(db_error)
+    }
+
+    pub(super) fn retire(dir: &Path, vault: &dyn Keyring, id: &str) -> Result<(), String> {
+        let mut db = Self::open(dir, true)?.ok_or(STORAGE)?;
+        let tx =
+            db.0.transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(db_error)?;
+        if Self::contains(&tx, id)? {
+            let (key, _) = Self::slot(&tx)?;
+            Cipher::read(vault, &key)?;
+            tx.execute("DELETE FROM owners WHERE pet_id=?", [id])
+                .map_err(db_error)?;
+        }
+        tx.execute("INSERT OR IGNORE INTO retired VALUES (?)", [id])
+            .map_err(db_error)?;
+        tx.commit().map_err(db_error)
     }
 
     pub(super) fn versions(directory: &Path, id: &str) -> Result<Option<(u64, u64)>, String> {
         let Some(db) = Self::open(directory, false)? else {
             return Ok(None);
         };
+        Self::check_owner(&db.0, id)?;
         db.0.query_row(
             "SELECT persona_revision,memory_revision FROM owners WHERE pet_id=?",
             [id],
@@ -137,7 +181,7 @@ impl Database {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(db_error)?;
-        if !valid_id(&key) || ready != used {
+        if !valid_id(&key) || (!ready && used) {
             return Err(STORAGE.into());
         }
         Ok((key, ready))
@@ -153,6 +197,7 @@ impl Database {
             return Ok(Snapshot::empty(id, false));
         };
         let tx = db.0.transaction().map_err(db_error)?;
+        Self::check_owner(&tx, id)?;
         let (key, ready) = Self::slot(&tx)?;
         if !ready || !Self::contains(&tx, id)? {
             return Ok(Snapshot::empty(id, false));
@@ -288,6 +333,7 @@ impl Database {
         let tx =
             db.0.transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
+        Self::check_owner(&tx, id)?;
         let (key, ready) = Self::slot(&tx)?;
         let current = if ready {
             Some(Cipher::read(vault, &key)?)

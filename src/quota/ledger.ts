@@ -24,7 +24,7 @@ function slot(snapshot: Snapshot, item: QuotaItem) {
     a = Math.imul(33, a) ^ key.charCodeAt(i)
     b = Math.imul(65599, b) + key.charCodeAt(i)
   }
-  return ['fairy.quota.v1', snapshot.runtime, snapshot.accountRef, a >>> 0, b >>> 0].join('.')
+  return ['fairy.quota.v7', snapshot.runtime, snapshot.accountRef, a >>> 0, b >>> 0].join('.')
 }
 
 function durable(snapshot: Snapshot) {

@@ -180,7 +180,7 @@ impl Config {
                 if let Some(k) = &choice.service_id {
                     self.checked_service(k)?;
                 }
-                let p = self.pet_mut(pet_id);
+                let p = self.require_mut(pet_id)?;
                 if p.revision != pet_revision {
                     return Err(CONFLICT.into());
                 }
@@ -192,16 +192,16 @@ impl Config {
                 generation,
                 allow,
             } => {
-                if self.pet(pet_id).chat.generation != generation
+                if self.require(pet_id)?.chat.generation != generation
                     || !matches!(
                         self.effective(pet_id),
                         Effective::Direct { enabled: true, .. }
                     )
-                    || !active(self.pet(pet_id))
+                    || !active(self.require(pet_id)?)
                 {
                     return Err(CONFLICT.into());
                 }
-                let b = &mut self.pet_mut(pet_id).chat;
+                let b = &mut self.require_mut(pet_id)?.chat;
                 if !allow {
                     b.generation += 1;
                 }
@@ -258,7 +258,7 @@ impl Profiles {
         })();
         if let Ok(saved) = &result {
             for pet in &saved.config.pets {
-                if pet.chat.generation != prev.pet(pet.id).chat.generation {
+                if pet.chat.generation != prev.require(pet.id)?.chat.generation {
                     sessions.invalidate(pet.id.as_str())
                 }
             }
@@ -277,17 +277,17 @@ impl Profiles {
             return false;
         };
         self.store().is_ok_and(|store| {
-            let p = store.snapshot.config.pet(id);
+            let Some(p) = store.snapshot.config.find(id) else {
+                return false;
+            };
             store.snapshot.status == Status::Ready
                 && active(p)
                 && p.chat.choice.mode == Mode::Official
                 && p.chat.generation == target.generation
-                && matches!(
-                    (p.runtime, target.runtime),
-                    (PetId::Codex, ai_fairy::session::Runtime::Codex)
-                        | (PetId::Antigravity, ai_fairy::session::Runtime::Antigravity)
-                        | (PetId::Dsh, ai_fairy::session::Runtime::Dsh)
-                )
+                && p.runtime.matches(target.runtime)
+                && target.runtime.is_some()
+                && (p.runtime != super::Provider::Dsh || p.dsh_enabled)
+                && p.account_ref == target.account_ref
         })
     }
 
@@ -295,7 +295,7 @@ impl Profiles {
         let id = PetId::parse(&target.pet_id).map_err(|_| Fault::Invalid)?;
         let store = self.store().map_err(|_| Fault::Stale)?;
         let cfg = &store.snapshot.config;
-        let p = cfg.pet(id);
+        let p = cfg.find(id).ok_or(Fault::Stale)?;
         let d = target.direct.as_ref().ok_or(Fault::Invalid)?;
         let Effective::Direct {
             service_id,
@@ -379,8 +379,11 @@ pub(crate) async fn chat_status(window: WebviewWindow) -> Result<StatusView, Str
             .filter(|s| s.auth == Auth::Bearer && started.elapsed().as_secs() < 5)
             .map(|s| (s.service_id.clone(), keys.read(s).is_ok()))
             .collect();
-        let busy = PetId::IDS
+        let busy = app
+            .state::<Profiles>()
+            .desktop_pets()
             .into_iter()
+            .map(|(id, _)| id)
             .filter(|id| app.state::<Sessions>().busy(id.as_str()))
             .collect();
         Ok(StatusView { credentials, busy })

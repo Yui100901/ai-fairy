@@ -146,7 +146,7 @@ it('ends the round if an open receiving window disappears', async () => {
 })
 
 it('ignores a late finish or duplicate start from another round', () => {
-  const round = { id: 'new', stage: 'fly' as const, pair: 'ab', open: [] }
+  const round = { id: 'new', stage: 'fly' as const, pair: 'ab', open: [], participants: ['a', 'b'] as [string, string] }
   expect(playStep(round, { type: 'tick', id: 'old' })).toBe(round)
   expect(playStep(round, { type: 'start', round: { ...round, id: 'old' } })).toBe(round)
 })

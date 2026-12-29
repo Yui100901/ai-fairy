@@ -2,7 +2,7 @@ import type { QuotaItem, Snapshot } from './api'
 
 // One slot for the last successful Codex read. Never persist dynamic strings:
 // no server labels, model groups, login details or response/error bodies.
-const key = 'fairy.codex.windows.v1'
+const key = 'fairy.codex.windows.v7'
 export const lifetime = 24 * 60 * 60_000
 const ids = ['codex/primary', 'codex/secondary']
 const durations = ['5 小时', '7 天', '主要窗口', '次要窗口']

@@ -13,7 +13,7 @@ fn request(id: &str) -> Request {
             pet_id: "codex".into(),
             generation: 1,
             account_ref: Some("test".into()),
-            runtime: Runtime::Codex,
+            runtime: Some(Runtime::Codex),
         },
         request_id: id.into(),
     }
@@ -95,7 +95,7 @@ async fn two_pets_can_interleave_but_the_cancelled_lease_cannot_emit() {
     let a = request("a");
     let mut b = request("b");
     b.target.pet_id = "antigravity".into();
-    b.target.runtime = Runtime::Antigravity;
+    b.target.runtime = Some(Runtime::Antigravity);
     let (one, tx, mut rx, trace) = start(a.clone());
     let (two, ty, mut ry, _) = start(b.clone());
     tx.send(Event::Text("A".into())).unwrap();

@@ -394,6 +394,9 @@ it('removing the selected third pet drops its queued reply without stopping the 
     click('朗读')
   }
   rerender(<ChatPanel {...props} />)
+  expect(screen.queryByRole('log')).toBeNull()
+  expect(props.onClose).toHaveBeenCalledOnce()
+  rerender(<ChatPanel {...props} focus={{ petId: 'codex', serial: 2 }} />)
   expect(screen.getByRole('log', { name: '小白的聊天记录' })).toBeTruthy()
   expect(cancel).not.toHaveBeenCalled()
   act(() => speak.mock.calls[0]![0].onend!(new Event('end') as SpeechSynthesisEvent))

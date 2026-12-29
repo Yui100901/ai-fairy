@@ -4,23 +4,39 @@ use super::{QuotaAdapter, ReadError, Snapshot};
 use crate::adapters::{
     antigravity, bridge::prepare, codex, dsh, locations, watch::Watches, Fault, Processes, Runtime,
 };
-use crate::core::Profiles;
+use crate::core::{PetId, Profiles};
 use ai_fairy::session::{Sessions, HANDSHAKE};
 use tauri::{Manager, WebviewWindow};
 use tokio::time::timeout;
+
+// Only the workbench polls shared sources. A manual wallet request must
+// belong to its exact instance. Recheck the same recipients after I/O so
+// another instance's opt-in cannot keep a revoked request alive.
+fn wallet_owners(
+    mut owners: Vec<(PetId, u64)>,
+    pet_id: Option<&str>,
+) -> Result<Vec<(PetId, u64)>, Fault> {
+    if let Some(requested) = pet_id {
+        owners.retain(|(id, _)| id.as_str() == requested);
+    }
+    if owners.is_empty() {
+        return Err(Fault::Restricted);
+    }
+    owners.sort_unstable();
+    Ok(owners)
+}
 
 pub(super) async fn read(
     window: &WebviewWindow,
     processes: &Processes,
     runtime: Runtime,
     watch_id: Option<u32>,
+    pet_id: Option<&str>,
 ) -> Result<Snapshot, ReadError> {
     let profiles = window.state::<Profiles>();
     let pool = if runtime == Runtime::Dsh {
-        if !profiles.dsh_enabled() || !profiles.dsh_balance_enabled() {
-            return Err(Fault::Restricted.into());
-        }
-        Some(processes.dsh_pool(true)?)
+        let recipients = wallet_owners(profiles.dsh_balance_owners(), pet_id)?;
+        Some((processes.dsh_pool(true)?, recipients))
     } else {
         None
     };
@@ -36,7 +52,7 @@ pub(super) async fn read(
         HANDSHAKE
     };
     let result = timeout(deadline, async {
-        let processes = pool.as_deref().unwrap_or(processes);
+        let processes = pool.as_ref().map_or(processes, |(p, _)| p.as_ref());
         let mut probe =
             locations::resolve(locations::dir(window)?, processes, runtime, &mut None).await?;
         prepare(processes, &mut probe, false).await?;
@@ -48,10 +64,12 @@ pub(super) async fn read(
     })
     .await
     .unwrap_or(Err(Fault::Timeout));
-    if let Some(owner) = pool {
+    if let Some((owner, recipients)) = pool {
         // A disabled or re-registered plugin cannot publish its late snapshot.
-        if !profiles.dsh_enabled()
-            || !profiles.dsh_balance_enabled()
+        if wallet_owners(profiles.dsh_balance_owners(), pet_id)
+            .as_ref()
+            .ok()
+            != Some(&recipients)
             || !std::sync::Arc::ptr_eq(&owner, &processes.dsh_pool(true)?)
         {
             return Err(Fault::Cancelled.into());
@@ -89,5 +107,29 @@ pub(super) async fn read(
             }
             Err(ReadError::new(e, confirmed))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_wallet_rechecks_the_requested_owner_while_shared_polling_tracks_the_set() {
+        let a = PetId::parse(&format!("pet-{:032x}", 4)).unwrap();
+        let b = PetId::parse(&format!("pet-{:032x}", 5)).unwrap();
+        let both = vec![(a, 3), (b, 8)];
+        let one = wallet_owners(both.clone(), Some(a.as_str())).unwrap();
+        assert_eq!(one, [(a, 3)]);
+        assert_eq!(one, wallet_owners(vec![(a, 3)], Some(a.as_str())).unwrap());
+        assert!(matches!(
+            wallet_owners(vec![(b, 8)], Some(a.as_str())),
+            Err(Fault::Restricted)
+        ));
+        assert!(wallet_owners(both.clone(), Some("missing")).is_err());
+        assert!(wallet_owners(Vec::new(), None).is_err());
+        assert_eq!(wallet_owners(vec![(b, 8), (a, 3)], None).unwrap(), both);
+        assert_ne!(wallet_owners(vec![(a, 4), (b, 8)], None).unwrap(), both);
+        assert_ne!(wallet_owners(vec![(b, 8)], None).unwrap(), both);
     }
 }

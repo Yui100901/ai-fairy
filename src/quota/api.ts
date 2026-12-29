@@ -1,9 +1,9 @@
-import type { PetId } from '../preview/model'
-import { appNames } from '../profiles/model'
+import type { Builtin, PetId } from '../preview/model'
+import { officialNames } from '../profiles/model'
 
-export const sourceNames = { ...appNames, claude: 'Claude Code', qwen: '千问 · 百炼', glm: '智谱 GLM', zai: 'Z.ai' }
+export const sourceNames = { ...officialNames, claude: 'Claude Code', qwen: '千问 · 百炼', glm: '智谱 GLM', zai: 'Z.ai' }
 export type SourceId = keyof typeof sourceNames
-export function isRuntime(id: SourceId): id is PetId { return Object.hasOwn(appNames, id) }
+export function isRuntime(id: SourceId): id is Builtin { return Object.hasOwn(officialNames, id) }
 
 export interface QuotaItem {
   id: string
@@ -24,7 +24,7 @@ export interface Snapshot {
 
 export interface QuotaApi {
   sources?(): Promise<SourceId[]>
-  read(runtime: SourceId): Promise<Snapshot>
+  read(runtime: SourceId, petId?: PetId): Promise<Snapshot>
   observe?(listener: (kind: 'account' | 'limits' | 'disconnected') => void): Promise<() => void>
   watch?(listener: (snapshot: Snapshot) => void): Promise<() => void>
 }

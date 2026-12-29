@@ -90,6 +90,7 @@ pub fn bytes(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     if data.len() as u64 > max {
         return Err("文件大小超出限制".into());
     }
+    super::receipt::record(path, &data)?;
     Ok(data)
 }
 

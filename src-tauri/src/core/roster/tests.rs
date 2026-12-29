@@ -1,0 +1,306 @@
+use super::*;
+use crate::{
+    adapters::chat::tests::{captured_turn, local, remember},
+    core::{chat, Recovery},
+};
+use serde_json::{json, Value};
+use std::fs;
+use tempfile::{tempdir, TempDir};
+
+struct House {
+    profiles: Profiles,
+    packs: Packs,
+    memory: Memory,
+    root: TempDir,
+}
+impl House {
+    fn new() -> Self {
+        let root = tempdir().unwrap();
+        let path = root.path().to_path_buf();
+        Self {
+            profiles: Profiles::open(path.clone()),
+            packs: Packs::new(path.clone()),
+            memory: Memory::new(path),
+            root,
+        }
+    }
+    fn current(&self) -> Snapshot {
+        self.profiles.store().unwrap().snapshot.clone()
+    }
+    fn change(&self, edit: Value) -> Snapshot {
+        self.profiles
+            .change_roster(
+                self.current().config.roster_revision,
+                serde_json::from_value(edit).unwrap(),
+                &self.packs,
+                &self.memory,
+            )
+            .unwrap()
+    }
+    fn reopen(&mut self) {
+        self.profiles = Profiles::open(self.root.path().into());
+        self.profiles.sync_private(&self.memory);
+        assert_eq!(self.current().status, Status::Ready);
+    }
+    fn new_pet(&self) -> PetId {
+        self.change(json!({"type":"create","name":"同名","appearance":"codex"}))
+            .config
+            .pets
+            .last()
+            .unwrap()
+            .id
+    }
+}
+
+#[test]
+fn ordered_roster_roundtrips_without_windows_and_rejects_stale_or_malformed_edits() {
+    let mut h = House::new();
+    for id in PetId::TEMPLATES {
+        h.change(json!({"type":"remove","petId":id}));
+    }
+    let mut ids = Vec::new();
+    for n in 0..=10 {
+        if n > 0 {
+            ids.push(h.new_pet());
+        }
+        if matches!(n, 0 | 1 | 3 | 5 | 10) {
+            h.reopen();
+            let snapshot = h.current();
+            let pets = &snapshot.config.pets;
+            assert_eq!(pets.len(), n);
+            assert_eq!(snapshot.groups.len(), n);
+            for (p, id) in pets.iter().zip(&ids) {
+                assert_eq!(p.id, *id);
+                assert_eq!(p.runtime, Provider::Unbound);
+                assert_eq!(p.chat.choice.mode, chat::Mode::Off);
+                assert!(p.enabled && p.account_ref.is_none() && !p.chat.authorized);
+            }
+        }
+    }
+    let a = ids[3];
+    let b = ids[4];
+    h.profiles
+        .store()
+        .unwrap()
+        .edit(b, Some(0), |p| {
+            p.name = "星光".into();
+            p.appearance = Provider::Antigravity;
+            Ok(())
+        })
+        .unwrap();
+    h.change(json!({"type":"move","petId":b,"index":0}));
+    let snapshot = h.change(json!({"type":"remove","petId":a}));
+    assert!(h
+        .profiles
+        .change_roster(
+            snapshot.config.roster_revision - 1,
+            RosterEdit::Remove { pet_id: b },
+            &h.packs,
+            &h.memory
+        )
+        .is_err());
+    assert!(h.profiles.visual(a).is_err());
+    assert!(!ids.contains(&h.new_pet()));
+    h.reopen();
+    let snapshot = h.current();
+    assert_eq!(snapshot.config.pets[0].id, b);
+    assert_eq!(snapshot.config.pet(b).name, "星光");
+    assert_eq!(snapshot.config.pet(b).appearance, Provider::Antigravity);
+    assert!(snapshot.config.find(a).is_none());
+    for bad in [
+        "",
+        "pet-1",
+        "pet-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+        "pet-C0000000000000000000000000000000",
+        "main",
+    ] {
+        assert!(serde_json::from_value::<PetId>(json!(bad)).is_err());
+    }
+    let path = h.root.path().join("profiles.json");
+    let data = fs::read(&path).unwrap();
+    fs::write(&path, b"another writer").unwrap();
+    assert!(h
+        .profiles
+        .change_roster(
+            snapshot.config.roster_revision,
+            RosterEdit::Remove { pet_id: b },
+            &h.packs,
+            &h.memory
+        )
+        .is_err());
+    assert!(!h.memory.retired().unwrap().contains(b.as_str()));
+    assert_eq!(h.current(), snapshot);
+    fs::write(path, data).unwrap();
+}
+
+#[test]
+fn tombstones_win_over_a_restored_backup_or_an_interrupted_profile_publish() {
+    let mut h = House::new();
+    let id = h.new_pet();
+    let other = h.new_pet();
+    let file = h.root.path().join("profiles.json");
+    let stale = fs::read(&file).unwrap();
+    h.memory.retire(id.as_str()).unwrap();
+    h.reopen();
+    assert!(!h.profiles.active_instance(id));
+    assert!(h.profiles.active_instance(other));
+    fs::write(h.root.path().join("profiles.backup.json"), stale).unwrap();
+    fs::write(file, b"broken").unwrap();
+    h.profiles = Profiles::open(h.root.path().into());
+    h.profiles
+        .store()
+        .unwrap()
+        .recover(Recovery::Backup)
+        .unwrap();
+    h.profiles.sync_private(&h.memory);
+    assert!(h.current().config.find(id).is_none());
+    assert!(h.profiles.active_instance(other));
+}
+
+#[tokio::test]
+async fn same_pack_same_name_independent_settings_private_context_and_loopback_requests() {
+    let mut h = House::new();
+    let (server, service) = local().await;
+    let sessions = Sessions::default();
+    let pack = h.packs.fixture_id();
+    let work = json!({"id":"fox","name":"同名","appearance":"codex","packId":pack,"scale":1.2,"shortcuts":["ball"],
+        "persona":{"style":"公开模板"},"behavior":{"idleSeconds":45},"dialogue":{"voice":"line","idleSeconds":90}});
+    h.profiles
+        .edit_studio(
+            &h.packs,
+            0,
+            serde_json::from_value(json!({"type":"save","work":work})).unwrap(),
+        )
+        .unwrap();
+    let create = json!({"type":"create","name":"同名","appearance":"codex","workId":"fox","studioRevision":1});
+    let a = h.change(create.clone()).config.pets[3].id;
+    let b = h.change(create.clone()).config.pets[4].id;
+    assert_ne!(a, b);
+    for id in [a, b] {
+        let p = h.current().config.pet(id).clone();
+        assert_eq!(p.pack_id.as_ref(), Some(&pack));
+        assert_eq!(p.behavior.unwrap().idle_seconds, Some(45));
+        assert_eq!(h.memory.load(id.as_str(), true).unwrap().revision, 0);
+    }
+    remember(&h.memory, a.as_str(), "队长", "无糖茶");
+    remember(&h.memory, b.as_str(), "老师", "热可可");
+    h.profiles.sync_private(&h.memory);
+    {
+        let mut store = h.profiles.store().unwrap();
+        let mut next = store.snapshot.clone();
+        next.config.chat.default_service_id = Some(service.service_id.clone());
+        next.config.chat.services.push(service);
+        for id in [a, b] {
+            next.config.require_mut(id).unwrap().chat.choice.mode = chat::Mode::Inherit;
+        }
+        next.config
+            .require_mut(b)
+            .unwrap()
+            .behavior
+            .as_mut()
+            .unwrap()
+            .idle_seconds = Some(60);
+        let mut bound = store.commit(next, false).unwrap();
+        for id in [a, b] {
+            bound.config.require_mut(id).unwrap().chat.authorized = true;
+        }
+        store.commit(bound, false).unwrap();
+        let (grouped, _) = store
+            .edit_group(
+                a,
+                0,
+                serde_json::from_value(json!({"type":"compose","count":2,"mode":"free"})).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(grouped.groups[&a].copies.len(), 1);
+        assert!(grouped.groups[&b].copies.is_empty());
+    }
+    h.change(json!({"type":"move","petId":b,"index":0}));
+    h.reopen();
+    assert_eq!(
+        h.current()
+            .config
+            .pet(b)
+            .behavior
+            .as_ref()
+            .unwrap()
+            .idle_seconds,
+        Some(60)
+    );
+    assert!(h.current().groups[&a].copies.is_empty());
+    let mut n = 0;
+    for (id, model, own, address, other) in [
+        (a, "local-model", "无糖茶", "队长", "热可可"),
+        (b, "local-model", "热可可", "老师", "无糖茶"),
+        (a, "new-a", "无糖茶", "队长", "热可可"),
+        (b, "new-b", "热可可", "老师", "无糖茶"),
+    ] {
+        if model != "local-model" {
+            let mut store = h.profiles.store().unwrap();
+            let mut next = store.snapshot.clone();
+            next.config.require_mut(id).unwrap().chat.choice.model = Some(model.into());
+            let mut bound = store.commit(next, false).unwrap();
+            assert!(!bound.config.pet(id).chat.authorized);
+            bound.config.require_mut(id).unwrap().chat.authorized = true;
+            store.commit(bound, false).unwrap();
+        }
+        let generation = h.current().config.pet(id).chat.generation;
+        n += 1;
+        let body = captured_turn(
+            &server,
+            &h.profiles,
+            &h.memory,
+            &sessions,
+            (id.as_str(), generation, model),
+            n,
+        )
+        .await;
+        assert_eq!(body["model"], model);
+        let sent = body.to_string();
+        assert!(
+            sent.contains(own)
+                && sent.contains(address)
+                && !sent.contains(other)
+                && !sent.contains("公开模板")
+        );
+    }
+    let copied = h.change(json!({"type":"copy","petId":a,"name":"同名"}));
+    let copy = copied.config.pets.last().unwrap();
+    assert_eq!(copy.pack_id, Some(pack));
+    assert!(
+        copy.grant.is_none() && !copy.chat.authorized && copy.chat.choice.mode == chat::Mode::Off
+    );
+    assert_eq!(h.memory.load(copy.id.as_str(), false).unwrap().revision, 0);
+    h.change(json!({"type":"enable","petId":a,"enabled":false}));
+    assert!(!h.profiles.active_instance(a));
+    h.change(json!({"type":"enable","petId":a,"enabled":true}));
+    assert_eq!(
+        h.memory.load(a.as_str(), true).unwrap().facts[0].text,
+        "无糖茶"
+    );
+    h.change(json!({"type":"remove","petId":a}));
+    let replacement = h.change(create).config.pets.last().unwrap().id;
+    assert_ne!(a, replacement);
+    assert_eq!(
+        h.memory.load(replacement.as_str(), false).unwrap().revision,
+        0
+    );
+    let generation = h.current().config.pet(b).chat.generation;
+    let sent = captured_turn(
+        &server,
+        &h.profiles,
+        &h.memory,
+        &sessions,
+        (b.as_str(), generation, "new-b"),
+        n + 1,
+    )
+    .await
+    .to_string();
+    assert!(sent.contains("热可可") && !sent.contains("无糖茶"));
+    for file in ["profiles.json", "profiles.backup.json"] {
+        let bytes = fs::read_to_string(h.root.path().join(file)).unwrap();
+        for marker in ["队长", "无糖茶", "老师", "热可可"] {
+            assert!(!bytes.contains(marker));
+        }
+    }
+}
