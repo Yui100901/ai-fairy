@@ -5,7 +5,9 @@ use super::{
     *,
 };
 use crate::packs::{importers, not_link, receipt::Inputs, Packs, MAX_JSON};
+pub(crate) mod author;
 pub(crate) mod patch;
+use author::{Binding, Document, Header};
 const BUILTIN: &str = include_str!("../../../../src/appearance/builtinActions.json");
 const CONFLICT: &str = "目录、草稿或依赖已变化，请重新预检";
 const CORRUPT: &str = "动作库索引或历史快照已损坏";
@@ -62,10 +64,12 @@ pub(crate) struct AuthorData {
     pub versions: BTreeMap<String, Vec<u64>>,
     pub active: BTreeMap<String, u64>,
     pub drafts: Vec<Library>,
+    pub sources: Vec<Header>,
 }
 
 struct Draft {
     library: Library,
+    bindings: Vec<Binding>,
     studio: bool,
     bytes: Vec<u8>,
     inputs: Option<Inputs>,
@@ -159,13 +163,14 @@ impl CatalogDisk {
         if digest(&bytes) != record.hash {
             return Err(CORRUPT.into());
         }
-        let library = parse(&bytes)?;
+        let Document { library, bindings } = Document::decode(&bytes, record.studio)?;
         if library.id != id || library.revision != version {
             return Err(CORRUPT.into());
         }
         Ok(Source {
             kind: if record.studio { "studio" } else { "library" },
             library,
+            bindings,
         })
     }
     fn draft_path(&self, id: &str) -> Result<PathBuf, String> {
@@ -211,7 +216,10 @@ impl Shelf {
         appearance_id: &str,
         action_id: &str,
     ) -> Layers {
-        let mut layers = [None, None];
+        let work = source_id
+            .and_then(|id| self.sources.get(id))
+            .and_then(|source| author::layer(&source.bindings, appearance_id, action_id));
+        let mut layers = [None, work];
         for layer in &self.index.layers {
             if source_id.is_none_or(|id| id == layer.source_id)
                 && layer.pet_id == pet_id
@@ -244,6 +252,7 @@ impl Shelf {
             Source {
                 kind: "builtin",
                 library: builtin,
+                bindings: vec![],
             },
         );
         for (id, version) in &index.published {
@@ -256,6 +265,7 @@ impl Shelf {
                     Source {
                         kind: "pack",
                         library,
+                        bindings: vec![],
                     },
                 );
             }
@@ -299,14 +309,6 @@ impl Shelf {
         Ok(())
     }
 
-    pub(super) fn draft(&mut self, library: Library) -> Result<(), String> {
-        let bytes = encoded(&library)?;
-        parse(&bytes)?;
-        let dest = self.disk.draft_path(&library.id)?;
-        atomic_write(&dest, &bytes)?;
-        self.checked = None;
-        Ok(())
-    }
     pub(super) fn authors(&self) -> Result<AuthorData, String> {
         let mut drafts = Vec::new();
         let folder = self.disk.root.join("drafts");
@@ -318,7 +320,11 @@ impl Shelf {
                     if drafts.len() >= LIMIT {
                         return Err("动作草稿超出上限".into());
                     }
-                    drafts.push(parse(&self.disk.read(&path)?)?);
+                    let library = Document::decode(&self.disk.read(&path)?, true)?.library;
+                    if path.file_stem().and_then(|s| s.to_str()) != Some(library.id.as_str()) {
+                        return Err(CORRUPT.into());
+                    }
+                    drafts.push(library);
                 }
             }
         }
@@ -326,6 +332,16 @@ impl Shelf {
         Ok(AuthorData {
             revision: self.revision(),
             drafts,
+            sources: self
+                .sources
+                .iter()
+                .map(|(id, source)| Header {
+                    source_id: id.clone(),
+                    kind: source.kind,
+                    version: source.library.revision,
+                    name: source.library.id.clone(),
+                })
+                .collect(),
             active: self.index.published.clone(),
             versions: self
                 .index
@@ -333,20 +349,6 @@ impl Shelf {
                 .iter()
                 .map(|(id, versions)| (id.clone(), versions.keys().copied().collect()))
                 .collect(),
-        })
-    }
-
-    pub(super) fn validate(&mut self, id: &str) -> Result<Review, String> {
-        let bytes = self.disk.read(&self.disk.draft_path(id)?)?;
-        let library = parse(&bytes)?;
-        if library.id != id {
-            return Err(CONFLICT.into());
-        }
-        self.inspect(Draft {
-            library,
-            studio: true,
-            bytes,
-            inputs: None,
         })
     }
 
@@ -358,6 +360,7 @@ impl Shelf {
             library,
             bytes,
             studio: false,
+            bindings: vec![],
             inputs: Some(inputs),
         })
     }
@@ -366,7 +369,7 @@ impl Shelf {
         self.checked = None;
         let lib = &draft.library;
         let id = &lib.id;
-        self.compiled.catalog.validate(id, &draft.bytes)?;
+        self.compiled.catalog.validate(id, &encoded(lib)?)?;
         if self
             .index
             .history
@@ -382,6 +385,7 @@ impl Shelf {
             Source {
                 kind: if draft.studio { "studio" } else { "library" },
                 library: lib.clone(),
+                bindings: draft.bindings.clone(),
             },
         );
         let compiled = compile(&sources, &self.compiled.catalog)?;
@@ -423,7 +427,8 @@ impl Shelf {
         let version = review.version;
         if let Some(inputs) = draft.inputs {
             inputs.verify()?
-        } else if self.disk.read(&self.disk.draft_path(&id)?)? != draft.bytes {
+        }
+        if draft.studio && self.disk.read(&self.disk.draft_path(&id)?)? != draft.bytes {
             return Err(CONFLICT.into());
         }
         self.verify()?;

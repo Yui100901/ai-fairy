@@ -291,9 +291,7 @@ impl Packs {
                 }
             });
             let mut plan = info.atomic(request, library, |key| {
-                Ok(pet_id.map_or([None, None], |pet| {
-                    shelf.layers_for(Some(source), pet, pack_id, key)
-                }))
+                Ok(shelf.layers_for(Some(source), pet_id.unwrap_or_default(), pack_id, key))
             })?;
             plan.catalog_revision = Some(shelf.revision());
             Ok(plan)

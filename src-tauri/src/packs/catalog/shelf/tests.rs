@@ -2,6 +2,28 @@ use super::*;
 use serde_json::json;
 use tempfile::tempdir;
 
+impl Shelf {
+    fn draft(&mut self, library: Library) -> Result<(), String> {
+        let hash = self
+            .disk
+            .read(&self.disk.draft_path(&library.id)?)
+            .ok()
+            .map(|bytes| digest(&bytes));
+        self.save_document(
+            Document {
+                library,
+                bindings: vec![],
+            },
+            hash.as_deref(),
+        )
+        .map(|_| ())
+    }
+    fn validate(&mut self, id: &str) -> Result<Review, String> {
+        let packs = Packs::new(self.disk.root.parent().unwrap().to_owned());
+        self.validate_document(id, &packs, None)
+    }
+}
+
 fn sample() -> Library {
     serde_json::from_str(include_str!(
         "../../../../../schemas/ai-fairy-actions-v1.sample.json"
