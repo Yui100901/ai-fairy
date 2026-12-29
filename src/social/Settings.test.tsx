@@ -32,6 +32,18 @@ const pick = (label: string, value: string) => fireEvent.change(screen.getByLabe
 const click = (name: string) => fireEvent.click(screen.getByText(name))
 const submit = async () => { await act(async () => { click('保存互动设置') }) }
 
+it('opts each pet into local strokes separately from gaze and movement', async () => {
+  const { save, value } = setup()
+  expect(screen.getByLabelText<HTMLInputElement>('轻抚与挠痒').checked).toBe(false)
+  click('轻抚与挠痒')
+  pick('精灵偏好', pets[1]!.id)
+  expect(screen.getByLabelText<HTMLInputElement>('轻抚与挠痒').checked).toBe(false)
+  await submit()
+  expect(save).toHaveBeenCalledWith({
+    ...value.config, pets: { [pets[0]!.id]: { ...standard, caress: true } },
+  })
+})
+
 it('keeps independent choices across pet switches and never grants movement through a capability', async () => {
   const { save, value } = setup()
   expect(screen.queryByText('会飞')).toBeNull()

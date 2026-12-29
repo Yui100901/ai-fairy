@@ -292,6 +292,7 @@ pub(crate) async fn manage_pair(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Mine {
+    muted: bool,
     prefs: Preferences,
     ability: Option<Ability>,
     pause_until: i64,
@@ -306,10 +307,12 @@ pub(crate) fn my_life(window: WebviewWindow) -> Result<Mine, String> {
         .social_identity(owner)
         .ok_or("精灵已失效")?;
     let id = owner.as_str();
+    let muted = crate::follow::muted(window.app_handle());
     let state = window.state::<Life>();
     let state = state.lock().unwrap();
     let c = &state.config;
     Ok(Mine {
+        muted,
         prefs: Preferences {
             desktop_rhythm: cfg!(target_os = "windows") && c.prefs(id).desktop_rhythm,
             ..c.prefs(id)

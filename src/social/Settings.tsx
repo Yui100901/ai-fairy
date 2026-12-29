@@ -15,7 +15,7 @@ const labels = {
   paused: '暂停这只的互动', fixed: '固定位置', initiate: '主动邀请', respond: '回应伙伴',
   move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
   desktopRhythm: '在 Windows 桌面估算打字节奏',
-  gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱',
+  caress: '轻抚与挠痒', gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱',
 } satisfies Record<Exclude<keyof Preferences, 'temperament'>, string>
 
 const recent: Record<string, string> = {
@@ -202,7 +202,8 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
           pet={pet} value={config.abilities[pet.id] ?? abilityFor(pet)}
           change={ability => change({ abilities: { ...config.abilities, [pet.id]: ability } })} />}
         <h4>与你互动</h4>
-        {toggles('gaze', 'flee', 'typing', 'escape')}
+        {toggles('gaze', 'flee', 'typing', 'escape', 'caress')}
+        {pref.caress && <p>松开鼠标，在原件头顶或身体上来回轻划。仅在当前窗口内识别，不保存轨迹。</p>}
         <p>「跟着敲键盘」仅响应小屋内普通文本框和搜索框的匿名节奏。按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>
         {value.desktopRhythm === true && <>
           {toggles('desktopRhythm')}
