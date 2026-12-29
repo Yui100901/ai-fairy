@@ -11,7 +11,7 @@ type Cast = { pets: Profile[]; occupied: string[]; reduced: boolean; close: () =
 
 export function DuetStage({ pets, occupied, reduced, close }: Cast) {
   const modal = useRef<HTMLDialogElement>(null)
-  const [actors, setActors] = useState(() => pets.filter(p => !occupied.includes(p.id)).slice(0, 2).map(p => p.id))
+  const [actors] = useState(() => pets.filter(p => !occupied.includes(p.id)).slice(0, 2).map(p => p.id))
   const [index, select] = useState(0)
   const [a, b] = actors.map(id => pets.find(p => p.id === id))
   const motion = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)'), [])
@@ -38,14 +38,7 @@ export function DuetStage({ pets, occupied, reduced, close }: Cast) {
       <button type="button" aria-label="关闭小剧场" onClick={close}>×</button>
     </div>
     <div className="duet-choices">
-      {actors.map((id, side) => <label key={side}>精灵 {side + 1}
-        <select value={id} onChange={e => setActors(actors.map((v, i) => side === i ? e.target.value : v))}>
-          {!pets.some(p => p.id === id) && <option value={id}>重新选择</option>}
-          {pets.map(p => <option key={p.id} value={p.id} disabled={actors[1 - side] === p.id || occupied.includes(p.id)}>
-            {petLabel(p, pets)}
-          </option>)}
-        </select>
-      </label>)}
+      {[a, b].map((pet, side) => <span key={side}>精灵 {side + 1} · <bdi>{pet ? petLabel(pet, pets) : '已离场'}</bdi></span>)}
       <label>短剧
         <select value={index} onChange={e => select(Number(e.target.value))}>
           {stories.map(([title], i) => <option key={title} value={i}>{title}</option>)}
@@ -53,7 +46,7 @@ export function DuetStage({ pets, occupied, reduced, close }: Cast) {
       </label>
     </div>
     {available ? <Production key={key} pair={[a, b]} story={stories[index]!} reduced={reduced || quiet} />
-      : <p role="status">演出已停止。请重新选择两只空闲精灵。</p>}
+      : <p role="status">演出已停止。请回到动作演示重新选择两只空闲精灵。</p>}
   </dialog>
 }
 

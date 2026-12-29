@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { demoAction, openDemo } from './demoHelpers'
 import { Workbench } from '../src/App'
 import type { Desktop } from '../src/desktop'
 import { usePaper } from '../src/play/Paper'
@@ -147,12 +148,15 @@ it('holds the nap, account-free chat and settings against a stable id across a r
   const label = first.name + ' · ' + shortId(first.id)
   const card = () => within(screen.getByRole('article', { name: label }))
   await screen.findByRole('article', { name: label })
-  fireEvent.click(card().getByText('打个盹'))
+  openDemo()
+  expect(screen.getByRole('checkbox', { name: '选择' + label, checked: true })).toBeTruthy()
+  demoAction('打个盹')
+  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
   await click('新建与管理精灵')
   const item = within(screen.getByRole('listitem', { name: label }))
   await act(async () => { fireEvent.click(item.getByText('下移')) })
   expect(screen.getAllByRole('article')[1]?.dataset.petId).toBe(first.id)
-  expect(card().getByText('叫醒')).toBeTruthy()
+  expect(card().getByText('呼噜呼噜…')).toBeTruthy()
   fireEvent.click(card().getByText('聊天'))
   expect(screen.getByLabelText('写给' + label)).toBeTruthy()
   expect(screen.queryByText('打开原应用')).toBeNull()

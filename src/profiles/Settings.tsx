@@ -4,6 +4,7 @@ import './settings.css'
 
 const destinations = [
   ['companions', '我的精灵'],
+  ['demo', '动作演示'],
   ['play', '互动与旅行'],
   ['conversation', '对话设置'],
   ['voice', '语音设置'],

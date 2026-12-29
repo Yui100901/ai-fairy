@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { demoAction, openDemo } from '../../tests/demoHelpers'
 import { mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { mark } from '../../scripts/work-signal.mjs'
 import { FloatingPet, Workbench } from '../App'
 import { pets } from '../preview/model'
 import { defaults } from '../profiles/model'
-import { WorkPanel, type WorkApi } from './WorkPanel'
+import { useWork, WorkDemo, WorkPanel, type WorkApi } from './WorkPanel'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke }))
@@ -120,6 +121,103 @@ it('revokes a delayed open and clears a live task on rebind or account epoch cha
   expect((screen.getByLabelText('小白 工作状态联动') as HTMLInputElement).checked).toBe(false)
 })
 
+it('simulates a shared task only for an opted-in cast and revokes access on disable or rebind', async () => {
+  const roster = defaults().pets
+  function Harness({ count = 2, epoch = 0, disabled = false }) {
+    const work = useWork()
+    return <>
+      <WorkPanel pets={roster} epochs={{ codex: epoch }} change={work.change} demo={work.demo} />
+      <WorkDemo pets={roster.slice(0, count)} demo={work.demo} disabled={disabled} />
+    </>
+  }
+  const ui = render(<Harness />)
+  fireEvent.click(screen.getByText('工作状态联动'))
+  const task = screen.getByLabelText('模拟任务') as HTMLSelectElement
+  const busy = screen.getByRole('button', { name: '忙碌' }) as HTMLButtonElement
+  const other = () => within(screen.getByLabelText('星星 工作状态')).getByRole('status')
+  expect(task.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('小白 状态来源'), { target: { value: 'demo' } })
+  toggle()
+  expect(busy.disabled).toBe(true)
+  fireEvent.click(busy)
+  expect(row().getByRole('status').textContent).toContain('待机')
+  fireEvent.change(screen.getByLabelText('星星 状态来源'), { target: { value: 'demo' } })
+  fireEvent.click(screen.getByLabelText('星星 工作状态联动'))
+  expect(task.disabled).toBe(false)
+  fireEvent.click(busy)
+  expect(row().getByRole('status').textContent).toContain('模拟状态 · 忙碌')
+  expect(other().textContent).toContain('模拟状态 · 忙碌')
+  ui.rerender(<Harness count={1} />)
+  fireEvent.change(task, { target: { value: '2' } })
+  fireEvent.click(screen.getByRole('button', { name: '等待' }))
+  expect(row().getByRole('status').textContent).toContain('模拟状态 · 等待')
+  expect(other().textContent).toContain('模拟状态 · 忙碌')
+  await tick(1)
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  expect(row().getByRole('status').textContent).toContain('模拟状态 · 忙碌')
+  ui.rerender(<Harness disabled />)
+  expect(busy.disabled).toBe(true)
+  ui.rerender(<Harness count={0} />)
+  expect(busy.disabled).toBe(true)
+  ui.rerender(<Harness />)
+  expect(busy.disabled).toBe(false)
+  toggle()
+  expect(busy.disabled).toBe(true)
+  toggle()
+  expect(busy.disabled).toBe(false)
+  ui.rerender(<Harness epoch={1} />)
+  expect(busy.disabled).toBe(true)
+  expect(row().queryByRole('status')).toBeNull()
+  expect(other().textContent).toContain('模拟状态 · 忙碌')
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+it('keeps simulated results in the selected cast and preserves invitations from real work', async () => {
+  const change = vi.fn()
+  const api = {
+    open: vi.fn(async () => 'lease'),
+    poll: vi.fn(async () => [{ task: 1, kind: 'done', at: t }]),
+    close: vi.fn(async () => {}),
+  }
+  render(<WorkPanel pets={defaults().pets} epochs={{}} api={api} change={change} />)
+  fireEvent.click(screen.getByText('工作状态联动'))
+  const source = screen.getByLabelText('小白 状态来源')
+  fireEvent.change(source, { target: { value: 'demo' } })
+  toggle()
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  expect(change).toHaveBeenLastCalledWith('codex', 'done')
+  toggle()
+  fireEvent.change(source, { target: { value: 'local' } })
+  await act(async () => { toggle() })
+  expect(change).toHaveBeenLastCalledWith('codex', 'done', true)
+})
+
+it('never treats a live subscription as a simulation target', async () => {
+  const api = {
+    open: vi.fn(async () => 'lease'),
+    poll: vi.fn(async () => []),
+    close: vi.fn(async () => {}),
+  }
+  function Harness() {
+    const work = useWork()
+    const pets = defaults().pets.slice(0, 1)
+    return <>
+      <WorkPanel pets={pets} epochs={{}} api={api} change={work.change} demo={work.demo} />
+      <WorkDemo pets={pets} demo={work.demo} />
+    </>
+  }
+  render(<Harness />)
+  fireEvent.click(screen.getByText('工作状态联动'))
+  await act(async () => { toggle() })
+  const busy = screen.getByRole('button', { name: '忙碌' }) as HTMLButtonElement
+  expect(busy.disabled).toBe(true)
+  fireEvent.click(busy)
+  expect(row().getByRole('status').textContent).toContain('等待事件 · 待机')
+  expect(api.open).toHaveBeenCalledOnce()
+  expect(api.poll).toHaveBeenCalledOnce()
+  expect(invoke).not.toHaveBeenCalled()
+})
+
 it('yields simulation to touch, drag and recording, then resumes only unexpired work', async () => {
   const channels = new Set<Bus>()
   const messages: unknown[] = []
@@ -148,11 +246,12 @@ it('yields simulation to touch, drag and recording, then resumes only unexpired 
   fireEvent.click(screen.getByText('工作状态联动'))
   fireEvent.change(screen.getByLabelText('小白 状态来源'), { target: { value: 'demo' } })
   toggle()
-  fireEvent.click(row().getByText('忙碌'))
+  expect(screen.queryByRole('button', { name: '忙碌' })).toBeNull()
   expect(row().getByRole('status').textContent).toContain('模拟状态')
+  openDemo()
+  demoAction('忙碌')
   expect(message()).toContain('工作进行中')
-  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
-  fireEvent.click(card().getByText('摸摸头'))
+  demoAction('摸摸头')
   expect(card().getByRole('status').textContent).toBe('再摸一下！')
   await tick(2500)
   expect(message()).toContain('工作进行中')

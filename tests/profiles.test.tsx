@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { demoAction, openDemo, toggleDemoPet } from './demoHelpers'
 import { Workbench, FloatingPet } from '../src/App'
 import type { Desktop } from '../src/desktop'
 import { maskRows } from '../src/pet/hitMap'
@@ -84,14 +85,18 @@ it('keeps the preview separate and suppresses only the muted reminder', async ()
   fireEvent.click(screen.getByLabelText('额度提醒'))
   fireEvent.change(screen.getByLabelText('昵称'), { target: { value: '糯米' } })
   fireEvent.click(screen.getByText('保存'))
-  const pet = within(await screen.findByRole('article', { name: '糯米' }))
-  fireEvent.click(pet.getByText('模拟低额'))
+  await screen.findByRole('article', { name: '糯米' })
+  openDemo()
+  const pet = within(screen.getByRole('article', { name: '糯米' }))
+  demoAction('模拟低额')
   expect(pet.getByText('8%')).toBeTruthy()
   expect(pet.getByRole('status').textContent).toBe('')
-  fireEvent.click(pet.getByText('摸摸头'))
+  demoAction('摸摸头')
   expect(pet.getByText('再摸一下！')).toBeTruthy()
+  toggleDemoPet('星星')
+  toggleDemoPet('糯米')
   const second = within(screen.getByRole('article', { name: '星星' }))
-  fireEvent.click(second.getByText('模拟低额'))
+  demoAction('模拟低额')
   expect(second.getByText('只剩 8% 啦')).toBeTruthy()
 })
 
@@ -304,8 +309,8 @@ it('navigates desktop settings using focus and explains degraded desktop capabil
   }} />)
   const nav = within(screen.getByRole('tablist', { name: '小屋设置' }))
   for (const [name, id] of [
-    ['我的精灵', 'companions'], ['互动与旅行', 'play'], ['对话设置', 'conversation'],
-    ['语音设置', 'voice'], ['提醒与状态', 'alerts'], ['通用设置', 'general'],
+    ['我的精灵', 'companions'], ['动作演示', 'demo'], ['互动与旅行', 'play'],
+    ['对话设置', 'conversation'], ['语音设置', 'voice'], ['提醒与状态', 'alerts'], ['通用设置', 'general'],
   ] as const) {
     const tab = nav.getByRole('tab', { name })
     expect(tab.getAttribute('aria-controls')).toBe(id)

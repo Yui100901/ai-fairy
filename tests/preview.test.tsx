@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { demoAction, openDemo, toggleDemoPet } from './demoHelpers'
 import { FloatingPet, Workbench } from '../src/App'
 import type { Desktop } from '../src/desktop'
 import {
@@ -54,21 +55,29 @@ it('replays 35 → 8 → 8 → 85 without a duplicate or an invented zero', () =
 it('keeps quota demos, reactions and naps local to the selected pet', () => {
   vi.useFakeTimers()
   render(<Workbench />)
-  const white = within(screen.getByRole('article', { name: '小白' }))
-  const star = within(screen.getByRole('article', { name: '星星' }))
   expect(screen.queryByText('召唤到桌面')).toBeNull()
-  fireEvent.click(star.getByText('打个盹'))
-  fireEvent.click(white.getByText('模拟低额'))
+  openDemo('星星')
+  toggleDemoPet('小白')
+  demoAction('打个盹')
+  toggleDemoPet('小白')
+  toggleDemoPet('星星')
+  demoAction('模拟低额')
+  toggleDemoPet('星星')
+  const white = within(screen.getByRole('article', { name: '小白' }))
+  const star = () => within(screen.getByRole('article', { name: '星星' }))
   expect(white.getByText('只剩 8% 啦')).toBeTruthy()
-  expect(star.getByText('35%')).toBeTruthy()
+  expect(star().getByText('35%')).toBeTruthy()
   act(() => vi.advanceTimersByTime(2200))
   expect(white.queryByText('只剩 8% 啦')).toBeNull()
   expect(white.getByText('8%')).toBeTruthy()
-  fireEvent.click(white.getByText('恢复额度'))
+  toggleDemoPet('星星')
+  demoAction('恢复额度')
+  toggleDemoPet('星星')
   expect(white.getByText('又充满活力啦！')).toBeTruthy()
-  expect(star.getByText('呼噜呼噜…')).toBeTruthy()
-  fireEvent.click(star.getByRole('button', { name: '摸摸星星的头' }))
-  expect(star.getByText('再摸一下！')).toBeTruthy()
+  expect(star().getByText('呼噜呼噜…')).toBeTruthy()
+  toggleDemoPet('小白')
+  demoAction('摸摸头')
+  expect(star().getByText('再摸一下！')).toBeTruthy()
 })
 
 it('opens two different windows and reconciles an external close', async () => {

@@ -49,7 +49,7 @@ node scripts/generate-test-pack.mjs --minimal --lines --persona --behavior
 | 场景 | 触发时机 | 未指定动作时 |
 | --- | --- | --- |
 | 召唤 `summon` | 从收起变为显示，一次出场选一句 | 开心 `happy` |
-| 摸头 `head` | 小屋卡片或浮窗摸头 | 摸头 `touched` |
+| 摸头 `head` | 在小屋「动作演示」中演示摸头，或点击桌面精灵的头部 | 摸头 `touched` |
 | 空闲 `idle` | 已召唤且空闲，默认 90 秒，可填 10–3600 秒，0 关闭 | 待机 `idle` |
 | 玩耍 `play` | 浮窗玩耍互动 | 玩耍 `playing` |
 | 落地 `land` | 浮窗拖动后放下 | 开心 `happy` |

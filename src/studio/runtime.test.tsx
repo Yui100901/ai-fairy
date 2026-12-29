@@ -2,6 +2,7 @@
 import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { demoAction, openDemo } from '../../tests/demoHelpers'
 import { FloatingPet } from '../pet/FloatingPet'
 import { Workbench } from '../App'
 import { pets } from '../preview/model'
@@ -199,9 +200,10 @@ it('uses the saved slot and a single system voice for both a cabin card and its 
   await advance()
   expect(within(desktop.container).getByText('summon 台词')).toBeTruthy()
   expect(speak).toHaveBeenCalledOnce()
-  fireEvent.click(card.getByText('摸摸头'))
+  openDemo()
+  demoAction('摸摸头')
   await advance()
-  expect(card.getByText('head 台词')).toBeTruthy()
+  expect(within(screen.getByRole('article', { name: '小白' })).getByText('head 台词')).toBeTruthy()
   expect(within(desktop.container).getByText('head 台词')).toBeTruthy()
   expect(speak.mock.calls.map(([utterance]) => utterance.text)).toEqual(['summon 台词', 'head 台词'])
   main.rerender(<Workbench host={host} recording />)

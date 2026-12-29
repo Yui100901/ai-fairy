@@ -1,0 +1,51 @@
+.demo-heading, .demo-cast, .demo-cast label, .demo-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.action-demo { color: #45576f; font-size: 13px; }
+.demo-heading { justify-content: space-between; margin: 0 0 12px; color: #596b80; }
+.demo-heading h2 { font-size: 18px; color: #27364a; }
+.demo-cast { max-height: 145px; overflow-y: auto; padding: 3px; margin: -3px; }
+.demo-cast label {
+  flex-wrap: nowrap; background: white; border-radius: 12px; padding: 8px 12px;
+  border: 1px solid #dbe5ed; cursor: pointer; min-height: 38px; max-width: 100%;
+}
+.demo-cast input { margin: 0; accent-color: var(--accent); }
+.demo-cast label:has(:checked) { color: var(--accent); background: var(--tint); border-color: var(--track); }
+.demo-cast label:has(:disabled) { opacity: .65; cursor: default; }
+.demo-cast bdi { overflow-wrap: anywhere; }
+.demo-cast span { background: var(--accent); color: white; padding: 1px 5px; font-size: 11px; border-radius: 10px; }
+.demo-stage.room { margin-top: 14px; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.demo-stage[data-count="1"] { grid-template-columns: minmax(0, 1fr); }
+.demo-stage[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.demo-stage[data-still] .paper-ball:is(.fly, .return) { animation: none; left: 50%; }
+.demo-stage .card { border-radius: 18px; }
+.demo-stage .meadow { height: auto; min-height: 190px; padding: 10px 12px; }
+.demo-stage .identity { padding: 0; min-height: 20px; overflow-wrap: anywhere; }
+.demo-stage .touch { position: relative; width: min(152px, 100%); margin-top: 12px; }
+.demo-stage .touch canvas { max-width: 100%; height: auto !important; }
+.demo-stage .bubble { top: 33px; white-space: normal; overflow-wrap: anywhere; max-height: 70px; overflow-y: auto; }
+.demo-controls { background: white; border-radius: 18px; margin-top: 14px; padding: 16px; border: 1px solid #dfe7ee; }
+.demo-controls p, .action-demo > p { margin: 9px 0 0; color: #58697e; font-size: 12px; line-height: 1.6; }
+.demo-controls :is(button, select) {
+  font: inherit; padding: 8px 12px; border-radius: 10px; background: #ebf5f2; color: #216b5e; font-weight: 550;
+}
+.demo-controls button:disabled { opacity: .6; cursor: default; }
+.demo-controls button:hover:enabled { filter: brightness(.95); }
+.demo-controls select { border: 1px solid #d7dfeb; color: inherit; background: #f9fafc; }
+.demo-controls .demo-primary { background: #216b5e; color: white; }
+.demo-pass { display: contents; }
+.demo-controls .paper-control { margin-left: 0; border: none; }
+.demo-controls .paper-control i { display: none; }
+.demo-row + .demo-row { margin-top: 12px; }
+.demo-scenes, .demo-controls .work-demo { border-top: 1px solid #e4ebf1; padding-top: 12px; }
+.demo-scenes button { color: #584990; background: #f0edfc; }
+.demo-controls .work-demo { margin-top: 12px; }
+.demo-controls .voice-install { margin: 0; gap: 8px; }
+@media (max-width: 560px) {
+  .demo-stage.room { gap: 6px; }
+  .demo-stage .meadow { padding: 10px 6px; min-height: 140px; }
+  .demo-stage .identity { gap: 2px; flex-wrap: wrap; font-size: 12px; }
+  .demo-stage .bubble { font-size: 11px; padding: 4px 6px; top: 36px; }
+  .demo-controls { padding: 12px; }
+  .demo-controls :is(button, select) { padding: 8px 10px; }
+}
