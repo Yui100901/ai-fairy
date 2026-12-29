@@ -17,4 +17,4 @@
 
 ## 核验
 
-运行 `pnpm exec vitest run stageSession.test duetClock.test modelPlayer.test`。自动化使用虚拟时钟和受控画布，覆盖纯二维、纯三维、GLB 与 VRM 混排、交换角色、三宠接力、连续定位、超时和取消。真机帧率及 Windows WebView 中的投影和解码偏差另在 #149 记录。
+运行 `pnpm exec vitest run stageSession.test duetClock.test modelPlayer.test`。自动化使用虚拟时钟和受控画布，覆盖纯二维、纯三维、GLB 与 VRM 混排、交换角色、三宠接力、连续定位、超时和取消。展开「临时镜像与采样记录」可看最近六个标记的计划、实际提交、偏差和源时刻。手动跳转不补记跳过的标记，重播时清空。提交时刻不含系统合成与屏幕刷新耗时。真机帧率及 Windows WebView 中的投影和解码偏差另在 #149 记录。

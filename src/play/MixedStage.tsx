@@ -67,7 +67,7 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Pro
       const elapsed = Math.max(0, Math.floor(performance.now() - origin))
       if (elapsed - previous >= interval || elapsed >= score.duration) {
         previous = elapsed
-        await session.current?.seek(Math.min(elapsed, score.duration))
+        await session.current?.seek(Math.min(elapsed, score.duration), true)
         if (id !== token.current) return
         if (elapsed >= score.duration) { play(undefined); return }
       }
@@ -144,6 +144,10 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Pro
         镜像 <bdi>{petLabel(cast[pose.slot]!, cast)}</bdi> · {pose.kind.toUpperCase()}
         {pose.frame !== undefined && ' 第 ' + pose.frame + ' 帧'} · 源 {Math.round(pose.sourceMs)} ms
       </label>)}
+      {frame.measurements.map((m, i) => <p key={i}>
+        <bdi>{petLabel(cast[m.slot]!, cast)}</bdi> · {m.marker} · 目标 {m.expected} ms ·
+        提交 {Math.round(m.submitted)} ms · 偏差 {Math.round(m.submitted - m.expected)} ms · 源 {Math.round(m.source)} ms
+      </p>)}
       <p>计划 {ms} ms · 提交 {Math.round(ms + frame.delayMs)} ms · 准备耗时 {Math.round(frame.delayMs)} ms。
         此处记录同步提交时刻，实际屏幕显示延迟需另行测量。</p>
     </details>}

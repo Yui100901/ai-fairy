@@ -138,7 +138,9 @@ describe('mixed stage with a virtual clock', () => {
     expect(frames.at(-1)!.prop).toEqual({ from: { slot: 1, point: expect.any(Object) } })
     await seek(0)
     await seek(1200)
-    expect(frames.at(-1)).toEqual(frames[2])
+    expect(frames.at(-1)!.poses).toEqual(frames[2]!.poses)
+    expect(frames.at(-1)!.prop).toEqual(frames[2]!.prop)
+    expect(frames.at(-1)!.measurements.map(m => m.marker)).toEqual(['catch'])
     await seek(2000)
     expect(frames.at(-1)!.prop).toBeUndefined()
     expect(invoke.mock.calls.every(([cmd]) => ['read_pack_strip', 'read_pack_model'].includes(cmd))).toBe(true)
@@ -186,6 +188,19 @@ describe('mixed stage with a virtual clock', () => {
     expect(cueAt(run().parts[0]!, 400).frame).toEqual(8)
     expect(fixture('vrm', 'glb', 'vrm').run).toThrow('最多两块')
     expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('records the first virtual frame crossing each stop without crediting a manual jump', async () => {
+    const { frames, seek } = start('strip', 'glb')
+    await settle()
+    await seek(415, true)
+    expect(frames.at(-1)!.measurements).toEqual([
+      { slot: 0, marker: 'release', expected: 400, submitted: 415, source: 400 },
+    ])
+    await seek(1270)
+    expect(frames.at(-1)!.measurements).toHaveLength(1)
+    await seek(0)
+    expect(frames.at(-1)!.measurements).toHaveLength(0)
   })
 
   it('discards pending frames while a slow sheet loads and publishes only the latest target', async () => {
@@ -297,7 +312,7 @@ it('scrubs, replays and hides the shared preview without stale text, extra props
   expect(screen.queryByText('准备好了吗？')).toBeNull()
   await click('接住')
   expect(slider.valueAsNumber).toBe(1200)
-  expect(screen.getByText(/源 450 ms/)).toBeDefined()
+  expect(screen.getByText(/偏差 0 ms · 源 450 ms/)).toBeDefined()
   fireEvent.click(screen.getAllByRole('checkbox')[0]!)
   expect((view.container.querySelector('canvas') as HTMLCanvasElement).style.transform).toBe('scaleX(-1)')
   await click('重播')

@@ -8,6 +8,7 @@ export interface Presented {
   ms: number
   delayMs: number
   poses: PoseSample[]
+  measurements: { slot: number; marker: string; expected: number; submitted: number; source: number }[]
   prop?: { from: Anchor; flight?: Flight; to?: Anchor }
 }
 interface Box { left: number; top: number; width: number; height: number }
@@ -42,6 +43,9 @@ export function startStage(plan: StagePlan, outputs: HTMLCanvasElement[],
   const stops = plan.flights.flatMap(f => [f.from, f.to])
   const endpoints = new Map<Stop, Point>()
   const positions: (Point | undefined)[] = []
+  const measurements: Presented['measurements'] = []
+  let previous = 0
+  let automatic = false
   let ready = false
   let requestedAt = performance.now()
   const expired = () => fail('三秒内未能准备全部首帧，预演已停止。')
@@ -51,7 +55,19 @@ export function startStage(plan: StagePlan, outputs: HTMLCanvasElement[],
     if (!ready && performance.now() - requestedAt >= 3000) return expired()
     window.clearTimeout(timeout)
     ready = true
-    const frame: Presented = { ms, poses: poses.slice(), delayMs: Math.max(0, performance.now() - requestedAt) }
+    const delayMs = Math.max(0, performance.now() - requestedAt)
+    // Keep recent samples in memory only. A manual jump is not evidence of
+    // seeing earlier marks. Playback measures the first frame crossing each.
+    if (ms < previous || ms === 0) measurements.length = 0
+    for (const stop of stops) {
+      if (ms !== stop.atMs && !(automatic && previous < stop.atMs && stop.atMs < ms)) continue
+      if (ms === previous && measurements.length) continue
+      measurements.push({ slot: stop.slot, marker: stop.marker, expected: stop.atMs,
+        submitted: ms + delayMs, source: poses[stop.slot]!.sourceMs })
+      if (measurements.length > 6) measurements.shift()
+    }
+    previous = ms
+    const frame: Presented = { ms, poses: poses.slice(), delayMs, measurements: measurements.slice() }
     const flight = plan.flights.find(f => f.from.atMs <= ms && ms < f.to.atMs)
     if (flight) {
       const at = (stop: Stop) => ({ slot: stop.slot, point: endpoints.get(stop)! })
@@ -82,8 +98,9 @@ export function startStage(plan: StagePlan, outputs: HTMLCanvasElement[],
     failure(reason)
   }
 
-  async function seek(ms: number) {
+  async function seek(ms: number, playing = false) {
     if (signal.aborted || !ready) return
+    automatic = playing
     requestedAt = performance.now()
     try { await clock.seek(ms) } catch (e) { fail(message(e)) }
   }
