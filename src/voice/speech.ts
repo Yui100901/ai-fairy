@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEnvironment, type SceneEnvironment } from '../runtime/environment'
 import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import type { Line } from '../studio/model'
@@ -74,7 +75,7 @@ function lineStamp(config: TtsConfig, pet: Profile) {
   return JSON.stringify([stamp(config, pet), pet.revision, pet.appearance, pet.packId, pet.dialogue, pet.grant])
 }
 
-function playback(report: (view: View) => void) {
+function playback(report: (view: View) => void, env: SceneEnvironment) {
   let context: Context = { enabled: false, config: fallback }
   let waiting: Entry[] = []
   let active: Task | undefined
@@ -96,8 +97,8 @@ function playback(report: (view: View) => void) {
   }
 
   function valid(entry: Entry) {
-    if (!context.enabled || recording || document.hidden) return false
-    if (entry.kind === 'line' && active?.phase !== 'playing' && Date.now() >= entry.expires) return false
+    if (!context.enabled || recording || !env.visible()) return false
+    if (entry.kind === 'line' && active?.phase !== 'playing' && env.now() >= entry.expires) return false
     if ('load' in entry) {
       if (!window.AudioContext) return false
       if (entry.kind === 'preview') return true
@@ -111,7 +112,7 @@ function playback(report: (view: View) => void) {
 
   function retire(task: Task, cancel: boolean) {
     active = undefined
-    window.clearTimeout(task.timer)
+    env.cancel(task.timer)
     try { task.release?.(cancel) } catch { /* A closed audio device cannot block the queue. */ }
   }
 
@@ -135,7 +136,7 @@ function playback(report: (view: View) => void) {
       next()
     }
     const task: Task = {
-      entry, phase: 'synthesizing', timer: window.setTimeout(timeout, entry.kind === 'line' ? entry.expires - Date.now() : 90_000),
+      entry, phase: 'synthesizing', timer: env.delay(timeout, entry.kind === 'line' ? entry.expires - env.now() : 90_000),
       current() {
         if (active !== task) return false
         if (valid(task.entry)) return true
@@ -144,8 +145,8 @@ function playback(report: (view: View) => void) {
       },
       playing() {
         if (active !== task) return
-        window.clearTimeout(task.timer)
-        task.timer = window.setTimeout(timeout, 610_000)
+        env.cancel(task.timer)
+        task.timer = env.delay(timeout, 610_000)
         task.phase = 'playing'
         publish()
       },
@@ -215,7 +216,7 @@ function playback(report: (view: View) => void) {
   // a preview draft. Pick one available source before initiating any I/O.
   function line(pet: Profile, libraryId: string, item: Line, readAudio: (token: string) => Promise<ArrayBuffer>,
     expires = Infinity) {
-    if (waiting.length || recording || !context.enabled || document.hidden || expires <= Date.now()) return
+    if (waiting.length || recording || !context.enabled || !env.visible() || expires <= env.now()) return
     if (active && (active.entry.kind !== 'line' || !active.entry.idle || item.scene === 'idle')) return
     const saved = context.pets ? context.pets.find(p => p.id === pet.id) : pet
     if (!saved?.enabled || saved.revision !== pet.revision || saved.generation !== pet.generation) return
@@ -233,7 +234,7 @@ function playback(report: (view: View) => void) {
     const base = {
       key: newKey(), name: saved.name, owner: saved.id, standalone: context.pets ? undefined : saved,
       stamp: lineStamp(context.config, saved), volume: params.volume,
-      idle: item.scene === 'idle', expires: Math.min(expires, Date.now() + 6000),
+      idle: item.scene === 'idle', expires: Math.min(expires, env.now() + 6000),
     }
     if (audio && (mode === 'audio' || mode === 'preferAudio' || (mode === 'preferTts' && !canSpeak))) {
       waiting.push({ ...base, kind: 'line', load: () => readAudio(audio) })
@@ -253,7 +254,7 @@ function playback(report: (view: View) => void) {
       failure = { message, owner: pet?.id, preview: !!preview }
       publish()
     }
-    if (!context.enabled || recording || document.hidden) return reject('当前已静音或正在录音，暂时无法朗读。')
+    if (!context.enabled || recording || !env.visible()) return reject('当前已静音或正在录音，暂时无法朗读。')
     if (key && (active?.entry.key === key || waiting.some(e => e.key === key))) return
     const limit = preview ? 200 : 8000
     if (!text.trim() || text.length > 2 * limit || [...text].length > limit) {
@@ -299,21 +300,22 @@ function playback(report: (view: View) => void) {
 export function useSpeech(enabled: boolean, config: TtsConfig = fallback, pets?: Profile[], api?: TtsApi) {
   const voices = useLocalVoices(enabled)
   const [view, report] = useState(idle)
-  const [queue] = useState(() => playback(report))
+  const env = useEnvironment()
+  const queue = useMemo(() => playback(report, env), [env])
   useLayoutEffect(() => { queue.configure({ enabled, config, pets, api }) }, [enabled, config, pets, api, queue])
   useLayoutEffect(() => {
     const stop = () => queue.controls.stop()
-    const hidden = () => { if (document.hidden) stop() }
-    document.addEventListener('visibilitychange', hidden)
+    const hidden = () => { if (!env.visible()) stop() }
+    const unwatch = env.watch(hidden)
     document.addEventListener('freeze', stop)
     window.addEventListener('pagehide', stop)
     return () => {
-      document.removeEventListener('visibilitychange', hidden)
+      unwatch()
       document.removeEventListener('freeze', stop)
       window.removeEventListener('pagehide', stop)
       queue.configure({ enabled: false, config: fallback })
     }
-  }, [queue])
+  }, [queue, env])
 
   function options(pet: Profile) {
     if (!enabled) return { available: false, hint: '' }

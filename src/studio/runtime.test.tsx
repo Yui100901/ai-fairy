@@ -12,6 +12,8 @@ import { defaultTts } from '../voice/tts'
 import { studioApi } from './api'
 import { defaultStudio, type Library, type Line, type Scene, type StudioApi } from './model'
 import { useLines } from './runtime'
+import { pageEnvironment, RuntimeEnvironment } from '../runtime/environment'
+import { useSingleScene } from '../runtime/presenter'
 import { linePicker } from './scenes'
 
 vi.mock('../pet/groupFrames', () => ({
@@ -384,4 +386,83 @@ it('sends a single action and no line or voice to the floating view when all boo
   expect(Channel.sent.filter(data => (data as { type?: string }).type === 'show')).toHaveLength(1)
   expect(loadBook).not.toHaveBeenCalled()
   expect(line).not.toHaveBeenCalled()
+})
+
+it('runs every scene with the same choices in the house and in a single-window host', async () => {
+  const { pet, options } = fixture()
+  const env = {
+    ...pageEnvironment, random: () => 0.9,
+    channel: () => undefined, visible: () => true,
+  }
+  const line = vi.fn()
+  const spoken = vi.fn()
+  const wrapper = ({ children }: { children: React.ReactNode }) =>
+    <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>
+  const house = renderHook(() => {
+    const speech = useSpeech(true, options.tts, [pet])
+    return useLines({ ...options, pets: [pet], speech: { ...speech, line } })
+  }, { wrapper })
+  const target = { pet, open: true, blocked: false, libraryId: library.id }
+  const single = renderHook(() => useSingleScene({
+    speech: { phase: 'idle', line: spoken, stopLine: vi.fn() },
+    voiceRevision: options.tts.revision, api: options.api, muted: false, busy: false,
+  }, target), { wrapper })
+  await advance()
+  for (const scene of ['summon', 'head', 'play', 'land', 'idle'] as const) {
+    if (scene === 'idle') await advance(10_000)
+    else if (scene !== 'summon') {
+      await act(async () => {
+        house.result.current.trigger(pet.id, scene)
+        single.result.current.trigger(scene)
+      })
+    }
+    expect(single.result.current.cue?.message).toBe(scene + ' 台词')
+    expect(single.result.current.cue).toEqual(house.result.current.cues[pet.id])
+  }
+  expect(spoken).toHaveBeenCalledTimes(5)
+  expect(spoken.mock.calls.map(c => c[2])).toEqual(line.mock.calls.map(c => c[2]))
+  house.unmount()
+  single.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('uses the floating owner visibility, deduplicates delivery and releases the local bridge', async () => {
+  const { pet, options, line } = fixture()
+  let visible = true
+  const listeners = new Set<() => void>()
+  const env = {
+    ...pageEnvironment, visible: () => visible,
+    watch(change: () => void) { listeners.add(change); return () => { listeners.delete(change) } },
+    channel: () => new BroadcastChannel('standalone-test'),
+  }
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  const stopLine = vi.fn()
+  const api = { loadBook: options.api!.loadBook, readAudio: options.api!.readAudio }
+  const window = new BroadcastChannel('standalone-test')
+  const setup = renderHook(() => useSingleScene({
+    speech: { phase: 'idle', line, stopLine }, voiceRevision: 1, muted: false, busy: false, api,
+  }, { pet, open: true, blocked: false, libraryId: library.id }), {
+    wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
+  })
+  await advance()
+  expect(line).toHaveBeenCalledOnce()
+  const head = { type: 'gesture', scene: 'head', member: 0, eventId: 'event-1' }
+  await act(async () => window.postMessage(head))
+  await act(async () => window.postMessage(head))
+  expect(line).toHaveBeenCalledTimes(2)
+  visible = false
+  act(() => listeners.forEach(fn => fn()))
+  expect(setup.result.current.cue).toBeUndefined()
+  expect(stopLine).toHaveBeenCalledWith(pet.id)
+  await advance(60_000)
+  visible = true
+  act(() => listeners.forEach(fn => fn()))
+  await advance(9999)
+  expect(line).toHaveBeenCalledTimes(2)
+  await advance(1)
+  expect(line).toHaveBeenCalledTimes(3)
+  setup.unmount()
+  window.close()
+  expect(listeners.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
 })
