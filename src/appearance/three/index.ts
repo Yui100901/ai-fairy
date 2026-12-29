@@ -7,6 +7,7 @@ import { resources, stage } from './stage'
 
 export interface Scene {
   readonly animated: boolean
+  project?(name: string): { x: number; y: number } | undefined
   update(action: Action, settings?: PlaybackSettings, reduced?: boolean): void
   draw(edge: number, deltaSeconds: number, physics?: boolean, gaze?: Gaze): HTMLCanvasElement
   stats(): Parameters<typeof resourceSnapshot>[1]
@@ -53,6 +54,7 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
     signal?.addEventListener('abort', dispose, { once: true })
     scene.update('idle')
     return {
+      project: name => disposed ? undefined : scene.project(name),
       get animated() { return !disposed && scene.animated },
       update(action, settings, reduced) {
         if (!disposed) scene.update(action, settings, reduced)
