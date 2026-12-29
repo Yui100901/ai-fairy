@@ -1,0 +1,202 @@
+{
+  "format": "ai-fairy-actions",
+  "version": 1,
+  "id": "contract",
+  "revision": 1,
+  "atoms": [
+    {
+      "id": "picnic:bite",
+      "name": "咬一口",
+      "tags": [
+        "原子",
+        "单宠"
+      ],
+      "entries": [
+        "demo",
+        "shortcut",
+        "rule"
+      ],
+      "broadcast": true,
+      "durationMs": 1200,
+      "markers": [],
+      "fallback": "core:playing"
+    },
+    {
+      "id": "core:playing",
+      "name": "玩耍",
+      "tags": [
+        "内置"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "durationMs": 800,
+      "markers": []
+    },
+    {
+      "id": "duet:pass",
+      "name": "传纸团",
+      "tags": [
+        "交接",
+        "双宠"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "durationMs": 1200,
+      "markers": [
+        {
+          "id": "handoff",
+          "atMs": 900
+        }
+      ]
+    }
+  ],
+  "composites": [
+    {
+      "id": "picnic:snack",
+      "name": "午后小点心",
+      "tags": [
+        "单宠"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 1,
+      "segments": [
+        {
+          "id": "snack",
+          "startMs": 0,
+          "durationMs": 2600,
+          "steps": [
+            {
+              "id": "bite",
+              "atMs": 0,
+              "durationMs": 1200,
+              "kind": "body",
+              "action": "picnic:bite",
+              "slot": 0
+            },
+            {
+              "id": "cookie",
+              "atMs": 200,
+              "durationMs": 800,
+              "kind": "prop",
+              "slot": 0
+            },
+            {
+              "id": "wave",
+              "atMs": 1400,
+              "durationMs": 900,
+              "kind": "body",
+              "action": "core:playing",
+              "slot": 0
+            },
+            {
+              "id": "line",
+              "atMs": 1400,
+              "durationMs": 1200,
+              "kind": "dialogue",
+              "slot": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "duet:pass-paper",
+      "name": "双宠传纸团",
+      "tags": [
+        "双宠",
+        "交接"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 2,
+      "segments": [
+        {
+          "id": "pass",
+          "startMs": 0,
+          "durationMs": 2000,
+          "steps": [
+            {
+              "id": "give",
+              "atMs": 0,
+              "durationMs": 900,
+              "kind": "body",
+              "action": "duet:pass",
+              "slot": 0
+            },
+            {
+              "id": "receive",
+              "atMs": 900,
+              "durationMs": 1200,
+              "kind": "body",
+              "action": "duet:pass",
+              "slot": 1,
+              "marker": "handoff"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "relay:three",
+      "name": "三宠接力",
+      "tags": [
+        "三宠",
+        "接力"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 3,
+      "segments": [
+        {
+          "id": "relay",
+          "startMs": 0,
+          "durationMs": 3600,
+          "steps": [
+            {
+              "id": "a",
+              "atMs": 0,
+              "durationMs": 1200,
+              "kind": "body",
+              "action": "duet:pass",
+              "slot": 0
+            },
+            {
+              "id": "b",
+              "atMs": 1200,
+              "durationMs": 1200,
+              "kind": "body",
+              "action": "duet:pass",
+              "slot": 1
+            },
+            {
+              "id": "c",
+              "atMs": 2400,
+              "durationMs": 1200,
+              "kind": "body",
+              "action": "duet:pass",
+              "slot": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "picnic:arrive",
+      "name": "到达时点心",
+      "entries": [
+        "rule"
+      ],
+      "event": "pet.arrive",
+      "action": "picnic:snack",
+      "priority": 10
+    }
+  ]
+}
