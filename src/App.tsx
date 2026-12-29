@@ -1,4 +1,5 @@
 import { ChatSettings } from './panels/chat/settings'
+import { CoveredPreviews } from './appearance/previewVisibility'
 import { FairyStudio } from './studio/Workbench'
 import type { StudioApi } from './studio/model'
 import type { Behavior } from './wardrobe/Preview'
@@ -302,6 +303,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
       </div>
       <ConfigNotice {...profiles} />
+      <CoveredPreviews.Provider value={studioOpen || !!editing}>
       {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
         edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host} />}
       {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
@@ -382,6 +384,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         pets={access.targets} focus={access.focus} onClose={access.close} onSelect={access.open}
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
+      </CoveredPreviews.Provider>
       {studioOpen && <FairyStudio create={profiles.create} patch={profiles.patch} studio={studio} pets={pets} api={host?.studio}
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}

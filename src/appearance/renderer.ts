@@ -31,6 +31,7 @@ export interface Selection {
 }
 
 export interface RenderContext extends Viewport {
+  thumbnail?: boolean
   canvas: HTMLCanvasElement
   appearance: Builtin
   pose: VisualInput['pose']
@@ -133,6 +134,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           events.invalidate()
         },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
+        thumbnail: purpose === 'preview' && input.target === 'chat',
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
         modelSettings: kind === 'pack' && input.modelSettings?.packId === packId ? input.modelSettings : undefined,
         candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
