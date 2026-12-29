@@ -35,6 +35,9 @@
   position: absolute;
   top: 2px;
   max-width: calc(100% - 6px);
+  max-height: calc(100% - 4px);
+  overflow: hidden;
+  overflow-wrap: anywhere;
   padding: 3px 10px;
   color: var(--accent);
   background: #fff;

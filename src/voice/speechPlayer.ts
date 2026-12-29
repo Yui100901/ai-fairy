@@ -55,6 +55,11 @@ const errors = {
   ttsTooLong: '朗读内容超出长度限制，请缩短文本。',
 }
 
+export function ttsFailure(error: unknown): string {
+  return typeof error === 'string' && Object.hasOwn(errors, error)
+    ? errors[error as keyof typeof errors] : '语音合成失败，请检查服务配置。'
+}
+
 export interface Events {
   current: () => boolean
   playing: () => void
@@ -87,9 +92,14 @@ export function speakLocal(text: string, params: Required<Params>, events: Event
   } catch { failed() }
 }
 
-// A single in-memory audio graph per active HTTP task. Decode the verified
-// response directly, without making a file, object URL or second request.
-export async function speakRemote(api: TtsApi, request: Request, volume: number, events: Events) {
+export function speakRemote(api: TtsApi, request: Request, volume: number, events: Events) {
+  return playAudio(() => api.synthesize(request), volume, events, () => api.cancel(request.requestId))
+}
+
+// Decode verified bytes directly, whether from the installed book, a
+// temporary studio sample, or a single cancellable HTTP request.
+export async function playAudio(load: () => Promise<ArrayBuffer>, volume: number, events: Events,
+  cancelRequest?: () => Promise<void>) {
   let audio: AudioContext
   try { audio = new AudioContext() }
   catch { return events.finish('此环境无法播放合成音频，请检查系统音频设备。') }
@@ -97,7 +107,7 @@ export async function speakRemote(api: TtsApi, request: Request, volume: number,
   let gain: GainNode | undefined
   let pending = false
   events.release = cancel => {
-    if (cancel && pending) void api.cancel(request.requestId).catch(() => {})
+    if (cancel && pending) void cancelRequest?.().catch(() => {})
     if (source) {
       source.onended = null
       try { source.stop() } catch { /* Already ended or not started. */ }
@@ -112,10 +122,9 @@ export async function speakRemote(api: TtsApi, request: Request, volume: number,
     if (!events.current()) return
     let data: ArrayBuffer
     pending = true
-    try { data = await api.synthesize(request) }
+    try { data = await load() }
     catch (error) {
-      if (events.current()) events.finish(typeof error === 'string' && Object.hasOwn(errors, error)
-        ? errors[error as keyof typeof errors] : '语音合成失败，请检查服务配置。')
+      if (events.current()) events.finish(cancelRequest ? ttsFailure(error) : '读取语音文件失败。')
       return
     } finally { pending = false }
     if (!events.current()) return

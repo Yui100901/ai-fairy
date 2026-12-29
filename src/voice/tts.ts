@@ -58,6 +58,7 @@ export interface PreviewRequest {
   change?: Change
 }
 export interface Request {
+  line?: { libraryId: string; id: string }
   params: Required<Params>
   requestId: string
   serviceId: string

@@ -4,6 +4,7 @@ mod decode;
 mod export;
 mod importers;
 mod legacy;
+pub mod lines;
 mod model;
 mod normalize;
 mod playback;
@@ -95,6 +96,10 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
         "hasAudio",
         &info.assets.values().any(|a| a.audio().is_some()),
     )?;
+    if let Some(index) = &info.lines {
+        map.serialize_entry("lineCount", &index.count)?;
+        map.serialize_entry("lineAudioCount", &index.clips.len())?;
+    }
     map.serialize_entry("hasPoster", &info.poster.is_some())?;
     map.serialize_entry("warnings", &info.warnings)?;
     map.serialize_entry("regions", &info.regions)?;
@@ -132,6 +137,7 @@ struct Pending {
 pub struct Packs {
     dir: PathBuf,
     pending: Mutex<Option<Arc<Pending>>>,
+    drafts: Mutex<BTreeMap<String, lines::Clip>>,
     exiting: AtomicBool,
 }
 
@@ -231,7 +237,11 @@ pub async fn list_packs(
 // Pick the parent natively. No renderer-supplied output paths, overwrite
 // prompts or access to unrelated files inside the selected directory.
 #[tauri::command]
-pub async fn export_pack(window: WebviewWindow, pack_id: String) -> Result<Option<String>, String> {
+pub async fn export_pack(
+    window: WebviewWindow,
+    pack_id: String,
+    library_id: Option<String>,
+) -> Result<Option<String>, String> {
     main_only(window.label())?;
     if !window.state::<Packs>().contains(&pack_id) {
         return Err(BROKEN.into());
@@ -247,7 +257,11 @@ pub async fn export_pack(window: WebviewWindow, pack_id: String) -> Result<Optio
             return Ok(None);
         };
         let path = folder.into_path().map_err(|_| "仅支持本地目录")?;
-        window.state::<Packs>().export(&pack_id, &path).map(Some)
+        let library_id = library_id.or_else(|| window.state::<Profiles>().default_book(&pack_id));
+        window
+            .state::<Packs>()
+            .export_with(&pack_id, &path, library_id.as_deref())
+            .map(Some)
     })
     .await
     .map_err(|_| "无法导出角色包。")?

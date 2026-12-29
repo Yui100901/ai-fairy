@@ -1,0 +1,120 @@
+import type { PetId } from '../preview/model'
+import type { Pack } from '../wardrobe/Preview'
+import type { Request } from '../voice/tts'
+
+export type Scene = 'summon' | 'head' | 'idle' | 'play' | 'land'
+export type VoiceMode = 'silent' | 'audio' | 'tts' | 'preferAudio' | 'preferTts'
+export interface Line {
+  id: string
+  scene: Scene
+  text: string
+  action?: string
+  priority: number
+  weight: number
+  cooldown: number
+  voice: VoiceMode
+  audio?: string
+}
+export interface Book {
+  name: string
+  lines: Line[]
+}
+export interface BookSummary {
+  id: string
+  name: string
+  count: number
+  audioCount: number
+}
+export interface Library extends Book {
+  id: string
+}
+export interface Dialogue {
+  libraryId?: string
+  voice: VoiceMode | 'line'
+  idleSeconds: number
+}
+export interface Grant {
+  libraryId: string
+  serviceId: string
+  revision: number
+}
+export interface Work {
+  id: string
+  name: string
+  appearance: PetId
+  packId: string | null
+  scale: number
+  shortcuts: string[]
+  dialogue: Dialogue
+}
+export interface Studio {
+  revision: number
+  works: Work[]
+  defaults: Record<string, string>
+}
+export type StudioEdit =
+  | { type: 'save'; work: Work }
+  | { type: 'delete'; id: string }
+  | { type: 'default'; key: string; libraryId?: string }
+  | { type: 'apply'; id: string; petId: PetId; revision: number; grant?: Grant }
+  | { type: 'revoke'; petId: PetId; revision: number }
+export interface StudioApi {
+  listPacks(): Promise<Pack[]>
+  listBooks(): Promise<BookSummary[]>
+  loadBook(id: string): Promise<Library | null>
+  saveBook(book: Book): Promise<Library>
+  deleteBook(id: string): Promise<void>
+  importBook(): Promise<Library | null>
+  pickAudio(): Promise<string | null>
+  readAudio(audio: string): Promise<ArrayBuffer>
+  exportAudio(audio: string): Promise<boolean>
+  discardAudio(audio: string): Promise<void>
+  generate(request: Request): Promise<string>
+  exportBook(id: string): Promise<string | null>
+  exportPack(packId: string, libraryId?: string): Promise<string | null>
+}
+
+export const scenes: Record<Scene, string> = {
+  summon: '召唤',
+  head: '摸头',
+  idle: '空闲',
+  play: '玩耍',
+  land: '落地',
+}
+export const voiceModes: Record<VoiceMode, string> = {
+  silent: '仅文字',
+  audio: '仅原音',
+  tts: '仅 TTS',
+  preferAudio: '优先原音',
+  preferTts: '优先 TTS',
+}
+export const newId = () =>
+  crypto.randomUUID?.() ??
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+export const defaultStudio = (): Studio => ({ revision: 0, works: [], defaults: {} })
+export const defaultDialogue = (): Dialogue => ({ voice: 'line', idleSeconds: 90 })
+export const lookKey = (p: Pick<Work, 'packId' | 'appearance'>) => p.packId ?? p.appearance
+export function bookId(
+  p: Pick<Work, 'packId' | 'appearance' | 'dialogue'>,
+  studio: Studio,
+): string | undefined {
+  const id = p.dialogue.libraryId ?? studio.defaults[lookKey(p)] ?? p.packId
+  return !id || id === 'none' ? undefined : id
+}
+export const actions: Record<string, string> = {
+  idle: '待机',
+  happy: '开心',
+  tired: '疲惫',
+  sleep: '打盹',
+  listening: '聆听',
+  thinking: '思考',
+  talking: '说话',
+  touched: '摸头',
+  moving: '移动',
+  dragging: '拖动',
+  playing: '玩耍',
+  low: '低额',
+  empty: '额度用尽',
+  done: '完成',
+  restored: '额度恢复',
+}

@@ -1,5 +1,8 @@
 //! Loopback fixtures only. Never read OS keys or contact a real provider.
 use super::*;
+pub(crate) fn silence() -> Vec<u8> {
+    audio::silence()
+}
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use tokio::{
@@ -35,7 +38,7 @@ fn confirmed() -> Change {
     }
 }
 
-async fn listener() -> (TcpListener, Service) {
+pub(crate) async fn listener() -> (TcpListener, Service) {
     let server = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let url = format!("http://{}/gateway/api/v1///", server.local_addr().unwrap());
     (server, service(&url))
@@ -67,7 +70,7 @@ async fn incoming(server: &TcpListener) -> (TcpStream, String, Value) {
     (socket, headers, serde_json::from_slice(&body).unwrap())
 }
 
-async fn respond(server: &TcpListener, body: &[u8]) -> (String, Value) {
+pub(crate) async fn respond(server: &TcpListener, body: &[u8]) -> (String, Value) {
     let (mut socket, headers, data) = incoming(server).await;
     socket
         .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")

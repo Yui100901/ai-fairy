@@ -1,5 +1,6 @@
 //! The fairy.json v1 schema is closed at every level. In particular, fields
 //! belonging to a different kind of asset must not be silently discarded.
+use super::super::lines;
 use super::{info, metadata, text, Media, PackSpec, Region, Sheet, Source, LIMIT};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -169,6 +170,9 @@ pub(super) fn load(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
             .resolve(&mut media)
             .map_err(|e| format!("{id} · {e}"))?;
         pack.assets.insert(id.clone(), source);
+    }
+    if super::optional(root, lines::SIDECAR)? {
+        pack.lines = Some(lines::Source::open(root, media.total)?);
     }
     pack.actions = serde_json::from_value(data["actions"].take())
         .map_err(|_| "actions 必须将每个动作映射到资产编号数组。")?;

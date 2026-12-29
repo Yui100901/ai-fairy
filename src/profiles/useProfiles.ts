@@ -1,3 +1,4 @@
+import type { StudioEdit } from '../studio/model'
 import type { Change, TtsConfig } from '../voice/tts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Pet } from '../preview/model'
@@ -66,7 +67,9 @@ export function useProfiles(api?: ProfileApi) {
     writing.current = true
     setSaving(true)
     try {
-      accept(await commit())
+      const next = await commit()
+      accept(next)
+      return next
     } catch (error) {
       await read()
       throw error
@@ -77,8 +80,15 @@ export function useProfiles(api?: ProfileApi) {
   }
 
   const updateGroup = api?.updateGroup
-  const saveGroup = updateGroup ? (pet: Profile, edit: GroupEdit) =>
-    write(() => updateGroup(pet.id, pet.revision, edit)) : undefined
+  const saveGroup = updateGroup ? async (pet: Profile, edit: GroupEdit) => {
+    await write(() => updateGroup(pet.id, pet.revision, edit))
+  } : undefined
+
+  async function editStudio(edit: StudioEdit) {
+    const commit = api?.editStudio
+    if (!commit) throw new Error('请在桌面版中管理精灵作品')
+    return write(() => commit(value.studio?.revision ?? 0, edit))
+  }
 
   async function save(original: Profile, patch: Patch) {
     if (api) {
@@ -115,7 +125,7 @@ export function useProfiles(api?: ProfileApi) {
     if (api) accept(await api.recover(source))
   }
 
-  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, saveTts, recover }
+  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, saveTts, editStudio, recover }
 }
 
 export function useVisual(pet: Pet, api?: ProfileApi) {

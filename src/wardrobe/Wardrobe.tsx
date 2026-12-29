@@ -5,7 +5,7 @@ import './wardrobe.css'
 
 interface Installed extends Pack {
   inUse: boolean
-  protection: 'active' | 'previous' | 'unavailable' | null
+  protection: 'active' | 'previous' | 'studio' | 'unavailable' | null
   canRemove: boolean
   lastUsedAt: number | null
 }
@@ -84,6 +84,7 @@ function Cleanup({ items, bytes, full, remove }: {
 }
 
 function Protection({ pack }: { pack: Installed }) {
+  if (pack.protection === 'studio') return <p>精灵作品、台词或默认库还在使用此包。请先在工作台解除引用。</p>
   if (pack.protection === 'unavailable') return <p>配置不可用，已暂停清理。</p>
   if (pack.protection === 'previous') return <p>此副本保留用于撤销。请在原精灵上选用另一款内置形象并保存，更新上次形象后再移除。</p>
   if (pack.inUse) return <p>正在使用。先给绑定的精灵换装并保存，再选择另一款内置形象保存，即可解除撤销保护。</p>
@@ -329,7 +330,7 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
                 <button type="button" className="remove" onClick={() => select(current.packId, 'remove')}>移除副本</button>}
             </>}
           </div>
-          {!confirm && <p>导出时选择目录，程序会新建子文件夹，写入 fairy.json 和本地副本的素材。
+          {!confirm && <p>导出时选择目录，程序会新建子文件夹，写入 fairy.json 和本地副本的素材。如有默认台词库，也会带上该库及其语音。
             导入时缩小的图片会保留当前分辨率，原文件不变。</p>}
           <Protection pack={current} />
         </>)}

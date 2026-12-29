@@ -30,7 +30,7 @@
 3. 点击“导出角色包”，在系统目录选择器中选一个父目录。系统会新建带随机后缀的 `AI-Fairy-…` 文件夹，重复导出不覆盖已有文件。取消选择不会写入。复制或分享时请带上整个目录，并确认有权分发其中的媒体。
 4. 在目标设备上选择该目录或其中的 `fairy.json` 即可预览并重新导入。导出相同形象再导入会得到独立副本。
 
-导出的数据来自已安装副本。支持单图、CrossPet、AboutMe、dsh-pet 和原生包。导出时将分片按播放顺序拼回精灵图，保留帧数、帧率和多个动作候选，将视频与对应音轨重新封装为 WebM，保留静图和精灵图的独立音轨、海报、热区和署名。不会附带账号、对话、语音偏好、绑定、原文件路径或其他目录内容。互动气泡由程序提供，聊天朗读使用本机音色。
+导出的数据来自已安装副本。支持单图、CrossPet、AboutMe、dsh-pet 和原生包。导出时将分片按播放顺序拼回精灵图，保留帧数、帧率和多个动作候选，将视频与对应音轨重新封装为 WebM，保留静图和精灵图的独立音轨、海报、热区和署名。不会附带账号、对话、语音偏好、绑定、原文件路径或其他目录内容。普通导出优先选择本机为此形象设置的默认库，未设置时附带原配库。在[精灵工作台](studio.md)中导出可改用其他库或关闭自定义台词。
 
 图片保留导入后每帧最长边 384 像素以内的分辨率。早期副本中已被合并的署名会写到 `attribution`，无法从合并文本推断作者与许可证。旧署名超过 96 个字符时请用原始角色包重新导入。若本地媒体已损坏、缺失，或重新生成的文件超过下文的 v1 容量限制，导出会提示原因并清理临时文件夹。请保留原始素材用于高分辨率编辑。
 
@@ -151,3 +151,61 @@
 6. [当前和上次形象](resources.md)继续受保护。仅选用并保存会更新上次使用时间，预览或读取帧不会影响清理顺序。
 
 本地复核可运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets packs::` 和 `pnpm exec vitest run src/appearance src/wardrobe`。原生文件选择器、系统 WebView 的透明 WebM 与音轨仍需在各平台用本机环境验证。
+
+## 台词库格式
+
+保持 `fairy.json` v1 不变。要携带台词，在它的同一目录增加可选的 `fairy.lines.json`。没有该文件的旧包仍然可用。独立库也用相同格式，导入时选择 `fairy.lines.json`。以下示例需放置 `voices/welcome.wav`，也可删除 `audio` 字段并改为 `"voice": "silent"` 来试用纯文本。
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "泡泡的问候",
+  "lines": [
+    {
+      "id": "welcome",
+      "scene": "summon",
+      "text": "我来啦，今天一起做什么？",
+      "action": "happy",
+      "priority": 50,
+      "weight": 1,
+      "cooldown": 0,
+      "voice": "preferAudio",
+      "audio": "voices/welcome.wav"
+    },
+    {
+      "id": "pat",
+      "scene": "head",
+      "text": "再摸一下！",
+      "action": "touched",
+      "priority": 20,
+      "weight": 3,
+      "cooldown": 15,
+      "voice": "tts"
+    },
+    {
+      "id": "rest",
+      "scene": "idle",
+      "text": "窗外的云很像棉花糖。",
+      "priority": 10,
+      "weight": 1,
+      "cooldown": 180,
+      "voice": "silent"
+    }
+  ]
+}
+```
+
+| 字段 | 约束 |
+| --- | --- |
+| `schemaVersion`、`name`、`lines` | 整数 1、1–48 字符的库名、1–256 句台词 |
+| `id` | 库内唯一，1–64 个 ASCII 字母、数字、下划线或连字符 |
+| `scene` | `summon` 召唤、`head` 摸头、`idle` 空闲、`play` 玩耍、`land` 落地 |
+| `text` | 1–200 字符的可见正文，支持换行 |
+| `action` | 可省略，指定时使用 15 个标准动作之一，缺少素材时沿用动作回退链 |
+| `priority`、`weight`、`cooldown` | 分别为 0–100、1–100、0–3600 的整数。先排除冷却中的句子，取最高优先级，再按同级权重随机。冷却单位为秒 |
+| `voice` | `silent` 仅文字、`audio` 仅原音、`tts` 仅 TTS、`preferAudio` 优先原音、`preferTts` 优先 TTS |
+| `audio` | 可省略。相对库目录的 WAV 或 MP3 文件，最多 8 MiB、600 秒。与形象动作关联的 WebM 音轨分开管理 |
+
+仅允许表中字段。可选字段不用时直接省略，不填空值或 `null`。拒绝外部链接、路径越界、符号链接、脚本与未声明的配置。单份 JSON 上限 1 MiB。形象与台词素材合用角色包容量。独立库存储另限 256 个库、共 256 MiB，临时音频限 256 段、共 256 MiB。安装或另存时只复制被引用的媒体，同一库内重复内容只保存一次。
+
+导入预览显示原配台词数量与去重后的原音数量。库不携带服务地址、密钥、自动联网授权、账号或作品级设置。TTS 模式使用接收方配置，原音文件自身的媒体标签会保留。用 `node scripts/generate-test-pack.mjs --fairy --lines` 可生成一份含静音 WAV 的完整样例。

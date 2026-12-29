@@ -1,0 +1,261 @@
+//! The same closed JSON schema serves standalone books and optional native
+//! pack sidecars. Only a validated, content-addressed copy is ever installed.
+use super::*;
+use serde::Deserializer;
+use sha2::{Digest, Sha256};
+use std::io::Write;
+
+pub(in crate::packs) const SIDECAR: &str = "fairy.lines.json";
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Book {
+    pub(super) name: String,
+    pub(super) lines: Vec<Line>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Line {
+    pub(super) id: String,
+    scene: String,
+    pub(super) text: String,
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    action: Option<String>,
+    priority: u8,
+    weight: u8,
+    cooldown: u16,
+    pub(super) voice: String,
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    audio: Option<String>,
+}
+
+// Missing fields are optional. Null, empty paths and unknown types are not.
+fn optional<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+#[derive(Serialize)]
+pub struct Library {
+    pub(super) id: String,
+    #[serde(flatten)]
+    pub(super) book: Book,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookSummary {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) count: usize,
+    pub(super) audio_count: usize,
+}
+
+// Keep playback's hot manifest small. An unreadable sidecar must not prevent
+// a fairy from displaying its normal picture and fallback interactions.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::packs) struct Index {
+    pub(super) name: String,
+    pub(in crate::packs) count: usize,
+    pub(in crate::packs) clips: BTreeSet<String>,
+    digest: [u8; 32],
+}
+
+impl Index {
+    pub(in crate::packs) fn valid(&self) -> bool {
+        self.name.chars().count() <= 48
+            && !self.name.chars().any(char::is_control)
+            && importers::valid_name(&self.name)
+            && (1..=256).contains(&self.count)
+            && self.clips.len() <= self.count
+            && self.clips.iter().all(|name| Clip::valid_name(name))
+    }
+}
+
+pub(in crate::packs) struct Source {
+    root: PathBuf,
+    pub(super) book: Book,
+}
+
+impl Source {
+    pub(in crate::packs) fn open(root: &Path, used: u64) -> Result<Self, String> {
+        let book = Book::read(root)?;
+        book.check_media(root, used)?;
+        Ok(Self {
+            root: root.into(),
+            book,
+        })
+    }
+
+    pub(in crate::packs) fn install(self, dir: &Path, used: &mut u64) -> Result<Index, String> {
+        self.book
+            .write(dir, used, |file| Clip::read(&child(&self.root, file)?))?
+            .index()
+    }
+}
+
+fn charge(total: &mut u64, size: u64) -> Result<(), String> {
+    *total = total
+        .checked_add(size)
+        .filter(|n| *n <= STORAGE)
+        .ok_or("台词与素材合计超过 256 MiB。")?;
+    Ok(())
+}
+
+impl Book {
+    fn validate(&self) -> Result<(), String> {
+        if self.name.chars().count() > 48
+            || self.name.chars().any(char::is_control)
+            || !importers::valid_name(&self.name)
+        {
+            return Err("请输入 1 至 48 个字符的台词库名称，请勿包含链接或脚本。".into());
+        }
+        if !(1..=256).contains(&self.lines.len()) {
+            return Err("每个台词库需有 1 至 256 句台词。".into());
+        }
+        let mut ids = BTreeSet::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            if !(1..=64).contains(&line.id.len())
+                || !line
+                    .id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                || !ids.insert(&line.id)
+                || !matches!(
+                    line.scene.as_str(),
+                    "summon" | "head" | "idle" | "play" | "land"
+                )
+                || line.text.chars().count() > 200
+                || line.text.chars().any(|c| c.is_control() && c != '\n')
+                || !importers::valid_name(&line.text)
+                || line.action.as_deref().is_some_and(|a| !valid_action(a))
+                || line.priority > 100
+                || !(1..=100).contains(&line.weight)
+                || line.cooldown > 3600
+                || !matches!(
+                    line.voice.as_str(),
+                    "silent" | "audio" | "tts" | "preferAudio" | "preferTts"
+                )
+                || line
+                    .audio
+                    .as_ref()
+                    .is_some_and(|a| a.is_empty() || a.len() > 1024)
+            {
+                return Err(format!("第 {} 句的编号重复或字段无效，请检查台词。", i + 1));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn read(root: &Path) -> Result<Self, String> {
+        let mut data = importers::metadata(root, SIDECAR)?;
+        if data
+            .as_object_mut()
+            .and_then(|obj| obj.remove("schemaVersion"))
+            .and_then(|v| v.as_u64())
+            != Some(1)
+        {
+            return Err("仅支持 schemaVersion 为整数 1 的 fairy.lines.json。".into());
+        }
+        let book: Self = serde_json::from_value(data)
+            .map_err(|_| "台词库格式错误，请检查必填项、类型和多余字段。")?;
+        book.validate()?;
+        Ok(book)
+    }
+
+    pub(super) fn clips(&self) -> BTreeSet<String> {
+        self.lines
+            .iter()
+            .filter_map(|line| line.audio.clone())
+            .collect()
+    }
+
+    pub(super) fn index(&self) -> Result<Index, String> {
+        Ok(Index {
+            name: self.name.clone(),
+            count: self.lines.len(),
+            clips: self.clips(),
+            digest: Sha256::digest(serde_json::to_vec(self).map_err(|_| INVALID)?).into(),
+        })
+    }
+
+    pub(super) fn check_media(&self, root: &Path, mut used: u64) -> Result<u64, String> {
+        for file in self.clips() {
+            let path = child(root, &file)?;
+            Clip::format(&path)?;
+            let meta = not_link(&path)?;
+            if !meta.is_file() || !(1..=MAX_AUDIO).contains(&meta.len()) {
+                return Err(AUDIO_ERROR.into());
+            }
+            charge(&mut used, meta.len())?;
+        }
+        Ok(used)
+    }
+
+    // Source paths and UI tokens are resolved by distinct loaders. Memoize
+    // repeated references, then collapse identical content across filenames.
+    pub(super) fn write(
+        mut self,
+        root: &Path,
+        used: &mut u64,
+        mut load: impl FnMut(&str) -> Result<Clip, String>,
+    ) -> Result<Self, String> {
+        self.validate()?;
+        let mut names = BTreeMap::new();
+        let mut written = BTreeSet::new();
+        let mut put = |file: &str, data: &[u8]| -> Result<(), String> {
+            charge(used, data.len() as u64)?;
+            fs::File::create_new(root.join(file))
+                .and_then(|mut f| f.write_all(data))
+                .map_err(|_| WRITE_FAILED.into())
+        };
+        for token in self.clips() {
+            let clip = load(&token)?;
+            let file = clip.name();
+            if written.insert(file.clone()) {
+                put(&file, &clip.data)?;
+            }
+            names.insert(token, file);
+        }
+        for line in &mut self.lines {
+            if let Some(audio) = &mut line.audio {
+                *audio = names[audio].clone();
+            }
+        }
+        let mut data = serde_json::to_value(&self).map_err(|_| WRITE_FAILED)?;
+        data["schemaVersion"] = 1.into();
+        let bytes = serde_json::to_vec_pretty(&data).map_err(|_| WRITE_FAILED)?;
+        if bytes.len() as u64 > MAX_JSON {
+            return Err("台词清单超过 1 MiB。".into());
+        }
+        put(SIDECAR, &bytes)?;
+        Ok(self)
+    }
+
+    pub(super) fn library(mut self, id: &str) -> Library {
+        let tokens: BTreeMap<_, _> = self
+            .clips()
+            .into_iter()
+            .enumerate()
+            .map(|(i, file)| (file, format!("{id}:{i}")))
+            .collect();
+        for line in &mut self.lines {
+            if let Some(audio) = &mut line.audio {
+                *audio = tokens[audio].clone();
+            }
+        }
+        Library {
+            id: id.into(),
+            book: self,
+        }
+    }
+}

@@ -155,7 +155,7 @@ fn generated_native_and_aboutme_packs_share_frame_encoding_and_plans() {
     let home = tempdir().unwrap();
     let store = Packs::new(home.path().into());
     let mut results = vec![];
-    for native in [false, true] {
+    for (native, lines) in [(false, false), (true, false), (true, true)] {
         let root = tempdir().unwrap();
         let mut command = std::process::Command::new("node");
         command.arg(concat!(
@@ -164,6 +164,9 @@ fn generated_native_and_aboutme_packs_share_frame_encoding_and_plans() {
         ));
         if native {
             command.arg("--fairy");
+        }
+        if lines {
+            command.arg("--lines");
         }
         let run = command.arg(root.path()).output().unwrap();
         assert!(run.status.success(), "{:?}", run.stderr);
@@ -188,9 +191,17 @@ fn generated_native_and_aboutme_packs_share_frame_encoding_and_plans() {
                 store.still(id, Some(1), true).unwrap()
             );
         }
+        let summary = serde_json::to_value(&p).unwrap();
+        if lines {
+            assert_eq!(summary["lineCount"], 7);
+            assert_eq!(summary["lineAudioCount"], 1);
+        } else {
+            assert!(p.info.lines.is_none());
+        }
         results.push((p.preview, store.strip(id, 0, 1, true).unwrap().png));
         store.finish(id, false).unwrap();
         assert!(!store.contains(id));
     }
     assert_eq!(results[0], results[1]);
+    assert_eq!(results[1], results[2]);
 }

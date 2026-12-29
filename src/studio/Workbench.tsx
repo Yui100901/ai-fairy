@@ -1,0 +1,352 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { PackFairy } from '../appearance/PackFairy'
+import { defaultShortcuts } from '../pet/Play'
+import { Shortcuts } from '../pet/Shortcuts'
+import type { PetId } from '../preview/model'
+import { appNames, type Profile, type Snapshot } from '../profiles/model'
+import type { Speech } from '../voice/speech'
+import { Destination } from '../voice/settings/Audition'
+import { resolveSpeech, type TtsApi, type TtsConfig } from '../voice/tts'
+import { BookSelect, LibraryEditor, failure, useLibrary, type Confirm, type Shelf } from './LibraryEditor'
+import type { Run } from './LineAudio'
+import { actions, defaultDialogue, lookKey, newId, scenes, voiceModes, type Dialogue, type Grant,
+  type Studio, type StudioApi, type StudioEdit, type Work } from './model'
+import { actionPose, sceneAction } from './scenes'
+import './studio.css'
+
+interface Props {
+  studio: Studio
+  pets: Profile[]
+  api?: StudioApi
+  tts: TtsConfig
+  ttsApi?: TtsApi
+  speech: Speech
+  edit: (change: StudioEdit) => Promise<Snapshot>
+  summon: (id: PetId) => Promise<void>
+  close: () => void
+}
+
+const builtins: Record<PetId, string> = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
+const pages = ['形象搭配', '台词与语音', '应用与导出']
+
+function blank(id: string = newId()): Work {
+  return { id, name: '', appearance: 'codex', packId: null, scale: 1,
+    shortcuts: [...defaultShortcuts], dialogue: defaultDialogue() }
+}
+
+function useModal() {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return ref
+}
+
+interface Question { question: string; yes: string; proceed: () => void }
+function Ask({ question, yes, proceed, cancel }: Question & { cancel: () => void }) {
+  const ref = useModal()
+  return <dialog className="fs-question" ref={ref} aria-labelledby="fs-question"
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); cancel() }}>
+    <p id="fs-question">{question}</p>
+    <div className="fs-row">
+      <button onClick={cancel}>取消</button>
+      <button className="fs-primary" onClick={() => { cancel(); proceed() }}>{yes}</button>
+    </div>
+  </dialog>
+}
+
+function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run }: {
+  work: Work
+  pet?: Profile
+  shelf: Shelf
+  api?: StudioApi
+  tts: TtsConfig
+  disabled: boolean
+  apply: (summon: boolean, grant?: Grant) => void
+  revoke: () => void
+  run: Run
+}) {
+  const [allow, setAllow] = useState(false)
+  const { library } = shelf
+  const { service, error } = resolveSpeech(tts, pet)
+  const strategy = work.dialogue.voice
+  const usesTts = strategy === 'line'
+    ? library?.lines.some(line => line.voice !== 'audio' && line.voice !== 'silent')
+    : strategy !== 'audio' && strategy !== 'silent'
+  const network = !!pet && !!library && service && !error && service.kind !== 'system' &&
+    usesTts
+  const grant = network && allow ? { libraryId: library.id, serviceId: service.serviceId, revision: service.revision } : undefined
+  const pack = work.packId
+  return <>
+    <strong>应用到{pet ? ' ' + pet.name + ' · ' + appNames[pet.id] : '运行位置'}</strong>
+    <p>{pet ? '将替换昵称、形象、大小、快捷动作和台词设置。保留账号、会话、额度、位置、软件绑定及 TTS 偏好。' :
+      '请先选择运行位置。一个位置同时应用一份作品，临时副本共用原件。'}</p>
+    {pet?.grant && <div className="fs-row"><span>此位置已授权自动联网，应用时将重置。</span>
+      <button onClick={revoke}>撤销当前授权</button></div>}
+    {pet && usesTts && error && <p className="fs-warning">{error}</p>}
+    {network && <div className="fs-confirm">
+      <Destination service={service} />
+      <p>允许后，互动和空闲时可自动发送“{library.name}”中的台词及合成参数给“{service.name}”，可能产生费用。
+        变更库或服务后需重新授权。未勾选时可显示文字或使用原音。</p>
+      <label className="fs-check"><input type="checkbox" checked={allow}
+        onChange={event => setAllow(event.target.checked)} />允许此位置自动联网朗读该库</label>
+    </div>}
+    <div className="fs-row">
+      <button disabled={!pet || disabled} onClick={() => apply(false, grant)}>仅应用</button>
+      <button className="fs-primary" disabled={!pet || disabled}
+        onClick={() => apply(true, grant)}>应用并召唤</button>
+    </div>
+    <div className="fs-separator" />
+    <strong>导出素材</strong>
+    <p>{pack ? '形象包包含形象、动作、当前选定的台词库及其原音。' : '内置形象由程序绘制，仅支持单独导出台词库。'}
+      作品设置、TTS 配置、密钥、授权和账号不会导出。</p>
+    <div className="fs-row">
+      {api && library && <button disabled={!!shelf.draft} onClick={() => run(async () => {
+        if (await api.exportBook(library.id)) return '已导出台词库和原音。'
+      })}>导出台词库</button>}
+      {api && pack && <button disabled={disabled} onClick={() => run(async () => {
+        if (await api.exportPack(pack, library?.id ?? 'none')) return '已导出形象包。'
+      })}>导出作品形象包</button>}
+    </div>
+  </>
+}
+
+export function FairyStudio({ studio, pets, api, speech, tts, ttsApi, edit, summon, close }: Props) {
+  const dialog = useModal()
+  const body = useRef<HTMLDivElement>(null)
+  const [initial, setInitial] = useState<Work | undefined>(studio.works[0])
+  const [work, setWork] = useState(() => initial ?? blank())
+  const [target, setTarget] = useState('')
+  const [page, setPage] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const [status, setStatus] = useState<{ text: string; error?: boolean }>()
+  const [ask, setAsk] = useState<Question>()
+  const lock = useRef(false)
+  const confirm: Confirm = (question, yes, proceed) => setAsk({ question, yes, proceed })
+  const run: Run = async request => {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    setStatus(undefined)
+    try {
+      const text = await request()
+      if (text) setStatus({ text })
+    } catch (reason) {
+      setStatus({ text: failure(reason), error: true })
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  function patch(value: Partial<Work>) {
+    setWork(current => ({ ...current, ...value }))
+    setStatus(undefined)
+  }
+  const update = (dialogue: Partial<Dialogue>) => patch({ dialogue: { ...work.dialogue, ...dialogue } })
+  const shelf = useLibrary(api, work, studio, libraryId => update({ libraryId }), run, confirm)
+  const { line, draft, library, packs } = shelf
+  const pet = pets.find(item => item.id === target)
+  const look = lookKey(work)
+  const lookName = work.packId ? packs.find(pack => pack.packId === work.packId)?.displayName ?? '本地形象' : builtins[work.appearance]
+  const action = line ? line.action ?? sceneAction[line.scene] : 'idle'
+  const saved = studio.works.find(item => item.id === work.id)
+  const changed = JSON.stringify(initial ?? blank(work.id)) !== JSON.stringify(work)
+  const conflict = JSON.stringify(initial) !== JSON.stringify(saved)
+  const dirty = changed || !!draft
+  const seconds = work.dialogue.idleSeconds
+  const invalid = !work.name.trim() || [...work.name.trim()].length > 12 ? '请填写 1–12 个字符的作品名称。' :
+    !Number.isInteger(seconds) || (seconds !== 0 && (seconds < 10 || seconds > 3600)) ?
+      '空闲间隔可填 0 或 10–3600 的整数。' : ''
+  const blocked = !api || !!invalid || !!shelf.error || shelf.loading || !!draft || generating
+  const canDeploy = !blocked && !!saved && !dirty && !conflict
+  const defaultId = studio.defaults[look]
+
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0
+  }, [page, work.id])
+  useEffect(() => { if (draft) setStatus(undefined) }, [draft])
+
+  function guard(proceed: () => void) {
+    if (busy) return
+    if (dirty || generating) confirm('放弃未保存的作品和台词修改？临时语音也会清理。', '放弃修改', proceed)
+    else proceed()
+  }
+
+  function open(next?: Work) {
+    shelf.reset()
+    setInitial(next)
+    setWork(next ?? blank())
+    setPage(0)
+    setStatus(undefined)
+  }
+
+  function save(copy = false) {
+    run(async () => {
+      const value = { ...work, id: copy ? newId() : work.id, name: work.name.trim() }
+      const result = await edit({ type: 'save', work: value })
+      const stored = result.studio?.works.find(item => item.id === value.id) ?? value
+      setInitial(stored)
+      setWork(stored)
+      return '作品已保存。选择运行位置后即可应用。'
+    })
+  }
+
+  function apply(show: boolean, grant?: Grant) {
+    if (!pet || !canDeploy) return
+    run(async () => {
+      await edit({ type: 'apply', id: work.id, petId: pet.id, revision: pet.revision, grant })
+      if (show) {
+        flushSync(close)
+        await summon(pet.id)
+      } else return '已应用到 ' + appNames[pet.id] + ' 位置。'
+    })
+  }
+
+  function changeDefault(libraryId?: string) {
+    confirm('立即更新“' + lookName + '”的默认台词？所有跟随该形象的精灵都会受影响。',
+      libraryId ? '确认设为默认' : '确认恢复原配', () => run(async () => {
+        await edit({ type: 'default', key: look, libraryId })
+        return '已更新形象的默认台词。'
+      }))
+  }
+
+  const choose = <BookSelect shelf={shelf} work={work} studio={studio} />
+  return <dialog ref={dialog} className="fairy-studio" aria-labelledby="fs-title"
+    onCancel={event => { event.preventDefault(); guard(close) }}>
+    <fieldset className="fs-shell" disabled={busy}>
+      <div className="fs-top fs-row">
+        <h2 id="fs-title">精灵工作台</h2>
+        <select className="fs-grow" aria-label="我的作品" value={saved?.id ?? ''}
+          onChange={event => {
+            const next = studio.works.find(item => item.id === event.target.value)
+            if (next) guard(() => open(next))
+          }}>
+          {!saved && <option value="">新作品</option>}
+          {studio.works.map(item => <option value={item.id} key={item.id}>{item.name} · {item.id.slice(-6)}</option>)}
+        </select>
+        <button onClick={() => guard(() => open())}>新建作品</button>
+        {saved && <button className="fs-danger" disabled={conflict} onClick={() => confirm('删除“' + saved.name +
+          '”及未保存的修改？台词库和已应用的精灵保留。', '确认删除', () => run(async () => {
+            const result = await edit({ type: 'delete', id: saved.id })
+            open(result.studio?.works[0])
+            return '已删除作品。'
+          }))}>删除作品</button>}
+        <button className="fs-close" aria-label="关闭工作台" onClick={() => guard(close)}>×</button>
+      </div>
+      <div className="fs-middle">
+        <div className="fs-side">
+          <div className={'fs-scene ' + work.appearance}>
+            <div className="sky"><i /><i /><i /><i /></div>
+            <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
+            <div className="fs-visual" role="img" aria-label={lookName + ' · ' + actions[action]}>
+              <PackFairy petId={work.appearance} pose={actionPose(action)} packId={work.packId}
+                action={action} size={Math.round(work.scale * 126)} />
+            </div>
+            <strong>{work.name.trim() || '未命名作品'}</strong>
+            <span>{lookName} · {line && scenes[line.scene] + ' / '}{actions[action]}</span>
+          </div>
+          <label>运行位置<select aria-label="运行位置" value={pet?.id ?? ''}
+            onChange={event => { setTarget(event.target.value); setStatus(undefined) }}>
+            <option value="">选择精灵位置</option>
+            {pets.map(item => <option value={item.id} key={item.id}>{item.name} · {appNames[item.id]}</option>)}
+          </select></label>
+          <p>{pet ? '沿用此位置的声音和账号。' : '试听 TTS 或应用前请选择位置。'}</p>
+        </div>
+        <div className="fs-main">
+          <div className="fs-tabs" role="group" aria-label="工作台页面">
+            {pages.map((label, index) => <button key={index} aria-pressed={page === index}
+              onClick={() => { setPage(index); setStatus(undefined) }}>{label}</button>)}
+          </div>
+          <div className="fs-body" ref={body}>
+            {!api && <p className="fs-warning">当前为浏览器预览。保存、导入、导出及联网合成请使用桌面版。</p>}
+            {shelf.error && <div className="fs-row">
+              <p role="alert">{shelf.error} 无可用台词时保留原有互动。</p>
+              <button onClick={shelf.reload}>重新读取</button>
+            </div>}
+            {conflict && <p role="alert">{saved ? '作品已由其他窗口更改。' : '原作品已删除。'}请另存为新作品，或
+              <button onClick={() => guard(() => open(saved))}>重新载入</button></p>}
+            {page === 0 ? <>
+              <div className="fs-fields">
+                <label>作品名称<input value={work.name} placeholder="也是应用后的昵称"
+                  onChange={event => patch({ name: event.target.value })} /></label>
+                <label>形象<select aria-label="形象" value={look} disabled={!!draft}
+                  onChange={event => {
+                    const id = event.target.value
+                    patch(Object.hasOwn(builtins, id) ? { appearance: id as PetId, packId: null } : { packId: id })
+                  }}>
+                  <optgroup label="内置形象">{Object.entries(builtins).map(([key, name]) =>
+                    <option key={key} value={key}>{name}</option>)}</optgroup>
+                  {work.packId && !packs.some(pack => pack.packId === work.packId) &&
+                    <option value={work.packId}>原形象不可用</option>}
+                  {!!packs.length && <optgroup label="已安装形象">{packs.map(pack =>
+                    <option key={pack.packId} value={pack.packId}>{pack.displayName} · {pack.packId.slice(-6)}</option>)}</optgroup>}
+                </select></label>
+              </div>
+              {choose}
+              <div className="fs-row">
+                <button onClick={() => setPage(1)}>{shelf.book ? '编辑台词与语音' : '创建或导入台词'}</button>
+                {library && library.id !== defaultId && <button disabled={!!draft}
+                  onClick={() => changeDefault(library.id)}>设为形象默认库</button>}
+                {defaultId && <button disabled={!!draft} onClick={() => changeDefault()}>恢复形象原配</button>}
+              </div>
+              <p>跟随形象时优先使用本机默认库，再使用原配库。没有台词时保留原有互动提示。</p>
+              <div className="fs-fields">
+                <label>作品语音<select aria-label="作品语音" value={work.dialogue.voice}
+                  onChange={event => update({ voice: event.target.value as Dialogue['voice'] })}>
+                  <option value="line">按每句设置</option>
+                  {Object.entries(voiceModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select></label>
+                <label>空闲间隔（秒，0 关闭）<input aria-label="空闲间隔" type="number" min={0} max={3600}
+                  value={Number.isFinite(seconds) ? seconds : ''}
+                  onChange={event => update({ idleSeconds: event.target.valueAsNumber })} /></label>
+              </div>
+              <label>桌面大小 · {Math.round(work.scale * 100)}%
+                <input aria-label="桌面大小" type="range" min="0.75" max="1.5" step="0.05"
+                  value={work.scale} onChange={event => patch({ scale: Number(event.target.value) })} />
+              </label>
+              <Shortcuts value={work.shortcuts} onChange={shortcuts => patch({ shortcuts })} />
+            </> : page === 1 ? <>
+              {work.dialogue.voice !== 'line' && <div className="fs-row">
+                <p className="fs-warning">作品统一使用“{voiceModes[work.dialogue.voice]}”，会覆盖本句语音设置。</p>
+                <button onClick={() => update({ voice: 'line' })}>恢复按每句设置</button>
+              </div>}
+              {!draft && choose}
+              <LibraryEditor shelf={shelf} confirm={confirm} api={api} pet={pet} speech={speech}
+                tts={tts} ttsApi={ttsApi} run={run} generating={setGenerating} />
+            </> : <Deploy key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
+              work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
+              apply={apply} run={run} revoke={() => {
+                if (pet) run(async () => {
+                  await edit({ type: 'revoke', petId: pet.id, revision: pet.revision })
+                  return '已撤销自动联网授权。'
+                })
+              }} />}
+          </div>
+        </div>
+      </div>
+      <div className="fs-bottom fs-row">
+        <div className="fs-message" role={status?.error ? 'alert' : 'status'}>
+          {busy ? '处理中…' : generating ? '正在生成语音，修改台词或切换位置将停止。' : status?.text ||
+            (draft ? shelf.invalid || '台词库尚未保存。' : shelf.loading ? '正在读取素材…' : invalid ||
+              (dirty || !saved ? '保存作品不会更改运行位置。' : '已保存到本机'))}
+        </div>
+        {draft ? <>
+          <button onClick={() => confirm('放弃台词修改和临时语音？', '放弃修改', shelf.reset)}>放弃草稿</button>
+          <button className="fs-primary" disabled={!api || !!shelf.invalid || generating}
+            onClick={shelf.save}>另存台词库</button>
+        </> : <>
+          {initial && <button disabled={blocked} onClick={() => save(true)}>另存为新作品</button>}
+          {canDeploy ? page !== 2 && <button className="fs-primary" onClick={() => setPage(2)}>前往应用</button> :
+            <button className="fs-primary" disabled={blocked || !!conflict || canDeploy}
+              onClick={() => save()}>保存作品</button>}
+        </>}
+      </div>
+    </fieldset>
+    {ask && <Ask {...ask} cancel={() => setAsk(undefined)} />}
+  </dialog>
+}

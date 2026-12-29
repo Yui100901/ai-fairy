@@ -1,6 +1,7 @@
 //! TTS configuration shares the profile transaction and backup. Native secrets
 //! are staged separately: never release the old reference before the write.
 use super::{main_only, PetId, Profiles, Snapshot, Status};
+use crate::packs::Packs;
 use crate::tts::{
     self,
     model::{Change, Kind, Params, Preferences, Service, TtsConfig},
@@ -189,7 +190,15 @@ struct Preview {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LineRef {
+    library_id: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
+    line: Option<LineRef>,
     request_id: String,
     service_id: String,
     revision: u64,
@@ -206,7 +215,14 @@ impl Request {
         if snapshot.status != Status::Ready {
             return Err(STALE.into());
         }
-        let limit = if self.preview.is_some() { 200 } else { 8000 };
+        if self.line.is_some() && self.preview.is_some() {
+            return Err("ttsUnconfirmed".into());
+        }
+        let limit = if self.preview.is_some() || self.line.is_some() {
+            200
+        } else {
+            8000
+        };
         if self.text.trim().is_empty() || self.text.chars().count() > limit {
             return Err("ttsTooLong".into());
         }
@@ -228,6 +244,13 @@ impl Request {
             let pet = snapshot.config.pet(id);
             if (id == PetId::Dsh && !pet.dsh_enabled) || Some(pet.generation) != self.generation {
                 return Err(STALE.into());
+            }
+            if let Some(line) = &self.line {
+                if !pet.grant.as_ref().is_some_and(|g| {
+                    g.library_id == line.library_id && snapshot.config.grant_matches(pet, g)
+                }) {
+                    return Err("ttsUnconfirmed".into());
+                }
             }
             (current, &pet.tts)
         };
@@ -259,33 +282,85 @@ impl Request {
         }
         Ok(service.clone())
     }
+
+    fn current(&self, profiles: &Profiles, packs: &Packs) -> Result<Service, String> {
+        let snapshot = profiles.speech_snapshot().map_err(|_| STALE)?;
+        let service = self.authorized(&snapshot)?;
+        if let Some(line) = &self.line {
+            let pet = snapshot.config.pet(self.pet_id.ok_or(STALE)?);
+            if !packs.line_matches(
+                &line.library_id,
+                &line.id,
+                &self.text,
+                pet.dialogue.overrides_voice(),
+            ) {
+                return Err(STALE.into());
+            }
+        }
+        Ok(service)
+    }
+
+    async fn synthesize(
+        &self,
+        profiles: &Profiles,
+        packs: &Packs,
+        tts: &Tts,
+    ) -> Result<(Vec<u8>, Service), String> {
+        let service = self.current(profiles, packs)?;
+        let audio = tts
+            .synthesize(
+                &self.request_id,
+                &service,
+                &self.params,
+                &self.text,
+                self.preview.as_ref().and_then(|p| p.change.as_ref()),
+                || self.current(profiles, packs).is_ok(),
+            )
+            .await?;
+        self.current(profiles, packs)?;
+        Ok((audio, service))
+    }
+
+    async fn generate(
+        &self,
+        profiles: &Profiles,
+        packs: &Packs,
+        tts: &Tts,
+    ) -> Result<String, String> {
+        if self.preview.is_some() || self.line.is_some() {
+            return Err("ttsInvalid".into());
+        }
+        if self.text.chars().count() > 200 {
+            return Err("ttsTooLong".into());
+        }
+        let (audio, service) = self.synthesize(profiles, packs, tts).await?;
+        packs.stage_audio(audio, service.format.as_deref().ok_or("ttsInvalid")?)
+    }
 }
 
 #[tauri::command]
 pub async fn synthesize_tts(
     window: WebviewWindow,
     profiles: State<'_, Profiles>,
+    packs: State<'_, Packs>,
     tts: State<'_, Tts>,
     request: Request,
 ) -> Result<tauri::ipc::Response, String> {
     main_only(window.label())?;
-    let service = request.authorized(&profiles.speech_snapshot().map_err(|_| STALE)?)?;
-    let audio = tts
-        .synthesize(
-            &request.request_id,
-            &service,
-            &request.params,
-            &request.text,
-            request.preview.as_ref().and_then(|p| p.change.as_ref()),
-            || {
-                profiles
-                    .speech_snapshot()
-                    .is_ok_and(|latest| request.authorized(&latest).is_ok())
-            },
-        )
-        .await?;
-    request.authorized(&profiles.speech_snapshot().map_err(|_| STALE)?)?;
+    let (audio, _) = request.synthesize(&profiles, &packs, &tts).await?;
     Ok(tauri::ipc::Response::new(audio))
+}
+
+#[tauri::command]
+pub async fn generate_line_audio(
+    window: WebviewWindow,
+    profiles: State<'_, Profiles>,
+    packs: State<'_, Packs>,
+    tts: State<'_, Tts>,
+    request: Request,
+) -> Result<String, String> {
+    main_only(window.label())?;
+    request.generate(&profiles, &packs, &tts).await
 }
 
 #[tauri::command]

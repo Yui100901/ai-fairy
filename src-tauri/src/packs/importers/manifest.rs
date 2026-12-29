@@ -111,7 +111,7 @@ pub(super) fn safe(value: &Value, crosspet: bool) -> bool {
     }
 }
 
-pub(super) fn metadata(root: &Path, file: &str) -> Result<Value, String> {
+pub(in crate::packs) fn metadata(root: &Path, file: &str) -> Result<Value, String> {
     let data = bytes(&child(root, file)?, MAX_JSON)?;
     let value = serde_json::from_slice::<Unique>(&data)
         .map(|v| v.0)

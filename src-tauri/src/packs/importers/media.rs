@@ -65,7 +65,7 @@ pub(super) fn scan(root: &Path) -> Result<(), String> {
 pub(super) struct Media<'a> {
     root: &'a Path,
     seen: BTreeSet<PathBuf>,
-    total: u64,
+    pub(super) total: u64,
 }
 
 impl<'a> Media<'a> {

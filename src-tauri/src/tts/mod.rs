@@ -5,7 +5,7 @@ pub mod model;
 mod request;
 pub mod resolve;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod transport;
 mod vault;
 
@@ -237,4 +237,9 @@ impl Tts {
         registry.active = None;
         result.map_err(str::to_owned)
     }
+}
+
+/// Keep the same media and duration limits for imported and synthesized lines.
+pub fn validate_audio(bytes: Vec<u8>, format: &str) -> Result<Vec<u8>, String> {
+    audio::decode(bytes, format, None).map_err(str::to_owned)
 }

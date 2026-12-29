@@ -1,5 +1,5 @@
 // Deterministic fixtures generated outside the repository. Default: A20 AboutMe.
-// node scripts/generate-test-pack.mjs [--fairy] [existing-output-directory]
+// node scripts/generate-test-pack.mjs [--fairy [--lines]] [existing-output-directory]
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,8 +8,9 @@ import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
 
 const { values, positionals } = parseArgs({
-  options: { fairy: { type: 'boolean' } }, allowPositionals: true,
+  options: { fairy: { type: 'boolean' }, lines: { type: 'boolean' } }, allowPositionals: true,
 })
+if (values.lines && !values.fairy) throw Error('台词示例需要同时指定 --fairy')
 if (positionals.length > 1) throw Error('仅支持一个输出目录')
 const project = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'))
 const parent = realpathSync(positionals[0] ?? tmpdir())
@@ -70,5 +71,38 @@ if (values.fairy) {
     name: 'AI Fairy 12 fps', idleAnimationId: 'rest',
     animations: [{ id: 'rest', sources: { webp: 'sheet.png' }, spritesheet }],
   }))
+}
+if (values.lines) {
+  // Short, silent PCM fixture for testing file handling without a provider.
+  const wav = Buffer.alloc(44 + 3200)
+  wav.write('RIFF')
+  wav.writeUInt32LE(wav.length - 8, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(16000, 24)
+  wav.writeUInt32LE(32000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(wav.length - 44, 40)
+  writeFileSync(join(folder, 'sample.wav'), wav)
+  const line = (id, scene, text, extra = {}) => ({
+    id, scene, text, priority: 10, weight: 1, cooldown: 0, voice: 'silent', ...extra,
+  })
+  writeFileSync(join(folder, 'fairy.lines.json'), JSON.stringify({
+    schemaVersion: 1,
+    name: '泡泡的问候',
+    lines: [
+      line('hello', 'summon', '我来啦，今天一起做什么？', { action: 'happy', voice: 'audio', audio: 'sample.wav' }),
+      line('head-a', 'head', '再摸一下！', { priority: 20, cooldown: 15, action: 'touched' }),
+      line('head-b', 'head', '好舒服呀。', { weight: 3 }),
+      line('head-c', 'head', '轮到我夸夸你了。'),
+      line('rest', 'idle', '窗外的云很像棉花糖。', { cooldown: 180 }),
+      line('game', 'play', '我接住了！'),
+      line('home', 'land', '安全落地！'),
+    ],
+  }, null, 2))
 }
 console.log(folder)

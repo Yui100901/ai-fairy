@@ -17,7 +17,7 @@ const item = {
   bytes: 3500, warnings: [], inUse: false, canRemove: true, protection: null, lastUsedAt: 5000,
 }
 const selected = {
-  ...item, packId: 'two', warnings: ['已有同名角色。'],
+  ...item, packId: 'two', lineCount: 7, lineAudioCount: 1, warnings: ['已有同名角色。'],
   duplicate: true, maxPacks: 256, maxBytes: 256 * 1024 * 1024,
 }
 const paint = vi.fn()
@@ -68,6 +68,7 @@ it('previews one local copy, handles a name collision, and only changes the draf
   expect(native.invoke).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByText('选择文件夹'))
   await screen.findByText('用新版换装')
+  expect(screen.getByText('7 句原配台词 · 1 段语音')).toBeTruthy()
   expect(native.invoke).toHaveBeenCalledWith('preview_pack', { kind: 'folder' })
   expect(screen.getByText(/同名角色/)).toBeTruthy()
   expect(choose).not.toHaveBeenCalled()

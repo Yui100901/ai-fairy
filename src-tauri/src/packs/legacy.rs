@@ -61,6 +61,7 @@ pub(super) fn adapt(raw: &[u8]) -> Result<Info, String> {
         poster: None,
         assets: BTreeMap::new(),
         actions: BTreeMap::new(),
+        lines: None,
         legacy: true,
     };
     if let Some(videos) = old.videos {
