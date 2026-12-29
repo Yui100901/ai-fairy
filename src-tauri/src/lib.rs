@@ -2,3 +2,4 @@
 pub mod bonds;
 pub mod session;
 pub mod social;
+pub mod solo;

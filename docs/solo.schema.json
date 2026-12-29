@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Fairy · 独立精灵清单 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "release",
+    "program",
+    "edition",
+    "runtime",
+    "preset",
+    "required",
+    "optional",
+    "pet",
+    "credits",
+    "files"
+  ],
+  "properties": {
+    "format": {
+      "const": "ai-fairy-solo"
+    },
+    "version": {
+      "const": 1
+    },
+    "release": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "program": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48
+    },
+    "edition": {
+      "type": "string",
+      "pattern": "^\\d{1,5}\\.\\d{1,5}\\.\\d{1,5}$"
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build",
+        "min",
+        "max",
+        "os",
+        "arch"
+      ],
+      "properties": {
+        "build": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "os": {
+          "enum": [
+            "windows",
+            "macos",
+            "linux"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "x64",
+            "arm64"
+          ]
+        }
+      }
+    },
+    "preset": {
+      "enum": [
+        "offline",
+        "ai",
+        "full"
+      ]
+    },
+    "required": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/feature"
+      },
+      "maxItems": 10,
+      "uniqueItems": true,
+      "contains": {
+        "const": "play"
+      }
+    },
+    "optional": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/feature"
+      },
+      "maxItems": 10,
+      "uniqueItems": true
+    },
+    "icon": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/key"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "builtin",
+        "scale",
+        "shortcuts",
+        "idleSeconds",
+        "voice",
+        "assets"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "builtin": {
+          "enum": [
+            "codex",
+            "antigravity",
+            "dsh"
+          ]
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 5
+        },
+        "shortcuts": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "ball",
+              "snack",
+              "sleep",
+              "head",
+              "spin",
+              "jump",
+              "heart",
+              "bubble",
+              "star"
+            ]
+          },
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "idleSeconds": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600
+            }
+          ]
+        },
+        "voice": {
+          "enum": [
+            "line",
+            "silent",
+            "audio",
+            "tts",
+            "preferTts",
+            "preferAudio"
+          ]
+        },
+        "pack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "appearance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "persona": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "behavior": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelSettings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "maxItems": 1024,
+          "uniqueItems": true
+        }
+      }
+    },
+    "credits": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "maxItems": 128
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "kind",
+          "offset",
+          "length",
+          "sha256"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/$defs/key"
+          },
+          "kind": {
+            "enum": [
+              "json",
+              "png",
+              "webm",
+              "wav",
+              "mp3",
+              "glb",
+              "vrm"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 268435455
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 67108864
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "maxItems": 1024
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,80}\\.(?:json|png|webm|mp3|wav|glb|vrm)$"
+    },
+    "feature": {
+      "enum": [
+        "play",
+        "audio",
+        "systemVoice",
+        "chat",
+        "memory",
+        "networkVoice",
+        "follow",
+        "autoStart",
+        "quota",
+        "work"
+      ]
+    }
+  }
+}
