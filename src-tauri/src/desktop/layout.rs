@@ -459,7 +459,7 @@ pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
         return;
     };
     let dimensions = outer_size(window).unwrap_or_else(|| size(window.app_handle(), pet));
-    if !area.intersects(dimensions, point) {
+    if !area.intersects(dimensions, point) || !super::motion::may_save(window, point) {
         return;
     }
     let position = area.logical(point);
