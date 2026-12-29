@@ -424,6 +424,19 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             motion::cancel(app, label);
         }
         let (travel, changed) = s.advance(app, now, &member, &sample);
+        // Geometry samples the pointer only for gaze or flee. Recheck the
+        // current grants under the lock in case a save raced the OS read.
+        let current = s.config.prefs(id);
+        if !current.paused && (current.gaze || current.flee) && !s.config.reduced {
+            if let Some([x, y]) = g.pointer {
+                s.engine.notice_pointer(
+                    now,
+                    &member,
+                    g.origin[0] + x * g.scale,
+                    g.origin[1] + y * g.scale,
+                );
+            }
+        }
         (member, now, travel, changed)
     };
     if let Some(travel) = travel {

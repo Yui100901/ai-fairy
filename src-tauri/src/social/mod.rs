@@ -29,6 +29,7 @@ pub enum Mode {
 #[serde(rename_all = "camelCase")]
 pub enum Action {
     Greet,
+    Snack,
     Mimic,
     Rest,
     Welcome,
@@ -48,6 +49,7 @@ impl Action {
     pub fn duration(self) -> u64 {
         match self {
             Self::Watch => 800,
+            Self::Snack => 4_200,
             Self::Welcome | Self::Greet => 1_600,
             Self::Mimic => 2_200,
             Self::Rest => 2_800,
@@ -157,6 +159,35 @@ impl Engine {
 
     pub fn cue(&self, member: &Member) -> Option<Cue> {
         self.active.as_ref()?.cue(member)
+    }
+
+    /// Only an authorized local pointer sample can affect the shared ending.
+    /// The crossing bit is scoped to this reservation and expires with it.
+    pub fn notice_pointer(&mut self, now: u64, member: &Member, x: f64, y: f64) {
+        let Some(play) = &mut self.active else { return };
+        let Some(start) = play.scene.start else {
+            return;
+        };
+        if play.scene.action != Action::Snack
+            || member.busy
+            || member.reduced
+            || !member.fresh(now)
+            || play.role(member).is_none()
+            || !(start..start + 2_000).contains(&now)
+            || !x.is_finite()
+            || !y.is_finite()
+        {
+            return;
+        }
+        let body = member.body;
+        let distance = body.gap(Rect {
+            x,
+            y,
+            width: 0.,
+            height: 0.,
+        });
+        play.spotted |=
+            distance <= (body.width * 0.4).clamp(16. * member.scale, 80. * member.scale);
     }
 
     pub fn last_decision(&self) -> Option<&Decision> {

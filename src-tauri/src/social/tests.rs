@@ -492,3 +492,45 @@ fn blocked_lift_tries_one_flight_on_the_same_ticket_and_only_settles_actual_moti
     engine.cancel("a");
     assert!(!engine.companion_flight(Mode::Daily));
 }
+
+#[test]
+fn snack_uses_one_latched_outcome_in_both_windows_and_never_leaks_to_the_next_scene() {
+    let mut members = [pet("a", -120.), pet("b", 20.), pet("c", 170.)];
+    let mut e = paired(&members, Action::Snack);
+    e.notice_pointer(100, &members[2], 200., 40.);
+    e.notice_pointer(200, &members[0], f64::NAN, 0.);
+    e.notice_pointer(300, &members[0], 600., 0.);
+    assert!(!e.cue(&members[1]).unwrap().spotted);
+    e.notice_pointer(400, &members[0], -60., 44.);
+    e.notice_pointer(500, &members[0], 600., 0.);
+    for m in &members[..2] {
+        assert!(e.cue(m).unwrap().spotted);
+    }
+    e.cancel("a");
+    assert!(e.cue(&members[1]).is_none());
+    let mut fresh = paired(&members, Action::Snack);
+    members[1].sampled_at = 2000;
+    fresh.notice_pointer(2000, &members[1], 30., 40.);
+    assert!(!fresh.cue(&members[0]).unwrap().spotted);
+    assert!(!fresh.cue(&members[1]).unwrap().spotted);
+}
+
+#[test]
+fn snack_is_an_approach_choice_and_respects_reduced_motion() {
+    let mut found = false;
+    for seed in 0..512 {
+        let mut e = Engine::new(seed);
+        let mut m = [pet("a", 0.), pet("b", 140.)];
+        for t in [0, 500, 1500, 2000] {
+            tick(&mut e, &mut m, t);
+        }
+        if e.scene().is_some_and(|s| s.action == Action::Snack) {
+            found = true;
+            m[0].reduced = true;
+            tick(&mut e, &mut m, 2100);
+            assert!(e.scene().is_none());
+            break;
+        }
+    }
+    assert!(found);
+}

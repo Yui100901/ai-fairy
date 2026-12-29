@@ -147,7 +147,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action }
     }
-    if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: scene.action }
+    if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     const play = plays[index]!
     const { pose, action } = feedback[recording ? 'record' : play.kind]
     // The same clip started independently on two free members is at two
