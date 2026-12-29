@@ -252,9 +252,10 @@ impl Shelf {
         document: Document,
         requests: Vec<PreviewRequest>,
     ) -> Result<Rehearsal, String> {
-        if requests.len() > 128 {
-            return Err("一次试演最多请求 128 个原子方案".into());
+        if requests.len() > actions::MAX_ATOMS * usize::from(actions::MAX_SLOTS) {
+            return Err("试演请求超过角色和原子数量上限".into());
         }
+        Document::decode(&document.bytes()?, true)?;
         self.compiled
             .catalog
             .validate(&document.library.id, &encoded(&document.library)?)?;
