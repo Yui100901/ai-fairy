@@ -286,7 +286,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
               onRemoved={id => { if (previous?.packId === id) setPrevious(null) }} />}
             {persistent && base.enabled && (base.packId ?
               <Suspense fallback={<p role="status">正在载入动作映射…</p>}>
-                <InstanceActions key={base.id + '/' + base.packId} profile={base} appearanceId={base.packId}
+                <InstanceActions key={base.id + '/' + base.packId} profile={current} appearanceId={base.packId}
                   changed={draft.packId !== base.packId} lock={lock} onDirty={setMappingDirty} />
               </Suspense> : draft.packId && <p className="follow-note">保存形象后可单独编辑本只动作映射。</p>)}
             {resetDisplay && <p role="status" className="follow-note">已切换形象，将按新形象重新选择显示方式、取景和动作。</p>}

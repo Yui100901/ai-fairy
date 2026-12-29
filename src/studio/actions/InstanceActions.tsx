@@ -36,6 +36,16 @@ function inheritance(layer: BindingLayer) {
   return layer == null ? '角色包或内置替代' : layer === 'skip' ? '作品跳过直接映射' : '作品映射'
 }
 
+async function load(profile: Profile, appearanceId: string, item: CatalogItem, revision: number): Promise<Draft> {
+  const { actionId, sourceId } = item
+  const [[layer, work], result] = await Promise.all([
+    readBindings(profile.id, appearanceId, actionId, sourceId),
+    resolveAction(appearanceId, actionId, { sourceId, petId: profile.id })
+      .then(plan => resultLabel(plan, item, profile), () => '暂时无法读取已保存的播放方案'),
+  ])
+  return { item, revision, profileRevision: profile.revision, layer, initial: layer, inherited: inheritance(work), result }
+}
+
 export function resultLabel(plan: Plan, item: CatalogItem, profile: Profile) {
   const pack = profile.packId!
   const settings = profile.modelSettings ?? undefined
@@ -60,6 +70,7 @@ export function InstanceActions({ profile, appearanceId, changed, lock, onDirty 
   const [revision, notify] = useState(0)
   const [busy, setBusy] = useState(false)
   const dirty = !!draft && JSON.stringify(draft.layer) !== JSON.stringify(draft.initial)
+  const unavailable = !profile.enabled || profile.packId !== appearanceId
   const stale = !!draft && (revision > draft.revision || profile.revision !== draft.profileRevision)
   const items = index?.items.filter(row => row.kind === 'atom' && row.atom) ?? []
   const selected = items.find(row => keyOf(row) === selection) ?? items[0]
@@ -91,29 +102,31 @@ export function InstanceActions({ profile, appearanceId, changed, lock, onDirty 
     setDraft(undefined)
     if (!open || !selected || !index) return
     let active = true
-    const { actionId, sourceId } = selected
-    const { id } = profile
     fail('')
-    void Promise.all([
-      readBindings(id, appearanceId, actionId, sourceId),
-      resolveAction(appearanceId, actionId, { sourceId, petId: id })
-        .then(plan => resultLabel(plan, selected, profile), () => '暂时无法读取已保存的播放方案'),
-    ]).then(([[layer, work], result]) => {
-      if (active) setDraft({ item: selected, revision: index.revision, profileRevision: profile.revision, layer, initial: layer,
-        inherited: inheritance(work), result })
+    void load(profile, appearanceId, selected, index.revision).then(value => {
+      if (active) setDraft(value)
     }, error => { if (active) fail(describe(error)) })
     return () => { active = false }
     // Preserve unsaved changes if another panel updates the profile. A stale
     // revision disables saving until the owner explicitly reloads the layer.
   }, [index, selected, open, appearanceId, profile.id])
-  async function save() {
-    if (busy || !dirty || !draft || changed || stale) return
+  async function submit(compare = false) {
+    if (busy || !dirty || !draft || changed || unavailable || (stale && !compare)) return
     setBusy(true)
     lock(true)
     report('')
     fail('')
     const { item, layer } = draft
     try {
+      if (compare) {
+        const latest = await queryCatalog()
+        const target = latest.items.find(row => keyOf(row) === keyOf(item) && row.atom)
+        if (!target) throw Error('原子或来源已下架。修改仍保留，请核对目录。')
+        const value = await load(profile, appearanceId, target, latest.revision)
+        setDraft({ ...value, layer })
+        report('已读取最新方案并保留本次修改。核对后可再次保存。')
+        return
+      }
       const revision = await patchBinding({
         petId: profile.id, appearanceId, sourceId: item.sourceId, actionId: item.actionId,
         profileRevision: draft.profileRevision, catalogRevision: draft.revision,
@@ -133,11 +146,12 @@ export function InstanceActions({ profile, appearanceId, changed, lock, onDirty 
   return <section className="pet-fields instance-actions">
     <h3>本只动作映射</h3>
     <p className="follow-note">只影响 {profile.name} · {shortId(profile.id)} 当前形象。单独保存，不改作者映射或其他精灵。</p>
-    {changed && <p className="follow-note">请先保存新形象再打开映射。切回原形象可继续编辑。</p>}
-    <button type="button" aria-expanded={open} disabled={busy || dirty || changed}
+    {unavailable ? <p role="alert">精灵或当前形象已更改，请重新打开设置核对。</p> :
+      changed && <p className="follow-note">请先保存新形象再打开映射。切回原形象可继续编辑。</p>}
+    <button type="button" aria-expanded={open} disabled={busy || dirty || changed || unavailable}
       onClick={() => { report(''); show(!open) }}>{open ? '收起本只映射' : '编辑本只映射'}</button>
     {open && <>
-      <fieldset disabled={changed || busy} onKeyDown={event => {
+      <fieldset disabled={changed || busy || unavailable} onKeyDown={event => {
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault()
       }}>
         {index && !selected && <p>目录中没有可编辑的原子动作。</p>}
@@ -156,12 +170,15 @@ export function InstanceActions({ profile, appearanceId, changed, lock, onDirty 
             inherited={draft.inherited} layer={draft.layer}
             change={layer => { setDraft({ ...draft, layer }); report(''); fail('') }} />
           <button type="button" disabled={!dirty || stale || (!!draft.item.reason && draft.layer !== null)}
-            onClick={() => void save()}>保存本只映射</button>
+            onClick={() => void submit()}>保存本只映射</button>
+          {dirty && (stale || error) && <button type="button" onClick={() => void submit(true)}>
+            重新核对并保留修改
+          </button>}
         </>}
       </fieldset>
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
-      {stale && <p role="alert">目录或档案已更新，请重新载入后检查映射。</p>}
+      {stale && !unavailable && <p role="alert">目录或档案已更新，请重新载入后检查映射。</p>}
       {(dirty || error || stale) && <button type="button" disabled={busy} onClick={reset}>
         {dirty ? '放弃本次映射修改' : '重新载入映射'}
       </button>}

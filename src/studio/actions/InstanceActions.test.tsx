@@ -108,12 +108,32 @@ it('retains unsaved frame edits after a conflict, then blocks stale profile or c
   expect(field('末帧').value).toBe('8')
   const save = () => screen.getByText('保存本只映射') as HTMLButtonElement
   expect(save().disabled).toBe(true)
+  await click('重新核对并保留修改')
+  expect(save().disabled).toBe(false)
+  expect(field('末帧').value).toBe('8')
+  expect(patchBinding).toHaveBeenCalledTimes(1)
   await click('放弃本次映射修改')
   expect(field('映射方式').value).toBe('inherit')
   choose('映射方式', 'skip')
   act(() => change({ revision: 8 }))
   expect(save().disabled).toBe(true)
   expect(patchBinding).toHaveBeenCalledTimes(1)
+  revision = 8
+  await click('重新核对并保留修改')
+  expect(field('映射方式').value).toBe('skip')
+  await click('保存本只映射')
+  expect(patchBinding).toHaveBeenLastCalledWith(expect.objectContaining({
+    catalogRevision: 8, profileRevision: 10, change: { type: 'skip' },
+  }))
+})
+
+it('keeps an old edit from being applied to another appearance', async () => {
+  const { update } = await open(first)
+  choose('映射方式', 'skip')
+  update({ ...first, packId: 'pack-moon', revision: 12 })
+  expect(screen.getByRole('alert').textContent).toMatch(/形象已更改/)
+  await click('保存本只映射')
+  expect(patchBinding).not.toHaveBeenCalled()
 })
 
 it('labels the chosen model take including zero and a different fallback', () => {
