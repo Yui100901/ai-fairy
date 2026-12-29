@@ -549,5 +549,7 @@ pub async fn edit_studio(
     Ok(snapshot)
 }
 
+pub(crate) mod snapshot;
+
 #[cfg(test)]
 mod tests;
