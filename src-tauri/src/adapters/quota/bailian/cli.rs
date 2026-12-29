@@ -29,6 +29,9 @@ fn search_dirs(search: &std::ffi::OsStr, cwd: &Path) -> Vec<PathBuf> {
 #[cfg(unix)]
 fn find(dirs: &[PathBuf], cwd: &Path) -> Option<(PathBuf, Command)> {
     use std::os::unix::fs::PermissionsExt;
+    // Compare the physical parent and working directory, even if one of
+    // them passed through a symlink. Keep the original npm launcher path.
+    let cwd = cwd.canonicalize().ok()?;
     for dir in dirs {
         for name in ["bl", "bailian"] {
             let path = dir.join(name);
@@ -36,7 +39,7 @@ fn find(dirs: &[PathBuf], cwd: &Path) -> Option<(PathBuf, Command)> {
             let Ok(real) = path.canonicalize() else {
                 continue;
             };
-            if real.parent() != Some(cwd)
+            if real.parent() != Some(cwd.as_path())
                 && real
                     .metadata()
                     .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -241,6 +244,11 @@ mod tests {
         fs::set_permissions(&entry, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(find(&dirs, &cwd).unwrap().0, path);
         assert!(find(&dirs, tmp.path()).is_none());
+        let aliases = tempfile::tempdir().unwrap();
+        let alias = aliases.path().join("same project");
+        symlink(tmp.path(), &alias).unwrap();
+        assert!(find(&dirs, &alias).is_none());
+        assert!(find(&dirs, &aliases.path().join("missing")).is_none());
     }
 
     // Synthetic PE headers only. No launcher or executable fixture is run.
@@ -257,7 +265,7 @@ mod tests {
 
     #[test]
     fn windows_requires_a_console_image_or_the_fixed_npm_package_with_node() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_paths::tempdir().unwrap();
         let prefix = tmp.path().join("npm");
         let node_dir = tmp.path().join("nodejs");
         let dirs = [prefix.clone(), node_dir.clone()];
