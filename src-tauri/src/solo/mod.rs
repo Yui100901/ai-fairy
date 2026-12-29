@@ -456,7 +456,10 @@ impl Manifest {
     }
 }
 
+pub mod archive;
 pub mod content;
+#[cfg(windows)]
+pub mod windows;
 
 #[cfg(test)]
 mod tests;

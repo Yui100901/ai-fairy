@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 // Separate binary and IPC allowlist. No house startup, profile discovery,
 // protocol handlers, authoring interfaces or login plugins run here.
 #[path = "../desktop/input.rs"]
@@ -139,6 +139,18 @@ fn alert(reason: &str) {
         .show();
 }
 
+#[cfg(not(any(test, feature = "solo-example")))]
+fn embedded() -> Result<(Manifest, Scope)> {
+    let path = std::env::current_exe().map_err(|_| "无法读取自身程序文件。")?;
+    #[cfg(windows)]
+    ai_fairy::solo::windows::check_image(
+        &mut std::fs::File::open(&path).map_err(|_| "无法读取程序信息。")?,
+    )?;
+    let bundle = ai_fairy::solo::archive::open(&path, &|| false)?;
+    session::validate(bundle.manifest, &bundle.payload)
+}
+
+#[cfg(any(test, feature = "solo-example"))]
 fn embedded() -> Result<(Manifest, Scope)> {
     // This development target is built against one immutable fixture.
     // There is no fallback to a bundle in the working directory.
@@ -146,7 +158,7 @@ fn embedded() -> Result<(Manifest, Scope)> {
         serde_json::from_slice(include_bytes!("../../../docs/solo.sample.json"))
             .map_err(|_| "无法读取内嵌清单")?;
     sample["runtime"]["os"] = std::env::consts::OS.into();
-    sample["runtime"]["arch"] = session::architecture().into();
+    sample["runtime"]["arch"] = ai_fairy::solo::archive::architecture().into();
     session::verify(sample.to_string().as_bytes(), &[])
 }
 
@@ -184,10 +196,24 @@ fn builder() -> tauri::Builder<tauri::Wry> {
 }
 
 fn main() {
+    let check = std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--solo-self-check");
     let (manifest, scope) = match embedded() {
         Ok(content) => content,
+        Err(_) if check => std::process::exit(2),
         Err(reason) => return alert(reason),
     };
+    #[cfg(windows)]
+    if let Err(reason) = session::webview_available(tauri::webview_version().ok()) {
+        if check {
+            std::process::exit(3);
+        }
+        return alert(reason);
+    }
+    if check {
+        return;
+    }
     let mut context = tauri::generate_context!("solo/tauri.conf.json");
     context.config_mut().identifier = scope.identifier();
     let runtime = builder()

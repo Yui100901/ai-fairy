@@ -121,6 +121,7 @@ fn main() {
             packs::lines::export_book,
             core::get_pet_visual,
             core::get_profiles,
+            core::solo_export::solo_template,
             core::recover_profiles,
             core::roster::edit_roster,
             core::update_profile,

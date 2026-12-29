@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { checkSolo } from './check-solo.mjs'
 
 export function checkDeb({ architecture, version, dependencies, files }, expected) {
   assert.equal(architecture, 'amd64')
@@ -27,7 +28,7 @@ export function checkNsis(buffer) {
 
 // Only publish results from a validated package. Build outputs, on-disk
 // installation footprint and resident memory are different measurements.
-export function buildSummary({ commit, version, format, bytes, sha256, appBytes, arch }) {
+export function buildSummary({ commit, version, format, bytes, sha256, appBytes, arch, solo }) {
   assert.match(commit, /^[0-9a-f]{40}$/)
   assert.match(version, /^\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$/)
   assert.match(sha256, /^[0-9a-f]{64}$/)
@@ -42,6 +43,8 @@ export function buildSummary({ commit, version, format, bytes, sha256, appBytes,
     '| --- | --- | ---: | ---: |',
     '| ' + commit + ' | ' + format + ' | ' + bytes + ' | ' + appBytes + ' |',
     '',
+    ...(solo ? ['| 单宠运行时字节 | 内置模板字节 | 未签名示例 EXE 字节 |', '| ---: | ---: | ---: |',
+      '| ' + solo.runtime + ' | ' + solo.template + ' | ' + solo.sample + ' |', ''] : []),
     '**安装包 SHA-256**  ' + sha256,
     '',
     '已完成构建产物校验。实际安装增量、系统 WebView、内存及 CPU 须另行实测。',
@@ -83,6 +86,7 @@ function main(format) {
   }
   const record = { commit: process.env.GITHUB_SHA, version, format, bytes: bytes.length,
     sha256: hash, arch, appBytes: statSync(binary).size }
+  if (format === 'nsis' && process.argv.includes('--solo')) record.solo = checkSolo()
   console.log(JSON.stringify(record))
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, buildSummary(record))
 }

@@ -10,15 +10,22 @@ pub const PANEL: &str = "solo-settings";
 pub const DENIED: &str = "本窗口没有此权限";
 pub const STORAGE: &str = "本机设置暂时无法保存，请检查磁盘空间或恢复备份";
 
+#[cfg(any(test, feature = "solo-example"))]
 pub fn verify(json: &[u8], payload: &[u8]) -> Result<(Manifest, Scope), &'static str> {
     let manifest = solo::read(json).map_err(|p| match p.code {
         "upgrade" => "内嵌清单版本不兼容，请联系作者重新导出",
         _ => "无法验证内嵌清单，请向作者索取完整文件",
     })?;
-    if manifest.runtime.os != std::env::consts::OS || manifest.runtime.arch != architecture() {
-        return Err("程序与当前系统或处理器不兼容");
-    }
-    if manifest.required.iter().any(|c| c != "play") || !manifest.files.is_empty() {
+    validate(manifest, payload)
+}
+
+pub fn validate(manifest: Manifest, payload: &[u8]) -> Result<(Manifest, Scope), &'static str> {
+    solo::archive::compatible(&manifest)?;
+    if manifest
+        .files
+        .iter()
+        .any(|f| manifest.icon.as_ref() != Some(&f.key))
+    {
         return Err("此运行时不支持清单中的内容或必需功能");
     }
     let scope =
@@ -26,12 +33,12 @@ pub fn verify(json: &[u8], payload: &[u8]) -> Result<(Manifest, Scope), &'static
     Ok((manifest, scope))
 }
 
-pub fn architecture() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        _ => "unsupported",
+#[cfg(any(windows, test))]
+pub fn webview_available(version: Option<String>) -> Result<(), &'static str> {
+    if version.is_none_or(|s| s.trim().is_empty()) {
+        return Err("此电脑缺少 Microsoft Edge WebView2 运行时。请通过 Microsoft 官网下载安装 Evergreen Runtime，然后重新打开程序。\nhttps://developer.microsoft.com/microsoft-edge/webview2/");
     }
+    Ok(())
 }
 
 pub fn local(url: &tauri::Url) -> bool {

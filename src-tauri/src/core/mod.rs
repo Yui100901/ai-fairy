@@ -3,6 +3,7 @@ pub(crate) mod chat;
 mod groups;
 pub(crate) mod roster;
 pub(crate) use roster::{PetId, Provider};
+pub mod solo_export;
 pub mod speech;
 mod storage;
 pub mod studio;

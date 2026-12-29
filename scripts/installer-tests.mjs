@@ -1,6 +1,7 @@
 import { buildSummary, checkDeb, checkNsis } from './check-installer.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { checkPortable } from './solo-template.mjs'
 
 test('checks the packaged version, architecture, WebView runtime and desktop entry', () => {
   const base = { architecture: 'amd64', version: '0.3.0-dev.0',
@@ -27,6 +28,35 @@ test('checks PE and NSIS signatures and the inclusive size ceiling', () => {
   checkNsis(ok)
   assert.throws(() => checkNsis(data))
   assert.throws(() => checkNsis(data.subarray(0, 8)))
+})
+
+test('portable applications need x64 GUI, icon and version resources and system dependencies', () => {
+  const data = Buffer.alloc(1024)
+  data.write('MZ')
+  const pe = 64
+  data.writeUInt32LE(pe, 60)
+  data.write('PE', pe)
+  for (const [at, value] of [[4, 0x8664], [6, 1], [20, 240], [22, 2], [24, 0x20b], [92, 2]]) {
+    data.writeUInt16LE(value, pe + at)
+  }
+  const section = pe + 264
+  data.writeUInt32LE(0x1000, section + 12)
+  data.writeUInt32LE(512, section + 16)
+  data.writeUInt32LE(512, section + 20)
+  data.writeUInt32LE(0x1000, pe + 144)
+  data.writeUInt32LE(0x1040, 512 + 12)
+  data.write('kernel32.dll', 576)
+  data.writeUInt32LE(0x1080, pe + 152)
+  data.writeUInt16LE(3, 640 + 14)
+  for (const [index, id] of [3, 14, 16].entries()) data.writeUInt32LE(id, 656 + 8 * index)
+  checkPortable(data)
+  for (const [at, value] of [[pe + 4, 0xaa64], [pe + 22, 0x2002], [pe + 92, 3],
+    [pe + 168, 1], [656, 1], [576, 'WebView2Loader.dll'], [576, 'vcruntime140.dll'], [800, 'NullsoftInst']]) {
+    const bad = Buffer.from(data)
+    if (typeof value === 'number') bad.writeUInt16LE(value, at)
+    else bad.write(value, at)
+    assert.throws(() => checkPortable(bad))
+  }
 })
 
 test('candidate summary pins package bytes to one commit and never claims device acceptance', () => {

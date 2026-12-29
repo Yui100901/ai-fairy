@@ -118,3 +118,12 @@ fn groups_are_ephemeral_and_no_tray_panel_close_always_brings_the_pet_back() {
     assert_eq!(reopened.scales(), [1.5]);
     assert!(reopened.shown && reopened.prefs().muted && !reopened.prefs().topmost);
 }
+
+#[test]
+fn missing_system_webview_is_actionable_without_a_download() {
+    assert!(session::webview_available(None)
+        .unwrap_err()
+        .contains("Microsoft"));
+    assert!(session::webview_available(Some(" ".into())).is_err());
+    assert!(session::webview_available(Some("131.0".into())).is_ok());
+}

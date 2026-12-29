@@ -85,8 +85,13 @@ jobs:
         shell: bash
         run: rm -rf src-tauri/target/release/bundle
       - run: pnpm run package:${{ matrix.format }}
+      - name: Check the isolated Windows host and the bundled export template
+        if: runner.os == 'Windows'
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features solo-host --bin fairy-solo
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features embed-solo --lib solo
       - name: Validate the installer, record SHA-256 and enforce the Windows size budget
-        run: node scripts/check-installer.mjs ${{ matrix.format }}
+        run: node scripts/check-installer.mjs ${{ matrix.format }} ${{ runner.os == 'Windows' && '--solo' || '' }}
       - uses: actions/upload-artifact@v7
         if: needs.web.outputs.tag != '' || github.event_name == 'workflow_dispatch'
         with:

@@ -40,6 +40,30 @@ fn write_icon(name: &str, data: &[u8]) -> std::io::Result<()> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if cfg!(feature = "embed-solo") {
+        use sha2::{Digest, Sha256};
+        assert!(
+            std::env::var_os("CARGO_FEATURE_SOLO_HOST").is_none(),
+            "the solo template cannot embed itself"
+        );
+        assert_eq!(std::env::var("TARGET")?.split('-').next(), Some("x86_64"));
+        assert_eq!(std::env::var("CARGO_CFG_TARGET_OS")?, "windows");
+        let file = "gen/solo-template/windows-x64.exe";
+        let receipt = "gen/solo-template/windows-x64.sha256";
+        println!("cargo:rerun-if-changed={file}");
+        println!("cargo:rerun-if-changed={receipt}");
+        use std::fmt::Write;
+        let mut hash = String::with_capacity(64);
+        for byte in Sha256::digest(fs::read(file)?) {
+            write!(hash, "{byte:02x}")?;
+        }
+        assert_eq!(
+            hash,
+            fs::read_to_string(receipt)?.trim(),
+            "solo template digest mismatch"
+        );
+        println!("cargo:rustc-env=FAIRY_SOLO_SHA256={hash}");
+    }
     fs::create_dir_all("gen/icons")?;
     let png = draw_icon()?;
     write_icon("icon.png", &png)?;

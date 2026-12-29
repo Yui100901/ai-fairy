@@ -8,15 +8,22 @@ default-run = "ai-fairy"
 
 [features]
 solo-host = ["tauri/custom-protocol", "dep:rfd"]
+solo-example = ["solo-host"]
+embed-solo = []
 
 [[bin]]
 name = "fairy-solo"
 path = "src/solo_host/main.rs"
 required-features = ["solo-host"]
 
+[[example]]
+name = "solo_windows"
+required-features = ["embed-solo"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 png = "0.18"
+sha2 = "0.11"
 
 [dependencies]
 aes-gcm = { version = "0.11.1", default-features = false, features = ["alloc", "aes"] }
