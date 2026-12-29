@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
-import builtin from './builtinActions.json'
+import builtin from './builtinActions.json' with { type: 'json' }
 import { actionNames } from './actions'
 import { exactDuet, isDuet } from './duetCatalog'
 import catalog from './duetActions.json'
