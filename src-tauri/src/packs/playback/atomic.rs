@@ -172,12 +172,25 @@ impl Packs {
         pet_id: Option<&str>,
         source_id: Option<&str>,
     ) -> Result<Plan, String> {
-        let library = source_id.map(|id| self.action_library(id)).transpose()?;
         self.read(pack_id, main, |info, _| {
-            info.atomic(request, library.as_ref(), |key| match pet_id {
-                Some(pet) => self.binding_layers(pet, pack_id, key),
-                None => Ok([None, None]),
-            })
+            // Resolve all fallback keys from a single published revision. A
+            // pending wardrobe import can still audition its own package.
+            let shelf = self.shelf()?;
+            let library = source_id.map(|id| shelf.library(id)).transpose()?;
+            let source = source_id.unwrap_or_else(|| {
+                if legacy(request).is_some() {
+                    "builtin"
+                } else {
+                    pack_id
+                }
+            });
+            let mut plan = info.atomic(request, library, |key| {
+                Ok(pet_id.map_or([None, None], |pet| {
+                    shelf.layers_for(Some(source), pet, pack_id, key)
+                }))
+            })?;
+            plan.catalog_revision = Some(shelf.revision());
+            Ok(plan)
         })
     }
 }

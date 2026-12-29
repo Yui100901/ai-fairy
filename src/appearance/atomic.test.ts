@@ -24,6 +24,8 @@ it('samples inclusive cuts at absolute times and jumps across strip boundaries w
   expect([0, 1199, 1200, 2600, 0].map(t => sampleFrame(next, t))).toEqual([24, 47, 24, 28, 24])
   expect(() => sampleFrame({ ...asset, cut: { ...cut, lastFrame: 48 } }, 0)).toThrow()
   expect(() => sampleFrame(asset, NaN)).toThrow()
+  const fractional = { ...asset, fps: 29.97, cut: { ...cut, firstFrame: 1, lastFrame: 45 } }
+  expect(sampleFrame(fractional, 28 * 1000 / 29.97)).toBe(29)
 })
 
 it('maps piecewise anchors, supports repeat seeks and rejects unavailable or reversed contacts', () => {

@@ -18,6 +18,8 @@ pub struct Plan {
     #[serde(skip_serializing_if = "Option::is_none")]
     requested_action: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<super::avatar::glb::Details>,
@@ -126,6 +128,7 @@ impl Info {
         Ok(Plan {
             resolved_action: name.into(),
             requested_action: None,
+            catalog_revision: None,
             reason: None,
             model: self.model.as_ref().map(|m| m.details.clone()),
             preferred: self.preferred,

@@ -26,6 +26,7 @@ export interface Candidate {
 
 export interface Plan extends ModelSource {
   requestedAction?: string
+  catalogRevision?: number
   reason?: string
   resolvedAction: string
   regions: Region[]

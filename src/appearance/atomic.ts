@@ -1,5 +1,6 @@
 import { hitThreshold, type RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
+import { createStripTimeline, sampleStrip } from './stripTimeline'
 
 export interface Contact {
   id: string
@@ -68,7 +69,11 @@ const whole: Cut = { mode: 'loop', markers: [] }
 export function sampleFrame(asset: Candidate, elapsedMs: number, timing?: Timing) {
   const range = stripRange(asset)
   const time = sampleTime(range, asset.cut ?? whole, elapsedMs, timing)
-  return Math.min(range.last, Math.max(range.first, Math.floor(time * asset.fps / 1000 + 1e-8)))
+  const timeline = createStripTimeline(asset.frameCount, asset.fps, asset.perStrip)
+  // Absolute sheet time includes the cut offset. Round off sub-nanosecond
+  // conversion noise at boundaries such as frame 29 at 29.97 fps.
+  const { frame } = sampleStrip(timeline, time + 1e-8, 'hold')
+  return Math.min(range.last, Math.max(range.first, frame))
 }
 
 type Bounds = RenderFrame['rect']
