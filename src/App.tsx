@@ -13,7 +13,9 @@ import { DshPanel } from './diagnostics/DshPanel'
 import { useWork, WorkPanel } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
+import { isTauri, invoke } from '@tauri-apps/api/core'
+import { DesktopLifeSettings } from './social/Settings'
+import { useLifeSettings } from './social/useLife'
 import { voiceApi } from './voice/api'
 import { VoiceComponents } from './voice/components'
 import { ChatPanel } from './panels/chat/ChatPanel'
@@ -197,7 +199,6 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
 export function Workbench({ host, recording: externalRecording = false }: { host?: Desktop; recording?: boolean }) {
   const [receiving, setReceiving] = useState<PetId>()
   const recording = externalRecording || !!receiving
-  useTypingPulse(!recording && !!(host as AttentionHost | undefined)?.attention?.typing)
   useEffect(() => {
     if (!receiving || !window.BroadcastChannel) return
     try {
@@ -224,6 +225,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     test: host?.profiles?.testChat, preview: !host, readOnly: !canEdit || (!!host && !host.profiles?.saveChat),
   }
   const roster = profiles.snapshot.pets
+  const life = useLifeSettings(!!host?.life && !!host.profiles && canEdit, profiles.snapshot.rosterRevision)
+  useTypingPulse(!recording && (host?.life ? life.typing : !!(host as AttentionHost | undefined)?.attention?.typing))
   const pets = roster.filter(p => p.enabled)
   const dsh = pets.filter(p => p.runtime === 'dsh')
   useEffect(() => {
@@ -385,7 +388,15 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             {follow.error && <p role="alert" className="error">{follow.error}</p>}
           </div>
         )}
+        {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} />}
+        {life.failed && <button type="button" onClick={() => void life.refresh()}>重试读取桌面互动</button>}
         {host?.status && <SystemInfo host={host} />}
+        {host?.life && <div className="startup">
+          <span>启用互动且有精灵出场时，关闭小屋会保留桌面精灵。</span>
+          <button type="button" onClick={() => {
+            if (window.confirm('收起精灵并完全退出 AI 精灵？')) void invoke('quit_fairy')
+          }}>完全退出</button>
+        </div>}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </div>
       <ChatPanel configure={canEdit ? id => {

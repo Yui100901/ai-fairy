@@ -293,10 +293,11 @@ fn paired(m: &[Member], action: Action) -> Engine {
 
 #[test]
 fn relay_commits_each_segment_separately_and_drops_stale_receipts() {
-    for outcome in ["busy", "decline", "leave", "complete"] {
+    for outcome in ["busy", "reduced", "decline", "leave", "complete"] {
         let mut m = [pet("a", 0.), pet("b", 140.), pet("c", 290.)];
         let mut e = paired(&m, Action::Paper);
         m[2].busy = outcome == "busy";
+        m[2].reduced = outcome == "reduced";
         for t in [0, 1000, 2000, 2400] {
             assert!(tick(&mut e, &mut m, t).is_none());
         }
@@ -306,7 +307,7 @@ fn relay_commits_each_segment_separately_and_drops_stale_receipts() {
         let ab = tick(&mut e, &mut m, 2400).unwrap();
         assert_eq!(ab.ids, ["a", "b"]);
         assert_eq!(ab.segment, 0);
-        if outcome == "busy" {
+        if matches!(outcome, "busy" | "reduced") {
             assert!(e.scene().is_none());
             continue;
         }
@@ -377,4 +378,59 @@ fn an_unsafe_route_downgrades_once_without_credit_and_revocation_aborts_midair()
     m[1].mass = 0;
     e.tick(1100, Mode::Daily, &m, familiar);
     assert!(e.scene().is_none());
+}
+
+#[test]
+fn a_busy_owner_can_decline_but_cannot_start_or_complete_a_scene() {
+    let mut m = [pet("a", 0.), pet("b", 140.)];
+    let mut e = chosen(&mut m);
+    let id = e.scene().unwrap().interaction;
+    e.ack(2000, &m[0], id, 0, Ack::Ready);
+    m[1].busy = true;
+    e.ack(2000, &m[1], id, 0, Ack::Ready);
+    assert!(e.scene().unwrap().start.is_none());
+    assert!(e.cue(&m[1]).is_none());
+    let mut stale = m[1].clone();
+    stale.revision += 1;
+    e.ack(2000, &stale, id, 0, Ack::Refuse);
+    assert!(e.scene().is_some());
+    e.ack(2000, &m[1], id, 0, Ack::Refuse);
+    assert!(e.scene().is_none());
+    m[1].busy = false;
+    // Clearing observations does not clear the independent refusal budget.
+    for (base, allowed) in [(60_000, false), (120_000, true)] {
+        e.clear();
+        for offset in [0, 500, 1500, 2000] {
+            tick(&mut e, &mut m, base + offset);
+        }
+        assert_eq!(e.last_decision().is_some(), allowed);
+    }
+}
+
+#[test]
+fn reduced_motion_limits_both_roles_and_never_creates_a_cooperative_receipt() {
+    for index in [0, 1] {
+        let mut m = [pet("a", 0.), pet("b", 140.)];
+        m[index].reduced = true;
+        let e = chosen(&mut m);
+        assert_eq!(e.scene().unwrap().action, Action::Greet);
+        for action in [Action::Greet, Action::Watch, Action::Welcome] {
+            assert!(action.allowed(&m[0], &m[1], Affinity::default()));
+            assert!(!action.cooperative());
+        }
+        for action in [Action::Mimic, Action::Paper, Action::Rest] {
+            assert!(!action.allowed(&m[0], &m[1], Affinity::default()));
+        }
+        m[index].reduced = false;
+        let mut e = paired(&m, Action::Mimic);
+        for t in [0, 1000, 2000, 2200] {
+            assert!(tick(&mut e, &mut m, t).is_none());
+        }
+        for actor in &m {
+            e.ack(2200, actor, 1, 0, Ack::Done);
+        }
+        m[index].reduced = true;
+        assert!(tick(&mut e, &mut m, 2200).is_none());
+        assert!(e.scene().is_none());
+    }
 }

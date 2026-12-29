@@ -65,6 +65,8 @@ impl Play {
         }
     }
 
+    // A role can become busy immediately before declining. Its ownership
+    // must still be verified, but only live idle roles may perform.
     pub fn role(&self, m: &Member) -> Option<usize> {
         self.owners.iter().position(|o| {
             o.id == m.id
@@ -72,11 +74,13 @@ impl Play {
                 && o.screen == m.screen
                 && o.revision == m.revision
                 && o.scale == m.scale
-                && !m.busy
         })
     }
 
     pub fn cue(&self, m: &Member) -> Option<Cue> {
+        if m.busy {
+            return None;
+        }
         let role = self.role(m)?;
         let s = &self.scene;
         Some(Cue {
@@ -113,7 +117,7 @@ impl Play {
         let lookup = |i| {
             members
                 .iter()
-                .find(|m| self.role(m) == Some(i) && m.fresh(now))
+                .find(|m| !m.busy && self.role(m) == Some(i) && m.fresh(now))
         };
         let (a, b) = (lookup(0)?, lookup(1)?);
         let permitted = a.initiate && b.respond

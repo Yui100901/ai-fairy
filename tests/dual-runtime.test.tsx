@@ -77,6 +77,11 @@ function replay() {
     const id: Builtin = args?.runtime
     switch (command) {
       case 'get_profiles': return defaults()
+      case 'desktop_life': return {
+        config: { mode: 'off', revision: 0, reduced: false, memory: false, experimental: false,
+          pauseUntil: 0, pets: {}, abilities: {}, exclusions: [] },
+        storage: true, pairs: [],
+      }
       case 'quota_sources': return ['codex', 'antigravity', 'claude', 'qwen', 'glm', 'zai']
       case 'get_follow_state': return { running: {}, autostart: false, fullscreen: false }
       case 'list_visible_pets': return ['codex', 'antigravity']

@@ -56,3 +56,20 @@ it('reports empty or unrenderable bounds before creating a graphics context', as
   resources(gltf).dispose()
   close()
 })
+
+it('projects a named live model node through zoom and rejects a clipped or missing anchor', async () => {
+  const { gltf, close } = await loadGlb(triangle())
+  const mesh = gltf.scene.children[0] as Mesh
+  mesh.name = 'beak'
+  const subject = stage(gltf, model)
+  subject.update('idle', { packId: 'test', view: { yaw: 0, zoom: .4, x: 0, y: 0 } })
+  const first = subject.project('beak')!
+  expect(subject.project('unknown')).toBeUndefined()
+  subject.update('idle', { packId: 'test', view: { yaw: 0, zoom: .8, x: .1, y: 0 } })
+  expect(subject.project('beak')!.x - .55).toBeCloseTo(2 * (first.x - .5))
+  mesh.position.x = 1000
+  expect(subject.project('beak')).toBeUndefined()
+  subject.dispose()
+  resources(gltf).dispose()
+  close()
+})

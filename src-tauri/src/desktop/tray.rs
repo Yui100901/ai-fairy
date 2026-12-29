@@ -28,6 +28,9 @@ fn menu(
         }
     }
     menu.append(quiet)?;
+    menu.append(&item("life-pause", "暂停桌面互动 30 分钟")?)?;
+    menu.append(&item("life-resume", "恢复桌面互动")?)?;
+    menu.append(&item("life-home", "结束互动并归位")?)?;
     menu.append(&quit)?;
     Ok(menu)
 }
@@ -63,6 +66,9 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                 let _guard = changes.lock().await;
                 match event.id().as_ref() {
                     "fairy-open" => crate::follow::activate(&app),
+                    action @ ("life-pause" | "life-resume" | "life-home") => {
+                        super::life::tray(&app, action)
+                    }
                     "fairy-quiet" => crate::follow::change_quiet(&app, None),
                     "fairy-summon" | "fairy-hide" => {
                         let visible = event.id().as_ref() == "fairy-summon";

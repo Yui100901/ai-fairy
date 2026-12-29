@@ -100,6 +100,15 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof av
   let previousGaze: Gaze | undefined
   return {
     world, camera,
+    project(name: string) {
+      if (!name || name.length > 96) return
+      const target = gltf.scene.getObjectByName(name)
+      if (!target || !target.visible) return
+      camera.updateMatrixWorld()
+      const position = target.getWorldPosition(new Vector3()).project(camera)
+      if (![position.x, position.y, position.z].every(v => Math.abs(v) <= 1)) return
+      return { x: (1 + position.x) / 2, y: (1 - position.y) / 2 }
+    },
     get animated() { return !still && (human?.animated === true || !!playing && playing.duration > 0) },
     update(action: Action, settings?: PlaybackSettings, reduced = false) {
       const view = settings?.view ?? model.view

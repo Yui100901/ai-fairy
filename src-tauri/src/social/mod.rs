@@ -81,6 +81,11 @@ impl Action {
     }
 
     fn allowed(self, a: &Member, b: &Member, bond: Affinity) -> bool {
+        // A reduced-motion participant only presents a brief stationary
+        // response. Never award cooperation for an animation it did not play.
+        if (a.reduced || b.reduced) && !matches!(self, Self::Greet | Self::Welcome | Self::Watch) {
+            return false;
+        }
         if self.moves() && !(a.mobile && b.mobile) {
             return false;
         }
@@ -212,7 +217,7 @@ impl Engine {
         if ack == Ack::Refuse {
             self.history.refuse(now, &p.scene.ids[0], &p.scene.ids[1]);
             self.active = None;
-        } else if p.confirm(now, role, ack) {
+        } else if !member.busy && p.confirm(now, role, ack) {
             self.history.start(now, &p.scene);
         }
     }

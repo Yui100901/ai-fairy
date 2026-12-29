@@ -554,6 +554,34 @@ impl Profiles {
             })
             .unwrap_or_default()
     }
+    pub(crate) fn social_ids(&self) -> Option<std::collections::BTreeSet<String>> {
+        let store = self.store().ok()?;
+        (store.snapshot.status == Status::Ready).then(|| {
+            store
+                .snapshot
+                .config
+                .pets
+                .iter()
+                .map(|p| p.id.as_str().to_owned())
+                .collect()
+        })
+    }
+
+    pub(crate) fn social_identity(&self, id: PetId) -> Option<(u64, String, bool)> {
+        let store = self.store().ok()?;
+        let pet = store.snapshot.config.find(id)?;
+        (store.snapshot.status == Status::Ready && pet.enabled).then(|| {
+            (
+                pet.revision,
+                pet.pack_id
+                    .as_deref()
+                    .unwrap_or(pet.appearance.as_str())
+                    .to_owned(),
+                store.snapshot.groups[&id].copies.is_empty(),
+            )
+        })
+    }
+
     pub fn active_instance(&self, id: PetId) -> bool {
         self.store().is_ok_and(|s| {
             s.snapshot.status == Status::Ready

@@ -1,0 +1,568 @@
+use super::super::{platform, Registry};
+use super::{motion, pet_id, random, unix, Life, Profiles, State, MAIN};
+use ai_fairy::{
+    bonds::{Book, Clock, Event},
+    social::{Ack, Action, Affinity, Cue, Member, Mode, Rect, Scene, Settlement},
+};
+use motion::{Kind, Outcome};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Sample {
+    revision: u64,
+    body: Option<[f64; 4]>,
+    anchor: Option<[f64; 2]>,
+    touch: u64,
+    busy: bool,
+    reduced: bool,
+    receipt: Option<(u64, u8, Ack)>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Reply {
+    now: u64,
+    cue: Option<Cue>,
+    pointer: Option<[f64; 2]>,
+    walking: bool,
+}
+
+struct Geometry {
+    screen: String,
+    scale: f64,
+    size: [f64; 2],
+    origin: [f64; 2],
+    pointer: Option<[f64; 2]>,
+}
+
+fn geometry(w: &WebviewWindow, watch: bool) -> Option<Geometry> {
+    if platform::compatible(w.app_handle(), w.label())
+        || !w.is_visible().ok()?
+        || w.is_minimized().ok()?
+    {
+        return None;
+    }
+    let monitor = w.current_monitor().ok()??;
+    let area = monitor.work_area();
+    let pos = w.inner_position().ok()?;
+    let size = w.inner_size().ok()?;
+    let scale = monitor.scale_factor();
+    if area.size.width == 0
+        || area.size.height == 0
+        || !scale.is_finite()
+        || scale <= 0.
+        || w.scale_factor().ok()? != scale
+        || size.width == 0
+        || size.height == 0
+    {
+        return None;
+    }
+    let origin = [f64::from(pos.x), f64::from(pos.y)];
+    let pointer = watch
+        .then(|| {
+            let p = w.cursor_position().ok()?;
+            #[cfg(target_os = "macos")]
+            let unit = w.primary_monitor().ok()??.scale_factor();
+            #[cfg(not(target_os = "macos"))]
+            let unit = scale;
+            let local = [
+                p.x / unit - origin[0] / scale,
+                p.y / unit - origin[1] / scale,
+            ];
+            local.iter().all(|x| x.is_finite()).then_some(local)
+        })
+        .flatten();
+    Some(Geometry {
+        screen: format!("{:?}:{:?}:{:?}", monitor.name(), area.position, area.size),
+        scale,
+        origin,
+        size: [size.width as f64 / scale, size.height as f64 / scale],
+        pointer,
+    })
+}
+
+impl Geometry {
+    fn valid(&self, [x, y]: [f64; 2]) -> bool {
+        x >= 0. && y >= 0. && x <= self.size[0] + 1. && y <= self.size[1] + 1.
+    }
+    fn body(&self, [x, y, w, h]: [f64; 4]) -> Option<Rect> {
+        (self.valid([x, y]) && self.valid([x + w, y + h]) && w > 0. && h > 0.).then(|| Rect {
+            x: self.origin[0] + x * self.scale,
+            y: self.origin[1] + y * self.scale,
+            width: w * self.scale,
+            height: h * self.scale,
+        })
+    }
+}
+
+fn affinity(book: Option<&Book>, clock: Option<Clock>, memory: bool, a: &str, b: &str) -> Affinity {
+    let Some(pair) = book.and_then(|book| book.get(a, b)) else {
+        return Affinity::default();
+    };
+    Affinity {
+        score: if memory { pair.score } else { 0 },
+        paused: pair.paused,
+        warned: clock.is_none_or(|c| pair.warned_day >= c.day),
+        avoiding: clock.is_some_and(|c| pair.until > c.seconds),
+    }
+}
+
+fn event(action: Action) -> Option<Event> {
+    Some(match action {
+        Action::Mimic => Event::Mimic,
+        Action::Paper => Event::Paper,
+        Action::Carry => Event::Carry,
+        Action::Snuggle => Event::Snuggle,
+        Action::Fly => Event::Fly,
+        Action::Chase => Event::Chase,
+        Action::Threat => Event::Warn,
+        Action::Tease => Event::Tease,
+        Action::Retreat => Event::Retreat,
+        Action::Counter => Event::Counter,
+        _ => return None,
+    })
+}
+
+// The window ticket measures actual OS positions. This second check catches
+// motion of a named model node relative to the window while attached.
+pub(super) struct Dock {
+    offset: (f64, f64),
+    misses: u8,
+    last: u64,
+}
+impl Dock {
+    fn observe(&mut self, elapsed: u64, from: (f64, f64), to: (f64, f64)) -> bool {
+        if !(2310..=5530).contains(&elapsed) || elapsed.saturating_sub(self.last) < 70 {
+            return true;
+        }
+        self.last = elapsed;
+        let error = (from.0 - to.0 - self.offset.0).hypot(from.1 - to.1 - self.offset.1);
+        self.misses = if error > 8. { self.misses + 1 } else { 0 };
+        self.misses < 2
+    }
+}
+
+struct Travel {
+    labels: Vec<String>,
+    kind: Kind,
+    ms: u64,
+}
+
+impl State {
+    fn settle(&mut self, s: Settlement, clock: Option<Clock>) -> bool {
+        let (Some(event), Some(clock), Some(book)) = (event(s.action), clock, self.book.as_mut())
+        else {
+            return false;
+        };
+        if !self.config.memory {
+            return false;
+        }
+        let [a, b] = s.ids;
+        book.complete(clock, [&a, &b], s.interaction, s.segment, event)
+            .unwrap_or(false)
+    }
+
+    fn plan(&self, scene: &Scene) -> Option<Travel> {
+        let [a, b] = &scene.ids;
+        let mut labels = vec![
+            self.samples.get(a)?.label.clone(),
+            self.samples.get(b)?.label.clone(),
+        ];
+        let kind = match scene.action {
+            Action::Counter => {
+                labels.reverse();
+                Kind::Retreat
+            }
+            Action::Retreat => Kind::Retreat,
+            Action::Snuggle => Kind::Nuzzle,
+            Action::Chase => Kind::Chase,
+            Action::Fly => Kind::Fly,
+            Action::Carry => Kind::Lift {
+                from: *self.anchors.get(a)?,
+                to: *self.anchors.get(b)?,
+            },
+            _ => return None,
+        };
+        Some(Travel {
+            labels,
+            kind,
+            ms: scene.duration,
+        })
+    }
+
+    fn walk(&mut self, member: &Member, now: u64) -> Option<Travel> {
+        if !member.mobile || self.config.mode == Mode::Off || !self.config.prefs(&member.id).wander
+        {
+            return None;
+        }
+        let delay = || now + 45_000 + random() % 45_001;
+        let next = self
+            .next_walk
+            .entry(member.id.clone())
+            .or_insert_with(delay);
+        if now < *next {
+            return None;
+        }
+        *next = delay();
+        if member.busy
+            || self.engine.scene().is_some()
+            || self.moving.is_some()
+            || random() % 10 < 6
+        {
+            return None;
+        }
+        let clock = self.book.as_ref().and_then(|b| b.clock().ok());
+        let visit = self
+            .samples
+            .values()
+            .filter(|peer| {
+                peer.id != member.id
+                    && !peer.busy
+                    && peer.respond
+                    && member.initiate
+                    && peer.screen == member.screen
+                    && now.saturating_sub(peer.sampled_at) < 1000
+                    && member.body.gap(peer.body) < member.body.width * 2.0
+            })
+            .filter_map(|peer| {
+                let relation = affinity(
+                    self.book.as_ref(),
+                    clock,
+                    self.config.memory,
+                    &member.id,
+                    &peer.id,
+                );
+                (!relation.paused && !relation.avoiding).then_some((relation.score, peer))
+            })
+            .max_by_key(|(score, _)| *score)
+            .filter(|(score, _)| random() % 10 < 3 + u64::from(*score) / 2)
+            .map(|(_, p)| p.label.clone());
+        // One attempted walk per desktop interval, even if another deadline coincides.
+        for t in self.next_walk.values_mut() {
+            *t = (*t).max(now + 10_000);
+        }
+        Some(Travel {
+            labels: vec![member.label.clone()],
+            kind: Kind::Wander { visit },
+            ms: 1800,
+        })
+    }
+
+    fn advance(
+        &mut self,
+        app: &AppHandle,
+        now: u64,
+        member: &Member,
+        sample: &Sample,
+    ) -> (Option<Travel>, bool) {
+        let id = &member.id;
+        self.samples.insert(id.clone(), member.clone());
+        let was = self.engine.scene().and_then(|s| s.start);
+        if let (Some(dock), Some(scene)) = (&mut self.dock, self.engine.scene()) {
+            if let (Some(start), [Some(a), Some(b)]) = (
+                scene.start,
+                scene.ids.each_ref().map(|id| self.anchors.get(id)),
+            ) {
+                if !dock.observe(now.saturating_sub(start), *a, *b) {
+                    if let Some(label) = self.moving.as_ref() {
+                        motion::cancel(app, label);
+                    }
+                }
+            }
+        }
+        let outcome = self
+            .moving
+            .as_ref()
+            .and_then(|label| motion::outcome(app, label));
+        if self.moving.is_some() && matches!(outcome, None | Some(Outcome::Cancelled)) {
+            self.engine.clear();
+            self.moving = None;
+        }
+        if let Some((scene, segment, ack)) = sample.receipt {
+            if ack != Ack::Done || outcome != Some(Outcome::Running) {
+                self.engine.ack(now, member, scene, segment, ack);
+            }
+        }
+        let mut changed = false;
+        if self.config.mode != Mode::Off
+            && (now >= self.next_tick || self.engine.scene().is_some() || was.is_some())
+        {
+            self.next_tick = now + 190;
+            let registry = app.state::<Registry>();
+            let profiles = app.state::<Profiles>();
+            let members: Vec<_> = self
+                .samples
+                .values()
+                .filter(|m| {
+                    registry.owner(&m.label).is_some_and(|owner| {
+                        owner.as_str() == m.id
+                            && profiles
+                                .social_identity(owner)
+                                .is_some_and(|(revision, _, _)| revision == m.revision)
+                    })
+                })
+                .cloned()
+                .collect();
+            let book = self.book.as_ref();
+            let clock = book.and_then(|b| b.clock().ok());
+            let memory = self.config.memory;
+            if let Some(s) = self.engine.tick(now, self.config.mode, &members, |a, b| {
+                affinity(book, clock, memory, a, b)
+            }) {
+                changed = self.settle(s, clock);
+            }
+        }
+        let scene = self.engine.scene();
+        if scene.is_none() {
+            self.dock = None;
+            if let Some(label) = self.moving.take() {
+                motion::cancel(app, &label);
+            }
+        } else if was.is_none() {
+            if let Some(s) = scene.filter(|s| s.start.is_some()) {
+                return (self.plan(s), changed);
+            }
+        }
+        (self.walk(member, now), changed)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result<Reply, String> {
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    let owner = pet_id(&window)?;
+    let id = owner.as_str();
+    let app = window.app_handle();
+    let (revision, look, single) = window
+        .state::<Profiles>()
+        .social_identity(owner)
+        .ok_or("精灵已失效")?;
+    let life = app.state::<Life>();
+    let (prefs, enabled, reduce) = {
+        let state = life.lock().unwrap();
+        let c = &state.config;
+        (
+            c.prefs(id),
+            c.pause_until <= unix() && sample.revision == revision,
+            c.reduced || sample.reduced,
+        )
+    };
+    let geometry = if enabled && !prefs.paused {
+        geometry(&window, !reduce && (prefs.gaze || prefs.flee))
+    } else {
+        None
+    };
+    let Some((g, body)) = geometry
+        .as_ref()
+        .and_then(|g| Some((g, g.body(sample.body?)?)))
+    else {
+        super::remove(app, window.label());
+        motion::cancel(app, window.label());
+        return Ok(Reply {
+            now: 0,
+            cue: None,
+            pointer: None,
+            walking: false,
+        });
+    };
+    let label = window.label();
+    let moving = motion::outcome(app, label) == Some(Outcome::Running);
+    let (member, now, travel, changed) = {
+        let mut s = life.lock().unwrap();
+        let now = s.origin.elapsed().as_millis() as u64;
+        let mobile = single && !prefs.fixed && prefs.move_allowed && !reduce;
+        let contact = mobile && prefs.contact;
+        let capability = s.config.abilities.get(id).filter(|a| a.look == look);
+        let flies = capability.is_some_and(|a| a.flies);
+        let lift = contact && prefs.lift && s.config.experimental && s.config.memory;
+        let anchor = sample.anchor.filter(|p| lift && g.valid(*p));
+        let (capacity, mass) = capability
+            .filter(|_| anchor.is_some())
+            .map_or((0, 0), |a| (a.capacity, a.mass));
+        if let Some([x, y]) = anchor {
+            s.anchors.insert(id.into(), (x, y));
+        } else {
+            s.anchors.remove(id);
+        }
+        let in_pair = s
+            .engine
+            .scene()
+            .is_some_and(|p| p.ids.iter().any(|m| m == id));
+        let member = Member {
+            id: id.into(),
+            label: label.into(),
+            screen: g.screen.clone(),
+            revision,
+            body,
+            sampled_at: now,
+            scale: g.scale,
+            touch: sample.touch,
+            reduced: reduce,
+            busy: sample.busy || (moving && !in_pair),
+            initiate: prefs.initiate,
+            respond: prefs.respond,
+            temperament: prefs.temperament,
+            mobile,
+            contact,
+            threat: prefs.threat && !reduce && s.config.memory && s.book.is_some(),
+            flies,
+            capacity,
+            mass,
+        };
+        if sample.busy || reduce {
+            motion::cancel(app, label);
+        }
+        let (travel, changed) = s.advance(app, now, &member, &sample);
+        (member, now, travel, changed)
+    };
+    if let Some(travel) = travel {
+        let labels: Vec<_> = travel.labels.iter().map(String::as_str).collect();
+        let dock = match &travel.kind {
+            Kind::Lift { from, to } => Some(Dock {
+                offset: (from.0 - to.0, from.1 - to.1),
+                misses: 0,
+                last: 0,
+            }),
+            _ => None,
+        };
+        let started = motion::start(app, &labels, travel.kind, travel.ms);
+        if labels.len() == 2 {
+            let mut s = life.lock().unwrap();
+            if started && s.engine.scene().is_some() {
+                s.moving = Some(labels[0].into());
+                s.dock = dock;
+            } else if started {
+                motion::cancel(app, labels[0]);
+            } else if !s.engine.fallback() {
+                s.engine.cancel(id);
+            }
+        }
+    }
+    if changed {
+        let _ = app.emit_to(MAIN, "partners-changed", ());
+    }
+    let s = life.lock().unwrap();
+    let cue = s.engine.cue(&member);
+    Ok(Reply {
+        now,
+        walking: moving && cue.is_none(),
+        cue,
+        pointer: g.pointer,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Evade {
+    Flee,
+    Escape,
+}
+
+#[tauri::command]
+pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), String> {
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    let owner = pet_id(&window)?;
+    let id = owner.as_str();
+    let (revision, _, single) = window
+        .state::<Profiles>()
+        .social_identity(owner)
+        .ok_or("精灵已失效")?;
+    let app = window.app_handle();
+    let g = geometry(&window, matches!(reason, Evade::Flee)).ok_or("当前桌面无法移动")?;
+    let state = window.state::<Life>();
+    let kind = {
+        let mut s = state.lock().unwrap();
+        let c = &s.config;
+        let p = c.prefs(id);
+        let now = s.origin.elapsed().as_millis() as u64;
+        let m = s.samples.get(id).ok_or("精灵尚未就绪")?;
+        if p.fixed
+            || p.paused
+            || c.reduced
+            || c.pause_until > unix()
+            || !single
+            || m.label != window.label()
+            || revision != m.revision
+            || now.saturating_sub(m.sampled_at) > 1200
+            || s.engine.cue(m).is_some()
+            || s.evaded.get(id).is_some_and(|until| *until > now)
+        {
+            return Err("当前不可移动".into());
+        }
+        let kind = match reason {
+            Evade::Flee if p.flee && !m.busy => {
+                let [x, y] = g.pointer.ok_or("无法确定指针方向")?;
+                Kind::Flee { x, y }
+            }
+            Evade::Escape if p.escape => Kind::Escape,
+            _ => return Err("未允许此动作".into()),
+        };
+        s.evaded.insert(id.into(), now + 25_000);
+        kind
+    };
+    if matches!(kind, Kind::Escape) {
+        // A real drag may finish before the normal 350 ms placement debounce.
+        super::super::layout::remember(&window, &super::super::pet_window(&window)?);
+    }
+    motion::start(app, &[window.label()], kind, 800)
+        .then_some(())
+        .ok_or("附近没有安全位置".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_bounds_scale_once_across_negative_desktop_origins() {
+        let g = Geometry {
+            screen: "left".into(),
+            scale: 1.5,
+            size: [176., 200.],
+            origin: [-900., 300.],
+            pointer: None,
+        };
+        let rect = g.body([10., 20., 80., 100.]).unwrap();
+        assert_eq!(
+            rect,
+            Rect {
+                x: -885.,
+                y: 330.,
+                width: 120.,
+                height: 150.
+            }
+        );
+        for invalid in [
+            [-1., 0., 1., 1.],
+            [0., 0., 1770., 10.],
+            [0., 0., 1., f64::NAN],
+            [0.; 4],
+        ] {
+            assert!(g.body(invalid).is_none());
+        }
+    }
+    #[test]
+    fn model_drift_requires_two_separate_observations_during_attachment() {
+        let mut dock = Dock {
+            offset: (12., 0.),
+            misses: 0,
+            last: 0,
+        };
+        assert!(dock.observe(2200, (100., 0.), (0., 0.)));
+        assert!(dock.observe(2330, (30., 0.), (0., 0.)));
+        assert!(dock.observe(2340, (30., 0.), (0., 0.)));
+        assert!(dock.observe(2440, (20., 0.), (0., 0.)));
+        assert!(dock.observe(2540, (30., 0.), (0., 0.)));
+        assert!(!dock.observe(2640, (30., 0.), (0., 0.)));
+    }
+    #[test]
+    fn greetings_and_spectators_are_not_cooperation() {
+        for a in [Action::Greet, Action::Rest, Action::Watch, Action::Welcome] {
+            assert!(event(a).is_none());
+        }
+        assert_eq!(event(Action::Paper), Some(Event::Paper));
+    }
+}
