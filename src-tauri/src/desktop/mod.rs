@@ -4,6 +4,7 @@ pub(crate) mod life;
 pub(crate) mod motion;
 mod platform;
 mod registry;
+mod surface;
 #[cfg(not(target_os = "linux"))]
 mod tray;
 
@@ -12,8 +13,8 @@ pub(crate) use layout::{restore_main, DisplayWatch};
 use platform::Platform;
 use registry::{Pet, Registry};
 use tauri::{
-    async_runtime::Mutex, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window, WindowEvent,
+    async_runtime::Mutex, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, Window,
+    WindowEvent,
 };
 
 const MAIN: &str = "main";
@@ -180,23 +181,7 @@ fn build_pet(app: &AppHandle, pet: &Pet, name: &str, compat: bool) -> tauri::Res
     let mode = if compat { "&compat=1" } else { "" };
     let url = WebviewUrl::App(format!("/?pet={}{mode}", pet.id.as_str()).into());
     let size = layout::size(app, pet);
-    WebviewWindowBuilder::new(app, pet.label.clone(), url)
-        .title(title(name))
-        .inner_size(size.width, size.height)
-        .decorations(compat)
-        .transparent(!compat)
-        .shadow(false)
-        .resizable(false)
-        .maximizable(false)
-        .minimizable(false)
-        .skip_taskbar(!compat)
-        .always_on_top(!compat)
-        .visible_on_all_workspaces(cfg!(target_os = "macos") && !compat)
-        .accept_first_mouse(true)
-        .focused(false)
-        .focusable(compat)
-        .visible(false)
-        .build()
+    surface::floating(app, &pet.label, url, &title(name), size, compat).build()
 }
 
 fn open_pet(app: &AppHandle, id: PetId, name: &str, compat: bool) -> Result<(), String> {
@@ -234,7 +219,9 @@ fn open_pet(app: &AppHandle, id: PetId, name: &str, compat: bool) -> Result<(), 
     layout::watch(&window, pet);
     #[cfg(not(target_os = "linux"))]
     if !compatible {
-        input::watch(&window);
+        input::watch(&window, |w| {
+            w.state::<Registry>().owner(w.label()).is_some()
+        });
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 // The renderer reports a compact snapshot on pose/layout changes. The OS owns
 // pointer routing: never synthesize clicks or forward them to another process.
-use super::layout::{MAX_HEIGHT, MAX_WIDTH};
+use super::surface::{MAX_HEIGHT, MAX_WIDTH};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -13,6 +13,8 @@ type Rows = Vec<Vec<u16>>;
 struct Mask {
     rows: Arc<Rows>,
     interacting: bool,
+    #[cfg(not(target_os = "linux"))]
+    through: bool,
     revision: u64,
 }
 
@@ -132,9 +134,19 @@ impl Mask {
 }
 
 #[cfg(not(target_os = "linux"))]
+pub(super) fn through(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
+    window
+        .state::<Masks>()
+        .update(window.label(), |m| m.through = enabled);
+    window
+        .set_ignore_cursor_events(enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
 fn apply(window: &WebviewWindow) -> Result<(), String> {
     let mask = window.state::<Masks>().read(window.label());
-    if mask.interacting || mask.rows.is_empty() {
+    if !mask.through && (mask.interacting || mask.rows.is_empty()) {
         window
             .set_ignore_cursor_events(false)
             .map_err(|e| e.to_string())?;
@@ -165,11 +177,12 @@ fn local_pointer(
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn watch(window: &WebviewWindow) {
+pub(super) fn watch(window: &WebviewWindow, live: fn(&WebviewWindow) -> bool) {
     use std::{
         sync::atomic::{AtomicBool, Ordering},
         time::Duration,
     };
+    let _ = through(window, false);
     let running = Arc::new(AtomicBool::new(true));
     let geometry_changed = Arc::new(AtomicBool::new(true));
     let stop = running.clone();
@@ -188,16 +201,11 @@ pub(super) fn watch(window: &WebviewWindow) {
         let mut checked = std::time::Instant::now();
         loop {
             tokio::time::sleep(Duration::from_millis(25)).await;
-            if !running.load(Ordering::Acquire)
-                || target
-                    .state::<super::Registry>()
-                    .owner(target.label())
-                    .is_none()
-            {
+            if !running.load(Ordering::Acquire) || !live(&target) {
                 break;
             }
             let mask = target.state::<Masks>().read(target.label());
-            if mask.interacting || mask.rows.is_empty() {
+            if mask.through || mask.interacting || mask.rows.is_empty() {
                 previous = None;
                 continue;
             }

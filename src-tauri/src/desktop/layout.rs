@@ -4,69 +4,14 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tauri::{
-    AppHandle, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow,
-    WindowEvent,
-};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
 
-const MARGIN: f64 = 24.0;
+#[cfg(test)]
+use super::surface::{dimensions, MAX_HEIGHT, MAX_WIDTH};
+use super::surface::{grid_size, Area, MARGIN};
+#[cfg(test)]
+use tauri::PhysicalSize;
 const GAP: f64 = 12.0;
-
-fn dimensions(scale: f64) -> LogicalSize<f64> {
-    LogicalSize::new(
-        (176.0 * scale).round().max(160.0),
-        (164.0 * scale).round() + 36.0,
-    )
-}
-
-// Keep one bounded hit map per window, regardless of how many copies share it.
-pub(super) const MAX_WIDTH: u16 = 1024;
-pub(super) const MAX_HEIGHT: u16 = 856; // 164 × 500% plus the 36px status strip.
-
-fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64> {
-    let width = f64::from(MAX_WIDTH);
-    let height = f64::from(MAX_HEIGHT);
-    let (width, height) = area.map_or((width, height), |a| {
-        // Reserve space for title bars in compatibility mode and for moving
-        // the group between desktops with slightly different work areas.
-        let fit = |pixels: u32, limit: f64| {
-            let extent = (f64::from(pixels) / a.scale).floor();
-            (extent - 2. * MARGIN).max(160.).min(extent).min(limit)
-        };
-        (fit(a.size.width, width), fit(a.size.height, height))
-    });
-    if let [single] = scales {
-        // Keep the status strip at its natural height and fit the character
-        // uniformly. Never write this monitor-specific size to the profile.
-        let scale = single.min(width / 176.).min((height - 36.) / 164.);
-        let size = dimensions(scale.max(0.));
-        return LogicalSize::new(
-            size.width.min(width).max(1.),
-            size.height.min(height).max(1.),
-        );
-    }
-    let edge = (164. * scales.iter().copied().fold(0.5, f64::max)).round() + 8.;
-    // Same cell pitch as groupLayout.ts. Reflow first, then reduce every
-    // member proportionally only when its requested size cannot fit.
-    let count = scales.len();
-    let mut best = (0., f64::INFINITY);
-    let mut size = LogicalSize::new(1., 1.);
-    for n in 1..=count {
-        let cols = n as f64;
-        let rows = count.div_ceil(n) as f64;
-        let side = edge
-            .min(width / cols)
-            .min((height - 36.) / rows)
-            .floor()
-            .max(1.);
-        let cost = cols * rows + (cols - 1.5 * rows).abs() / count as f64;
-        if side > best.0 || (side == best.0 && cost < best.1) {
-            best = (side, cost);
-            size = LogicalSize::new(cols * side, rows * side + 36.);
-        }
-    }
-    size
-}
 
 pub(super) fn size(app: &AppHandle, pet: &Pet) -> LogicalSize<f64> {
     let profiles = app.state::<Profiles>();
@@ -106,35 +51,7 @@ pub(super) fn size(app: &AppHandle, pet: &Pet) -> LogicalSize<f64> {
     grid_size(&scales, area.as_ref())
 }
 
-#[derive(Clone, PartialEq)]
-struct Area {
-    name: String,
-    origin: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
-    scale: f64,
-}
-
-impl From<&Monitor> for Area {
-    fn from(monitor: &Monitor) -> Self {
-        let area = monitor.work_area();
-        Self {
-            name: monitor
-                .name()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "default".into()),
-            origin: area.position,
-            size: area.size,
-            scale: monitor.scale_factor(),
-        }
-    }
-}
-
 impl Area {
-    fn usable(&self) -> bool {
-        self.size.width > 0 && self.size.height > 0 && self.scale.is_finite() && self.scale > 0.0
-    }
-
     fn live(self, areas: &[Self]) -> Option<Self> {
         if areas.is_empty() {
             return self.usable().then_some(self);
@@ -145,46 +62,12 @@ impl Area {
             .cloned()
     }
 
-    fn native(&self, point: PhysicalPosition<i32>) -> tauri::Position {
-        // Cocoa and GTK set frame origins in desktop points. Supplying the
-        // physical destination would divide it by the *old* screen's scale.
-        if cfg!(any(target_os = "macos", target_os = "linux")) {
-            point.to_logical::<f64>(self.scale).into()
-        } else {
-            point.into()
-        }
-    }
-
-    fn center(&self, size: LogicalSize<f64>) -> PhysicalPosition<i32> {
-        let size = size.to_physical::<u32>(self.scale);
-        PhysicalPosition::new(
-            self.origin
-                .x
-                .saturating_add_unsigned(self.size.width.saturating_sub(size.width) / 2),
-            self.origin
-                .y
-                .saturating_add_unsigned(self.size.height.saturating_sub(size.height) / 2),
-        )
-    }
-
     fn logical(&self, point: PhysicalPosition<i32>) -> Position {
         Position {
             monitor: self.name.clone(),
             x: (f64::from(point.x) - f64::from(self.origin.x)) / self.scale,
             y: (f64::from(point.y) - f64::from(self.origin.y)) / self.scale,
         }
-    }
-
-    // A detached window can still have a "current" monitor. Windows returns
-    // the nearest one even when no part of the window intersects it.
-    fn intersects(&self, size: LogicalSize<f64>, point: PhysicalPosition<i32>) -> bool {
-        let size = size.to_physical::<u32>(self.scale);
-        let dx = i64::from(point.x) - i64::from(self.origin.x);
-        let dy = i64::from(point.y) - i64::from(self.origin.y);
-        dx < i64::from(self.size.width)
-            && dx > -i64::from(size.width)
-            && dy < i64::from(self.size.height)
-            && dy > -i64::from(size.height)
     }
 
     // Scale only the offset within the display, never its virtual desktop origin.

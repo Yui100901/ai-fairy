@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { Companion } from '../src/solo/Companion'
+import { Settings } from '../src/solo/Settings'
+import { profile, soloHost, type Info } from '../src/solo/host'
+import { readSolo } from '../src/solo/manifest'
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(async (_cmd: string, _args?: unknown) => undefined) }))
+vi.mock('@tauri-apps/api/core', async original => ({ ...(await original<object>()), invoke }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onMoved: async () => () => {} }) }))
+vi.mock('../src/pet/gesture', async original => ({ ...(await original<object>()), zoneAt: () => 'body' }))
+
+function fixture(): Info {
+  return {
+    manifest: readSolo(readFileSync('docs/solo.sample.json', 'utf8')),
+    hostVersion: 'test', key: 'a'.repeat(64),
+    preferences: { scale: 1, muted: false, topmost: true, through: false },
+    status: 'fresh', copies: { extra: 0, mode: 'sync' }, shown: true, tray: false, canThrough: false,
+  }
+}
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+it('starts once in the floating view with no house calls, hidden services or network', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const state = fixture()
+  const host = soloHost(profile(state))
+  expect(host.profiles).toBeUndefined()
+  expect(host.openChat).toBeUndefined()
+  expect(host.studio).toBeUndefined()
+  expect(host.quota).toBeUndefined()
+  await expect(host.show('other', true)).rejects.toThrow()
+  await act(async () => { render(<Companion state={state} />) })
+  expect(screen.getAllByRole('main')).toHaveLength(1)
+  expect(screen.getAllByLabelText(/摸摸小白/)).toHaveLength(1)
+  expect(screen.queryByText(/工作台|首次引导|小屋/)).toBeNull()
+  expect(invoke.mock.calls.every(([cmd]) => cmd.startsWith('solo_'))).toBe(true)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('routes the context menu, keyboard, drag, double click, hide and exit only to this host', async () => {
+  const state = fixture()
+  await act(async () => { render(<Companion state={state} />) })
+  const pet = screen.getByLabelText('摸摸小白的头')
+  fireEvent.keyDown(pet, { shiftKey: true, key: 'F10' })
+  expect(screen.queryByText(/打开小屋|聊天|桌面管理/)).toBeNull()
+  fireEvent.click(screen.getByText('本只设置'))
+  expect(invoke).toHaveBeenCalledWith('solo_action', { action: 'settings' })
+  invoke.mockClear()
+  fireEvent.doubleClick(pet)
+  expect(invoke).toHaveBeenCalledWith('solo_action', { action: 'settings' })
+  fireEvent.contextMenu(pet)
+  await act(async () => { fireEvent.mouseDown(screen.getByTitle('按住名牌拖动'), { button: 0 }) })
+  expect(invoke).toHaveBeenCalledWith('solo_drag')
+  fireEvent.pointerUp(window, { button: 0 })
+  fireEvent.contextMenu(pet)
+  fireEvent.click(screen.getByText('收起'))
+  expect(invoke).toHaveBeenCalledWith('solo_action', { action: 'hide' })
+  fireEvent.contextMenu(pet)
+  fireEvent.click(screen.getByText('退出本只'))
+  expect(invoke).toHaveBeenCalledWith('solo_action', { action: 'quit' })
+})
+
+it.each(['sync', 'free'] as const)('uses one owner for two or three members in %s mode', async mode => {
+  const state = fixture()
+  const { rerender } = render(<Companion state={state} />)
+  for (const extra of [1, 2, 0]) {
+    const group = { ...state, copies: { mode, extra } }
+    expect(profile(group).id).toBe(profile(state).id)
+    await act(async () => { rerender(<Companion state={group} />) })
+    expect(screen.getAllByLabelText(/摸摸小白/)).toHaveLength(extra + 1)
+    const selected = screen.getAllByLabelText(/摸摸小白/).at(-1)!
+    fireEvent.contextMenu(selected)
+    fireEvent.click(screen.getByText('抛球'))
+    expect(document.querySelectorAll('.fairy-toy')).toHaveLength(mode === 'sync' ? extra + 1 : 1)
+  }
+  expect(invoke.mock.calls.filter(([cmd]) => /chat|audio|tts|voice|quota|follow/i.test(cmd))).toHaveLength(0)
+})
+
+it('provides a visible recovery route without a tray and keeps author attribution', async () => {
+  const state = { ...fixture(), shown: false }
+  render(<Settings state={state} />)
+  expect(screen.getByText(/系统托盘不可用/)).toBeTruthy()
+  expect(screen.getByText(/AI Fairy 示例/)).toBeTruthy()
+  expect((screen.getByLabelText('鼠标穿透') as HTMLInputElement).disabled).toBe(true)
+  await act(async () => { fireEvent.click(screen.getByText('唤出本只')) })
+  expect(invoke).toHaveBeenCalledWith('solo_action', { action: 'show' })
+  await act(async () => { fireEvent.click(screen.getByText('加两只')) })
+  expect(invoke).toHaveBeenCalledWith('solo_change', { change: { copies: { extra: 2, mode: 'sync' } } })
+  await act(async () => { fireEvent.click(screen.getByText('静音')) })
+  expect(invoke).toHaveBeenCalledWith('solo_change', { change: { muted: true } })
+  fireEvent.click(screen.getByText('恢复默认值'))
+  expect(invoke).not.toHaveBeenCalledWith('solo_change', { change: { restore: 'defaults' } })
+  await act(async () => { fireEvent.click(screen.getByText('确认恢复本只默认值')) })
+  expect(invoke).toHaveBeenCalledWith('solo_change', { change: { restore: 'defaults' } })
+})
