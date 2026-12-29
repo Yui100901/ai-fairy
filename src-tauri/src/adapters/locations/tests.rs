@@ -167,19 +167,11 @@ fn compile_fixture(source: &str, exe: &Path) {
 async fn agy_installed_by_ide_uses_usage_only_and_keeps_real_zero() {
     use crate::adapters::{antigravity, Check, Report};
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp
-        .path()
-        .join("桌面 安装")
-        .join(".gemini")
-        .join("bin");
+    let dir = tmp.path().join("桌面 安装").join(".gemini").join("bin");
     fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(format!("agy{}", std::env::consts::EXE_SUFFIX));
     compile_fixture("agy-fixture.rs", &exe);
-    let old = tmp
-        .path()
-        .join("legacy")
-        .join("bin")
-        .join(exe.file_name().unwrap());
+    let old = tmp.path().join("legacy/bin").join(exe.file_name().unwrap());
     fs::create_dir_all(old.parent().unwrap()).unwrap();
     fs::copy(&exe, &old).unwrap();
     fs::write(old.parent().unwrap().join("mode"), "legacy").unwrap();
