@@ -75,11 +75,7 @@ fn vrm_thumbnail_is_a_cover_and_terms_survive_restart() {
     assert!(!reopened.contains(id));
 }
 
-#[test]
-fn mixed_v2_keeps_independent_image_animation_and_composition_but_cannot_be_reshared() {
-    let home = tempdir().unwrap();
-    let source = tempdir().unwrap();
-    let root = source.path();
+fn write_mixed(root: &std::path::Path) -> (Vec<u8>, Value) {
     let (mut doc, mut bin) = triangle();
     add_motion(&mut doc, &mut bin);
     let data = encode(&doc.to_string(), &bin);
@@ -90,12 +86,21 @@ fn mixed_v2_keeps_independent_image_animation_and_composition_but_cannot_be_resh
         .save(module.join("still.png"))
         .unwrap();
     fs::write(root.join("manifest.json"),json!({"format":"ai-fairy","schemaVersion":2,"name":"Mixed","appearance":"art/appearance.json"}).to_string()).unwrap();
-    let mut appearance = json!({
+    let appearance = json!({
         "preferred":"3d", "assets":{"a":{"type":"image","src":"still.png"}},"actions":{"idle":["a"]},
         "model":{"type":"glb","src":"figure.glb","clips":{"touched":0},"view":{"yaw":90}}
     });
-    let file = module.join("appearance.json");
-    fs::write(&file, appearance.to_string()).unwrap();
+    fs::write(module.join("appearance.json"), appearance.to_string()).unwrap();
+    (data, appearance)
+}
+
+#[test]
+fn mixed_v2_keeps_independent_image_animation_and_composition_but_cannot_be_reshared() {
+    let home = tempdir().unwrap();
+    let source = tempdir().unwrap();
+    let root = source.path();
+    let (data, mut appearance) = write_mixed(root);
+    let file = root.join("art/appearance.json");
     let packs = Packs::new(home.path().into());
     let preview = packs.stage(root, Kind::Folder).unwrap();
     let id = &preview.info.pack_id;
@@ -222,16 +227,16 @@ fn local_action_overrides_validate_installed_indices_without_changing_the_author
     let packs = Packs::new(home.path().into());
     let id = packs.stage(&file, Kind::Model).unwrap().info.pack_id;
     let overrides = serde_json::from_value(json!({"touched":0, "idle":null})).unwrap();
-    assert!(packs.check_model_clips(&id, &overrides).is_err());
+    assert!(packs.check_model_settings(&id, None, &overrides).is_err());
     packs.finish(&id, true).unwrap();
-    packs.check_model_clips(&id, &overrides).unwrap();
+    packs.check_model_settings(&id, None, &overrides).unwrap();
     for invalid in [
         json!({"idle":1}),
         json!({"playing":128}),
         json!({"unknown":0}),
     ] {
         assert!(packs
-            .check_model_clips(&id, &serde_json::from_value(invalid).unwrap())
+            .check_model_settings(&id, None, &serde_json::from_value(invalid).unwrap())
             .is_err());
     }
     let plan = serde_json::to_value(packs.plan(&id, "touched", false).unwrap()).unwrap();
@@ -239,6 +244,18 @@ fn local_action_overrides_validate_installed_indices_without_changing_the_author
 }
 
 impl Packs {
+    pub(crate) fn mixed_glb_fixture(&self) -> String {
+        let source = tempdir().unwrap();
+        write_mixed(source.path());
+        let id = self
+            .stage(source.path(), Kind::Folder)
+            .unwrap()
+            .info
+            .pack_id;
+        self.finish(&id, true).unwrap();
+        id
+    }
+
     pub(crate) fn animated_glb_fixture(&self) -> String {
         let source = tempdir().unwrap();
         let (mut doc, mut bin) = triangle();

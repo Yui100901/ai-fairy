@@ -311,8 +311,12 @@ fn model_view_is_copied_independently_when_creating_from_work_or_another_pet() {
     for id in PetId::TEMPLATES {
         h.change(json!({"type":"remove","petId":id}));
     }
-    let pack = h.packs.fixture_id();
-    let settings = json!({"packId":pack,"view":{"yaw":-80.0,"zoom":1.2,"x":0.25,"y":-0.25}});
+    let pack = h.packs.mixed_glb_fixture();
+    let settings = json!({
+        "packId":pack, "mode":"2d", "lightweight":true,
+        "view":{"yaw":-80.0,"zoom":1.2,"x":0.25,"y":-0.25},
+        "clips":{"idle":0,"touched":null}
+    });
     let work = json!({"id":"one","name":"小星","appearance":"codex","packId":pack,
         "modelSettings":settings,"scale":1.0,"shortcuts":[],"dialogue":{"voice":"line","idleSeconds":90}});
     h.profiles

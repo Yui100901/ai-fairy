@@ -212,7 +212,7 @@ fn model_view_belongs_to_the_saved_work_even_when_only_appearance_is_applied() {
     let dir = tempdir().unwrap();
     let profiles = Profiles::open(dir.path().into());
     let packs = Packs::new(dir.path().into());
-    let pack = packs.fixture_id();
+    let pack = packs.mixed_glb_fixture();
     let edit = |rev, v| change(&profiles, &packs, rev, v);
     let mut saved = work("model");
     saved["packId"] = json!(pack);
@@ -296,4 +296,86 @@ fn saved_animation_bindings_are_checked_against_the_installed_model_and_isolated
         assert_eq!(view["packId"], id);
         assert_eq!(view["modelSettings"], json!({"packId":id, "clips":clips}));
     }
+}
+
+#[test]
+fn mixed_model_preferences_are_local_reversible_and_checked_before_any_write() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("profiles.json");
+    let packs = Packs::new(dir.path().into());
+    let mixed = packs.mixed_glb_fixture();
+    let glb = packs.animated_glb_fixture();
+    let flat = packs.fixture_id();
+    let profiles = Profiles::open(dir.path().into());
+    let save = |revision, pack: &str, settings: Value| {
+        let mut item = work("mixed");
+        item["packId"] = json!(pack);
+        item["modelSettings"] = settings;
+        change(
+            &profiles,
+            &packs,
+            revision,
+            json!({"type":"save","work":item}),
+        )
+    };
+    let apply = |revision, pet| {
+        change(
+            &profiles,
+            &packs,
+            revision,
+            json!({
+                "type":"apply","id":"mixed","petId":pet,"revision":0
+            }),
+        )
+        .unwrap()
+    };
+    let first = json!({"packId":mixed,"mode":"2d","lightweight":true,"clips":{"touched":null},
+                       "view":{"yaw":20.0,"zoom":1.0,"x":0.5,"y":0.0}});
+    let mut second = first.clone();
+    second["mode"] = json!("3d");
+    second["lightweight"] = json!(false);
+    save(0, &mixed, first.clone()).unwrap();
+    apply(1, PetId::Codex);
+    save(2, &mixed, second.clone()).unwrap();
+    let applied = apply(3, PetId::Antigravity);
+    let bytes = fs::read(&path).unwrap();
+    for (pack, settings) in [
+        (&flat, json!({"packId":flat,"mode":"2d"})),
+        (&flat, json!({"packId":flat,"lightweight":false})),
+        (&glb, json!({"packId":glb,"mode":"3d"})),
+        (&glb, json!({"packId":glb,"mode":"2d"})),
+        (&mixed, json!({"packId":mixed,"mode":"auto"})),
+        (&mixed, json!({"packId":mixed,"lightweight":1})),
+        (&mixed, json!({"packId":glb,"lightweight":true})),
+    ] {
+        assert!(save(4, pack, settings).is_err());
+    }
+    assert_eq!(profiles.store().unwrap().snapshot, applied);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    save(4, &glb, json!({"packId":glb,"lightweight":true})).unwrap();
+
+    let reopened = Profiles::open(dir.path().into());
+    let view =
+        |pet| serde_json::to_value(reopened.visual(pet).unwrap()).unwrap()["modelSettings"].clone();
+    assert_eq!(view(PetId::Codex), first);
+    assert_eq!(view(PetId::Antigravity), second);
+    let patch = |rev, value| {
+        let mut store = reopened.store().unwrap();
+        let config = store.snapshot.config.clone();
+        store.edit(PetId::Codex, Some(rev), |pet| {
+            pet.apply(serde_json::from_value(value).unwrap())?;
+            config.validate_rules(pet, &packs)
+        })
+    };
+    assert!(patch(
+        1,
+        json!({"packId":glb,"modelSettings":{"packId":glb,"mode":"2d"}})
+    )
+    .is_err());
+    let switched = patch(1, json!({"packId":glb})).unwrap();
+    assert!(view(PetId::Codex).is_null());
+    let prior = &switched.config.pet(PetId::Codex).previous_look;
+    patch(2, serde_json::to_value(prior).unwrap()).unwrap();
+    assert_eq!(view(PetId::Codex), first);
+    assert_eq!(view(PetId::Antigravity), second);
 }
