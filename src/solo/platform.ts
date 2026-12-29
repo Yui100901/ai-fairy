@@ -12,9 +12,9 @@ const targets = {
     share: '保留完整 .app，勿单独复制包内文件。',
   },
   linux: {
-    arch: 'x64', suffix: '.AppImage', dependency: 'Linux x64 · Ubuntu 24.04 · 需要 WebKitGTK 和 GTK',
+    arch: 'x64', suffix: '.AppImage', dependency: 'Linux x64 · Ubuntu 24.04 · 需要 WebKitGTK 4.1 和 GTK 3',
     review: '未签名的 AppImage。直接运行需可执行权限和 FUSE 支持，音视频播放依赖系统解码器。',
-    share: '复制完整 AppImage 文件，并检查可执行权限。',
+    share: '复制完整 AppImage 并允许执行。无法挂载时可加 --appimage-extract-and-run，依赖诊断用 --solo-diagnose。',
   },
 }
 

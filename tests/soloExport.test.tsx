@@ -76,6 +76,11 @@ it.each([
   await click('选择保存位置')
   expect(modal().textContent).toContain(signature)
   expect(modal().textContent).toContain(share)
+  if (system === 'linux') {
+    expect(dialog).toContain('Ubuntu 24.04')
+    expect(modal().textContent).toContain('--appimage-extract-and-run')
+    expect(modal().textContent).toContain('--solo-diagnose')
+  }
   expect(modal().textContent).not.toContain('已公证')
 })
 
