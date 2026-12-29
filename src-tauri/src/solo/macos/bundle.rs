@@ -49,10 +49,13 @@ fn read(
         }
     }
     let contents = app.join("Contents");
-    let executable = regular(&app.join(MACOS).join(ENTRY))?;
+    let entry = app.join(MACOS).join(ENTRY);
+    let executable = regular(&entry)?;
     if executable.permissions().mode() & 0o111 == 0 {
         return Err("缺少独立程序的执行权限，请重新获取完整的 .app。");
     }
+    let file = fs::File::open(entry).map_err(|_| INCOMPLETE)?;
+    super::macho::check(std::io::BufReader::new(file))?;
     let payload = contents.join(PET);
     let mut bytes =
         executable.len() + regular(&contents.join(SIGNATURE))?.len() + regular(&payload)?.len();
@@ -123,7 +126,7 @@ mod writer {
             arch: "arm64",
             build: BUILD,
         };
-        macho::check(template.bytes)?;
+        macho::check(std::io::Cursor::new(template.bytes))?;
         Ok(template)
     }
 
@@ -156,7 +159,7 @@ mod writer {
             return Err(CANCELLED);
         }
         template.check(&bundle.manifest)?;
-        macho::check(template.bytes)?;
+        macho::check(std::io::Cursor::new(template.bytes))?;
         let name = platform::filename(&bundle.manifest.program)?;
         if !dir.is_absolute() || !dir.is_dir() {
             return Err(IO);

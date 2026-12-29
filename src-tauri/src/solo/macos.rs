@@ -1,7 +1,6 @@
 //! A Finder application encloses an unchanged native host and signed resources.
 //! The host reads its own bundle; no external pet path enters the launch API.
 mod identity;
-#[cfg(any(test, feature = "embed-solo"))]
 mod macho;
 mod signature;
 

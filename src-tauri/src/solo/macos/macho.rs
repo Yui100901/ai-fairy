@@ -1,5 +1,7 @@
 //! The first macOS release accepts one thin arm64 executable. A digest alone
 //! cannot distinguish another platform, a library or a newer deployment target.
+use std::io::{Read, Seek, SeekFrom};
+
 const INVALID: &str = "需要 macOS 13.0、Apple 芯片 arm64 的独立运行时模板。";
 const MAGIC: u32 = 0xfeed_facf;
 const ARM64: u32 = 0x0100_000c;
@@ -14,36 +16,46 @@ fn word(bytes: &[u8], at: usize) -> Result<u32, &'static str> {
     Ok(u32::from_le_bytes(field.try_into().unwrap()))
 }
 
-pub(super) fn check(image: &[u8]) -> Result<(), &'static str> {
-    if image.len() < 32
-        || word(image, 0)? != MAGIC
-        || word(image, 4)? != ARM64
-        || word(image, 8)? & 0xff != 0
-        || word(image, 12)? != EXECUTE
+// Inspect both the template and the final signed executable. Read just the
+// fixed header and fields of interest, regardless of executable size.
+pub(super) fn check(mut file: impl Read + Seek) -> Result<(), &'static str> {
+    let size = file.seek(SeekFrom::End(0)).map_err(|_| INVALID)?;
+    file.rewind().map_err(|_| INVALID)?;
+    let mut header = [0; 32];
+    file.read_exact(&mut header).map_err(|_| INVALID)?;
+    if word(&header, 0)? != MAGIC
+        || word(&header, 4)? != ARM64
+        || word(&header, 8)? & 0xff != 0
+        || word(&header, 12)? != EXECUTE
     {
         return Err(INVALID);
     }
-    let count = word(image, 16)?;
-    let total = word(image, 20)? as usize;
-    if !(2..=4096).contains(&count) || total > image.len().saturating_sub(32) {
+    let count = word(&header, 16)?;
+    let total = word(&header, 20)? as usize;
+    if !(2..=4096).contains(&count) || 32 + total as u64 > size {
         return Err(INVALID);
     }
-    let mut commands = &image[32..32 + total];
+    let mut remaining = total;
     let mut version = false;
     let mut entry = false;
     for _ in 0..count {
-        let kind = word(commands, 0)?;
-        let len = word(commands, 4)? as usize;
-        if len < 8 || !len.is_multiple_of(8) || len > commands.len() {
+        let mut command = [0; 24];
+        file.read_exact(&mut command[..8]).map_err(|_| INVALID)?;
+        let kind = word(&command, 0)?;
+        let len = word(&command, 4)? as usize;
+        let used = if matches!(kind, BUILD | MAIN) { 24 } else { 8 };
+        if len < used || !len.is_multiple_of(8) || len > remaining {
             return Err(INVALID);
         }
-        let command = &commands[..len];
+        file.read_exact(&mut command[8..used])
+            .map_err(|_| INVALID)?;
+        file.seek_relative((len - used) as i64)
+            .map_err(|_| INVALID)?;
         if kind == BUILD {
             if version
-                || len < 24
-                || word(command, 8)? != MACOS
-                || word(command, 12)? != MINIMUM
-                || word(command, 20)? as usize != (len - 24) / 8
+                || word(&command, 8)? != MACOS
+                || word(&command, 12)? != MINIMUM
+                || word(&command, 20)? as usize != (len - 24) / 8
             {
                 return Err(INVALID);
             }
@@ -53,16 +65,14 @@ pub(super) fn check(image: &[u8]) -> Result<(), &'static str> {
                 return Err(INVALID);
             }
             let offset = u64::from_le_bytes(command[8..16].try_into().unwrap());
-            if !offset.is_multiple_of(4)
-                || !(32 + total as u64..=image.len() as u64 - 4).contains(&offset)
-            {
+            if !offset.is_multiple_of(4) || !(32 + total as u64..=size - 4).contains(&offset) {
                 return Err(INVALID);
             }
             entry = true;
         }
-        commands = &commands[len..];
+        remaining -= len;
     }
-    if !version || !entry || !commands.is_empty() {
+    if !version || !entry || remaining != 0 {
         return Err(INVALID);
     }
     Ok(())
@@ -85,7 +95,19 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let good = bytes(&words);
+        let check = |bytes: &[u8]| super::check(std::io::Cursor::new(bytes));
         check(&good).unwrap();
+        // The linker also emits other load commands and build-tool records.
+        let mut linked = words.to_vec();
+        linked[4] = 3;
+        linked[5] = 72;
+        linked[9] = 32;
+        linked[13] = 1;
+        linked[16] = 104;
+        linked.splice(14..14, [3, 0, 0x1d, 16, 0, 0]);
+        let mut reader = std::io::BufReader::new(std::io::Cursor::new(bytes(&linked)));
+        super::check(&mut reader).unwrap();
+        assert_eq!(reader.stream_position().unwrap(), 104);
         for len in 0..good.len() {
             assert!(check(&good[..len]).is_err(), "{len}");
         }
