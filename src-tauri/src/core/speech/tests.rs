@@ -42,6 +42,7 @@ fn system_migration_is_offline_and_does_not_touch_old_files_until_a_save() {
         let dir = tempdir().unwrap();
         let mut doc = serde_json::to_value(Config::default()).unwrap();
         doc["schemaVersion"] = json!(version);
+        doc.as_object_mut().unwrap().remove("chat");
         doc.as_object_mut().unwrap().remove("studio");
         doc.as_object_mut().unwrap().remove("tts");
         let pets = doc["pets"].as_array_mut().unwrap();

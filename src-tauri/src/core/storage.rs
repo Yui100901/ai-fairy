@@ -112,6 +112,24 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
                 ..Default::default()
             }
         }
+        5 => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct BeforeChat {
+                #[serde(rename = "schemaVersion")]
+                _version: u64,
+                pets: [Profile; 3],
+                tts: super::TtsConfig,
+                studio: super::Studio,
+            }
+            let old: BeforeChat = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+            Config {
+                pets: old.pets,
+                tts: old.tts,
+                studio: old.studio,
+                ..Default::default()
+            }
+        }
         VERSION => serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?,
         _ => return Err(Status::Future),
     };
@@ -120,8 +138,14 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
             if header.schema_version < 4 {
                 pet.tts = super::Preferences::migrate(&pet.voice);
             }
-            pet.dialogue = Default::default();
-            pet.grant = None;
+            if header.schema_version < 5 {
+                pet.dialogue = Default::default();
+                pet.grant = None;
+            }
+            pet.chat = super::chat::Binding {
+                generation: pet.generation,
+                ..Default::default()
+            };
         }
     }
     config.tts.validate().map_err(|_| Status::Damaged)?;
@@ -131,6 +155,7 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
             return Err(Status::Damaged);
         }
     }
+    config.validate_chat().map_err(|_| Status::Damaged)?;
     config.validate_studio().map_err(|_| Status::Damaged)?;
     Ok(config)
 }
@@ -293,6 +318,8 @@ impl Store {
         mut next: Snapshot,
         recovering: bool,
     ) -> Result<Snapshot, String> {
+        next.config.refresh_chat(&self.snapshot.config, recovering);
+        next.config.validate_chat()?;
         next.config.refresh_grants(recovering);
         next.config.validate_studio()?;
         let bytes = serde_json::to_vec_pretty(&next.config).map_err(|_| IO_ERROR)?;
