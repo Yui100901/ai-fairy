@@ -4,7 +4,9 @@ import type { Profile } from '../profiles/model'
 import type { Speech } from '../voice/speech'
 import { defaultDialogue, type Behavior, type Library, type Scene } from '../studio/model'
 import { resolveBehavior, sceneHistory, type Cue, type WindowCue } from '../studio/scenes'
-import { inbox, opportunity, type Opportunity } from './opportunity'
+import { inbox, opportunity, ruleHistory, type Opportunity } from './opportunity'
+import { forScene, idleInterval, selectRule, type RuntimeRules } from './rules'
+import { beatAt, type SingleSequence } from './single'
 import { useEnvironment, type SceneEnvironment } from './environment'
 
 export interface SceneContent {
@@ -18,6 +20,7 @@ export interface SceneTarget {
   blocked: boolean
   libraryId?: string
   preset?: Behavior
+  rules?: RuntimeRules
 }
 
 export interface Playback {
@@ -39,6 +42,9 @@ interface Slot {
   idleMs: number
   behavior: ReturnType<typeof resolveBehavior>
   history: ReturnType<typeof sceneHistory>
+  ruleHistory: ReturnType<typeof ruleHistory>
+  rules?: RuntimeRules
+  since: number
   blocked: boolean
   bus?: BroadcastChannel
   turn: number
@@ -50,7 +56,7 @@ interface Slot {
 export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   const slots = new Map<PetId, Slot>()
   const summoned = new Set<PetId>()
-  const histories = new Map<PetId, { key: string; history: Slot['history'] }>()
+  const histories = new Map<PetId, { key: string; history: Slot['history']; rules: Slot['ruleHistory'] }>()
   const recent = new Map<PetId, ReturnType<typeof inbox>>()
   let serial = 0
   let context: Playback
@@ -59,7 +65,10 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   function publish() {
     const cues: Cues = {}
     for (const { pet, cue } of slots.values()) {
-      if (cue) cues[pet.id] = { message: cue.message, action: cue.action }
+      if (cue) {
+        const { message, action, sourceId, round } = cue
+        cues[pet.id] = sourceId ? { message, action, sourceId, round } : { message, action }
+      }
     }
     report(cues)
   }
@@ -75,6 +84,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   function stop(slot: Slot) {
     slot.turn++
     env.cancel(slot.idle)
+    slot.since = env.now()
     dismiss(slot)
     context.speech.stopLine(slot.pet.id)
   }
@@ -110,13 +120,25 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     }
     if (context.busy || slot.blocked || !slot.history.ready(scene, rule, now)) return
     if (scene === 'idle' && !slot.idleMs) return
+    const elapsedMs = now - slot.since
+    const since = slot.since
     stop(slot)
+    if (scene === 'idle') slot.since = since
     schedule(slot)
     const turn = slot.turn
+    const current = () => slot.turn === turn && env.visible() && !context.busy && !slot.blocked && env.now() < event.expires
+    const rules = slot.rules
+    const configured = forScene(rules, scene)
+    const selection = rules && configured.length ? await selectRule(rules, slot.ruleHistory, event, {
+      elapsedMs, alone: targets.filter(t => t.open && t.pet.enabled).length <= 1,
+    }, env, current) : undefined
+    if (!current() || (configured.length && !selection)) return
+    const sequence = selection?.target
+    const scriptedText = sequence?.beats.some(b => b.message)
     const { member } = event
     const { api, libraryId, pet } = slot
     let book: Library | null = null
-    if (libraryId && api && !(scene === 'idle' && slot.readFailed)) {
+    if (!scriptedText && libraryId && api && !(scene === 'idle' && slot.readFailed)) {
       try {
         slot.book ??= api.loadBook(libraryId)
         book = await slot.book
@@ -128,16 +150,24 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         slot.readFailed = true
       }
     }
-    if (slot.turn !== turn || !env.visible() || context.busy || env.now() >= event.expires) return
+    if (!current()) return
     const lines = book && book.id === libraryId ? book.lines : []
-    if (!lines.some(line => line.scene === 'idle') && !slot.behavior.event('idle').action) {
+    if (!scriptedText && !forScene(rules, 'idle').length && !lines.some(line => line.scene === 'idle') &&
+        !slot.behavior.event('idle').action) {
       env.cancel(slot.idle)
       slot.idleMs = 0
     }
-    const chosen = slot.history.choose(lines, scene, rule, env.now(), env.random)
+    const shown = env.now()
+    if (selection && !selection.commit(shown)) return
+    const chosen = slot.history.choose(lines, scene, sequence ? { ...rule, action: sequence.actionId } : rule, shown, env.random)
     if (!chosen) return
     const { line, message, action } = chosen
-    const duration = Math.min(12_000, Math.max(3500, [...message].length * 180))
+    if (sequence) {
+      playSequence(slot, sequence, member, shown, message)
+      if (line && api && libraryId) context.speech.line(pet, libraryId, line, token => api.readAudio(token), shown + lineDuration(message))
+      return
+    }
+    const duration = lineDuration(message)
     slot.cue = { message, action, member, expires: env.now() + duration }
     slot.expiry = env.delay(() => dismiss(slot), duration)
     publish()
@@ -145,6 +175,37 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     if (line && api && libraryId) {
       context.speech.line(pet, libraryId, line, token => api.readAudio(token), slot.cue.expires)
     }
+  }
+
+  function lineDuration(message: string) {
+    return Math.min(12_000, Math.max(3500, [...message].length * 180))
+  }
+
+  // The house owns a single absolute clock, including long holds. The window
+  // receives only the current beat and never selects another line or voice.
+  function playSequence(slot: Slot, sequence: SingleSequence, member: number, start: number, message: string) {
+    const turn = slot.turn
+    const round = ++serial
+    const textDuration = message ? lineDuration(message) : 0
+    function present() {
+      if (turn !== slot.turn) return
+      const now = env.now()
+      const elapsed = now - start
+      const beat = beatAt(sequence, elapsed)
+      const hasLine = elapsed < textDuration
+      if (!env.visible() || slot.blocked || context.busy || (!beat && !hasLine)) {
+        dismiss(slot)
+        return
+      }
+      const next = Math.min(beat?.next ?? Infinity, hasLine ? textDuration : Infinity, elapsed + 12_000)
+      const cue: WindowCue = { member, action: beat?.action ?? 'core:idle', message: beat?.message ?? (hasLine ? message : ''),
+        sourceId: sequence.sourceId, round, expires: start + next }
+      slot.cue = cue
+      slot.expiry = env.delay(present, next - elapsed)
+      publish()
+      slot.bus?.postMessage({ type: 'show', ...cue })
+    }
+    present()
   }
 
   function connectWindow(slot: Slot) {
@@ -188,31 +249,33 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     for (const id of histories.keys()) if (!active.has(id)) histories.delete(id)
     for (const id of recent.keys()) if (!active.has(id)) recent.delete(id)
     for (const [id, slot] of slots) if (!active.has(id)) dispose(slot)
-    for (const { pet, open: visible, blocked, libraryId, preset } of bindings) {
+    for (const { pet, open: visible, blocked, libraryId, preset, rules } of bindings) {
       const { id, revision } = pet
       if (!active.has(id)) continue
       const summon = visible && !busy && !summoned.has(id)
       if (summon) summoned.add(id)
       const dialogue = pet.dialogue ?? defaultDialogue()
       const key = JSON.stringify([visible, revision, pet.generation, pet.appearance, pet.packId,
-        dialogue, libraryId, pet.grant, voiceRevision, pet.behavior, preset])
+        dialogue, libraryId, pet.grant, voiceRevision, pet.behavior, preset, rules?.revision, rules?.candidates])
       const old = slots.get(id)
-      if ((!libraryId && !pet.behavior && !preset) || muted || blocked || !env.visible()) {
+      if ((!libraryId && !pet.behavior && !preset && !rules?.candidates.length) || muted || blocked || !env.visible()) {
         if (old) dispose(old)
         continue
       }
       let slot = old
       if (!slot || key !== slot.key || api !== slot.api) {
         if (old) dispose(old)
-        const source = JSON.stringify([pet.packId, libraryId])
+        const source = JSON.stringify([pet.packId ?? pet.appearance, libraryId])
         const prior = histories.get(id)
         const history = prior?.key === source ? prior.history : sceneHistory()
-        histories.set(id, { key: source, history })
+        const decisions = prior?.key === source ? prior.rules : ruleHistory()
+        histories.set(id, { key: source, history, rules: decisions })
         const behavior = resolveBehavior(pet.behavior, preset, dialogue.idleSeconds)
         const idle = behavior.event('idle')
-        const idleMs = visible && idle.enabled && ((api && libraryId) || idle.action)
-          ? behavior.idleSeconds * 1000 : 0
-        slot = { key, pet, api, libraryId, history, behavior, idleMs, turn: 0, blocked: false }
+        const idleMs = visible && idle.enabled
+          ? idleInterval(behavior.idleSeconds, !!((api && libraryId) || idle.action), rules) : 0
+        slot = { key, pet, api, libraryId, history, behavior, idleMs, turn: 0, blocked: false,
+          since: env.now(), rules, ruleHistory: decisions }
         slots.set(id, slot)
         if (visible) connectWindow(slot)
         schedule(slot)

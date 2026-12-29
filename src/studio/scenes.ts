@@ -72,7 +72,7 @@ export function sceneHistory() {
   return { ready, choose }
 }
 
-export interface Cue { message: string; action: string }
+export interface Cue { message: string; action: string; sourceId?: string; round?: number }
 export interface WindowCue extends Cue { member: number; expires: number }
 
 // Only local gestures and presentation data cross this boundary. A gesture

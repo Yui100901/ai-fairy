@@ -61,6 +61,17 @@ it('invites a listener only for a newly accepted visible terminal, once', () => 
   expect(board.takeResult('failed', t + 4)).toBe(false)
 })
 
+it('corrects a tied result across polls without reissuing the terminal edge', () => {
+  const board = new WorkBoard(t)
+  board.accept([signal(1, 0, 'done')], t)
+  expect(board.takeResultAt('done', t)).toBe(t)
+  board.accept([signal(1, 0, 'failed')], t + 20)
+  expect(board.current(t + 20).phase).toBe('failed')
+  expect(board.takeResultAt('failed', t + 20)).toBeUndefined()
+  board.accept([signal(1, 100, 'begin'), signal(1, 200, 'failed'), signal(1, 200, 'done')], t + 200)
+  expect(board.takeResultAt('failed', t + 200)).toBe(t + 200)
+})
+
 it('does not announce a masked result when waiting expires without another batch', () => {
   const board = new WorkBoard(t)
   board.accept([signal(1, 0, 'waiting')], t)

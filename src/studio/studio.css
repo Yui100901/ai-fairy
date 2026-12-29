@@ -91,7 +91,7 @@
 .fs-main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
 .fs-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding: 10px 16px;
   border-bottom: 1px solid #e7ebf0;
 }
@@ -177,7 +177,7 @@
 .fs-module summary, .fs-rule summary { cursor: pointer; color: #236457; font-weight: 600; }
 .fs-module .fs-check, .fs-rule .fs-check { white-space: pre-wrap; }
 .fs-tabs button { padding-inline: 4px; }
-@media (max-width: 670px) { .fs-tabs { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 670px) { .fs-tabs { grid-template-columns: repeat(3, 1fr); } }
 
 .pet-editor .pet-rules > * + *, .pet-editor .pet-grant button { margin-top: 9px; }
 .pet-editor .pet-rules-head { justify-content: space-between; }

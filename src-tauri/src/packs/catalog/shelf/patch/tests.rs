@@ -31,6 +31,9 @@ fn rule_patches_check_both_revisions_and_do_not_grant_fallback() {
     let mut bad = patch();
     bad.rule.weight = 0;
     assert!(packs.rule_update(&profiles, bad).is_err());
+    let mut bad = patch();
+    bad.rule.condition = Some("private".into());
+    assert!(packs.rule_update(&profiles, bad).is_err());
     assert_eq!(packs.rule_update(&profiles, patch()).unwrap(), 1);
     assert!(packs.rule_update(&profiles, patch()).is_err());
     assert_eq!(profiles.social_identity(PetId::Codex).unwrap(), identity);
@@ -54,12 +57,16 @@ fn rule_patches_check_both_revisions_and_do_not_grant_fallback() {
     change.catalog_revision = 1;
     change.rule.enabled = false;
     change.rule.allow_fallback = true;
+    change.rule.condition = Some("alone".into());
     assert_eq!(packs.rule_update(&profiles, change).unwrap(), 2);
+    drop(packs);
+    let packs = Packs::new(home.path().into());
     {
         let s = packs.shelf().unwrap();
         assert_eq!(s.index.rules.len(), 1);
         assert!(!s.index.rules[0].enabled);
         assert!(s.index.rules[0].allow_fallback);
+        assert_eq!(s.index.rules[0].condition.as_deref(), Some("alone"));
     }
     let mut remove = patch();
     remove.catalog_revision = 2;

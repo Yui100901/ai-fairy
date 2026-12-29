@@ -87,6 +87,7 @@ export interface RuleOverride {
   afterMs: number
   allowFallback: boolean
   order: number
+  condition?: ActionRule['condition']
 }
 interface Revisions {
   profileRevision: number

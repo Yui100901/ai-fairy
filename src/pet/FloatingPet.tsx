@@ -148,6 +148,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
+    owner: pet.id,
     blocked: life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
@@ -174,7 +175,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       return { size, pose: actionPose(custom.action), action: custom.action, sourceId: custom.sourceId, round: custom.round }
     }
     if (line && (!free || line.member === index)) {
-      return { size, pose: actionPose(line.action), action: line.action }
+      return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
     }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     const play = plays[index]!

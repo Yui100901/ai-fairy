@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
 mod native;
 mod path;
-pub(crate) use native::start;
+pub(super) use native::start;
 type Point = PhysicalPosition<i32>;
 
 #[derive(Clone, Debug)]
@@ -41,11 +41,53 @@ impl Ticket {
         *self.0.lock().unwrap()
     }
 
+    // A later user action supersedes even a finished native frame until
+    // both participants have acknowledged their social segment.
+    fn revoke(&self) {
+        *self.0.lock().unwrap() = Outcome::Cancelled;
+    }
+
     fn finish(&self, outcome: Outcome) {
         let mut state = self.0.lock().unwrap();
         if *state == Outcome::Running {
             *state = outcome;
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rejection {
+    // Only a physically blocked route permits one fresh pre-flight check.
+    Blocked,
+    Revoked,
+}
+
+// Keep the identity of this run after its last frame. A later movement of
+// the same window must never satisfy an older social completion receipt.
+pub(super) struct Receipt {
+    ticket: Arc<Ticket>,
+    labels: Vec<String>,
+}
+
+impl Receipt {
+    fn inspect(&self, tracks: &HashMap<String, Track>) -> Outcome {
+        if self.labels.iter().all(|label| {
+            tracks
+                .get(label)
+                .is_some_and(|track| track.control.is_none() && track.owns(&self.ticket))
+        }) {
+            self.ticket.status()
+        } else {
+            Outcome::Cancelled
+        }
+    }
+
+    pub fn status(&self, app: &AppHandle) -> Outcome {
+        self.inspect(&app.state::<State>().0.lock().unwrap())
+    }
+
+    pub fn cancel(&self) {
+        self.ticket.revoke();
     }
 }
 
@@ -72,6 +114,12 @@ struct Track {
 }
 
 impl Track {
+    fn owns(&self, ticket: &Arc<Ticket>) -> bool {
+        self.ticket
+            .as_ref()
+            .is_some_and(|other| Arc::ptr_eq(other, ticket))
+    }
+
     fn running(&self) -> bool {
         self.ticket
             .as_ref()
@@ -112,7 +160,7 @@ impl Track {
             // Overlapping menu and drag requests must keep the first origin.
             self.control.get_or_insert(Control { start: Some(point) });
             if let Some(ticket) = &self.ticket {
-                ticket.finish(Outcome::Cancelled);
+                ticket.revoke();
             }
             None
         } else {
@@ -148,7 +196,7 @@ pub(crate) fn cancel(app: &AppHandle, label: &str) {
         .get(label)
         .and_then(|t| t.ticket.as_ref())
     {
-        ticket.finish(Outcome::Cancelled);
+        ticket.revoke();
     }
 }
 
@@ -170,7 +218,7 @@ pub(crate) fn set_exclusions(app: &AppHandle, areas: &[[f64; 4]]) -> bool {
     if *zones != areas {
         for item in state.0.lock().unwrap().values() {
             if let Some(run) = &item.ticket {
-                run.finish(Outcome::Cancelled)
+                run.revoke()
             }
         }
         *zones = areas.to_vec();
@@ -256,6 +304,64 @@ pub(crate) fn home(app: &AppHandle, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receipt_requires_its_original_ticket_in_both_openings() {
+        let old = Arc::new(Ticket::default());
+        let mut tracks: HashMap<String, _> = ["a", "b"]
+            .map(|label| {
+                (
+                    label.into(),
+                    Track {
+                        ticket: Some(old.clone()),
+                        ..Track::default()
+                    },
+                )
+            })
+            .into();
+        let receipt = Receipt {
+            ticket: old.clone(),
+            labels: vec!["a".into(), "b".into()],
+        };
+        assert_eq!(receipt.inspect(&tracks), Outcome::Running);
+        old.finish(Outcome::Completed);
+        assert_eq!(receipt.inspect(&tracks), Outcome::Completed);
+        let fresh = Arc::new(Ticket::default());
+        tracks.get_mut("b").unwrap().ticket = Some(fresh.clone());
+        fresh.finish(Outcome::Completed);
+        assert_eq!(receipt.inspect(&tracks), Outcome::Cancelled);
+        receipt.cancel();
+        assert_eq!(fresh.status(), Outcome::Completed);
+        tracks.remove("a");
+        assert_eq!(receipt.inspect(&tracks), Outcome::Cancelled);
+    }
+
+    #[test]
+    fn user_takeover_between_last_frame_and_receipt_is_permanent() {
+        let ticket = Arc::new(Ticket::default());
+        let mut tracks: HashMap<String, _> = ["a", "b"]
+            .map(|label| {
+                (
+                    label.into(),
+                    Track {
+                        ticket: Some(ticket.clone()),
+                        ..Track::default()
+                    },
+                )
+            })
+            .into();
+        let receipt = Receipt {
+            ticket: ticket.clone(),
+            labels: vec!["a".into(), "b".into()],
+        };
+        ticket.finish(Outcome::Completed);
+        let point = Point::new(-100, 50);
+        tracks.get_mut("b").unwrap().interact(true, point);
+        assert_eq!(receipt.inspect(&tracks), Outcome::Cancelled);
+        tracks.get_mut("b").unwrap().interact(false, point);
+        ticket.finish(Outcome::Completed);
+        assert_eq!(receipt.inspect(&tracks), Outcome::Cancelled);
+    }
 
     #[test]
     fn shared_ticket_cannot_complete_after_one_member_takes_over() {

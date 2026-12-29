@@ -47,7 +47,11 @@ export class WorkBoard {
         if (terminal(last.kind) && event.at > last.at && event.kind !== 'begin') continue
       } else if (this.tasks.size >= 64) continue
       this.tasks.set(event.task, event)
-      if (terminal(event.kind)) this.freshResults.add(event)
+      // A same-timestamp correction wins visually. It may replace a result
+      // in this batch, but cannot invite again after another poll consumed it.
+      const correction = last && event.at === last.at && terminal(last.kind)
+      if (terminal(event.kind) && (!correction || this.freshResults.delete(last)))
+        this.freshResults.add(event)
       accepted = true
     }
     // The other task may expire on its own timer without a new batch.
@@ -63,11 +67,19 @@ export class WorkBoard {
 
   // A waiting or busy task can mask an unrelated result. Never invite a
   // companion for that stale result when the higher-priority task clears.
-  takeResult(phase: Phase, now: number) {
-    const fresh = [...this.freshResults].some(event => event.kind === phase &&
-      this.tasks.get(event.task) === event && event.at + 4500 > now)
+  takeResultAt(phase: Phase, now: number) {
+    // Only the original timestamp leaves the private per-task board.
+    let latest: number | undefined
+    for (const event of this.freshResults) {
+      if (event.kind === phase && this.tasks.get(event.task) === event && event.at + 4500 > now)
+        latest = Math.max(latest ?? event.at, event.at)
+    }
     this.freshResults.clear()
-    return fresh
+    return latest
+  }
+
+  takeResult(phase: Phase, now: number) {
+    return this.takeResultAt(phase, now) !== undefined
   }
 
   private prune(now: number) {
