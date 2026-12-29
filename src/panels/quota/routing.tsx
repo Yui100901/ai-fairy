@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isPetId, type PetId } from '../../preview/model'
-import { appNames, petLabel, type Profile } from '../../profiles/model'
+import { appNames, type Profile } from '../../profiles/model'
 import { isRuntime, sourceNames, type SourceId, type QuotaApi } from '../../quota/api'
 import { forget } from '../../quota/history'
 
@@ -98,28 +98,28 @@ export function useRouting(api: QuotaApi | undefined, pets: Profile[], ready: bo
 }
 export type Routing = NonNullable<ReturnType<typeof useRouting>>
 
-export function QuotaSettings({ routing, pets }: {routing: Routing; pets: Profile[]}) {
+export function PetQuotaSource({ routing, pet, value, change }: {
+  routing: Routing; pet: Profile; value: string; change: (value: string) => void
+}) {
+  const options = routing.candidates.filter(id => id !== 'dsh')
+  return <label>额度来源
+    <select aria-label={pet.name + '的额度来源'} value={value} onChange={e => change(e.target.value)}>
+      <option value="">跟随聊天绑定 · {appNames[pet.runtime]}</option>
+      {known(value) && value !== 'dsh' && !options.includes(value) &&
+        <option value={value}>{sourceNames[value]}（等待可用）</option>}
+      {options.map(id => <option key={id} value={id}>
+        {sourceNames[id]}{routing.pref.disabled.includes(id) && '（全局已停用）'}
+      </option>)}
+      <option value="off">隐藏</option>
+    </select>
+  </label>
+}
+
+export function QuotaSettings({ routing }: { routing: Routing }) {
   const { candidates, pref } = routing
   return <details className="balance-settings">
-    <summary>额度来源与显示</summary>
-    <p>只改变精灵显示的额度，不影响聊天和关联启动。可用来源自动查询，关闭来源可停止查询。</p>
-    <div className="balance-choices">
-      {pets.map(pet => {
-        const value = pref.selected[pet.id] ?? ''
-        const options: SourceId[] = candidates.filter(id => id !== 'dsh')
-        const label = petLabel(pet, pets)
-        return <label key={pet.id}>{label}
-          <select aria-label={label + '的额度来源'} value={value}
-            onChange={e => routing.select(pet.id, e.target.value)}>
-            <option value="">跟随聊天绑定 · {appNames[pet.runtime]}</option>
-            {value && value !== 'off' && !options.includes(value) &&
-              <option value={value}>{sourceNames[value]}（等待可用）</option>}
-            {options.map(id => <option key={id} value={id}>{sourceNames[id]}</option>)}
-            <option value="off">隐藏</option>
-          </select>
-        </label>
-      })}
-    </div>
+    <summary>全局额度来源</summary>
+    <p>停用来源会停止查询。每只精灵的显示来源可在卡片「设置 → 基础设置」中选择。</p>
     <div className="balance-choices">
       {candidates.map(id => <label key={id}><input type="checkbox"
         checked={!pref.disabled.includes(id)} onChange={() => routing.toggle(id)}/>{sourceNames[id]}</label>)}

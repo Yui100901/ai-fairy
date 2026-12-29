@@ -273,13 +273,10 @@ it('can summon the DSH pet with Codex while keeping its chat and independent wal
   const read = vi.fn()
   render(<Workbench host={{ ...host, quota: { read } }} />)
   fireEvent.click(await screen.findByRole('button', { name: '钱包设置' }))
-  expect(screen.getByRole('tab', { name: '提醒与状态', selected: true })).toBeTruthy()
-  const wallet = screen.getByRole('region', { name: 'DSH 设置' }).closest('details')!
-  expect(wallet.open).toBe(true)
-  expect(document.activeElement).toBe(wallet.querySelector('summary'))
+  expect(screen.getByRole('tab', { name: '模型', selected: true })).toBe(document.activeElement)
+  expect(screen.getByRole('region', { name: 'DSH 设置' })).toBeTruthy()
   expect(read).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
-  fireEvent.click(screen.getByLabelText('设置小鲸'))
+  editorPage('基础设置')
   fireEvent.click(screen.getByLabelText('关联启动'))
   expect((screen.getByLabelText('跟随软件') as HTMLSelectElement).value).toBe('dsh')
   fireEvent.change(screen.getByLabelText('跟随软件'), { target: { value: 'codex' } })
@@ -325,4 +322,71 @@ it('navigates desktop settings using focus and explains degraded desktop capabil
     expect(document.activeElement).toBe(tab)
   }
   expect(await screen.findByText(/Wayland 兼容窗 · 通过小屋管理 · 位置由桌面管理/)).toBeTruthy()
+})
+
+it('keeps local aliases intact on cancellation or failure, then consolidates only the edited owner', async () => {
+  const key = 'ai-fairy:voice-address:v2'
+  const snapshot = defaults()
+  snapshot.pets[0]!.aliases = ['白白']
+  const legacy = { enabled: true, aliases: { codex: '白白；小白龙', antigravity: '小星' } }
+  localStorage.setItem(key, JSON.stringify(legacy))
+  const { host, profiles } = mock(snapshot)
+  try {
+    render(<Workbench host={host} />)
+    const open = screen.getByLabelText('设置小白')
+    await waitFor(() => expect(open.matches(':disabled')).toBe(false))
+    fireEvent.click(open)
+    const first = editorPage('语音').getByLabelText('语音别名') as HTMLInputElement
+    expect(first.value).toBe('白白，小白龙')
+    fireEvent.change(first, { target: { value: '取消这次修改' } })
+    fireEvent.click(screen.getByLabelText('关闭设置'))
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(legacy)
+    expect(profiles.update).not.toHaveBeenCalled()
+    fireEvent.click(open)
+    const field = editorPage('语音').getByLabelText('语音别名')
+    fireEvent.change(field, { target: { value: '小龙，龙龙' } })
+    profiles.update.mockRejectedValueOnce('请重试')
+    const save = within(screen.getByRole('dialog')).getByText('保存')
+    fireEvent.click(save)
+    await screen.findByText('请重试')
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(legacy)
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(profiles.update).toHaveBeenLastCalledWith('codex', 0, { aliases: ['小龙', '龙龙'] })
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ enabled: true, aliases: { antigravity: '小星' } })
+  } finally { localStorage.removeItem(key) }
+})
+
+it('moves DSH and wallet opt-ins to the matching card and never queries a draft permission', async () => {
+  const snapshot = defaults()
+  const dsh = { ...snapshot.pets[0]!, id: 'dsh', name: '小鲸', runtime: 'dsh' as const, appearance: 'dsh' as const,
+    dshEnabled: false, dshBalance: false }
+  snapshot.pets = [dsh, { ...dsh, id: 'pet-' + 'a'.repeat(32) }]
+  const { host, profiles, emit } = mock(snapshot)
+  const read = vi.fn()
+  render(<Workbench host={{ ...host, quota: { read } }} />)
+  const settings = await screen.findByLabelText('设置小鲸 · dsh')
+  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  expect(screen.queryByLabelText('启用 DSH 精灵')).toBeNull()
+  expect(screen.queryByText('工作状态联动')).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
+  fireEvent.click(settings)
+  const model = editorPage('模型')
+  fireEvent.click(model.getByLabelText('启用 DSH 精灵'))
+  fireEvent.click(model.getByLabelText('允许使用 DeepSeek 余额插件'))
+  expect(model.queryByText('查询当前钱包')).toBeNull()
+  expect(profiles.update).not.toHaveBeenCalled()
+  const next = { ...snapshot, pets: [{ ...dsh, dshEnabled: true, dshBalance: true, generation: 2, revision: 1 }, snapshot.pets[1]!] }
+  profiles.update.mockResolvedValueOnce(next)
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).toHaveBeenCalledExactlyOnceWith('dsh', 0, { dshEnabled: true, dshBalance: true })
+  fireEvent.click(screen.getByLabelText('设置小鲸 · dsh'))
+  expect(editorPage('模型').getByText('查询当前钱包')).toBeTruthy()
+  editorPage('基础设置')
+  expect(screen.queryByText('查询当前钱包')).toBeNull()
+  editorPage('模型')
+  await act(async () => { emit() })
+  expect(screen.queryByText('查询当前钱包')).toBeNull()
+  expect(read).not.toHaveBeenCalled()
 })

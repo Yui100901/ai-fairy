@@ -82,3 +82,8 @@
   .pet-tabs button { min-height: 28px; }
   .pet-editor .editor-actions > button { padding-block: 6px; }
 }
+.pet-editor .pet-fields p + label { margin-top: 10px; }
+.pet-editor .dsh-wallet { margin-top: 12px; line-height: 1.6; }
+.pet-editor .dsh-wallet button {
+  color: var(--accent); background: var(--tint); padding: 8px 12px; border-radius: 9px; margin-bottom: 6px;
+}

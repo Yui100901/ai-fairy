@@ -8,15 +8,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mark } from '../../scripts/work-signal.mjs'
 import { FloatingPet, Workbench } from '../App'
-import { pets } from '../preview/model'
-import { defaults } from '../profiles/model'
-import { useWork, WorkDemo, WorkPanel, type WorkApi } from './WorkPanel'
+import { pets, type PetId } from '../preview/model'
+import { defaults, type Profile } from '../profiles/model'
+import { useWork, WorkDemo, WorkPanel, WorkTarget, type WorkApi } from './WorkPanel'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke }))
 
 const t = 1_800_000_000_000
 beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
   vi.useFakeTimers()
   vi.setSystemTime(t)
 })
@@ -27,6 +31,23 @@ afterEach(() => {
   invoke.mockReset()
   vi.restoreAllMocks()
 })
+
+const edit = (name = '小白') => {
+  fireEvent.click(screen.getByRole('button', { name: '设置' + name }))
+  fireEvent.click(screen.getByRole('tab', { name: '互动' }))
+}
+const close = () => fireEvent.click(screen.getByLabelText('关闭设置'))
+
+function Controls({ pets, api, change, epochs = {}, id = 'codex' }: {
+  pets: Profile[]; api: WorkApi; change: () => void; epochs?: Partial<Record<PetId, number>>; id?: PetId
+}) {
+  const work = useWork()
+  return <>
+    <WorkPanel pets={pets} epochs={epochs} api={api} change={change} demo={work.demo} target={work.target} />
+    <WorkTarget id={id} setTarget={work.setTarget} />
+    <WorkDemo pets={pets.slice(0, 1)} demo={work.demo} />
+  </>
+}
 
 const toggle = () => fireEvent.click(screen.getByLabelText('小白 工作状态联动'))
 const card = () => within(screen.getByRole('article', { name: '小白' }))
@@ -71,22 +92,33 @@ it('distinguishes opt-in, waiting for source and receipt, with no approval or in
   ]).mockImplementationOnce(() => new Promise(done => { finish = done })).mockResolvedValueOnce(undefined)
   render(<Workbench />)
   fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
-  fireEvent.click(screen.getByText('工作状态联动'))
+  expect(screen.queryByText('工作状态联动')).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
+  edit()
+  expect(screen.queryByLabelText('星星 工作状态')).toBeNull()
   expect(invoke).not.toHaveBeenCalled()
   await act(async () => { toggle() })
   expect(row().getByRole('status').textContent).toContain('等待事件')
+  fireEvent.click(screen.getByRole('tab', { name: '基础设置' }))
   await tick(1000)
+  fireEvent.click(screen.getByRole('tab', { name: '互动' }))
   expect(row().getByRole('status').textContent).toContain('已收到本地状态 · 等待')
-  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
+  close()
+  expect(screen.queryByText('lease')).toBeNull()
   expect(card().getByRole('status').textContent).toContain('请到原应用查看')
   expect(within(screen.getByRole('article', { name: '星星' })).getByRole('status').textContent).toBe('')
   expect(document.body.textContent).not.toContain('RAW_CONTENT')
+  edit('星星')
+  expect(screen.queryByLabelText('小白 工作状态')).toBeNull()
+  expect(screen.queryByText('lease')).toBeNull()
   await tick(1000)
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  close()
+  edit()
+  expect(row().getByText('lease')).toBeTruthy()
   toggle()
+  close()
   await act(async () => finish([{ task: 2, at: t + 2000, kind: 'failed' }]))
   await tick(120_000)
-  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
   expect(card().getByRole('status').textContent).toBe('')
   expect(invoke.mock.calls.map(([command]) => command)).toEqual([
     'open_work', 'poll_work', 'poll_work', 'poll_work', 'close_work',
@@ -104,34 +136,60 @@ it('revokes a delayed open and clears a live task on rebind or account epoch cha
   }
   const change = vi.fn()
   const props = { api, change, pets: defaults().pets, epochs: {} }
-  const ui = render(<WorkPanel {...props} />)
-  fireEvent.click(screen.getByText('工作状态联动'))
+  const ui = render(<Controls {...props} />)
   toggle()
   const pets = props.pets.map(p => ({ ...p, generation: 2 }))
-  ui.rerender(<WorkPanel {...props} pets={pets} />)
+  ui.rerender(<Controls {...props} pets={pets} />)
   await act(async () => finish('old'))
   expect(api.close).toHaveBeenCalledWith('old')
   expect(api.poll).not.toHaveBeenCalled()
   api.open.mockResolvedValueOnce('new')
   await act(async () => { toggle() })
   expect(change).toHaveBeenLastCalledWith('codex', 'busy')
-  ui.rerender(<WorkPanel {...props} pets={pets} epochs={{ codex: 2 }} />)
+  ui.rerender(<Controls {...props} pets={pets} epochs={{ codex: 2 }} />)
   expect(change).toHaveBeenLastCalledWith('codex')
   expect(api.close).toHaveBeenCalledWith('new')
   expect((screen.getByLabelText('小白 工作状态联动') as HTMLInputElement).checked).toBe(false)
 })
 
+it('keeps same-name controls and access codes isolated, and retires an inactive pet without its editor', async () => {
+  const pets = defaults().pets.map(pet => ({ ...pet, name: '星' }))
+  const api = {
+    open: vi.fn(async () => 'first-code'),
+    poll: vi.fn(async () => []),
+    close: vi.fn(async () => {}),
+  }
+  const change = vi.fn()
+  const ui = render(<Controls pets={pets} api={api} change={change} />)
+  await act(async () => { fireEvent.click(screen.getByLabelText('星 · codex 工作状态联动')) })
+  expect(screen.getByText('first-code')).toBeTruthy()
+  ui.rerender(<Controls pets={pets} api={api} change={change} id="antigravity" />)
+  expect(screen.queryByText('first-code')).toBeNull()
+  expect((screen.getByLabelText('星 · antigravity 工作状态联动') as HTMLInputElement).checked).toBe(false)
+  expect(api.close).not.toHaveBeenCalled()
+  await tick(1000)
+  expect(api.poll).toHaveBeenCalledTimes(2)
+  const disabled = pets.map(pet => pet.id === 'codex' ? { ...pet, enabled: false } : pet)
+  ui.rerender(<Controls pets={disabled} api={api} change={change} id="antigravity" />)
+  expect(api.close).toHaveBeenCalledExactlyOnceWith('first-code')
+  await tick(3000)
+  expect(api.poll).toHaveBeenCalledTimes(2)
+  ui.rerender(<Controls pets={pets} api={api} change={change} />)
+  expect((screen.getByLabelText('星 · codex 工作状态联动') as HTMLInputElement).checked).toBe(false)
+  expect(api.open).toHaveBeenCalledOnce()
+})
+
 it('simulates a shared task only for an opted-in cast and revokes access on disable or rebind', async () => {
   const roster = defaults().pets
-  function Harness({ count = 2, epoch = 0, disabled = false }) {
+  function Harness({ count = 2, epoch = 0, disabled = false, other = false }) {
     const work = useWork()
     return <>
-      <WorkPanel pets={roster} epochs={{ codex: epoch }} change={work.change} demo={work.demo} />
+      <WorkPanel pets={roster} epochs={{ codex: epoch }} change={work.change} demo={work.demo} target={work.target} />
+      <WorkTarget id={roster[other ? 1 : 0]!.id} setTarget={work.setTarget} />
       <WorkDemo pets={roster.slice(0, count)} demo={work.demo} disabled={disabled} />
     </>
   }
   const ui = render(<Harness />)
-  fireEvent.click(screen.getByText('工作状态联动'))
   const task = screen.getByLabelText('模拟任务') as HTMLSelectElement
   const busy = screen.getByRole('button', { name: '忙碌' }) as HTMLButtonElement
   const other = () => within(screen.getByLabelText('星星 工作状态')).getByRole('status')
@@ -141,17 +199,21 @@ it('simulates a shared task only for an opted-in cast and revokes access on disa
   expect(busy.disabled).toBe(true)
   fireEvent.click(busy)
   expect(row().getByRole('status').textContent).toContain('待机')
+  ui.rerender(<Harness other />)
+  expect(screen.queryByLabelText('小白 工作状态')).toBeNull()
   fireEvent.change(screen.getByLabelText('星星 状态来源'), { target: { value: 'demo' } })
   fireEvent.click(screen.getByLabelText('星星 工作状态联动'))
   expect(task.disabled).toBe(false)
   fireEvent.click(busy)
-  expect(row().getByRole('status').textContent).toContain('模拟状态 · 忙碌')
   expect(other().textContent).toContain('模拟状态 · 忙碌')
   ui.rerender(<Harness count={1} />)
+  expect(row().getByRole('status').textContent).toContain('模拟状态 · 忙碌')
   fireEvent.change(task, { target: { value: '2' } })
   fireEvent.click(screen.getByRole('button', { name: '等待' }))
   expect(row().getByRole('status').textContent).toContain('模拟状态 · 等待')
+  ui.rerender(<Harness count={1} other />)
   expect(other().textContent).toContain('模拟状态 · 忙碌')
+  ui.rerender(<Harness count={1} />)
   await tick(1)
   fireEvent.click(screen.getByRole('button', { name: '完成' }))
   expect(row().getByRole('status').textContent).toContain('模拟状态 · 忙碌')
@@ -168,6 +230,7 @@ it('simulates a shared task only for an opted-in cast and revokes access on disa
   ui.rerender(<Harness epoch={1} />)
   expect(busy.disabled).toBe(true)
   expect(row().queryByRole('status')).toBeNull()
+  ui.rerender(<Harness epoch={1} other />)
   expect(other().textContent).toContain('模拟状态 · 忙碌')
   expect(invoke).not.toHaveBeenCalled()
 })
@@ -179,8 +242,7 @@ it('keeps simulated results in the selected cast and preserves invitations from 
     poll: vi.fn(async () => [{ task: 1, kind: 'done', at: t }]),
     close: vi.fn(async () => {}),
   }
-  render(<WorkPanel pets={defaults().pets} epochs={{}} api={api} change={change} />)
-  fireEvent.click(screen.getByText('工作状态联动'))
+  render(<Controls pets={defaults().pets} api={api} change={change} />)
   const source = screen.getByLabelText('小白 状态来源')
   fireEvent.change(source, { target: { value: 'demo' } })
   toggle()
@@ -198,16 +260,7 @@ it('never treats a live subscription as a simulation target', async () => {
     poll: vi.fn(async () => []),
     close: vi.fn(async () => {}),
   }
-  function Harness() {
-    const work = useWork()
-    const pets = defaults().pets.slice(0, 1)
-    return <>
-      <WorkPanel pets={pets} epochs={{}} api={api} change={work.change} demo={work.demo} />
-      <WorkDemo pets={pets} demo={work.demo} />
-    </>
-  }
-  render(<Harness />)
-  fireEvent.click(screen.getByText('工作状态联动'))
+  render(<Controls pets={defaults().pets} api={api} change={vi.fn()} />)
   await act(async () => { toggle() })
   const busy = screen.getByRole('button', { name: '忙碌' }) as HTMLButtonElement
   expect(busy.disabled).toBe(true)
@@ -242,12 +295,12 @@ it('yields simulation to touch, drag and recording, then resumes only unexpired 
   const pet = within(small.container)
   const message = () => pet.getByRole('status').textContent
   await act(async () => {})
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
-  fireEvent.click(screen.getByText('工作状态联动'))
+  edit()
   fireEvent.change(screen.getByLabelText('小白 状态来源'), { target: { value: 'demo' } })
   toggle()
   expect(screen.queryByRole('button', { name: '忙碌' })).toBeNull()
   expect(row().getByRole('status').textContent).toContain('模拟状态')
+  close()
   openDemo()
   demoAction('忙碌')
   expect(message()).toContain('工作进行中')
@@ -282,8 +335,7 @@ it.each(['focus', 'pageshow', 'visibilitychange', 'poll'])(
       close: vi.fn(async () => {}),
     }
     const change = vi.fn()
-    render(<WorkPanel pets={defaults().pets} epochs={{}} api={api} change={change} />)
-    fireEvent.click(screen.getByText('工作状态联动'))
+    render(<Controls pets={defaults().pets} api={api} change={change} />)
     await act(async () => { toggle() })
     expect(change).toHaveBeenLastCalledWith('codex', 'waiting')
     vi.setSystemTime(t + 60_000)
@@ -302,8 +354,7 @@ it('disables a disconnected source, releases the inbox and shows no raw error or
     close: vi.fn(async () => {}),
   }
   const change = vi.fn()
-  render(<WorkPanel pets={defaults().pets} epochs={{}} api={api} change={change} />)
-  fireEvent.click(screen.getByText('工作状态联动'))
+  render(<Controls pets={defaults().pets} api={api} change={change} />)
   await act(async () => { toggle() })
   expect(change).toHaveBeenLastCalledWith('codex', 'thinking')
   await tick(1000)

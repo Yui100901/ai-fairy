@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
 import { requestFor, tooLong, type useConversation } from '../panels/chat/useConversation'
 import { isPetId, type PetId } from '../preview/model'
-import { appNames, petLabel, type Profile } from '../profiles/model'
+import { appNames, type Profile } from '../profiles/model'
 import { addressBook, resolveAddress, type Address, type Aliases } from './address'
 import { VoiceButton } from './VoiceControls'
 import type { Destination, Microphone } from './useMicrophone'
@@ -23,26 +23,9 @@ function readSettings(): Settings {
   } catch { return { enabled: false, aliases: {} } }
 }
 
-export function useAddressing(
-  pets: Profile[], mic: Microphone, open: boolean, connected: boolean,
-  epochs?: Partial<Record<PetId, number>>, enabled?: Partial<Record<PetId, boolean>>, roster?: Profile[],
-) {
-  const [settings, set] = useState(() => readSettings())
+export function useAddressPreferences(roster?: Profile[]) {
+  const [settings, set] = useState(readSettings)
   const [temporary, setTemporary] = useState(false)
-  const [pending, update] = useState<Review>()
-  const book = addressBook(pets, settings.aliases)
-  // The whole address book is part of the decision. Even a different pet's
-  // rename could turn a formerly unique name into an ambiguous one.
-  const stamp = JSON.stringify([open, mic.available, connected, settings, pets.map(p => [
-    p.id, p.name, p.aliases, p.chat?.generation, p.chat?.personaRevision, p.chat?.memoryRevision, p.chat?.authorized,
-    p.chat && p.chat.mode !== 'official' ? null : [p.runtime, p.accountRef, p.generation, epochs?.[p.runtime], enabled?.[p.runtime]],
-  ]).sort()])
-  const review = pending?.stamp === stamp ? pending : undefined
-  const cancelAddress = mic.cancelAddress
-  useLayoutEffect(() => {
-    update(undefined)
-    return cancelAddress
-  }, [stamp, cancelAddress])
 
   function change(next: Settings) {
     set(next)
@@ -63,6 +46,44 @@ export function useAddressing(
     }
   }, [roster, settings])
 
+  function clearLegacy(id: PetId) {
+    const aliases = { ...settings.aliases }
+    delete aliases[id]
+    change({ ...settings, aliases })
+  }
+  return { settings, change, temporary, clearLegacy }
+}
+export type AddressPreferences = ReturnType<typeof useAddressPreferences>
+
+export function AddressSettings({ preferences }: { preferences: AddressPreferences }) {
+  const { settings, change, temporary } = preferences
+  return <section className="address-settings">
+    <label><input type="checkbox" checked={settings.enabled}
+      onChange={e => change({ ...settings, enabled: e.currentTarget.checked })} />全局语音点名</label>
+    <p>在对话中按住点名，先说昵称或别名，再说正文。核对后手动发送。别名在卡片「设置 → 语音」中管理。</p>
+    {temporary && <p role="alert">存储不可用，点名设置仅在本次运行有效。</p>}
+  </section>
+}
+
+export function useAddressing(
+  pets: Profile[], mic: Microphone, open: boolean, connected: boolean,
+  settings: Settings, epochs?: Partial<Record<PetId, number>>, enabled?: Partial<Record<PetId, boolean>>,
+) {
+  const [pending, update] = useState<Review>()
+  const book = addressBook(pets, settings.aliases)
+  // The whole address book is part of the decision. Even a different pet's
+  // rename could turn a formerly unique name into an ambiguous one.
+  const stamp = JSON.stringify([open, mic.available, connected, settings, pets.map(p => [
+    p.id, p.name, p.aliases, p.chat?.generation, p.chat?.personaRevision, p.chat?.memoryRevision, p.chat?.authorized,
+    p.chat && p.chat.mode !== 'official' ? null : [p.runtime, p.accountRef, p.generation, epochs?.[p.runtime], enabled?.[p.runtime]],
+  ]).sort()])
+  const review = pending?.stamp === stamp ? pending : undefined
+  const cancelAddress = mic.cancelAddress
+  useLayoutEffect(() => {
+    update(undefined)
+    return cancelAddress
+  }, [stamp, cancelAddress])
+
   function lease(pet: Profile): Destination {
     // The selected tab is only the owner of the native microphone reservation.
     // Never use this request to send a chat message.
@@ -80,7 +101,7 @@ export function useAddressing(
   }
 
   return {
-    settings, change, temporary, lease, duplicates: book.duplicates, review,
+    settings, lease, duplicates: book.duplicates, review,
     choose: (id: PetId) => { if (review) update({ ...review, selected: id }) },
     dismiss: () => update(undefined),
   }
@@ -88,34 +109,17 @@ export function useAddressing(
 
 type Addressing = ReturnType<typeof useAddressing>
 
-export function AddressEntry({ pets, active, mic, address }: {
-  pets: Profile[]; active: Profile; mic: Microphone; address: Addressing
+export function AddressEntry({ active, mic, address }: {
+  active: Profile; mic: Microphone; address: Addressing
 }) {
-  const { settings, change, temporary, lease, duplicates, review } = address
+  const { settings, lease, duplicates, review } = address
+  if (!settings.enabled) return null
   return <>
     <div className="address-entry">
-      <label><input type="checkbox" checked={settings.enabled}
-        onChange={e => change({ ...settings, enabled: e.currentTarget.checked })} />全局语音点名</label>
-      {settings.enabled && <>
-        <details>
-          <summary>点名别名</summary>
-          <div>
-            <p>以下为本机点名补充别名，和精灵设置中的语音别名一起生效。多个别名用逗号分隔。同音时可给两只填写相同的别名，点名后手动确认。</p>
-            {pets.map(p => <label key={p.id}>{petLabel(p, pets)} · {appNames[p.runtime]}
-              <input value={settings.aliases[p.id] ?? ''} maxLength={96}
-                aria-label={petLabel(p, pets) + ' · ' + appNames[p.runtime] + ' 的别名'}
-                autoComplete="off" spellCheck={false} placeholder="可选"
-                onChange={e => change({ enabled: true,
-                  aliases: { ...settings.aliases, [p.id]: e.currentTarget.value } })} />
-            </label>)}
-          </div>
-        </details>
-        <VoiceButton mic={mic} label="按住点名" locked={!!review} allowSend={false}
-          destination={() => lease(active)} />
-      </>}
+      <VoiceButton mic={mic} label="按住点名" locked={!!review} allowSend={false}
+        destination={() => lease(active)} />
     </div>
-    {temporary && <small className="chat-notice">存储不可用，点名设置仅在本次运行有效。</small>}
-    {settings.enabled && duplicates.length > 0 && <p className="chat-notice" role="status">
+    {duplicates.length > 0 && <p className="chat-notice" role="status">
       重名需选择头像 · {duplicates.join('、')}
     </p>}
     {mic.view?.address && <div className="address-review">

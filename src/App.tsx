@@ -9,9 +9,10 @@ import { TtsSettings } from './voice/settings'
 import { defaultTts } from './voice/tts'
 import { useSpeech } from './voice/speech'
 import { HousePanel, SettingsNavigation, SystemInfo, useHouseTabs } from './profiles/Settings'
-import { DshPanel } from './diagnostics/DshPanel'
+import { FollowPrograms } from './profiles/FollowPrograms'
+import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
-import { useWork, WorkDemo, WorkPanel } from './work/WorkPanel'
+import { useWork, WorkDemo, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri, invoke } from '@tauri-apps/api/core'
@@ -71,10 +72,11 @@ function usePackPresets(pets: Profile[], api?: StudioApi) {
   return { presets: saved?.key === key ? saved.presets : undefined, loading: !!api && !!key && saved?.key !== key }
 }
 
-function PetCard({ pet, label, children, showAlerts, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
+function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
   children?: ReactNode
   cue?: { message: string; action: string }
   showAlerts: (target: HTMLElement | null) => void
+  onWallet?: () => void
   balance?: CardBalance
   count: number
   effect?: Reaction
@@ -129,12 +131,6 @@ function PetCard({ pet, label, children, showAlerts, cue, count, balance, listen
   const low = state.remaining <= 10
   usePublishQuota(pet, !!balance?.automatic && !!visible, balance?.view)
   const wallet = pet.runtime === 'dsh' && !balance?.automatic
-  const showWallet = () => {
-    const details = document.getElementById('dsh-options-' + pet.id) as HTMLDetailsElement | null
-    if (!details) return
-    details.open = true
-    showAlerts(details.querySelector('summary'))
-  }
   const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
   const action = state.reaction === 'pet' ? 'touched' : muted ? undefined : state.reaction
   return (
@@ -170,7 +166,7 @@ function PetCard({ pet, label, children, showAlerts, cue, count, balance, listen
           <strong>{state.remaining}%</strong>
         </div>}
         <div className="pet-links">
-          {wallet && <button className="summon" aria-controls={'dsh-options-' + pet.id} onClick={showWallet}>钱包设置</button>}
+          {wallet && onWallet && <button className="summon" aria-haspopup="dialog" onClick={onWallet} disabled={!onEdit}>钱包设置</button>}
           {!wallet && balance?.source && <CardQuotaButton show={showAlerts} runtime={balance.source} {...balance} />}
           <button className="summon" onClick={onChat} aria-label={'和' + label + '聊天'}>聊天</button>
           {onToggle && <button className="summon" disabled={busy} onClick={onToggle} aria-pressed={visible}>
@@ -216,6 +212,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     test: host?.profiles?.testChat, preview: !host, readOnly: !canEdit || (!!host && !host.profiles?.saveChat),
   }
   const roster = profiles.snapshot.pets
+  const addressPrefs = useAddressPreferences(canEdit ? roster : undefined)
   const life = useLifeSettings(!!host?.life && !!host.profiles && canEdit, profiles.snapshot.rosterRevision)
   useTypingPulse(!recording && (host?.life ? life.typing : !!(host as AttentionHost | undefined)?.attention?.typing))
   const pets = roster.filter(p => p.enabled)
@@ -349,6 +346,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                   work.effects[pet.id] ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
                 count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
                 visible={windows.open.includes(pet.id)} busy={busy}
+                onWallet={host?.profiles ? () => setEditor({ pet, initialPage: 'model' }) : undefined}
                 onEdit={canEdit && !profiles.saving ? () => setEditor({ pet }) : undefined}
                 onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined}>
                 {canEdit && profiles.saveGroup && <GroupPanel pet={pet} label={petLabel(pet, pets)}
@@ -358,7 +356,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             ))}
           </section>
           <footer>
-            <span>{host ? '可用额度会自动显示，来源可在「提醒与状态」中调整。' : '精灵卡片上的额度为模拟数据。'}</span>
+            <span>{host ? '在卡片「设置 → 基础设置」选择额度来源，全局开关在「提醒与状态」。' : '精灵卡片上的额度为模拟数据。'}</span>
             <span>{host ? '拖动精灵移动，悬停看额度，右键打开快捷菜单。' : '在桌面版中可以召唤独立小窗。'}</span>
           </footer>
         </CoveredPreviews.Provider>
@@ -388,6 +386,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <HousePanel id="voice" active={tabs.active} lazy>
         <TtsSettings defaultOpen config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
           save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />
+        {host && voiceApi && <AddressSettings preferences={addressPrefs} />}
         {host && isTauri() && <VoiceComponents />}
       </HousePanel>
       <HousePanel id="alerts" active={tabs.active}>
@@ -408,9 +407,6 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             quota(id, level, item)
             return true
           }} />
-        {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} />}
-        {host && canEdit && dsh.map(p => <DshPanel key={p.id + '/' + access.quotaEpochs.dsh}
-          label={petLabel(p, pets)} profile={p} save={profiles.save} api={host.quota} />)}
       </HousePanel>
       {tabs.general && <HousePanel id="general" active={tabs.active}>
         {host?.follow && (
@@ -422,6 +418,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
               : follow.status.fullscreen ? '全屏期间暂时收起' : '在每只精灵的设置中单独开启关联启动'}</span>
           </div>
         )}
+        {host?.follow?.setExecutable && <FollowPrograms follow={follow} />}
         {host?.status && <SystemInfo host={host} />}
         {host?.life && <div className="startup">
           <span>启用互动且有精灵出场时，关闭小屋会保留桌面精灵。</span>
@@ -431,12 +428,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         </div>}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
+      {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
       {duetOpen && !duetBlocked && <DuetStage pets={cast} occupied={duetBusy}
         reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
       {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}
       <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
-        <ChatPanel configure={canEdit ? id => {
+        <ChatPanel addressPrefs={addressPrefs} configure={canEdit ? id => {
           const pet = pets.find(p => p.id === id)
           if (pet) { access.close(); setEditor({ pet, initialPage: 'model' }) }
         } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
@@ -451,13 +449,17 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </CoveredPreviews.Provider>
       {!playBlocked && playPanel === 'sling' && <Slingshot {...players} />}
       {!playBlocked && playPanel === 'gather' && <Gathering {...players} />}
-      {studioOpen && <FairyStudio create={profiles.create} patch={profiles.patch} studio={studio} pets={pets} api={host?.studio}
+      {studioOpen && <FairyStudio create={profiles.create} studio={studio} pets={pets} api={host?.studio}
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}
       {editing && <Editor key={editing.id} original={editing} initialPage={editor.initialPage}
         life={host?.life && host.profiles ? life : undefined} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
         group={profiles.snapshot.groups?.[editing.id]} canScaleGroups={!!profiles.saveGroup} persistent={!!host?.profiles}
-        custom={follow.status?.custom} onExecutable={host?.follow?.setExecutable ? follow.setExecutable : undefined}
+        workTarget={canEdit && <WorkTarget id={editing.id} setTarget={work.setTarget} />}
+        routing={routing} quota={host?.quota} walletEpoch={access.quotaEpochs.dsh}
+        addressPrefs={addressPrefs}
+        studio={host?.studio && host.profiles?.editStudio ?
+          { api: host.studio, studio, edit: profiles.editStudio, presets: packs.presets } : undefined}
         onClose={() => setEditor(undefined)} onSave={profiles.save} />}
     </main>
   )

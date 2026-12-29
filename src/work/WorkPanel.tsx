@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { PetId, Builtin } from '../preview/model'
 import { appNames, petLabel, type Profile } from '../profiles/model'
@@ -22,6 +23,16 @@ type Change = (id: PetId, phase?: Phase, invite?: boolean) => void
 type Effects = Partial<Record<PetId, Reaction>>
 type Simulate = (task: number, phase: Phase) => void
 type Demo = ReturnType<typeof useDemo>
+interface Target { id: PetId; element: HTMLElement }
+
+// Only move the controls. A subscription belongs to the workbench, so
+// closing the editor (or opening another pet) does not retire its channel.
+export function WorkTarget({ id, setTarget }: { id: PetId; setTarget: (next?: Target) => void }) {
+  const attach = useCallback((element: HTMLDivElement | null) => {
+    setTarget(element ? { id, element } : undefined)
+  }, [id, setTarget])
+  return <div ref={attach} />
+}
 
 // A subscription owns its board. Only an opted-in simulation exposes a local
 // action to the demo tab, and rebinding or disabling it revokes that action.
@@ -41,6 +52,7 @@ function useDemo() {
 
 export function useWork() {
   const demo = useDemo()
+  const [target, setTarget] = useState<Target>()
   const [effects, set] = useState<Effects>({})
   const change = useCallback<Change>((id, phase, invite) => {
     set(old => {
@@ -48,7 +60,7 @@ export function useWork() {
       return !invite && old[id]?.action === next?.action ? old : { ...old, [id]: next }
     })
   }, [])
-  return { effects, change, demo }
+  return { effects, change, demo, target, setTarget }
 }
 
 export function WorkDemo({ pets, demo, disabled }: { pets: Profile[]; demo: Demo; disabled?: boolean }) {
@@ -69,18 +81,22 @@ export function WorkDemo({ pets, demo, disabled }: { pets: Profile[]; demo: Demo
       {(Object.keys(labels) as Phase[]).map(p =>
         <button key={p} type="button" disabled={blocked} onClick={() => send(p)}>{labels[p]}</button>)}
     </div>
-    {!!missing.length && <p>请先在「提醒与状态 → 工作状态联动」为{missing.map(p => petLabel(p, pets)).join('、')}选择「模拟事件」并启用联动。</p>}
+    {!!missing.length && <p>请先在「我的精灵 → 设置 → 互动 → 工作状态联动」为{missing.map(p => petLabel(p, pets)).join('、')}选择「模拟事件」并启用联动。</p>}
   </div>
 }
 
-interface RowProps { pet: Profile; api?: WorkApi; change: Change; register: Demo['register'] }
-function Subscription({ pet, api, change, register, failed }: RowProps & { failed: () => void }) {
+interface SessionProps { pet: Profile; api?: WorkApi; change: Change; register: Demo['register'] }
+function useSubscription({ pet, api, change, register, enabled, failed }: SessionProps & { enabled: boolean; failed: () => void }) {
   const { id, runtime, generation } = pet
   const [code, opened] = useState('')
   const [received, seen] = useState(false)
   const [phase, show] = useState<Phase>()
 
   useLayoutEffect(() => {
+    opened('')
+    seen(false)
+    show(undefined)
+    if (!enabled) return
     const board = new WorkBoard(Date.now())
     let closed = false
     let channel: string | undefined
@@ -159,16 +175,12 @@ function Subscription({ pet, api, change, register, failed }: RowProps & { faile
       })
     }
     return stop
-  }, [id, runtime, generation, api, change, failed, register])
+  }, [id, runtime, generation, api, change, failed, register, enabled])
 
-  return <>
-    <p role="status">{!api ? '模拟状态' : !code ? '正在打开…' : received ? '已收到本地状态' : '状态桥已打开，等待事件'}
-      {' · '}{phase ? labels[phase] : '待机'}</p>
-    {api && code && <p>本次接入码 <code>{code}</code> · 关闭后失效。需由本机接入脚本投递，无法核验来源。</p>}
-  </>
+  return { code, received, phase }
 }
 
-function Row({ pet, api, change, register, standalone }: RowProps & { standalone?: Demo }) {
+function WorkSession({ pet, api, change, register, element }: SessionProps & { element?: HTMLElement }) {
   const [enabled, toggle] = useState(false)
   const [demo, preview] = useState(!api)
   const [error, mark] = useState(false)
@@ -176,35 +188,42 @@ function Row({ pet, api, change, register, standalone }: RowProps & { standalone
     toggle(false)
     mark(true)
   }, [])
-  return <section aria-label={pet.name + ' 工作状态'}>
-    <div className="voice-head">
-      <strong>{pet.name} · {appNames[pet.runtime]}</strong>
+  const { code, received, phase } = useSubscription({
+    pet, api: demo ? undefined : api, change, register, failed, enabled,
+  })
+  if (!element) return null
+  return createPortal(<section className="pet-fields" aria-label={pet.name + ' 工作状态'}>
+    <h3>工作状态联动</h3>
+    <label>状态来源
       <select aria-label={pet.name + ' 状态来源'} disabled={enabled} value={demo ? 'demo' : 'local'}
         onChange={e => preview(e.currentTarget.value === 'demo')}>
         {api && <option value="local">本地状态桥</option>}
         <option value="demo">模拟事件</option>
       </select>
-      <label><input type="checkbox" checked={enabled} aria-label={pet.name + ' 工作状态联动'}
-        onChange={e => { mark(false); toggle(e.currentTarget.checked) }} />启用联动</label>
-    </div>
+    </label>
+    <label>启用联动<input type="checkbox" checked={enabled} aria-label={pet.name + ' 工作状态联动'}
+      onChange={e => { mark(false); toggle(e.currentTarget.checked) }} /></label>
+    <p className="follow-note">{!demo && <>当前绑定 {appNames[pet.runtime]}。仅接收匿名任务状态，不读取正文或代为审批。</>}
+      开关立即生效，关闭设置后继续联动，重启或换绑后需重新开启。</p>
     {error && <p role="alert">工作状态桥已关闭，请重新开启。</p>}
-    {enabled && <Subscription pet={pet} api={demo ? undefined : api} change={change} register={register} failed={failed} />}
-    {enabled && demo && (standalone ? <WorkDemo pets={[pet]} demo={standalone} /> : <p>在「动作演示」中选择精灵并模拟任务。</p>)}
-  </section>
+    {enabled && <>
+      <p role="status" className="follow-note">{demo ? '模拟状态' : !code ? '正在打开…' : received ? '已收到本地状态' : '状态桥已打开，等待事件'}
+        {' · '}{phase ? labels[phase] : '待机'}</p>
+      {demo ? <p className="follow-note">在「动作演示」中选择精灵并模拟任务。</p>
+        : code && <p className="follow-note">本次接入码 <code>{code}</code> · 关闭联动后失效。需由本机接入脚本投递，无法核验来源。</p>}
+    </>}
+  </section>, element)
 }
 
-export function WorkPanel({ pets, epochs, api = native, change, demo }: {
-  pets: Profile[]; epochs: Partial<Record<PetId, number>>; api?: WorkApi; change: Change; demo?: Demo
+export function WorkPanel({ pets, epochs, api = native, change, demo, target }: {
+  pets: Profile[]; epochs: Partial<Record<PetId, number>>; api?: WorkApi; change: Change; demo: Demo; target?: Target
 }) {
-  const local = useDemo()
-  return <details className="voice-components">
-    <summary>工作状态联动</summary>
-    <p>暂不自动连接官方客户端。只接收匿名任务状态，不读取正文或代为审批。每次绑定或重启后需重新开启。</p>
-    {pets.map(pet => {
-      const source = pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled) ? undefined : api
-      return <Row key={[pet.id, pet.runtime, pet.generation, epochs[pet.runtime], !!source].join('/')}
-        register={(demo ?? local).register} standalone={demo ? undefined : local}
-        pet={{ ...pet, name: petLabel(pet, pets) }} api={source} change={change} />
-    })}
-  </details>
+  const enabled = pets.filter(pet => pet.enabled)
+  return enabled.map(pet => {
+    const source = pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled) ? undefined : api
+    const element = target?.id === pet.id ? target.element : undefined
+    return <WorkSession key={[pet.id, pet.runtime, pet.generation, epochs[pet.runtime], !!source].join('/')}
+      register={demo.register} element={element} api={source} change={change}
+      pet={element ? { ...pet, name: petLabel(pet, enabled) } : pet} />
+  })
 }

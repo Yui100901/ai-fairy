@@ -108,6 +108,7 @@ export function AnchorEditor({ pet, value, change }: Props) {
       })}
       <label><input type="checkbox" checked={draft.mirror} onChange={e => patch({ mirror: e.target.checked })} />水平镜像二维接点</label>
       <label>三维节点名<input type="text" maxLength={96} placeholder="使用二维接点时留空" value={draft.node}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault() }}
         onChange={e => patch({ node: e.target.value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '') })} /></label>
       {stale && <p role="alert">形象已切换，原接点失效，请重新标注。</p>}
     </div>

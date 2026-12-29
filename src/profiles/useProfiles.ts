@@ -160,13 +160,7 @@ export function useProfiles(api?: ProfileApi) {
     if (api) accept(await api.recover(source))
   }
 
-  async function patch(id: string, revision: number, changes: Patch) {
-    const pet = value.pets.find(p => p.id === id && p.revision === revision)
-    if (!pet) throw new Error('目标精灵已变更，请重新核对。')
-    return save(pet, changes)
-  }
-
-  return { snapshot: value, failed, loading, reload: read, saving, save, patch, editRoster, create, saveGroup, saveTts, saveChat, editStudio, recover }
+  return { snapshot: value, failed, loading, reload: read, saving, save, editRoster, create, saveGroup, saveTts, saveChat, editStudio, recover }
 }
 
 export function useVisual(pet: Pet, api?: ProfileApi) {

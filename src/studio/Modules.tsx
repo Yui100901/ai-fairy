@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { Profile, Patch } from '../profiles/model'
+import type { Profile, Snapshot } from '../profiles/model'
 import { shortId } from '../profiles/model'
 import { save, templateTarget, type PrivateProfile } from '../panels/chat/memory/api'
 import type { Behavior, Persona, Rule } from '../wardrobe/Preview'
 import type { Run } from './LineAudio'
-import { actions, bookId, defaultDialogue, scenes, type Book, type Scene, type Studio, type StudioApi, type Work } from './model'
+import { actions, bookId, defaultDialogue, scenes, type Book, type Scene, type Studio, type StudioApi, type StudioEdit, type Work } from './model'
 
 const fields = {
   address: ['称呼', 64], relationship: ['关系', 128], personality: ['性格', 500],
@@ -55,7 +55,7 @@ function Rules({ value, inherited, book, change }: {
       <label className="fs-grow">行为空闲间隔（秒，0 关闭）<input aria-label="行为空闲间隔" type="number" min="0" max="3600"
         value={value.idleSeconds ?? ''} placeholder={'继承 ' + (inherited?.idleSeconds ?? 90)}
         onChange={e => change({ ...value, idleSeconds: e.target.value === '' ? undefined : e.target.valueAsNumber })} /></label>
-      <button onClick={() => change({ ...value, idleSeconds: undefined })}>继承间隔</button>
+      <button type="button" onClick={() => change({ ...value, idleSeconds: undefined })}>继承间隔</button>
     </div>
     {(Object.keys(scenes) as Scene[]).map(scene => {
       const rule = value.events?.[scene]
@@ -80,7 +80,7 @@ function Rules({ value, inherited, book, change }: {
           <label>冷却秒数<input type="number" min="0" max="3600" aria-label={scenes[scene] + '冷却'}
             placeholder={'继承 ' + (base?.cooldown ?? 0)} value={rule?.cooldown ?? ''}
             onChange={e => update(scene, { cooldown: e.target.value === '' ? undefined : e.target.valueAsNumber })} /></label>
-          <button onClick={() => update(scene)}>重置本场景</button>
+          <button type="button" onClick={() => update(scene)}>重置本场景</button>
         </div>
         <p>不指定候选时{base?.lineIds ? '继承 ' + base.lineIds.join('、') : '按场景选择台词'}。没有库也可单独播放动作。</p>
         {candidates.map(line => <label key={line.id} className="fs-check">
@@ -89,7 +89,7 @@ function Rules({ value, inherited, book, change }: {
             update(scene, { lineIds: ids.length ? ids : undefined })
           }} />{line.text} · {line.id}</label>)}
         {missing.length > 0 && <p role="alert">失效候选 {missing.join('、')}</p>}
-        {!!chosen.length && <button onClick={() => update(scene, { lineIds: undefined })}>清除候选限制</button>}
+        {!!chosen.length && <button type="button" onClick={() => update(scene, { lineIds: undefined })}>清除候选限制</button>}
       </details>
     })}
   </>
@@ -113,7 +113,7 @@ export function PublicEditor({ work, patch, book }: {
       <button onClick={() => patch({ persona: undefined })}>移除公开人设</button>
     </> : <button onClick={() => patch({ persona: {} })}>添加公开人设</button>}
     <strong>作品行为预设</strong>
-    <p>单只精灵的覆盖优先，未设置的字段沿用角色包和应用默认。仅编排本地事件。</p>
+    <p>单只精灵的行为可在卡片「设置 → 互动」中覆盖。未指定的字段沿用角色包和应用默认。仅编排本地事件。</p>
     {work.behavior ? <>
       <Rules value={work.behavior} book={book} change={behavior => patch({ behavior })} />
       <button onClick={() => patch({ behavior: undefined })}>移除行为预设</button>
@@ -121,35 +121,91 @@ export function PublicEditor({ work, patch, book }: {
   </>
 }
 
-export type PatchPet = (id: string, revision: number, patch: Patch) => Promise<unknown>
-export function LocalRules({ pet, inherited, studio, api, patch, run }: {
-  pet: Profile; inherited?: Behavior; studio: Studio; api: StudioApi; patch: PatchPet; run: Run
+export interface PetStudio {
+  api: Pick<StudioApi, 'loadBook'>
+  studio: Studio
+  edit: (edit: StudioEdit) => Promise<Snapshot>
+  presets?: Record<string, Behavior | undefined>
+}
+
+export function LocalRules({ pet, original, presets, studio, api, change, onError }: Pick<PetStudio, 'api' | 'studio' | 'presets'> & {
+  pet: Profile
+  original: Profile
+  change: (behavior: Behavior) => void
+  onError: (message: string) => void
 }) {
-  const [value, setValue] = useState(pet.behavior)
-  const [book, setBook] = useState<Book | null>()
-  const [error, setError] = useState(false)
   const library = bookId({ ...pet, dialogue: pet.dialogue ?? defaultDialogue() }, studio)
+  const [loaded, setLoaded] = useState<{ id: string; book?: Book | null }>()
+  const [attempt, retry] = useState(0)
   useEffect(() => {
-    let live = true
     if (!library) return
-    void api.loadBook(library).then(data => { if (live) setBook(data) }, () => { if (live) setError(true) })
+    let live = true
+    void api.loadBook(library).then(book => {
+      if (live) setLoaded({ id: library, book })
+    }, () => { if (live) setLoaded({ id: library }) })
     return () => { live = false }
-  }, [api, library])
-  const problem = error ? '无法读取当前台词库。' : library && book === undefined ? '正在读取台词…' : ruleError(value, book ?? undefined)
-  return <details className="fs-module">
-    <summary>单独配置 {pet.name} · {shortId(pet.id)} 的行为</summary>
-    <p>按这只精灵当前的形象与台词库配置。留空或重置后保存即可恢复继承，作品不会改变。</p>
-    <Rules value={value ?? {}} change={setValue} book={book ?? undefined}
+  }, [api, library, attempt])
+
+  // A pack switch can select a different library. Never offer candidates from the old one.
+  const current = library && loaded?.id === library ? loaded : undefined
+  const book = current?.book ?? undefined
+  const problem = library && !current ? '正在读取台词…'
+    : current && current.book === undefined ? '无法读取当前台词库。' : ''
+  const dirty = JSON.stringify(pet.behavior ?? {}) !== JSON.stringify(original.behavior ?? {})
+  const invalid = ruleError(pet.behavior, book)
+  // Loading or unavailable libraries must not block unrelated edits or clearing an override.
+  const blocked = dirty && invalid ? '请检查单只行为设置' : ''
+  useEffect(() => { onError(blocked) }, [blocked, onError])
+  const inherited = pet.packId ? presets?.[pet.packId] : undefined
+  return <details className="pet-fields pet-rules">
+    <summary>单只行为{dirty && ' · 未保存'}</summary>
+    <p>使用本次选择的形象和台词库。留空时沿用角色包或默认行为，点击底部「保存」生效。</p>
+    {problem && <p role={current ? 'alert' : 'status'}>{problem}
+      {current && <button type="button" onClick={() => { setLoaded(undefined); retry(n => n + 1) }}>重试读取台词</button>}
+    </p>}
+    <Rules value={pet.behavior ?? {}} change={value => change(value ?? {})} book={book}
       inherited={{ idleSeconds: pet.dialogue?.idleSeconds ?? 90, ...inherited }} />
-    {problem && <p className="fs-warning">{problem}</p>}
+    {invalid && <p role="alert">{invalid}</p>}
     <div className="fs-row">
-      <button onClick={() => setValue(undefined)}>全部恢复继承</button>
-      <button disabled={!!problem} onClick={() => run(async () => {
-        await patch(pet.id, pet.revision, { behavior: value ?? {} })
-        return '已更新这只精灵的行为。'
-      })}>保存单宠行为</button>
+      <button type="button" onClick={() => change({})}>全部恢复继承</button>
+      {dirty && <button type="button" onClick={() => change(original.behavior ?? {})}>还原行为草稿</button>}
     </div>
   </details>
+}
+
+export function PetGrant({ pet, edit, onBusy, saved }: Pick<PetStudio, 'edit'> & {
+  pet: Profile
+  onBusy: (busy: boolean) => void
+  saved: (updated: Profile) => void
+}) {
+  const [notice, tell] = useState('')
+  const [busy, lock] = useState(false)
+  async function revoke() {
+    if (busy || !pet.grant) return
+    lock(true)
+    onBusy(true)
+    tell('')
+    try {
+      const result = await edit({ type: 'revoke', petId: pet.id, revision: pet.revision })
+      const updated = result.pets.find(p => p.id === pet.id)
+      if (!updated || updated.grant || updated.revision <= pet.revision) throw new Error()
+      saved(updated)
+      tell('已撤销自动联网授权。')
+    } catch {
+      tell('未能撤销授权，请重新打开设置并核对当前精灵。')
+    } finally {
+      lock(false)
+      onBusy(false)
+    }
+  }
+
+  if (!pet.grant) return notice ? <p role="status">{notice}</p> : null
+  return <section className="pet-fields pet-grant">
+    <h3>台词自动联网朗读</h3>
+    <p>已授权互动和空闲时自动联网朗读指定台词库。撤销立即生效，手动朗读不受影响。</p>
+    <button type="button" disabled={busy} onClick={() => void revoke()}>撤销当前授权</button>
+    {notice && <p role="alert">{notice}</p>}
+  </section>
 }
 
 export function ApplyPersona({ pet, persona, run }: { pet: Profile; persona: Persona; run: Run }) {

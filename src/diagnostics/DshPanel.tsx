@@ -4,9 +4,9 @@ import type { QuotaApi, Snapshot } from '../quota/api'
 import type { Profile, Patch } from '../profiles/model'
 
 type Props = {
-  label?: string
   profile: Profile
-  save: (profile: Profile, patch: Patch) => Promise<void>
+  canQuery: boolean
+  change: (patch: Patch) => void
   api?: QuotaApi
 }
 const errors = {
@@ -24,33 +24,21 @@ const errors = {
   timeout: '余额查询超时，请重试。',
 }
 
-export function DshPanel({ label, profile, save, api }: Props) {
-  const [busy, setBusy] = useState(false)
-  const [error, show] = useState('')
+export function DshPanel({ profile, canQuery, change, api }: Props) {
   const enabled = !!profile.dshEnabled
-  async function change(patch: Patch) {
-    if (busy) return
-    setBusy(true)
-    show('')
-    try { await save(profile, patch) }
-    catch { show('未能更新 DSH，请检查设置后重试。') }
-    finally { setBusy(false) }
-  }
-  return <details id={'dsh-options-' + profile.id} className="voice-components dsh-options">
-    <summary>{label ?? profile.name} · DSH{enabled ? ' · 已启用' : ''}</summary>
-    <section aria-label="DSH 设置">
-      <label><input type="checkbox" checked={enabled} disabled={busy}
-        onChange={e => void change(e.target.checked ? { dshEnabled: true } : { dshEnabled: false, dshBalance: false })} />启用 DSH 精灵</label>
-      <p>使用本机 dsh 的 SDK 预设。需单独检测权限，未通过隔离验证时只提供陪伴和本地演示。</p>
-      {enabled && <>
-        <label><input type="checkbox" disabled={busy} checked={!!profile.dshBalance}
-          onChange={e => void change({ dshBalance: e.target.checked })} />允许使用 DeepSeek 余额插件</label>
-        <p>需在 DSH 的 sdk-preset 中单独安装插件。{api?.sources ? '授权后自动查询，按钱包和币种分列。' : '仅在点击查询后请求余额，按钱包和币种分列。'}</p>
-        {profile.dshBalance && api && !api.sources && <Wallet api={api} petId={profile.id} key={profile.id + '/' + profile.generation}/>}
-      </>}
-      {error && <p role="alert">{error}</p>}
-    </section>
-  </details>
+  return <section className="pet-fields dsh-options" aria-label="DSH 设置">
+    <h3>DSH 设置</h3>
+    <label>启用 DSH 精灵<input type="checkbox" checked={enabled}
+      onChange={e => change(e.target.checked ? { dshEnabled: true } : { dshEnabled: false, dshBalance: false })} /></label>
+    <p className="follow-note">使用本机 dsh 的 SDK 预设。保存后需单独检测权限，未通过隔离验证时只提供陪伴和本地演示。</p>
+    {enabled && <>
+      <label>允许使用 DeepSeek 余额插件<input type="checkbox" checked={!!profile.dshBalance}
+        onChange={e => change({ dshBalance: e.target.checked })} /></label>
+      <p className="follow-note">需单独安装插件。{api?.sources ? '保存授权后按全局额度设置自动查询。' : '保存授权后可手动查询。'}</p>
+      {profile.dshBalance && canQuery && api && !api.sources &&
+        <Wallet api={api} petId={profile.id} key={profile.id + '/' + profile.generation} />}
+    </>}
+  </section>
 }
 
 // The DSH wallet does not identify its owner. Never feed these results into
@@ -86,7 +74,7 @@ function Wallet({ api, petId }: { api: QuotaApi; petId: Profile['id'] }) {
     }
   }
   return <div className="dsh-wallet">
-    <button disabled={pending.current} onClick={() => void read()}>查询当前钱包</button>
+    <button type="button" disabled={pending.current} onClick={() => void read()}>查询当前钱包</button>
     {status && <p role="status">{status}</p>}
     {snapshot && <div role="status">
       <p>查询时的 DSH 账号 · {new Date(snapshot.observedAt).toLocaleString()} · 切换账号后请重新查询</p>

@@ -12,14 +12,14 @@ const rows: Snapshot = { runtime:'dsh', accountRef: null, observedAt: Date.now()
     window:'', resetAt: null, unit: 'currency' })) }
 
 it('uses explicit switches and only reads the active wallet on request', async () => {
-  const save = vi.fn(async () => {})
+  const change = vi.fn()
   const read = vi.fn<QuotaApi['read']>(async () => rows)
   const show = (dshEnabled = false, dshBalance = false) =>
-    <DshPanel profile={{...profile, dshEnabled, dshBalance}} save={save} api={{ read }} />
+    <DshPanel profile={{...profile, dshEnabled, dshBalance}} change={change} canQuery api={{ read }} />
   const { rerender } = render(show())
   expect(screen.queryByText('查询当前钱包')).toBeNull()
   await act(async () => { fireEvent.click(screen.getByLabelText('启用 DSH 精灵')) })
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'dsh' }), { dshEnabled: true })
+  expect(change).toHaveBeenCalledExactlyOnceWith({ dshEnabled: true })
   rerender(show(true))
   expect(screen.queryByText('查询当前钱包')).toBeNull()
   rerender(show(true, true))
@@ -44,7 +44,7 @@ it('uses explicit switches and only reads the active wallet on request', async (
 
 it('rejects mismatched sources, repeated wallets, unknown currencies and non-money values', async () => {
   const read = vi.fn<QuotaApi['read']>()
-  render(<DshPanel profile={{...profile, dshEnabled: true, dshBalance: true}} api={{read}} save={vi.fn()}/>)
+  render(<DshPanel profile={{...profile, dshEnabled: true, dshBalance: true}} api={{read}} change={vi.fn()} canQuery/>)
   const first = rows.items[0]!
   for (const altered of [{runtime: 'codex' as const}, {items:[first, first]}, {items: [{...first, currency: '???'}]},
     {items:[{...first, unit: 'percent' as const}]}, {accountRef:'private'}, {items: [{...first, group:'private'}]}]) {
@@ -57,7 +57,7 @@ it('rejects mismatched sources, repeated wallets, unknown currencies and non-mon
 
 it('distinguishes missing plugins, providers and sign-in without passing through external error text', async () => {
   const read = vi.fn<QuotaApi['read']>()
-  render(<DshPanel profile={{...profile, dshEnabled: true, dshBalance: true}} api={{read}} save={vi.fn()}/>)
+  render(<DshPanel profile={{...profile, dshEnabled: true, dshBalance: true}} api={{read}} change={vi.fn()} canQuery/>)
   const query = () => act(async () => { fireEvent.click(screen.getByText('查询当前钱包')) })
   read.mockResolvedValueOnce({...rows, items:[{...rows.items[0]!, remaining:0}]})
   await query()

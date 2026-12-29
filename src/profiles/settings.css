@@ -42,3 +42,16 @@
   .house-tabs button { font-size: 12px; }
   .workbench > header .recall { order: 3; margin: 0; }
 }
+
+.follow-programs, .house-panel .address-settings {
+  margin-top: 14px; padding: 14px 18px; border-radius: 16px; border: 1px solid #e0e7ea;
+  background: white; font-size: 13px; color: #52657c; line-height: 1.6;
+}
+.follow-programs h3, .address-settings label { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: #254d4a; }
+.follow-programs div, .address-settings label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.follow-programs div { margin-top: 10px; }
+.follow-programs span { margin-right: auto; }
+.follow-programs select, .follow-programs button { padding: 7px 10px; border-radius: 10px; font: inherit; }
+.follow-programs select { color: inherit; background: white; border: 1px solid #d7dfeb; }
+.follow-programs button { color: #216b5e; background: #e4f1ec; }
+.address-settings input { margin: 0; accent-color: #216b5e; width: 16px; height: 16px; }
