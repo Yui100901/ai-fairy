@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { petLabel, type Profile } from '../../profiles/model'
 import type { Speech } from '../speech'
-import { initialService, resolveSpeech, type Change, type Service, type TtsApi, type TtsConfig } from '../tts'
+import { initialService, resolveSpeech, speechPreferences, type Change, type Service, type TtsApi, type TtsConfig } from '../tts'
 import { Audition, Destination } from './Audition'
 import { ServiceEditor, kinds } from './ServiceEditor'
 import { Parameters, serviceLabel } from './Parameters'
@@ -20,15 +20,26 @@ interface Props {
 type Edit = { page: 'service' | 'delete'; service: Service } | { page: 'global'; service?: Service }
 type Save = (config: TtsConfig, change?: Change) => void
 
-function impact(config: TtsConfig, pets: Profile[], serviceId: string) {
-  const shared = config.global.serviceId === serviceId
-  const users = pets.filter(p => p.tts?.serviceId ? p.tts.serviceId === serviceId : shared && followsGlobal(p))
-  return [shared ? '全局默认' : '', ...users.map(p => petLabel(p, pets) + (p.tts?.disabled || !p.enabled ? '（已关闭）' : ''))]
-    .filter(Boolean).join('、')
-}
+// Matches TtsConfig::validate, including the built-in system service.
+const serviceLimit = 32
 
 function followsGlobal(pet: Profile) {
-  return pet.enabled && !pet.tts?.disabled && !pet.tts?.serviceId
+  const prefs = speechPreferences(pet)
+  return pet.enabled && !prefs.disabled && !prefs.serviceId
+}
+
+function usage(config: TtsConfig, pets: Profile[], serviceId: string) {
+  const shared = config.global.serviceId === serviceId
+  const followers = shared ? pets.filter(followsGlobal).map(p => petLabel(p, pets)).join('、') : ''
+  const assigned = pets.filter(p => speechPreferences(p).serviceId === serviceId)
+    .map(p => petLabel(p, pets) + (p.tts?.disabled || !p.enabled ? '（已关闭）' : '')).join('、')
+  const impact = [shared ? '全局默认' : '', followers, assigned].filter(Boolean).join('、')
+  return { shared, followers, assigned, impact }
+}
+
+function serviceHost(service: Service) {
+  try { return new URL(service.url ?? '').host }
+  catch { return '地址不可用' }
 }
 
 function GlobalEditor({ config, previewService, pets, speech, network, save, cancel }: {
@@ -46,7 +57,7 @@ function GlobalEditor({ config, previewService, pets, speech, network, save, can
   const follows = pets.filter(followsGlobal)
   const switching = global.serviceId !== config.global.serviceId
   return <>
-    <div className="tts-row"><strong>全局朗读</strong><button type="button" onClick={cancel}>取消编辑</button></div>
+    <div className="tts-row tts-heading"><strong>全局朗读</strong><button type="button" onClick={cancel}>取消编辑</button></div>
     <ServiceChoice services={config.services} label="默认语音服务" value={global.serviceId ?? ''}
       change={serviceId => change({ ...global, serviceId })} />
     <p>跟随全局服务 · {follows.map(p => petLabel(p, pets)).join('、') || '暂无'}</p>
@@ -82,11 +93,12 @@ function DeleteService({ service, config, users, save, cancel }: {
   const target = services.find(s => s.serviceId === replacement && s.enabled)
   const global = service.serviceId === config.global.serviceId ? { ...config.global, serviceId: replacement } : config.global
   return <>
-    <strong>删除“{serviceLabel(service)}”</strong>
+    <strong>删除“{serviceLabel(service, config.services)}”</strong>
     <p>删除后将停止相关朗读并清除该服务的凭据。文字聊天不受影响。</p>
     {users && <>
       <p className="tts-warning">正在使用 · {users}。请先解除引用或选择替代服务，专属音色和风格需要重新核对。</p>
-      <ServiceChoice services={services} label="替代服务" value={replacement} change={choose} />
+      <ServiceChoice services={config.services} exclude={service.serviceId}
+        label="替代服务" value={replacement} change={choose} />
       {target && target.kind !== 'system' && <>
         <Destination service={target} />
         <p>手动朗读时所选回复和合成参数将发往新服务，可能产生费用。</p>
@@ -108,6 +120,8 @@ function Manager({ config, pets, api, speech, save, readOnly }: Props) {
   const [notice, setNotice] = useState('')
   const pending = useRef(false)
   const stale = editing && config.revision !== editing.base.revision
+  const full = config.services.length >= serviceLimit
+  const primary = config.services.find(service => service.serviceId === config.global.serviceId)
 
   useEffect(() => {
     let active = true
@@ -147,43 +161,54 @@ function Manager({ config, pets, api, speech, save, readOnly }: Props) {
       <button type="button" onClick={cancel}>重新加载</button></p>}
     <fieldset disabled={busy || readOnly || !!stale}>
       {!editing ? <>
-        <div className="tts-row">
+        <div className="service-toolbar">
           <button type="button" className="tts-primary" onClick={() => edit({ page: 'global' })}>全局朗读</button>
-          {api && (['openai', 'http'] as const).map(kind => <button type="button" key={kind}
+          {api && (['openai', 'http'] as const).map(kind => <button type="button" key={kind} disabled={full}
             onClick={() => edit({ page: 'service', service: initialService(kind) })}>新增{kinds[kind]}</button>)}
+          {api && <span>{config.services.length} / {serviceLimit} 个服务</span>}
         </div>
+        {api && <p>同一类型可添加多个服务。在「我的精灵 → 设置 → 朗读设置」中为单只精灵指定服务。</p>}
         <p>仅在点击朗读或试听时合成。语音服务与对话账号、离线转写相互独立。</p>
-        {!config.services.some(s => s.enabled) && <p className="tts-warning">没有启用的服务，可以继续文字聊天。</p>}
-        {config.services.map(service => {
+        {api && full && <p className="tts-warning">已达到 {serviceLimit} 个语音服务的上限，含系统语音。</p>}
+        {!config.services.some(s => s.enabled) ? <p className="tts-warning">没有启用的服务，可以继续文字聊天。</p>
+          : !primary?.enabled && <p className="tts-warning">默认服务{primary ? '已停用' : '不存在'}，请在「全局朗读」中重新选择。</p>}
+        <div className="service-list">{config.services.map(service => {
           const id = service.serviceId
-          const users = impact(config, pets, id)
+          const { shared, followers, assigned } = usage(config, pets, id)
+          const label = serviceLabel(service, config.services)
           const remote = service.kind !== 'system'
           const locked = !api && remote
-          return <div key={id} className="tts-service" role="group" aria-label={serviceLabel(service)}>
-            <div>
-              <strong>{serviceLabel(service)}</strong>
-              <p>{kinds[service.kind]} · {service.enabled ? '已启用' : '已停用'}
-                {service.model && ' · ' + service.model}
-                {remote && (' · ' + (!service.credential ? '免密' : ready[id] === false ? '凭据不可用'
-                  : ready[id] ? '凭据已就绪' : '凭据待检查'))}</p>
-              <p>{users || '暂无精灵使用'}</p>
+          return <div key={id} className="service-card" role="group" aria-label={label}>
+            <div className="service-title">
+              <strong>{label}</strong>
+              <span className="service-badge" data-tone={service.enabled ? 'active' : undefined}>
+                {service.enabled ? '已启用' : '已停用'}</span>
+              {shared && <span className="service-badge" data-tone="default">默认服务</span>}
             </div>
-            <div className="tts-row">
+            <div>
+              <p>{kinds[service.kind]}{service.model && ' · ' + service.model}</p>
+              {remote && <p><bdi>{serviceHost(service)}</bdi> · {!service.credential ? '免密' : ready[id] === false ?
+                '凭据不可用' : ready[id] ? '凭据已就绪' : '凭据待检查'}</p>}
+              {followers && <p>跟随默认 · {followers}</p>}
+              {assigned && <p>单独指定 · {assigned}</p>}
+              {!followers && !assigned && <p>暂无精灵使用</p>}
+            </div>
+            <div className="service-actions">
               <button type="button" disabled={locked} onClick={() => edit({ page: 'service', service })}>编辑与试听</button>
-              {service.enabled && config.global.serviceId !== id && <button type="button" disabled={locked}
+              {service.enabled && !shared && <button type="button" disabled={locked}
                 onClick={() => edit({ page: 'global', service })}>设为默认</button>}
               {remote && <button type="button" disabled={locked} onClick={() => edit({ page: 'delete', service })}>删除</button>}
             </div>
           </div>
-        })}
+        })}</div>
       </> : editing.page === 'global'
         ? <GlobalEditor config={editing.base} previewService={editing.service} pets={pets}
             speech={speech} network={!!api} save={commit} cancel={cancel} />
         : editing.page === 'delete'
           ? <DeleteService config={editing.base} service={editing.service}
-              users={impact(editing.base, pets, editing.service.serviceId)} save={commit} cancel={cancel} />
+              users={usage(editing.base, pets, editing.service.serviceId).impact} save={commit} cancel={cancel} />
           : <ServiceEditor config={editing.base} initial={editing.service} credentialReady={ready[editing.service.serviceId]}
-              impact={impact(editing.base, pets, editing.service.serviceId)} speech={speech} save={commit} cancel={cancel} />}
+              impact={usage(editing.base, pets, editing.service.serviceId).impact} speech={speech} save={commit} cancel={cancel} />}
     </fieldset>
     {busy && <p role="status">正在保存语音设置…</p>}
     {error && <p role="alert">{error}</p>}

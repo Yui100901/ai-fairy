@@ -19,6 +19,11 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
   const direct = draft.mode === 'inherit' || draft.mode === 'direct'
   const target = resolveChat(config, { ...pet, chat: { ...original, ...draft } })
   const service = target.kind === 'direct' ? config.services.find(s => s.serviceId === target.serviceId) : undefined
+  const selection = target.kind === 'off' ? '已关闭' : target.kind === 'official'
+    ? '官方 · ' + appNames[target.runtime]
+    : (target.serviceSource === 'global' ? '跟随默认' : '单独指定') + ' · ' +
+      (service ? serviceLabel(service, config.services) + (service.enabled ? '' : '（已停用）')
+        : target.serviceId ? '服务已失效' : '未选择服务')
   const problem = validateParams(draft)
   const dirty = JSON.stringify(choiceOf(original)) !== JSON.stringify(draft)
   useEffect(() => { onDirty?.(dirty) }, [onDirty, dirty])
@@ -29,42 +34,47 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
   return <details className="model-settings" onKeyDown={e => {
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault()
   }}>
-    <summary>聊天模型 · {pet.name}</summary>
+    <summary>聊天模型 · {pet.name}<span className="service-selection">{selection}{dirty && ' · 未保存'}</span></summary>
     <p>单独保存聊天配置。跟随软件、查额和朗读设置保持不变。</p>
     {pet.runtime === 'unbound' && <p>可直接选择模型服务。需要官方聊天时，请先在「软件绑定」中选择对话程序并保存。</p>}
     {pet.runtime === 'dsh' && !pet.dshEnabled && <p>请在本只精灵的 DSH 设置中启用官方程序。直连服务仍可独立使用。</p>}
     {grouped && <p>临时副本共用原件的聊天、记忆和授权。</p>}
     {settings.preview && <p>浏览器仅模拟绑定，不能连接模型。</p>}
-    <label>聊天方式
-      <select value={draft.mode} onChange={e => {
-        const mode = e.target.value as Choice['mode']
-        change({ ...choiceOf(defaultBinding()), mode })
-      }}>
-        <option value="official" disabled={pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled)}>官方运行时 · {appNames[pet.runtime]}</option>
-        <option value="inherit">跟随默认直连</option>
-        <option value="direct">指定直连服务</option>
-        <option value="off">关闭聊天</option>
-      </select>
-    </label>
-    {draft.mode === 'direct' && <label>指定模型服务
-      <select value={draft.serviceId ?? ''} onChange={event => change({ serviceId: event.target.value || null })}>
-        <option value="">请选择服务</option>
-        {config.services.map(s => <option value={s.serviceId} key={s.serviceId} disabled={!s.enabled}>
-          {serviceLabel(s)}{s.enabled ? '' : '（已停用）'}</option>)}
-      </select>
-    </label>}
+    <div className="model-grid">
+      <label>聊天方式
+        <select value={draft.mode} onChange={e => {
+          const mode = e.target.value as Choice['mode']
+          change({ ...choiceOf(defaultBinding()), mode })
+        }}>
+          <option value="official" disabled={pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled)}>官方运行时 · {appNames[pet.runtime]}</option>
+          <option value="inherit">跟随默认直连</option>
+          <option value="direct">指定直连服务</option>
+          <option value="off">关闭聊天</option>
+        </select>
+      </label>
+      {draft.mode === 'direct' && <label>指定模型服务
+        <select value={draft.serviceId ?? ''} onChange={event => change({ serviceId: event.target.value || null })}>
+          <option value="">请选择服务</option>
+          {draft.serviceId && !service && <option value={draft.serviceId} disabled>原服务不可用，请重新选择</option>}
+          {config.services.map(s => <option value={s.serviceId} key={s.serviceId} disabled={!s.enabled}>
+            {serviceLabel(s, config.services)} · {s.defaultModel}{config.defaultServiceId === s.serviceId && '（默认）'}{!s.enabled && '（已停用）'}</option>)}
+        </select>
+      </label>}
+    </div>
     {target.kind === 'direct' && <>
-      {target.error && <p className="model-warning">{target.error}，请在小屋的「模型服务」中管理。</p>}
+      {target.error && <p className="model-warning">{target.error}。可在「对话设置 → 模型服务」中管理。</p>}
       {service && <>
-        <p>{target.serviceSource === 'global' ? '默认服务' : '本只指定'} · {serviceLabel(service)}<br />
-          <bdi>{endpoint(service.baseUrl)}</bdi></p>
+        <div className="model-review">
+          <strong>实际模型 · <bdi>{target.model}</bdi></strong>
+          <p><bdi>{endpoint(service.baseUrl)}</bdi></p>
+        </div>
         <label>模型覆盖<input maxLength={160} value={draft.model ?? ''} placeholder={service.defaultModel}
           onChange={e => change({ model: e.target.value || null })} /></label>
         <div className="model-actions">
           <span>{target.model} · {target.modelSource === 'pet' ? '本只' : '服务默认'}</span>
           <button type="button" disabled={draft.model == null} onClick={() => change({ model: null })}>恢复继承模型</button>
         </div>
-        {(['maxTokens', 'temperature'] as const).map(key => {
+        <div className="model-grid">{(['maxTokens', 'temperature'] as const).map(key => {
           const tokens = key === 'maxTokens'
           const label = tokens ? '回复上限' : '温度'
           if (service[key] == null) return <p key={key}>{label} · 服务未开放，不发送此参数。</p>
@@ -77,7 +87,7 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
               <button type="button" disabled={draft[key] == null} onClick={() => change({ [key]: null })}>恢复继承{label}</button>
             </div>
           </div>
-        })}
+        })}</div>
       </>}
     </>}
     {problem && <p role="alert">{problem}</p>}

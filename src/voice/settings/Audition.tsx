@@ -79,7 +79,7 @@ export function Audition({ config, speech, pet, change, network, blocked }: {
   }
 
   return <div className="tts-audition" role="group" aria-label="语音试听">
-    <strong>试听 · {serviceLabel(service)}</strong>
+    <strong>试听 · {serviceLabel(service, config.services)}</strong>
     <p>音色 · {voiceLabel(service, params, voices)}</p>
     <label>试听短句
       <textarea rows={2} value={text} disabled={active} aria-invalid={invalidText}

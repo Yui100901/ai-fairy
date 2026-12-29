@@ -11,8 +11,12 @@ function choices(options?: Record<string, string>): Choice[] {
   return Object.entries(options ?? {}).map(([name, id]) => ({ label: name + ' · ' + id, id }))
 }
 
-export function serviceLabel(service: Service) {
-  return service.name + (service.kind === 'system' ? ' · 本机' : ' · ' + service.serviceId.slice(-6))
+export function serviceLabel(service: Service, services: Service[] = []) {
+  if (service.kind === 'system') return service.name + ' · 本机'
+  const suffix = service.serviceId.slice(-6)
+  const ambiguous = services.some(s => s.serviceId !== service.serviceId && s.name === service.name &&
+    s.serviceId.slice(-6) === suffix)
+  return service.name + ' · ' + (ambiguous ? service.serviceId : suffix)
 }
 
 export function voiceLabel(service: Service, params: Required<Params>, voices: SpeechSynthesisVoice[]) {

@@ -196,9 +196,12 @@ const fields = Object.keys(neutral) as Field[]
 const voiceMissing = (s: Service, voice: string) =>
   !!voice && !!s.voices && Object.keys(s.voices).length > 0 && !Object.values(s.voices).includes(voice)
 
+export function speechPreferences(pet?: Profile): Preferences {
+  return pet?.tts ?? (pet?.voice ? { serviceId: 'system', voice: pet.voice, scope: '["system",""]' } : {})
+}
+
 export function resolveSpeech(config: TtsConfig, pet?: Profile): Resolved {
-  const prefs =
-    pet?.tts ?? (pet?.voice ? { serviceId: 'system', voice: pet.voice, scope: '["system",""]' } : {})
+  const prefs = speechPreferences(pet)
   const global = config.global
   const service = config.services.find((s) => s.serviceId === (prefs.serviceId ?? global.serviceId))
   const caps = capabilities(service ?? initialService('system'))
