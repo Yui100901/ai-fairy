@@ -6,8 +6,8 @@ import { autoView } from '../appearance/model3d'
 import { freeModelSlots } from '../appearance/modelPlayer'
 import type { Candidate, Plan } from '../appearance/pack'
 import { defaults } from '../profiles/model'
-import { rehearsal } from './score'
-import { cueAt, stagePlan, type Media, type StageScore } from './stagePlan'
+import { rehearsal, type Score } from './score'
+import { cueAt, stagePlan, type Media } from './stagePlan'
 import { propPosition, startStage, type Presented } from './stageSession'
 
 const { invoke, openScene } = vi.hoisted(() => ({ invoke: vi.fn(), openScene: vi.fn() }))
@@ -44,7 +44,7 @@ function fixture(...formats: Format[]) {
       }] }] },
     }]
   })))
-  const score: StageScore = { ...rehearsal(composites[cast.length - 2]!, actions), atoms: atomMap, plans }
+  const score: Score = { ...rehearsal(composites[cast.length - 2]!, actions), atoms: atomMap, plans }
   return { cast, score, plans, run: () => stagePlan(score, cast) }
 }
 

@@ -1,7 +1,7 @@
-import type { ActionId, AtomicAction, Step } from '../appearance/actionProtocol'
-import { exactStrip, sampleFrame, stripRange, type Timing } from '../appearance/atomic'
+import type { ActionId, Step } from '../appearance/actionProtocol'
+import { exactStrip, sampleFrame, sampleModel, stripRange, type Timing } from '../appearance/atomic'
 import {
-  displayOrder, modelChoices, modelContact, sampleModel, type ModelInfo, type ModelSettings, type ModelTake,
+  displayOrder, modelChoices, modelContact, type ModelInfo, type ModelSettings, type ModelTake,
 } from '../appearance/model3d'
 import { modelLimit } from '../appearance/modelBudget'
 import { projectClipMarker } from '../appearance/modelTimeline'
@@ -9,10 +9,6 @@ import type { Candidate, Plan } from '../appearance/pack'
 import type { Profile } from '../profiles/model'
 import type { Score } from './score'
 
-export type StageScore = Score & {
-  atoms?: ReadonlyMap<ActionId, AtomicAction>
-  plans?: ReadonlyMap<ActionId, Plan>[]
-}
 export interface Point { x: number; y: number }
 export type Media = { kind: 'strip'; asset: Candidate }
   | { kind: 'glb' | 'vrm'; take: ModelTake; model: ModelInfo }
@@ -49,7 +45,7 @@ function available(media: Media, timing: Timing, action: ActionId, markers: stri
   try {
     if (media.kind === 'strip') {
       const { first, last } = stripRange(media.asset)
-      if (first === last || !media.asset.cut || plan.resolvedAction !== action) return false
+      if (first === last || plan.resolvedAction !== action) return false
       sampleFrame(media.asset, 0, timing)
       return markers.every(id => exactStrip(plan, media.asset, id))
     }
@@ -101,7 +97,7 @@ function transferEnds(steps: Step[]) {
 // Metadata only. The cast already reflects the director's slot assignment.
 // A handoff requires a timing marker on both body tracks at the ownership
 // boundaries. Body steps can stretch the author's nominal duration.
-export function stagePlan(score: StageScore, cast: Profile[]): StagePlan {
+export function stagePlan(score: Score, cast: Profile[]): StagePlan {
   if (!cast.length || cast.length > 3 || cast.length !== score.actions.length
     || new Set(cast.map(p => p.id)).size !== cast.length) throw Error('请指定一至三只不同的精灵。')
   const links = transferEnds(score.steps)
@@ -125,7 +121,9 @@ export function stagePlan(score: StageScore, cast: Profile[]): StagePlan {
         (link.from === slot && link.step.atMs === step.atMs + m.atMs)
           || (link.to === slot && link.step.atMs + link.step.durationMs === step.atMs + m.atMs)))
       if (step.marker && !markers.some(m => m.id === step.marker)) throw Error('动作缺少计划标记。')
-      const media = mediaFor(plan, part, action, timing, contacts.map(m => m.id))
+      const required = new Set(contacts.map(m => m.id))
+      if (step.marker) required.add(step.marker)
+      const media = mediaFor(plan, part, action, timing, [...required])
       const first = part.cues[0]?.media
       if (first && (first.kind !== media.kind || (first.kind !== 'strip' && media.kind !== 'strip'
         && first.take.revision !== media.take.revision))) throw Error('同一演员的形象或模型修订发生变化，请重新预检。')
