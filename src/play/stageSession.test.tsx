@@ -321,6 +321,22 @@ it('resolves a swapped strip/VRM cast and model marker by metadata alone before 
   expect(openScene).not.toHaveBeenCalled()
 })
 
+it('names both relay arrivals and scrubs each release and catch to its own time', async () => {
+  const { cast, score } = fixture('strip', 'glb', 'vrm')
+  const view = render(<ScorePreview cast={cast} score={score} close={vi.fn()} still={false} autoPlay={false} />)
+  await act(settle)
+  const slider = screen.getByRole('slider') as HTMLInputElement
+  for (const [name, ms] of [
+    ['第 1 次放手', 400], ['第 1 次接住', 1200],
+    ['第 2 次放手', 2400], ['第 2 次接住', 3200],
+  ] as const) {
+    fireEvent.click(screen.getByRole('button', { name }))
+    await act(settle)
+    expect(slider.valueAsNumber).toBe(ms)
+    expect(view.container.querySelectorAll('.score-prop')).toHaveLength(1)
+  }
+})
+
 it('scrubs, replays and hides the shared preview without stale text, extra props or reservations', async () => {
   const { cast, score } = fixture('strip', 'vrm')
   score.steps.push({ id: 'intro', kind: 'dialogue', atMs: 0, durationMs: 300, slot: 0, text: '准备好了吗？' })
