@@ -39,3 +39,17 @@
 .paper-pair select { max-width: min(44%, 10em); }
 .paper-pair::before { content: '→'; order: 1; }
 .paper-pair select:last-child { order: 2; }
+.roster-wizard {
+  width: min(520px, 100% - 32px);
+  max-height: calc(100% - 40px);
+  color: #273c4f;
+  background: white;
+  border: 1px solid #d6e4e5;
+  border-radius: 18px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.roster-wizard::backdrop { background: #1a344955; }
+.roster-wizard .roster-create { margin: 0; }
+.roster-wizard .wardrobe { margin-bottom: 0; }
+.roster-wizard .wardrobe-list { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
