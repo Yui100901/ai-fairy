@@ -31,7 +31,7 @@ fn requested_pack<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(d).map(Some)
 }
 
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -86,6 +86,24 @@ pub(crate) enum Mode {
     Resident,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Shortcut {
+    Ball,
+    Snack,
+    Sleep,
+    Head,
+    Spin,
+    Jump,
+    Heart,
+    Bubble,
+    Star,
+}
+
+fn default_shortcuts() -> Vec<Shortcut> {
+    vec![Shortcut::Ball, Shortcut::Snack, Shortcut::Sleep]
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Position {
@@ -107,6 +125,8 @@ struct Profile {
     scale: f64,
     voice: String,
     alerts: bool,
+    #[serde(default = "default_shortcuts")]
+    shortcuts: Vec<Shortcut>,
     #[serde(default)]
     dsh_enabled: bool,
     #[serde(default)]
@@ -132,6 +152,7 @@ pub struct ProfilePatch {
     scale: Option<f64>,
     voice: Option<String>,
     alerts: Option<bool>,
+    shortcuts: Option<Vec<Shortcut>>,
     #[serde(rename = "dshEnabled")]
     dsh_enabled: Option<bool>,
     #[serde(rename = "dshBalance")]
@@ -157,6 +178,7 @@ impl Profile {
             scale: 1.0,
             voice: String::new(),
             alerts: true,
+            shortcuts: default_shortcuts(),
             dsh_enabled: false,
             dsh_balance: false,
             mode: Mode::Manual,
@@ -182,19 +204,21 @@ impl Profile {
         {
             return Err("角色包标识无效".into());
         }
-        if self.id == PetId::Dsh {
-            if self.runtime != PetId::Dsh
-                || self.app != PetId::Dsh
-                || self.mode == Mode::Follow
-                || (self.dsh_balance && !self.dsh_enabled)
-            {
-                return Err("DSH 使用独立开关，不跟随后台 CLI".into());
-            }
-        } else if self.runtime == PetId::Dsh
-            || self.app == PetId::Dsh
-            || self.dsh_enabled
-            || self.dsh_balance
+        if self.shortcuts.len() > 4
+            || self
+                .shortcuts
+                .iter()
+                .enumerate()
+                .any(|(i, item)| self.shortcuts[..i].contains(item))
         {
+            return Err("快捷菜单最多可选 4 个不同动作".into());
+        }
+        // Watching a desktop application never grants chat or balance access.
+        if self.id == PetId::Dsh {
+            if self.runtime != PetId::Dsh || (self.dsh_balance && !self.dsh_enabled) {
+                return Err("DSH 对话与余额查询使用独立开关".into());
+            }
+        } else if self.runtime == PetId::Dsh || self.dsh_enabled || self.dsh_balance {
             return Err("仅第三只精灵可使用 DSH".into());
         }
         if self.name.is_empty() || !valid_text(&self.name, 12) {
@@ -229,9 +253,8 @@ impl Profile {
         Ok(())
     }
 
-    fn bind(&mut self, app: PetId, runtime: PetId, account_ref: Option<String>) {
-        if self.app != app || self.runtime != runtime || self.account_ref != account_ref {
-            self.app = app;
+    fn bind(&mut self, runtime: PetId, account_ref: Option<String>) {
+        if self.runtime != runtime || self.account_ref != account_ref {
             self.runtime = runtime;
             self.account_ref = account_ref;
             // Async consumers must match both pet id and generation.
@@ -278,13 +301,19 @@ impl Profile {
         if let Some(alerts) = patch.alerts {
             self.alerts = alerts;
         }
+        if let Some(shortcuts) = patch.shortcuts {
+            self.shortcuts = shortcuts;
+        }
         if let Some(mode) = patch.mode {
+            if self.id == PetId::Dsh && !self.dsh_enabled && mode == Mode::Follow {
+                return Err("请先启用 DSH 精灵".into());
+            }
             self.mode = mode;
         }
-        let app = patch.app.unwrap_or(self.app);
+        self.app = patch.app.unwrap_or(self.app);
         let runtime = patch.runtime.unwrap_or(self.runtime);
-        if (app, runtime) != (self.app, self.runtime) {
-            self.bind(app, runtime, None);
+        if runtime != self.runtime {
+            self.bind(runtime, None);
         }
         self.validate()
     }
@@ -351,6 +380,8 @@ pub struct Visual {
     pack_id: Option<String>,
     scale: f64,
     app: PetId,
+    runtime: PetId,
+    shortcuts: Vec<Shortcut>,
     revision: u64,
 }
 
@@ -476,6 +507,8 @@ impl Profiles {
             pack_id: profile.pack_id.clone(),
             scale: profile.scale,
             app: profile.app,
+            runtime: profile.runtime,
+            shortcuts: profile.shortcuts.clone(),
             revision: profile.revision,
         })
     }
@@ -518,7 +551,7 @@ pub async fn update_profile(
     main_only(window.label())?;
     let id = PetId::parse(&pet_id)?;
     let desktop_gate = window.state::<tauri::async_runtime::Mutex<()>>();
-    let _gate = if id == PetId::Dsh {
+    let _gate = if id == PetId::Dsh || patch.mode.is_some() || patch.app.is_some() {
         Some(desktop_gate.lock().await)
     } else {
         None

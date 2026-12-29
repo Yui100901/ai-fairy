@@ -136,9 +136,6 @@ pub(crate) async fn set_follow_executable(
     clear: bool,
 ) -> Result<Snapshot, String> {
     main_only(&window)?;
-    if app_id == PetId::Dsh {
-        return Err("DSH 不支持桌面跟随".into());
-    }
     let app = window.app_handle().clone();
     // A file dialog must not hold the window mutation gate or halt polling.
     let chosen = if clear {
@@ -196,7 +193,11 @@ pub fn refresh(app: &AppHandle) {
 
 pub fn manual(app: &AppHandle, id: &str, visible: bool) {
     if let Some(service) = app.try_state::<Service>() {
-        service.lock().policy.manual(id, visible);
+        // A newly enabled pet may be summoned before the first process sample.
+        let bindings = app.state::<Profiles>().bindings();
+        let mut state = service.lock();
+        state.policy.bind(&bindings);
+        state.policy.manual(id, visible);
         service.wake.notify_one();
     }
 }
@@ -204,7 +205,9 @@ pub fn manual(app: &AppHandle, id: &str, visible: bool) {
 #[cfg(not(target_os = "linux"))]
 pub fn tray_all(app: &AppHandle, visible: bool, failed: &[&str]) {
     if let Some(service) = app.try_state::<Service>() {
+        let bindings = app.state::<Profiles>().bindings();
         let mut state = service.lock();
+        state.policy.bind(&bindings);
         state.policy.tray_all(visible);
         for id in failed {
             state.policy.applied(id, !visible);

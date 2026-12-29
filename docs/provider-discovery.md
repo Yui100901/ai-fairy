@@ -31,7 +31,7 @@ AI Fairy 只调用本机产品提供的命令。请使用可信的安装目录�
 
 所有 Windows 启动标记都只读不执行，传给原生进程的参数由 AI Fairy 固定生成。不会调用 cmd、PowerShell 或运行安装脚本。仅接受本地磁盘的文件，拒绝文件链接和远程目录。诊断、查询和聊天各自沿用独立临时目录和进程回收规则。
 
-余额查询另需按[插件说明](dsh.md)在 `sdk-preset` 安装可选插件，打开余额开关并主动点击查询。AI Fairy 不自动安装插件，不启动保留的 `desktop` profile。登录状态由 [DSH 账号服务](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/account/deepseek-account/README.md)在当前配置下提供，不保证所有桌面安装与 npm 版本共享账号。检测登录记录不发起余额请求。缺插件、供应商不匹配、未登录和过期结果分别提示。按充值或赠送钱包、币种分行，真实零余额仍显示零。切换账号后请重新查询。撤销余额许可或关闭第三只精灵会清除展示并回收 AI Fairy 的相关进程。
+余额查询另需按[插件说明](dsh.md)在 `sdk-preset` 安装可选插件，单独允许使用余额插件后自动查询。AI Fairy 不自动安装插件，不启动保留的 `desktop` profile。登录状态由 [DSH 账号服务](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/account/deepseek-account/README.md)在当前配置下提供，不保证所有桌面安装与 npm 版本共享账号。检测登录记录不发起余额请求。缺插件、供应商不匹配、未登录和过期结果分别提示。按充值或赠送钱包、币种分行，真实零余额仍显示零。切换账号后请重新查询。撤销余额许可或关闭第三只精灵会清除展示并回收 AI Fairy 的相关进程。
 
 ## 待实机验收
 

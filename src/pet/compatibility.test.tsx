@@ -30,7 +30,10 @@ it('A18 offers local management without a tray and asks before quitting both pet
   }
   render(<FloatingPet host={host} pet={pets[0]} />)
   await act(async () => {})
-  const open = () => fireEvent.click(screen.getByLabelText('桌面管理'))
+  const open = () => {
+    fireEvent.contextMenu(screen.getByRole('main'))
+    fireEvent.click(screen.getByText('桌面管理'))
+  }
   open()
   expect(screen.getByText('桌面管理 · 无托盘')).toBeTruthy()
   expect(host.interaction).toHaveBeenLastCalledWith(true)
@@ -66,10 +69,11 @@ it.each([
   render(<FloatingPet host={host} pet={pets[0]} />)
   await act(async () => {})
   expect(screen.getByRole('status').textContent).toBe(hint)
-  fireEvent.click(screen.getByLabelText('桌面管理'))
+  fireEvent.contextMenu(screen.getByRole('main'))
+  fireEvent.click(screen.getByText('桌面管理'))
   fireEvent.click(screen.getByText(label))
   expect(host.petControl).toHaveBeenCalledWith('recall')
-  fireEvent.click(screen.getByLabelText('玩一会儿'))
+  fireEvent.contextMenu(screen.getByRole('main'))
   fireEvent.click(screen.getByText('吃零食'))
   expect(screen.getByText('真好吃！')).toBeTruthy()
   expect(host.setMask).not.toHaveBeenCalled()
@@ -80,6 +84,7 @@ it('routes the recording lock to its own pet, discards stale play and unlocks on
   const channels = new Set<Bus>()
   class Bus {
     onmessage?: (ev: MessageEvent) => void
+    postMessage() {}
     constructor(readonly name: string) { channels.add(this) }
     close() { channels.delete(this) }
   }
@@ -89,7 +94,7 @@ it('routes the recording lock to its own pet, discards stale play and unlocks on
   const signal = (id: string, recording: unknown) => act(() => {
     channel.onmessage!(new MessageEvent('message', { data: { id, recording } }))
   })
-  fireEvent.click(screen.getByLabelText('玩一会儿'))
+  fireEvent.contextMenu(screen.getByRole('main'))
   signal('antigravity', true)
   signal('codex', 'true')
   expect(screen.getByText('抛球')).toBeTruthy()
@@ -97,12 +102,12 @@ it('routes the recording lock to its own pet, discards stale play and unlocks on
   expect(screen.queryByText('抛球')).toBeNull()
   expect(screen.getByText('聆听中…')).toBeTruthy()
   signal('antigravity', false)
-  expect(screen.getByLabelText('玩一会儿').hasAttribute('disabled')).toBe(true)
+  expect(screen.getByLabelText('摸摸小白的头').hasAttribute('disabled')).toBe(true)
   signal('codex', false)
   expect(screen.queryByText('聆听中…')).toBeNull()
   signal('codex', true)
   act(() => vi.advanceTimersByTime(65_000))
-  expect(screen.getByLabelText('玩一会儿').hasAttribute('disabled')).toBe(false)
+  expect(screen.getByLabelText('摸摸小白的头').hasAttribute('disabled')).toBe(false)
   view.unmount()
   expect(channels.size).toBe(0)
 })

@@ -40,3 +40,11 @@
 .card-balance meter { width: 0; }
 .card-balance strong { margin-left: auto; white-space: nowrap; }
 .balance-source:focus-visible { outline: 2px solid var(--track); outline-offset: 3px; }
+
+.balance-settings { margin: 12px 0; }
+.balance-settings summary { cursor: pointer; color: #246959; font-weight: 600; }
+.balance-choices { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; margin: 10px 0; }
+.balance-choices label { max-width: 100%; overflow-wrap: anywhere; }
+.balance-choices select { max-width: 100%; padding: 6px; border: 1px solid #d4dbe6; border-radius: 8px; background: white; color: inherit; }
+.balance-panel.automatic:not(:has(.balance-source)) .balance-heading { display: none; }
+.balance-panel .balance-source { --accent: #25655d; --tint: #e9f5f3; }

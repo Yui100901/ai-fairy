@@ -113,15 +113,15 @@ it('reports native failures without blocking a retry', async () => {
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-it('only starts a drag on the name tag and dismisses the right pet', () => {
+it('moves the name tag and per-pet controls into the context menu', () => {
   const { host } = bridge()
   render(<FloatingPet pet={pets[1]} host={host} />)
   fireEvent.click(screen.getByLabelText('摸摸星星的头'))
+  expect(screen.queryByLabelText('收起星星')).toBeNull()
+  fireEvent.contextMenu(screen.getByLabelText('摸摸星星的头'))
   const tag = screen.getByTitle('按住名牌拖动')
   fireEvent.mouseDown(tag, { button: 2 })
   expect(host.drag).not.toHaveBeenCalled()
-  fireEvent.mouseDown(tag, { button: 0 })
-  expect(host.drag).toHaveBeenCalledOnce()
   fireEvent.click(screen.getByLabelText('收起星星'))
   expect(host.show).toHaveBeenCalledWith('antigravity', false)
 })

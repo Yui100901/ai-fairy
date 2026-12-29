@@ -66,6 +66,59 @@ fn manual_hide_requires_a_real_restart_or_explicit_summon() {
 }
 
 #[test]
+fn manual_summons_survive_link_changes_but_automatic_summons_follow_their_own_rule() {
+    let mut policy = Policy::default();
+    let t = Instant::now();
+    policy.bind(&[(Codex, Mode::Manual, Codex)]);
+    policy.manual("codex", true);
+    policy.bind(&[
+        (Codex, Mode::Follow, Codex),
+        (Antigravity, Mode::Follow, Codex),
+    ]);
+    assert_eq!(apply(&mut policy, t, true, false), [("antigravity", true)]);
+    assert!(apply(&mut policy, t, false, false).is_empty());
+    assert_eq!(
+        apply(&mut policy, after(t, 15), false, false),
+        [("antigravity", false)]
+    );
+    assert_eq!(
+        apply(&mut policy, after(t, 20), true, false),
+        [("antigravity", true)]
+    );
+    policy.bind(&[
+        (Codex, Mode::Manual, Codex),
+        (Antigravity, Mode::Manual, Codex),
+    ]);
+    assert_eq!(
+        apply(&mut policy, after(t, 21), true, false),
+        [("antigravity", false)]
+    );
+    policy.manual("codex", false);
+    assert!(apply(&mut policy, after(t, 22), true, false).is_empty());
+}
+
+#[test]
+fn changing_one_trigger_cancels_its_old_grace_and_leaves_the_other_link_intact() {
+    let mut policy = Policy::default();
+    let t = Instant::now();
+    policy.bind(&[
+        (Codex, Mode::Follow, Codex),
+        (Antigravity, Mode::Follow, Codex),
+    ]);
+    assert_eq!(apply(&mut policy, t, true, false).len(), 2);
+    assert!(apply(&mut policy, t, false, false).is_empty());
+    policy.bind(&[
+        (Codex, Mode::Follow, PetId::Dsh),
+        (Antigravity, Mode::Follow, Codex),
+    ]);
+    let running = Presence::from([("codex", false), ("dsh", true)]);
+    assert_eq!(
+        policy.changes(&running, false, after(t, 16), |_| false),
+        [("antigravity", false)]
+    );
+}
+
+#[test]
 fn disabled_follow_does_not_request_process_data_and_fullscreen_is_temporary() {
     let bindings = [
         (Codex, Mode::Manual, Codex),

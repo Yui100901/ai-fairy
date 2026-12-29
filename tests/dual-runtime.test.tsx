@@ -77,6 +77,8 @@ function replay() {
     const id: PetId = args?.runtime
     switch (command) {
       case 'get_profiles': return defaults()
+      case 'quota_sources': return ['codex', 'antigravity', 'claude', 'qwen', 'glm', 'zai']
+      case 'read_plan': return { ...snapshot('codex'), runtime: args.source, accountRef: null }
       case 'get_follow_state': return { running: {}, autostart: false, fullscreen: false }
       case 'list_visible_pets': return ['codex', 'antigravity']
       case 'probe_runtime': return {
@@ -98,8 +100,9 @@ function replay() {
   return { account, chat, remaining, errors, turns, snapshot }
 }
 
+// Replay the earlier manual-query bridge for account, permission and stream races.
 async function boot() {
-  const ui = render(<Workbench host={{ ...desktop!, welcome: false }} />)
+  const ui = render(<Workbench host={{ ...desktop!, quota: { ...desktop!.quota!, sources: undefined }, welcome: false }} />)
   await act(async () => {})
   fireEvent.click(screen.getByText('本机 AI 检测'))
   return ui
@@ -364,4 +367,23 @@ it('denied usage access does not interrupt an authorized ACP stream', async () =
   })
   emit('open-chat', 'antigravity')
   expect(history()).toContain('still-working')
+})
+
+it('dispatches automatic sources through the desktop bridge without using chat or mixing plan identities', async () => {
+  const { errors } = replay()
+  errors.antigravity = 'signedOut'
+  render(<Workbench host={{ ...desktop!, welcome: false }} />)
+  await tick(0)
+  const calls = (name: string) => ipc.invoke.mock.calls.filter(([cmd]) => cmd === name).map(([, args]) => args)
+  expect(calls('read_plan')).toEqual(['claude', 'qwen', 'glm', 'zai'].map(source => ({ source })))
+  expect(calls('read_quota').map(a => a.runtime).sort()).toEqual(['antigravity', 'codex'])
+  expect(calls('send_chat')).toEqual([])
+  expect(calls('probe_runtime')).toEqual([])
+  expect(screen.queryByRole('region', { name: 'Antigravity 额度' })).toBeNull()
+  expect(region('Claude Code 额度').textContent).toContain('60%')
+  expect(balance('codex').textContent).toContain('60%')
+  fireEvent.change(screen.getByLabelText('星星的额度来源'), { target: { value: 'qwen' } })
+  expect(screen.getByRole('article', { name: '星星' }).textContent).toContain('千问 · 百炼')
+  expect(calls('read_plan')).toHaveLength(4)
+  expect(calls('send_chat')).toHaveLength(0)
 })

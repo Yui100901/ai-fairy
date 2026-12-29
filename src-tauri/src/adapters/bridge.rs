@@ -80,6 +80,8 @@ pub(crate) async fn open_official_app(
 ) -> Result<(), Fault> {
     main_only(window.label())?;
     let mut child = tokio::process::Command::from(launcher(runtime)?)
+        .env_remove("AI_FAIRY_GLM_API_KEY")
+        .env_remove("AI_FAIRY_ZAI_API_KEY")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

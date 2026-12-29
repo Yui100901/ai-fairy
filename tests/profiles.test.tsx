@@ -98,19 +98,59 @@ it('updates an open window from its own visual snapshot and resizes it', async (
   const { host, profiles, emit } = mock()
   render(<FloatingPet pet={pets[0]} host={host} />)
   await waitFor(() => expect(profiles.visual).toHaveBeenCalled())
-  profiles.visual.mockResolvedValueOnce({ ...defaults().pets[0]!, name: '小月', scale: 1.5 })
+  profiles.visual.mockResolvedValueOnce({ ...defaults().pets[0]!, name: '小月', scale: 1.5, shortcuts: ['jump'] })
   await act(async () => emit())
+  fireEvent.contextMenu(screen.getByRole('main', { name: '小月' }))
+  expect(screen.getByText('蹦蹦跳')).toBeTruthy()
+  expect(screen.queryByText('抛球')).toBeNull()
   expect(screen.getByLabelText('收起小月')).toBeTruthy()
   expect(host.resize).toHaveBeenCalledOnce()
   expect(profiles.list).not.toHaveBeenCalled()
 })
 
-it('keeps multiple opaque spans and the drag badge in logical pixels at 2x', () => {
+it('keeps opaque spans in logical pixels at 2x and ignores the hover strip', () => {
   const data = new Uint8ClampedArray(8 * 4 * 4)
   for (const x of [0, 1, 4, 5, 6, 7]) data[(8 + x) * 4 + 3] = 255
   const rows = maskRows(6, 3, { width: 8, height: 4, data } as ImageData,
-    { left: 1, top: 0, width: 4, height: 2 }, { left: 1, top: 2, width: 4, height: 1 })
-  expect(rows).toEqual([[1, 2, 3, 5], [], [1, 5]])
+    { left: 1, top: 0, width: 4, height: 2 })
+  expect(rows).toEqual([[1, 2, 3, 5], [], []])
+})
+
+it('limits shortcuts to four and saves them in selection order on the edited pet only', async () => {
+  const { host, profiles } = mock()
+  render(<Workbench host={host} />)
+  await waitFor(() => expect(screen.getByLabelText('设置小白').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByLabelText('设置小白'))
+  fireEvent.click(screen.getByText(/右键快捷动作/))
+  const actions = within(screen.getByRole('group', { name: '右键快捷动作' }))
+  fireEvent.click(actions.getByLabelText('摘星星'))
+  expect((actions.getByLabelText('吹泡泡') as HTMLInputElement).disabled).toBe(true)
+  fireEvent.click(actions.getByLabelText('吃零食'))
+  fireEvent.click(actions.getByLabelText('吹泡泡'))
+  fireEvent.click(screen.getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).toHaveBeenCalledWith('codex', 0, { shortcuts: ['ball', 'sleep', 'star', 'bubble'] })
+})
+
+it('allows clearing all shortcuts and restoring defaults without writing an unchanged profile', async () => {
+  const { host, profiles } = mock()
+  render(<Workbench host={host} />)
+  const edit = screen.getByLabelText('设置星星')
+  await waitFor(() => expect(edit.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(edit)
+  fireEvent.click(screen.getByText(/右键快捷动作/))
+  const actions = within(screen.getByRole('group', { name: '右键快捷动作' }))
+  fireEvent.click(actions.getByLabelText('摸摸头'))
+  fireEvent.click(screen.getByText('恢复默认动作'))
+  fireEvent.click(screen.getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).not.toHaveBeenCalled()
+  fireEvent.click(edit)
+  fireEvent.click(screen.getByText(/右键快捷动作/))
+  for (const name of ['抛球', '吃零食', '打个盹']) fireEvent.click(screen.getByLabelText(name))
+  fireEvent.click(screen.getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).toHaveBeenCalledWith('antigravity', 0, { shortcuts: [] })
 })
 
 it('changes only the selected pet launch policy and never opts into login startup implicitly', async () => {
@@ -124,16 +164,61 @@ it('changes only the selected pet launch policy and never opts into login startu
   render(<Workbench host={{ ...host, follow }} />)
   await waitFor(() => expect(screen.getByLabelText('设置星星').hasAttribute('disabled')).toBe(false))
   fireEvent.click(screen.getByLabelText('设置星星'))
-  fireEvent.change(screen.getByLabelText('出场方式'), { target: { value: 'follow' } })
+  fireEvent.click(screen.getByLabelText('关联启动'))
   expect((screen.getByLabelText('跟随软件') as HTMLSelectElement).value).toBe('antigravity')
+  fireEvent.change(screen.getByLabelText('跟随软件'), { target: { value: 'codex' } })
+  expect((screen.getByLabelText('对话程序') as HTMLSelectElement).value).toBe('antigravity')
   fireEvent.click(screen.getByText('保存'))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(profiles.update).toHaveBeenCalledWith('antigravity', 0, { mode: 'follow' })
+  expect(profiles.update).toHaveBeenCalledWith('antigravity', 0, { mode: 'follow', app: 'codex' })
   expect(follow.setAutostart).not.toHaveBeenCalled()
   const checkbox = screen.getByLabelText('登录系统时启动 AI精灵') as HTMLInputElement
   fireEvent.click(checkbox)
   await waitFor(() => expect(checkbox.checked).toBe(true))
   expect(follow.setAutostart).toHaveBeenCalledWith(true)
+})
+
+it('turns off an existing association independently and preserves the last trigger', async () => {
+  const snapshot = defaults()
+  snapshot.pets[0]!.mode = 'follow'
+  snapshot.pets[1]!.mode = 'follow'
+  snapshot.pets[1]!.app = 'codex'
+  const { host, profiles } = mock(snapshot)
+  render(<Workbench host={host} />)
+  await waitFor(() => expect(screen.getByLabelText('设置星星').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByLabelText('设置星星'))
+  const toggle = screen.getByLabelText('关联启动') as HTMLInputElement
+  expect(toggle.checked).toBe(true)
+  fireEvent.click(toggle)
+  expect(screen.queryByLabelText('跟随软件')).toBeNull()
+  expect((screen.getByLabelText('出场方式') as HTMLSelectElement).value).toBe('manual')
+  fireEvent.change(screen.getByLabelText('出场方式'), { target: { value: 'resident' } })
+  fireEvent.click(toggle)
+  expect((screen.getByLabelText('跟随软件') as HTMLSelectElement).value).toBe('codex')
+  fireEvent.click(toggle)
+  expect((screen.getByLabelText('出场方式') as HTMLSelectElement).value).toBe('resident')
+  fireEvent.click(screen.getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).toHaveBeenCalledWith('antigravity', 0, { mode: 'resident' })
+  expect(profiles.update).toHaveBeenCalledTimes(1)
+})
+
+it('can summon the DSH pet with Codex while keeping its chat and independent wallet settings', async () => {
+  const snapshot = defaults()
+  snapshot.pets.push({
+    ...snapshot.pets[0]!, id: 'dsh', name: '小鲸', dshEnabled: true, dshBalance: false,
+    appearance: 'dsh', runtime: 'dsh', app: 'dsh',
+  })
+  const { host, profiles } = mock(snapshot)
+  render(<Workbench host={host} />)
+  fireEvent.click(await screen.findByLabelText('设置小鲸'))
+  fireEvent.click(screen.getByLabelText('关联启动'))
+  expect((screen.getByLabelText('跟随软件') as HTMLSelectElement).value).toBe('dsh')
+  fireEvent.change(screen.getByLabelText('跟随软件'), { target: { value: 'codex' } })
+  expect((screen.getByLabelText('对话程序') as HTMLSelectElement).value).toBe('dsh')
+  fireEvent.click(screen.getByText('保存'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(profiles.update).toHaveBeenCalledWith('dsh', 0, { mode: 'follow', app: 'codex' })
 })
 
 it('does not claim startup was enabled after the OS rejects a change', async () => {

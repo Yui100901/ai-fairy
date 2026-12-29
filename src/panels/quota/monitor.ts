@@ -1,12 +1,11 @@
-import type { PetId } from '../../preview/model'
-import type { QuotaApi, QuotaItem, Snapshot } from './api'
+import type { SourceId, QuotaApi, QuotaItem, Snapshot } from './api'
 import { forget, historyFor, lifetime, opaque, remember } from './history'
 import { identity } from './ledger'
 
 const interval = 5 * 60_000
 // A disabled monitor may still have a read outstanding. Do not use its result
 // (the binding may have changed), or start a second CLI while it is active.
-const pending = new WeakMap<QuotaApi, Map<PetId, Promise<Snapshot>>>()
+const pending = new WeakMap<QuotaApi, Map<SourceId, Promise<Snapshot>>>()
 const errors = {
   offline: '设备已离线', expired: '额度数据已过期，等待重新查询',
   selectionMissing: '指定程序已失效，请在本机 AI 检测中重选或恢复自动查找',
@@ -24,12 +23,32 @@ export interface View {
   error?: string
 }
 
+export function validWallet(response: Snapshot) {
+  const keys = new Set<string>()
+  return response.runtime === 'dsh' && response.accountRef == null && Number.isSafeInteger(response.observedAt) &&
+    Number.isFinite(new Date(response.observedAt).valueOf()) && response.items.length > 0 &&
+    response.items.every(item => {
+      const key = JSON.stringify([item.currency, item.group])
+      if (keys.has(key)) return false
+      keys.add(key)
+      return item.unit === 'currency' && ['充值钱包', '赠送钱包'].includes(item.group) &&
+        ['CNY', 'USD'].includes(item.currency ?? '') && item.remaining != null && Number.isFinite(item.remaining)
+    })
+}
+
+export function fresh(view?: View): Snapshot | undefined {
+  const now = Date.now()
+  if (view?.busy || view?.error || !view?.snapshot || now >= view.snapshot.observedAt + interval) return
+  const items = view.snapshot.items.filter(i => i.remaining !== null && (i.resetAt === null || i.resetAt > now))
+  if (items.length) return { ...view.snapshot, items }
+}
+
 function clean(snapshot: Snapshot) {
   const unique = new Map<string, QuotaItem>()
   for (const item of snapshot.items) {
     if (!['percent', 'count', 'currency'].includes(item.unit)) continue
     const value = item.remaining
-    const ok = value !== null && Number.isFinite(value) && value >= 0 &&
+    const ok = value !== null && Number.isFinite(value) && (value >= 0 || snapshot.runtime === 'dsh') &&
       (item.unit !== 'percent' || value <= 100) &&
       (item.unit !== 'count' || Number.isSafeInteger(value))
     const key = identity(item)
@@ -61,9 +80,10 @@ function failure(reason: unknown) {
 
 // One monitor per runtime, shared by all pets using it. Only fresh observations
 // can trigger a reaction. A reset timestamp schedules a read, never a refill.
-export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
+export function monitor(runtime: SourceId, api: QuotaApi, callbacks: Callbacks, background = false) {
+  const paused = () => document.hidden && !background
   const codex = runtime === 'codex'
-  const calls = pending.get(api) ?? new Map<PetId, Promise<Snapshot>>()
+  const calls = pending.get(api) ?? new Map<SourceId, Promise<Snapshot>>()
   pending.set(api, calls)
   let view: View = { busy: false }
   let account: string | null | undefined
@@ -87,14 +107,18 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
 
   function schedule() {
     window.clearTimeout(timer)
-    if (closed || document.hidden || reading) return
+    if (closed || paused() || reading) return
     timer = window.setTimeout(refresh, Math.max(0, due - Date.now()))
   }
 
   function next() {
     const now = Date.now()
-    const poll = now + (failures ? Math.min(6, 2 ** (failures - 1)) * interval : interval)
+    const poll = now + (runtime === 'claude' ? 30_000 :
+      failures ? Math.min(6, 2 ** (failures - 1)) * interval : interval)
     due = queued ? Math.min(due, poll) : poll
+    if (runtime === 'claude' && view.snapshot && !failures) {
+      due = Math.min(due, view.snapshot.observedAt + interval)
+    }
     if (codex && view.snapshot) due = Math.min(due, view.snapshot.observedAt + lifetime)
     for (const item of view.snapshot?.items ?? []) {
       if (item.resetAt !== null && item.resetAt > now) due = Math.min(due, item.resetAt)
@@ -140,14 +164,15 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
   }
 
   function accept(raw: Snapshot, push: boolean) {
-    if (closed || document.hidden) return
+    if (closed || paused()) return
     const now = Date.now()
     if (raw.runtime !== runtime || !Number.isSafeInteger(raw.observedAt) ||
-        raw.observedAt < latest || raw.observedAt > now || raw.observedAt + interval < now ||
+        raw.observedAt < latest || raw.observedAt > now || raw.observedAt + interval <= now ||
         (push && raw.observedAt === latest && account !== undefined && raw.accountRef !== account)) {
-      if (!push) fail(raw.observedAt + interval < now ? 'expired' : 'invalid')
+      if (!push) fail(raw.observedAt + interval <= now ? 'expired' : 'invalid')
       return
     }
+    if (runtime === 'dsh' && !validWallet(raw)) return fail('invalid')
     const snapshot = clean(raw)
     latest = snapshot.observedAt
     revision++
@@ -164,11 +189,11 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
     failures = 0
     update({ snapshot, busy: false })
     next()
-    if (!document.hidden) callbacks.show(snapshot)
+    if (!paused()) callbacks.show(snapshot)
   }
 
   async function refresh() {
-    if (closed || document.hidden || reading) return
+    if (closed || paused() || reading) return
     window.clearTimeout(timer)
     reading = true
     // A fresh pipe may itself emit an initial limits notification. Bound
@@ -184,14 +209,14 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
     try {
       while (calls.has(runtime)) {
         await calls.get(runtime)!.catch(() => {})
-        if (closed || document.hidden || ticket !== revision) return
+        if (closed || paused() || ticket !== revision) return
       }
       const request = api.read(runtime)
       calls.set(runtime, request)
       const snapshot = await request.finally(() => calls.delete(runtime))
       if (!closed && ticket === revision) accept(snapshot, false)
     } catch (error) {
-      if (!closed && !document.hidden && ticket === revision) fail(error, true)
+      if (!closed && !paused() && ticket === revision) fail(error, true)
     } finally {
       reading = false
       schedule()
@@ -201,7 +226,7 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
   // These notifications carry no trustworthy balance. Merge bursts, then
   // reread the login and every bucket. A changed login fences pending replies.
   function notified(kind: 'account' | 'limits' | 'disconnected', replacement?: string | null) {
-    if (closed || document.hidden) return
+    if (closed || paused()) return
     if (kind === 'disconnected') {
       if (disconnected) return
       disconnected = true
@@ -224,7 +249,7 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
   }
 
   function subscribe() {
-    if (!codex || !api.observe || document.hidden || detach) return
+    if (!codex || !api.observe || paused() || detach) return
     let active = true
     let off: (() => void) | undefined
     detach = () => { active = false; off?.() }
@@ -244,22 +269,23 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
     update({ busy: false })
   }
   function visible() {
-    if (document.hidden) return pause()
+    if (paused()) return pause()
     subscribe()
+    if (background && due > Date.now()) return schedule()
     void refresh()
   }
   function resumed() {
     if (Date.now() >= due) void refresh()
   }
   function offline() {
-    if (!document.hidden) fail('offline')
+    if (!paused()) fail('offline')
   }
 
   document.addEventListener('visibilitychange', visible)
   window.addEventListener('focus', resumed)
   window.addEventListener('offline', offline)
   window.addEventListener('online', refresh)
-  if (api.watch) {
+  if (api.watch && (codex || runtime === 'antigravity')) {
     void api.watch(value => {
       if (codex && api.observe) {
         // The chat channel also carries account changes. Revoke that chat
@@ -275,7 +301,11 @@ export function monitor(runtime: PetId, api: QuotaApi, callbacks: Callbacks) {
     }).catch(() => { /* Scheduled reads remain available without push. */ })
   }
   visible()
-  return { refresh, close() {
+  return { refresh, setBackground(value: boolean) {
+    if (background === value) return
+    background = value
+    if (document.hidden) visible()
+  }, close() {
     closed = true
     window.clearTimeout(timer)
     document.removeEventListener('visibilitychange', visible)

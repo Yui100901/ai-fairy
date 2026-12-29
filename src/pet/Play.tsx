@@ -1,15 +1,37 @@
+import { useLayoutEffect, useRef } from 'react'
 import type { FairyProps } from './drawFairy'
 
-export type Activity = 'idle' | 'head' | 'ball' | 'snack' | 'sleep' | 'drag' | 'land'
-  | 'body' | 'chat' | 'record'
+const choices = {
+  ball: '抛球', snack: '吃零食', sleep: '打个盹',
+  head: '摸摸头', spin: '转风车', jump: '蹦蹦跳',
+  heart: '比个心', bubble: '吹泡泡', star: '摘星星',
+}
+export type Shortcut = keyof typeof choices
+export const shortcutIds = Object.keys(choices) as Shortcut[]
+export const defaultShortcuts: Shortcut[] = ['ball', 'snack', 'sleep']
+export const maxShortcuts = 4
+export const actionName = (id: Shortcut) => choices[id]
 
-type Feedback = { pose: FairyProps['pose']; action: string; message: string; ms?: number }
+// Preserve user order. Empty is a deliberate choice, unlike a legacy profile.
+export function shortcuts(ids?: string[]): Shortcut[] {
+  if (!ids) return defaultShortcuts
+  return [...new Set(ids)].filter((id): id is Shortcut =>
+    Object.hasOwn(choices, id)).slice(0, maxShortcuts)
+}
+
+export type Activity = Shortcut | 'idle' | 'drag' | 'land' | 'body' | 'chat' | 'record'
+type Feedback = { pose: FairyProps['pose']; action: string; message: string; ms?: number; toy?: boolean }
 export const feedback: Record<Activity, Feedback> = {
   idle: { pose: 'idle', action: 'idle', message: '' },
   head: { pose: 'happy', action: 'touched', message: '再摸一下！', ms: 1800 },
-  ball: { pose: 'happy', action: 'playing', message: '看我接球！', ms: 2700 },
-  snack: { pose: 'happy', action: 'playing', message: '真好吃！', ms: 2200 },
+  ball: { pose: 'happy', action: 'playing', message: '看我接球！', ms: 2700, toy: true },
+  snack: { pose: 'happy', action: 'playing', message: '真好吃！', ms: 2200, toy: true },
   sleep: { pose: 'sleep', action: 'sleep', message: '呼噜呼噜…' },
+  spin: { pose: 'happy', action: 'playing', message: '起风啦！', ms: 2900, toy: true },
+  jump: { pose: 'happy', action: 'playing', message: '跳得好高！', ms: 2300, toy: true },
+  heart: { pose: 'happy', action: 'happy', message: '送你一颗心', ms: 2400, toy: true },
+  bubble: { pose: 'listening', action: 'talking', message: '咕噜咕噜…', ms: 2800, toy: true },
+  star: { pose: 'happy', action: 'done', message: '摘到一颗星！', ms: 2700, toy: true },
   drag: { pose: 'happy', action: 'dragging', message: '飞起来啦！' },
   land: { pose: 'happy', action: 'happy', message: '安全着陆！', ms: 900 },
   body: { pose: 'idle', action: 'idle', message: '双击身体可聊天', ms: 1800 },
@@ -17,23 +39,24 @@ export const feedback: Record<Activity, Feedback> = {
   record: { pose: 'listening', action: 'listening', message: '聆听中…' },
 }
 
-export function PlayMenu({ current, play, close }: {
-  current: Activity
-  play: (action: Activity) => void
+// Move focus into each level, including when opened with Shift+F10.
+export function Menu({ label, close, children }: {
+  label: string
   close: () => void
+  children: React.ReactNode
 }) {
-  const sleeping = current === 'sleep'
+  const group = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const first = group.current?.querySelector<HTMLButtonElement>(':scope > button') ??
+      group.current?.querySelector('button')
+    first?.focus()
+  }, [label])
   return (
     <div className="fairy-play-backdrop" onClick={event => {
       if (event.target === event.currentTarget) close()
     }}>
-      <div className="fairy-play-options" role="group" aria-label="玩一会儿">
-        <button type="button" onClick={() => play('ball')}>抛球</button>
-        <button type="button" onClick={() => play('snack')}>吃零食</button>
-        <button type="button" onClick={() => play(sleeping ? 'idle' : 'sleep')}>
-          {sleeping ? '叫醒' : '打个盹'}
-        </button>
-        <button type="button" onClick={() => play('idle')}>取消动作</button>
+      <div className="fairy-play-options" role="group" aria-label={label} ref={group}>
+        {children}
       </div>
     </div>
   )

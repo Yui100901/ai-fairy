@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { validWallet } from '../panels/quota/monitor'
 import type { QuotaApi, Snapshot } from '../panels/quota/api'
 import type { Profile, Patch } from '../profiles/model'
 
@@ -43,8 +44,8 @@ export function DshPanel({ profile, save, api }: Props) {
       {enabled && <>
         <label><input type="checkbox" disabled={busy} checked={!!profile.dshBalance}
           onChange={e => void change({ dshBalance: e.target.checked })} />允许使用 DeepSeek 余额插件</label>
-        <p>需在 DSH 的 sdk-preset 中单独安装插件。仅在点击查询后请求余额，按钱包和币种分列。</p>
-        {profile.dshBalance && api && <Wallet api={api} key={profile.generation}/>}
+        <p>需在 DSH 的 sdk-preset 中单独安装插件。{api?.sources ? '授权后自动查询，按钱包和币种分列。' : '仅在点击查询后请求余额，按钱包和币种分列。'}</p>
+        {profile.dshBalance && api && !api.sources && <Wallet api={api} key={profile.generation}/>}
       </>}
       {error && <p role="alert">{error}</p>}
     </section>
@@ -73,17 +74,7 @@ function Wallet({ api }: { api: QuotaApi }) {
     try {
       const response = await api.read('dsh')
       if (ticket !== serial.current) return
-      const keys = new Set<string>()
-      if (response.runtime !== 'dsh' || response.accountRef != null || !Number.isSafeInteger(response.observedAt) ||
-        !Number.isFinite(new Date(response.observedAt).valueOf()) ||
-        !response.items.length || response.items.some(item => {
-          const key = JSON.stringify([item.currency, item.group])
-          if (keys.has(key)) return true
-          keys.add(key)
-          return item.unit !== 'currency' || !['充值钱包', '赠送钱包'].includes(item.group) ||
-            !['CNY', 'USD'].includes(item.currency ?? '') ||
-            item.remaining == null || !Number.isFinite(item.remaining)
-        })) throw 'invalid'
+      if (!validWallet(response)) throw 'invalid'
       set(response)
       show('')
     } catch (reason) {

@@ -49,7 +49,7 @@ async function mount() {
 it('selects by application only and keeps private native failures out of the draft', async () => {
   const { follow, profiles } = await mount()
   fireEvent.click(screen.getByLabelText('设置小白'))
-  fireEvent.change(screen.getByLabelText('出场方式'), { target: { value: 'follow' } })
+  fireEvent.click(screen.getByLabelText('关联启动'))
   fireEvent.click(screen.getByText('Codex · 自动识别安装位置'))
   const select = screen.getByText('选择桌面主程序')
   follow.setExecutable.mockRejectedValueOnce('private-install-path')
@@ -63,8 +63,11 @@ it('selects by application only and keeps private native failures out of the dra
   fireEvent.change(screen.getByLabelText('跟随软件'), { target: { value: 'antigravity' } })
   fireEvent.click(select)
   await screen.findByText('Antigravity · 已指定主程序')
+  fireEvent.change(screen.getByLabelText('跟随软件'), { target: { value: 'dsh' } })
+  fireEvent.click(select)
+  await screen.findByText('DSH · 已指定主程序')
   expect(follow.setExecutable.mock.calls).toEqual([
-    ['codex', false], ['codex', false], ['codex', true], ['antigravity', false],
+    ['codex', false], ['codex', false], ['codex', true], ['antigravity', false], ['dsh', false],
   ])
   expect(profiles.update).not.toHaveBeenCalled()
 })

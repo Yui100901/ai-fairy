@@ -73,6 +73,8 @@ pub(super) async fn run(
     }
     let mut cmd = Command::new(std::env::current_exe().map_err(|_| Fault::Missing)?);
     cmd.arg(FLAG)
+        .env_remove("AI_FAIRY_GLM_API_KEY")
+        .env_remove("AI_FAIRY_ZAI_API_KEY")
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

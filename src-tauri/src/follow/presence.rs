@@ -1,6 +1,6 @@
 // A system snapshot stays inside this module. Only boolean presence for the
 // explicitly selected applications leaves the scan.
-use super::{Binding, Installs, Presence};
+use super::{install::desktop_names, Binding, Installs, Presence};
 use crate::core::Mode;
 use std::path::Path;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -19,21 +19,41 @@ fn matches_executable(app: &str, path: &Path) -> bool {
         return false;
     };
     let stem = file.strip_suffix(".exe").unwrap_or(file);
-    if parent.ends_with(&format!("/{app}.app/contents/macos")) {
-        return stem == app || stem == "electron";
+    let names = desktop_names(app);
+    let main = names.iter().any(|name| name.eq_ignore_ascii_case(stem));
+    if names.iter().any(|name| {
+        parent.ends_with(&format!(
+            "/{}.app/contents/macos",
+            name.to_ascii_lowercase()
+        ))
+    }) {
+        return main || stem == "electron";
     }
-    if stem != app {
+    if !main {
         return false;
     }
     let directory = parent.rsplit('/').next().unwrap_or("");
-    directory == app
+    let desktop_dir = |dir: &str| names.iter().any(|name| name.eq_ignore_ascii_case(dir));
+    desktop_dir(directory)
         || (app == "codex"
             && directory == "app"
             && (parent.contains("/openai.codex_") || parent.ends_with("/codex/app")))
         || (directory.starts_with("app-")
             && parent
                 .rsplit_once('/')
-                .is_some_and(|(root, _)| root.ends_with(&format!("/{app}"))))
+                .is_some_and(|(root, _)| desktop_dir(root.rsplit('/').next().unwrap_or(""))))
+}
+
+fn candidate(app: &str, stem: &str) -> bool {
+    // Linux process names can be truncated to 15 bytes. Always validate the
+    // full executable path after narrowing down the candidate processes.
+    desktop_names(app).iter().any(|name| {
+        name.eq_ignore_ascii_case(stem)
+            || (stem.len() == 15
+                && name
+                    .get(..15)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(stem)))
+    })
 }
 
 pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
@@ -59,7 +79,7 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
         .filter(|process| {
             let name = process.name().to_string_lossy().to_ascii_lowercase();
             let stem = name.strip_suffix(".exe").unwrap_or(&name);
-            (stem == "electron" || result.contains_key(stem))
+            (stem == "electron" || result.keys().any(|app| candidate(app, stem)))
                 && process
                     .parent()
                     .is_none_or(|pid| pid.as_u32() != std::process::id())
@@ -73,7 +93,7 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
             fields.with_exe(UpdateKind::Always),
         );
     }
-    for pid in matches {
+    for &pid in &matches {
         let Some(p) = system.process(pid) else {
             continue;
         };
@@ -87,9 +107,26 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
             continue;
         }
         for (app, running) in &mut result {
-            *running |= installs
+            let matched = installs
                 .matches(app, exe)
                 .unwrap_or_else(|| matches_executable(app, exe));
+            if !matched {
+                continue;
+            }
+            // On Windows dsh.cmd can run the desktop binary in standalone
+            // Node mode. Only accept an Electron process with a renderer or
+            // helper using the same image. No arguments or environment read.
+            if cfg!(windows)
+                && *app == "dsh"
+                && !matches.iter().any(|child| {
+                    system
+                        .process(*child)
+                        .is_some_and(|c| c.parent() == Some(pid) && c.exe() == Some(exe))
+                })
+            {
+                continue;
+            }
+            *running = true;
         }
     }
     result
@@ -174,6 +211,16 @@ mod tests {
             ),
             ("antigravity", "/usr/share/antigravity/antigravity"),
             ("antigravity", r"C:\Apps\Antigravity\Antigravity.exe"),
+            (
+                "antigravity",
+                r"C:\Apps\Antigravity IDE\Antigravity IDE.exe",
+            ),
+            ("dsh", r"C:\Programs\DeepSeek Harness\DeepSeek Harness.exe"),
+            (
+                "dsh",
+                "/Applications/DeepSeek Harness.app/Contents/MacOS/Electron",
+            ),
+            ("dsh", "/opt/DeepSeek Harness/deepseek-harness"),
         ] {
             assert!(matches_executable(app, Path::new(path)), "{path}");
         }
@@ -186,10 +233,22 @@ mod tests {
             "/codex/resources/codex/codex.exe",
             "/node_modules/codex/codex",
             "/Applications/Codex.app/Contents/Frameworks/Codex Helper",
+            r"C:\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd",
+            r"C:\Programs\DeepSeek Harness\dsh.exe",
+            "/opt/deepseek-harness/bin/dsh",
         ] {
-            for app in ["codex", "antigravity"] {
+            for app in ["codex", "antigravity", "dsh"] {
                 assert!(!matches_executable(app, Path::new(path)), "{path}");
             }
         }
+    }
+
+    #[test]
+    fn desktop_candidates_include_truncated_process_names_but_not_cli_aliases() {
+        assert!(candidate("dsh", "DeepSeek Harness"));
+        assert!(candidate("dsh", "deepseek-harnes"));
+        assert!(candidate("antigravity", "antigravity-ide"));
+        assert!(!candidate("dsh", "dsh"));
+        assert!(!candidate("antigravity", "agy"));
     }
 }

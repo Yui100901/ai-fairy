@@ -79,7 +79,13 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
                 pets: [first, second, Profile::new(PetId::Dsh)],
             }
         }
-        VERSION => serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?,
+        // v2 profiles omitted shortcuts. Serde supplies the former menu, while
+        // an explicitly empty list in v3 keeps all shortcuts hidden.
+        2 | VERSION => {
+            let mut config: Config = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+            config.schema_version = VERSION;
+            config
+        }
         _ => return Err(Status::Future),
     };
     config.pets.sort_by_key(|pet| pet.id as usize);
