@@ -1,10 +1,11 @@
 import {
   AnimationMixer, Box3, DirectionalLight, Group, HemisphereLight, Mesh, OrthographicCamera,
-  Scene, SkinnedMesh, Texture, Vector3, type AnimationClip, type BufferGeometry,
+  Scene, ShaderMaterial, SkinnedMesh, Texture, Vector3, type AnimationClip, type BufferGeometry,
   type Material, type Object3D, type Skeleton,
 } from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action } from '../actions'
+import type { avatar } from './vrm'
 import { modelClip, type ModelInfo, type ModelSettings } from '../model3d'
 
 function measure(root: Object3D) {
@@ -42,6 +43,9 @@ export function resources(gltf: GLTF) {
     for (const item of Array.isArray(node.material) ? node.material : [node.material]) {
       if (materials.has(item)) continue
       materials.add(item)
+      if (item instanceof ShaderMaterial) {
+        for (const { value } of Object.values(item.uniforms)) if (value instanceof Texture) textures.add(value)
+      }
       for (const value of Object.values(item)) if (value instanceof Texture) textures.add(value)
     }
   })
@@ -74,7 +78,7 @@ export function resources(gltf: GLTF) {
   }
 }
 
-export function stage(gltf: GLTF, model: ModelInfo) {
+export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof avatar>) {
   const { center, scale } = measure(gltf.scene)
   const world = new Scene()
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 100)
@@ -93,7 +97,7 @@ export function stage(gltf: GLTF, model: ModelInfo) {
   let still = false
   return {
     world, camera,
-    get animated() { return !still && !!playing && playing.duration > 0 },
+    get animated() { return !still && (human?.animated === true || !!playing && playing.duration > 0) },
     update(action: Action, settings?: ModelSettings, reduced = false) {
       const view = settings?.view ?? model.view
       pivot.rotation.y = view.yaw * Math.PI / 180
@@ -101,8 +105,10 @@ export function stage(gltf: GLTF, model: ModelInfo) {
       pivot.position.set(view.x, -view.y, 0)
       const index = modelClip(model, action, settings?.clips)
       const clip = index === undefined ? undefined : gltf.animations[index]
-      if (clip === playing && reduced === still) return
-      mixer.stopAllAction()
+      const restart = clip !== playing || reduced !== still
+      if (restart) mixer.stopAllAction()
+      human?.pose(action, !!clip)
+      if (!restart) return
       still = reduced
       playing = clip
       if (playing) {
@@ -110,8 +116,9 @@ export function stage(gltf: GLTF, model: ModelInfo) {
         mixer.update(0)
       }
     },
-    advance(delta: number) {
+    advance(delta: number, physics = true) {
       if (!still && playing && delta > 0) mixer.update(Math.min(1, delta))
+      human?.advance(still ? 0 : delta, physics && !still)
     },
     dispose() {
       mixer.stopAllAction()

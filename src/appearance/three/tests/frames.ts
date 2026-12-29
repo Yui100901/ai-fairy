@@ -74,3 +74,37 @@ export async function textureFrame() {
     scene.dispose()
   }
 }
+
+// M03.vrm has a real morph binding on the head and no idle animation.
+export async function vrmFrames(pilot: ArrayBuffer, still: ArrayBuffer) {
+  const info: ModelInfo = {
+    type: 'vrm', assetId: 0, view: autoView, clips: {}, expressions: ['happy'], animations: [],
+  }
+  const lost: string[] = []
+  const onLost = (reason: string) => lost.push(reason)
+  const first = await openScene(pilot, info, onLost)
+  let a, happy, independent
+  try {
+    a = frame(first, 160, 0)
+    const other = await openScene(pilot, info, onLost)
+    try {
+      first.update('happy')
+      happy = frame(first, 160, .1)
+      independent = frame(other, 160, .1)
+      if (first.animated || other.animated || !happy.changed(a.visible)
+        || independent.changed(a.visible)) throw new Error('VRM 双目标表情验证失败')
+    } finally { other.dispose() }
+  } finally { first.dispose() }
+  const temporary = await openScene(still, { ...info, type: 'glb', expressions: [] }, onLost)
+  try { frame(temporary, 160, 0) } finally { temporary.dispose() }
+  const restored = await openScene(pilot, info, onLost)
+  try {
+    const after = frame(restored, 160, 0)
+    if (lost.length || after.changed(a.visible)) throw new Error('VRM 恢复验证失败')
+    return {
+      neutral: a.count, happy: happy.count, changed: happy.changed(a.visible),
+      independent: independent.changed(a.visible), restored: after.changed(a.visible),
+      releasedContexts: first.stats().contexts,
+    }
+  } finally { restored.dispose() }
+}
