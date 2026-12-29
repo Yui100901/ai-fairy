@@ -18,7 +18,18 @@ export function permitted(item: CatalogItem, entry: 'shortcut' | 'rule') {
   if (item.kind === 'atom') return item.atom?.id === item.actionId && (item.atom.requiredSlots ?? 1) === 1
   return item.kind === 'composite' && item.composite?.id === item.actionId && item.composite.slots === 1
 }
+export type SingleProp = { kind: NonNullable<Step['prop']>; at: number; duration: number }
+function propKind(value: unknown): value is SingleProp['kind'] {
+  return value === 'cookie' || value === 'star' || value === 'plane'
+}
+export function validProp(value: unknown): value is SingleProp {
+  if (!value || typeof value !== 'object') return false
+  const v = value as SingleProp
+  return propKind(v.kind) && Number.isSafeInteger(v.at) && v.at >= 0 &&
+    Number.isSafeInteger(v.duration) && v.duration > 0 && v.at + v.duration <= 60_000
+}
 export interface Beat {
+  prop?: SingleProp
   at: number
   action: ActionId
   message?: string
@@ -33,6 +44,7 @@ export interface SingleSequence {
 
 function track(item: CatalogItem) {
   const steps: Step[] = []
+  const props: Step[] = []
   let duration = 0
   if (item.atom) {
     duration = item.atom.durationMs
@@ -47,19 +59,30 @@ function track(item: CatalogItem) {
       visited.add(segment.id)
       duration = segment.startMs + segment.durationMs
       for (const s of segment.steps) {
-        if (s.slot !== 0 || (s.kind !== 'body' && s.kind !== 'dialogue')) {
+        const prop = s.kind === 'prop' && propKind(s.prop ?? s.id)
+        if (s.slot !== 0 || (s.kind !== 'body' && s.kind !== 'dialogue' && !prop)) {
           if (s.optional) continue
           throw new Error('需要多人或舞台能力')
         }
         const length = Math.min(s.durationMs, segment.durationMs - s.atMs)
-        if (length > 0) steps.push({ ...s, atMs: segment.startMs + s.atMs, durationMs: length })
+        if (length > 0) (prop ? props : steps).push({ ...s, atMs: segment.startMs + s.atMs, durationMs: length })
       }
       const target = segment.next?.find(t => !t.when)?.id
       segment = segments.find(s => s.id === target)
     }
   }
   if (!duration || duration > 60_000 || !steps.some(s => s.kind === 'body' && s.action)) throw new Error('没有单宠动作')
-  return { duration, steps }
+  // A single surface can hold one object. Never let an optional ornament
+  // hide a required one or make the original actor lose its body track.
+  const accepted: Step[] = []
+  for (const prop of props.sort((a, b) => Number(!!a.optional) - Number(!!b.optional))) {
+    if (accepted.some(s => s.atMs < prop.atMs + prop.durationMs && prop.atMs < s.atMs + s.durationMs)) {
+      if (prop.optional) continue
+      throw new Error('单宠道具时间重叠')
+    }
+    accepted.push(prop)
+  }
+  return { duration, steps: steps.concat(accepted) }
 }
 
 export type SingleResolver = (pet: Visual, sourceId: string, id: ActionId) => Promise<ActionId | undefined>
@@ -76,7 +99,7 @@ export const resolveSingle: SingleResolver = async (pet, sourceId, id) => {
     ? plan.resolvedAction as ActionId : undefined
 }
 
-// Only direct single-role body tracks and text reach a floating surface.
+// Only one actor's body, text and held prop reach a floating surface.
 // Resolve each distinct atom once before entering the first beat.
 export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule' | 'shortcut',
   allowFallback = false, resolve: SingleResolver = resolveSingle): Promise<SingleSequence> {
@@ -99,7 +122,10 @@ export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule
     const current = steps.filter(s => s.atMs <= at && at < s.atMs + s.durationMs)
     const body = current.find(s => s.kind === 'body')
     const line = current.find(s => s.kind === 'dialogue')
-    return { at, action: body?.action && keys.get(body.action) || 'core:idle' as const, message: line?.text }
+    const toy = current.find(s => s.kind === 'prop')
+    const symbol = toy?.prop ?? toy?.id
+    const prop = toy && propKind(symbol) ? { kind: symbol, at: toy.atMs, duration: toy.durationMs } : undefined
+    return { at, prop, action: body?.action && keys.get(body.action) || 'core:idle' as const, message: line?.text }
   })
   return { sourceId: item.sourceId, actionId: keys.get(item.actionId) ?? item.actionId, duration, substitute, beats }
 }
