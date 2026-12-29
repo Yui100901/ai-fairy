@@ -8,7 +8,7 @@ import { triangle } from './tests/triangle'
 const model: ModelInfo = { type: 'glb', assetId: 0, view: autoView, clips: {}, animations: [], expressions: [] }
 
 it.each([
-  [1, 1, 1], [0.001, 120, 1], [0.000001, 0.000001, 0.000001], [150, 0.3, 1],
+  [1, 1, 1], [0.000001, 0.000001, 0.000001],
 ])('centres offset geometry at scale (%s,%s,%s) once and restores its initial frame', async (x, y, z) => {
   const { gltf, close } = await loadGlb(triangle(undefined, {
     nodes: [{ mesh: 0, translation: [32, -8, 6], scale: [x, y, z] }],
@@ -39,6 +39,17 @@ it.each([
   expect(mesh.matrix.equals(original)).toBe(true)
   expect(sampled).toHaveBeenCalledTimes(3)
   subject.dispose()
+  resources(gltf).dispose()
+  close()
+})
+
+it.each([
+  [0.001, 120, 1], [150, 0.3, 1],
+])('rejects an extreme aspect ratio before WebGL startup (%s,%s,%s)', async (x, y, z) => {
+  const { gltf, close } = await loadGlb(triangle(undefined, {
+    nodes: [{ mesh: 0, scale: [x, y, z] }],
+  }))
+  expect(() => stage(gltf, model)).toThrow(/比例过于极端/)
   resources(gltf).dispose()
   close()
 })
