@@ -14,7 +14,7 @@ import { SizeSettings, type SizeChoice } from './SizeSettings'
 import { PrivateEditor } from '../panels/chat/memory/Editor'
 import { PetModel } from '../panels/chat/settings/PetModel'
 import type { ModelSettings } from '../panels/chat/settings/model'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocalVoices, voiceKey, type Speech } from '../voice/speech'
 import { PetSpeech } from '../voice/settings/PetSpeech'
 import type { TtsApi, TtsConfig } from '../voice/tts'
@@ -24,6 +24,8 @@ import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
 import { dshPet, pets, type Builtin, type Provider } from '../preview/model'
 import { appNames, shortId, type Group, type Patch, type Profile, type Recovery, type Snapshot } from './model'
+
+const InstanceActions = lazy(async () => ({ default: (await import('../studio/actions/InstanceActions')).InstanceActions }))
 
 const pages = [
   ['basic', '基础设置'], ['appearance', '形象'], ['model', '模型'],
@@ -68,6 +70,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const [memoryDirty, setMemoryDirty] = useState(false)
   const [independentBusy, lock] = useState(false)
   const [modelDirty, setModelDirty] = useState(false)
+  const [mappingDirty, setMappingDirty] = useState(false)
   const [base, setBase] = useState(original)
   // An external change can invalidate the saved look or revoke access while the dialog is open.
   const current = modelSettings?.snapshot.pets.find(pet => pet.id === original.id) ?? base
@@ -86,6 +89,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const busy = saving || importing || independentBusy
   const blocked: [Page, string, InteractionPage?] | undefined = !draft.name.trim() ? ['basic', '请填写昵称']
     : renaming ? ['appearance', '请先保存名称或取消重命名']
+    : mappingDirty ? ['appearance', '请先保存或放弃本只动作映射']
     : modelDirty ? ['model', '请先保存或放弃聊天模型修改']
     : lifePending ? ['interaction', '请先保存或放弃互动修改', lifePending]
     : ruleError ? ['interaction', ruleError, 'rules']
@@ -280,6 +284,11 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
               changeDisplay={settings => change({ modelSettings: settings ?? null })}
               onBusy={setImporting} onRenaming={setRenaming} onListed={setAvailable}
               onRemoved={id => { if (previous?.packId === id) setPrevious(null) }} />}
+            {persistent && base.enabled && (base.packId ?
+              <Suspense fallback={<p role="status">正在载入动作映射…</p>}>
+                <InstanceActions key={base.id + '/' + base.packId} profile={base} appearanceId={base.packId}
+                  changed={draft.packId !== base.packId} lock={lock} onDirty={setMappingDirty} />
+              </Suspense> : draft.packId && <p className="follow-note">保存形象后可单独编辑本只动作映射。</p>)}
             {resetDisplay && <p role="status" className="follow-note">已切换形象，将按新形象重新选择显示方式、取景和动作。</p>}
           </CoveredPreviews.Provider>)}
 
