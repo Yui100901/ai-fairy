@@ -63,7 +63,13 @@ impl Trace<'_> {
             candidates: Some(pool),
         }))
     }
-    fn collect(&mut self, source: &str, id: &str, entry: &str) -> Result<String, String> {
+    fn collect(
+        &mut self,
+        source: &str,
+        id: &str,
+        entry: &str,
+        allow: bool,
+    ) -> Result<String, String> {
         let item = self
             .shelf
             .compiled
@@ -72,6 +78,15 @@ impl Trace<'_> {
             .ok_or("没有该版本的已发布动作")?;
         if let Some(reason) = &item.reason {
             return Err(reason.clone());
+        }
+        if item.entry.slots != 1 {
+            return Err(format!(
+                "{} 需要 {} 个永久角色",
+                item.entry.name, item.entry.slots
+            ));
+        }
+        if item.entry.entries.iter().all(|entry| entry == "demo") {
+            return Err(format!("{} 仅供演示", item.entry.name));
         }
         let expected = if entry == "line" { "rule" } else { entry };
         if !item.entry.entries.iter().any(|e| e == expected)
@@ -89,19 +104,68 @@ impl Trace<'_> {
         // fallback is unavailable in the retained appearance. Remove only
         // those edges. Direct uses still fail below, including every branch.
         let mut omitted = vec![];
+        let mut checked = BTreeMap::new();
         let mut invalid = BTreeSet::new();
         for atom in &subset.atoms {
             let mut one = empty(linked);
             one.atoms.push(atom.clone());
-            if single(&one)
-                .and_then(|_| self.binding(source, &atom.id, linked).map(|_| ()))
-                .is_err()
-            {
+            let result = single(&one).and_then(|_| self.binding(source, &atom.id, linked));
+            if result.is_err() {
                 invalid.insert(atom.id.clone());
             }
+            checked.insert(atom.id.clone(), result);
         }
         for composite in &mut subset.composites {
             for segment in &mut composite.segments {
+                // Resolve missing children during preflight. The recorded
+                // beat must use its final atom directly, even on receivers
+                // that cannot open the publisher or query dependencies.
+                for step in segment
+                    .steps
+                    .iter_mut()
+                    .filter(|s| allow && s.kind == "body" && s.slot == Some(0))
+                {
+                    let Some(original) = step.action.as_deref() else {
+                        continue;
+                    };
+                    let mut current = original;
+                    let mut seen = BTreeSet::new();
+                    while invalid.contains(current) && seen.insert(current) {
+                        let Some(next) = subset
+                            .atoms
+                            .iter()
+                            .find(|a| a.id == current)
+                            .and_then(|a| a.fallback.as_deref())
+                        else {
+                            break;
+                        };
+                        current = next;
+                    }
+                    if composite.id == id && current != original && invalid.contains(current) {
+                        let reasons = seen
+                            .iter()
+                            .filter_map(|key| checked.get(*key)?.as_ref().err().map(String::as_str))
+                            .collect::<Vec<_>>()
+                            .join("。");
+                        return Err(format!(
+                            "{} → {} → {} · {original} 回退失败。{reasons}",
+                            composite.id, segment.id, step.id
+                        ));
+                    }
+                    if current != original && !invalid.contains(current) {
+                        omitted.push(format!(
+                            "{} → {} → {} · {} 改用已声明的 {current}。",
+                            composite.id, segment.id, step.id, original
+                        ));
+                        step.action = Some(current.to_owned());
+                    }
+                }
+                let mut props: Vec<_> = segment
+                    .steps
+                    .iter()
+                    .filter(|s| s.kind == "prop" && !s.optional)
+                    .cloned()
+                    .collect();
                 segment.steps.retain(|step| {
                     if step.optional && step.slot.is_none_or(|s| s == 0) && !supported(step) {
                         omitted.push(format!(
@@ -109,6 +173,16 @@ impl Trace<'_> {
                             composite.id, step.kind, step.id
                         ));
                         return false;
+                    }
+                    if step.optional && supported(step) && step.kind == "prop" {
+                        if props.iter().any(|used| overlap(used, step)) {
+                            omitted.push(format!(
+                                "已移除 {} 中时段冲突的可选道具 {}",
+                                composite.id, step.id
+                            ));
+                            return false;
+                        }
+                        props.push(step.clone());
                     }
                     true
                 });
@@ -140,7 +214,7 @@ impl Trace<'_> {
         single(&playable)?;
         let mut layers = vec![];
         for atom in &playable.atoms {
-            if let Some(layer) = self.binding(source, &atom.id, linked)? {
+            if let Some(layer) = checked.remove(&atom.id).ok_or(BAD)?? {
                 layers.push(layer)
             }
         }
@@ -193,7 +267,7 @@ impl Trace<'_> {
             if !seen.insert(id) {
                 return Err(format!("{label} · {key} 动作回退循环"));
             }
-            let error = match self.collect(source, id, entry) {
+            let error = match self.collect(source, id, entry, fallback) {
                 Ok(value) => return Ok(Some(value)),
                 Err(e) => e,
             };

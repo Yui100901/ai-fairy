@@ -214,8 +214,9 @@ impl Packs {
         }));
         library["composites"][0]["entries"] = json!(["shortcut", "rule"]);
         library["composites"][0]["segments"][0]["steps"] = json!([
-            {"id":"bite","atMs":0,"durationMs":1200,"kind":"body","action":"picnic:bite","slot":0},
-            {"id":"cookie","atMs":200,"durationMs":800,"kind":"prop","slot":0,"optional":true},
+            {"id":"bite","atMs":0,"durationMs":1200,"kind":"body","action":"picnic:missing","slot":0},
+            {"id":"star","atMs":400,"durationMs":300,"kind":"prop","slot":0,"optional":true},
+            {"id":"cookie","atMs":200,"durationMs":800,"kind":"prop","slot":0},
             {"id":"optional","atMs":200,"durationMs":800,"kind":"sound","slot":0,"optional":true},
             {"id":"line","atMs":1400,"durationMs":1100,"kind":"dialogue","text":"真甜","slot":0}
         ]);

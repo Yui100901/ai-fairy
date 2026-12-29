@@ -43,7 +43,13 @@ fn solo_frozen_catalog_keeps_a_custom_only_sheet_lines_and_rules_after_uninstall
         assert!(review.excluded.iter().any(|s| s.contains("2 个永久角色")));
         assert!(review.excluded.iter().any(|s| s.contains("3 个永久角色")));
         assert!(review.excluded.iter().any(|s| s.contains("local:friend")));
-        assert!(review.excluded.iter().any(|s| s.contains("cookie")));
+        assert!(program.to_string().contains("cookie"));
+        assert!(!program.to_string().contains("picnic:missing"));
+        assert!(review
+            .excluded
+            .iter()
+            .any(|s| s.contains("picnic:missing 改用已声明的 picnic:bite")));
+        assert!(review.excluded.iter().any(|s| s.contains("可选道具 star")));
         assert!(review.excluded.iter().any(|s| s.contains("sound")));
         let approval = Approval {
             source_revision: review.report.source_revision,

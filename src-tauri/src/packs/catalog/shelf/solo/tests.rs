@@ -86,4 +86,15 @@ fn solo_rejects_a_hidden_second_slot_and_demo_only_action() {
     })).unwrap());
     let error = single(&lib).unwrap_err();
     assert!(error.contains("other") && error.contains("two"), "{error}");
+    let steps = &mut lib.composites[0].segments[1].steps;
+    steps[0].slot = Some(0);
+    for toy in ["cookie", "star"] {
+        steps.push(
+            serde_json::from_value(json!({
+                "kind":"prop","slot":0,"id":toy,"atMs":250,"durationMs":500
+            }))
+            .unwrap(),
+        );
+    }
+    assert!(single(&lib).unwrap_err().contains("一件手持道具"));
 }

@@ -35,7 +35,17 @@ fn independent(rule: &RuleOverride) -> bool {
         && rule.event != "pet.arrive"
 }
 fn supported(step: &actions::Step) -> bool {
-    step.slot == Some(0) && matches!(step.kind.as_str(), "body" | "dialogue")
+    step.slot == Some(0)
+        && (matches!(step.kind.as_str(), "body" | "dialogue")
+            || step.kind == "prop"
+                && matches!(
+                    step.prop.as_deref().unwrap_or(&step.id),
+                    "star" | "plane" | "cookie"
+                ))
+}
+fn overlap(a: &actions::Step, b: &actions::Step) -> bool {
+    a.at_ms < b.at_ms.saturating_add(b.duration_ms)
+        && b.at_ms < a.at_ms.saturating_add(a.duration_ms)
 }
 fn single(l: &Library) -> Result<(), String> {
     if !l.dependencies.is_empty() || !l.rules.is_empty() || !l.hidden.is_empty() {
@@ -62,7 +72,17 @@ fn single(l: &Library) -> Result<(), String> {
         let mut body = false;
         // Inspect every branch, even if the default route never reaches it.
         for segment in &c.segments {
+            let mut props = vec![];
             for step in &segment.steps {
+                if step.kind == "prop" {
+                    if props.iter().any(|used| overlap(used, step)) {
+                        return Err(format!(
+                            "{} → {} → {} 同一时段只能使用一件手持道具",
+                            c.id, segment.id, step.id
+                        ));
+                    }
+                    props.push(step.clone())
+                }
                 if !supported(step) {
                     return Err(format!(
                         "{} → {} → {} 使用无法单独执行的 {} 或其他角色槽",
