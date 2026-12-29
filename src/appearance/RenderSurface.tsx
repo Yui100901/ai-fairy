@@ -53,6 +53,7 @@ export function RenderSurface(props: SurfaceProps) {
     let resolution: MediaQueryList | undefined
     let ratio = 0
     let visible = true
+    let suspended = false
     let observer: IntersectionObserver | undefined
     let observedSize: number | undefined
     const refresh = () => {
@@ -78,19 +79,35 @@ export function RenderSurface(props: SurfaceProps) {
         observer = next
         observer.observe(canvas)
       }
-      const show = visible && !document.hidden
+      const show = visible && !suspended && !document.hidden
       if (!show) controller.visible(false)
       if (!value.listen || value.purpose !== 'wardrobe') controller.listen(false)
       controller.update(value, { size: value.size, dpr, reduced: !!reduced?.matches })
       if (show) controller.visible(true)
       if (value.listen && value.purpose === 'wardrobe') controller.listen(true)
     }
+    function suspend() {
+      suspended = true
+      controller.visible(false)
+    }
+    function resume() {
+      suspended = false
+      refresh()
+    }
+    document.addEventListener('freeze', suspend)
+    document.addEventListener('resume', resume)
+    window.addEventListener('pagehide', suspend)
+    window.addEventListener('pageshow', resume)
     sync.current = refresh
     reduced?.addEventListener('change', refresh)
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('resize', refresh)
     return () => {
       alive = false
+      document.removeEventListener('freeze', suspend)
+      document.removeEventListener('resume', resume)
+      window.removeEventListener('pagehide', suspend)
+      window.removeEventListener('pageshow', resume)
       sync.current = undefined
       observer?.disconnect()
       reduced?.removeEventListener('change', refresh)
