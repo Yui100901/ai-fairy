@@ -1,6 +1,16 @@
 import type { PetId } from '../../preview/model'
 
+export interface DirectTarget {
+  serviceId: string
+  revision: number
+  model: string
+  personaRevision: number
+  memoryRevision: number
+}
+
 export interface ChatTarget {
+  sessionId?: string
+  direct?: DirectTarget
   petId: PetId
   runtime: PetId
   generation: number

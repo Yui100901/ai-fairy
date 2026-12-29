@@ -1,3 +1,4 @@
+import { defaultBinding, defaultChat, type ChatBinding, type ChatConfig } from '../panels/chat/binding'
 import type { Dialogue, Grant, Studio, StudioEdit } from '../studio/model'
 import type { Preferences, TtsConfig, Change } from '../voice/tts'
 import { pets, type PetId } from '../preview/model'
@@ -27,6 +28,7 @@ export interface Visual {
 }
 
 export interface Profile extends Visual {
+  chat?: ChatBinding
   dialogue?: Dialogue
   grant?: Grant
   tts?: Preferences
@@ -43,6 +45,7 @@ export interface Profile extends Visual {
 }
 
 export interface Snapshot {
+  chat?: ChatConfig
   studio?: Studio
   tts?: TtsConfig
   schemaVersion: number
@@ -71,11 +74,11 @@ export const appNames: Record<PetId, string> = { codex: 'Codex', antigravity: 'A
 
 export function defaults(): Snapshot {
   return {
-    schemaVersion: 1, status: 'ready', hasBackup: false,
+    schemaVersion: 6, status: 'ready', hasBackup: false, chat: defaultChat(),
     pets: pets.map(({ id, name }) => ({
       id, name, appearance: id, packId: null, previousLook: null, scale: 1, app: id, runtime: id,
       mode: 'manual', voice: '', alerts: true, position: null, accountRef: null,
-      generation: 1, revision: 0,
+      generation: 1, revision: 0, chat: defaultBinding(),
     })),
   }
 }

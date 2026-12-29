@@ -1,4 +1,5 @@
 //! Profile identity is independent of appearance. Only this module writes profiles.json.
+pub(crate) mod chat;
 mod groups;
 pub mod speech;
 mod storage;
@@ -37,7 +38,7 @@ fn requested_pack<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(d).map(Some)
 }
 
-const VERSION: u64 = 5;
+const VERSION: u64 = 6;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -134,6 +135,8 @@ struct Profile {
     tts: Preferences,
     #[serde(default)]
     dialogue: Dialogue,
+    #[serde(default)]
+    chat: chat::Binding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grant: Option<Grant>,
     alerts: bool,
@@ -192,6 +195,7 @@ impl Profile {
             voice: String::new(),
             tts: Preferences::default(),
             dialogue: Dialogue::default(),
+            chat: chat::Binding::default(),
             grant: None,
             alerts: true,
             shortcuts: default_shortcuts(),
@@ -348,6 +352,7 @@ struct Config {
     pets: [Profile; 3],
     tts: TtsConfig,
     studio: Studio,
+    chat: chat::Chat,
 }
 
 impl Default for Config {
@@ -357,6 +362,7 @@ impl Default for Config {
             pets: PetId::IDS.map(Profile::new),
             tts: TtsConfig::default(),
             studio: Studio::default(),
+            chat: chat::Chat::default(),
         }
     }
 }
@@ -384,7 +390,7 @@ enum Status {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "chat::project")]
     config: Config,
     // Session-only. The file writer serializes Config, never Snapshot.
     groups: groups::Groups,
@@ -621,7 +627,8 @@ pub async fn update_profile(
     let snapshot = profiles.store()?.edit(id, Some(revision), |pet| {
         let before = pet.generation;
         pet.apply(patch)?;
-        changed = before != pet.generation;
+        changed = before != pet.generation
+            && (pet.chat.choice.mode == chat::Mode::Official || id == PetId::Dsh);
         Ok(())
     })?;
     if let Some(key) = selection {

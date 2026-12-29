@@ -25,6 +25,7 @@ fn v4_retains_per_pet_tts_and_only_writes_on_explicit_edits() {
     let path = dir.path().join("profiles.json");
     let mut doc = serde_json::to_value(Config::default()).unwrap();
     doc["schemaVersion"] = json!(4);
+    doc.as_object_mut().unwrap().remove("chat");
     doc.as_object_mut().unwrap().remove("studio");
     for pet in doc["pets"].as_array_mut().unwrap() {
         pet.as_object_mut().unwrap().remove("dialogue");
