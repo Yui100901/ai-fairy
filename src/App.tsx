@@ -31,6 +31,7 @@ import type { AttentionHost } from './pet/attention'
 import { useTypingPulse } from './pet/typing'
 import { zoneAt } from './pet/gesture'
 import type { PetId } from './preview/model'
+import { Slingshot } from './play/Slingshot'
 import { Gathering } from './play/Gathering'
 import { Welcome } from './play/Welcome'
 import { usePaper } from './play/Paper'
@@ -218,7 +219,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
   const [rosterWizard, setRosterWizard] = useState(false)
-  const [playPanel, setPlayPanel] = useState<'gather'>()
+  const [playPanel, setPlayPanel] = useState<'gather' | 'sling'>()
   const [groupsOpen, setGroupsOpen] = useState(false)
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
@@ -313,6 +314,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           <button className="group-control" aria-haspopup="dialog" disabled={!canEdit || busy || recording}
             onClick={() => setRosterOpen('import')}>导入 GLB / VRM 或角色包</button>}
         {paper.button}
+        {!!pets.length && <button className="group-control" aria-haspopup="dialog"
+          disabled={playBlocked || busy} onClick={() => setPlayPanel('sling')}>抛纸团</button>}
         {!!pets.length && <button className="group-control" aria-haspopup="dialog"
           disabled={playBlocked || busy} onClick={() => setPlayPanel('gather')}>叫大家过来</button>}
         {host?.studio && host.profiles?.editStudio && <button className="group-control"
@@ -420,6 +423,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
       </CoveredPreviews.Provider>
+      {!playBlocked && playPanel === 'sling' && <Slingshot {...players} />}
       {!playBlocked && playPanel === 'gather' && <Gathering {...players} />}
       {studioOpen && <FairyStudio create={profiles.create} patch={profiles.patch} studio={studio} pets={pets} api={host?.studio}
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
