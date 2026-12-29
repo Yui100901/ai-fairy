@@ -90,7 +90,7 @@ fn keys(request: &str, library: Option<&Library>) -> Result<Vec<String>, String>
 }
 
 impl Info {
-    fn atomic(
+    pub(in crate::packs) fn atomic(
         &self,
         request: &str,
         source: Option<&Library>,
