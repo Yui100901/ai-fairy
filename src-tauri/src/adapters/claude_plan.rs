@@ -134,12 +134,14 @@ fn private_metadata(path: &Path) -> Result<fs::Metadata, Fault> {
 fn cache_path(home: &Path, create: bool) -> Result<PathBuf, Fault> {
     let directory = home.join(".ai-fairy");
     if create {
-        let mut builder = fs::DirBuilder::new();
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
+            let mut private = builder;
+            private.mode(0o700);
+            private
+        };
         if let Err(error) = builder.create(&directory) {
             if error.kind() != io::ErrorKind::AlreadyExists {
                 return Err(io_fault(error));
