@@ -1,13 +1,16 @@
+import { ACTION_ID, type ActionId } from './actionProtocol'
 import type { Track } from './duetClock'
 import { isDuet, type DuetAction } from './duetCatalog'
 import type { PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
-import { actionNames, type Action, type Gaze, type Pose } from './actions'
+import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
 import type { RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
 
 export interface VisualInput {
   instanceId?: PetId
+  sourceId?: string
+  round?: number
   target: string
   purpose: 'preview' | 'wardrobe' | 'desktop' | 'group'
   appearance: Builtin
@@ -41,6 +44,7 @@ export interface RenderContext extends Viewport {
   pose: VisualInput['pose']
   action: Action
   duet?: DuetAction
+  atomic?: { action: ActionId; petId?: PetId; sourceId?: string }
   packId?: string
   plan?: Plan
   track?: Track
@@ -124,7 +128,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
   }
 
   function standard(action: string | undefined, pose: Pose) {
-    return action && Object.hasOwn(actionNames, action) ? action as Action : pose
+    const key = action?.startsWith('core:') ? action.slice(5) : action
+    return key && Object.hasOwn(actionNames, key) ? key as Action : pose
   }
 
   function start(kind: keyof Registry) {
@@ -150,9 +155,12 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     const fail = (reason: string) => { if (current()) recover(reason) }
     try {
       const player = adapter.start({
-        canvas, appearance, pose, selection, current, fail, signal: abort.signal,
+        canvas, appearance, pose: action?.startsWith('core:') ? actionPose(action) : pose,
+        selection, current, fail, signal: abort.signal,
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
         action: standard(action, pose),
+        atomic: kind === 'pack' && action && ACTION_ID.test(action)
+          ? { action: action as ActionId, petId: input.instanceId, sourceId: input.sourceId } : undefined,
         duet: kind === 'pack' && !view.reduced && isDuet(action) ? action : undefined,
         gaze: () => current() && !view?.reduced && (purpose === 'desktop' || purpose === 'group')
           && input?.pose === 'idle' ? input.gaze : undefined,
@@ -208,7 +216,10 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const sameOwner = input && desktop(input.purpose) && desktop(next.purpose)
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
-      const actionChanged = !input || (next.action ?? next.pose) !== (input.action ?? input.pose)
+      const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
+      const newRound = input?.round !== next.round || input?.sourceId !== next.sourceId
+      const atomicChange = !!(input?.action && ACTION_ID.test(input.action)) || !!(next.action && ACTION_ID.test(next.action))
+      const actionChanged = !input || newRound || modeChanged || (next.action ?? next.pose) !== (input.action ?? input.pose)
         || next.candidate !== input.candidate || next.plan !== input.plan || next.track !== input.track
       // A different quality budget can rescue a failed model. Healthy
       // scenes still switch quality in place without losing their clock.
@@ -219,7 +230,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || input?.modelSettings !== next.modelSettings || input?.pose !== next.pose
         || input?.appearance !== next.appearance || view?.size !== viewport.size
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
-      const canUpdate = !resourceChanged && !retryModel && input?.candidate === next.candidate && input?.plan === next.plan
+      const canUpdate = !resourceChanged && !retryModel && !newRound && !(atomicChange && actionChanged) && input?.candidate === next.candidate && input?.plan === next.plan
         && input?.track === next.track && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
       const gazeChanged = next.gaze?.x !== input?.gaze?.x || next.gaze?.y !== input?.gaze?.y
       input = next

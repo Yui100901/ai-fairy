@@ -1,18 +1,10 @@
 import { openChannel } from '../runtime/channel'
-import type { Pose } from '../appearance/actions'
+export { actionPose } from '../appearance/actions'
 import type { PetId } from '../preview/model'
 import { actions, type Behavior, type Line, type Rule, type Scene } from './model'
 
 export const sceneAction: Record<Scene, string> = {
   summon: 'happy', head: 'touched', idle: 'idle', play: 'playing', land: 'happy',
-}
-
-export function actionPose(action: string): Pose {
-  if (['happy', 'touched', 'done', 'playing', 'dragging', 'restored'].includes(action)) return 'happy'
-  if (action === 'listening' || action === 'talking') return 'listening'
-  if (action === 'tired' || action === 'low') return 'tired'
-  if (action === 'sleep' || action === 'empty') return 'sleep'
-  return 'idle'
 }
 
 type Effective = Rule & { enabled: boolean; cooldown: number }
