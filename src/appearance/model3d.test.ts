@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { actionNames } from './actions'
-import { autoView, displayOrder, modelClip, type ModelInfo, type ModelSettings } from './model3d'
+import { autoView, displayOrder, modelClip, playbackClip, type ModelInfo, type ModelSettings } from './model3d'
 import schema from '../../docs/appearance.schema.json'
 
 const model: ModelInfo = {
@@ -42,6 +42,17 @@ describe('appearance v2 display contract', () => {
     expect(remaining.shift()).toBe('3d')
     expect(remaining).toEqual(['2d', 'poster', 'builtin'])
     expect(displayOrder(mixed, 'same', settings)[0]).toBe('3d')
+  })
+
+  it('honours an explicit stop and reverts to standard fallbacks for unavailable audition indices', () => {
+    const animated = { ...model, clips: { idle: 0, happy: 1 } }
+    expect(playbackClip(animated, 'touched', { previewClip: 0 })).toEqual({ index: 0, audition: true })
+    expect(playbackClip(animated, 'idle', { previewClip: null })).toEqual({ index: undefined, audition: true })
+    for (const previewClip of [undefined, -1, .5, 2, NaN]) {
+      expect(playbackClip(animated, 'touched', { previewClip })).toEqual({ index: 1, audition: false })
+    }
+    expect(playbackClip(animated, 'touched', { previewClip: 5, clips: { touched: 0 } }))
+      .toEqual({ index: 0, audition: false })
   })
 
   it('resolves a valid override, related action, idle or static pose, never an unrelated index', () => {

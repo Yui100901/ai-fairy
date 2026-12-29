@@ -98,3 +98,64 @@ it('reports missing WebGL 2 without touching a 2D context', async () => {
   expect(getContext).toHaveBeenCalledOnce()
   expect(getContext.mock.calls[0]).toContain('webgl2')
 })
+
+it('plays a raw clip from the start, restores the rest pose on stop and respects reduced motion', async () => {
+  const { gltf, close } = await loadGlb(triangle(undefined, {
+    nodes: [{ mesh: 0, name: 'first' }, { mesh: 0, name: 'other' }], scenes: [{ nodes: [0, 1] }],
+    animations: [0, 1].map(node => ({
+      name: 'Move', samplers: [{ input: 1, output: 2 }],
+      channels: [{ sampler: 0, target: { node, path: 'translation' } }],
+    })),
+  }))
+  const scene = stage(gltf, { ...info, animations: [...info.animations, ...info.animations] })
+  const node = gltf.scene.children[0]!
+  const other = gltf.scene.children[1]!
+  const settings = { packId: 'a', clips: { idle: 0 }, previewClip: 0 }
+  // The second clip has the same name but no standard action assigned.
+  scene.update('idle', { ...settings, previewClip: 1 })
+  scene.advance(.4)
+  expect(node.position.x).toBe(0)
+  expect(other.position.x).toBeCloseTo(.2)
+  scene.update('idle', { packId: 'a', clips: { idle: 0 } })
+  scene.advance(.5)
+  expect(node.position.x).toBeCloseTo(.25)
+  expect(other.position.x).toBe(0)
+  // Start from zero even if a standard action was already using this clip.
+  scene.update('idle', settings)
+  expect(node.position.x).toBe(0)
+  scene.advance(.4)
+  expect(node.position.x).toBeCloseTo(.2)
+  scene.update('idle', { ...settings, view: { ...autoView, yaw: 60 } })
+  expect(node.position.x).toBeCloseTo(.2)
+  scene.update('idle', { ...settings, previewClip: null })
+  scene.advance(.5)
+  expect(node.position.x).toBe(0)
+  expect(scene.animated).toBe(false)
+  scene.update('idle', { ...settings, previewClip: undefined })
+  expect(scene.animated).toBe(true)
+  scene.update('idle', settings, true)
+  scene.advance(.5)
+  expect(scene.animated).toBe(false)
+  expect(node.position.x).toBe(0)
+  scene.dispose()
+  resources(gltf).dispose()
+  close()
+})
+
+it('does not layer a touch expression over a raw audition or advance physics when stopped', async () => {
+  const { gltf, close } = await loadGlb(triangle())
+  const human = { animated: true, pose: vi.fn(), advance: vi.fn() }
+  const scene = stage(gltf, { ...info, type: 'vrm' }, human)
+  scene.update('touched', { packId: 'a', previewClip: 0 })
+  expect(human.pose).toHaveBeenLastCalledWith('idle', true)
+  scene.update('touched', { packId: 'a', previewClip: null })
+  scene.advance(.2)
+  expect(human.pose).toHaveBeenLastCalledWith('idle', false)
+  expect(human.advance).toHaveBeenLastCalledWith(0, false)
+  expect(scene.animated).toBe(false)
+  scene.update('touched')
+  expect(human.pose).toHaveBeenLastCalledWith('touched', true)
+  scene.dispose()
+  resources(gltf).dispose()
+  close()
+})

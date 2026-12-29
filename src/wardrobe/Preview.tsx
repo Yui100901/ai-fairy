@@ -1,4 +1,5 @@
-import { displayOrder, modelClip, type ModelSource, type ModelInfo } from '../appearance/model3d'
+import { ClipAudition, clipLabel } from '../appearance/ClipAudition'
+import { displayOrder, playbackClip, type ModelSource, type ModelInfo, type PlaybackSettings } from '../appearance/model3d'
 import { actions as names, scenes, type Scene } from '../studio/model'
 import type { Action } from '../appearance/actions'
 import { useEffect, useMemo, useState } from 'react'
@@ -47,15 +48,17 @@ function describe(item: Candidate) {
   return formats[item.kind] + (item.hasAudio ? ' · 有音轨' : '')
 }
 
-function Sample({ packId, action, plan, index, outlines }: {
+function Sample({ packId, action, plan, index, outlines, previewClip }: {
   packId: string; action: string; plan?: Plan; index?: number; outlines: boolean
+  previewClip?: number | null
 }) {
   const [listen, setListen] = useState(false)
   const [notice, setNotice] = useState('')
   const [overlay, setOverlay] = useState<Pick<RenderFrame, 'rect' | 'regions'>>()
   const [revision, retry] = useState(0)
   const asset = plan?.candidates[index ?? 0]
-  const settings = useMemo(() => ({ packId, mode: plan ? '2d' as const : '3d' as const }), [packId, plan])
+  const settings = useMemo<PlaybackSettings>(() => plan ? { packId, mode: '2d' }
+    : { packId, mode: '3d', previewClip }, [packId, plan, previewClip])
   function align(canvas: HTMLCanvasElement) {
     const frame = getFrame(canvas)
     if (!frame?.regions.length) return setOverlay(undefined)
@@ -152,7 +155,7 @@ function TemplateDetails({ persona, behavior }: PublicModules) {
   </>
 }
 
-function ModelDetails({ model }: { model: ModelInfo }) {
+function ModelDetails({ model, listClips }: { model: ModelInfo; listClips: boolean }) {
   return <>
     <p>{model.type === 'vrm' ? 'VRM 1.0' : 'GLB'} · {model.title || '未命名模型'}
       {model.version && ' · 版本 ' + model.version}</p>
@@ -162,33 +165,40 @@ function ModelDetails({ model }: { model: ModelInfo }) {
       <p>{model.license || '未提供使用条件，请向模型作者确认。'}</p>
       <p>含模型的形象包仅在本机使用，不自动导出。请遵守作者的使用条件。</p>
     </details>
-    {model.animations.length ? <details>
+    {listClips && (model.animations.length ? <details>
       <summary>{model.animations.length} 个动画片段</summary>
-      {model.animations.map((clip, index) => <p key={index}>
-        #{index} · {clip.name || '未命名'} · {Number(clip.duration.toFixed(3))} 秒
-      </p>)}
-    </details> : <p>无内嵌动画，可直接显示模型。</p>}
-    {!!model.expressions.length && <p>表情 · {model.expressions.join('、')}</p>}
+      {model.animations.map((_, index) => <p key={index}>{clipLabel(model, index)}</p>)}
+    </details> : <p>无内嵌动画，可直接显示模型。</p>)}
+    {listClips && !!model.expressions.length && <p>表情 · {model.expressions.join('、')}</p>}
   </>
 }
 
 export function Preview({ pack, size }: { pack: Pack; size: string }) {
+  return <PackPreview key={pack.packId + '/' + pack.model?.assetId} pack={pack} size={size} />
+}
+
+function PackPreview({ pack, size }: { pack: Pack; size: string }) {
   const [action, setAction] = useState('idle')
+  const [previewClip, setPreviewClip] = useState<number | null>()
   const [outlines, setOutlines] = useState(false)
   const [mode, setMode] = useState(() => displayOrder({
     ...pack, candidates: pack.kinds, posterAvailable: pack.hasPoster,
   }, pack.packId)[0])
   const model = mode === '3d' ? pack.model : undefined
-  const clip = model && modelClip(model, action as Action)
+  const clip = model && playbackClip(model, action as Action, { previewClip }).index
   const poses = ['idle', 'touched', 'low']
+  function standard(id: string) {
+    setPreviewClip(undefined)
+    setAction(id)
+  }
   return <>
     <div className="wardrobe-meta">
       <strong>{pack.displayName} · {size}</strong>
       {pack.kinds.length > 0 && <p>{pack.actions.length} / {Object.keys(names).length} 个动作 · {pack.kinds.map(kind => formats[kind]).join('、')}
         {pack.hasPoster && ' · 有封面'}{pack.hasAudio && ' · 预览默认静音'}</p>}
-      {pack.model && <ModelDetails model={pack.model} />}
+      {pack.model && <ModelDetails model={pack.model} listClips={!model} />}
       {pack.model && pack.kinds.length > 0 && <div className="wardrobe-poses" role="group" aria-label="仅切换当前预览">
-        <button type="button" aria-pressed={mode === '2d'} onClick={() => setMode('2d')}>预览 2D</button>
+        <button type="button" aria-pressed={mode === '2d'} onClick={() => { setPreviewClip(undefined); setMode('2d') }}>预览 2D</button>
         <button type="button" aria-pressed={mode === '3d'} onClick={() => setMode('3d')}>预览 3D</button>
       </div>}
       {pack.description && <p>{pack.description}</p>}
@@ -197,12 +207,12 @@ export function Preview({ pack, size }: { pack: Pack; size: string }) {
       <TemplateDetails persona={pack.persona} behavior={pack.behavior} />
       <div className="wardrobe-poses" role="group" aria-label="预览姿态">
         {poses.map(id => (
-          <button type="button" key={id} aria-pressed={action === id}
-            onClick={() => setAction(id)}>{names[id]}</button>
+          <button type="button" key={id} aria-pressed={previewClip === undefined && action === id}
+            onClick={() => standard(id)}>{names[id]}</button>
         ))}
       </div>
       <label className="wardrobe-list">预览动作
-        <select aria-label="预览动作" value={action} onChange={event => setAction(event.target.value)}>
+        <select aria-label="预览动作" value={action} onChange={event => standard(event.target.value)}>
           {Object.entries(names).map(([id, name]) =>
             <option key={id} value={id}>{name}{!model && ' · ' + (pack.counts[id] ? pack.counts[id] + ' 项' : '自动回退')}</option>)}
         </select>
@@ -210,10 +220,11 @@ export function Preview({ pack, size }: { pack: Pack; size: string }) {
     </div>
     {model ? <div className="wardrobe-preview" role="group" aria-label={pack.displayName + '预览'}>
       <div className="wardrobe-selection">
-        <strong>{model.type.toUpperCase()} · {clip == null ? '基础姿态' : '#' + clip + ' ' + (model.animations[clip]?.name || '未命名')}</strong>
+        <strong>{model.type.toUpperCase()} · {clip == null ? '基础姿态' : '#' + clip + ' ' + (model.animations[clip]?.name.trim() || '未命名')}</strong>
       </div>
-      <Sample packId={pack.packId} action={action} outlines={outlines} />
+      <Sample packId={pack.packId} action={action} outlines={outlines} previewClip={previewClip} />
     </div> : <ActionPreview key={action} pack={pack} action={action} outlines={outlines} />}
+    {model && <ClipAudition model={model} value={previewClip} onChange={setPreviewClip} />}
     {pack.regions.length > 0 && <label className="wardrobe-audio">
       <input type="checkbox" checked={outlines} onChange={event => setOutlines(event.target.checked)} />
       显示热区 · {pack.regions.map(area => regionName[area.id]).join('、')}

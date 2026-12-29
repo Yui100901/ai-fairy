@@ -159,3 +159,24 @@ it('keeps model preferences per host, clears them for unrelated packs and ignore
   left.host.dispose()
   right.host.dispose()
 })
+
+it('accepts raw clip auditions only on preview targets, including in-place scene updates', () => {
+  const update = vi.fn(() => true)
+  const start = vi.fn((_ctx: RenderContext) => ({ update, dispose: vi.fn() }))
+  const pack = { capabilities: { hit: true, motion: true, share: true }, start }
+  const host = createRenderer({} as HTMLCanvasElement, { pack }, { invalidate: vi.fn(), frame: vi.fn() })
+  const settings = { packId: 'a', mode: '3d' as const, clips: { idle: 2 } }
+  const modelSettings = Object.freeze({ ...settings, previewClip: 0 })
+  host.update({ ...input, modelSettings }, view)
+  expect(start.mock.calls[0]![0].modelSettings).toBe(modelSettings)
+  host.update({ ...input, modelSettings, purpose: 'preview' }, view)
+  expect(start.mock.calls[1]![0].modelSettings).toBe(modelSettings)
+  host.update({ ...input, purpose: 'preview', modelSettings: { ...modelSettings, packId: 'b' } }, view)
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ modelSettings: undefined }))
+  host.update({ ...input, modelSettings, purpose: 'desktop' }, view)
+  expect(start.mock.calls[2]![0].modelSettings).toEqual(settings)
+  host.update({ ...input, purpose: 'group', modelSettings: { ...modelSettings, previewClip: null } }, view)
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ modelSettings: settings }))
+  expect(start).toHaveBeenCalledTimes(3)
+  host.dispose()
+})

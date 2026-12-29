@@ -1,14 +1,16 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { builtinAdapter } from './builtin'
+import type { ModelSettings, PlaybackSettings } from './model3d'
 import { packAdapter } from './packAdapter'
 import { RenderSurface, type SurfaceProps } from './RenderSurface'
 
 const registry = { builtin: builtinAdapter, pack: packAdapter }
 
 type Display = Pick<SurfaceProps, 'instanceId' | 'target' | 'appearance' | 'pose' | 'size'
-  | 'action' | 'packId' | 'onNotice' | 'modelSettings' | 'revision' | 'onPaint' | 'onInvalidate'> & {
-  purpose?: 'preview' | 'desktop' | 'group'
-}
+  | 'action' | 'packId' | 'onNotice' | 'revision' | 'onPaint' | 'onInvalidate'> & (
+  | { purpose?: 'preview'; modelSettings?: PlaybackSettings }
+  | { purpose: 'desktop' | 'group'; modelSettings?: ModelSettings & { previewClip?: never } }
+)
 
 // Preview and desktop callers cannot pin a draft or opt into an audio track.
 export function Fairy({ purpose = 'preview', packId, ...display }: Display) {
