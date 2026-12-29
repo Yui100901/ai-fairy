@@ -37,6 +37,25 @@ impl Packs {
         Ok(self.shelf()?.layers(pet_id, pack_id, action_id))
     }
 
+    pub(crate) fn shortcut_item(&self, key: &str) -> Result<super::ActionItem, String> {
+        let (source, action) = super::shortcut_key(key)?;
+        let shelf = self.shelf()?;
+        let filter = CatalogFilter {
+            source_id: Some(source.into()),
+            action_id: Some(action.into()),
+            entry: Some("shortcut".into()),
+            slots: Some(1),
+            ..CatalogFilter::default()
+        };
+        shelf
+            .compiled
+            .query(shelf.revision(), filter)
+            .items
+            .into_iter()
+            .find(|item| item.reason.is_none() && (item.atom.is_some() || item.composite.is_some()))
+            .ok_or_else(|| "快捷动作已缺失、已停用或不适用于单只精灵".into())
+    }
+
     pub(crate) fn action_library(&self, source_id: &str) -> Result<Library, String> {
         self.shelf()?.library(source_id).cloned()
     }

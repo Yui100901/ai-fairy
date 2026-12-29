@@ -158,6 +158,14 @@
   color: var(--accent);
   background: var(--tint);
 }
+.fairy-action > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fairy-action:disabled { opacity: .65; cursor: default; }
+.fairy-pin-error { grid-column: 1 / -1; font-size: 11px; color: #923925; line-height: 1.3; overflow-wrap: anywhere; }
+.shortcut-catalog { margin: 10px 0; }
+.shortcut-catalog > summary { font-size: 13px; cursor: pointer; }
+.shortcut-catalog input[type=search] { width: 100%; margin: 7px 0; }
+.shortcut-catalog .shortcut-list { max-height: 180px; overflow: auto; }
+.pet-shortcuts .shortcut-list label { overflow-wrap: anywhere; }
 .fairy-action::before {
   content: attr(aria-keyshortcuts);
   flex: 0 0 15px;
@@ -184,7 +192,15 @@
 @media (max-width: 164px) {
   .fairy-play-options { padding: 4px; gap: 3px; }
   .fairy-pins { gap: 3px; padding-bottom: 4px; }
-  .fairy-action::before { flex-basis: 12px; line-height: 14px; }
+  .fairy-action > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fairy-action:disabled { opacity: .65; cursor: default; }
+.fairy-pin-error { grid-column: 1 / -1; font-size: 11px; color: #923925; line-height: 1.3; overflow-wrap: anywhere; }
+.shortcut-catalog { margin: 10px 0; }
+.shortcut-catalog > summary { font-size: 13px; cursor: pointer; }
+.shortcut-catalog input[type=search] { width: 100%; margin: 7px 0; }
+.shortcut-catalog .shortcut-list { max-height: 180px; overflow: auto; }
+.pet-shortcuts .shortcut-list label { overflow-wrap: anywhere; }
+.fairy-action::before { flex-basis: 12px; line-height: 14px; }
 }
 @media (max-height: 165px) {
   .fairy-play-options { padding: 3px; gap: 2px; }
@@ -192,7 +208,15 @@
   .fairy-play-options button { min-height: clamp(21px, 15vh, 24px); padding: 2px 1px; }
 }
 @media (max-width: 138px) {
-  .fairy-action::before { display: none; }
+  .fairy-action > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fairy-action:disabled { opacity: .65; cursor: default; }
+.fairy-pin-error { grid-column: 1 / -1; font-size: 11px; color: #923925; line-height: 1.3; overflow-wrap: anywhere; }
+.shortcut-catalog { margin: 10px 0; }
+.shortcut-catalog > summary { font-size: 13px; cursor: pointer; }
+.shortcut-catalog input[type=search] { width: 100%; margin: 7px 0; }
+.shortcut-catalog .shortcut-list { max-height: 180px; overflow: auto; }
+.pet-shortcuts .shortcut-list label { overflow-wrap: anywhere; }
+.fairy-action::before { display: none; }
   .fairy-play-options, .fairy-pins { grid-template-columns: minmax(0, 1fr); }
 }
 .fairy-play-options button:hover, .fairy-play-options button:focus-visible {

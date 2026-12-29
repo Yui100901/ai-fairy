@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { validReference, type ActionRef } from '../runtime/single'
 import type { Pose } from '../appearance/actions'
 
 const choices = {
@@ -13,10 +14,10 @@ export const maxShortcuts = 4
 export const actionName = (id: Shortcut) => choices[id]
 
 // Preserve user order. Empty is a deliberate choice, unlike a legacy profile.
-export function shortcuts(ids?: string[]): Shortcut[] {
+export function shortcuts(ids?: string[]): (Shortcut | ActionRef)[] {
   if (!ids) return defaultShortcuts
-  return [...new Set(ids)].filter((id): id is Shortcut =>
-    Object.hasOwn(choices, id)).slice(0, maxShortcuts)
+  return [...new Set(ids)].filter((id): id is Shortcut | ActionRef =>
+    Object.hasOwn(choices, id) || validReference(id)).slice(0, maxShortcuts)
 }
 
 export type Activity = Shortcut | 'pat' | 'tickle' | 'idle' | 'drag' | 'escape' | 'land' | 'body' | 'chat' | 'record'

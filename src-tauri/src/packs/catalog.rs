@@ -17,7 +17,7 @@ pub(crate) mod api;
 mod compiler;
 mod search;
 pub(crate) mod shelf;
-pub(crate) use compiler::Use as ActionUse;
+pub(crate) use compiler::{Item as ActionItem, Use as ActionUse};
 pub(super) use shelf::Shelf;
 
 const CATALOG_FILE: &str = "catalog.json";
@@ -309,6 +309,15 @@ fn digest(bytes: &[u8]) -> String {
         write!(&mut hash, "{byte:02x}").expect("string");
     }
     hash
+}
+
+pub(crate) fn shortcut_key(key: &str) -> Result<(&str, &str), String> {
+    let (source, action) = key.split_once('/').ok_or("需要指定动作来源")?;
+    valid_source_id(source)?;
+    if !super::bindings::action_id(action) {
+        return Err("快捷动作编号无效".into());
+    }
+    Ok((source, action))
 }
 
 fn valid_source_id(value: &str) -> Result<(), String> {
