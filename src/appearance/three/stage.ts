@@ -28,7 +28,15 @@ function measure(root: Object3D) {
   if (box.isEmpty() || !Number.isFinite(span) || span < 1e-10 || span > 1e10) {
     throw new Error('模型没有可显示的网格，或尺寸异常。')
   }
-  return { center: box.getCenter(point), scale: 1.55 / span }
+  const scale = 1.55 / span
+  // The default square preview is 160 CSS pixels. If the smaller visible
+  // axis projects below one pixel, a long/thin model renders as a blank line
+  // even though its world-space bounds are valid. Fail before WebGL startup so
+  // the renderer can show the normal static fallback and an actionable notice.
+  if (Math.min(x, y) * scale * 80 < 1) {
+    throw new Error('模型比例过于极端，默认预览无法清晰显示；请调整取景或更换模型。')
+  }
+  return { center: box.getCenter(point), scale }
 }
 
 export function resources(gltf: GLTF) {
