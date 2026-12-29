@@ -108,7 +108,10 @@ impl ActionCatalog {
         .map_err(format_diagnostics)?;
         let source = source_ref(source_id, &library, bytes);
         if let Some(expected) = expected_revision {
-            let current = self.published.get(source_id).map_or(0, |item| item.revision);
+            let current = self
+                .published
+                .get(source_id)
+                .map_or(0, |item| item.revision);
             if current != expected {
                 return Err(format!("目录修订已变化，期望 {expected}，当前 {current}"));
             }
@@ -156,10 +159,30 @@ impl ActionCatalog {
             .published
             .values()
             .flat_map(|snapshot| snapshot.entries.iter().cloned())
-            .filter(|entry| filter.source_id.as_deref().is_none_or(|value| entry.source.source_id == value))
-            .filter(|entry| filter.action_id.as_deref().is_none_or(|value| entry.action_id == value))
-            .filter(|entry| filter.entry.as_deref().is_none_or(|value| entry.entries.iter().any(|item| item == value)))
-            .filter(|entry| filter.tag.as_deref().is_none_or(|value| entry.tags.iter().any(|item| item == value)))
+            .filter(|entry| {
+                filter
+                    .source_id
+                    .as_deref()
+                    .is_none_or(|value| entry.source.source_id == value)
+            })
+            .filter(|entry| {
+                filter
+                    .action_id
+                    .as_deref()
+                    .is_none_or(|value| entry.action_id == value)
+            })
+            .filter(|entry| {
+                filter
+                    .entry
+                    .as_deref()
+                    .is_none_or(|value| entry.entries.iter().any(|item| item == value))
+            })
+            .filter(|entry| {
+                filter
+                    .tag
+                    .as_deref()
+                    .is_none_or(|value| entry.tags.iter().any(|item| item == value))
+            })
             .filter(|entry| filter.slots.is_none_or(|value| entry.slots == value))
             .collect::<Vec<_>>();
         entries.sort_by(|left, right| left.key.cmp(&right.key));
@@ -212,7 +235,10 @@ impl CatalogDisk {
             .join(source_id)
             .join(format!("{revision}.json"));
         atomic_write(&snapshot, bytes)?;
-        let pointer = self.root.join(PUBLISHED_DIR).join(format!("{source_id}.json"));
+        let pointer = self
+            .root
+            .join(PUBLISHED_DIR)
+            .join(format!("{source_id}.json"));
         atomic_write(&pointer, bytes)?;
         let index = self.root.join(CATALOG_FILE);
         let mut pointers = if index.exists() {
@@ -222,13 +248,18 @@ impl CatalogDisk {
             BTreeMap::new()
         };
         pointers.insert(source_id.to_owned(), revision);
-        let encoded = serde_json::to_vec_pretty(&pointers).map_err(|_| "无法编码目录索引".to_owned())?;
+        let encoded =
+            serde_json::to_vec_pretty(&pointers).map_err(|_| "无法编码目录索引".to_owned())?;
         atomic_write(&index, &encoded)?;
         Ok(pointer)
     }
 }
 
-fn entries(source: &SourceRef, library: &Library, dependencies: Vec<Dependency>) -> Vec<CatalogEntry> {
+fn entries(
+    source: &SourceRef,
+    library: &Library,
+    dependencies: Vec<Dependency>,
+) -> Vec<CatalogEntry> {
     let mut entries = Vec::new();
     for atom in &library.atoms {
         entries.push(CatalogEntry {
@@ -252,7 +283,11 @@ fn entries(source: &SourceRef, library: &Library, dependencies: Vec<Dependency>)
             name: composite.name.clone(),
             tags: composite.tags.clone(),
             slots: composite.slots,
-            entries: composite.entries.iter().map(|item| item.to_string()).collect(),
+            entries: composite
+                .entries
+                .iter()
+                .map(|item| item.to_string())
+                .collect(),
             dependencies: dependencies.clone(),
         });
     }
@@ -305,9 +340,9 @@ fn digest(bytes: &[u8]) -> String {
 fn valid_source_id(value: &str) -> Result<(), String> {
     if value.is_empty()
         || value.len() > 64
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.'))
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
+        })
     {
         return Err("动作来源 ID 不合法".into());
     }
@@ -318,8 +353,11 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("目录无效")?;
     fs::create_dir_all(parent).map_err(|_| "无法创建目录".to_owned())?;
     let mut temp = NamedTempFile::new_in(parent).map_err(|_| "无法创建临时文件".to_owned())?;
-    temp.write_all(bytes).map_err(|_| "无法写入临时文件".to_owned())?;
-    temp.as_file().sync_all().map_err(|_| "无法同步临时文件".to_owned())?;
+    temp.write_all(bytes)
+        .map_err(|_| "无法写入临时文件".to_owned())?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| "无法同步临时文件".to_owned())?;
     let temporary = temp.into_temp_path();
     if path.exists() {
         fs::remove_file(path).map_err(|_| "无法替换目录指针".to_owned())?;
@@ -347,7 +385,16 @@ mod tests {
         let mut catalog = ActionCatalog::new();
         let first = catalog.publish("builtin", bytes, vec![], Some(0)).unwrap();
         assert_eq!(first.entries.len(), 7);
-        assert_eq!(catalog.query(CatalogFilter { tag: Some("组合".into()), ..Default::default() }).entries.len(), 3);
+        assert_eq!(
+            catalog
+                .query(CatalogFilter {
+                    tag: Some("组合".into()),
+                    ..Default::default()
+                })
+                .entries
+                .len(),
+            3
+        );
         let second = catalog.publish("builtin", bytes, vec![], Some(1)).unwrap();
         assert_eq!(second.revision, 1);
         assert_eq!(catalog.published_revision("builtin"), Some(1));
@@ -360,8 +407,13 @@ mod tests {
         let bytes = include_bytes!("../../../schemas/ai-fairy-actions-v1.sample.json");
         let mut catalog = ActionCatalog::new();
         catalog.publish("builtin", bytes, vec![], Some(0)).unwrap();
-        catalog.publish("community", bytes, vec![], Some(0)).unwrap();
-        let result = catalog.query(CatalogFilter { action_id: Some("picnic:bite".into()), ..Default::default() });
+        catalog
+            .publish("community", bytes, vec![], Some(0))
+            .unwrap();
+        let result = catalog.query(CatalogFilter {
+            action_id: Some("picnic:bite".into()),
+            ..Default::default()
+        });
         assert_eq!(result.entries.len(), 2);
         assert_ne!(result.entries[0].key, result.entries[1].key);
     }
@@ -393,7 +445,14 @@ mod tests {
             content_sha256: "hash".into(),
         };
         let mut catalog = ActionCatalog::new();
-        let error = catalog.publish("community", bytes, vec![dependency.clone(), dependency], Some(0)).unwrap_err();
+        let error = catalog
+            .publish(
+                "community",
+                bytes,
+                vec![dependency.clone(), dependency],
+                Some(0),
+            )
+            .unwrap_err();
         assert!(error.contains("依赖重复"));
     }
 }
