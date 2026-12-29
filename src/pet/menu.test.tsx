@@ -96,6 +96,40 @@ const custom: CatalogItem = {
   }] },
 }
 
+it.each([['star', 'star'], ['cookie', 'snack'], ['plane', 'plane']] as const)(
+  'limits the %s to its scheduled interval and removes it on interruption', async (prop, css) => {
+    vi.useFakeTimers()
+    const item = structuredClone(custom)
+    item.composite!.segments[0]!.steps.push({
+      id: 'held', prop, kind: 'prop', atMs: 200, durationMs: 600, slot: 0,
+    })
+    const { touch } = await withShortcuts(['tea/tea:drink'], async () => item)
+    const start = async () => {
+      await act(async () => { fireEvent.contextMenu(touch) })
+      await act(async () => { fireEvent.click(screen.getByText('喝杯茶')) })
+    }
+    const toy = () => touch.querySelector<HTMLElement>('.fairy-toy')
+    await start()
+    expect(toy()).toBeNull()
+    act(() => vi.advanceTimersByTime(200))
+    const held = toy()
+    expect(held?.classList.contains('fairy-' + css)).toBe(true)
+    expect(held?.style.animationDuration).toBe('600ms')
+    act(() => vi.advanceTimersByTime(300))
+    expect(toy()).toBe(held)
+    act(() => vi.advanceTimersByTime(300))
+    expect(toy()).toBeNull()
+    act(() => vi.advanceTimersByTime(200))
+    await start()
+    act(() => vi.advanceTimersByTime(200))
+    expect(toy()).not.toBeNull()
+    await act(async () => { fireEvent.contextMenu(touch) })
+    expect(toy()).toBeNull()
+    fireEvent.click(screen.getByLabelText('关闭快捷菜单'))
+    act(() => vi.advanceTimersByTime(200))
+    expect(toy()).toBeNull()
+  })
+
 it('only looks up saved keys on demand and rechecks the selected item before playing it', async () => {
   vi.useFakeTimers()
   const lookup = vi.fn(async (id: string) => {

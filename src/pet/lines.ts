@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Visual } from '../profiles/model'
 import { actions } from '../studio/model'
-import { validReference } from '../runtime/single'
+import { validProp, validReference } from '../runtime/single'
 import type { WindowCue } from '../studio/scenes'
 import { useEnvironment } from '../runtime/environment'
 import { feedback, type Activity } from './Play'
@@ -33,6 +33,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       if (data?.type === 'clear') setCue(undefined)
       if (data?.type !== 'show' || paused.current || !env.visible() ||
         typeof data.action !== 'string' ||
+        (data.prop !== undefined && (!data.sourceId || !validProp(data.prop))) ||
         (data.sourceId === undefined ? !Object.hasOwn(actions, data.action) :
           typeof data.sourceId !== 'string' || !validReference(data.sourceId + '/' + data.action) ||
           !Number.isSafeInteger(data.round) || data.round < 0) ||
