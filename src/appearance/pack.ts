@@ -1,3 +1,4 @@
+import type { ModelSource } from './model3d'
 import { invoke } from '@tauri-apps/api/core'
 
 export interface Region {
@@ -18,7 +19,7 @@ export interface Candidate {
   hasPoster: boolean
 }
 
-export interface Plan {
+export interface Plan extends ModelSource {
   resolvedAction: string
   regions: Region[]
   posterAvailable: boolean

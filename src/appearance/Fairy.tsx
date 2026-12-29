@@ -6,7 +6,7 @@ import { RenderSurface, type SurfaceProps } from './RenderSurface'
 const registry = { builtin: builtinAdapter, pack: packAdapter }
 
 type Display = Pick<SurfaceProps, 'instanceId' | 'target' | 'appearance' | 'pose' | 'size'
-  | 'action' | 'packId' | 'revision' | 'onPaint' | 'onInvalidate'> & {
+  | 'action' | 'packId' | 'modelSettings' | 'revision' | 'onPaint' | 'onInvalidate'> & {
   purpose?: 'preview' | 'desktop' | 'group'
 }
 
@@ -16,7 +16,7 @@ export function Fairy({ purpose = 'preview', packId, ...display }: Display) {
     packId={packId && isTauri() ? packId : null} />
 }
 
-type Sample = Pick<SurfaceProps, 'plan' | 'candidate' | 'listen' | 'size' | 'onNotice'
+type Sample = Pick<SurfaceProps, 'plan' | 'modelSettings' | 'candidate' | 'listen' | 'size' | 'onNotice'
   | 'onPaint' | 'onInvalidate'> & { packId: string; action: string }
 
 // The main-window wardrobe alone receives an explicit audition control.

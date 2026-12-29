@@ -1,3 +1,4 @@
+import type { ModelSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, type Action, type Pose } from './actions'
 import type { RenderFrame } from './frame'
@@ -14,6 +15,7 @@ export interface VisualInput {
   revision?: string | number
   plan?: Plan
   candidate?: number
+  modelSettings?: ModelSettings
 }
 
 export interface Viewport {
@@ -35,6 +37,7 @@ export interface RenderContext extends Viewport {
   packId?: string
   plan?: Plan
   candidate?: number
+  modelSettings?: ModelSettings
   selection: Selection
   signal: AbortSignal
   current(): boolean
@@ -114,6 +117,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         action: action && Object.hasOwn(actionNames, action) ? action as Action : pose,
         packId: kind === 'pack' ? packId ?? undefined : undefined,
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
+        modelSettings: kind === 'pack' && input.modelSettings?.packId === packId ? input.modelSettings : undefined,
         candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
         notice(message) { if (current()) events.notice?.(message) },
         audioReady() { if (current() && audition && listening) events.audioReady?.() },
@@ -161,7 +165,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         selection = { history: resourceChanged ? new Map() : selection.history }
       }
       const changed = resourceChanged || actionChanged || (presentationChanged && !shared)
-        || input?.pose !== next.pose
+        || input?.modelSettings !== next.modelSettings || input?.pose !== next.pose
         || input?.appearance !== next.appearance || view?.size !== viewport.size
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
       input = next

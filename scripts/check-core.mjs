@@ -5,7 +5,7 @@ import { TextDecoder } from 'node:util'
 const git = (...args) => execFileSync('git', args, { maxBuffer: 32 * 1024 * 1024 })
 process.chdir(git('rev-parse', '--show-toplevel').toString().trimEnd())
 const deniedDir = /(^|\/)(assets|characters|skins|pets|packs|models|recordings|screenshots|resources|icons|\.ai-fairy|node_modules|target|dist)(\/|$)/i
-const deniedExt = /\.(png|jpe?g|webp|apng|avif|gif|svgz?|bmp|ico|icns|tiff?|psd|webm|mov|mp4|mkv|avi|wav|mp3|aac|flac|ogg|m4a|opus|woff2?|ttf|otf|onnx|safetensors|gguf|bin|pt|pth|tflite|model|zip|tar|gz|xz|rar|7z|dmg|appimage|exe|msi|rpm|deb|dll|dylib|so|db|sqlite3?|log|pdf)$/i
+const deniedExt = /\.(png|jpe?g|webp|apng|avif|gif|svgz?|bmp|ico|icns|tiff?|psd|webm|mov|mp4|mkv|avi|wav|mp3|aac|flac|ogg|m4a|opus|woff2?|ttf|otf|onnx|safetensors|gguf|glb|gltf|vrm|bin|pt|pth|tflite|model|zip|tar|gz|xz|rar|7z|dmg|appimage|exe|msi|rpm|deb|dll|dylib|so|db|sqlite3?|log|pdf)$/i
 const inline = /data:[^,\s]{0,150};base64,|<svg(?:\s|>)|^version https:\/\/git-lfs\.github\.com\/spec\/v1|[A-Za-z0-9+/]{4096}/im
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 const entries = git('ls-files', '--stage', '-z').toString().split('\0').filter(Boolean)

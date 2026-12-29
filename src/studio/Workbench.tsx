@@ -323,6 +323,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                     <option key={pack.packId} value={pack.packId}>{pack.displayName} · {pack.packId.slice(-6)}</option>)}</optgroup>}
                 </select></label>
               </div>
+              <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>
               {choose}
               <div className="fs-row">
                 <button onClick={() => setPage(1)}>{shelf.book ? '编辑台词与语音' : '创建或导入台词'}</button>

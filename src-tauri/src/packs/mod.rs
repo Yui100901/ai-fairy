@@ -1,5 +1,6 @@
 //! Import only through a native picker. After preview the app owns normalized
 //! PNG frames and isolated WebM tracks, never source paths. Confirmation commits exactly what was shown.
+mod avatar;
 mod decode;
 mod export;
 mod importers;

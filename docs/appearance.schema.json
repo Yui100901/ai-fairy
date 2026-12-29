@@ -5,8 +5,41 @@
   "description": "清单须为不超过 1 MiB 的 UTF-8 严格 JSON。导入器还会拒绝重复键、可执行内容、外链、符号链接和重解析点，校验文件类型、媒体内容与容量。源媒体合计最多 256 MiB。请在编辑器中关联此 Schema，清单本身不接受额外字段。",
   "type": "object",
   "additionalProperties": false,
-  "required": ["assets", "actions"],
+  "anyOf": [{ "required": ["model"] }, { "required": ["assets", "actions"] }],
+  "dependentRequired": { "assets": ["actions"], "actions": ["assets"] },
   "properties": {
+    "preferred": { "enum": ["2d", "3d"], "description": "仅为作者建议，用户选择和资源可用性优先。" },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "src"],
+      "properties": {
+        "type": { "enum": ["glb", "vrm"] },
+        "src": { "$ref": "#/$defs/path" },
+        "clips": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "idle", "happy", "tired", "sleep", "listening", "thinking", "talking", "touched",
+              "moving", "dragging", "playing", "low", "empty", "done", "restored"
+            ]
+          },
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 127 }
+        },
+        "view": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "yaw": { "type": "number", "minimum": -180, "maximum": 180, "default": 0 },
+            "zoom": { "type": "number", "minimum": 0.25, "maximum": 3, "default": 1 },
+            "x": { "type": "number", "minimum": -1, "maximum": 1, "default": 0 },
+            "y": { "type": "number", "minimum": -1, "maximum": 1, "default": 0 }
+          }
+        }
+      },
+      "if": { "properties": { "type": { "const": "glb" } } },
+      "then": { "properties": { "src": { "pattern": "[^/]\\.[Gg][Ll][Bb]$" } } },
+      "else": { "properties": { "src": { "pattern": "[^/]\\.[Vv][Rr][Mm]$" } } }
+    },
     "poster": {
       "$ref": "#/$defs/imagePath",
       "description": "整包静态兜底图。视频的专属兜底图优先。"
