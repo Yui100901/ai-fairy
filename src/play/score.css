@@ -53,6 +53,39 @@
   filter: drop-shadow(0 1px 2px #ad642c55);
   -webkit-text-stroke: 1px #fff9cd;
 }
+.score-set .score-anchor {
+  transform: translate(-50%, -50%);
+  line-height: 1;
+  font-size: clamp(18px, 4vw, 28px);
+}
+.score-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+.score-measure { color: #45576f; font-size: 12px; }
+.score-measure summary { cursor: pointer; padding: 6px 0; }
+.score-measure label { display: flex; gap: 6px; align-items: center; padding: 4px 0; }
+.score-measure input { accent-color: #217468; }
+.score-unavailable, .score-reduced { margin-block: 18px; }
+.score-reduced ol { padding: 0; list-style: none; overflow-wrap: anywhere; }
+.score-reduced li {
+  margin-block: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f1f6fb;
+  font-size: 14px;
+}
+.score-reduced bdi { margin-right: 10px; font-weight: 600; }
+.score-unavailable button, .score-reduced button {
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: #217468;
+  color: white;
+}
+.score-points { display: inline-flex; gap: 3px; }
 .score-time, .score-tools { display: flex; align-items: center; gap: 8px; margin: 14px 0; }
 .score-time { font-variant-numeric: tabular-nums; font-size: 12px; }
 .score-preview .score-time input { min-width: 0; flex: 1; width: auto; accent-color: #217468; padding: 0; }
@@ -63,8 +96,9 @@
   color: #285751;
   background: #e6f4f0;
 }
-.score-preview .score-tools button:first-child { background: #217468; color: white; }
-.score-preview .score-tools button:last-child { margin-left: auto; background: #f1f3f7; color: #45576f; }
+.score-preview .score-tools > button:first-child { background: #217468; color: white; }
+.score-preview .score-tools > button:last-child { margin-left: auto; background: #f1f3f7; color: #45576f; }
+.score-preview .score-tools button:disabled { opacity: .6; cursor: default; }
 .score-preview .score-tools button:hover { filter: brightness(.93); }
 .score-preview p { color: #596b80; font-size: 12px; line-height: 1.45; }
 @media (max-width: 420px) {

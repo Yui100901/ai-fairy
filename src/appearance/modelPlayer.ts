@@ -1,9 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { resourceSnapshot } from './diagnostics'
 import { modelFrame } from './modelFrame'
-import { modelClock, modelPool } from './modelBudget'
+import { modelClock, modelLimit, modelPool } from './modelBudget'
 import { actionNames, type Action } from './actions'
-import { modelRange, selectModelTake, type ModelTake } from './model3d'
+import { modelRange, selectModelTake, type ModelInfo, type ModelTake } from './model3d'
 import type { Plan } from './pack'
 import type { ModelUpdate, Player, RenderContext } from './renderer'
 import type { Scene } from './three'
@@ -14,6 +14,31 @@ let pending: Promise<typeof import('./three')> | undefined
 function loadEngine() {
   pending ??= import('./three').catch(error => { pending = undefined; throw error })
   return pending
+}
+
+export function freeModelSlots() {
+  return modelLimit - pool.active
+}
+
+// Shared by live playback and silent rehearsals. The abort signal owns the
+// reservation even while import, IPC or parsing is still pending.
+export async function loadModel(packId: string, model: ModelInfo, revision: string | undefined,
+  fail: (message: string) => void, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const input = pool.acquire([packId, model.assetId, revision ?? ''].join('/'),
+    () => invoke<ArrayBuffer>('read_pack_model', { packId, assetId: model.assetId, ...(revision ? { revision } : {}) }))
+  signal.addEventListener('abort', input.release, { once: true })
+  try {
+    const [engine, bytes] = await Promise.all([loadEngine(), input.bytes])
+    signal.throwIfAborted()
+    const scene = await engine.openScene(bytes, model, fail, signal)
+    if (signal.aborted) { scene.dispose(); signal.throwIfAborted() }
+    return scene
+  } catch (error) {
+    signal.removeEventListener('abort', input.release)
+    input.release()
+    throw error
+  }
 }
 
 export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallback: (reason: string) => void): Player {
@@ -27,7 +52,6 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   let published: ReturnType<typeof modelFrame> | undefined
   let refreshMask = true
   let scene: Scene | undefined
-  let input: ReturnType<typeof pool.acquire> | undefined
   const current = () => ctx.current() && !abort.signal.aborted
   const clock = modelClock((edge, delta, physics) => {
     if (!current() || !scene) return
@@ -66,7 +90,6 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
     abort.abort()
     scene?.dispose()
     if (scene) resourceSnapshot(canvas, scene.stats())
-    input?.release()
   }
   function fail(reason: string) {
     if (!current()) return
@@ -102,11 +125,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       ctx.selection.take = take
     }
     const revision = plan.modelBinding?.revision
-    input = pool.acquire([packId, model.assetId, revision ?? ''].join('/'),
-      () => invoke<ArrayBuffer>('read_pack_model', { packId, assetId: model.assetId, ...(revision ? { revision } : {}) }))
-    const [engine, bytes] = await Promise.all([loadEngine(), input.bytes])
-    if (!current()) return
-    const result = await engine.openScene(bytes, model, fail, abort.signal)
+    const result = await loadModel(packId, model, revision, fail, abort.signal)
     if (!current()) { result.dispose(); return }
     scene = result
     ctx.notice(take?.reason ?? '')

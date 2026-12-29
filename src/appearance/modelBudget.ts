@@ -8,6 +8,8 @@ export interface Workload {
   reduced: boolean
 }
 
+export const modelLimit = 2
+
 // One pool per WebView. Only immutable input bytes are shared. The provider
 // must check the caller's authorization before admitting each pack to a view.
 export function modelPool() {
@@ -17,7 +19,7 @@ export function modelPool() {
     get active() { return count },
     get entries() { return sources.size },
     acquire(key: string, read: () => Promise<ArrayBuffer>) {
-      if (count >= 2) throw Error('当前窗口的三维画布已满，请关闭其他预览后重试。')
+      if (count >= modelLimit) throw Error('当前窗口的三维画布已满，请关闭其他预览后重试。')
       let source = sources.get(key)
       if (!source) {
         const bytes = read().then(data => {

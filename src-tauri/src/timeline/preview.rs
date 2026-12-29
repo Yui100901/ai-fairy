@@ -119,6 +119,41 @@ mod tests {
         assert!(project(&lib, id, vec![]).is_err());
     }
     #[test]
+    fn paper_handoffs_require_both_contacts_and_keep_the_permuted_order() {
+        let lib = validate_json(include_str!(
+            "../../../schemas/ai-fairy-actions-v1.paper.json"
+        ))
+        .unwrap();
+        let actor = |which: &[usize]| {
+            let mut material = Material::default();
+            for &index in which {
+                let atom = &lib.atoms[index];
+                material.variants.insert(atom.id.clone(), 1);
+                material
+                    .contacts
+                    .insert((atom.id.clone(), atom.markers[0].id.clone()));
+            }
+            material
+        };
+        let pair = "starmail:pass-paper";
+        let relay = "starmail:pass-relay";
+        let mut no_hand = actor(&[0]);
+        no_hand.contacts.clear();
+        assert!(project(&lib, pair, vec![no_hand, actor(&[1])]).is_err());
+        let result = project(&lib, pair, vec![actor(&[1]), actor(&[0])]).unwrap();
+        assert_eq!(result.order, [1, 0]);
+        let result = project(&lib, relay, vec![actor(&[0]), actor(&[0, 1]), actor(&[1])]).unwrap();
+        assert_eq!(result.order, [0, 1, 2]);
+        let flights = result.segments[0]
+            .steps
+            .iter()
+            .filter(|s| s.kind == "prop" && s.slot.is_none())
+            .map(|s| s.at_ms)
+            .collect::<Vec<_>>();
+        assert_eq!(flights, [400, 2400]);
+    }
+
+    #[test]
     fn projection_cannot_request_an_external_command() {
         let mut lib = fixture();
         let action = &mut lib.composites[0];
