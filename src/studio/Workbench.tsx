@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ModelActions, type ActionPreview } from './ModelActions'
 import { mappingError, setMapping } from './modelMappings'
@@ -21,6 +21,8 @@ import { actionPose, sceneAction } from './scenes'
 import { ApplyPersona, PublicEditor, moduleError } from './Modules'
 import './studio.css'
 
+const ActionWorkbench = lazy(async () => ({ default: (await import('./actions/ActionWorkbench')).ActionWorkbench }))
+
 interface Props {
   create?: (value: CreatePet) => Promise<Profile>
   studio: Studio
@@ -35,7 +37,7 @@ interface Props {
 }
 
 const builtins: Record<Builtin, string> = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
-const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为']
+const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为', '动作库']
 
 function blank(id: string = newId()): Work {
   return { id, name: '', appearance: 'codex', packId: null, scale: 1,
@@ -152,6 +154,9 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   const [work, setWork] = useState(() => initial ?? blank())
   const [target, setTarget] = useState('')
   const [page, setPage] = useState(0)
+  const [openedActions, openActions] = useState(false)
+  const [actionDirty, setActionDirty] = useState(false)
+  const [actionBusy, setActionBusy] = useState(false)
   const model = useModelRetry()
   const [framing, setFraming] = useState(false)
   const [audition, setAudition] = useState<ActionPreview>()
@@ -216,6 +221,13 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
     else proceed()
   }
 
+  function leave(proceed: () => void) {
+    if (busy || actionBusy) return
+    if (actionDirty) confirm(dirty || generating ? '放弃未保存的动作、作品和台词修改并清理临时语音？' :
+      '放弃未保存的动作修改并离开工作台？', '放弃修改', proceed)
+    else guard(proceed)
+  }
+
   function open(next?: Work) {
     setFraming(false)
     setAudition(undefined)
@@ -258,10 +270,15 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
 
   const choose = <BookSelect shelf={shelf} work={work} studio={studio} />
   return <dialog ref={dialog} className="fairy-studio" aria-labelledby="fs-title"
-    onCancel={event => { event.preventDefault(); guard(close) }}>
-    <fieldset className="fs-shell" disabled={busy}>
+    onCancel={event => {
+      if (event.target !== event.currentTarget) return
+      event.preventDefault()
+      leave(close)
+    }}>
+    <fieldset className="fs-shell" disabled={busy || actionBusy}>
       <div className="fs-top fs-row">
         <h2 id="fs-title">精灵工作台</h2>
+        {page === 4 ? <span className="fs-grow">动作库</span> : <>
         <select className="fs-grow" aria-label="我的作品" value={saved?.id ?? ''}
           onChange={event => {
             const next = studio.works.find(item => item.id === event.target.value)
@@ -277,10 +294,11 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
             open(result.studio?.works[0])
             return '已删除作品。'
           }))}>删除作品</button>}
-        <button className="fs-close" aria-label="关闭工作台" onClick={() => guard(close)}>×</button>
+        </>}
+        <button className="fs-close" aria-label="关闭工作台" onClick={() => leave(close)}>×</button>
       </div>
-      <div className="fs-middle">
-        <div className="fs-side">
+      <div className={page === 4 ? 'fs-middle fs-actions' : 'fs-middle'}>
+        {page !== 4 && <div className="fs-side">
           <div className={'fs-scene ' + work.appearance}>
             <div className="sky"><i /><i /><i /><i /></div>
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
@@ -301,13 +319,19 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
             {pets.filter(item => item.enabled).map(item => <option value={item.id} key={item.id}>{item.name} · {shortId(item.id)}</option>)}
           </select></label>
           <p>{pet ? '沿用此精灵的声音和账号。' : '试听 TTS 或应用前请选择精灵。'}</p>
-        </div>
+        </div>}
         <div className="fs-main">
           <div className="fs-tabs" role="group" aria-label="工作台页面">
             {pages.map((label, index) => <button key={index} aria-pressed={page === index}
-              onClick={() => { setPage(index); setStatus(undefined) }}>{label}</button>)}
+              onClick={() => { if (index === 4) openActions(true); setPage(index); setStatus(undefined) }}>
+              {label}{index === 4 && actionDirty && <span aria-hidden="true" title="有未保存修改"> •</span>}
+            </button>)}
           </div>
-          <div className="fs-body" ref={body}>
+          {openedActions && <Suspense fallback={page === 4 ? <p role="status">正在打开动作库…</p> : null}>
+            <ActionWorkbench visible={page === 4} api={api?.author} packs={packs} pets={pets}
+              onBusy={setActionBusy} onDirty={setActionDirty} confirm={confirm} />
+          </Suspense>}
+          {page !== 4 && <div className="fs-body" ref={body}>
             {model.prompt}
             {!api && <p className="fs-warning">当前为浏览器预览。保存、导入、导出及联网合成请使用桌面版。</p>}
             {shelf.error && <div className="fs-row">
@@ -409,11 +433,11 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                 return '已新建 ' + created.name + ' · ' + shortId(created.id) + '。'
               }))} key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
               work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
-              apply={apply} run={run} />}
-          </div>
+              apply={(show, choices) => show && actionDirty ? leave(() => apply(true, choices)) : apply(show, choices)} run={run} />}
+          </div>}
         </div>
       </div>
-      <div className="fs-bottom fs-row">
+      {page !== 4 && <div className="fs-bottom fs-row">
         <div className="fs-message" role={status?.error ? 'alert' : 'status'}>
           {busy ? '处理中…' : generating ? '正在生成语音，修改台词或切换精灵将停止。' : status?.text ||
             (draft ? shelf.invalid || '台词库尚未保存。' : shelf.loading ? '正在读取素材…' :
@@ -430,7 +454,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
             <button className="fs-primary" disabled={blocked || !!conflict || canDeploy}
               onClick={() => save()}>保存作品</button>}
         </>}
-      </div>
+      </div>}
     </fieldset>
     {ask && <Ask {...ask} cancel={() => setAsk(undefined)} />}
   </dialog>
