@@ -5,6 +5,8 @@
 pub(crate) use ai_fairy::actions;
 mod avatar;
 pub(crate) mod bindings;
+#[allow(dead_code)]
+mod catalog;
 mod decode;
 mod duet;
 mod export;
