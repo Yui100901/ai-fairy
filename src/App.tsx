@@ -282,6 +282,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const packs = usePackPresets(pets, host?.studio)
   const lines = useLines({
     presets: packs.presets,
+    listRules: canEdit ? host?.profiles?.listRules : undefined,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
     muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })

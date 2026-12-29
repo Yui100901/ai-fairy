@@ -1,4 +1,3 @@
-import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 import { listRules, onCatalogChanged, queryCatalog, type CatalogItem } from '../appearance/catalog'
 import type { Profile } from '../profiles/model'
@@ -47,9 +46,9 @@ export async function selectRule(set: RuntimeRules, history: ReturnType<typeof r
   }
 }
 
-export async function readRuntimeRules(pets: readonly Profile[]): Promise<Books> {
+export async function readRuntimeRules(pets: readonly Profile[], read = listRules): Promise<Books> {
   const rows = await Promise.all(pets.filter(p => p.enabled).map(async pet => {
-    const rules = await listRules(pet.id).catch(() => [])
+    const rules = await read(pet.id).catch(() => [])
     const candidates = rules.filter(r => r.enabled && r.petId === pet.id && r.appearanceId === (pet.packId ?? pet.appearance))
     return { pet, candidates }
   }))
@@ -73,17 +72,17 @@ export async function readRuntimeRules(pets: readonly Profile[]): Promise<Books>
 
 // Keep the instance list and library snapshot outside the rendering loop.
 // A stale asynchronous load must not resurrect the previous costume.
-export function usePublishedRules(pets: readonly Profile[], active: boolean) {
-  const key = active && isTauri() ? JSON.stringify(pets.filter(p => p.enabled)
+export function usePublishedRules(pets: readonly Profile[], read?: typeof listRules) {
+  const key = read ? JSON.stringify(pets.filter(p => p.enabled)
     .map(p => [p.id, p.revision, p.appearance, p.packId, p.generation])) : ''
   const [saved, set] = useState<{ key: string; books: Books }>()
   useEffect(() => {
-    if (!key) return
+    if (!key || !read) return
     let live = true, serial = 0
     let dispose: (() => void) | undefined
     async function load() {
       const request = ++serial
-      const books = await readRuntimeRules(pets).catch(() => new Map())
+      const books = await readRuntimeRules(pets, read).catch(() => new Map())
       if (live && request === serial) set({ key, books })
     }
     void load()
@@ -93,6 +92,6 @@ export function usePublishedRules(pets: readonly Profile[], active: boolean) {
       void load()
     }).then(off => { if (live) dispose = off; else off() }).catch(() => {})
     return () => { live = false; dispose?.() }
-  }, [key])
+  }, [key, read])
   return { loading: !!key && saved?.key !== key, books: key && saved?.key === key ? saved.books : undefined }
 }

@@ -11,6 +11,7 @@ export { actionPose, sceneAction } from './scenes'
 
 interface Options {
   api?: StudioApi
+  listRules?: typeof import('../appearance/catalog').listRules
   studio: Studio
   presets?: Record<string, Behavior | undefined>
   pets: Profile[]
@@ -40,7 +41,7 @@ export function usePackPresets(pets: Profile[], api?: Pick<StudioApi, 'listPacks
 // The playback layer receives only the selected, read-only references.
 export function useLines(options: Options) {
   const { api, speech, tts, muted, busy, open, studio, presets, blocked } = options
-  const rules = usePublishedRules(options.pets, !!api)
+  const rules = usePublishedRules(options.pets, options.listRules)
   return useScenes({ api, speech, voiceRevision: tts.revision, muted, busy: busy || rules.loading }, options.pets.map(pet => ({
     pet, rules: rules.books?.get(pet.id),
     open: open.includes(pet.id),

@@ -1,4 +1,4 @@
-import type { CatalogItem } from './appearance/catalog'
+import { listRules, type CatalogItem } from './appearance/catalog'
 import type { SingleResolver } from './runtime/single'
 import { studioApi } from './studio/api'
 import type { StudioApi } from './studio/model'
@@ -91,6 +91,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
     setExecutable: (appId, clear) => invoke('set_follow_executable', { appId, clear }),
   },
   profiles: {
+    listRules,
     list: () => invoke('get_profiles'),
     editRoster: (revision, edit) => invoke('edit_roster', { revision, edit }),
     saveChat: (revision, edit) => invoke('save_chat', { revision, edit }),
