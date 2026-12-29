@@ -1,6 +1,9 @@
 use super::*;
 use session::{Copies, Mode};
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 fn launch(scope: &Scope, base: &std::path::Path) -> Session {
     let Launch::Owner(owner) = Instance::acquire(scope.clone(), base).unwrap() else {
         panic!()
