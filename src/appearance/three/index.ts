@@ -15,8 +15,8 @@ export interface Scene {
 
 export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (reason: string) => void,
   signal?: AbortSignal): Promise<Scene> {
-  if (model.type !== 'glb') throw new Error('当前渲染器不支持此模型类型。')
-  const { gltf, close } = await loadGlb(bytes, signal)
+  if (model.type !== 'glb' && model.type !== 'vrm') throw new Error('当前渲染器不支持此模型类型。')
+  const { gltf, close, avatar } = await loadGlb(bytes, signal, model.type)
   const assets = resources(gltf)
   const canvas = document.createElement('canvas')
   const reason = '三维画布已失去 WebGL 2 上下文，可手动重试。'
@@ -43,7 +43,7 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
   }
   try {
     if (signal?.aborted) throw new DOMException('模型加载已取消', 'AbortError')
-    const scene = subject = stage(gltf, model)
+    const scene = subject = stage(gltf, model, avatar)
     const gl = context = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'low-power' })
     if (!gl) throw new Error('当前环境无法创建 WebGL 2 画布。')
     const gpu = renderer = new WebGLRenderer({ canvas, context: gl, alpha: true })
@@ -57,10 +57,10 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
       update(action, settings, reduced) {
         if (!disposed) scene.update(action, settings, reduced)
       },
-      draw(edge, deltaSeconds) {
+      draw(edge, deltaSeconds, physics = true) {
         if (disposed || gl.isContextLost()) throw new Error(reason)
         if (canvas.width !== edge || canvas.height !== edge) gpu.setSize(edge, edge, false)
-        scene.advance(deltaSeconds)
+        scene.advance(deltaSeconds, physics)
         gpu.render(scene.world, scene.camera)
         if (gl.isContextLost()) throw new Error(reason)
         // The host copies this immediately. Do not preserve an extra GPU buffer.
