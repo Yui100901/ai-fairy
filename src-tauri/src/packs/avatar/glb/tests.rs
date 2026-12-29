@@ -247,3 +247,60 @@ fn only_decodable_embedded_images_are_allowed() {
     doc["bufferViews"][1]["byteLength"] = json!(12);
     assert!(inspect(&encode(&doc.to_string(), &bin), &model).is_err());
 }
+
+#[test]
+fn offline_matrix_agrees_with_native_inspection() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new("node")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../scripts/generate-models.mjs"
+        ))
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let folder = std::path::PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+    let read = |name: &str| std::fs::read(folder.join(name)).unwrap();
+    let glb = declaration(ModelType::Glb);
+    let still = inspect(&read("M01.glb"), &glb).unwrap().0;
+    assert!(still.animations.is_empty());
+    let animated = inspect(&read("M02.glb"), &glb).unwrap().0;
+    assert_eq!(
+        animated
+            .animations
+            .iter()
+            .map(|clip| (clip.name.as_str(), clip.duration))
+            .collect::<Vec<_>>(),
+        [("Breathe", 2.0), ("Hop", 1.0), ("Hop", 1.5), ("", 3.0)]
+    );
+    let vrm = inspect(&read("M03.vrm"), &declaration(ModelType::Vrm))
+        .unwrap()
+        .0;
+    assert_eq!(vrm.title, "Block Pilot");
+    assert_eq!(vrm.expressions, ["happy"]);
+    for n in 1..=7 {
+        let name = format!("E{n:02}.glb");
+        assert!(inspect(&read(&name), &glb).is_err(), "{name}");
+    }
+    for n in 4..=9 {
+        let id = format!("M{n:02}");
+        let appearance = serde_json::from_slice(&read(&format!("{id}/appearance.json"))).unwrap();
+        let dir = folder.join(&id);
+        let (_, spec) = crate::packs::avatar::declaration(&dir, &appearance).unwrap();
+        if let Some(spec) = spec {
+            let data = std::fs::read(dir.join(&spec.src)).unwrap();
+            let meta = inspect(&data, &spec).unwrap().0;
+            assert_eq!(
+                meta.kind,
+                if n == 9 {
+                    ModelType::Vrm
+                } else {
+                    ModelType::Glb
+                }
+            );
+        } else {
+            assert_eq!(n, 8);
+        }
+    }
+}
