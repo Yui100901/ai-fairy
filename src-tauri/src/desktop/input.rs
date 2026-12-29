@@ -56,12 +56,10 @@ fn valid(rows: &Rows) -> bool {
 
 pub(super) fn set_rows(window: &WebviewWindow, rows: Rows) -> Result<(), String> {
     let valid = valid(&rows);
-    // A bad or empty frame must not leave an unreachable, click-through pet.
-    let rows = if valid && rows.iter().any(|r| !r.is_empty()) {
-        rows
-    } else {
-        vec![]
-    };
+    // [] restores normal input for errors or explicit controls. A valid row
+    // per CSS pixel with no spans is a transparent (e.g. loading) frame.
+    // Keep its height so an invisible window cannot eat desktop clicks.
+    let rows = if valid { rows } else { vec![] };
     window
         .state::<Masks>()
         .update(window.label(), |m| m.rows = Arc::new(rows));
@@ -281,6 +279,25 @@ mod tests {
             assert!(!valid(&vec![row]));
         }
         assert!(!valid(&vec![vec![]; usize::from(MAX_HEIGHT) + 2]));
+    }
+
+    #[test]
+    fn published_blank_frame_passes_through_until_a_visible_frame_or_control_takes_over() {
+        let mut mask = Mask {
+            rows: Arc::new(vec![vec![], vec![]]),
+            ..Mask::default()
+        };
+        assert!(valid(&mask.rows));
+        assert!(mask.transparent(0.0, 0.0));
+        assert!(mask.transparent(1.0, 1.0));
+        mask.interacting = true;
+        assert!(!mask.transparent(1.0, 1.0));
+        mask.interacting = false;
+        mask.rows = Arc::new(vec![vec![], vec![1, 3]]);
+        assert!(!mask.transparent(1.0, 1.0));
+        assert!(mask.transparent(0.0, 1.0));
+        mask.rows = Arc::default();
+        assert!(!mask.transparent(0.0, 1.0));
     }
 
     #[test]

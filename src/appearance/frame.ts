@@ -1,6 +1,8 @@
 import { frameSample } from './diagnostics'
 import type { Region } from './pack'
 
+export const hitThreshold = 24
+
 // rect and alphaAt refer to the whole target (0..1), including letterboxing.
 // Regions are normalized within rect. Only the producing adapter reads pixels.
 export interface RenderFrame {

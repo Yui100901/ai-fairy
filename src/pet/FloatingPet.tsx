@@ -12,7 +12,7 @@ import { useGroupFrames } from './groupFrames'
 import { groupLayout } from './groupLayout'
 import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
-import { useHitMap } from './hitMap'
+import { publishMask, useHitMap } from './hitMap'
 import { useWindowLines } from './lines'
 import { useWindowReaction } from './reactions'
 import { actionName, feedback, Menu, shortcuts, type Activity } from './Play'
@@ -76,7 +76,7 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
   // A rejected refresh may mean the owner was disabled or removed. Leave no
   // previous player or hit map active while waiting for an authorized read.
   useEffect(() => {
-    if (failed) void host?.setMask?.([]).catch(() => {})
+    if (failed && host) void publishMask(host, [], () => {})
   }, [failed, host])
   if (failed) return <main className="fairy-unavailable">
     <span role="alert">无法读取精灵</span>
@@ -138,8 +138,13 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action }
     }
-    const { pose, action } = feedback[recording ? 'record' : plays[index]!.kind]
-    return { size, pose: cue ? 'happy' as const : live?.pose ?? pose, action: cue?.action ?? live?.action ?? action }
+    const play = plays[index]!
+    const { pose, action } = feedback[recording ? 'record' : play.kind]
+    // The same clip started independently on two free members is at two
+    // different times. Only idle and common window cues can share that clock.
+    const timeline = free && !cue && !live && !recording && action !== 'idle' ? play.turn : undefined
+    return { size, pose: cue ? 'happy' as const : live?.pose ?? pose,
+      action: cue?.action ?? live?.action ?? action, timeline }
   })
   const images = useGroupFrames(visual, frames, root)
   const actions = shortcuts(visual.shortcuts)
