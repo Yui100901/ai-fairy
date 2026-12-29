@@ -87,6 +87,7 @@ export type RosterEdit =
   | { type: 'remove'; petId: PetId }
 
 export interface ProfileApi {
+  listRules?: typeof import('../appearance/catalog').listRules
   editRoster?(revision: number, edit: RosterEdit): Promise<Snapshot>
   saveChat?: SaveChat
   chatStatus?(): Promise<ChatStatus>

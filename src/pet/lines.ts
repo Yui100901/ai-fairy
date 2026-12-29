@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Visual } from '../profiles/model'
 import { actions } from '../studio/model'
+import { validReference } from '../runtime/single'
 import type { WindowCue } from '../studio/scenes'
 import { useEnvironment } from '../runtime/environment'
 import { feedback, type Activity } from './Play'
@@ -31,7 +32,10 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current })
       if (data?.type === 'clear') setCue(undefined)
       if (data?.type !== 'show' || paused.current || !env.visible() ||
-        typeof data.action !== 'string' || !Object.hasOwn(actions, data.action) ||
+        typeof data.action !== 'string' ||
+        (data.sourceId === undefined ? !Object.hasOwn(actions, data.action) :
+          typeof data.sourceId !== 'string' || !validReference(data.sourceId + '/' + data.action) ||
+          !Number.isSafeInteger(data.round) || data.round < 0) ||
         typeof data.message !== 'string' || data.message.length > 400 ||
         !Number.isInteger(data.member) || data.member < 0 || data.member >= count ||
         !Number.isFinite(data.expires) || data.expires <= env.now() || data.expires > env.now() + 12_000) return

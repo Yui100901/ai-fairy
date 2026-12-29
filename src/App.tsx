@@ -59,7 +59,7 @@ const emptyStudio = defaultStudio()
 
 function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
   children?: ReactNode
-  cue?: { message: string; action: string }
+  cue?: import('./studio/scenes').Cue
   showAlerts: (target: HTMLElement | null) => void
   onWallet?: () => void
   balance?: CardBalance
@@ -126,7 +126,8 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
           onClick={event => { if (!event.detail || event.detail === 2) onChat() }}>
           <Fairy target="home" instanceId={pet.id} {...model.display} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
             pose={listening ? 'listening' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
-            action={listening ? 'listening' : cue?.action ?? response?.action ?? action} size={186} />
+            action={listening ? 'listening' : cue?.action ?? response?.action ?? action} size={186}
+            sourceId={listening ? undefined : cue?.sourceId} round={listening ? undefined : cue?.round} />
         </button>
         <div className="bubble" data-line={cue && true} title={cue?.message} ref={bubble} role="status" data-level={response && effect?.action}>
           {listening ? '聆听中…' : (cue ? cue.message : response?.message || (!muted && message))}
@@ -281,6 +282,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const packs = usePackPresets(pets, host?.studio)
   const lines = useLines({
     presets: packs.presets,
+    listRules: canEdit ? host?.profiles?.listRules : undefined,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
     muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })
