@@ -2,6 +2,25 @@ import { buildSummary, checkDeb, checkNsis } from './check-installer.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkPortable } from './solo-template.mjs'
+import { qaConfig, verifyQaIdentity } from './windows-qa.mjs'
+
+test('isolates each Windows candidate and rejects a production or stale binary', () => {
+  const first = 'a'.repeat(40)
+  const second = 'b'.repeat(40)
+  const config = qaConfig(first)
+  assert.deepEqual(qaConfig(first), config)
+  assert.notEqual(qaConfig(second).identifier, config.identifier)
+  assert.notEqual(qaConfig(second).productName, config.productName)
+  assert.throws(() => qaConfig('../branch'))
+  assert.throws(() => qaConfig(first.slice(0, 12)))
+  const binary = Buffer.concat([
+    Buffer.from(config.identifier), Buffer.from(config.productName, 'utf16le'),
+  ])
+  verifyQaIdentity(binary, first)
+  assert.throws(() => verifyQaIdentity(binary, second))
+  assert.throws(() => verifyQaIdentity(Buffer.from('com.yui100901.ai-fairy\0AI Fairy'), first))
+  assert.throws(() => verifyQaIdentity(Buffer.from(config.identifier), first))
+})
 
 test('checks the packaged version, architecture, WebView runtime and desktop entry', () => {
   const base = { architecture: 'amd64', version: '0.3.0-dev.0',
