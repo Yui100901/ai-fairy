@@ -145,4 +145,6 @@ it('labels the chosen model take including zero and a different fallback', () =>
   }
   const target: CatalogItem = { ...atom, actionId: 'tea:bite' }
   expect(resultLabel(model, target, first)).toBe('替代为 core:idle · 三维片段 0')
+  expect(resultLabel({ ...model, requestedAction: target.actionId, candidates: [] }, target,
+    { ...first, modelSettings: { packId: fox, mode: '2d' } })).toMatch(/二维模式无可用动作/)
 })

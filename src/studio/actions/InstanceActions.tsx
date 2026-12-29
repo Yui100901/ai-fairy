@@ -49,6 +49,8 @@ async function load(profile: Profile, appearanceId: string, item: CatalogItem, r
 export function resultLabel(plan: Plan, item: CatalogItem, profile: Profile) {
   const pack = profile.packId!
   const settings = profile.modelSettings ?? undefined
+  if (settings?.packId === pack && settings.mode === '2d' && plan.requestedAction && !plan.candidates.length)
+    return '当前二维模式无可用动作，使用静态预览或内置形象'
   const mode = displayOrder(plan, pack, settings)[0]
   const model = mode === '3d' && plan.model && plan.modelBinding
     ? modelChoices(plan.model, plan.modelBinding, settings) : undefined
@@ -123,6 +125,11 @@ export function InstanceActions({ profile, appearanceId, changed, lock, onDirty 
         const target = latest.items.find(row => keyOf(row) === keyOf(item) && row.atom)
         if (!target) throw Error('原子或来源已下架。修改仍保留，请核对目录。')
         const value = await load(profile, appearanceId, target, latest.revision)
+        if (JSON.stringify(value.layer) === JSON.stringify(layer)) {
+          report('最新保存方案已与本次修改一致。')
+          reload(n => n + 1)
+          return
+        }
         setDraft({ ...value, layer })
         report('已读取最新方案并保留本次修改。核对后可再次保存。')
         return
