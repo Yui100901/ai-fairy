@@ -1,0 +1,8 @@
+{
+  "format": "ai-fairy",
+  "schemaVersion": 3,
+  "name": "野餐伙伴",
+  "appearance": "appearance.json",
+  "actionLibrary": "actions.json",
+  "actionBindings": "bindings.json"
+}

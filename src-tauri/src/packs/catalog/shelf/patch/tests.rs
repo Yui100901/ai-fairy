@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{from_value, json};
+mod picnic;
 
 #[test]
 fn rule_patches_check_both_revisions_and_do_not_grant_fallback() {

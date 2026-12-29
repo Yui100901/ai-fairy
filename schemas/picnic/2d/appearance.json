@@ -1,0 +1,11 @@
+{
+  "assets": {
+    "rest": { "type": "image", "src": "portrait.png" },
+    "cookie": {
+      "type": "spritesheet", "src": "sheet.png",
+      "frameWidth": 256, "frameHeight": 256, "columns": 4, "rows": 3,
+      "frameCount": 12, "fps": 12
+    }
+  },
+  "actions": { "idle": ["rest"] }
+}

@@ -1,0 +1,33 @@
+{
+  "format": "ai-fairy-actions",
+  "version": 1,
+  "id": "picnic",
+  "name": "野餐点心",
+  "revision": 1,
+  "dependencies": [
+    { "sourceId": "builtin", "major": 1, "actions": ["core:playing"] }
+  ],
+  "atoms": [{
+    "id": "picnic:bite", "name": "咬一口", "tags": ["点心"],
+    "entries": ["demo", "shortcut", "rule"], "durationMs": 1200,
+    "broadcast": true, "fallback": "core:playing",
+    "markers": [{ "id": "release", "atMs": 400 }, { "id": "catch", "atMs": 800 }]
+  }],
+  "composites": [{
+    "id": "picnic:snack", "name": "单宠点心", "tags": ["点心"],
+    "entries": ["demo", "shortcut", "rule"], "slots": 1,
+    "segments": [{
+      "id": "start", "startMs": 0, "durationMs": 1200,
+      "steps": [
+        { "id": "bite", "kind": "body", "slot": 0, "atMs": 0, "durationMs": 1200, "action": "picnic:bite" },
+        { "id": "cookie", "kind": "prop", "slot": 0, "atMs": 0, "durationMs": 1200, "prop": "cookie", "optional": true },
+        { "id": "taste", "kind": "dialogue", "slot": 0, "atMs": 0, "durationMs": 1200, "text": "好香呀！" }
+      ]
+    }]
+  }],
+  "rules": [{
+    "id": "picnic:treat", "name": "摸头吃点心", "entries": ["rule"],
+    "event": "pet.head", "action": "picnic:snack", "priority": 10,
+    "weight": 1, "condition": "always", "cooldownMs": 3000
+  }]
+}

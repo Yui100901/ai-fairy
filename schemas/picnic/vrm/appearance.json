@@ -1,0 +1,4 @@
+{
+  "preferred": "3d",
+  "model": { "type": "vrm", "src": "actor.vrm" }
+}
