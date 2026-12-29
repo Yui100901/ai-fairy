@@ -109,6 +109,7 @@ pub struct Opportunity<'a> {
     pub reason: Reason,
     pub gap: f64,
     pub still_ms: u64,
+    pub other_still_ms: u64,
 }
 
 struct Track {
@@ -300,6 +301,7 @@ impl Proximity {
                     gap,
                     reason,
                     still_ms: now - self.tracks[&first.id].still,
+                    other_still_ms: now - self.tracks[&second.id].still,
                 });
             }
         }
