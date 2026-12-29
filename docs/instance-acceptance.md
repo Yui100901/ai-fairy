@@ -27,6 +27,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 
 ## 桌面复核清单
 
+三维与混合角色包使用[同版样例、双宠检查方法及设备记录表](model-acceptance.md)。按样例编号关联重启前后的取景、动画与显示偏好。原生安装测试和软件渲染结果与真机验收分列。
+
 以下需要可交互的桌面环境，初始均为未测。使用与 PR 对应的同一提交，记录版本、操作系统与架构、设备、WebView、输入格式、测试模型或替身、步骤、观察结果。选择器、系统托盘和真实音频需提供脱敏证据。
 
 - [ ] 按[作者指南](pack-format.md)手写单图最小包。分别执行 `node scripts/generate-test-pack.mjs --minimal` 和 `node scripts/generate-test-pack.mjs --minimal --lines --persona --behavior`，以输出目录做对照。通过原生文件和目录选择器导入各一次，另在[兼容导入入口](resources.md)转换一次旧格式。核对动作、台词、音频、人设及行为。

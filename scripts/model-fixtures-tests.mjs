@@ -26,6 +26,11 @@ test('offline model matrix is reproducible and covers independent images, covers
       assert.equal(displayOrder(plan, id, { packId: id, mode: override })[0], override)
     }
   }
+  // The two copyable snippets must describe the actual offline mixed pack.
+  const guide = readFileSync(new URL('../docs/model-guide.md', import.meta.url), 'utf8')
+  const examples = [...guide.matchAll(/^```json\r?\n([\s\S]+?)^```/gm)].map(match => JSON.parse(match[1]))
+  assert.deepEqual(examples, [JSON.parse(read('M05/manifest.json')), JSON.parse(read('M05/appearance.json'))])
+  assert.deepEqual(read('M05/shape.glb'), read('M02.glb'))
   function inspect(path) {
     const data = read(path)
     assert.equal(data.toString('ascii', 0, 4), 'glTF')
