@@ -154,15 +154,15 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
   }
 }
 
-async function poster(ctx: RenderContext, packId: string, plan: Plan, reason: string) {
+async function poster(ctx: RenderContext, packId: string, plan: Plan, reason: string, assetId: number | null = null) {
   try {
-    const data = await invoke<string>('read_pack_still', { packId, assetId: null })
+    const data = await invoke<string>('read_pack_still', { packId, assetId })
     if (!ctx.current()) return
     const bitmap = await decode(data)
     try {
       if (ctx.current()) {
         painter(ctx, plan)(bitmap)
-        ctx.notice(reason + '已使用静态封面。')
+        ctx.notice(reason ? reason + '已使用静态封面。' : '')
       }
     } finally { bitmap.close() }
   } catch { ctx.fail(reason + '封面不可用，已显示内置形象。') }
@@ -178,6 +178,16 @@ export const packAdapter: Adapter = {
       const { packId, action } = ctx
       if (!packId) throw new Error('未选择形象')
       const plan = ctx.plan ?? await resolveAction(packId, action)
+      // A chat selector is a thumbnail, not a second animated preview of
+      // every original. Never reserve a graphics context for these icons.
+      if (ctx.thumbnail && plan.model) {
+        if (!ctx.current()) return
+        if (plan.posterAvailable) return poster(ctx, packId, plan, '')
+        if (!plan.candidates.length) return ctx.fail('无封面，聊天头像显示内置图标。')
+        const id = plan.idleStillId
+        if (id == null) return ctx.fail('无静态头像，聊天头像显示内置图标。')
+        return poster(ctx, packId, plan, '', id)
+      }
       if (!ctx.current()) return
       const flat = (reason = '') => {
         if (!ctx.current()) return

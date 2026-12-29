@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
+import { CoveredPreviews } from './previewVisibility'
+import { useContext, useLayoutEffect, useRef } from 'react'
 import { getFrame, setFrame } from './frame'
 import { painted } from './frameMeter'
 import { createRenderer, type Registry, type VisualInput } from './renderer'
@@ -17,10 +18,11 @@ export interface SurfaceProps extends VisualInput {
 export function RenderSurface(props: SurfaceProps) {
   const { size, registry } = props
   const ref = useRef<HTMLCanvasElement>(null)
-  const latest = useRef(props)
+  const covered = useContext(CoveredPreviews)
+  const latest = useRef({ ...props, covered })
   const sync = useRef<() => void>(undefined)
 
-  useLayoutEffect(() => { latest.current = props })
+  useLayoutEffect(() => { latest.current = { ...props, covered } })
   useLayoutEffect(() => {
     const canvas = ref.current!
     let alive = true
@@ -79,7 +81,7 @@ export function RenderSurface(props: SurfaceProps) {
         observer = next
         observer.observe(canvas)
       }
-      const show = visible && !suspended && !document.hidden
+      const show = visible && !suspended && !document.hidden && !(value.covered && value.packId)
       if (!show) controller.visible(false)
       if (!value.listen || value.purpose !== 'wardrobe') controller.listen(false)
       controller.update(value, { size: value.size, dpr, reduced: !!reduced?.matches })

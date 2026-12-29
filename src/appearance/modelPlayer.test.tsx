@@ -139,3 +139,46 @@ it('drops a late scene on unmount without publishing a frame', async () => {
   expect(late.dispose).toHaveBeenCalledOnce()
   expect(frame).not.toHaveBeenCalled()
 })
+
+it('releases covered room players for the workbench, then restores the two previous targets', async () => {
+  const { CoveredPreviews } = await import('./previewVisibility')
+  const opened: ReturnType<typeof scene>[] = []
+  openScene.mockImplementation(async () => {
+    const item = scene(true)
+    opened.push(item)
+    return item
+  })
+  const room = (modal: boolean) => <>
+    <CoveredPreviews.Provider value={modal}>
+      <Fairy {...input} target="home" instanceId="a" />
+      <Fairy {...input} target="home" instanceId="b" />
+    </CoveredPreviews.Provider>
+    {modal && <Fairy {...input} target="work/one" />}
+  </>
+  const view = render(room(false))
+  await run()
+  expect(opened).toHaveLength(2)
+  for (let i = 0; i < 4; i++) {
+    view.rerender(room(true))
+    await run()
+    expect(opened.filter(item => item.stats().contexts)).toHaveLength(1)
+    view.rerender(room(false))
+    await run()
+    expect(opened.filter(item => item.stats().contexts)).toHaveLength(2)
+  }
+  expect(reads()).toHaveLength(9)
+  view.unmount()
+  for (const item of opened) expect(item.dispose).toHaveBeenCalledOnce()
+})
+
+it('uses static chat thumbnails with and without a poster, without any live models', async () => {
+  const view = render(<>
+    <Fairy {...input} target="chat" instanceId="a" />
+    <Fairy {...input} target="chat" instanceId="b" packId="cover" />
+  </>)
+  await run()
+  expect(invoke).toHaveBeenCalledWith('read_pack_still', { packId: 'cover', assetId: null })
+  expect(reads()).toEqual([])
+  expect(openScene).not.toHaveBeenCalled()
+  view.unmount()
+})
