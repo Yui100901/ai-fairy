@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
+import builtin from './builtinActions.json'
 import { actionNames } from './actions'
 import { exactDuet, isDuet } from './duetCatalog'
 import catalog from './duetActions.json'
@@ -10,6 +11,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 it('keeps aliases unambiguous and both author schemas in sync with the native slot table', () => {
   const standard = Object.keys(actionNames)
   const aliases = Object.values(catalog).flat()
+  expect(Object.entries(catalog).map(([id, names]) => [id.replace('-', ':'), names[0]]))
+    .toEqual(builtin.atoms.filter(a => a.id.startsWith('duet:')).map(a => [a.id, a.name]))
   expect(new Set(aliases).size).toBe(aliases.length)
   expect(isDuet('duet-snack')).toBe(true)
   expect(isDuet('duet-anything')).toBe(false)
