@@ -157,3 +157,81 @@ it('previews the normalized final path and blocks remote cleartext or anonymous 
   expect(validateAddress({ ...a, baseUrl: 'https://a.invalid/v1?name=a' })).toContain('固定地址')
   expect(validateAddress({ ...a, baseUrl: 'http://[::1]:8080/v1', auth: 'none' })).toBeUndefined()
 })
+
+it('binds a pet by ID when names and short IDs match, leaving the other on the global default', async () => {
+  const settings = fixture()
+  const first = { ...a, name: '助手', serviceId: 'one-123456' }
+  const second = { ...b, name: '助手', serviceId: 'two-123456' }
+  settings.snapshot.chat = { revision: 7, defaultServiceId: first.serviceId, services: [first, second] }
+  const saved = vi.fn()
+  const ui = render(<PetModel settings={settings} pet={settings.snapshot.pets[1]!} lock={vi.fn()} saved={saved} />)
+  click('聊天模型 · 星星')
+  expect(screen.getByText('跟随默认 · 助手 · one-123456')).toBeTruthy()
+  change('聊天方式', 'direct')
+  const options = (screen.getByLabelText('指定模型服务') as HTMLSelectElement).options
+  expect(options[1]?.text).toContain('one-123456')
+  expect(options[2]?.text).toContain('two-123456')
+  change('指定模型服务', second.serviceId)
+  expect(screen.getByText('单独指定 · 助手 · two-123456 · 未保存')).toBeTruthy()
+  click('保存模型绑定')
+  fireEvent.click(await screen.findByText('确认保存模型绑定'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const snapshot = await settings.save.mock.results[0]!.value
+  expect(snapshot.pets[0]!.chat).toEqual(settings.snapshot.pets[0]!.chat)
+  expect(snapshot.pets[1]!.chat).toMatchObject({ mode: 'direct', serviceId: second.serviceId })
+  ui.rerender(<ChatSettings settings={{ ...settings, snapshot, status: undefined }} defaultOpen />)
+  const card = (name: string) => screen.getByRole('group', { name }).textContent
+  expect(card('助手 · one-123456')).toContain('跟随默认 · 小白')
+  expect(card('助手 · one-123456')).not.toContain('星星')
+  expect(card('助手 · two-123456')).toContain('单独指定 · 星星')
+  expect(card('助手 · two-123456')).not.toContain('小白')
+  expect(affected(snapshot, { type: 'default', serviceId: second.serviceId, confirmed: true })
+    .map(pet => pet.name)).toEqual(['小白'])
+  click('模型服务')
+  await waitFor(() => expect(screen.queryByText('新增模型服务')).toBeNull())
+  ui.rerender(<ChatSettings settings={{ ...settings, snapshot, status: undefined }} defaultOpen />)
+  expect(screen.queryByText('新增模型服务')).toBeNull()
+})
+
+it('shows a stale binding, excludes disabled services and never silently selects another target', () => {
+  const settings = fixture()
+  settings.snapshot.chat!.services = [{ ...a, enabled: false }, b]
+  const pet = settings.snapshot.pets[0]!
+  pet.chat = { ...defaultBinding(), mode: 'direct', serviceId: 'deleted' }
+  render(<PetModel settings={settings} pet={pet} lock={vi.fn()} saved={vi.fn()} />)
+  click('聊天模型 · 小白')
+  const list = screen.getByLabelText('指定模型服务') as HTMLSelectElement
+  expect(list.value).toBe('deleted')
+  expect(list.selectedOptions[0]?.text).toContain('原服务不可用')
+  expect(list.options[2]?.disabled).toBe(true)
+  change('聊天方式', 'inherit')
+  expect(screen.getByText(/模型服务已停用/)).toBeTruthy()
+  expect((screen.getByText('保存模型绑定') as HTMLButtonElement).disabled).toBe(true)
+  expect(settings.save).not.toHaveBeenCalled()
+})
+
+it('creates a second service of the same type without replacing the default or rebinding pets', async () => {
+  const settings = fixture()
+  settings.snapshot.chat!.services = [a]
+  const ui = render(<ChatSettings settings={settings} defaultOpen />)
+  click('新增模型服务')
+  change('服务名称', a.name)
+  change('默认模型', 'large')
+  change('基础地址', 'http://localhost:8080/v1')
+  change('认证方式', 'none')
+  click('保存服务')
+  expect(settings.save).not.toHaveBeenCalled()
+  fireEvent.click(await screen.findByText('确认保存服务'))
+  await screen.findByText('模型服务设置已保存。')
+  expect(settings.save).toHaveBeenCalledExactlyOnceWith(7, expect.objectContaining({
+    type: 'save', service: expect.objectContaining({
+      revision: 0, serviceId: '', protocol: 'openai', name: a.name, defaultModel: 'large',
+    }),
+  }))
+  const snapshot = await settings.save.mock.results[0]!.value
+  expect(snapshot.chat.services[0]).toEqual(a)
+  expect(snapshot.chat.services).toHaveLength(2)
+  expect(snapshot.chat.defaultServiceId).toBe(a.serviceId)
+  expect(snapshot.pets).toEqual(settings.snapshot.pets)
+  ui.unmount()
+})

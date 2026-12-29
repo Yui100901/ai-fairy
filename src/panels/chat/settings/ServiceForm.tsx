@@ -67,11 +67,11 @@ export function ServiceForm({ settings, initial, ready, lock, saved }: {
     }
   }
 
-  return <>
+  return <div className="model-form">
     <strong>{service.revision === 0 ? '新增' : '编辑'} OpenAI 兼容服务</strong>
     <div className="model-grid">
-      <label>服务名称<input maxLength={48} value={service.name} onChange={e => update({ name: e.target.value })} /></label>
-      <label>默认模型<input maxLength={160} value={service.defaultModel} onChange={e => update({ defaultModel: e.target.value })} /></label>
+      <label>服务名称<input maxLength={48} placeholder="例如 本机助手" value={service.name} onChange={e => update({ name: e.target.value })} /></label>
+      <label>默认模型<input maxLength={160} placeholder="服务提供的模型 ID" value={service.defaultModel} onChange={e => update({ defaultModel: e.target.value })} /></label>
       <label>基础地址<input disabled={settings.preview} placeholder="http://127.0.0.1:8080/v1" value={service.baseUrl}
         onChange={e => update({ baseUrl: e.target.value })} maxLength={1024} /></label>
       <label>认证方式<select disabled={settings.preview} value={service.auth}
@@ -95,6 +95,7 @@ export function ServiceForm({ settings, initial, ready, lock, saved }: {
         onChange={e => session(e.target.checked)} />仅本次使用，退出应用后失效</label>}
     </>}
     {changed && held && <p className="model-warning">目标已更改，保存时原密钥会被移除。</p>}
+    <strong>回复参数</strong>
     <p>可选参数留空时不发送，精灵也无法单独覆盖。</p>
     <div className="model-grid">
       <label>默认回复上限（1–8192）<input type="number" min={1} max={8192} value={service.maxTokens ?? ''}
@@ -116,5 +117,5 @@ export function ServiceForm({ settings, initial, ready, lock, saved }: {
     </div>}
     <Commit settings={settings} label="保存服务" saved={saved} lock={lock} disabled={!!problem || review}
       edit={{ type: 'save', ...test, sessionOnly }} />
-  </>
+  </div>
 }

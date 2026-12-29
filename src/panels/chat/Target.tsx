@@ -31,7 +31,7 @@ export function destination(pet: Profile, config?: ChatConfig): Destination {
     }
   }
   const service = config?.services.find(s => s.serviceId === resolved.serviceId)
-  const label = service ? serviceLabel(service) : '直连不可用'
+  const label = service ? serviceLabel(service, config?.services) : '直连不可用'
   if (!service || native?.kind !== 'direct' || native.serviceId !== resolved.serviceId ||
     native.revision !== resolved.serviceRevision || native.model !== resolved.model || !native.enabled) {
     return { kind: 'direct', target, label, error: resolved.error ?? stale }

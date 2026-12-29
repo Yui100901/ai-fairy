@@ -148,7 +148,9 @@ it('keeps same-name endpoints distinct, shows affected pets, and replaces refere
   const pets = defaults().pets
   pets[1]!.tts = { serviceId: a.serviceId, speed: 1.2 }
   const { save, api } = await mount(config, pets)
-  expect(row(a).getByText('全局默认、小白、星星')).toBeTruthy()
+  expect(row(a).getByText('默认服务')).toBeTruthy()
+  expect(row(a).getByText('跟随默认 · 小白')).toBeTruthy()
+  expect(row(a).getByText('单独指定 · 星星')).toBeTruthy()
   expect(row(config.services[0]!).queryByText('删除')).toBeNull()
   fireEvent.click(row(b).getByText('设为默认'))
   expect(input('默认语音服务').value).toBe('south')
@@ -156,6 +158,7 @@ it('keeps same-name endpoints distinct, shows affected pets, and replaces refere
   expect(screen.getAllByText(/其他服务或模型/).length).toBeGreaterThan(0)
   click('取消编辑')
   fireEvent.click(row(a).getByText('删除'))
+  expect(screen.getByText(/正在使用 · 全局默认、小白、星星/)).toBeTruthy()
   expect(screen.getByText('确认删除').matches(':disabled')).toBe(true)
   click('取消删除')
   expect(save).not.toHaveBeenCalled()
@@ -216,7 +219,7 @@ async function editPet(pet: Profile, config: TtsConfig) {
     synthesize: vi.fn<TtsApi['synthesize']>(() => new Promise(() => {})),
   }
   function Dialog() {
-    const speech = useSpeech(true, config, [pet, defaults().pets[1]!], api)
+    const speech = useSpeech(true, config, defaults().pets.map(p => p.id === pet.id ? pet : p), api)
     return <Editor original={pet} persistent={false} grouped tts={config} speech={speech} ttsApi={api}
       onSave={save} onClose={vi.fn()} />
   }
@@ -225,6 +228,113 @@ async function editPet(pet: Profile, config: TtsConfig) {
   await screen.findByLabelText('朗读服务')
   return { save, api, ...view }
 }
+
+it('distinguishes same-name, same-suffix services and never changes another pet or the global default', async () => {
+  const [a, b] = [remote('north-123456'), remote('south-123456')]
+  const config = defaultTts()
+  config.services.push(a, b)
+  config.global = { serviceId: a.serviceId }
+  const [one, two] = defaults().pets
+  const first = await editPet(one!, config)
+  expect(screen.getByText('跟随默认 · OpenAI 兼容 · north-123456')).toBeTruthy()
+  set('朗读服务', 'assigned')
+  expect(screen.getByRole('option', { name: /north-123456 · sample（默认）/ })).toBeTruthy()
+  set('指定语音服务', b.serviceId)
+  expect(screen.getByText('单独指定 · OpenAI 兼容 · south-123456')).toBeTruthy()
+  await submit('保存')
+  expect(first.save).toHaveBeenCalledExactlyOnceWith(one, { tts: { serviceId: b.serviceId } })
+  expect(first.api.synthesize).not.toHaveBeenCalled()
+  first.unmount()
+  const second = await editPet(two!, config)
+  expect(input('朗读服务').value).toBe('follow')
+  set('朗读服务', 'assigned')
+  await submit('保存')
+  expect(second.save).toHaveBeenCalledExactlyOnceWith(two, { tts: { serviceId: a.serviceId } })
+  expect(second.api.synthesize).not.toHaveBeenCalled()
+  expect(config.global).toEqual({ serviceId: a.serviceId })
+  second.unmount()
+  await mount(config, [{ ...one!, tts: { serviceId: b.serviceId } }, { ...two!, tts: { serviceId: a.serviceId } }])
+  const north = within(screen.getByRole('group', { name: /north-123456/ }))
+  const south = within(screen.getByRole('group', { name: /south-123456/ }))
+  expect(north.getByText('单独指定 · 星星')).toBeTruthy()
+  expect(south.getByText('单独指定 · 小白')).toBeTruthy()
+  expect(south.queryByText('默认服务')).toBeNull()
+})
+
+it('respects the system-inclusive native limit and lets users repair an unavailable default', async () => {
+  const config = defaultTts()
+  config.services.push(...Array.from({ length: 31 }, (_, i) => remote('service-' + i)))
+  config.global = { serviceId: 'missing' }
+  const { save, api } = await mount(config)
+  expect(screen.getByText('新增OpenAI 兼容').matches(':disabled')).toBe(true)
+  expect(screen.getByText('新增自定义 HTTP').matches(':disabled')).toBe(true)
+  expect(screen.getByText(/默认服务不存在/)).toBeTruthy()
+  click('全局朗读')
+  expect(input('默认语音服务').value).toBe('missing')
+  expect(screen.getByText('保存全局设置').matches(':disabled')).toBe(true)
+  set('默认语音服务', 'system')
+  await submit('确认切换默认服务')
+  expect(save.mock.calls[0]![0].global).toEqual({ serviceId: 'system' })
+  expect(api.synthesize).not.toHaveBeenCalled()
+})
+
+it('shows a disabled or removed assignment without silently routing to the default', async () => {
+  const config = defaultTts()
+  const service = { ...remote('disabled'), enabled: false }
+  config.services.push(service)
+  for (const serviceId of [service.serviceId, 'gone']) {
+    const pet = { ...defaults().pets[0]!, tts: { serviceId } }
+    const dialog = await editPet(pet, config)
+    expect(input('指定语音服务').value).toBe(serviceId)
+    expect((screen.getByRole('option', { name: /已停用/ }) as HTMLOptionElement).disabled).toBe(true)
+    expect(screen.getByText(/请在「语音设置」中启用服务/)).toBeTruthy()
+    expect(screen.queryByText('试听')?.matches(':enabled')).not.toBe(true)
+    expect(dialog.api.synthesize).not.toHaveBeenCalled()
+    expect(dialog.save).not.toHaveBeenCalled()
+    dialog.unmount()
+  }
+})
+
+it('preserves legacy local voice routing until the user explicitly follows the default', async () => {
+  const config = defaultTts()
+  const service = remote('cloud')
+  config.services.push(service)
+  config.global = { serviceId: service.serviceId }
+  const pet = { ...defaults().pets[0]!, voice: 'legacy' }
+  const { save, api } = await editPet(pet, config)
+  expect(input('指定语音服务').value).toBe('system')
+  expect(screen.getByText('单独指定 · 系统本地语音 · 本机')).toBeTruthy()
+  click('恢复全部继承')
+  expect(screen.getByText('跟随默认 · OpenAI 兼容 · cloud')).toBeTruthy()
+  await submit('保存')
+  expect(save).toHaveBeenCalledExactlyOnceWith(pet, { tts: {} })
+  expect(api.synthesize).not.toHaveBeenCalled()
+})
+
+it('can open on first visit and leaves a manually collapsed manager closed on rerender', async () => {
+  const config = defaultTts()
+  const pets = defaults().pets
+  const api = { status: vi.fn(async () => ({})), cancel: vi.fn(), synthesize: vi.fn() }
+  const save = vi.fn()
+  function Page() {
+    const speech = useSpeech(true, config, pets, api)
+    return <TtsSettings defaultOpen config={config} pets={pets} api={api} speech={speech} save={save} readOnly={false} />
+  }
+  const ui = render(<Page />)
+  expect(screen.getByRole('button', { name: '全局朗读' })).toBeTruthy()
+  const panel = screen.getByText('语音服务').closest('details')!
+  expect(panel.open).toBe(true)
+  await act(async () => {
+    click('语音服务')
+    fireEvent(panel, new Event('toggle'))
+  })
+  ui.rerender(<Page />)
+  expect(panel.open).toBe(false)
+  expect(screen.queryByText('全局朗读')).toBeNull()
+  expect(api.status).toHaveBeenCalledOnce()
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
 
 it('previews only the edited pet, restores overrides independently and keeps explicit zero and neutral choices', async () => {
   const service = { ...remote('alice'), speed: true, instructions: true }

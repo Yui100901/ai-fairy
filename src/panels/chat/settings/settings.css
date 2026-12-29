@@ -1,9 +1,14 @@
 .model-settings { color: #42546b; font-size: 13px; overflow-wrap: anywhere; }
 .model-settings fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
-.model-settings .model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 12px; }
+.model-settings .model-grid { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.model-settings .model-grid > * { flex: 1 1 max(195px, 45%); min-width: 0; }
+.model-form > strong { display: block; color: #27364a; font-size: 14px; }
+.model-form > strong:not(:first-child) { border-top: 1px solid #e4e8ef; padding-top: 14px; margin-top: 16px; }
 .model-settings .model-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .model-settings .model-actions > * { min-width: 0; }
-.model-settings .model-item { border-top: 1px solid #e4e8ef; padding: 14px 0 4px; }
+.model-settings .service-card p { margin: 3px 0; }
+.model-settings .service-actions .model-review { flex-basis: 100%; }
+.model-settings .service-actions .model-actions { margin: 0; }
 .model-settings .model-review { padding: 10px 14px; background: #f3f6fa; border-radius: 12px; margin: 10px 0; }
 .model-settings p { margin: 6px 0; line-height: 1.6; font-size: 12px; }
 .model-settings [role=alert], .model-settings p.model-warning { color: #93401f; }

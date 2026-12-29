@@ -68,7 +68,7 @@ export function ServiceEditor({ config, initial, impact, credentialReady, speech
   }
 
   return <>
-    <div className="tts-row">
+    <div className="tts-row tts-heading">
       <strong>{old ? '编辑' : '新增'} · {kinds[kind]}</strong>
       <button type="button" onClick={cancel}>取消编辑</button>
     </div>
@@ -134,7 +134,7 @@ export function ServiceEditor({ config, initial, impact, credentialReady, speech
       {old?.credential && credentialReady === false && !clear && !secret &&
         <p className="tts-warning">旧凭据不可用，请重新填写或清除。</p>}
     </>}
-    <strong>服务默认参数</strong>
+    <strong className="tts-section">服务默认参数</strong>
     <Parameters resolved={resolved} level="default" value={service.defaults}
       change={defaults => update({ defaults })} />
     {old && <p>使用范围 · {impact || '暂无精灵使用'}</p>}

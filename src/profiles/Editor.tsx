@@ -1,3 +1,4 @@
+import './services.css'
 import { PrivateEditor } from '../panels/chat/memory/Editor'
 import { PetModel } from '../panels/chat/settings/PetModel'
 import type { ModelSettings } from '../panels/chat/settings/model'
@@ -104,7 +105,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
   }
 
   return (
-    <dialog className={'editor ' + draft.appearance} ref={ref} aria-labelledby="edit-title"
+    <dialog className={'editor pet-editor ' + draft.appearance} ref={ref} aria-labelledby="edit-title"
       onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
       <form onSubmit={event => { event.preventDefault(); void submit() }}>
         <div className="editor-heading">
@@ -117,6 +118,11 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             onChange={event => change({ name: event.target.value })} /></label>
           <label>语音别名<input placeholder="用逗号分隔，最多 8 个" value={aliasList}
             onChange={event => setAliasList(event.target.value)} /></label>
+          {(modelSettings || tts) && <div className="pet-services" role="group" aria-label="这只精灵的服务">
+            {modelSettings && <PetModel settings={modelSettings} pet={base} grouped={grouped} onDirty={setModelDirty} lock={setBusy} saved={setBase} />}
+            {tts && <PetSpeech config={tts} pet={draft} speech={speech} network={!!ttsApi}
+              grouped={grouped} change={tts => change({ tts })} />}
+          </div>}
           <p className="follow-note">仅换装会保留这只精灵的身份、聊天设置与私人资料。</p>
           <div className="choices" aria-label="选择形象" role="group">
             {[...pets, dshPet].map(p => (
@@ -175,10 +181,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
           {draft.runtime !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
             onChange={e => change({ alerts: e.target.checked })} /></label>}
           <Shortcuts value={draft.shortcuts} onChange={shortcuts => change({ shortcuts })} disabled={busy} />
-          {modelSettings && <PetModel settings={modelSettings} pet={base} grouped={grouped} onDirty={setModelDirty} lock={setBusy} saved={setBase} />}
           {modelSettings && <PrivateEditor key={base.id} petId={base.id} preview={modelSettings.preview} />}
-          {tts && <PetSpeech config={tts} pet={draft} speech={speech} network={!!ttsApi}
-            grouped={grouped} change={tts => change({ tts })} />}
           <details>
             <summary>{tts ? '软件绑定' : '软件绑定与音色偏好'}</summary>
             <label>对话程序

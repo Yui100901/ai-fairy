@@ -56,8 +56,11 @@ export function validateParams({ maxTokens, temperature }: Choice | ServiceInput
   if (temperature != null && !(temperature >= 0 && temperature <= 2)) return '温度须在 0 到 2 之间'
 }
 
-export function serviceLabel(service: ChatService) {
-  return service.name + ' · ' + service.serviceId.slice(-6)
+export function serviceLabel(service: ChatService, services?: ChatService[]) {
+  const suffix = service.serviceId.slice(-6)
+  const collision = services?.some(s => s.name === service.name && s.serviceId !== service.serviceId
+    && s.serviceId.slice(-6) === suffix)
+  return service.name + ' · ' + (collision ? service.serviceId : suffix)
 }
 
 export function users(snapshot: Snapshot, serviceId: string) {
