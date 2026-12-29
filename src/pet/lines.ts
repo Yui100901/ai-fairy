@@ -62,7 +62,8 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     // presentation. Only clear it when the scheduler actually interrupts.
     if (!scene) setCue(undefined)
     const eventId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(3)).join('-')
-    bus.current?.postMessage(scene ? { type: 'gesture', scene, member, eventId } : { type: 'stop' })
-  }, [])
+    const at = env.now()
+    bus.current?.postMessage(scene ? { type: 'gesture', scene, member, eventId, at, expires: at + 3000 } : { type: 'stop' })
+  }, [env])
   return { cue: blocked ? undefined : cue, gesture }
 }

@@ -2,7 +2,10 @@ import { validateActionLibrary, type ActionId, type ActionLibrary, type AtomicAc
   type CompositeAction } from '../appearance/actionProtocol'
 import { readLibrary } from '../appearance/catalog'
 import { resolveAction, type Plan } from '../appearance/pack'
-import { displayOrder } from '../appearance/model3d'
+import { exactStrip } from '../appearance/atomic'
+import { modelLimit } from '../appearance/modelBudget'
+import { stagePlan } from './stagePlan'
+import { displayOrder, modelChoices, modelContact } from '../appearance/model3d'
 import { petLabel, type Profile } from '../profiles/model'
 import { legacyKeys, rehearsal, type Score } from './score'
 import { project, type Material, type Projection } from './projection'
@@ -61,10 +64,11 @@ interface Actor {
   material: Material
   actions: Map<ActionId, string>
   plans: Map<ActionId, Plan>
+  models: Map<ActionId, string>
   pending?: string
 }
 async function resolveActor(pet: Profile, expanded: Awaited<ReturnType<typeof expand>>, resolve: typeof resolveAction): Promise<Actor> {
-  const actor: Actor = { material: { variants: {}, contacts: [] }, actions: new Map(), plans: new Map() }
+  const actor: Actor = { material: { variants: {}, contacts: [] }, actions: new Map(), plans: new Map(), models: new Map() }
   const { material, plans, actions } = actor
   for (const [id] of expanded.atoms) {
     if (!pet.packId) {
@@ -78,8 +82,25 @@ async function resolveActor(pet: Profile, expanded: Awaited<ReturnType<typeof ex
     try {
       const sourceId = expanded.owners.get(id)
       const plan = await resolve(pet.packId, id, { petId: pet.id, sourceId })
-      if (displayOrder(plan, pet.packId, pet.modelSettings ?? undefined)[0] === '3d') {
-        actor.pending = '当前为三维形象，需复核片段能力'
+      const settings = pet.modelSettings?.packId === pet.packId ? pet.modelSettings : undefined
+      if (settings?.mode !== '2d' && displayOrder(plan, pet.packId, settings)[0] === '3d') {
+        const { model, modelBinding } = plan
+        if (!model || !modelBinding?.revision || modelBinding.packId !== pet.packId) {
+          actor.pending = '模型修订无法确认，请重新预检'
+          continue
+        }
+        const choices = modelChoices(model, modelBinding, settings)
+        if (choices?.action !== id) continue
+        const { clips } = choices
+        actions.set(id, id)
+        plans.set(id, plan)
+        material.variants[id] = clips.length
+        actor.models.set(id, model.type.toUpperCase() + ' ' + clips.map(c => '#' + c.index).join('、'))
+        for (const marker of expanded.atoms.get(id)!.markers) {
+          if (clips.some(clip => modelContact({ action: id, clip, revision: modelBinding.revision }, id, marker.id))) {
+            material.contacts.push([id, marker.id])
+          }
+        }
         continue
       }
       // Never silently turn a missing custom action into idle. The compiler
@@ -88,8 +109,8 @@ async function resolveActor(pet: Profile, expanded: Awaited<ReturnType<typeof ex
       material.variants[id] = plan.candidates.length
       actions.set(id, id)
       plans.set(id, plan)
-      for (const marker of plan.candidates[0]?.cut?.markers ?? []) {
-        if (plan.candidates.every(c => c.cut?.markers.some(m => m.id === marker.id))) {
+      for (const marker of expanded.atoms.get(id)!.markers) {
+        if (plan.candidates.some(c => exactStrip(plan, c, marker.id))) {
           material.contacts.push([id, marker.id])
         }
       }
@@ -115,17 +136,28 @@ function build(result: Projection, expanded: Awaited<ReturnType<typeof expand>>,
   score.plans = roles.map(r => r.plans)
   score.atoms = atoms
   score.seekable = true
+  let contexts = 0
   for (const [slot, actor] of roles.entries()) {
     const pet = cast[order[slot]!]!
     const used = new Set(score.steps.filter(s => s.kind === 'body' && s.slot === slot).map(s => s.action!))
+    if ([...used].some(id => actor.models.has(id))) contexts++
     const assets = [...used].map(id => {
       const plan = actor.plans.get(id)
       const name = atoms.get(id)?.name ?? id
       if (!plan) return name + '（内置）'
+      const model = actor.models.get(id)
+      if (model) return name + '（' + model + '）'
       if (plan.candidates.some(c => c.kind === 'video')) score.seekable = false
       return name + '（' + plan.candidates.map(c => ({ still: '静帧', strip: '序列帧', video: '视频' })[c.kind] + ' #' + c.assetId).join('、') + '）'
     })
     details.push('角色 ' + (slot + 1) + ' · ' + petLabel(pet, cast) + ' · ' + (assets.join('、') || '对白与道具'))
+  }
+  if (contexts > modelLimit) throw Error('三维画布最多两块，请把一只精灵换成二维形象。')
+  if (score.steps.some(s => s.kind === 'body' && (s.marker || s.action && atoms.get(s.action)?.markers.length))) {
+    // Resolve against the director's order, never the original checkbox order.
+    // This reads metadata only. Actual projection is checked on stage startup.
+    stagePlan(score, order.map(index => cast[index]!))
+    score.seekable = true
   }
   if (result.substitute) {
     const original = library.composites.find(c => c.id === target)

@@ -3,6 +3,8 @@ import { Fairy } from '../appearance/Fairy'
 import { petLabel, type Profile } from '../profiles/model'
 import { actionPose } from '../studio/scenes'
 import { sample, type Score } from './score'
+import { MixedStage, StageFailure } from './MixedStage'
+import { stagePlan } from './stagePlan'
 import './score.css'
 
 interface Props {
@@ -15,10 +17,6 @@ interface Props {
 
 export function ScorePreview({ cast, score, still, close, autoPlay = true }: Props) {
   const modal = useRef<HTMLDialogElement>(null)
-  const [ms, seek] = useState(0)
-  const [origin, setOrigin] = useState(() => autoPlay && !still ? performance.now() : undefined)
-  const [round, replay] = useState(0)
-  const playing = origin !== undefined
   useLayoutEffect(() => {
     const dialog = modal.current!
     dialog.showModal()
@@ -29,6 +27,72 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
     document.addEventListener('visibilitychange', hide)
     return () => document.removeEventListener('visibilitychange', hide)
   }, [close])
+  // Workbench edits can change a cut or contact without publishing a new
+  // revision. Recheck the selected actions and release the previous session.
+  const bindings = score.plans?.map(list => [...list].map(([id, plan]) => {
+    const atom = score.atoms?.get(id)
+    const model = plan.modelBinding
+    return [id, score.sources?.get(id), atom?.durationMs, atom?.markers, plan.catalogRevision,
+      plan.resolvedAction, plan.preferred, plan.candidates, plan.model?.type, plan.model?.assetId,
+      plan.model?.view, model?.revision, model?.slots.find(slot => slot.action === id)]
+  }))
+  const key = JSON.stringify([score.title, score.duration, score.sourceId, score.steps, bindings,
+    cast.map(p => [p.id, p.generation, p.revision, p.packId, p.modelSettings]), still])
+  return <dialog className="editor codex score-preview" ref={modal} aria-labelledby="score-title"
+    onCancel={event => { event.preventDefault(); close() }}>
+    <div className="editor-heading">
+      <h2 id="score-title">{score.title}</h2>
+      <button type="button" aria-label="关闭预演" onClick={close}>×</button>
+    </div>
+    <PreviewBody key={key} cast={cast} score={score} still={still} close={close} autoPlay={autoPlay} />
+  </dialog>
+}
+
+function PreviewBody(props: Props) {
+  const { score, cast, still, close, autoPlay = true } = props
+  const [simple, confirm] = useState(false)
+  const [prepared] = useState(() => {
+    if (still || !score.atoms || !score.plans) return
+    const body = score.steps.filter(s => s.kind === 'body')
+    const marked = body.some(s => s.marker || (s.action && score.atoms?.get(s.action)?.markers.length))
+    const flight = score.steps.some(s => s.kind === 'prop' && s.slot === undefined)
+    // Keep the ordinary, explicitly labelled legacy rehearsal for virtual
+    // props, static poses and mixed built-in casts that make no contact claim.
+    if (!body.length || !marked && (flight || !body.every(s => {
+      const p = s.action && s.slot !== undefined && score.plans?.[s.slot]?.get(s.action)
+      return p && (p.modelBinding || p.candidates.some(c => c.kind === 'strip'))
+    }))) return
+    try { return stagePlan(score, cast) } catch (e) {
+      return e instanceof Error ? e : Error('无法核对角色动作。')
+    }
+  })
+  if (still) {
+    const lines = score.steps.filter(s => s.kind === 'dialogue' && s.slot !== undefined)
+    const keys = lines.length ? lines : score.steps.filter(s => s.kind === 'body' && s.slot !== undefined)
+    keys.sort((a, b) => a.atMs - b.atMs)
+    return <div className="score-reduced">
+      <p>减动模式 · 以关键对白和动作说明代替连续画面，不播放声音或移动道具。</p>
+      <ol>{keys.map((s, i) => <li key={i}>
+        <bdi>{petLabel(cast[s.slot!]!, cast)}</bdi>
+        {s.text || score.lines[s.id]
+          || (s.action && score.atoms?.get(s.action)?.name) || s.action || s.id}
+      </li>)}</ol>
+      <button type="button" onClick={close}>停止预演</button>
+    </div>
+  }
+  if (simple) return <Ordinary {...props} autoPlay={false} score={{ ...score, seekable: false }}
+    cast={cast.map(p => ({ ...p, packId: null, modelSettings: null }))} />
+  if (!prepared) return <Ordinary {...props} />
+  const fallback = () => confirm(true)
+  return prepared instanceof Error ? <StageFailure message={prepared.message} fallback={fallback} />
+    : <MixedStage plan={prepared} score={score} cast={cast} autoPlay={autoPlay} close={close} fallback={fallback} />
+}
+
+function Ordinary({ cast, score, still, close, autoPlay = true }: Props) {
+  const [ms, seek] = useState(0)
+  const [origin, setOrigin] = useState(() => autoPlay && !still ? performance.now() : undefined)
+  const [round, replay] = useState(0)
+  const playing = origin !== undefined
   useEffect(() => {
     if (origin === undefined) return
     let next: number
@@ -53,12 +117,7 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
   const frame = sample(score, ms)
   const { prop } = frame
   const stops = score.seekable === false ? [] : score.steps.filter(s => s.kind === 'prop' && s.slot === undefined)
-  return <dialog className="editor codex score-preview" ref={modal} aria-labelledby="score-title"
-    onCancel={event => { event.preventDefault(); close() }}>
-    <div className="editor-heading">
-      <h2 id="score-title">{score.title}</h2>
-      <button type="button" aria-label="关闭预演" onClick={close}>×</button>
-    </div>
+  return <>
     <div className="score-set">
       {cast.map((pet, i) => {
         const role = frame.roles[i]!
@@ -89,5 +148,5 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
       <button type="button" onClick={close}>停止预演</button>
     </div>
     <p>静音预演 · 仅在小屋内播放。道具按虚拟位置演示，画面依形象可用动作显示。</p>
-  </dialog>
+  </>
 }

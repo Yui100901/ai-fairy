@@ -121,6 +121,7 @@ fn main() {
             packs::lines::discard_audio,
             packs::lines::export_book,
             core::get_pet_visual,
+            core::shortcut::get_pet_shortcut,
             core::get_profiles,
             core::solo_export::solo_template,
             core::recover_profiles,

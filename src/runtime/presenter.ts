@@ -4,6 +4,7 @@ import type { Profile } from '../profiles/model'
 import type { Speech } from '../voice/speech'
 import { defaultDialogue, type Behavior, type Library, type Scene } from '../studio/model'
 import { resolveBehavior, sceneHistory, type Cue, type WindowCue } from '../studio/scenes'
+import { inbox, opportunity, type Opportunity } from './opportunity'
 import { useEnvironment, type SceneEnvironment } from './environment'
 
 export interface SceneContent {
@@ -50,7 +51,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   const slots = new Map<PetId, Slot>()
   const summoned = new Set<PetId>()
   const histories = new Map<PetId, { key: string; history: Slot['history'] }>()
-  const recent = new Map<PetId, Set<string>>()
+  const recent = new Map<PetId, ReturnType<typeof inbox>>()
+  let serial = 0
   let context: Playback
   let targets: readonly SceneTarget[] = []
 
@@ -93,14 +95,25 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     }, slot.idleMs)
   }
 
-  async function show(slot: Slot, scene: Scene, member = 0) {
+  async function show(slot: Slot, scene: Scene, gesture?: Opportunity) {
     const rule = slot.behavior.event(scene)
-    if (context.busy || !env.visible() || slot.blocked || !slot.history.ready(scene, rule, env.now())) return
+    const now = env.now()
+    const event = gesture ?? opportunity(scene === 'idle' ? 'clock' : 'house', `pet.${scene}`,
+      slot.pet.id, 0, 'local-' + ++serial, now)
+    const input = recent.get(slot.pet.id) ?? inbox(slot.pet.id)
+    recent.set(slot.pet.id, input)
+    if (!input.receive(event, now, !context.muted && env.visible())) return
+    // A fresh, authorized gesture releases a local menu or drag lock.
+    if (gesture && slot.blocked) {
+      slot.blocked = false
+      schedule(slot)
+    }
+    if (context.busy || slot.blocked || !slot.history.ready(scene, rule, now)) return
     if (scene === 'idle' && !slot.idleMs) return
     stop(slot)
     schedule(slot)
     const turn = slot.turn
-    const started = env.now()
+    const { member } = event
     const { api, libraryId, pet } = slot
     let book: Library | null = null
     if (libraryId && api && !(scene === 'idle' && slot.readFailed)) {
@@ -115,7 +128,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         slot.readFailed = true
       }
     }
-    if (slot.turn !== turn || !env.visible() || context.busy || env.now() - started > 3000) return
+    if (slot.turn !== turn || !env.visible() || context.busy || env.now() >= event.expires) return
     const lines = book && book.id === libraryId ? book.lines : []
     if (!lines.some(line => line.scene === 'idle') && !slot.behavior.event('idle').action) {
       env.cancel(slot.idle)
@@ -154,22 +167,12 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         schedule(slot)
       } else if (data?.type === 'gesture' && ['head', 'play', 'land'].includes(data.scene) &&
         Number.isSafeInteger(data.member) && data.member >= 0 && data.member < 64) {
-        // The same window may report a gesture twice during a remount.
-        // Keep just a bounded, per-owner list; no text or audio crosses here.
-        if (data.eventId !== undefined) {
-          if (typeof data.eventId !== 'string' || !data.eventId || data.eventId.length > 80) return
-          const ids = recent.get(slot.pet.id) ?? new Set<string>()
-          if (ids.has(data.eventId)) return
-          ids.add(data.eventId)
-          if (ids.size > 64) ids.delete(ids.values().next().value!)
-          recent.set(slot.pet.id, ids)
-        }
-        // Selecting a shortcut or landing ends the menu/drag lock.
-        if (slot.blocked) {
-          slot.blocked = false
-          schedule(slot)
-        }
-        void show(slot, data.scene, data.member)
+        // The bus is bound to one revision. Ignore supplied identities,
+        // permissions and payloads, including any line or audio token.
+        const scene = data.scene as Scene
+        const event = opportunity('window', `pet.${scene}`, slot.pet.id, data.member,
+          data.eventId, data.at ?? env.now(), data.expires)
+        void show(slot, scene, event)
       }
     }
     bus.postMessage({ type: 'ready' })

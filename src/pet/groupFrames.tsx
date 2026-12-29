@@ -13,6 +13,8 @@ interface Frame {
   // Different per-member visual states cannot share a player.
   expression?: string
   timeline?: number
+  sourceId?: string
+  round?: number
 }
 
 function clear(copy: HTMLCanvasElement | null) {
@@ -80,7 +82,7 @@ function Source({ visual, frame, slot, report }: {
   const [revision, retry] = useReducer((value: number) => value + 1, 0)
   const { size, pose, action, expression } = frame
   return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId} modelSettings={visual.modelSettings ?? undefined}
-    instanceId={visual.id} target={'desktop/' + slot.id} size={size}
+    instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
     pose={pose} gaze={frame.gaze} action={action} onPaint={slot.paint} onInvalidate={slot.reset} />
@@ -94,8 +96,8 @@ export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject
   const active = useRef(new Map<string, Channel>())
   const pool = useRef<Channel[]>([])
   const sources = new Map<string, number>()
-  const keys = frames.map(({ action, pose, size, expression, timeline }, index) => {
-    const key = JSON.stringify([action, pose, expression, timeline])
+  const keys = frames.map(({ action, pose, size, expression, timeline, sourceId, round }, index) => {
+    const key = JSON.stringify([action, pose, expression, timeline, sourceId, round])
     const previous = sources.get(key)
     if (previous === undefined || (!hidden.has(index) &&
         (hidden.has(previous) || frames[previous]!.size < size))) sources.set(key, index)

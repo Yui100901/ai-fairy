@@ -3,6 +3,7 @@ pub(crate) mod chat;
 mod groups;
 pub(crate) mod roster;
 pub(crate) use roster::{PetId, Provider};
+pub(crate) mod shortcut;
 pub mod solo_export;
 pub mod speech;
 mod storage;
@@ -84,7 +85,7 @@ pub(crate) enum Mode {
     Resident,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Shortcut {
     Ball,
@@ -96,6 +97,8 @@ enum Shortcut {
     Heart,
     Bubble,
     Star,
+    #[serde(untagged)]
+    Library(#[serde(deserialize_with = "shortcut::reference")] String),
 }
 
 fn default_shortcuts() -> Vec<Shortcut> {
@@ -764,6 +767,9 @@ pub async fn update_profile(
     }
     let mut changed = false;
     let mut store = profiles.store()?;
+    if let Some(items) = patch.shortcuts.as_ref() {
+        shortcut::validate_new(&packs, &store.snapshot.config.require(id)?.shortcuts, items)?;
+    }
     let check = patch.behavior.is_some()
         || patch.model_settings.is_some()
         || patch.pack_id.is_some()
