@@ -224,6 +224,16 @@
             }
           ]
         },
+        "bindings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "persona": {
           "anyOf": [
             {

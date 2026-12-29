@@ -48,9 +48,6 @@ impl Content {
             .verify(&bundle.payload)
             .map_err(|_| BROKEN)?;
         let pet = &bundle.manifest.pet;
-        if pet.actions.is_some() {
-            return Err("当前版本不能读取自定义动作目录。".into());
-        }
         let persona: Option<Persona> = module(bundle, pet.persona.as_deref())?;
         if let Some(p) = &persona {
             p.validate()?;
@@ -114,7 +111,7 @@ impl Content {
             let spec = importers::load(Kind::Native, raw)?;
             let info = normalize::normalize(spec, id.clone(), &target)?;
             info.validate(&id)?;
-            if info.model.is_some() != pet.model.is_some() || info.action_pack.is_some() {
+            if info.model.is_some() != pet.model.is_some() {
                 return Err(BROKEN.into());
             }
             fs::write(
