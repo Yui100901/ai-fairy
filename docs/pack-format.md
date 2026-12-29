@@ -188,7 +188,7 @@ AboutMe 用动画 ID 精确匹配动作表里的中文别名，可带 `点击回
 | `id` | 库内唯一，1–64 个 ASCII 字母、数字、下划线或连字符 |
 | `scene` | `summon` 召唤、`head` 摸头、`idle` 空闲、`play` 玩耍、`land` 落地 |
 | `text` | 1–200 字符的可见正文，支持换行 |
-| `action` | 可省略，指定时使用 15 个标准动作之一，缺少素材时沿用动作回退链 |
+| `action` | 可省略。支持 15 个标准动作键，或 `来源ID/命名空间:动作` 引用，如 `picnic/picnic:bite`。运行时仅接受开放 `rule` 入口的单宠身体原子。引用失效时保留编号，句子使用场景默认表现 |
 | `priority`、`weight`、`cooldown` | 分别为 0–100、1–100、0–3600 的整数。先排除冷却中的句子，取最高优先级，再按同级权重随机。冷却单位为秒 |
 | `voice` | `silent` 仅文字、`audio` 仅原音、`tts` 仅 TTS、`preferAudio` 优先原音、`preferTts` 优先 TTS |
 | `audio` | 可省略。相对库目录的 WAV 或 MP3 文件，最多 8 MiB、600 秒。与形象动作关联的 WebM 音轨分开管理 |

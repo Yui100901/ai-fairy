@@ -148,6 +148,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
+    owner: pet.id,
     blocked: life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })

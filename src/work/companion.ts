@@ -15,10 +15,15 @@ interface Visit {
   source: PetId
   listener: PetId
   result: Reaction
+  until: number
 }
 
-function available({ life, open, occupied, muted, effects }: Context, { source, listener, result }: Visit) {
-  if (muted || !life || life.config.mode === 'off' || life.config.pauseUntil * 1000 > Date.now() ||
+// The subscription owns these edge objects across tab and view changes.
+// A remount must not re-invite for an edge that was consumed or declined.
+const consumed = new WeakSet<Reaction>()
+
+function available({ life, open, occupied, muted, effects }: Context, { source, listener, result, until }: Visit) {
+  if (Date.now() >= until || muted || !life || life.config.mode === 'off' || life.config.pauseUntil * 1000 > Date.now() ||
       !open.includes(source) || !open.includes(listener) || source === listener ||
       occupied.includes(source) || occupied.includes(listener) || effects[listener] ||
       effects[source] !== result || document.querySelector('dialog[open]')) return false
@@ -33,7 +38,6 @@ function available({ life, open, occupied, muted, effects }: Context, { source, 
 // that edge even if nobody is available, never replay it on resume or rebind.
 export function useCompanion(context: Context) {
   const [visit, set] = useState<Visit>()
-  const seen = useRef(new WeakSet<Reaction>())
   const next = useRef(0)
   const valid = visit && available(context, visit)
   useEffect(() => {
@@ -41,25 +45,29 @@ export function useCompanion(context: Context) {
     let picked = false
     for (const source of Object.keys(context.effects)) {
       const result = context.effects[source]
-      if (!result?.invite || seen.current.has(result)) continue
-      seen.current.add(result)
+      if (!result?.invite || consumed.has(result)) continue
+      consumed.add(result)
+      if (result.action !== 'work-done' && result.action !== 'work-failed') continue
       if (picked || visit || Date.now() < next.current) continue
-      const listener = context.open.find(listener => available(context, { source, listener, result }))
+      const until = Date.now() + 2300
+      const listener = context.open.find(listener => available(context, { source, listener, result, until }))
       if (!listener) continue
       next.current = Date.now() + 90_000
       picked = true
-      set({ source, listener, result })
+      set({ source, listener, result, until })
     }
   })
   useEffect(() => {
     if (!visit) return
-    const timer = window.setTimeout(() => set(undefined), 2300)
+    const timer = window.setTimeout(() => set(undefined), Math.max(0, visit.until - Date.now()))
     return () => window.clearTimeout(timer)
   }, [visit])
   const [answer, reply] = useState<Visit>()
   useEffect(() => {
     if (!visit) return
-    const timer = window.setTimeout(() => reply(visit), 650)
+    const timer = window.setTimeout(() => {
+      if (Date.now() < visit.until) reply(visit)
+    }, 650)
     return () => { window.clearTimeout(timer); reply(undefined) }
   }, [visit])
   // Only a short, anonymous pose crosses to the responding window.

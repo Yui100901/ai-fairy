@@ -34,6 +34,31 @@ it.each(['work-done', 'work-failed'] as const)('responds once to %s and never re
   expect(result.current).toBeUndefined()
 })
 
+it('never invites for a non-terminal phase or replays the same result after remount', () => {
+  const opts = setup()
+  opts.effects = { a: { action: 'work-waiting', invite: true } }
+  const first = renderHook(useCompanion, { initialProps: opts })
+  tick(700)
+  expect(first.result.current).toBeUndefined()
+  const terminal = { ...opts, effects: { a: { action: 'work-done' as const, invite: true } } }
+  first.rerender(terminal)
+  tick(700)
+  expect(first.result.current?.id).toBe('b')
+  first.unmount()
+  const second = renderHook(useCompanion, { initialProps: terminal })
+  tick(700)
+  expect(second.result.current).toBeUndefined()
+})
+
+it('does not deliver a delayed answer after its wall-clock deadline', () => {
+  const opts = setup()
+  opts.effects = { a: { action: 'work-done', invite: true } }
+  const { result } = renderHook(useCompanion, { initialProps: opts })
+  vi.setSystemTime(Date.now() + 2500)
+  tick(650)
+  expect(result.current).toBeUndefined()
+})
+
 it('skips paused, busy and non-responding partners and cancels a withdrawn result', () => {
   const opts = setup()
   opts.effects = { a: { action: 'work-done', invite: true } }

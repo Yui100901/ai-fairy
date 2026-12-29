@@ -75,8 +75,10 @@ function readiness() {
   catch { return undefined }
 }
 
+const terminal = (action: Action) => action === 'work-done' || action === 'work-failed'
+const delivered = new WeakSet<Reaction>()
 const duration = (action: Action) => action === 'thinking' || action === 'talking' ? 120_000 :
-  action.startsWith('work-') ? 60_000 : 4500
+  action.startsWith('work-') && !terminal(action) ? 60_000 : 4500
 
 export function useReactionDisplay(
   pet: Visual, current: Reaction | undefined, visible: boolean,
@@ -90,14 +92,31 @@ export function useReactionDisplay(
   }, [id, current, clear])
 
   useEffect(() => {
-    if (!current || !visible) return
+    if (!current) return
+    const { action, percent } = current
+    const result = terminal(action)
+    if (result && delivered.has(current)) return
+    if (!visible) {
+      if (result) delivered.add(current)
+      return
+    }
     const bus = channel()
     if (!bus) return
-    const { action, percent } = current
-    const send = () => bus.postMessage({ id, revision, action, percent })
-    send()
+    const work = action.startsWith('work-')
+    let live = true
+    let sent = false
+    const send = () => {
+      if (!live || (result && delivered.has(current))) return
+      if (result) delivered.add(current)
+      sent = true
+      bus.postMessage(work ? { id, revision, action } : { id, revision, action, percent })
+    }
+    // Let a synchronously retired effect (including Strict Mode) disappear
+    // before consuming its only terminal notification.
+    if (result) void Promise.resolve().then(send)
+    else send()
     let refresh: number | undefined
-    const ready = action.startsWith('work-') ? readiness() : undefined
+    const ready = work && !result ? readiness() : undefined
     if (ready) {
       // A pet resubscribes after a drag, recording or play action.
       ready.onmessage = ({ data }) => {
@@ -106,9 +125,10 @@ export function useReactionDisplay(
       refresh = window.setInterval(send, 30_000)
     }
     return () => {
+      live = false
       ready?.close()
       window.clearInterval(refresh)
-      bus.postMessage({ id, revision, action: 'clear' })
+      if (sent) bus.postMessage({ id, revision, action: 'clear' })
       bus.close()
     }
   }, [id, revision, current, visible])
