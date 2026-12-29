@@ -43,10 +43,17 @@ pub enum Target {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupScale {
+    pub(super) target: Target,
+    percent: u16,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum GroupEdit {
     Compose { count: usize, mode: Activity },
-    Scale { target: Target, percent: u16 },
+    Scale(GroupScale),
 }
 
 fn copy_count(count: usize) -> Result<usize, String> {
@@ -75,7 +82,7 @@ impl GroupEdit {
                 group.mode = if copies == 0 { Activity::Sync } else { mode };
                 group.copies.resize(copies, next.config.require(id)?.scale);
             }
-            Self::Scale { target, percent } => {
+            Self::Scale(GroupScale { target, percent }) => {
                 let scale = f64::from(percent) / 100.0;
                 check_scale(scale)?;
                 match target {

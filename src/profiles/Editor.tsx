@@ -1,4 +1,5 @@
 import './services.css'
+import { SizeSettings, type SizeChoice } from './SizeSettings'
 import { PrivateEditor } from '../panels/chat/memory/Editor'
 import { PetModel } from '../panels/chat/settings/PetModel'
 import type { ModelSettings } from '../panels/chat/settings/model'
@@ -11,7 +12,7 @@ import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
 import { dshPet, pets, type Builtin, type Provider } from '../preview/model'
-import { appNames, shortId, type Patch, type Profile, type Recovery, type Snapshot } from './model'
+import { appNames, shortId, type Group, type Patch, type Profile, type Recovery, type Snapshot } from './model'
 
 interface EditorProps {
   original: Profile
@@ -20,7 +21,8 @@ interface EditorProps {
   tts?: TtsConfig
   ttsApi?: TtsApi
   speech?: Speech
-  grouped?: boolean
+  group?: Group
+  canScaleGroups?: boolean
   custom?: Partial<Record<Builtin, boolean>>
   onExecutable?: (appId: Builtin, clear: boolean) => Promise<void>
   onSave: (pet: Profile, changes: Patch) => Promise<void>
@@ -28,7 +30,9 @@ interface EditorProps {
 }
 
 export function Editor({ original, modelSettings, persistent, custom, onExecutable, onSave, onClose,
-  tts, ttsApi, speech, grouped }: EditorProps) {
+  tts, ttsApi, speech, group, canScaleGroups }: EditorProps) {
+  const grouped = !!group?.copies.length
+  const [size, resize] = useState<SizeChoice>({ target: 0 })
   const ref = useRef<HTMLDialogElement>(null)
   const voices = useLocalVoices(!tts)
   const [modelDirty, setModelDirty] = useState(false)
@@ -81,11 +85,22 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
       patch.dshBalance = false
     }
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
-    for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
+    for (const key of ['name', 'appearance', 'packId', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
       if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
     }
     if (JSON.stringify(draft.modelSettings ?? null) !== JSON.stringify(original.modelSettings ?? null)) {
       patch.modelSettings = draft.modelSettings ?? null
+    }
+    if (size.percent !== undefined) {
+      if (size.target === 0) {
+        if (original.scale !== size.percent / 100) patch.scale = size.percent / 100
+      } else {
+        if (!canScaleGroups || (typeof size.target === 'number' && group?.copies[size.target - 1] === undefined)) {
+          setMessage('分身已收回，请重新选择调节范围。')
+          return
+        }
+        patch.groupScale = { target: size.target, percent: size.percent }
+      }
     }
     if (tts && draft.tts !== original.tts) patch.tts = draft.tts
     const previousShortcuts = original.shortcuts ?? defaultShortcuts
@@ -123,6 +138,8 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             {tts && <PetSpeech config={tts} pet={draft} speech={speech} network={!!ttsApi}
               grouped={grouped} change={tts => change({ tts })} />}
           </div>}
+          <SizeSettings original={original.scale} group={group} canScaleGroups={canScaleGroups}
+            choice={size} change={resize} />
           <p className="follow-note">仅换装会保留这只精灵的身份、聊天设置与私人资料。</p>
           <div className="choices" aria-label="选择形象" role="group">
             {[...pets, dshPet].map(p => (
@@ -142,9 +159,6 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             onBusy={setImporting} onRenaming={setRenaming} onListed={setAvailable}
             onRemoved={id => { if (previous?.packId === id) setPrevious(null) }} />}
           {resetDisplay && <p role="status" className="follow-note">已切换形象，将按新形象重新选择显示方式、取景和动作。</p>}
-          <label>桌面大小<input type="range" min="0.75" max="1.5" step="0.05" value={draft.scale}
-            onChange={e => change({ scale: Number(e.target.value) })} />
-            <output>{Math.round(draft.scale * 100)}%</output></label>
           {persistent && <label>关联启动
             <input type="checkbox" checked={draft.mode === 'follow'} onChange={e => {
               if (e.target.checked) unlinkedMode.current = draft.mode

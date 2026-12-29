@@ -102,9 +102,10 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     assert!(edit(4, apply).is_err());
     assert_eq!(applied.groups, old.groups);
     let mut expected = old.config.pet(id).clone();
-    expected
-        .apply(saved.config.studio.works[1].patch())
-        .unwrap();
+    let mut details = saved.config.studio.works[1].patch();
+    assert_eq!(details.scale, Some(5.0));
+    details.scale = None;
+    expected.apply(details).unwrap();
     expected.dialogue = saved.config.studio.works[1].dialogue.clone();
     expected.revision += 1;
     assert_eq!(applied.config.pet(id), &expected);
@@ -112,7 +113,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
         expected.previous_look.as_ref().unwrap().appearance,
         Provider::Codex
     );
-    assert_eq!(p.group_scales("codex"), [5.0, 1.]);
+    assert_eq!(p.group_scales("codex"), [1.0, 1.]);
     w["name"] = json!("已改名");
     w["appearance"] = json!("codex");
     w["dialogue"]["libraryId"] = json!(first);
@@ -139,7 +140,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     )
     .unwrap();
     assert!(!p.book_referenced(&second));
-    assert_eq!(p.group_scales("codex"), [0.5, 1.]);
+    assert_eq!(p.group_scales("codex"), [1.0, 1.]);
     edit(7, json!({"type":"default","key":"antigravity"})).unwrap();
     assert!(!p.book_referenced(&first));
     assert_eq!(p.default_book("antigravity"), None);

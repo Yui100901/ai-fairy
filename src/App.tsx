@@ -13,7 +13,7 @@ import { DshPanel } from './diagnostics/DshPanel'
 import { useCompanion } from './work/companion'
 import { useWork, WorkDemo, WorkPanel } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri, invoke } from '@tauri-apps/api/core'
 import { DesktopLifeSettings } from './social/Settings'
 import { useLifeSettings } from './social/useLife'
@@ -71,7 +71,8 @@ function usePackPresets(pets: Profile[], api?: StudioApi) {
   return { presets: saved?.key === key ? saved.presets : undefined, loading: !!api && !!key && saved?.key !== key }
 }
 
-function PetCard({ pet, label, showAlerts, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
+function PetCard({ pet, label, children, showAlerts, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
+  children?: ReactNode
   cue?: { message: string; action: string }
   showAlerts: (target: HTMLElement | null) => void
   balance?: CardBalance
@@ -177,6 +178,7 @@ function PetCard({ pet, label, showAlerts, cue, count, balance, listening, onTog
           </button>}
         </div>
       </div>
+      {children}
     </article>
   )
 }
@@ -206,7 +208,6 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
   const [rosterWizard, setRosterWizard] = useState(false)
   const [playPanel, setPlayPanel] = useState<'gather' | 'sling'>()
-  const [groupsOpen, setGroupsOpen] = useState(false)
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
   const modelSettings = {
@@ -326,9 +327,6 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           {host?.studio && host.profiles?.editStudio && <button className="group-control"
             aria-haspopup="dialog" disabled={!canEdit || busy || recording}
             onClick={() => setStudioOpen(true)}>精灵工作台</button>}
-          {!!pets.length && profiles.saveGroup && <button className="group-control" aria-expanded={groupsOpen}
-            aria-controls="fairy-groups" disabled={!canEdit || busy}
-            title="临时分身与大小" onClick={() => setGroupsOpen(open => !open)}><span>临时分身 · </span>复制与大小</button>}
           {windows.showAll && <button className="group-control" disabled={!canEdit || busy || !pets.length}
             onClick={windows.showAll}>召唤全部</button>}
           {windows.hideAll && <button className="group-control" disabled={busy || !windows.open.length}
@@ -340,8 +338,6 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
         </CoveredPreviews.Provider>
         <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
-          {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
-            open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
           <section className="room" aria-label="我的精灵">
             {pets.map(pet => (
               <PetCard showAlerts={tabs.showAlerts} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
@@ -353,7 +349,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                 count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
                 visible={windows.open.includes(pet.id)} busy={busy}
                 onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}
-                onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined} />
+                onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined}>
+                {canEdit && profiles.saveGroup && <GroupPanel pet={pet} label={petLabel(pet, pets)}
+                  group={profiles.snapshot.groups?.[pet.id]} visible={windows.open.includes(pet.id)}
+                  preview={!host} busy={busy || recording} save={profiles.saveGroup} summon={windows.summon} />}
+              </PetCard>
             ))}
           </section>
           <footer>
@@ -454,7 +454,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}
       {editing && <Editor original={editing} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
-        grouped={!!profiles.snapshot.groups?.[editing.id]?.copies.length} persistent={!!host?.profiles}
+        group={profiles.snapshot.groups?.[editing.id]} canScaleGroups={!!profiles.saveGroup} persistent={!!host?.profiles}
         custom={follow.status?.custom} onExecutable={host?.follow?.setExecutable ? follow.setExecutable : undefined}
         onClose={() => setEditing(undefined)} onSave={profiles.save} />}
     </main>

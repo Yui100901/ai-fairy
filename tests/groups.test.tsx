@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Workbench } from '../src/App'
 import type { Desktop } from '../src/desktop'
 import type { PetId } from '../src/preview/model'
 import { defaults, type Group, type ProfileApi, type Snapshot } from '../src/profiles/model'
 
+beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+})
 afterEach(cleanup)
 
 function snapshot(mode: Group['mode'], copies: number[], original = 1, second = 1): Snapshot {
@@ -19,7 +25,7 @@ function snapshot(mode: Group['mode'], copies: number[], original = 1, second = 
 async function setup(initial = defaults(), open: PetId[] = []) {
   const visible = new Set(open)
   const profiles = {
-    list: vi.fn(async () => initial), visual: vi.fn(), update: vi.fn(), recover: vi.fn(),
+    list: vi.fn(async () => initial), visual: vi.fn(), update: vi.fn<ProfileApi['update']>(), recover: vi.fn(),
     updateGroup: vi.fn<NonNullable<ProfileApi['updateGroup']>>(),
     watch: vi.fn(async () => vi.fn()),
   }
@@ -29,13 +35,12 @@ async function setup(initial = defaults(), open: PetId[] = []) {
     hideAll: vi.fn(async () => visible.clear()), drag: vi.fn(),
     chat: { send: vi.fn(), reset: vi.fn(), cancel: vi.fn() },
   } satisfies Desktop
-  render(<Workbench host={host} />)
-  const toggle = screen.getByText('复制与大小') as HTMLButtonElement
-  await waitFor(() => expect(toggle.disabled).toBe(false))
-  fireEvent.click(toggle)
-  const panel = within(screen.getByRole('region', { name: '复制与大小' }))
+  await act(async () => { render(<Workbench host={host} />) })
+  expect(screen.queryByText('复制与大小')).toBeNull()
+  expect(screen.queryByLabelText('精灵大小')).toBeNull()
+  const panel = within(screen.getByRole('region', { name: '小白的分身' }))
   const change = (name: string, value: string) => fireEvent.change(panel.getByLabelText(name), { target: { value } })
-  const click = async (name: string) => act(async () => { fireEvent.click(screen.getByText(name)) })
+  const click = async (name: string) => act(async () => { fireEvent.click(panel.queryByText(name) ?? screen.getByText(name)) })
   return { host, panel, change, click, save: profiles.updateGroup }
 }
 
@@ -84,55 +89,104 @@ it('composes, changes mode, hides all and resummons the same group without dupli
   expect(host.chat.reset).not.toHaveBeenCalled()
 })
 
-it('targets originals, numbered copies, the whole group and all enabled pets, then cancels only the selected copies', async () => {
-  const { panel, save, host, change, click } = await setup(snapshot('sync', [1]), ['codex', 'antigravity'])
-  const slider = panel.getByLabelText('精灵大小') as HTMLInputElement
-  expect([slider.min, slider.max, slider.step]).toEqual(['75', '150', '5'])
+function sizes(pet = '小白') {
+  fireEvent.click(screen.getByRole('button', { name: '设置' + pet }))
+  const form = within(screen.getByRole('dialog'))
+  const slider = form.getByLabelText('精灵大小') as HTMLInputElement
+  const scope = form.getByLabelText('调节范围')
+  const select = (value: number | string) => fireEvent.change(scope, { target: { value: String(value) } })
+  const set = (value: number) => fireEvent.change(slider, { target: { value: String(value) } })
+  const save = () => fireEvent.click(form.getByRole('button', { name: '保存' }))
+  const close = () => fireEvent.click(form.getByRole('button', { name: '关闭设置' }))
+  return { slider, select, set, form, save, close }
+}
+
+it('saves each size scope in settings and cancels only the copies on the chosen card', async () => {
+  const { panel, save, host, click } = await setup(snapshot('sync', [1]), ['codex', 'antigravity'])
+  const update = host.profiles.update
   for (const [target, percent, result] of [
-    [1, 75, snapshot('sync', [0.75])],
-    [0, 150, snapshot('sync', [0.75], 1.5)],
+    [1, 50, snapshot('sync', [0.5])],
+    [0, 500, snapshot('sync', [0.5], 5)],
     ['group', 110, snapshot('sync', [1.1], 1.1)],
     ['all', 95, snapshot('sync', [0.95], 0.95, 0.95)],
   ] as const) {
-    save.mockResolvedValueOnce(result)
-    change('调节范围', String(target))
-    change('精灵大小', String(percent))
-    await click('应用大小')
-    expect(save).toHaveBeenLastCalledWith('codex', 0, { type: 'scale', target, percent })
-    expect(slider.value).toBe(String(percent))
+    const editor = sizes()
+    expect([editor.slider.min, editor.slider.max, editor.slider.step]).toEqual(['50', '500', '5'])
+    update.mockResolvedValueOnce(result)
     if (target === 0) {
-      change('调节范围', '1')
-      expect(slider.value).toBe('75')
+      editor.select(1)
+      expect(editor.slider.value).toBe('50')
     }
+    editor.select(target)
+    editor.set(percent)
+    expect(editor.slider.getAttribute('aria-valuetext')).toBe(percent + '%')
+    await act(async () => { editor.save() })
+    expect(update).toHaveBeenLastCalledWith('codex', 0, target === 0
+      ? { scale: 5 } : { groupScale: { target, percent } })
+    expect(screen.queryByRole('dialog')).toBeNull()
   }
-  change('选择精灵', 'antigravity')
-  expect((panel.getByLabelText('精灵大小') as HTMLInputElement).value).toBe('95')
-  expect((panel.getByText('取消复制') as HTMLButtonElement).disabled).toBe(true)
-  change('选择精灵', 'codex')
-  change('调节范围', '1')
+  const other = sizes('星星')
+  expect(other.slider.value).toBe('95')
+  expect(other.form.queryByText('分身 1')).toBeNull()
+  other.close()
+  expect(save).not.toHaveBeenCalled()
   save.mockResolvedValueOnce(snapshot('sync', [], 0.95, 0.95))
   await click('取消复制')
   expect(save).toHaveBeenLastCalledWith('codex', 0, { type: 'compose', count: 1, mode: 'sync' })
-  expect(panel.queryByText('副本 1')).toBeNull()
-  expect((panel.getByLabelText('调节范围') as HTMLSelectElement).value).toBe('0')
+  expect(panel.queryByText('取消复制')).toBeNull()
   expect(screen.getAllByText('从桌面收起')).toHaveLength(2)
   expect(host.show).not.toHaveBeenCalled()
   expect(host.hideAll).not.toHaveBeenCalled()
 })
 
-it('blocks conflicting actions while saving and restores the actual size after a failed write', async () => {
-  const { panel, save, host, change } = await setup(snapshot('free', [1.2]), ['codex'])
+it('locks both cards during save, keeps a failed draft and discards it when closed', async () => {
+  const { host } = await setup(snapshot('free', [1.2]), ['codex'])
   let reject!: (error: Error) => void
-  save.mockReturnValueOnce(new Promise<Snapshot>((_, fail) => { reject = fail }))
-  change('调节范围', '1')
-  change('精灵大小', '145')
-  fireEvent.click(panel.getByText('应用大小'))
-  for (const name of ['取消复制', '应用大小', '收回所有', '收起 2 只']) {
+  host.profiles.update.mockReturnValueOnce(new Promise<Snapshot>((_, fail) => { reject = fail }))
+  const editor = sizes()
+  editor.select(1)
+  editor.set(350)
+  fireEvent.change(editor.form.getByLabelText('昵称'), { target: { value: '小雨' } })
+  editor.save()
+  for (const name of ['取消复制', '收回所有', '收起 2 只', '召唤这组']) {
     expect(screen.getByText(name).matches(':disabled')).toBe(true)
   }
+  expect(editor.slider.matches(':disabled')).toBe(true)
+  expect(host.profiles.update).toHaveBeenCalledExactlyOnceWith('codex', 0,
+    { name: '小雨', groupScale: { target: 1, percent: 350 } })
   await act(async () => reject(new Error('unwritable')))
-  expect(panel.getByRole('alert').textContent).toContain('未能保存大小')
-  expect((panel.getByLabelText('精灵大小') as HTMLInputElement).value).toBe('120')
+  expect(editor.form.getByText(/未保存。/)).toBeTruthy()
+  expect(editor.slider.value).toBe('350')
   expect(host.profiles.list).toHaveBeenCalledTimes(2)
-  expect(save).toHaveBeenCalledOnce()
+  editor.close()
+  const current = sizes()
+  current.select(1)
+  expect(current.slider.value).toBe('120')
+  expect(host.profiles.update).toHaveBeenCalledOnce()
+})
+
+it('previews per-card copies and mixed sizes in memory without creating extra identities', async () => {
+  render(<Workbench />)
+  const card = within(screen.getByRole('article', { name: '小白' }))
+  expect(card.getByLabelText('总数（含原件）')).toBeTruthy()
+  await act(async () => { fireEvent.click(card.getByText('设置分身')) })
+  expect(card.getByText(/仅预览 · 2 只/)).toBeTruthy()
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  const edit = sizes()
+  edit.select(1)
+  fireEvent.click(edit.form.getByRole('button', { name: '500%' }))
+  await act(async () => { edit.save() })
+  const again = sizes()
+  expect(again.slider.value).toBe('100')
+  again.select(1)
+  expect(again.slider.value).toBe('500')
+  again.select('all')
+  again.set(50)
+  await act(async () => { again.save() })
+  const second = sizes('星星')
+  expect(second.slider.value).toBe('50')
+  fireEvent.click(second.form.getByRole('button', { name: '100%' }))
+  expect(second.slider.value).toBe('100')
+  second.close()
+  expect(sizes('星星').slider.value).toBe('50')
 })

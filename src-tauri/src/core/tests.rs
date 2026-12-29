@@ -5,7 +5,9 @@ use tempfile::tempdir;
 
 fn change(store: &mut Store, id: PetId, rev: u64, fields: Value) -> Result<Snapshot, String> {
     let patch = serde_json::from_value(fields).map_err(|e| e.to_string())?;
-    store.edit(id, Some(rev), |pet| pet.apply(patch))
+    store
+        .edit_profile(id, rev, patch, |_, _| Ok(()))
+        .map(|(snapshot, _)| snapshot)
 }
 
 fn location() -> Position {
@@ -675,6 +677,69 @@ fn size_scopes_update_only_targeted_members_and_persist_originals_together() {
     let reopened = Profiles::open(dir.path().into());
     assert_eq!(reopened.group_scales("codex"), [5.0]);
     assert_eq!(reopened.group_scales("antigravity"), [5.0]);
+}
+
+#[test]
+fn profile_save_applies_settings_and_scoped_size_once_and_reports_each_changed_owner() {
+    use PetId::{Antigravity, Codex, Dsh};
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(dir.path().into());
+    let path = dir.path().join("profiles.json");
+    let pair = json!({"type":"compose","count":2,"mode":"sync"});
+    group_edit(&mut store, Codex, 0, pair).unwrap();
+    let copy = json!({"groupScale":{"target":1,"percent":500}});
+    let resized = change(&mut store, Codex, 1, copy).unwrap();
+    assert_eq!(resized.groups[&Codex].copies, [5.0]);
+    assert_eq!(resized.config.pet(Codex).revision, 2);
+    assert!(!path.exists());
+
+    let patch = serde_json::from_value(json!({
+        "name":"云朵", "voice":"本地", "appearance":"antigravity",
+        "groupScale":{"target":"all","percent":50}
+    }))
+    .unwrap();
+    let (saved, owners) = store.edit_profile(Codex, 2, patch, |_, _| Ok(())).unwrap();
+    assert_eq!(owners, [Codex, Antigravity]);
+    assert_eq!(saved.config.pet(Codex).revision, 3);
+    assert_eq!(saved.config.pet(Antigravity).revision, 1);
+    assert_eq!(saved.config.pet(Dsh), resized.config.pet(Dsh));
+    assert_eq!(saved.groups[&Codex].copies, [0.5]);
+    assert!(!dir.path().join("profiles.backup.json").exists());
+    let reopened = Store::open(dir.path().into());
+    assert_eq!(reopened.snapshot.config, saved.config);
+    assert_eq!(saved.config.pet(Codex).name, "云朵");
+    assert_eq!(saved.config.pet(Codex).voice, "本地");
+    assert_eq!(saved.config.pet(Codex).appearance, Provider::Antigravity);
+    assert_eq!(saved.config.pet(Antigravity).scale, 0.5);
+    assert!(reopened.snapshot.groups[&Codex].copies.is_empty());
+}
+
+#[test]
+fn profile_save_rejects_conflicts_or_missing_copies_and_rolls_back_the_entire_edit() {
+    use PetId::Codex;
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(dir.path().into());
+    change(&mut store, Codex, 0, json!({"name":"原名"})).unwrap();
+    let before = store.snapshot.clone();
+    let path = dir.path().join("profiles.json");
+    let bytes = fs::read(&path).unwrap();
+    for patch in [
+        json!({"name":"新名","groupScale":{"target":1,"percent":100}}),
+        json!({"name":"新名","groupScale":{"target":0,"percent":100}}),
+        json!({"name":"新名","groupScale":{"target":"group","percent":51}}),
+        json!({"scale":1.5,"groupScale":{"target":"group","percent":50}}),
+        json!({"name":"新名","groupScale":{"type":"scale","target":"all","percent":500}}),
+        json!({"groupScale":{"type":"compose","mode":"free","count":2}}),
+        json!({"name":" ","groupScale":{"target":"all","percent":500}}),
+    ] {
+        assert!(change(&mut store, Codex, 1, patch).is_err());
+    }
+    let patch = json!({"name":"新名","groupScale":{"target":"all","percent":500}});
+    assert!(change(&mut store, Codex, 0, patch.clone()).is_err());
+    fs::create_dir(dir.path().join("profiles.backup.json")).unwrap();
+    assert!(change(&mut store, Codex, 1, patch).is_err());
+    assert_eq!(store.snapshot, before);
+    assert_eq!(fs::read(path).unwrap(), bytes);
 }
 
 #[test]

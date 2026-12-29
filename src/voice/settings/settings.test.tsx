@@ -220,7 +220,7 @@ async function editPet(pet: Profile, config: TtsConfig) {
   }
   function Dialog() {
     const speech = useSpeech(true, config, defaults().pets.map(p => p.id === pet.id ? pet : p), api)
-    return <Editor original={pet} persistent={false} grouped tts={config} speech={speech} ttsApi={api}
+    return <Editor original={pet} persistent={false} group={{ mode: 'sync', copies: [1] }} tts={config} speech={speech} ttsApi={api}
       onSave={save} onClose={vi.fn()} />
   }
   const view = render(<Dialog />)
