@@ -1,3 +1,4 @@
+import { builtinLibrary } from '../../appearance/builtinLibrary'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { validateActionLibrary, type ActionId } from '../../appearance/actionProtocol'
 import { readLibrary } from '../../appearance/catalog'
@@ -65,7 +66,7 @@ export function useAuthor(api: AuthorApi | undefined, confirm: Confirm) {
   async function refresh() {
     const ticket = ++page.current
     const value = api ? await api.list() : { ...initial, sources: [
-      { sourceId: 'builtin', kind: 'builtin' as const, version: 1, name: '基础动作' },
+      { sourceId: 'builtin', kind: 'builtin' as const, version: builtinLibrary.revision, name: '基础动作' },
     ] }
     if (page.current === ticket) setIndex(value)
     return value

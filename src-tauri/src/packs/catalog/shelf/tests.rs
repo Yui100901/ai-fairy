@@ -78,7 +78,12 @@ fn read_only_builtin_and_independent_entry_revisions() {
     let dir = tempdir().unwrap();
     let p = Packs::new(dir.path().into());
     let mut shelf = p.shelf().unwrap();
-    assert_eq!(demo(&shelf, "builtin").len(), 41);
+    let entries = demo(&shelf, "builtin");
+    assert_eq!(
+        entries.iter().filter(|s| s.starts_with("social:")).count(),
+        15
+    );
+    assert_eq!(entries.len(), 41 + 15);
     assert!(shelf.draft(single("builtin", 1)).is_err());
     assert!(shelf.draft(single("../escape", 1)).is_err());
     let base = shelf.revision();

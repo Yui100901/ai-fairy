@@ -1,3 +1,4 @@
+import { presentation } from '../appearance/sequence'
 import {
   LEGACY_ACTION_ALIASES, validateActionLibrary,
   type ActionId, type AtomicAction, type CompositeAction, type Step,
@@ -31,23 +32,7 @@ export const legacyKeys = new Map(Object.entries(LEGACY_ACTION_ALIASES).map(([na
 // play all mutually exclusive branches together or invoke a host command.
 export function rehearsal(action: CompositeAction, actions: Score['actions'],
   lines: Score['lines'] = {}): Score {
-  const steps: Step[] = []
-  let duration = 0
-  const visited = new Set<string>()
-  let part = action.segments[0]
-  while (part && !visited.has(part.id)) {
-    visited.add(part.id)
-    duration = part.startMs + part.durationMs
-    for (const step of part.steps) {
-      const length = Math.min(step.durationMs, part.durationMs - step.atMs)
-      if (length > 0 && ['body', 'dialogue', 'prop'].includes(step.kind)) {
-        steps.push({ ...step, atMs: part.startMs + step.atMs, durationMs: length })
-      }
-    }
-    const target = part.next?.find(edge => !edge.when)?.id
-    part = action.segments.find(s => s.id === target)
-  }
-  return { title: action.name, duration, steps, actions, lines }
+  return { title: action.name, ...presentation(action), actions, lines }
 }
 
 export function mailScore(action: CompositeAction, packs: boolean[]): Score {

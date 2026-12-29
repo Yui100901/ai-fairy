@@ -1,8 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { validateActionLibrary, type ActionId, type ActionLibrary, type ActionRule,
+import { type ActionId, type ActionLibrary, type ActionRule,
   type AtomicAction, type CompositeAction, type EntryPoint } from './actionProtocol'
-import builtinActions from './builtinActions.json'
+import { builtinLibrary } from './builtinLibrary'
 
 export interface CatalogFilter {
   sourceId?: string
@@ -35,9 +35,7 @@ export interface CatalogSnapshot { revision: number; items: CatalogItem[] }
 export interface CatalogChange { revision: number; removed?: string }
 
 function builtin(): ActionLibrary {
-  const checked = validateActionLibrary(structuredClone(builtinActions))
-  if (!checked.ok) throw new Error('内置动作库无效')
-  return checked.value
+  return structuredClone(builtinLibrary)
 }
 
 // The browser has no installed packs, custom libraries, or desktop capability
@@ -53,7 +51,11 @@ export function builtinSnapshot(filter: CatalogFilter = {}): CatalogSnapshot {
     sourceId: library.id, sourceKind: 'builtin', version: library.revision,
     actionId: atom.id, name: atom.name, tags: atom.tags, entries: atom.entries,
     slots: atom.requiredSlots ?? 1, broadcast: !!atom.broadcast, kind: 'atom', atom,
-  })).filter(item =>
+  })).concat(library.composites.map((composite): CatalogItem => ({
+    sourceId: library.id, sourceKind: 'builtin', version: library.revision,
+    actionId: composite.id, name: composite.name, tags: composite.tags, entries: composite.entries,
+    slots: composite.slots, broadcast: false, kind: 'composite', composite,
+  }))).filter(item =>
     (filter.sourceId == null || filter.sourceId === item.sourceId) &&
     (filter.actionId == null || filter.actionId === item.actionId) &&
     (filter.entry == null || item.entries.includes(filter.entry)) &&

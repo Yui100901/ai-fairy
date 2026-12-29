@@ -1,5 +1,5 @@
 {
-  "format": "ai-fairy-actions", "version": 1, "id": "builtin", "revision": 1,
+  "format": "ai-fairy-actions", "version": 1, "id": "builtin", "revision": 2,
   "atoms": [
     {"id":"core:idle","name":"待机","tags":["基础"],"entries":["demo","shortcut","rule"],"broadcast":true,"durationMs":1200,"markers":[]},
     {"id":"core:happy","name":"开心","tags":["基础"],"entries":["demo","shortcut","rule"],"broadcast":true,"durationMs":1200,"markers":[]},
@@ -22,8 +22,8 @@
     {"id":"duet:wave","name":"挥手","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
     {"id":"duet:rain","name":"被雨淋","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
     {"id":"duet:umbrella","name":"撑伞","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
-    {"id":"duet:snack","name":"偷吃零食被抓住","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
-    {"id":"duet:startle","name":"被吓一跳","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
+    {"id":"duet:snack","fallback":"core:playing","name":"偷吃零食被抓住","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
+    {"id":"duet:startle","fallback":"core:touched","name":"被吓一跳","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
     {"id":"duet:fold","name":"折纸飞机","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
     {"id":"duet:launch","name":"放飞纸飞机","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
     {"id":"duet:grind","name":"手摇磨咖啡","tags":["双宠片段"],"entries":["demo"],"broadcast":false,"durationMs":1200,"markers":[]},
