@@ -1,4 +1,4 @@
-import source from './builtinActions.json'
+import source from './builtinActions.json' with { type: 'json' }
 import social from '../social/library.json'
 import { validateActionLibrary } from './actionProtocol'
 
