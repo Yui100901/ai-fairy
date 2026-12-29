@@ -11,21 +11,22 @@ export function frameAt({ first, key, last }: Cut, position: number) {
     : key + (last - key) * (time - 500) / 500)
 }
 
-// All registered strip players prepare offscreen. Only commit their frames
-// after the slowest participant is ready, in the same browser task. Coalesce
-// manual seeks while a decoder is busy; disposal invalidates stale paints.
-export class DuetClock {
-  private tracks = new Map<Prepare, Cut>()
+// Stages prepare every required actor offscreen, then publish together in
+// one browser task. A scrub replaces the target, never queues a stale paint.
+// Wait for all decoders even after rejection: each owns a reusable buffer.
+export class StageClock {
+  private tracks = new Set<Prepare>()
   private position = 0
   private revision = 0
   private running?: Promise<void>
 
-  register(prepare: Prepare, cut: Cut) {
-    this.tracks.set(prepare, cut)
-    void this.seek(this.position)
+  constructor(private present?: (ms: number) => void) {}
+
+  register(prepare: Prepare) {
+    this.tracks.add(prepare)
+    this.revision++
     return () => {
-      this.tracks.delete(prepare)
-      this.revision++
+      if (this.tracks.delete(prepare)) this.revision++
     }
   }
 
@@ -36,18 +37,42 @@ export class DuetClock {
     return this.running
   }
 
+  dispose() {
+    this.tracks.clear()
+    this.present = undefined
+    this.revision++
+  }
+
   private async flush() {
     try {
       while (this.tracks.size) {
         const id = this.revision
-        const paints = await Promise.all(Array.from(this.tracks, ([prepare, cut]) =>
-          prepare(frameAt(cut, this.position))))
+        const paints = await Promise.allSettled(Array.from(this.tracks, prepare => prepare(this.position)))
         if (id !== this.revision) continue
-        for (const draw of paints) draw?.()
+        for (const paint of paints) if (paint.status === 'rejected') throw paint.reason
+        for (const paint of paints) if (paint.status === 'fulfilled') paint.value?.()
+        if (id === this.revision) this.present?.(this.position)
         if (id === this.revision) break
       }
     } finally {
       this.running = undefined
     }
+  }
+}
+
+// Preserve the original two-actor calibration scale and midpoint.
+export class DuetClock {
+  private stage = new StageClock()
+  private position = 0
+
+  register(prepare: Prepare, cut: Cut) {
+    const release = this.stage.register(position => prepare(frameAt(cut, position)))
+    void this.seek(this.position)
+    return release
+  }
+
+  seek(position: number) {
+    this.position = position
+    return this.stage.seek(position)
   }
 }

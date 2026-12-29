@@ -8,12 +8,22 @@ interface Strip {
   frames: number
 }
 
+export async function readStrip(packId: string, asset: Candidate, index: number, current: () => boolean) {
+  if (!current() || !Number.isInteger(index) || index < 0 || index * asset.perStrip >= asset.frameCount) return
+  const { png, frames } = await invoke<{ png: string; frames: number }>(
+    'read_pack_strip', { packId, assetId: asset.assetId, index })
+  if (!current() || !png || frames !== Math.min(asset.perStrip, asset.frameCount - index * asset.perStrip)) return
+  const bitmap = await decode(png)
+  if (current()) return { bitmap, frames }
+  bitmap.close()
+}
+
 // Buffer only the active strip and the next one. A late decode owns its own
 // bitmap until it can hand it over to the current player or close it.
 export function playStrips(packId: string, asset: Candidate,
   paint: (bitmap: ImageBitmap, frames: number, frame: number) => void,
   fallback: () => void, track?: Track, finished?: () => void) {
-  const { assetId, frameCount, fps, perStrip } = asset
+  const { frameCount, fps, perStrip } = asset
   const count = Math.ceil(frameCount / perStrip)
   const interval = 1000 / fps
   let disposed = false
@@ -26,12 +36,7 @@ export function playStrips(packId: string, asset: Candidate,
 
   async function load(index: number): Promise<Strip | undefined> {
     try {
-      const { png, frames } = await invoke<{ png: string; frames: number }>(
-        'read_pack_strip', { packId, assetId, index })
-      if (disposed || !png || frames !== Math.min(perStrip, frameCount - index * perStrip)) return
-      const bitmap = await decode(png)
-      if (!disposed) return { bitmap, frames }
-      bitmap.close()
+      return await readStrip(packId, asset, index, () => !disposed)
     } catch { /* The caller will render this asset's approved first frame. */ }
   }
 
