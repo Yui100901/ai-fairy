@@ -3,17 +3,21 @@ import type { Desktop } from '../desktop'
 // startDragging may resolve as soon as the OS takes over the pointer.
 // Prefer a local release. If the window manager swallows it, wait for
 // movement to settle. Even a stalled IPC must release the interaction lock.
-export function beginDrag(host: Desktop, done: (ok: boolean) => void) {
+export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean) => void,
+  tug?: { pointerId: number; attempt: () => void }) {
   let active = true
   let stop: (() => void) | undefined
   let quiet: number | undefined
   let accepted = false
   let released = false
+  let confirmed = false
+  const longDrag = tug && window.setTimeout(tug.attempt, 1_200)
   const limit = window.setTimeout(() => finish(false), 30_000)
 
   function cancel() {
     active = false
     window.clearTimeout(limit)
+    window.clearTimeout(longDrag)
     window.clearTimeout(quiet)
     window.removeEventListener('pointerup', release)
     stop?.()
@@ -22,10 +26,14 @@ export function beginDrag(host: Desktop, done: (ok: boolean) => void) {
   function finish(ok: boolean) {
     if (!active) return
     cancel()
-    done(ok)
+    done(ok, confirmed)
   }
   function release(event: PointerEvent) {
-    if (event.button !== 0) return
+    if (event.button !== 0 || (tug && event.pointerId !== tug.pointerId)) return
+    window.clearTimeout(longDrag)
+    // A quiet position stream is sufficient to unlock, but never grants
+    // permission to move away while the OS may still have the pointer.
+    confirmed = !event.shiftKey
     released = true
     if (accepted) finish(true)
   }

@@ -10,6 +10,7 @@ import { actionPose } from '../studio/scenes'
 import { useGroupActivity, useRandomActivity } from './groupActivity'
 import { useGroupFrames } from './groupFrames'
 import { groupLayout } from './groupLayout'
+import { useAttention, type AttentionHost } from './attention'
 import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
 import { publishMask, useHitMap } from './hitMap'
@@ -22,7 +23,7 @@ const dragDistance = 6
 interface Props { pet: Pet; host?: Desktop; recording?: boolean }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 type Panel = 'play' | 'desktop'
-type Pointer = { pointerId: number; clientX: number; clientY: number }
+type Pointer = { pointerId: number; clientX: number; clientY: number; shiftKey?: boolean }
 
 // No audio, transcripts or account data cross window boundaries. A crashed
 // recorder must never leave this pet permanently locked in listening mode.
@@ -134,6 +135,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const { message } = feedback[kind]
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
+  const attention = useAttention(host as AttentionHost | undefined, members[0]!, {
+    blocked: occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
+    compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
+  })
   const frames = members.map(({ size }, index) => {
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action }
@@ -143,7 +148,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     // The same clip started independently on two free members is at two
     // different times. Only idle and common window cues can share that clock.
     const timeline = free && !cue && !live && !recording && action !== 'idle' ? play.turn : undefined
-    return { size, pose: cue ? 'happy' as const : live?.pose ?? pose,
+    return { size, gaze: action === 'idle' ? attention.gaze : undefined, pose: cue ? 'happy' as const : live?.pose ?? pose,
       action: cue?.action ?? live?.action ?? action, timeline }
   })
   const [failures, setFailures] = useState(() => new Map<() => void, string>())
@@ -241,17 +246,19 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
   }, [interaction])
 
-  function drag(fromMenu = false, member = selected) {
+  function drag(fromMenu = false, member = selected, pointerId?: number) {
     if (!host || occupied || (menu && !fromMenu) || dragging.current) return
     setHovered(false)
     firstClick.current = null
     play('drag')
     setError(false)
-    dragging.current = beginDrag(host, ok => {
+    const escape = pointerId === undefined || fromMenu ? undefined : attention.escape
+    dragging.current = beginDrag(host, (ok, confirmed) => {
       dragging.current = undefined
       if (!ok) fail()
-      play(ok ? 'land' : 'idle', undefined, member)
-    })
+      const away = escape?.release(ok && confirmed)
+      play(away ? 'escape' : ok ? 'land' : 'idle', undefined, member)
+    }, escape && pointerId !== undefined ? { pointerId, attempt: escape.attempt } : undefined)
   }
 
   function toggle(index = 0, byKey = false) {
@@ -294,7 +301,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       onContextMenu={event => { event.preventDefault(); toggle() }}
       style={{ width, height, '--member-x': anchor.left + anchor.size / 2 + 'px',
         '--member-y': anchor.top + anchor.size / 2 + 'px' } as CSSProperties}>
-      <div className="fairy-stage" style={{ height: height - 36 }}>
+      <div className="fairy-stage" data-tug={attention.escape?.struggling || undefined} style={{ height: height - 36 }}>
         {members.map(({ left, top, size }, index) => (
           <button type="button" key={images[index]?.key ?? index} className="touch" data-member={index}
             style={{ left, top, width: size, height: size }}
@@ -306,7 +313,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               toggle(index)
             }}
             disabled={occupied || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
-            aria-description="拖动移动，双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
+            aria-description="拖动移动，按住 Shift 拖动不会挣脱。双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
             onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
             onMouseLeave={() => setHovered(false)}
             onPointerDown={event => {
@@ -318,14 +325,15 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 return
               }
               const { clientX, clientY, pointerId } = event
-              origin.current = { clientX, clientY, pointerId }
+              origin.current = { clientX, clientY, pointerId, shiftKey: event.shiftKey }
               event.currentTarget.setPointerCapture?.(pointerId)
             }}
             onPointerMove={event => {
               if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
+              const force = event.shiftKey || origin.current?.shiftKey
               origin.current = null
               suppressed.current = true
-              drag(false, index)
+              drag(false, index, force ? undefined : event.pointerId)
             }}
             onPointerCancel={() => {
               firstClick.current = null
@@ -361,6 +369,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               chat(index)
             }}>
             {images[index]}
+            {attention.typing && (!free || index === 0) && plays[index]!.kind === 'idle' &&
+              <span aria-hidden="true" className="fairy-keyboard" />}
             {!menu && !cue && !live && feedback[plays[index]!.kind].toy &&
               <i key={plays[index]!.turn} aria-hidden="true" className={'fairy-toy fairy-' + plays[index]!.kind} />}
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
@@ -368,7 +378,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         ))}
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
-            message || (failed || error ? '请回主窗口' : idleHint))))}</div>
+            attention.escape?.struggling ? '扭一扭，想溜走…' : message || (failed || error ? '请回主窗口' : idleHint))))}</div>
       </div>
       {host && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}

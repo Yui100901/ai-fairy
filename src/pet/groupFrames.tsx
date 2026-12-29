@@ -1,13 +1,14 @@
 import { useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react'
 import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
 import { Fairy } from '../appearance/Fairy'
-import type { Pose } from '../appearance/actions'
+import type { Gaze, Pose } from '../appearance/actions'
 import { painted } from '../appearance/frameMeter'
 import type { Visual } from '../profiles/model'
 
 interface Frame {
   size: number
   pose: Pose
+  gaze?: Gaze
   action: string
   // Different per-member visual states cannot share a player.
   expression?: string
@@ -82,7 +83,7 @@ function Source({ visual, frame, slot, report }: {
     instanceId={visual.id} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
-    pose={pose} action={action} onPaint={slot.paint} onInvalidate={slot.reset} />
+    pose={pose} gaze={frame.gaze} action={action} onPaint={slot.paint} onInvalidate={slot.reset} />
 }
 
 // The key follows the player, not its current button. Moving the largest

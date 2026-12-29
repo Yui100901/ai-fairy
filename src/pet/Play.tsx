@@ -19,7 +19,7 @@ export function shortcuts(ids?: string[]): Shortcut[] {
     Object.hasOwn(choices, id)).slice(0, maxShortcuts)
 }
 
-export type Activity = Shortcut | 'idle' | 'drag' | 'land' | 'body' | 'chat' | 'record'
+export type Activity = Shortcut | 'idle' | 'drag' | 'escape' | 'land' | 'body' | 'chat' | 'record'
 type Feedback = { pose: Pose; action: string; message: string; ms?: number; toy?: boolean }
 export const feedback: Record<Activity, Feedback> = {
   idle: { pose: 'idle', action: 'idle', message: '' },
@@ -33,6 +33,7 @@ export const feedback: Record<Activity, Feedback> = {
   bubble: { pose: 'listening', action: 'talking', message: '咕噜咕噜…', ms: 2800, toy: true },
   star: { pose: 'happy', action: 'done', message: '摘到一颗星！', ms: 2700, toy: true },
   drag: { pose: 'happy', action: 'dragging', message: '飞起来啦！' },
+  escape: { pose: 'happy', action: 'moving', message: '溜啦！', ms: 900 },
   land: { pose: 'happy', action: 'happy', message: '安全着陆！', ms: 900 },
   body: { pose: 'idle', action: 'idle', message: '双击身体可聊天', ms: 1800 },
   chat: { pose: 'idle', action: 'idle', message: '已在小屋打开对话', ms: 2200 },

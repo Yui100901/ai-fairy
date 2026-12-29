@@ -292,3 +292,49 @@
 @media (prefers-reduced-motion: reduce) {
   .fairy-toy { animation: none; }
 }
+
+/* This prop is visual only. The original canvas retains its exact hit map. */
+.fairy-keyboard {
+  position: absolute;
+  pointer-events: none;
+  left: 22%;
+  width: 56%;
+  height: 15%;
+  bottom: 7%;
+  border: 2px solid #354664;
+  border-radius: 12% / 30%;
+  box-shadow: 0 3px #354664;
+  transform: perspective(90px) rotateX(18deg);
+  background:
+    linear-gradient(#fff 0 0) bottom 14% center / 36% 22% no-repeat,
+    repeating-linear-gradient(90deg, #93afcb 0% 2%, transparent 2% 10%),
+    repeating-linear-gradient(#93afcb 0% 9%, #eaf6ff 9% 33.33%);
+}
+.fairy-keyboard::before, .fairy-keyboard::after {
+  content: '';
+  position: absolute;
+  left: 13%;
+  width: 23%;
+  aspect-ratio: 1.25;
+  bottom: 60%;
+  border: 2px solid #354664;
+  border-radius: 50% 50% 38% 38%;
+  background: radial-gradient(ellipse at 50% 70%, #ffb6be 18%, transparent 20%), #fffdf2;
+  animation: fairy-tap .32s ease-in-out infinite;
+}
+.fairy-keyboard::after { left: 64%; animation-delay: -.16s; }
+@keyframes fairy-tap {
+  0%, 100% { transform: translateY(-15%) rotate(-6deg); }
+  53% { transform: translateY(51%) rotate(6deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fairy-keyboard { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fairy-stage[data-tug] canvas { animation: fairy-wriggle .29s ease-in-out 4; }
+}
+@keyframes fairy-wriggle {
+  25% { transform: rotate(5deg) translateX(2%); }
+  75% { transform: rotate(-5deg) translateX(-2%); }
+}
