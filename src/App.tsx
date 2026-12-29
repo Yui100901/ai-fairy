@@ -31,6 +31,7 @@ import type { AttentionHost } from './pet/attention'
 import { useTypingPulse } from './pet/typing'
 import { zoneAt } from './pet/gesture'
 import type { PetId } from './preview/model'
+import { Gathering } from './play/Gathering'
 import { Welcome } from './play/Welcome'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
@@ -217,6 +218,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
   const [rosterWizard, setRosterWizard] = useState(false)
+  const [playPanel, setPlayPanel] = useState<'gather'>()
   const [groupsOpen, setGroupsOpen] = useState(false)
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
@@ -272,17 +274,24 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     return state.sleeping || state.reaction || !!current[id] || speech.speaking === id
   }).map(p => p.id)
   const paper = usePaper(pets, windows.open,
-    studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
+    !!playPanel || studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
   const studio = profiles.snapshot.studio ?? emptyStudio
   const blocked = pets.filter(({ id }) => {
     const { state } = previews[id]!
     return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || work.effects[id] || speech.speaking === id
   }).map(p => p.id)
+  const lifeConfig = life.value?.config
+  const playBlocked = muted || !!paper.ball || (!!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now())
+  useEffect(() => { if (playBlocked) setPlayPanel(undefined) }, [playBlocked])
+  const players = {
+    pets: pets.filter(p => !occupied.includes(p.id) && !work.effects[p.id] && !lifeConfig?.pets[p.id]?.paused),
+    open: windows.open, reduced: lifeConfig?.reduced, close: () => setPlayPanel(undefined),
+  }
   const packs = usePackPresets(pets, host?.studio)
   const lines = useLines({
     presets: packs.presets,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
-    muted: muted || !!paper.ball, busy: busy || profiles.loading || packs.loading,
+    muted: muted || !!paper.ball || !!playPanel, busy: busy || profiles.loading || packs.loading,
   })
   return (
     <main className="workbench">
@@ -304,6 +313,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           <button className="group-control" aria-haspopup="dialog" disabled={!canEdit || busy || recording}
             onClick={() => setRosterOpen('import')}>导入 GLB / VRM 或角色包</button>}
         {paper.button}
+        {!!pets.length && <button className="group-control" aria-haspopup="dialog"
+          disabled={playBlocked || busy} onClick={() => setPlayPanel('gather')}>叫大家过来</button>}
         {host?.studio && host.profiles?.editStudio && <button className="group-control"
           aria-haspopup="dialog" disabled={!canEdit || busy || recording}
           onClick={() => setStudioOpen(true)}>精灵工作台</button>}
@@ -316,12 +327,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
       </div>
       <ConfigNotice {...profiles} />
-      <CoveredPreviews.Provider value={studioOpen || !!editing}>
+      <CoveredPreviews.Provider value={!!playPanel || studioOpen || !!editing}>
       {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
         edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host}
         startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
       </CoveredPreviews.Provider>
-      <CoveredPreviews.Provider value={studioOpen || !!editing || rosterWizard}>
+      <CoveredPreviews.Provider value={!!playPanel || studioOpen || !!editing || rosterWizard}>
       {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
         open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
@@ -409,6 +420,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
       </CoveredPreviews.Provider>
+      {!playBlocked && playPanel === 'gather' && <Gathering {...players} />}
       {studioOpen && <FairyStudio create={profiles.create} patch={profiles.patch} studio={studio} pets={pets} api={host?.studio}
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}

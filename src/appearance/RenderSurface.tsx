@@ -8,6 +8,7 @@ export interface SurfaceProps extends VisualInput {
   registry: Registry
   size: number
   listen?: boolean
+  still?: boolean
   onNotice?: (message: string) => void
   onModelFailure?: (reason: string) => void
   onPaint?: (canvas: HTMLCanvasElement) => void
@@ -86,7 +87,7 @@ export function RenderSurface(props: SurfaceProps) {
       const show = visible && !suspended && !document.hidden && !(value.covered && value.packId)
       if (!show) controller.visible(false)
       if (!value.listen || value.purpose !== 'wardrobe') controller.listen(false)
-      controller.update(value, { size: value.size, dpr, reduced: !!reduced?.matches })
+      controller.update(value, { size: value.size, dpr, reduced: !!value.still || !!reduced?.matches })
       if (show) controller.visible(true)
       if (value.listen && value.purpose === 'wardrobe') controller.listen(true)
     }
