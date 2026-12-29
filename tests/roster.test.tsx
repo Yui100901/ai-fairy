@@ -6,7 +6,7 @@ import type { Desktop } from '../src/desktop'
 import { usePaper } from '../src/play/Paper'
 import { isPetId } from '../src/preview/model'
 import { defaults, shortId, type Profile, type ProfileApi, type Snapshot } from '../src/profiles/model'
-import { previewRoster } from '../src/profiles/roster'
+import { previewRoster } from '../src/profiles/previewRoster'
 import { addressBook, resolveAddress } from '../src/voice/address'
 
 beforeEach(() => {

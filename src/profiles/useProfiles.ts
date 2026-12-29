@@ -4,7 +4,7 @@ import type { Change, TtsConfig } from '../voice/tts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { dshPet, isBuiltin, type Pet } from '../preview/model'
 import { defaults, type CreatePet, type GroupEdit, type Patch, type Profile, type ProfileApi, type Recovery, type RosterEdit, type Snapshot, type Visual } from './model'
-import { previewRoster } from './roster'
+import { previewRoster } from './previewRoster'
 
 // Resolve only the most recent read. Subscribe before the first read so a
 // change while the webview is loading cannot be missed.
