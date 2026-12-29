@@ -1,8 +1,8 @@
 import { useEffect, type RefObject } from 'react'
 import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
-import { hitThreshold, inside } from './gesture'
-import { getFrame } from '../appearance/frame'
+import { inside } from './gesture'
+import { getFrame, hitThreshold } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
 interface Box { left: number; top: number; width: number; height: number }
@@ -12,6 +12,7 @@ interface Box { left: number; top: number; width: number; height: number }
 function addCanvas(mask: Uint8Array, width: number, height: number, canvas: Box,
   image?: Pixels, frame?: RenderFrame) {
   if (!canvas.width || !canvas.height) return
+  const rect = frame?.rect
   const right = Math.min(width, Math.ceil(canvas.left + canvas.width))
   const bottom = Math.min(height, Math.ceil(canvas.top + canvas.height))
   for (let y = Math.max(0, Math.floor(canvas.top)); y < bottom; y++) {
@@ -20,7 +21,7 @@ function addCanvas(mask: Uint8Array, width: number, height: number, canvas: Box,
     const row = image ? Math.floor(v * image.height) * image.width : 0
     for (let x = Math.max(0, Math.floor(canvas.left)); x < right; x++) {
       const u = (x + 0.5 - canvas.left) / canvas.width
-      if (u < 0 || u >= 1 || (frame && !inside(frame.rect, u, v))) continue
+      if (u < 0 || u >= 1 || (rect && !inside(rect, u, v))) continue
       const alpha = image ? image.data[(row + Math.floor(u * image.width)) * 4 + 3]! : frame!.alphaAt(u, v)
       if (alpha >= hitThreshold) mask[y * width + x] = 1
     }
@@ -68,6 +69,25 @@ export function readMask(element: HTMLElement) {
   return spans(mask, width, height)
 }
 
+// Keep one native write in flight per window. A slow update from a previous
+// layout must not finish after the current mask. Discard intermediate frames.
+interface Write { rows: number[][]; failed: () => void }
+const writes = new WeakMap<Desktop, Write>()
+
+export async function publishMask(host: Desktop, rows: number[][], failed: () => void) {
+  if (!host.setMask) return
+  const pending = writes.has(host)
+  let next: Write | undefined = { rows, failed }
+  writes.set(host, next)
+  if (pending) return
+  while (next) {
+    try { await host.setMask(next.rows) }
+    catch { if (writes.get(host) === next) next.failed() }
+    if (writes.get(host) === next) writes.delete(host)
+    next = writes.get(host)
+  }
+}
+
 export function useHitMap(
   host: Desktop | undefined,
   root: RefObject<HTMLElement | null>,
@@ -77,17 +97,21 @@ export function useHitMap(
 ) {
   useEffect(() => {
     if (!host?.setMask || compatible) return
+    let live = true
     let frame = 0
+    const send = (rows: number[][]) => {
+      if (live) void publishMask(host, rows, () => { if (live) reportFailure() })
+    }
     const sample = () => {
-      if (frame || document.hidden) return
+      if (!live || frame || document.hidden) return
       frame = requestAnimationFrame(() => {
         frame = 0
-        if (!root.current || document.hidden) return
+        if (!live || !root.current || document.hidden) return
         try {
-          void host.setMask!(readMask(root.current)).catch(reportFailure)
+          send(readMask(root.current))
         } catch {
           // Never keep a stale cut-out if the current frame can't be read.
-          void host.setMask!([]).catch(reportFailure)
+          send([])
         }
       })
     }
@@ -95,7 +119,7 @@ export function useHitMap(
       if (!document.hidden) return sample()
       cancelAnimationFrame(frame)
       frame = 0
-      void host.setMask!([]).catch(reportFailure)
+      send([])
     }
     sample()
     const element = root.current
@@ -103,6 +127,7 @@ export function useHitMap(
     window.addEventListener('resize', sample)
     document.addEventListener('visibilitychange', visibility)
     return () => {
+      live = false
       cancelAnimationFrame(frame)
       element?.removeEventListener('fairy-frame-ready', sample)
       window.removeEventListener('resize', sample)

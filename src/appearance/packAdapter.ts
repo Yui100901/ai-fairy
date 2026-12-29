@@ -4,7 +4,7 @@ import { displayOrder } from './model3d'
 import { playModel } from './modelPlayer'
 import { canvasFrame } from './frame'
 import { decode, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
-import type { Adapter, Player, RenderContext } from './renderer'
+import type { Adapter, ModelUpdate, Player, RenderContext } from './renderer'
 import { playStrips } from './strips'
 import { playSound, playVideo } from './video'
 
@@ -173,21 +173,29 @@ export const packAdapter: Adapter = {
   start(ctx) {
     loading(ctx.canvas)
     let player: Player | undefined
+    let latest: ModelUpdate = ctx
     let listening = false
     async function load() {
       const { packId, action } = ctx
       if (!packId) throw new Error('未选择形象')
       const plan = ctx.plan ?? await resolveAction(packId, action)
       if (!ctx.current()) return
-      const flat = (reason = '') => {
+      const flat = async (reason = '') => {
         if (!ctx.current()) return
-        if (plan.candidates.length) {
-          const host = reason ? { ...ctx, notice: (message: string) => ctx.notice(reason + '已使用二维形象。' + message) } : ctx
-          if (reason) host.notice('')
-          player = play(host, packId, plan, choose(ctx, plan))
+        // A live scene can outlast its original action, size and screen.
+        // Re-resolve the current static pose only if its request has changed.
+        const currentPlan = !ctx.plan && latest.action !== action ? await resolveAction(packId, latest.action) : plan
+        if (!ctx.current()) return
+        const visual = { ...ctx, ...latest }
+        if (currentPlan.candidates.length) {
+          if (reason) {
+            visual.notice = message => ctx.notice(reason + '已使用二维形象。' + message)
+            visual.notice('')
+          }
+          player = play(visual, packId, currentPlan, choose(ctx, currentPlan))
           player.listen?.(listening)
-        } else if (plan.posterAvailable) {
-          void poster(ctx, packId, plan, reason)
+        } else if (currentPlan.posterAvailable) {
+          void poster(visual, packId, currentPlan, reason)
         } else ctx.fail(reason + '已显示内置形象。')
       }
       if (displayOrder(plan, packId, ctx.modelSettings)[0] === '3d') {
@@ -196,14 +204,17 @@ export const packAdapter: Adapter = {
         player = playModel(ctx, packId, plan, reason => {
           ctx.selection.modelFailure = reason
           queueMicrotask(() => {
-            try { flat(reason) } catch { ctx.fail(reason + '已显示内置形象。') }
+            void flat(reason).catch(() => ctx.fail(reason + '已显示内置形象。'))
           })
         })
-      } else flat()
+      } else return flat()
     }
     void load().catch(() => ctx.fail('本地形象无法显示，可重新导入或选择其他图片。'))
     return {
-      update: next => player?.update?.(next) ?? false,
+      update(next) {
+        latest = next
+        return player?.update?.(next) ?? false
+      },
       listen(value) {
         listening = value
         player?.listen?.(value)

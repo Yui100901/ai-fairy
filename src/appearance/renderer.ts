@@ -127,7 +127,11 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         canvas, appearance, pose, selection, current, fail, signal: abort.signal,
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
         action: standard(action, pose),
-        invalidate() { if (current()) events.invalidate() },
+        invalidate() {
+          if (!current()) return
+          ready = false
+          events.invalidate()
+        },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
         modelSettings: kind === 'pack' && input.modelSettings?.packId === packId ? input.modelSettings : undefined,

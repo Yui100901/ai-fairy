@@ -1,9 +1,8 @@
 import type { RenderFrame } from '../appearance/frame'
 import type { Region } from '../appearance/pack'
-import { getFrame } from '../appearance/frame'
+import { getFrame, hitThreshold } from '../appearance/frame'
 
 export type Zone = Region['id']
-export const hitThreshold = 24
 
 function region(r: Region) {
   return r && (r.id === 'head' || r.id === 'body') &&

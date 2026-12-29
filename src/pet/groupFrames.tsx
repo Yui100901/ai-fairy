@@ -11,6 +11,7 @@ interface Frame {
   action: string
   // Different per-member visual states cannot share a player.
   expression?: string
+  timeline?: number
 }
 
 function clear(copy: HTMLCanvasElement | null) {
@@ -49,12 +50,15 @@ function channel(id: number) {
       latest = frame
       for (const copy of copies) copyFrame(frame, copy)
     },
+    sync() {
+      // Run after all source layout updates. A new copy may attach before a
+      // source moves or resizes, while the previous frame is still published.
+      if (!latest || !source?.isConnected || document.hidden) return
+      for (const copy of copies) if (getFrame(copy) !== latest) copyFrame(latest, copy)
+    },
     attach(copy: HTMLCanvasElement | null) {
       if (!copy) return
       copies.add(copy)
-      // A still image may never paint again. Never sample an empty source.
-      if (latest && source?.isConnected && !document.hidden) copyFrame(latest, copy)
-      else clear(copy)
       return () => {
         copies.delete(copy)
         clear(copy)
@@ -80,8 +84,8 @@ export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject
   const active = useRef(new Map<string, Channel>())
   const pool = useRef<Channel[]>([])
   const sources = new Map<string, number>()
-  const keys = frames.map(({ action, pose, size, expression }, index) => {
-    const key = JSON.stringify([action, pose, expression])
+  const keys = frames.map(({ action, pose, size, expression, timeline }, index) => {
+    const key = JSON.stringify([action, pose, expression, timeline])
     const previous = sources.get(key)
     if (previous === undefined || (!hidden.has(index) &&
         (hidden.has(previous) || frames[previous]!.size < size))) sources.set(key, index)
@@ -95,9 +99,16 @@ export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject
   }
   while (pool.current.length < sources.size) pool.current.push(channel(pool.current.length))
   const reserved = new Set(slots.values())
-  const free = pool.current.filter(slot => !reserved.has(slot))
+  // When timelines converge the surviving player need not be slot zero.
+  // On its next action, reuse a mounted scene before reviving an idle slot.
+  const mounted = new Set(active.current.values())
+  const free = [...mounted, ...pool.current.filter(slot => !mounted.has(slot))]
+    .filter(slot => !reserved.has(slot))
   for (const key of sources.keys()) if (!slots.has(key)) slots.set(key, free.shift()!)
-  useLayoutEffect(() => { active.current = slots })
+  useLayoutEffect(() => {
+    active.current = slots
+    for (const slot of slots.values()) slot.sync()
+  })
   useLayoutEffect(() => {
     const hide = () => {
       if (document.hidden) for (const slot of active.current.values()) slot.reset()
