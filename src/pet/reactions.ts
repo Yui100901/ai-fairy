@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type RefObject } from 'react'
 import { workPoses, type WorkAction } from '../work/model'
 import type { ChatActivity } from '../panels/chat/ChatPanel'
 import type { Level, QuotaItem } from '../quota/api'
@@ -113,7 +113,7 @@ export function useReactionDisplay(
   }, [id, revision, current, visible])
 }
 
-export function useWindowReaction(pet: Visual, blocked: boolean) {
+export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?: RefObject<boolean>) {
   const [current, setCurrent] = useState<Reaction>()
   const { id, revision } = pet
   useEffect(() => {
@@ -126,6 +126,9 @@ export function useWindowReaction(pet: Visual, blocked: boolean) {
       if (!active || document.hidden || data?.id !== id || data.revision !== revision) return
       if (data.action === 'clear') setCurrent(undefined)
       else if (typeof data.action === 'string' && Object.hasOwn(reactions, data.action)) {
+        // A companion's optional reply must never displace a live desktop
+        // reservation, even when the main workbench still sees an idle card.
+        if (data.action.startsWith('buddy-') && companionBusy?.current) return
         const percent = Number.isFinite(data.percent) && data.percent >= 0 && data.percent <= 100
           ? data.percent : undefined
         setCurrent({ action: data.action, percent })
@@ -138,7 +141,7 @@ export function useWindowReaction(pet: Visual, blocked: boolean) {
       active = false
       bus.close()
     }
-  }, [id, revision, blocked])
+  }, [id, revision, blocked, companionBusy])
 
   useEffect(() => {
     if (!current) return

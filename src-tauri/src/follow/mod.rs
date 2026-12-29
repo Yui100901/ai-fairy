@@ -61,6 +61,14 @@ fn main_only(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+// Surface only the effective mute bit to pets. Presence stays in the workbench.
+pub(crate) fn muted(app: &AppHandle) -> bool {
+    app.try_state::<Service>().is_none_or(|service| {
+        let state = service.lock();
+        state.quiet || state.fullscreen
+    })
+}
+
 fn snapshot(app: &AppHandle) -> Snapshot {
     let autostart = app.autolaunch().is_enabled().ok();
     let service = app.state::<Service>();
@@ -113,6 +121,7 @@ pub(crate) fn change_quiet(app: &AppHandle, enabled: Option<bool>) {
         let quiet = service.lock().quiet;
         let _ = item.set_checked(quiet);
     }
+    let _ = app.emit("desktop-life-changed", ());
     // A workbench change already returns the snapshot to its caller.
     if enabled.is_none() {
         let _ = app.emit_to("main", "follow-changed", ());
@@ -260,7 +269,7 @@ async fn poll(app: &AppHandle) -> Option<Instant> {
         service.wake.notify_one();
         return None;
     }
-    let (updates, changed, deadline) = {
+    let (updates, changed, fullscreen_changed, deadline) = {
         let mut state = service.lock();
         state.policy.bind(&sampled);
         let sessions = app.state::<ai_fairy::session::Sessions>();
@@ -268,15 +277,24 @@ async fn poll(app: &AppHandle) -> Option<Instant> {
         let (running, updates) = state
             .policy
             .changes(running, fullscreen, now, |id| sessions.busy(id));
-        let changed = running != state.running || fullscreen != state.fullscreen;
+        let fullscreen_changed = fullscreen != state.fullscreen;
+        let changed = running != state.running || fullscreen_changed;
         state.running = running;
         state.fullscreen = fullscreen;
-        (updates, changed, state.policy.next_departure(now))
+        (
+            updates,
+            changed,
+            fullscreen_changed,
+            state.policy.next_departure(now),
+        )
     };
     for (id, visible) in updates {
         if desktop::apply_visibility(app, &id, visible).is_ok() {
             service.lock().policy.applied(&id, visible);
         }
+    }
+    if fullscreen_changed {
+        let _ = app.emit("desktop-life-changed", ());
     }
     if changed {
         let _ = app.emit_to("main", "follow-changed", ());

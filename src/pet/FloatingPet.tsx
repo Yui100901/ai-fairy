@@ -12,6 +12,7 @@ import { useGroupActivity, useRandomActivity } from './groupActivity'
 import { useGroupFrames } from './groupFrames'
 import { groupLayout } from './groupLayout'
 import { useAttention, type AttentionHost } from './attention'
+import { useCaress } from './caress'
 import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
 import { publishMask, useHitMap } from './hitMap'
@@ -127,9 +128,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const dragging = useRef<(() => void) | undefined>(undefined)
   const firstMember = useRef<number | undefined>(undefined)
   const kind = recording ? 'record' : activity.kind
+  const stroking = kind === 'pat' || kind === 'tickle'
   const occupied = hidden || kind === 'drag' || kind === 'record'
-  const cue = usePaperCue(pet.id, menu || hidden || kind !== 'idle')
-  const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (kind !== 'idle' && kind !== 'chat'))
+  const cue = usePaperCue(pet.id, menu || hidden || (!stroking && kind !== 'idle'))
+  const companionBusy = useRef(true)
+  const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
   const { cue: line, gesture } = useWindowLines(visual, !!host, occupied || menu || !!cue || !!live ||
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, compatible, original: members[0]!,
@@ -142,6 +145,15 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
     blocked: life.reserved || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
+  })
+  const handFree = !menu && !hidden && !cue && !live && !line && !life.reserved && !failed && !error
+  const caress = useCaress(attention.caress && handFree && kind === 'idle' && plays[0]!.kind === 'idle', interaction)
+  useLayoutEffect(() => {
+    if (stroking && (!attention.caress || !handFree)) activity.play('idle', 0)
+  }, [stroking, attention.caress, handFree, activity.play])
+
+  useLayoutEffect(() => {
+    companionBusy.current = life.reserved || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
   const frames = members.map(({ size }, index) => {
     if (line && (!free || line.member === index)) {
@@ -175,8 +187,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index) => {
-    if (next === 'head' && !member) life.head()
-    gesture(next, member)
+    if ((next === 'head' || next === 'pat') && !member) life.head()
+    if (next !== 'pat' && next !== 'tickle') gesture(next, member)
     activity.play(next, index)
     setPanel(undefined)
   }, [activity.play, gesture, life.head])
@@ -322,7 +334,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             aria-description="拖动移动，按住 Shift 拖动不会挣脱。双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
             onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
             onMouseLeave={() => setHovered(false)}
+            onPointerLeave={caress.reset}
             onPointerDown={event => {
+              caress.reset()
               if (event.button !== 0 || !event.isPrimary) return
               suppressed.current = !hit(event)
               origin.current = null
@@ -335,6 +349,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               event.currentTarget.setPointerCapture?.(pointerId)
             }}
             onPointerMove={event => {
+              if (!index && !origin.current) {
+                const stroke = caress.move(event)
+                if (stroke) play(stroke, 0)
+              }
               if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
               const force = event.shiftKey || origin.current?.shiftKey
               origin.current = null
@@ -342,6 +360,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               drag(false, index, force ? undefined : event.pointerId)
             }}
             onPointerCancel={() => {
+              caress.reset()
               firstClick.current = null
               origin.current = null
               suppressed.current = true

@@ -32,6 +32,18 @@ const pick = (label: string, value: string) => fireEvent.change(screen.getByLabe
 const click = (name: string) => fireEvent.click(screen.getByText(name))
 const submit = async () => { await act(async () => { click('保存互动设置') }) }
 
+it('opts each pet into local strokes separately from gaze and movement', async () => {
+  const { save, value } = setup()
+  expect(screen.getByLabelText<HTMLInputElement>('轻抚与挠痒').checked).toBe(false)
+  click('轻抚与挠痒')
+  pick('精灵偏好', pets[1]!.id)
+  expect(screen.getByLabelText<HTMLInputElement>('轻抚与挠痒').checked).toBe(false)
+  await submit()
+  expect(save).toHaveBeenCalledWith({
+    ...value.config, pets: { [pets[0]!.id]: { ...standard, caress: true } },
+  })
+})
+
 it('keeps independent choices across pet switches and never grants movement through a capability', async () => {
   const { save, value } = setup()
   expect(screen.queryByText('会飞')).toBeNull()
@@ -130,4 +142,18 @@ it('offers desktop rhythm only with Windows support, independently of in-app typ
     [pets[0]!.id]: { ...standard, desktopRhythm: true },
     [pets[1]!.id]: { ...standard, typing: true },
   })
+})
+
+it('shows the first successful handoff with its original roles after changing the selected pet', () => {
+  const { value, rerender } = setup()
+  const record = value.pairs[0]!
+  rerender({ pairs: [{ ...record, cards: [{ day: 20261229, event: 'paper', reversed: true }] }] })
+  click('伙伴纪念卡 · 1 张')
+  expect(screen.getByText('2026.12.29 · 第一次传纸团')).toBeTruthy()
+  const text = pets[1]!.name + ' 接住了 ' + pets[0]!.name + ' 的纸团'
+  expect(screen.getByText(text)).toBeTruthy()
+  pick('精灵偏好', pets[1]!.id)
+  expect(screen.getByText(text)).toBeTruthy()
+  rerender({ pairs: [] })
+  expect(screen.queryByText(text)).toBeNull()
 })

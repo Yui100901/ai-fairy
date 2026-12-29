@@ -5,6 +5,7 @@ import type { Gaze } from '../appearance/actions'
 // The host supplies effective permissions and local CSS coordinates only.
 // No samples are stored in the visual profile, a log, or a shared frame.
 export interface Attention {
+  caress?: boolean
   gaze: boolean
   flee: boolean
   typing: boolean
@@ -156,5 +157,5 @@ export function useAttention(host: AttentionHost | undefined, member: Member, st
   const typing = useTypingEcho(idle && !!(input?.typing || input?.desktopRhythm), input?.typingPulse, !!input?.typing)
   const allowEscape = motion && (idle || !!state.dragging) && !state.grouped && !state.compatible && !!input?.escape
   const escape = useEscape(allowEscape, state.revision, host?.evade)
-  return { gaze, typing, escape: allowEscape ? escape : undefined }
+  return { gaze, typing, caress: motion && !!input?.caress && !state.compatible, escape: allowEscape ? escape : undefined }
 }

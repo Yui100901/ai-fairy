@@ -26,6 +26,8 @@ pub(super) struct Preferences {
     #[serde(default)]
     pub desktop_rhythm: bool,
     pub escape: bool,
+    #[serde(default)]
+    pub caress: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,6 +159,16 @@ mod tests {
         next.exclusions.clear();
         next.pause_until = 1800;
         assert!(base.global_change(&next));
+    }
+
+    #[test]
+    fn legacy_pets_do_not_enable_strokes() {
+        let mut value = serde_json::to_value(Preferences::default()).unwrap();
+        value.as_object_mut().unwrap().remove("caress");
+        let old: Preferences = serde_json::from_value(value.clone()).unwrap();
+        assert!(!old.caress);
+        value["caress"] = true.into();
+        assert!(serde_json::from_value::<Preferences>(value).unwrap().caress);
     }
 
     #[test]

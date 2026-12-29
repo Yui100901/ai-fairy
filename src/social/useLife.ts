@@ -7,7 +7,7 @@ import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
 import { perform, type Cue } from './scene'
 
-type Mine = { prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
+type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = { beat?: boolean; now: number; cue: Cue | null; walking: boolean; pointer: [number, number] | null }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix'
@@ -26,7 +26,7 @@ function sameFields<T extends object>(a: T | null, b: T | null) {
 }
 
 function sameMine(a: Mine, b: Mine) {
-  return a.social === b.social && a.reduced === b.reduced && a.pauseUntil === b.pauseUntil &&
+  return a.muted === b.muted && a.social === b.social && a.reduced === b.reduced && a.pauseUntil === b.pauseUntil &&
     sameFields(a.prefs, b.prefs) && sameFields(a.ability, b.ability)
 }
 
@@ -193,6 +193,7 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
 
   const cursor = physical && reply?.pointer
   const attention: AttentionHost | undefined = enabled ? { attention: {
+    caress: !!(physical && !settings.muted && prefs?.caress),
     desktopRhythm: !!(physical && prefs?.desktopRhythm),
     typingPulse: physical && prefs?.desktopRhythm && reply?.beat ? reply.now : undefined,
     gaze: !!(physical && prefs?.gaze), typing: !!(on && !settings.reduced && prefs?.typing),

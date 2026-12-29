@@ -6,7 +6,7 @@ mod settings;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
 use ai_fairy::{
-    bonds::{Book, Event},
+    bonds::{Book, Event, Keepsake},
     social::{Engine, Member, Mode},
 };
 use serde::{Deserialize, Serialize};
@@ -192,6 +192,7 @@ struct Pair {
     score: u8,
     paused: bool,
     recent: Vec<Event>,
+    cards: Vec<Keepsake>,
 }
 
 #[tauri::command]
@@ -209,6 +210,7 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
             score: p.score,
             paused: p.paused,
             recent: p.recent.clone(),
+            cards: p.cards.clone(),
         })
         .collect();
     Ok(Snapshot {
@@ -290,6 +292,7 @@ pub(crate) async fn manage_pair(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Mine {
+    muted: bool,
     prefs: Preferences,
     ability: Option<Ability>,
     pause_until: i64,
@@ -304,10 +307,12 @@ pub(crate) fn my_life(window: WebviewWindow) -> Result<Mine, String> {
         .social_identity(owner)
         .ok_or("精灵已失效")?;
     let id = owner.as_str();
+    let muted = crate::follow::muted(window.app_handle());
     let state = window.state::<Life>();
     let state = state.lock().unwrap();
     let c = &state.config;
     Ok(Mine {
+        muted,
         prefs: Preferences {
             desktop_rhythm: cfg!(target_os = "windows") && c.prefs(id).desktop_rhythm,
             ..c.prefs(id)

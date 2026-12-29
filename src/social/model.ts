@@ -6,7 +6,7 @@ export interface Preferences {
   paused: boolean; fixed: boolean; initiate: boolean; respond: boolean
   temperament: 'calm' | 'playful' | 'shy' | 'brave'
   move: boolean; wander: boolean; contact: boolean; lift: boolean; threat: boolean
-  gaze: boolean; flee: boolean; typing: boolean; desktopRhythm: boolean; escape: boolean
+  caress: boolean; gaze: boolean; flee: boolean; typing: boolean; desktopRhythm: boolean; escape: boolean
 }
 export interface Ability {
   look: string; flies: boolean; mass: number; capacity: number
@@ -19,12 +19,13 @@ export interface Config {
 }
 export interface Pair {
   a: string; b: string; paused: boolean; score: number; recent: string[]
+  cards?: { event: string; day: number; reversed: boolean }[]
 }
 export interface Settings { desktopRhythm?: boolean; config: Config; pairs: Pair[]; storage: boolean }
 export const standard: Preferences = {
   paused: false, fixed: false, initiate: true, respond: true, temperament: 'calm',
   move: false, wander: false, contact: false, lift: false, threat: false,
-  gaze: false, flee: false, typing: false, desktopRhythm: false, escape: false,
+  caress: false, gaze: false, flee: false, typing: false, desktopRhythm: false, escape: false,
 }
 export const abilityFor = (pet: Visual): Ability => ({
   look: pet.packId ?? pet.appearance, flies: false, mass: 0, capacity: 0, x: .5, y: .1, mirror: false, node: '',
