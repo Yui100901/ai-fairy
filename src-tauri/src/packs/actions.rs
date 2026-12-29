@@ -189,6 +189,31 @@ fn valid_segment(value: &str) -> bool {
         })
 }
 
+pub fn action_reference(key: &str) -> Result<(&str, &str), String> {
+    let (source, action) = key.split_once('/').ok_or("需要指定动作来源")?;
+    valid_source_id(source)?;
+    if !valid_id(action) {
+        return Err("动作编号无效".into());
+    }
+    Ok((source, action))
+}
+
+pub fn valid_source_id(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 64
+        || value.starts_with('.')
+        || value.ends_with('.')
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphabetic()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'-' | b'_' | b'.')
+        })
+    {
+        return Err("动作来源 ID 不合法".into());
+    }
+    Ok(())
+}
+
 fn valid_id(value: &str) -> bool {
     let mut parts = value.split(':');
     parts.next().is_some_and(valid_segment)

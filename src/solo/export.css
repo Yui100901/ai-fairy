@@ -50,6 +50,10 @@ dialog.solo-export button { font-weight: 600; font-size: 13px; color: #225e55; b
 dialog.solo-export button.solo-primary { background: #217563; color: white; }
 .solo-export button:enabled:hover { filter: brightness(.95); }
 .solo-export button:disabled { opacity: .52; }
+.solo-actions { padding: 8px 0; }
+.solo-actions summary { cursor: pointer; }
+.solo-action-list { display: grid; gap: 5px; max-height: 180px; margin-block: 8px; overflow-y: auto; }
+.solo-action-list label { overflow-wrap: anywhere; }
 @media (max-width: 460px) {
   .solo-export .solo-fields { grid-template-columns: minmax(0, 1fr); }
   .solo-export > footer { padding: 10px; gap: 6px; }

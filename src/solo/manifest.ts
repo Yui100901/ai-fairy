@@ -1,3 +1,4 @@
+import { validReference } from '../runtime/single'
 import { shortcutIds } from '../pet/shortcutCatalog'
 import type { Builtin } from '../preview/model'
 import type { Dialogue } from '../studio/model'
@@ -70,7 +71,7 @@ const member = (value: unknown, options: readonly string[]): value is string =>
   typeof value === 'string' && options.includes(value)
 const mib = 1024 * 1024
 const sizes = { json: 1, png: 32, webm: 16, wav: 8, mp3: 8, glb: 64, vrm: 64 }
-const modules = ['pack', 'appearance', 'modelSettings', 'actions', 'lines', 'persona', 'behavior'] as const
+const modules = ['pack', 'appearance', 'modelSettings', 'actions', 'bindings', 'lines', 'persona', 'behavior'] as const
 
 // JSON.parse silently overwrites earlier keys. Tokenize quoted strings as
 // whole units before visiting keys, including escaped variants of a name.
@@ -129,14 +130,14 @@ export function readSolo(json: string): SoloManifest {
   }
 
   const p = value.pet
-  object(p, '$.pet', ['name', 'builtin', 'scale', 'shortcuts', 'idleSeconds', 'voice', 'model', 'assets', ...modules, 'bindings'])
+  object(p, '$.pet', ['name', 'builtin', 'scale', 'shortcuts', 'idleSeconds', 'voice', 'model', 'assets', ...modules])
   check(text(p.name, 12) && !p.name.includes('://') && member(p.builtin, ['codex', 'antigravity', 'dsh'])
     && typeof p.scale === 'number' && ((p.scale >= 0.75 && p.scale <= 1.5) ||
       (p.scale >= 0.5 && p.scale <= 5 && Math.round(p.scale * 20) / 20 === p.scale))
     && integer(p.idleSeconds) && (p.idleSeconds === 0 || (p.idleSeconds >= 10 && p.idleSeconds <= 3600))
     && member(p.voice, ['line', 'silent', 'audio', 'tts', 'preferAudio', 'preferTts'])
     && Array.isArray(p.shortcuts) && p.shortcuts.length <= 4 && p.shortcuts.length === new Set(p.shortcuts).size
-    && p.shortcuts.every(s => member(s, shortcutIds)),
+    && p.shortcuts.every(s => member(s, shortcutIds) || (typeof s === 'string' && validReference(s))),
     'invalid', '$.pet')
   check(Array.isArray(value.credits) && value.credits.length <= 128 && value.credits.every(s => text(s, 2048)),
     'invalid', '$.credits')
@@ -168,7 +169,6 @@ export function readSolo(json: string): SoloManifest {
   }
   take(value.icon, '$.icon', ['png'])
   for (const module of modules) take(p[module], '$.pet.' + module, ['json'])
-  take(p.bindings, '$.pet.bindings', ['json'])
   take(p.model, '$.pet.model', ['glb', 'vrm'])
   check(!!p.pack === !!p.appearance && (!p.modelSettings || p.model), 'reference', '$.pet')
   const media = [...(p.appearance || p.model ? ['png', 'webm'] : []), ...(p.lines ? ['wav', 'mp3'] : [])]
