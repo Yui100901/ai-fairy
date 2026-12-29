@@ -7,6 +7,8 @@ mod desktop;
 mod follow;
 mod packs;
 mod private_memory;
+#[cfg(test)]
+mod test_paths;
 mod tts;
 mod voice;
 

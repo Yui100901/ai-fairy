@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_paths::tempdir;
 use model::{Persona, Source};
 use rusqlite::Connection;
 use std::{
@@ -8,7 +9,7 @@ use std::{
         Arc,
     },
 };
-use tempfile::{tempdir, TempDir};
+use tempfile::TempDir;
 
 const A: &str = "pet-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "pet-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -77,6 +78,29 @@ fn setup(m: &Memory, id: &str, address: &str, value: &str) -> Snapshot {
     m.edit(id, false, 1, Edit::Enabled { enabled: true })
         .unwrap();
     m.edit(id, false, 2, drink(None, value)).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_parent_cannot_redirect_the_private_database() {
+    let original = tempdir().unwrap();
+    let keys = FakeKeys::default();
+    let memory = open(&original, &keys);
+    setup(&memory, A, "队长", "无糖茶");
+    let expected = memory.versions(A).unwrap();
+    let file = original.path().join("chat.sqlite3");
+    let bytes = fs::read(&file).unwrap();
+
+    let parent = tempdir().unwrap();
+    let alias = parent.path().join("redirect");
+    std::os::unix::fs::symlink(original.path(), &alias).unwrap();
+    let redirected = Memory {
+        keyring: Box::new(keys),
+        ..Memory::new(alias)
+    };
+    assert!(redirected.versions(A).is_err());
+    assert_eq!(fs::read(file).unwrap(), bytes);
+    assert_eq!(memory.versions(A).unwrap(), expected);
 }
 
 #[test]

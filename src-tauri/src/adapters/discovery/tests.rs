@@ -22,7 +22,7 @@ fn codex(dir: &Path) -> PathBuf {
 
 #[test]
 fn desktop_only_follows_current_package_registration_with_empty_path() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::test_paths::tempdir().unwrap();
     let installed = root.path().join("中文 应用");
     let old = installed.join("2026.1");
     let new = installed.join("2026.2");
@@ -42,7 +42,7 @@ fn desktop_only_follows_current_package_registration_with_empty_path() {
 
 #[test]
 fn windows_fallback_includes_alternatives_in_numeric_order_without_duplicates() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_paths::tempdir().unwrap();
     let root = temp.path();
     let damaged = codex(&root.join("app/resources"));
     fs::write(&damaged, b"MZ").unwrap();
@@ -70,7 +70,7 @@ fn windows_fallback_includes_alternatives_in_numeric_order_without_duplicates() 
 
 #[test]
 fn reject_other_frontends_scripts_navigation_and_gui_before_spawn() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_paths::tempdir().unwrap();
     let root = temp.path();
     assert!(!windows::cli(Runtime::Codex, Path::new("codex.exe")));
     let cli = codex(root);
@@ -90,7 +90,7 @@ fn reject_other_frontends_scripts_navigation_and_gui_before_spawn() {
 
 #[test]
 fn npm_uses_native_vendor_executable_only() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_paths::tempdir().unwrap();
     let root = temp.path();
     let (arch, triple) = match env::consts::ARCH {
         "x86_64" => ("x64", "x86_64-pc-windows-msvc"),
@@ -123,6 +123,18 @@ fn native_current_user_lookup_is_bounded_and_excludes_unc() {
 
 #[cfg(unix)]
 #[test]
+fn windows_fixtures_still_reject_a_linked_installation_directory() {
+    let root = crate::test_paths::tempdir().unwrap();
+    let actual = root.path().join("actual");
+    let entry = codex(&actual);
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(&actual, &alias).unwrap();
+    assert!(windows::cli(Runtime::Codex, &entry));
+    assert!(!windows::cli(Runtime::Codex, &alias.join("codex.exe")));
+}
+
+#[cfg(unix)]
+#[test]
 fn unix_preserves_executable_path_symlinks_and_rejects_directories() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let dir = tempfile::tempdir().unwrap();
@@ -143,7 +155,7 @@ fn unix_preserves_executable_path_symlinks_and_rejects_directories() {
 
 #[test]
 fn stale_updates_cannot_use_up_the_path_probe_budget() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::test_paths::tempdir().unwrap();
     let root = temp.path();
     let mut packages = vec![];
     for i in 1..12 {

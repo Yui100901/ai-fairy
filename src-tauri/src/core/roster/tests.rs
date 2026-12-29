@@ -2,10 +2,11 @@ use super::*;
 use crate::{
     adapters::chat::tests::{captured_turn, local, remember},
     core::{chat, Recovery},
+    test_paths::tempdir,
 };
 use serde_json::{json, Value};
 use std::fs;
-use tempfile::{tempdir, TempDir};
+use tempfile::TempDir;
 
 struct House {
     profiles: Profiles,

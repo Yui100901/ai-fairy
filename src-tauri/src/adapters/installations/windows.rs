@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn agy_uses_its_own_installation_and_requires_console_binary() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::test_paths::tempdir().unwrap();
         let local = temp.path().join("本地 用户");
         let bin = local.join("agy/bin/agy.exe");
         let home = temp.path().join("精灵 用户");
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn desktop_requires_the_exact_bundle_and_never_runs_the_marker() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::test_paths::tempdir().unwrap();
         let local = temp.path().join("本地 用户");
         let root = local.join("Programs/DeepSeek Harness");
         let marker = root.join(DESKTOP);
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn npm_requires_official_package_native_interpreter_and_fixed_entry() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::test_paths::tempdir().unwrap();
         let prefix = temp.path().join("自定义 npm");
         let marker = prefix.join("dsh.cmd");
         let dir = prefix.join("node_modules/@deepseek-ai/dsh");
