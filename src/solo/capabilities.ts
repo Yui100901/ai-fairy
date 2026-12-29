@@ -38,10 +38,11 @@ function validFlags(value: unknown): value is CapabilityFlags {
 export function readCapabilityPreferences(storage: CapabilityStorage): CapabilityPreferences {
   try {
     const parsed: unknown = JSON.parse(storage.getItem(CAPABILITY_STORAGE_KEY) ?? '')
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-      (parsed as Record<string, unknown>).version === CAPABILITY_VERSION &&
-      validFlags((parsed as Record<string, unknown>).enabled)) {
-      return { version: CAPABILITY_VERSION, enabled: { ...parsed.enabled } }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const document = parsed as Record<string, unknown>
+      if (document.version === CAPABILITY_VERSION && validFlags(document.enabled)) {
+        return { version: CAPABILITY_VERSION, enabled: { ...document.enabled } }
+      }
     }
   } catch {
     // A missing, malformed or unavailable preference store is fail-closed.
@@ -77,10 +78,10 @@ export function revokeCapability(
 }
 
 export function revokeAllCapabilities(
-  preferences: CapabilityPreferences, session: CapabilitySession,
+  session: CapabilitySession,
 ): { preferences: CapabilityPreferences; session: CapabilitySession } {
   return {
-    preferences: { version: CAPABILITY_VERSION, enabled: defaultCapabilityFlags() },
+    preferences: defaultCapabilityPreferences(),
     session: { ...session, grants: {} },
   }
 }
