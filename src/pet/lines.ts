@@ -1,58 +1,68 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Visual } from '../profiles/model'
 import { actions } from '../studio/model'
-import { lineChannel, type WindowCue } from '../studio/scenes'
+import type { WindowCue } from '../studio/scenes'
+import { useEnvironment } from '../runtime/environment'
 import { feedback, type Activity } from './Play'
 
-// The whole window shares a single cue. Only the workbench selects a line,
+// The whole window shares a single cue. Only the host selects a line,
 // owns cooldowns and plays a voice, regardless of the number of surfaces.
 export function useWindowLines({ id, revision, group }: Visual, enabled: boolean, blocked: boolean) {
+  const env = useEnvironment()
   const [cue, setCue] = useState<WindowCue>()
   const bus = useRef<BroadcastChannel>(undefined)
   const paused = useRef(blocked)
   const count = 1 + (group?.copies.length ?? 0)
 
   useLayoutEffect(() => {
+    setCue(undefined)
     if (!enabled) return
-    const channel = lineChannel(id, revision)
+    const channel = env.channel(id, revision)
     if (!channel) return
     bus.current = channel
-    setCue(undefined)
+    const unwatch = env.watch(() => {
+      if (!env.visible()) {
+        setCue(undefined)
+        channel.postMessage({ type: 'stop' })
+      }
+    })
     channel.onmessage = ({ data }) => {
       if (bus.current !== channel) return
       if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current })
       if (data?.type === 'clear') setCue(undefined)
-      if (data?.type !== 'show' || paused.current || document.hidden ||
+      if (data?.type !== 'show' || paused.current || !env.visible() ||
         typeof data.action !== 'string' || !Object.hasOwn(actions, data.action) ||
         typeof data.message !== 'string' || data.message.length > 400 ||
         !Number.isInteger(data.member) || data.member < 0 || data.member >= count ||
-        !Number.isFinite(data.expires) || data.expires <= Date.now() || data.expires > Date.now() + 12_000) return
+        !Number.isFinite(data.expires) || data.expires <= env.now() || data.expires > env.now() + 12_000) return
       setCue(data)
     }
     return () => {
+      unwatch()
       bus.current = undefined
       channel.close()
     }
-  }, [id, revision, enabled, count])
+  }, [env, id, revision, enabled, count])
 
   useLayoutEffect(() => {
     paused.current = blocked
     if (blocked) setCue(undefined)
     bus.current?.postMessage({ type: 'state', blocked })
-  }, [blocked, enabled, id, revision, count])
+  }, [env, blocked, enabled, id, revision, count])
 
   useLayoutEffect(() => {
     if (!cue) return
-    const timer = window.setTimeout(() => setCue(undefined), Math.max(0, cue.expires - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [cue])
+    const timer = env.delay(() => setCue(undefined), Math.max(0, cue.expires - env.now()))
+    return () => env.cancel(timer)
+  }, [cue, env])
 
   const gesture = useCallback((kind: Activity, member = 0) => {
     const scene = kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
-    // If the event is cooling down, the workbench keeps the previous
+    // If the event is cooling down, the host keeps the previous
     // presentation. Only clear it when the scheduler actually interrupts.
     if (!scene) setCue(undefined)
-    bus.current?.postMessage(scene ? { type: 'gesture', scene, member } : { type: 'stop' })
+    const eventId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(3)).join('-')
+    bus.current?.postMessage(scene ? { type: 'gesture', scene, member, eventId } : { type: 'stop' })
   }, [])
   return { cue: blocked ? undefined : cue, gesture }
 }

@@ -1,10 +1,8 @@
 import { ChatSettings } from './panels/chat/settings'
 import { CoveredPreviews } from './appearance/previewVisibility'
 import { FairyStudio } from './studio/Workbench'
-import type { StudioApi } from './studio/model'
-import type { Behavior } from './wardrobe/Preview'
 import { defaultStudio } from './studio/model'
-import { actionPose, useLines } from './studio/runtime'
+import { actionPose, useLines, usePackPresets } from './studio/runtime'
 import { TtsSettings } from './voice/settings'
 import { defaultTts } from './voice/tts'
 import { useSpeech } from './voice/speech'
@@ -57,20 +55,6 @@ export { FloatingPet } from './pet/FloatingPet'
 
 const speaking: Reaction = { action: 'talking' }
 const emptyStudio = defaultStudio()
-
-function usePackPresets(pets: Profile[], api?: StudioApi) {
-  const key = [...new Set(pets.flatMap(pet => pet.packId ? [pet.packId] : []))].sort().join('/')
-  const [saved, set] = useState<{ key: string; presets: Record<string, Behavior | undefined> }>()
-  useEffect(() => {
-    if (!api || !key) return
-    let live = true
-    void api.listPacks().then(packs => {
-      if (live) set({ key, presets: Object.fromEntries(packs.map(p => [p.packId, p.behavior])) })
-    }).catch(() => { if (live) set({ key, presets: {} }) })
-    return () => { live = false }
-  }, [api, key])
-  return { presets: saved?.key === key ? saved.presets : undefined, loading: !!api && !!key && saved?.key !== key }
-}
 
 function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
   children?: ReactNode
