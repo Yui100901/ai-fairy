@@ -1,0 +1,53 @@
+{
+  "format": "ai-fairy-actions",
+  "version": 1,
+  "id": "paper-relay",
+  "revision": 1,
+  "atoms": [
+    {
+      "id": "starmail:throw", "name": "抛纸团", "tags": ["星邮局", "交接"],
+      "entries": ["demo"], "durationMs": 1200,
+      "markers": [{ "id": "release", "atMs": 400 }]
+    },
+    {
+      "id": "starmail:catch", "name": "接纸团", "tags": ["星邮局", "交接"],
+      "entries": ["demo"], "durationMs": 1200,
+      "markers": [{ "id": "catch", "atMs": 400 }]
+    }
+  ],
+  "composites": [
+    {
+      "id": "starmail:pass-paper", "name": "双宠传纸团", "tags": ["星邮局", "双宠", "交接"],
+      "entries": ["demo"], "slots": 2,
+      "segments": [{
+        "id": "toss", "startMs": 0, "durationMs": 2000,
+        "steps": [
+          { "id": "send", "kind": "body", "slot": 0, "action": "starmail:throw", "marker": "release", "atMs": 0, "durationMs": 1200 },
+          { "id": "receive", "kind": "body", "slot": 1, "action": "starmail:catch", "marker": "catch", "atMs": 800, "durationMs": 1200 },
+          { "id": "ready", "kind": "prop", "slot": 0, "atMs": 0, "durationMs": 400 },
+          { "id": "paper", "kind": "prop", "atMs": 400, "durationMs": 800 },
+          { "id": "caught", "kind": "prop", "slot": 1, "atMs": 1200, "durationMs": 800 }
+        ]
+      }]
+    },
+    {
+      "id": "starmail:pass-relay", "name": "三宠纸团接力", "tags": ["星邮局", "三宠", "接力"],
+      "entries": ["demo"], "slots": 3,
+      "segments": [{
+        "id": "relay", "startMs": 0, "durationMs": 4000,
+        "steps": [
+          { "id": "send", "kind": "body", "slot": 0, "action": "starmail:throw", "marker": "release", "atMs": 0, "durationMs": 1200 },
+          { "id": "receive", "kind": "body", "slot": 1, "action": "starmail:catch", "marker": "catch", "atMs": 800, "durationMs": 1200 },
+          { "id": "resend", "kind": "body", "slot": 1, "action": "starmail:throw", "marker": "release", "atMs": 2000, "durationMs": 1200 },
+          { "id": "finish", "kind": "body", "slot": 2, "action": "starmail:catch", "marker": "catch", "atMs": 2800, "durationMs": 1200 },
+          { "id": "ready", "kind": "prop", "slot": 0, "atMs": 0, "durationMs": 400 },
+          { "id": "paper", "kind": "prop", "atMs": 400, "durationMs": 800 },
+          { "id": "hold", "kind": "prop", "slot": 1, "atMs": 1200, "durationMs": 1200 },
+          { "id": "again", "kind": "prop", "atMs": 2400, "durationMs": 800 },
+          { "id": "caught", "kind": "prop", "slot": 2, "atMs": 3200, "durationMs": 800 }
+        ]
+      }]
+    }
+  ],
+  "rules": []
+}
