@@ -1,3 +1,6 @@
+#[cfg(any(test, feature = "solo-host"))]
+#[allow(dead_code)]
+pub(crate) mod companion;
 mod install;
 mod policy;
 mod presence;

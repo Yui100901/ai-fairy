@@ -151,6 +151,43 @@ impl QuotaAdapter {
     }
 }
 
+/// Read just the selected source. No discovery across accounts, background
+/// watcher or rendering of a login identifier in the standalone pet.
+#[cfg(any(test, feature = "solo-host"))]
+#[allow(dead_code)]
+impl QuotaAdapter {
+    pub(crate) async fn solo_read(
+        self,
+        window: &WebviewWindow,
+        processes: &Processes,
+    ) -> Result<serde_json::Value, Fault> {
+        use tauri::Manager;
+        // DSH requires a separately provisioned wallet plugin and owner.
+        // A release cannot import these from an author's house.
+        if self == Self::Runtime(Runtime::Dsh) {
+            return Err(Fault::PluginMissing);
+        }
+        let profiles = window.try_state::<Profiles>().ok_or(Fault::Restricted)?;
+        let _ = window
+            .try_state::<ai_fairy::session::Sessions>()
+            .ok_or(Fault::Restricted)?;
+        if !self.available(window, &profiles).await? {
+            return Err(Fault::Missing);
+        }
+        let snapshot = self
+            .read(window, processes, None, None)
+            .await
+            .map_err(|e| match e {
+                ReadError::Failure(f) | ReadError::Confirmed { reason: f, .. } => f,
+            })?;
+        let mut view = serde_json::to_value(snapshot).map_err(|_| Fault::Invalid)?;
+        view.as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .remove("accountRef");
+        Ok(view)
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn quota_sources(
     window: WebviewWindow,

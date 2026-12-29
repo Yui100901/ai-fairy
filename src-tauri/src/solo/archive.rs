@@ -22,6 +22,10 @@ pub const CAPABILITIES: &[&str] = &[
     "chat",
     "memory",
     "networkVoice",
+    "follow",
+    "autoStart",
+    "quota",
+    "work",
 ];
 
 pub fn architecture() -> &'static str {

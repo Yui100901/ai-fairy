@@ -10,10 +10,12 @@ import type { Desktop } from '../desktop'
 import type { Group, Profile } from '../profiles/model'
 import { bindSoloChannels } from '../runtime/channel'
 import { readSolo, type SoloManifest } from './manifest'
+import type { Surface } from './links'
 
 export interface Info {
   manifest: SoloManifest
   services?: boolean
+  links?: Surface
   content?: {
     catalog?: SoloCatalog | null
     persona?: Persona | null; autoLines?: number
@@ -59,10 +61,10 @@ export function profile({ manifest, preferences, copies, content }: Info): Profi
   }
 }
 
-export function soloHost(pet: Profile, shortcut?: Desktop['shortcut']): Desktop {
+export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = false): Desktop {
   return {
     shortcut,
-    solo: { visual: pet, exit: () => action('quit') },
+    solo: { visual: pet, quota, exit: () => action('quit') },
     status: () => invoke('solo_status'),
     list: async () => (await info()).shown ? [pet.id] : [],
     watch: changed => listen('solo-changed', changed),

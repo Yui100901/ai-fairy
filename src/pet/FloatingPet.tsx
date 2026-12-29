@@ -439,7 +439,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             attention.escape?.struggling ? '扭一扭，想溜走…' : message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
-      {host && !host.solo && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
+      {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
         back={panel === 'desktop' ? () => setPanel('play') : undefined}
         close={() => setPanel(undefined)}>

@@ -38,6 +38,7 @@ type Owner = fn(&WebviewWindow) -> Option<(View, bool)>;
 
 #[derive(Clone, Copy, Default)]
 struct Features {
+    requires_link: bool,
     system: bool,
     network: bool,
     chat: bool,
@@ -54,11 +55,15 @@ impl Features {
         };
         let online = matches!(manifest.preset.as_str(), "ai" | "full");
         Self {
+            requires_link: manifest.preset == "full",
             system: offers("systemVoice"),
             network: online && offers("networkVoice"),
             chat: online && offers("chat"),
             memory: online && offers("memory"),
         }
+    }
+    fn permitted(self, command: &str, granted: impl FnOnce() -> bool) -> bool {
+        self.accepts(command) && (!self.requires_link || granted())
     }
     fn accepts(self, command: &str) -> bool {
         match command {
@@ -223,9 +228,11 @@ pub fn handler(
     ];
     move |invoke| {
         let view = invoke.message.webview();
-        let allowed = view
-            .try_state::<Access>()
-            .is_some_and(|a| a.features.accepts(invoke.message.command()));
+        let allowed = view.try_state::<Access>().is_some_and(|a| {
+            a.features.permitted(invoke.message.command(), || {
+                super::recipient_links::chat_enabled(view.app_handle())
+            })
+        });
         if allowed {
             services(invoke)
         } else {

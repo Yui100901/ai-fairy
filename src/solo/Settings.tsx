@@ -1,3 +1,4 @@
+import { LinkPanel } from './LinkPanel'
 import { ServicesPanel } from './ServicesPanel'
 import { useState } from 'react'
 import { action, change, type Change, type Info } from './host'
@@ -66,7 +67,8 @@ export function Settings({ state }: { state: Info }) {
       </div>}
       <p>分身共享一套声音和设置。重启后只保留原件。</p>
     </fieldset>
-    <ServicesPanel state={state} />
+    {manifest.preset === 'full' && <LinkPanel surface={state.links} />}
+    {(manifest.preset !== 'full' || state.services) && <ServicesPanel state={state} />}
     <details open={typeof status === 'object' || undefined}>
       <summary>关于与本机数据</summary>
       <h2>{manifest.program} · {manifest.edition}</h2>

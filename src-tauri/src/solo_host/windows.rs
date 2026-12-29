@@ -127,6 +127,14 @@ pub(super) fn change(app: &AppHandle, change: Change) -> Result {
 }
 
 pub(super) fn action(app: &AppHandle, action: Action) -> Result {
+    perform(app, action, true)?;
+    if matches!(action, Action::Show | Action::Recall | Action::Hide) {
+        super::links::manual(app, action != Action::Hide);
+    }
+    Ok(())
+}
+
+fn perform(app: &AppHandle, action: Action, manual: bool) -> Result {
     let host = app.state::<Host>();
     let view = app.get_webview_window(MAIN).ok_or(WINDOW_ERROR)?;
     match action {
@@ -142,7 +150,9 @@ pub(super) fn action(app: &AppHandle, action: Action) -> Result {
             }
             let _ = view.unminimize();
             view.show().map_err(|_| WINDOW_ERROR)?;
-            let _ = view.set_focus();
+            if manual {
+                let _ = view.set_focus();
+            }
             host.session().shown = true;
         }
         Action::Hide => {
@@ -221,6 +231,11 @@ fn watch(view: WebviewWindow) {
             if host.session().instance.take_activation() {
                 let _ = action(app, Action::Show);
             }
+            super::links::tick(app, |app, visible| {
+                let action = if visible { Action::Show } else { Action::Hide };
+                perform(app, action, false).is_ok()
+            })
+            .await;
             if !app.state::<Platform>().can_position || !host.session().shown {
                 continue;
             }

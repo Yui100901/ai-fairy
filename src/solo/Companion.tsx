@@ -5,6 +5,7 @@ import { FloatingPet } from '../pet/FloatingPet'
 import { useSingleScene, type SceneContent } from '../runtime/presenter'
 import { useSpeech } from '../voice/speech'
 import { useServices } from './services'
+import { useLinks } from './links'
 import { soloHost, type Info } from './host'
 
 const content: SceneContent = {
@@ -14,9 +15,12 @@ const content: SceneContent = {
 
 export function Companion({ state }: { state: Info }) {
   const { pet, pets, speechEnabled, tts, snapshot, loaded } = useServices(state)
+  const live = state.manifest.preset === 'full' ? state.links : undefined
+  useLinks(pet, live, state.shown)
+  const quota = !!live?.quota
   const catalog = state.content?.catalog
   const { rules, shortcut, lineAction } = useMemo(() => bindActions(pet, catalog), [pet, catalog])
-  const host = useMemo(() => soloHost(pet, shortcut), [pet, shortcut])
+  const host = useMemo(() => soloHost(pet, shortcut, quota), [pet, shortcut, quota])
   const muted = state.preferences.muted || !state.shown
   // The single playback queue belongs to this view, never to a copy or the
   // settings panel. Original audio needs no voice discovery or service.

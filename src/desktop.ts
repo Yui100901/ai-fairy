@@ -18,7 +18,7 @@ export interface Desktop {
   shortcut?(key: string, revision: number): Promise<CatalogItem>
   resolveSingle?: SingleResolver
   watchCatalog?: typeof onCatalogChanged
-  solo?: { visual: Visual; exit(): Promise<void> }
+  solo?: { visual: Visual; quota?: boolean; exit(): Promise<void> }
   life?: boolean
   welcome?: boolean
   status?: () => Promise<{

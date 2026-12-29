@@ -8,6 +8,8 @@ import { readSolo, type Preset } from '../src/solo/manifest'
 import { defaultTts, initialService } from '../src/voice/tts'
 import { defaultBinding, defaultChat } from '../src/panels/chat/binding'
 import type { Snapshot } from '../src/profiles/model'
+import { defaultCapabilityFlags } from '../src/solo/capabilities'
+import type { Links } from '../src/solo/links'
 
 const { invoke, listen } = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(),
@@ -31,7 +33,13 @@ function fixture(preset: Preset) {
   const pet = { ...profile(state), tts: { disabled: true }, chat: { ...defaultBinding(), mode: 'off' as const } }
   const snapshot: Snapshot = { pets: [pet], tts: defaultTts(), chat: defaultChat(), status: 'ready',
     hasBackup: false, rosterRevision: 1, schemaVersion: 7 }
-  invoke.mockImplementation(async command => command === 'solo_services' ? snapshot : undefined)
+  const links: Links = {
+    revision: 1, offered: { ...defaultCapabilityFlags(), chat: true },
+    enabled: { ...defaultCapabilityFlags(), chat: true }, mode: 'manual', provider: 'unbound', selected: false,
+    login: 'off', runtime: null, code: null, source: null, surface: { reading: false, work: null, quota: null, fault: null },
+  }
+  invoke.mockImplementation(async command => command === 'solo_links' ?
+    { ...links, enabled: { ...links.enabled, chat: state.services } } : command === 'solo_services' ? snapshot : undefined)
   return { state, pet, snapshot }
 }
 
@@ -45,11 +53,11 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-it.each(['offline', 'ai', 'full'] as const)('loads only the owner and keeps all services off initially for %s', async preset => {
+it.each(['offline', 'ai', 'full'] as const)('loads only the owner when this edition has permission to open service settings for %s', async preset => {
   const { state } = fixture(preset)
   await act(async () => { render(<Settings state={state} />) })
   expect(screen.getByLabelText('允许本只朗读')).toBeTruthy()
-  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['solo_services'])
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(preset === 'full' ? ['solo_links', 'solo_services'] : ['solo_services'])
   expect(voices).not.toHaveBeenCalled()
   expect(fetch).not.toHaveBeenCalled()
   expect(screen.queryByText('模型服务') !== null).toBe(preset !== 'offline')
@@ -58,7 +66,7 @@ it.each(['offline', 'ai', 'full'] as const)('loads only the owner and keeps all 
   if (preset !== 'offline') {
     await act(async () => { fireEvent.click(screen.getByText('与小白聊天')) })
     expect(screen.getByRole('dialog', { name: '精灵对话' })).toBeTruthy()
-    expect(invoke.mock.calls.map(([command]) => command)).toEqual(['solo_services'])
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(preset === 'full' ? ['solo_links', 'solo_services'] : ['solo_services'])
   }
 })
 
@@ -86,6 +94,20 @@ it('fails closed when the bridge returns another pet and retains desktop setting
   await act(async () => { render(<Settings state={state} />) })
   expect(screen.getByRole('alert').textContent).toContain('仍可离线陪伴')
   expect(screen.getByText('临时分身')).toBeTruthy()
+  expect(screen.queryByText('模型服务')).toBeNull()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('does not request private service state on a fresh full release or after chat is withdrawn', async () => {
+  const { state } = fixture('full')
+  state.services = false
+  const view = render(<Settings state={state} />)
+  await act(async () => {})
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['solo_links'])
+  expect(screen.queryByText('模型服务')).toBeNull()
+  await act(async () => { view.rerender(<Settings state={{ ...state, services: true }} />) })
+  expect(screen.getByText('模型服务')).toBeTruthy()
+  await act(async () => { view.rerender(<Settings state={state} />) })
   expect(screen.queryByText('模型服务')).toBeNull()
   expect(fetch).not.toHaveBeenCalled()
 })
