@@ -50,11 +50,19 @@ function Measure-FairyGpu($Tree, $Engines, $Memory) {
         $shared = [long]$shared + [long]$row.SharedUsage
     }
     # Some drivers return a placeholder zero for unsupported memory counters.
-    @{
-        gpuProcesses = if ($owners.Count -gt 0) { $owners.Count }
+    # Avoid conditional hash values here: PowerShell 5.1 emits an empty object
+    # for an if-expression without an else branch instead of JSON null.
+    $processCount = $null
+    if ($owners.Count -gt 0) { $processCount = $owners.Count }
+    $dedicatedBytes = $null
+    if ($dedicated -gt 0) { $dedicatedBytes = $dedicated }
+    $sharedBytes = $null
+    if ($shared -gt 0) { $sharedBytes = $shared }
+    [ordered]@{
+        gpuProcesses = $processCount
         maxProcessEnginePercent = $peak
-        dedicatedBytes = if ($dedicated -gt 0) { $dedicated }
-        sharedBytes = if ($shared -gt 0) { $shared }
+        dedicatedBytes = $dedicatedBytes
+        sharedBytes = $sharedBytes
     }
 }
 
