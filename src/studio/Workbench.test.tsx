@@ -1,0 +1,306 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { defaults, type Snapshot } from '../profiles/model'
+import { useSpeech } from '../voice/speech'
+import { defaultTts, initialService } from '../voice/tts'
+import { FairyStudio } from './Workbench'
+import { defaultDialogue, defaultStudio, type Library, type StudioApi, type StudioEdit, type Work } from './model'
+
+beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+})
+afterEach(cleanup)
+
+const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement
+const set = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
+const click = (name: string) => fireEvent.click(screen.queryByText(name, { selector: 'button' }) ?? screen.getByLabelText(name))
+const submit = (name: string) => act(async () => { click(name) })
+
+const pack = 'pack-fox'
+const original: Library = { name: '森林', id: pack, lines: [
+  { id: 'a', scene: 'summon', text: '早上好', voice: 'audio', audio: 'original', priority: 0, weight: 1, cooldown: 0 },
+  { id: 'b', scene: 'idle', text: '看云朵', voice: 'tts', priority: 1, weight: 2, cooldown: 30 },
+] }
+const work: Work = { name: '小树', appearance: 'codex', id: 'first', packId: pack, scale: 1,
+  shortcuts: ['ball'], dialogue: defaultDialogue() }
+
+async function mount(saved?: Work, initialBooks: Library[] = []) {
+  let snapshot: Snapshot = { ...defaults(), studio: { ...defaultStudio(), works: saved ? [saved] : [] } }
+  const config = defaultTts()
+  config.services.push({ ...initialService('openai'), serviceId: 'demo', enabled: true, revision: 7,
+    model: 'fake', defaults: { voice: 'mock' }, url: 'https://voice.example.test/v1' })
+  config.global.serviceId = 'demo'
+  snapshot.pets[0]!.tts = { serviceId: 'system' }
+  const books = new Map(initialBooks.map(book => [book.id, book]))
+  const api = {
+    listPacks: async () => [{ packId: pack, displayName: '小狐狸', attribution: '', bytes: 64, actions: [],
+      counts: {}, warnings: [], regions: [], kinds: [], hasAudio: false, hasPoster: false }],
+    listBooks: async () => [...books.values()].map(book =>
+      ({ id: book.id, name: book.name, count: book.lines.length, audioCount: 1 })),
+    loadBook: vi.fn<StudioApi['loadBook']>(async id => books.get(id) ?? null),
+    saveBook: vi.fn<StudioApi['saveBook']>(async value => {
+      const result = { ...value, id: 'lib-' + books.size, lines: value.lines.map(line => ({
+        ...line, audio: line.audio ? 'saved-' + line.id : undefined,
+      })) }
+      books.set(result.id, result)
+      return result
+    }),
+    importBook: vi.fn<StudioApi['importBook']>(async () => null),
+    deleteBook: vi.fn<StudioApi['deleteBook']>(async id => { books.delete(id) }),
+    pickAudio: vi.fn<StudioApi['pickAudio']>(async () => 'temporary'),
+    readAudio: vi.fn(async () => new ArrayBuffer(16)),
+    exportAudio: vi.fn(async () => true),
+    discardAudio: vi.fn(async () => {}),
+    generate: vi.fn<StudioApi['generate']>(async () => 'generated'),
+    exportPack: vi.fn(async () => 'pack'),
+    exportBook: vi.fn(async () => 'book'),
+  } satisfies StudioApi
+  const ttsApi = { synthesize: vi.fn(), status: vi.fn(), cancel: vi.fn(async () => {}) }
+  const close = vi.fn()
+  const summon = vi.fn(async () => {})
+  const preview = vi.fn()
+  const sample = vi.fn((load: () => Promise<ArrayBuffer>) => { void load() })
+  const edit = vi.fn(async (change: StudioEdit) => {
+    const studio = snapshot.studio!
+    const next = { ...studio, revision: studio.revision + 1 }
+    if (change.type === 'save') next.works = [...studio.works.filter(w => w.id !== change.work.id), change.work]
+    if (change.type === 'delete') next.works = studio.works.filter(w => w.id !== change.id)
+    if (change.type === 'default') next.defaults = change.libraryId ? { [change.key]: change.libraryId } : {}
+    if (change.type === 'apply' || change.type === 'revoke') {
+      snapshot.pets = snapshot.pets.map(p => p.id === change.petId ? { ...p, revision: p.revision + 1,
+        grant: change.type === 'apply' ? change.grant : undefined } : p)
+    }
+    snapshot = { ...snapshot, studio: next }
+    return snapshot
+  })
+
+  function Main({ turn }: { turn: number }) {
+    const speech = useSpeech(true, config, snapshot.pets, ttsApi)
+    return <FairyStudio key={turn} api={api} pets={snapshot.pets} studio={snapshot.studio!} edit={async change => {
+      const result = await edit(change)
+      view.rerender(<Main turn={turn} />)
+      return result
+    }} tts={config} ttsApi={ttsApi} speech={{ ...speech, preview, sample }} close={close} summon={summon} />
+  }
+  const view = render(<Main turn={0} />)
+  await act(async () => {})
+  const refresh = () => view.rerender(<Main turn={0} />)
+  const reopen = async () => act(async () => { view.rerender(<Main turn={1} />) })
+  return { api, ttsApi, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
+}
+
+it('creates a voiced line, saves a work separately, applies a snapshot with scoped consent and exports after reopening', async () => {
+  const { api, edit, ttsApi, preview, sample, state, reopen, close, summon } = await mount()
+  set('作品名称', '星月')
+  await act(async () => { set('形象', pack) })
+  click('台词与语音')
+  click('新建台词库')
+  set('台词正文', '回来啦！')
+  set('对应动作', 'happy')
+  set('优先级', '3')
+  set('随机权重', '5')
+  set('冷却秒数', '20')
+  set('运行位置', 'codex')
+  expect(screen.queryByText('生成语音文件')).toBeNull()
+  expect(screen.getByText(/系统语音仅可直接朗读/)).toBeTruthy()
+  set('运行位置', 'antigravity')
+  click('试听 TTS')
+  expect(preview).not.toHaveBeenCalled()
+  click('确认发送试听')
+  expect(preview).toHaveBeenCalledWith(expect.objectContaining({
+    text: '回来啦！', change: { serviceId: 'demo', confirmed: true },
+  }))
+  click('生成语音文件')
+  expect(api.generate).not.toHaveBeenCalled()
+  await submit('确认生成并绑定')
+  expect(api.generate).toHaveBeenCalledTimes(1)
+  expect(api.generate.mock.calls[0]![0]).toMatchObject({
+    serviceId: 'demo', revision: 7, petId: 'antigravity', generation: 1,
+    text: '回来啦！', params: { voice: 'mock' },
+  })
+  expect(field('本句语音').value).toBe('audio')
+  click('试听原音')
+  expect(sample).toHaveBeenCalledOnce()
+  expect(api.readAudio).toHaveBeenCalledWith('generated')
+  await submit('另存音频')
+  expect(api.exportAudio).toHaveBeenCalledWith('generated')
+  click('添加一句')
+  set('台词正文', '夜色很美。')
+  set('触发场景', 'idle')
+  set('本句语音', 'tts')
+  await submit('另存台词库')
+  expect(api.saveBook.mock.calls[0]![0].lines[0]).toMatchObject({
+    scene: 'summon', priority: 3, weight: 5, cooldown: 20, voice: 'audio', audio: 'generated', action: 'happy',
+  })
+  expect(api.discardAudio).toHaveBeenCalledWith('generated')
+  expect(edit).not.toHaveBeenCalled()
+  await submit('保存作品')
+  expect(edit).toHaveBeenCalledTimes(1)
+  const first = state().studio!.works[0]!
+  expect(first).toMatchObject({ name: '星月', packId: pack, dialogue: { libraryId: 'lib-0' } })
+  expect(JSON.stringify(first)).not.toContain('demo')
+  click('应用与导出')
+  fireEvent.click(field('允许此位置自动联网朗读该库'))
+  set('运行位置', 'codex')
+  set('运行位置', 'antigravity')
+  expect(field('允许此位置自动联网朗读该库').checked).toBe(false)
+  fireEvent.click(field('允许此位置自动联网朗读该库'))
+  await submit('仅应用')
+  expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 0,
+    grant: { serviceId: 'demo', revision: 7, libraryId: 'lib-0' } })
+  await submit('撤销当前授权')
+  expect(edit).toHaveBeenLastCalledWith({ type: 'revoke', petId: 'antigravity', revision: 1 })
+  expect(summon).not.toHaveBeenCalled()
+  await reopen()
+  expect(field('作品名称').value).toBe('星月')
+  click('应用与导出')
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenCalledWith(pack, 'lib-0')
+  await submit('导出台词库')
+  expect(api.exportBook).toHaveBeenCalledWith('lib-0')
+  set('运行位置', 'antigravity')
+  await submit('应用并召唤')
+  expect(close).toHaveBeenCalledBefore(summon)
+  expect(summon).toHaveBeenCalledWith('antigravity')
+  expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 2 })
+  expect(ttsApi.synthesize).not.toHaveBeenCalled()
+  expect(api.generate).toHaveBeenCalledTimes(1)
+})
+
+it('cancels a stale confirmation and pending synthesis, discards late audio and keeps errors recoverable', async () => {
+  const { api, ttsApi, close } = await mount()
+  click('台词与语音')
+  click('新建台词库')
+  set('运行位置', 'antigravity')
+  set('台词正文', '第一句')
+  click('生成语音文件')
+  set('台词正文', '已更改')
+  expect(screen.queryByText('确认生成并绑定')).toBeNull()
+  expect(api.generate).not.toHaveBeenCalled()
+  let finish!: (token: string) => void
+  api.generate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  click('生成语音文件')
+  click('确认生成并绑定')
+  set('运行位置', 'codex')
+  expect(ttsApi.cancel).toHaveBeenCalledWith(api.generate.mock.calls[0]![0].requestId)
+  await act(async () => finish('late'))
+  expect(api.discardAudio).toHaveBeenCalledWith('late')
+  expect(field('本句语音').value).toBe('silent')
+  set('运行位置', 'antigravity')
+  api.generate.mockRejectedValueOnce('ttsAuth')
+  click('生成语音文件')
+  await submit('确认生成并绑定')
+  expect(screen.getByRole('alert').textContent).toContain('认证失败')
+  await submit('选择 WAV / MP3')
+  click('复制')
+  click('清除原音')
+  expect(api.discardAudio).not.toHaveBeenCalledWith('temporary')
+  click('关闭工作台')
+  click('取消')
+  expect(close).not.toHaveBeenCalled()
+  click('放弃草稿')
+  click('放弃修改')
+  expect(api.discardAudio).toHaveBeenCalledWith('temporary')
+})
+
+it('edits a pack library as a copy, filters scenes and protects default mappings and references', async () => {
+  const { api, edit, books } = await mount(work, [original])
+  click('台词与语音')
+  set('筛选场景', 'head')
+  click('添加一句')
+  expect(field('触发场景').value).toBe('head')
+  set('台词正文', '再来一下')
+  set('本句语音', 'preferTts')
+  set('触发场景', 'play')
+  expect(field('筛选场景').value).toBe('play')
+  set('随机权重', '101')
+  expect(screen.getByText('另存台词库').matches(':disabled')).toBe(true)
+  set('随机权重', '8')
+  await submit('另存台词库')
+  expect(books.get(pack)?.lines).toHaveLength(2)
+  expect(books.get('lib-1')?.lines[2]).toMatchObject({ text: '再来一下', scene: 'play', weight: 8 })
+  click('形象搭配')
+  click('设为形象默认库')
+  await submit('确认设为默认')
+  expect(edit).toHaveBeenLastCalledWith({ type: 'default', key: pack, libraryId: 'lib-1' })
+  click('恢复形象原配')
+  await submit('确认恢复原配')
+  expect(edit).toHaveBeenLastCalledWith({ type: 'default', key: pack, libraryId: undefined })
+  click('台词与语音')
+  api.deleteBook.mockRejectedValueOnce('仍在被作品引用')
+  click('删除独立库')
+  await submit('删除台词库')
+  expect(screen.getByRole('alert').textContent).toContain('被作品引用')
+  expect(field('台词来源').value).toBe('lib-1')
+  await submit('导入台词库')
+  expect(field('台词来源').value).toBe('lib-1')
+  set('台词正文', '新句')
+  click('新建作品')
+  click('取消')
+  expect(field('台词正文').value).toBe('新句')
+  click('新建作品')
+  click('放弃修改')
+  expect(field('作品名称').value).toBe('')
+})
+
+it('handles missing sources, stale writes, duplicate names, rename and deletion without applying', async () => {
+  const { edit, state, api } = await mount({ ...work, dialogue: { ...work.dialogue, libraryId: 'lib-missing' } })
+  expect(screen.getByRole('alert').textContent).toContain('找不到指定台词库')
+  set('台词来源', 'none')
+  edit.mockRejectedValueOnce('档案已更新，请重试')
+  await submit('保存作品')
+  expect(screen.getByRole('alert').textContent).toContain('档案已更新')
+  expect(field('台词来源').value).toBe('none')
+  await submit('保存作品')
+  await submit('另存为新作品')
+  expect(state().studio!.works).toHaveLength(2)
+  expect(field('我的作品').value).not.toBe(work.id)
+  set('作品名称', '新昵称')
+  await submit('保存作品')
+  click('应用与导出')
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenCalledWith(pack, 'none')
+  click('删除作品')
+  await submit('确认删除')
+  expect(state().studio!.works).toHaveLength(1)
+  expect(state().studio!.works[0]?.name).toBe('小树')
+  expect(edit.mock.calls.some(([op]) => op.type === 'apply')).toBe(false)
+})
+
+it('prevents a concurrent deletion from recreating the old ID and allows an explicit new copy', async () => {
+  const { state, refresh } = await mount(work)
+  set('作品名称', '我的修改')
+  state().studio = { ...defaultStudio(), revision: 4 }
+  refresh()
+  expect(screen.getByRole('alert').textContent).toContain('原作品已删除')
+  expect(screen.getByText('保存作品').matches(':disabled')).toBe(true)
+  await submit('另存为新作品')
+  expect(state().studio!.works[0]?.name).toBe('我的修改')
+  expect(state().studio!.works[0]?.id).not.toBe(work.id)
+})
+
+it('stops generation on request, releases unused media and counts shared audio once on import', async () => {
+  const { api, books, view } = await mount()
+  const shared = { ...original, id: 'lib-demo',
+    lines: original.lines.map(line => ({ ...line, audio: 'shared' })) }
+  api.importBook.mockImplementationOnce(async () => { books.set(shared.id, shared); return shared })
+  click('台词与语音')
+  await submit('导入台词库')
+  expect(screen.getByText(/森林 · b-demo · 2 句 \/ 1 原音/)).toBeTruthy()
+  set('运行位置', 'antigravity')
+  let finish!: (value: string) => void
+  api.generate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  click('生成语音文件')
+  click('确认生成并绑定')
+  click('停止生成')
+  await act(async () => finish('stopped'))
+  expect(api.discardAudio).toHaveBeenCalledWith('stopped')
+  await submit('更换文件')
+  view.unmount()
+  expect(api.discardAudio).toHaveBeenCalledWith('temporary')
+  expect(api.discardAudio).not.toHaveBeenCalledWith('shared')
+})

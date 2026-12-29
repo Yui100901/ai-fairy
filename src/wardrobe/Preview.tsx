@@ -1,3 +1,4 @@
+import { actions as names } from '../studio/model'
 import { useEffect, useRef, useState } from 'react'
 import { Fairy } from '../appearance/Fairy'
 import { PackFrame } from '../appearance/PackFairy'
@@ -15,13 +16,10 @@ export interface Pack {
   kinds: Candidate['kind'][]
   hasAudio: boolean
   hasPoster: boolean
+  lineCount?: number
+  lineAudioCount?: number
 }
 
-const names: Record<string, string> = {
-  idle: '待机', happy: '开心', tired: '疲惫', sleep: '打盹', listening: '聆听',
-  thinking: '思考', talking: '说话', touched: '摸头', moving: '移动', dragging: '拖动',
-  playing: '玩耍', low: '低额', empty: '额度用尽', done: '完成', restored: '额度恢复',
-}
 const formats = { still: '静图', strip: '精灵图', video: '透明视频' }
 const regionName = { head: '头部', body: '身体' }
 
@@ -111,6 +109,7 @@ export function Preview({ pack, size }: { pack: Pack; size: string }) {
       <strong>{pack.displayName} · {size}</strong>
       <p>{pack.actions.length} / {Object.keys(names).length} 个动作 · {pack.kinds.map(kind => formats[kind]).join('、')}
         {pack.hasPoster && ' · 有封面'}{pack.hasAudio && ' · 预览默认静音'}</p>
+      {!!pack.lineCount && <p>{pack.lineCount} 句原配台词 · {pack.lineAudioCount ?? 0} 段语音</p>}
       <div className="wardrobe-poses" role="group" aria-label="预览姿态">
         {poses.map(id => (
           <button type="button" key={id} aria-pressed={action === id}

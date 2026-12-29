@@ -185,7 +185,12 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
     if output.muted {
         warnings.push("部分音轨无法读取，相应动作将静音播放。".into());
     }
+    let lines = spec
+        .lines
+        .map(|source| source.install(dir, &mut output.bytes))
+        .transpose()?;
     Ok(Info {
+        lines,
         schema_version: 2,
         pack_id,
         display_name: spec.display_name,

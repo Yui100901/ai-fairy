@@ -178,14 +178,22 @@ impl Writer<'_> {
         fs::File::create_new(self.root.join("fairy.json"))
             .and_then(|mut file| file.write_all(&data))
             .map_err(|_| WRITE)?;
-        // Use the actual reader for the final path, size and schema checks.
-        importers::load(Kind::Native, self.root)?;
         Ok(())
     }
 }
 
 impl Packs {
+    #[cfg(test)]
     pub(super) fn export(&self, id: &str, destination: &Path) -> Result<String, String> {
+        self.export_with(id, destination, None)
+    }
+
+    pub(super) fn export_with(
+        &self,
+        id: &str,
+        destination: &Path,
+        library_id: Option<&str>,
+    ) -> Result<String, String> {
         // Never hold a lock while the user is choosing a directory. Pin the
         // installed files against removal or rename only during conversion.
         let _pending = self.pending.try_lock().map_err(|_| BUSY)?;
@@ -194,18 +202,60 @@ impl Packs {
         }
         let info = self.installed(id)?;
         let dir = child(&self.dir, id)?;
+        self.publish(destination, &info.display_name, |root| {
+            let mut writer = Writer { root, used: 0 };
+            writer.write(&dir, &info)?;
+            let selected = match library_id {
+                Some("none") => None,
+                None => info.lines.as_ref().map(|_| id),
+                Some(key) => Some(key),
+            };
+            if let Some(key) = selected {
+                let book = self.book(key)?.ok_or("所选台词库不存在。")?;
+                self.write_library(key, book, root, &mut writer.used)?;
+            }
+            // Run the actual reader on the full package before publishing.
+            importers::load(Kind::Native, root)?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn export_library(&self, id: &str, destination: &Path) -> Result<String, String> {
+        let _pending = self.pending.try_lock().map_err(|_| BUSY)?;
+        let book = self.book(id)?.ok_or("所选台词库不存在。")?;
+        self.publish(destination, "Lines", |root| {
+            self.write_library(id, book, root, &mut 0)?;
+            super::lines::Source::open(root, 0)?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn check_destination(&self, destination: &Path) -> Result<(), String> {
         if !not_link(destination)?.is_dir()
-            || destination
-                .canonicalize()
-                .map_err(|_| WRITE)?
-                .starts_with(self.dir.canonicalize().map_err(|_| BROKEN)?)
+            || (self.dir.try_exists().map_err(|_| BROKEN)?
+                && destination
+                    .canonicalize()
+                    .map_err(|_| WRITE)?
+                    .starts_with(self.dir.canonicalize().map_err(|_| BROKEN)?))
         {
             return Err("请选择本地形象库之外的导出目录。".into());
         }
+        Ok(())
+    }
+
+    fn publish(
+        &self,
+        destination: &Path,
+        label: &str,
+        write: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<String, String> {
+        self.check_destination(destination)?;
+        if self.exiting.load(Ordering::Acquire) {
+            return Err(EXPIRED.into());
+        }
         // The suffix is unique even for two exports of the same copy. No
         // pre-existing destination or user-supplied name is used as a path.
-        let label: String = info
-            .display_name
+        let label: String = label
             .chars()
             .filter(|c| c.is_alphanumeric() || *c == '-')
             .take(24)
@@ -225,11 +275,7 @@ impl Packs {
             .and_then(|s| s.to_str())
             .ok_or(WRITE)?
             .to_owned();
-        let mut writer = Writer {
-            root: folder.path(),
-            used: 0,
-        };
-        writer.write(&dir, &info)?;
+        write(folder.path())?;
         if self.exiting.load(Ordering::Acquire) {
             return Err(EXPIRED.into());
         }

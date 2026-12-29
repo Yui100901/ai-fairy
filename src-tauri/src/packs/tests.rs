@@ -20,7 +20,7 @@ impl Packs {
     }
 }
 
-fn image(path: &Path, width: u32, color: u8) {
+pub(super) fn image(path: &Path, width: u32, color: u8) {
     RgbaImage::from_pixel(width, 2, Rgba([color, 24, 48, 255]))
         .save(path)
         .unwrap();
@@ -56,7 +56,7 @@ fn ebml(id: u32, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn fake_webm(sound: Option<&str>, width: u16) -> Vec<u8> {
+pub(super) fn fake_webm(sound: Option<&str>, width: u16) -> Vec<u8> {
     let mut blocks = ebml(0xe7, &[0]);
     let frame = ebml(0xa1, &[&[0x81, 0, 0, 0][..], b"test-frame"].concat());
     blocks.extend(ebml(0xa0, &[frame, ebml(0x75a1, b"test-alpha")].concat()));

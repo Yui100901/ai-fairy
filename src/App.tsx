@@ -1,3 +1,6 @@
+import { FairyStudio } from './studio/Workbench'
+import { defaultStudio } from './studio/model'
+import { actionPose, useLines } from './studio/runtime'
 import { TtsSettings } from './voice/settings'
 import { defaultTts } from './voice/tts'
 import { useSpeech } from './voice/speech'
@@ -36,7 +39,11 @@ import './profiles/editor.css'
 
 export { FloatingPet } from './pet/FloatingPet'
 
-function PetCard({ pet, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+const emptyStudio = defaultStudio()
+
+function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+  cue?: { message: string; action: string }
+  onHead: () => void
   balance?: CardBalance
   count: number
   effect?: Reaction
@@ -91,7 +98,10 @@ function PetCard({ pet, count, balance, listening, onToggle, onEdit, onChat, vis
     details.querySelector('summary')?.focus()
     details.scrollIntoView({ block: 'center' })
   }
-  const petHead = () => send({ type: 'pet' })
+  const petHead = () => {
+    send({ type: 'pet' })
+    if (!state.sleeping) onHead()
+  }
   const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
   const action = state.reaction === 'pet' ? 'touched' : muted ? undefined : state.reaction
   return (
@@ -112,11 +122,11 @@ function PetCard({ pet, count, balance, listening, onToggle, onEdit, onChat, vis
             if (zone === 'head') petHead()
           }}>
           <PackFairy packId={pet.packId} petId={pet.appearance}
-            pose={listening ? 'listening' : paper ? 'happy' : muted ? 'idle' : response?.pose ?? pose}
-            action={listening ? 'listening' : paper ? 'playing' : response?.action ?? action} size={186} />
+            pose={listening ? 'listening' : paper ? 'happy' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
+            action={listening ? 'listening' : paper ? 'playing' : cue?.action ?? response?.action ?? action} size={186} />
         </button>
-        <div className="bubble" ref={bubble} role="status" data-level={response && effect?.action}>
-          {listening ? '聆听中…' : paper || response?.message || (!muted && message)}
+        <div className="bubble" data-line={cue && true} title={cue?.message} ref={bubble} role="status" data-level={response && effect?.action}>
+          {listening ? '聆听中…' : paper || cue?.message || response?.message || (!muted && message)}
         </div>
       </div>
       <div className="controls">
@@ -168,6 +178,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
+  const [studioOpen, setStudioOpen] = useState(false)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
@@ -200,7 +211,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const work = useWork()
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
   const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
-    recording || thinking
+    recording || thinking || studioOpen
   useEffect(() => {
     for (const pet of pets) {
       const effect = current[pet.id]
@@ -214,7 +225,16 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     return state.sleeping || state.reaction || !!current[id]
   })
   const paper = usePaper(pair, windows.open.filter(id => id !== 'dsh'),
-    occupied || !!editing || busy || profiles.loading || !!access.focus || recording, !!host)
+    occupied || studioOpen || !!editing || busy || profiles.loading || !!access.focus || recording, !!host)
+  const studio = profiles.snapshot.studio ?? emptyStudio
+  const blocked = pets.filter(({ id }) => {
+    const { state } = previews[id]
+    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || work.effects[id]
+  }).map(p => p.id)
+  const lines = useLines({
+    api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
+    muted: muted || !!paper.ball, busy: busy || profiles.loading,
+  })
   return (
     <main className="workbench">
       <header>
@@ -228,6 +248,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         <h1>精灵小屋</h1>
         {!profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
         {paper.button}
+        {host?.studio && host.profiles?.editStudio && <button className="group-control"
+          aria-haspopup="dialog" disabled={!canEdit || busy || recording}
+          onClick={() => setStudioOpen(true)}>精灵工作台</button>}
         {profiles.saveGroup && <button className="group-control" aria-expanded={groupsOpen}
           aria-controls="fairy-groups" disabled={!canEdit || busy}
           onClick={() => setGroupsOpen(open => !open)}>复制与大小</button>}
@@ -241,6 +264,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <section className="room" aria-label="我的精灵">
         {pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
+            cue={lines.cues[pet.id]} onHead={() => lines.trigger(pet.id, 'head')}
             balance={balance(pet)}
             listening={receiving === pet.id} preview={previews[pet.id]} paper={index < 2 ? paper.cue(index) : ''}
             onChat={() => access.open(pet.id)} effect={current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
@@ -307,6 +331,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         pets={access.targets} focus={access.focus} onClose={access.close}
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
+      {studioOpen && <FairyStudio studio={studio} pets={pets} api={host?.studio}
+        tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
+        summon={windows.summon} close={() => setStudioOpen(false)} />}
       {editing && <Editor original={editing} tts={tts} speech={speech} ttsApi={host?.tts}
         grouped={!!profiles.snapshot.groups?.[editing.id]?.copies.length} persistent={!!host?.profiles}
         custom={follow.status?.custom} onExecutable={host?.follow?.setExecutable ? follow.setExecutable : undefined}

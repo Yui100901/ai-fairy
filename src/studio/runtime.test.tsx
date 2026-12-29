@@ -1,0 +1,260 @@
+// @vitest-environment jsdom
+import { StrictMode } from 'react'
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { FloatingPet } from '../pet/FloatingPet'
+import { Workbench } from '../App'
+import { pets } from '../preview/model'
+import { defaults, type Group } from '../profiles/model'
+import { useSpeech } from '../voice/speech'
+import { defaultTts } from '../voice/tts'
+import { studioApi } from './api'
+import { defaultStudio, type Library, type Line, type Scene, type StudioApi } from './model'
+import { useLines } from './runtime'
+import { linePicker } from './scenes'
+
+vi.mock('../pet/groupFrames', () => ({
+  useGroupFrames: (_: unknown, frames: { action: string }[]) =>
+    frames.map(({ action }) => <canvas data-action={action} />),
+}))
+
+class Channel {
+  static all = new Set<Channel>()
+  static sent: unknown[] = []
+  onmessage?: (event: MessageEvent) => void
+  constructor(readonly name: string) { Channel.all.add(this) }
+  postMessage(data: unknown) {
+    if (this.name.startsWith('ai-fairy:lines:')) Channel.sent.push(data)
+    for (const other of Channel.all) {
+      if (other !== this && other.name === this.name) other.onmessage?.(new MessageEvent('message', { data }))
+    }
+  }
+  close() { Channel.all.delete(this) }
+}
+
+beforeEach(() => {
+  vi.stubGlobal('BroadcastChannel', Channel)
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  Channel.sent = []
+  expect(Channel.all.size).toEqual(0)
+})
+
+function phrase(scene: Scene, extra: Partial<Line> = {}): Line {
+  return { scene, id: scene, text: scene + ' 台词', priority: 10, weight: 1, cooldown: 0,
+    voice: 'silent', audio: 'private-token', ...extra }
+}
+const library: Library = {
+  id: 'lib-sample', name: '星光',
+  lines: [phrase('summon'), phrase('head', { action: 'talking' }), phrase('play'), phrase('land'), phrase('idle')],
+}
+
+function fixture() {
+  const [first, second] = defaults().pets
+  const pet = { ...first!, revision: 8, accountRef: 'secret-account',
+    dialogue: { voice: 'line' as const, idleSeconds: 10, libraryId: library.id } }
+  const loadBook = vi.fn<StudioApi['loadBook']>(async () => library)
+  const line = vi.fn()
+  const options: Omit<Parameters<typeof useLines>[0], 'speech'> = {
+    api: { ...studioApi, loadBook }, tts: defaultTts(), pets: [pet, second!],
+    studio: defaultStudio(), open: [pet.id], busy: false, muted: false,
+  }
+  const setup = (initialProps = options) => renderHook(props => {
+    const speech = useSpeech(true, props.tts, props.pets)
+    return useLines({ ...props, speech: { ...speech, line } })
+  }, { initialProps, wrapper: StrictMode })
+  return { options, setup, line, loadBook, pet }
+}
+
+const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+it('weights only the highest eligible tier, skips repeats, and falls through during cooldown', () => {
+  const pick = linePicker()
+  const a = phrase('head', { id: 'a', cooldown: 3 })
+  const b = phrase('head', { id: 'b', weight: 3, cooldown: 1 })
+  const c = phrase('head', { id: 'c', priority: 5, weight: 100, cooldown: 2 })
+  const lines = [a, b, c, phrase('summon', { priority: 100 })]
+  expect(pick(lines, 'play', 0)).toBeUndefined()
+  expect(pick(lines, 'head', 0, () => 0.25)).toBe(b)
+  expect(pick(lines, 'head', 100, () => 0.8)).toBe(a)
+  expect(pick(lines, 'head', 200)).toBe(c)
+  expect(pick(lines, 'head', 300)).toBeUndefined()
+  expect(pick(lines, 'head', 1000)).toBe(b)
+  expect(pick(lines, 'head', 3100, () => 0.95)).toBe(a)
+  expect(linePicker()(lines, 'head', 3100, () => 0.24)).toBe(a)
+})
+
+it('fires once on a real opening, never on strict remounts, renames, unmuting or a profile refresh', async () => {
+  const { setup, options, loadBook, line, pet } = fixture()
+  const { rerender, result, unmount } = setup({ ...options, busy: true })
+  await advance()
+  expect(line).not.toHaveBeenCalled()
+  rerender(options)
+  await advance()
+  expect(line).toHaveBeenCalledOnce()
+  expect(loadBook).toHaveBeenCalledExactlyOnceWith(library.id)
+  expect(result.current.cues.codex).toEqual({ action: 'happy', message: 'summon 台词' })
+  rerender({ ...options, pets: [{ ...pet, name: '新名字', revision: 9 }] })
+  rerender({ ...options, muted: true })
+  rerender(options)
+  await advance()
+  expect(line).toHaveBeenCalledOnce()
+  expect(result.current.cues.codex).toBeUndefined()
+  rerender({ ...options, open: [] })
+  rerender(options)
+  await advance()
+  expect(line).toHaveBeenCalledTimes(2)
+  unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('isolates the same book per slot, supports cabin touches without an open window and keeps explicit silence', async () => {
+  const { setup, options, pet, line, loadBook } = fixture()
+  const other = { ...options.pets[1]!, packId: 'pack-blue' }
+  const studio = { ...options.studio, defaults: { 'pack-blue': library.id } }
+  loadBook.mockResolvedValue({ ...library, lines: [phrase('head', { cooldown: 30 })] })
+  const { result, rerender } = setup({ ...options, open: [], studio, pets: [pet, other] })
+  const head = (id = pet.id) => act(async () => { result.current.trigger(id, 'head') })
+  await head()
+  await head(other.id)
+  expect(line).toHaveBeenCalledTimes(2)
+  await head()
+  expect(result.current.cues.codex).toBeUndefined()
+  expect(result.current.cues.antigravity?.message).toBe('head 台词')
+  rerender({ ...options, open: [], pets: [{ ...pet, dialogue: { ...pet.dialogue, libraryId: 'none' } }] })
+  await advance(60_000)
+  await head()
+  expect(line).toHaveBeenCalledTimes(2)
+})
+
+it.each(['close', 'outfit', 'book', 'mute', 'busy pet', 'hidden', 'timeout'] as const)(
+  'drops late results on %s and does not leak an idle task', async reason => {
+    const { setup, options, pet, line, loadBook } = fixture()
+    let complete!: (data: Library) => void
+    loadBook.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    const { result, rerender, unmount } = setup()
+    await advance()
+    if (reason === 'close') rerender({ ...options, open: [] })
+    if (reason === 'outfit') rerender({ ...options, pets: [{ ...pet, appearance: 'antigravity' }] })
+    if (reason === 'book') rerender({ ...options, pets: [{ ...pet, dialogue: { ...pet.dialogue, libraryId: 'lib-other' } }] })
+    if (reason === 'mute') rerender({ ...options, muted: true })
+    if (reason === 'busy pet') rerender({ ...options, blocked: [pet.id] })
+    if (reason === 'hidden') {
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    if (reason === 'timeout') await advance(3001)
+    await act(async () => complete(library))
+    expect(result.current.cues.codex).toBeUndefined()
+    expect(line).not.toHaveBeenCalled()
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
+it('keeps built-in feedback on missing or damaged content and disables idle explicitly', async () => {
+  const { setup, options, pet, line, loadBook } = fixture()
+  loadBook.mockRejectedValueOnce('missing').mockResolvedValueOnce(null)
+  const { result, rerender } = setup()
+  await advance(20_000)
+  expect(line).not.toHaveBeenCalled()
+  await act(async () => { result.current.trigger('codex', 'head') })
+  expect(result.current.cues.codex).toBeUndefined()
+  rerender({ ...options, pets: [{ ...pet, dialogue: { ...pet.dialogue, idleSeconds: 0 } }] })
+  await advance(60_000)
+  expect(line).not.toHaveBeenCalled()
+  await act(async () => { result.current.trigger('codex', 'head') })
+  expect(result.current.cues.codex?.action).toEqual('talking')
+})
+
+it('uses the saved slot and a single system voice for both a cabin card and its live desktop copy', async () => {
+  const { options, pet, loadBook } = fixture()
+  const speak = vi.fn()
+  const cancel = vi.fn()
+  vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
+  vi.stubGlobal('speechSynthesis', { speak, cancel, getVoices: () => [
+    { name: '本机', voiceURI: 'local', lang: 'zh', localService: true },
+  ] })
+  loadBook.mockResolvedValue({ ...library, lines: library.lines.map(line => ({ ...line, voice: 'tts' })) })
+  let shown = false
+  const watch = async () => () => {}
+  const host = {
+    list: async () => shown ? [pet.id] : [], watch, drag: vi.fn(),
+    show: async () => { shown = !shown }, studio: options.api,
+    profiles: { watch, list: async () => ({ ...defaults(), pets: options.pets }),
+      update: vi.fn(), recover: vi.fn(), visual: async () => pet },
+  }
+  const main = render(<Workbench host={host} />)
+  await advance()
+  const card = within(screen.getByRole('article', { name: '小白' }))
+  fireEvent.click(card.getByText('召唤到桌面'))
+  await advance()
+  expect(card.getByText('summon 台词')).toBeTruthy()
+  const desktop = render(<FloatingPet pet={pets[0]} host={host} />)
+  await advance()
+  expect(within(desktop.container).getByText('summon 台词')).toBeTruthy()
+  expect(speak).toHaveBeenCalledOnce()
+  fireEvent.click(card.getByText('摸摸头'))
+  await advance()
+  expect(card.getByText('head 台词')).toBeTruthy()
+  expect(within(desktop.container).getByText('head 台词')).toBeTruthy()
+  expect(speak.mock.calls.map(([utterance]) => utterance.text)).toEqual(['summon 台词', 'head 台词'])
+  main.rerender(<Workbench host={host} recording />)
+  expect(cancel).toHaveBeenCalledTimes(2)
+  expect(screen.queryAllByText('head 台词')).toHaveLength(0)
+})
+
+it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions in a %s group to one speaker', async mode => {
+  const { setup, options, pet, line } = fixture()
+  const group = { mode, copies: [1] }
+  const host = {
+    list: async () => [], show: vi.fn(), watch: vi.fn(), drag: vi.fn(async () => {}),
+    profiles: { list: vi.fn(), update: vi.fn(), recover: vi.fn(),
+      visual: async () => ({ ...pet, group }), watch: async () => () => {} },
+  }
+  const { rerender } = setup()
+  await advance()
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  await advance()
+  const text = () => screen.getByRole('status').textContent
+  const member = () => screen.getByRole('button', { name: '摸摸小白副本 1的头' })
+  const menu = () => fireEvent.contextMenu(member())
+  expect(text()).toBe('summon 台词')
+  expect(line).toHaveBeenCalledOnce()
+  fireEvent.click(member())
+  await advance()
+  expect(text()).toBe('head 台词')
+  expect(Array.from(document.querySelectorAll('canvas'), c => c.dataset.action))
+    .toEqual([mode === 'free' ? 'idle' : 'talking', 'talking'])
+  menu()
+  await advance(15_000)
+  fireEvent.click(screen.getByText('抛球'))
+  await advance()
+  expect(text()).toBe('play 台词')
+  menu()
+  fireEvent.mouseDown(screen.getByTitle('按住名牌拖动'), { button: 0 })
+  await advance(400)
+  expect(text()).toBe('land 台词')
+  menu()
+  fireEvent.click(screen.getByText('打个盹'))
+  await advance(12_000)
+  expect(text()).toBe('呼噜呼噜…')
+  menu()
+  fireEvent.click(screen.getByText('叫醒'))
+  await advance(9999)
+  expect(text()).toBe('')
+  await advance(1)
+  expect(text()).toBe('idle 台词')
+  expect(line.mock.calls.map(call => call[2].scene)).toEqual(['summon', 'head', 'play', 'land', 'idle'])
+  expect(JSON.stringify(Channel.sent)).not.toMatch(/private-token|secret-account|lib-sample/)
+  rerender({ ...options, muted: true })
+  expect(text()).toBe('')
+  fireEvent.click(member())
+  await advance()
+  expect(text()).toBe('再摸一下！')
+})

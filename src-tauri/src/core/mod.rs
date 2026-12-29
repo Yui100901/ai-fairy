@@ -2,7 +2,9 @@
 mod groups;
 pub mod speech;
 mod storage;
+pub mod studio;
 use crate::tts::model::{Preferences, TtsConfig};
+use studio::{Dialogue, Grant, Studio};
 #[cfg(test)]
 mod tests;
 
@@ -35,7 +37,7 @@ fn requested_pack<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(d).map(Some)
 }
 
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -130,6 +132,10 @@ struct Profile {
     voice: String,
     #[serde(default)]
     tts: Preferences,
+    #[serde(default)]
+    dialogue: Dialogue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grant: Option<Grant>,
     alerts: bool,
     #[serde(default = "default_shortcuts")]
     shortcuts: Vec<Shortcut>,
@@ -185,6 +191,8 @@ impl Profile {
             scale: 1.0,
             voice: String::new(),
             tts: Preferences::default(),
+            dialogue: Dialogue::default(),
+            grant: None,
             alerts: true,
             shortcuts: default_shortcuts(),
             dsh_enabled: false,
@@ -339,6 +347,7 @@ struct Config {
     schema_version: u64,
     pets: [Profile; 3],
     tts: TtsConfig,
+    studio: Studio,
 }
 
 impl Default for Config {
@@ -347,6 +356,7 @@ impl Default for Config {
             schema_version: VERSION,
             pets: PetId::IDS.map(Profile::new),
             tts: TtsConfig::default(),
+            studio: Studio::default(),
         }
     }
 }
@@ -485,6 +495,8 @@ impl Profiles {
                 == Some(pack_id)
         }) {
             Some("previous")
+        } else if store.snapshot.config.studio_references(pack_id) {
+            Some("studio")
         } else {
             None
         }

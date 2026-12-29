@@ -1,3 +1,4 @@
+import type { Dialogue, Grant, Studio, StudioEdit } from '../studio/model'
 import type { Preferences, TtsConfig, Change } from '../voice/tts'
 import { pets, type PetId } from '../preview/model'
 
@@ -26,6 +27,8 @@ export interface Visual {
 }
 
 export interface Profile extends Visual {
+  dialogue?: Dialogue
+  grant?: Grant
   tts?: Preferences
   previousLook: Pick<Visual, 'appearance' | 'packId'> | null
   dshEnabled?: boolean
@@ -40,6 +43,7 @@ export interface Profile extends Visual {
 }
 
 export interface Snapshot {
+  studio?: Studio
   tts?: TtsConfig
   schemaVersion: number
   pets: Profile[]
@@ -53,6 +57,7 @@ export type Patch = Partial<Pick<Profile,
 export type Recovery = 'defaults' | 'backup'
 
 export interface ProfileApi {
+  editStudio?(revision: number, edit: StudioEdit): Promise<Snapshot>
   saveTts?(config: TtsConfig, change?: Change): Promise<Snapshot>
   list(): Promise<Snapshot>
   visual(): Promise<Visual>

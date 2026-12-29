@@ -42,6 +42,7 @@ fn system_migration_is_offline_and_does_not_touch_old_files_until_a_save() {
         let dir = tempdir().unwrap();
         let mut doc = serde_json::to_value(Config::default()).unwrap();
         doc["schemaVersion"] = json!(version);
+        doc.as_object_mut().unwrap().remove("studio");
         doc.as_object_mut().unwrap().remove("tts");
         let pets = doc["pets"].as_array_mut().unwrap();
         if version == 1 {
@@ -264,6 +265,7 @@ fn message_and_draft_check_ownership_capabilities_and_consent_before_transport()
     config.global.service_id = Some("a".into());
     let params = config.resolve(&Preferences::default()).unwrap().1;
     let mut request = Request {
+        line: None,
         request_id: "local".into(),
         service_id: "a".into(),
         revision: 7,
@@ -305,4 +307,131 @@ fn message_and_draft_check_ownership_capabilities_and_consent_before_transport()
     request.text = "示例".into();
     current.config.tts.revision += 1;
     assert!(request.authorized(&current).is_err());
+}
+
+#[tokio::test]
+async fn studio_validates_auto_lines_and_generates_only_on_explicit_request() {
+    use crate::tts::tests::{listener, respond, silence};
+    let dir = tempdir().unwrap();
+    let p = Profiles::open(dir.path().into());
+    let packs = Packs::new(dir.path().into());
+    let id = packs.test_book();
+    let (server, mut service) = listener().await;
+    let tts = Tts::default();
+    let name = service.service_id.clone();
+    service.revision = 0;
+    let mut config = TtsConfig::default();
+    config.services.push(service);
+    let mut config = p
+        .save_speech(&tts, config, Some(&edit(&name)))
+        .unwrap()
+        .config
+        .tts;
+    config.global.service_id = Some(name.clone());
+    let config = p.save_speech(&tts, config, None).unwrap().config.tts;
+    let studio = |rev, value| p.edit_studio(&packs, rev, serde_json::from_value(value).unwrap());
+    let work = json!({"id":"star","name":"星星","appearance":"antigravity","packId":null,
+        "scale":1,"shortcuts":[],"dialogue":{"voice":"line","idleSeconds":0}});
+    studio(
+        0,
+        json!({"type":"default","key":"antigravity","libraryId":id}),
+    )
+    .unwrap();
+    studio(1, json!({"type":"save","work":work})).unwrap();
+    let mut apply = json!({"type":"apply","petId":"codex","id":"star","revision":0});
+    studio(2, apply.clone()).unwrap();
+    let mut request = Request {
+        line: Some(LineRef {
+            library_id: id.clone(),
+            id: "hello".into(),
+        }),
+        request_id: "auto".into(),
+        service_id: name.clone(),
+        revision: 1,
+        pet_id: Some(PetId::Codex),
+        generation: Some(1),
+        text: "你好".into(),
+        params: config.resolve(&Preferences::default()).unwrap().1,
+        preview: None,
+    };
+    assert_eq!(
+        request.synthesize(&p, &packs, &tts).await.unwrap_err(),
+        "ttsUnconfirmed"
+    );
+    apply["revision"] = json!(1);
+    apply["grant"] = json!({"libraryId":id,"serviceId":name,"revision":0});
+    assert!(studio(3, apply.clone()).is_err());
+    apply["grant"]["revision"] = json!(1);
+    let applied = studio(3, apply.clone()).unwrap();
+    assert!(applied.config.pets[0].grant.is_some());
+    request.text = "其他内容".into();
+    assert_eq!(request.current(&p, &packs).unwrap_err(), STALE);
+    request.text = "你好".into();
+    request.pet_id = Some(PetId::Antigravity);
+    assert_eq!(request.current(&p, &packs).unwrap_err(), "ttsUnconfirmed");
+    request.pet_id = Some(PetId::Codex);
+    assert!(request.generate(&p, &packs, &tts).await.is_err());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), server.accept())
+            .await
+            .is_err()
+    );
+    let audio = silence();
+    let (result, (_, body)) = tokio::join!(
+        request.synthesize(&p, &packs, &tts),
+        respond(&server, &audio)
+    );
+    assert_eq!(result.unwrap().0, audio);
+    assert_eq!(body["input"], "你好");
+
+    let revoke = studio(4, json!({"type":"revoke","petId":"codex","revision":2})).unwrap();
+    assert!(revoke.config.pets[0].grant.is_none());
+    assert!(request.current(&p, &packs).is_err());
+    apply["revision"] = json!(3);
+    studio(5, apply.clone()).unwrap();
+    let lost = studio(
+        6,
+        json!({"type":"default","key":"antigravity","libraryId":packs.test_book()}),
+    )
+    .unwrap();
+    assert!(lost.config.pets[0].grant.is_none());
+    studio(
+        7,
+        json!({"type":"default","key":"antigravity","libraryId":id}),
+    )
+    .unwrap();
+    assert!(request.current(&p, &packs).is_err());
+    apply["revision"] = json!(4);
+    studio(8, apply).unwrap();
+    assert!(request.current(&p, &packs).is_ok());
+    let mut altered = config;
+    altered.services[1].model = Some("other".into());
+    let changed = p.save_speech(&tts, altered, Some(&edit(&name))).unwrap();
+    assert!(changed.config.pets[0].grant.is_none());
+    assert!(request.current(&p, &packs).is_err());
+
+    request.line = None;
+    request.revision = 2;
+    request.request_id = "manual".into();
+    request.text = "手动生成".into();
+    let (token, (_, body)) =
+        tokio::join!(request.generate(&p, &packs, &tts), respond(&server, &audio));
+    assert!(token.unwrap().starts_with("draft-"));
+    assert_eq!(body["input"], "手动生成");
+    request.request_id = "cancelled".into();
+    tts.cancel("cancelled");
+    assert_eq!(
+        request.generate(&p, &packs, &tts).await.unwrap_err(),
+        "ttsCancelled"
+    );
+    request.text = "字".repeat(201);
+    assert_eq!(
+        request.generate(&p, &packs, &tts).await.unwrap_err(),
+        "ttsTooLong"
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), server.accept())
+            .await
+            .is_err()
+    );
 }

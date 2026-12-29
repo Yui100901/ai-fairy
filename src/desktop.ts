@@ -1,3 +1,5 @@
+import { studioApi } from './studio/api'
+import type { StudioApi } from './studio/model'
 import type { TtsApi } from './voice/tts'
 import { ttsApi } from './voice/ttsApi'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
@@ -18,6 +20,7 @@ export interface Desktop {
     canPosition: boolean
   }>
   petControl?: (action: 'settings' | 'recall' | 'quit') => Promise<void>
+  studio?: StudioApi
   tts?: TtsApi
   chat?: ChatApi
   quota?: QuotaApi
@@ -40,6 +43,7 @@ export interface Desktop {
 
 export const desktop: Desktop | undefined = isTauri() ? {
   welcome: true,
+  studio: studioApi,
   tts: ttsApi,
   status: () => invoke('desktop_status'),
   petControl: action => invoke('pet_control', { action }),
@@ -77,6 +81,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   },
   profiles: {
     list: () => invoke('get_profiles'),
+    editStudio: (revision, edit) => invoke('edit_studio', { revision, edit }),
     saveTts: (config, change) => invoke('save_tts', { config, change }),
     visual: () => invoke('get_pet_visual'),
     update: (petId, revision, patch) => invoke('update_profile', { petId, revision, patch }),

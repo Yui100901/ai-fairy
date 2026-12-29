@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
+import type { Line } from '../studio/model'
 import type { Turn } from '../panels/chat/useConversation'
 import { defaultTts, endpoint, resolveSpeech, type PreviewRequest, type Request, type TtsApi, type TtsConfig } from './tts'
-import { localVoices, speakLocal, speakRemote, voiceProblem, type Events } from './speechPlayer'
+import { localVoices, playAudio, speakLocal, speakRemote, voiceProblem, type Events } from './speechPlayer'
 
 export { voiceKey, selectVoice, voiceProblem } from './speechPlayer'
 
@@ -25,16 +26,15 @@ interface Context {
   pets?: Profile[]
   api?: TtsApi
 }
-interface Entry {
+type Entry = {
   key: string
   name: string
   owner?: PetId
   standalone?: Profile
   stamp: string
-  local: boolean
   volume: number
-  request: Request
-}
+} & ({ kind: 'preview' | 'chat' } | { kind: 'line'; idle: boolean; expires: number })
+  & ({ load: () => Promise<ArrayBuffer> } | { request: Request; local: boolean })
 interface Task extends Events {
   entry: Entry
   timer: number
@@ -55,6 +55,7 @@ const idle: View = {
   name: '', phase: 'idle', waiting: 0, previewPhase: 'idle', error: '', previewError: '', chatError: '',
 }
 const fallback = defaultTts()
+const newKey = () => crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
 
 // Keep a draft independent of saved preferences, but invalidate it when its
 // saved basis changes. Ordinary replies depend only on their effective settings.
@@ -64,6 +65,10 @@ function stamp(config: TtsConfig, pet?: Profile, previewService?: string) {
     config.global, pet?.tts ?? pet?.voice])
   const { service, params, error } = resolveSpeech(config, pet)
   return JSON.stringify([owner, service, params, error])
+}
+
+function lineStamp(config: TtsConfig, pet: Profile) {
+  return JSON.stringify([stamp(config, pet), pet.revision, pet.appearance, pet.packId, pet.dialogue, pet.grant])
 }
 
 function playback(report: (view: View) => void) {
@@ -78,8 +83,8 @@ function playback(report: (view: View) => void) {
       name: active?.entry.name ?? waiting[0]?.name ?? '',
       phase: active?.phase ?? (waiting.length ? 'queued' : 'idle'),
       waiting: waiting.length,
-      previewPhase: active?.entry.request.preview ? active.phase
-        : waiting.some(e => e.request.preview) ? 'queued' : 'idle',
+      previewPhase: active?.entry.kind === 'preview' ? active.phase
+        : waiting.some(e => e.kind === 'preview') ? 'queued' : 'idle',
       error: failure?.message ?? '',
       previewError: failure?.preview ? failure.message : '',
       chatError: failure && !failure.preview ? failure.message : '',
@@ -87,10 +92,17 @@ function playback(report: (view: View) => void) {
   }
 
   function valid(entry: Entry) {
-    if (!context.enabled || recording || document.hidden || (!entry.local && !context.api)) return false
+    if (!context.enabled || recording || document.hidden) return false
+    if (entry.kind === 'line' && active?.phase !== 'playing' && Date.now() >= entry.expires) return false
+    if ('load' in entry) {
+      if (!window.AudioContext) return false
+      if (entry.kind === 'preview') return true
+    } else if (!entry.local && !context.api) return false
     const pet = context.pets ? context.pets.find(p => p.id === entry.owner) : entry.standalone
     if (entry.owner && !pet) return false
-    return stamp(context.config, pet, entry.request.preview && entry.request.serviceId) === entry.stamp
+    if (entry.kind === 'line') return !!pet && lineStamp(context.config, pet) === entry.stamp
+    const preview = 'request' in entry && entry.request.preview ? entry.request.serviceId : undefined
+    return stamp(context.config, pet, preview) === entry.stamp
   }
 
   function retire(task: Task, cancel: boolean) {
@@ -113,11 +125,13 @@ function playback(report: (view: View) => void) {
     function done(cancel: boolean, message?: string) {
       if (active !== task) return
       retire(task, cancel)
-      if (message) failure = { message, owner: task.entry.owner, preview: !!task.entry.request.preview }
+      if (message && task.entry.kind !== 'line') {
+        failure = { message, owner: task.entry.owner, preview: task.entry.kind === 'preview' }
+      }
       next()
     }
     const task: Task = {
-      entry, phase: 'synthesizing', timer: window.setTimeout(timeout, 90_000),
+      entry, phase: 'synthesizing', timer: window.setTimeout(timeout, entry.kind === 'line' ? entry.expires - Date.now() : 90_000),
       current() {
         if (active !== task) return false
         if (valid(task.entry)) return true
@@ -134,7 +148,10 @@ function playback(report: (view: View) => void) {
       finish: message => done(false, message),
     }
     active = task
-    if (entry.local) speakLocal(entry.request.text, entry.request.params, task)
+    if ('load' in entry) {
+      publish()
+      void playAudio(entry.load, entry.volume, task)
+    } else if (entry.local) speakLocal(entry.request.text, entry.request.params, task)
     else {
       publish()
       void speakRemote(context.api!, entry.request, entry.volume, task)
@@ -165,13 +182,65 @@ function playback(report: (view: View) => void) {
     remove(e => !id || e.owner === id, !id || failure?.owner === id)
   }
   function stopChat(id?: PetId) {
-    remove(e => !e.request.preview && (!id || e.owner === id), !failure?.preview && (!id || failure?.owner === id))
+    remove(e => e.kind === 'chat' && (!id || e.owner === id), !failure?.preview && (!id || failure?.owner === id))
   }
-  const stopPreview = () => remove(e => !!e.request.preview, failure?.preview)
+  const stopPreview = () => remove(e => e.kind === 'preview', failure?.preview)
+  const stopLine = (id?: PetId) => remove(e => e.kind === 'line' && (!id || e.owner === id))
   function interrupt() {
     recording = true
     stop()
     return () => { recording = false }
+  }
+
+  function manual(entry: Entry) {
+    stopLine()
+    failure = undefined
+    waiting.push(entry)
+    next()
+  }
+
+  function sample(load: () => Promise<ArrayBuffer>, label: string) {
+    const entry: Entry = { kind: 'preview', key: newKey(), name: label, load, stamp: '', volume: 100 }
+    if (valid(entry)) return manual(entry)
+    failure = { message: '当前已静音、正在录音或无法播放语音文件。', preview: true }
+    publish()
+  }
+
+  // Automatic lines have no backlog. Resolve against the saved slot, never
+  // a preview draft. Pick one available source before initiating any I/O.
+  function line(pet: Profile, libraryId: string, item: Line, readAudio: (token: string) => Promise<ArrayBuffer>,
+    expires = Infinity) {
+    if (waiting.length || recording || !context.enabled || document.hidden || expires <= Date.now()) return
+    if (active && (active.entry.kind !== 'line' || !active.entry.idle || item.scene === 'idle')) return
+    const saved = context.pets ? context.pets.find(p => p.id === pet.id) : pet
+    if (!saved || saved.revision !== pet.revision || saved.generation !== pet.generation) return
+    const override = saved.dialogue?.voice
+    const mode = override && override !== 'line' ? override : item.voice
+    if (mode === 'silent') return
+    const { params, service, error, capabilities } = resolveSpeech(context.config, saved)
+    const grant = saved.grant
+    const local = service?.kind === 'system'
+    const canSpeak = service && !error && (local
+      ? !voiceProblem(localVoices(), params.voice, params.language)
+      : !!context.api && !!window.AudioContext && grant?.libraryId === libraryId &&
+        grant.serviceId === service.serviceId && grant.revision === service.revision)
+    const audio = item.audio && window.AudioContext ? item.audio : undefined
+    const base = {
+      key: newKey(), name: saved.name, owner: saved.id, standalone: context.pets ? undefined : saved,
+      stamp: lineStamp(context.config, saved), volume: params.volume,
+      idle: item.scene === 'idle', expires: Math.min(expires, Date.now() + 6000),
+    }
+    if (audio && (mode === 'audio' || mode === 'preferAudio' || (mode === 'preferTts' && !canSpeak))) {
+      waiting.push({ ...base, kind: 'line', load: () => readAudio(audio) })
+    } else if (mode !== 'audio' && canSpeak && service) {
+      const request: Request = {
+        requestId: base.key, serviceId: service.serviceId, revision: service.revision, text: item.text, params,
+        petId: saved.id, generation: saved.generation, line: { libraryId, id: item.id },
+      }
+      waiting.push({ ...base, kind: 'line', local, request, volume: capabilities.serverVolume ? 100 : params.volume })
+    } else return
+    if (active) retire(active, true)
+    next()
   }
 
   function enqueue(text: string, pet?: Profile, preview?: PreviewRequest, key?: string) {
@@ -192,7 +261,7 @@ function playback(report: (view: View) => void) {
     if (!local && preview && !(preview.change?.confirmed && preview.change.serviceId === service.serviceId)) {
       return reject('请先确认试听的发送目标。')
     }
-    const requestId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
+    const requestId = newKey()
     const request: Request = {
       requestId, serviceId: service.serviceId, revision: service.revision, text, params,
       ...(preview
@@ -201,15 +270,13 @@ function playback(report: (view: View) => void) {
     }
     const saved = preview && context.pets ? context.pets.find(p => p.id === pet?.id) : pet
     const entry: Entry = {
-      request, local, key: key ?? requestId, owner: pet?.id, name: pet?.name ?? service.name,
+      kind: preview ? 'preview' : 'chat', request, local, key: key ?? requestId, owner: pet?.id, name: pet?.name ?? service.name,
       standalone: context.pets ? undefined : pet,
       volume: capabilities.serverVolume ? 100 : params.volume,
       stamp: stamp(context.config, saved, preview && service.serviceId),
     }
     if (!valid(entry) || saved?.generation !== pet?.generation) return reject('精灵或服务已变更，请重新选择。')
-    failure = undefined
-    waiting.push(entry)
-    next()
+    manual(entry)
   }
 
   function read(pet: Profile, turn: Turn) {
@@ -219,7 +286,7 @@ function playback(report: (view: View) => void) {
   function preview(draft: PreviewRequest) {
     enqueue(draft.text, draft.pet, draft)
   }
-  return { configure, controls: { stop, stopChat, stopPreview, interrupt, read, preview } }
+  return { configure, controls: { stop, stopChat, stopPreview, stopLine, interrupt, read, preview, sample, line } }
 }
 
 export function useSpeech(enabled: boolean, config: TtsConfig = fallback, pets?: Profile[], api?: TtsApi) {

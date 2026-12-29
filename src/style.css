@@ -130,6 +130,7 @@ h2 { font-size: 20px; letter-spacing: 1px; }
   font-size: 13px;
   white-space: nowrap;
 }
+.bubble[data-line] { max-height: 7.5em; overflow-y: auto; white-space: pre-wrap; pointer-events: auto; }
 .bubble:empty { display: none; }
 .controls { padding: 16px 20px 20px; }
 .quota { font-size: 13px; line-height: 20px; gap: 14px; color: #566375; }

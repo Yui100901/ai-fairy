@@ -87,8 +87,9 @@ it('reflects tray mute without echo, allows manual chat and rolls back rejected 
   expect(screen.getByText('模拟发送').hasAttribute('disabled')).toBe(false)
   fireEvent.click(screen.getByLabelText('关闭对话'))
   fireEvent.click(box)
-  await waitFor(() => expect(follow.setQuiet).toHaveBeenCalledWith(false))
-  expect(box.checked).toBe(false)
+  // The tray request starts before React applies native confirmation.
+  await waitFor(() => expect(box.checked).toBe(false))
+  expect(follow.setQuiet).toHaveBeenCalledWith(false)
   follow.setQuiet.mockRejectedValueOnce('offline')
   fireEvent.click(box)
   await screen.findByText(/未能同步本次勿扰/)

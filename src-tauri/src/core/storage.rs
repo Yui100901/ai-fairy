@@ -77,7 +77,7 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
             Config {
                 schema_version: VERSION,
                 pets: [first, second, Profile::new(PetId::Dsh)],
-                tts: Default::default(),
+                ..Default::default()
             }
         }
         // v2 profiles omitted shortcuts. Serde supplies the former menu, while
@@ -96,12 +96,32 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
                 ..Default::default()
             }
         }
+        4 => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct BeforeStudio {
+                #[serde(rename = "schemaVersion")]
+                _version: u64,
+                pets: [Profile; 3],
+                tts: super::TtsConfig,
+            }
+            let old: BeforeStudio = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+            Config {
+                pets: old.pets,
+                tts: old.tts,
+                ..Default::default()
+            }
+        }
         VERSION => serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?,
         _ => return Err(Status::Future),
     };
     if header.schema_version < VERSION {
         for pet in &mut config.pets {
-            pet.tts = super::Preferences::migrate(&pet.voice);
+            if header.schema_version < 4 {
+                pet.tts = super::Preferences::migrate(&pet.voice);
+            }
+            pet.dialogue = Default::default();
+            pet.grant = None;
         }
     }
     config.tts.validate().map_err(|_| Status::Damaged)?;
@@ -111,6 +131,7 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
             return Err(Status::Damaged);
         }
     }
+    config.validate_studio().map_err(|_| Status::Damaged)?;
     Ok(config)
 }
 
@@ -272,9 +293,11 @@ impl Store {
         mut next: Snapshot,
         recovering: bool,
     ) -> Result<Snapshot, String> {
+        next.config.refresh_grants(recovering);
+        next.config.validate_studio()?;
         let bytes = serde_json::to_vec_pretty(&next.config).map_err(|_| IO_ERROR)?;
         if bytes.len() as u64 > MAX_BYTES {
-            return Err("配置超过 128 KiB，请精简模板或减少服务数量".into());
+            return Err("配置超过 128 KiB，请精简模板或减少服务、作品数量".into());
         }
         // Verify the bytes we are about to commit with the same reader that
         // handles startup and backup recovery. Never rotate in an unreadable file.

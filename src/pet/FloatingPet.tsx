@@ -6,12 +6,14 @@ import { usePaperCue } from '../play/paperCue'
 import type { Pet } from '../preview/model'
 import { appNames, type Visual } from '../profiles/model'
 import { useVisual } from '../profiles/useProfiles'
+import { actionPose } from '../studio/scenes'
 import { useGroupActivity, useRandomActivity } from './groupActivity'
 import { useGroupFrames } from './groupFrames'
 import { groupLayout } from './groupLayout'
 import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
 import { useHitMap } from './hitMap'
+import { useWindowLines } from './lines'
 import { useWindowReaction } from './reactions'
 import { actionName, feedback, Menu, shortcuts, type Activity } from './Play'
 import './play.css'
@@ -114,11 +116,16 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const cue = usePaperCue(pet.id, menu || hidden || kind !== 'idle')
   const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (kind !== 'idle' && kind !== 'chat'))
-  useRandomActivity(members.length, free, occupied || menu || !!cue || !!live, activity.play)
+  const { cue: line, gesture } = useWindowLines(visual, !!host, occupied || menu || !!cue || !!live ||
+    kind === 'chat' || kind === 'body' || kind === 'sleep')
+  useRandomActivity(members.length, free, occupied || menu || !!cue || !!live || !!line, activity.play)
   const { message } = feedback[kind]
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   const frames = members.map(({ size }, index) => {
+    if (line && (!free || line.member === index)) {
+      return { size, pose: actionPose(line.action), action: line.action }
+    }
     const { pose, action } = feedback[recording ? 'record' : plays[index]!.kind]
     return { size, pose: cue ? 'happy' as const : live?.pose ?? pose, action: cue?.action ?? live?.action ?? action }
   })
@@ -129,10 +136,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const mask = [name, appearance, packId, app, width, height, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
-  const play = useCallback((next: Activity, index?: number) => {
+  const play = useCallback((next: Activity, index?: number, member = index) => {
+    gesture(next, member)
     activity.play(next, index)
     setPanel(undefined)
-  }, [activity.play])
+  }, [activity.play, gesture])
 
   useLayoutEffect(() => {
     if (!menu && keyboard.current) {
@@ -192,7 +200,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     dragging.current = undefined
   }, [])
 
-  function drag(fromMenu = false) {
+  function drag(fromMenu = false, member = selected) {
     if (!host || occupied || (menu && !fromMenu) || dragging.current) return
     setHovered(false)
     firstClick.current = null
@@ -201,7 +209,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     dragging.current = beginDrag(host, ok => {
       dragging.current = undefined
       if (!ok) fail()
-      play(ok ? 'land' : 'idle')
+      play(ok ? 'land' : 'idle', undefined, member)
     })
   }
 
@@ -271,7 +279,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
               origin.current = null
               suppressed.current = true
-              drag()
+              drag(false, index)
             }}
             onPointerCancel={() => {
               firstClick.current = null
@@ -312,7 +320,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>
         ))}
-        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message ||
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || line?.message ||
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             message || (failed || error ? '请回主窗口' : hint)))}</div>
       </div>

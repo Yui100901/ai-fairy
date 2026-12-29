@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defaults, type Profile } from '../profiles/model'
+import type { Line } from '../studio/model'
 import { ChatPanel } from '../panels/chat/ChatPanel'
 import type { ChatApi } from '../panels/chat/api'
 import type { VoiceApi } from './api'
@@ -303,4 +304,159 @@ it.each(['queued', 'playing'])('closing speech settings cancels only the %s audi
   act(() => contexts[0]!.source.onended!())
   expect(speech.phase).toBe('idle')
   expect(speak).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
+})
+
+const libraryId = 'lib-studio'
+const grant = { libraryId, serviceId: 'server', revision: remote.revision }
+const sentence: Line = {
+  id: 'hello', scene: 'summon', text: '我来啦！', priority: 0, weight: 1, cooldown: 0,
+  voice: 'preferTts', audio: 'installed-token',
+}
+
+it('never sends an imported line to a network service without its current saved grant', async () => {
+  const { api, contexts } = audio()
+  const load = vi.fn(async () => new ArrayBuffer(20))
+  const { result, rerender } = renderHook((pet: Profile) => useSpeech(true, config, [localPet, pet], api),
+    { initialProps: remotePet })
+  const authorized = { ...remotePet, grant }
+  const play = (item = sentence) => act(async () => { result.current.line(authorized, libraryId, item, load) })
+  for (const saved of [undefined, { ...grant, revision: 0 }, { ...grant, libraryId: 'lib-other' },
+    { ...grant, serviceId: 'other' }]) {
+    rerender({ ...remotePet, grant: saved })
+    await play({ ...sentence, voice: 'tts' })
+    expect(result.current.phase).toBe('idle')
+    await play()
+    expect(result.current.phase).toBe('playing')
+    act(() => result.current.stopLine())
+  }
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(load).toHaveBeenCalledTimes(4)
+  expect(load).toHaveBeenCalledWith('installed-token')
+  expect(contexts[0]!.gain.gain.value).toBe(0.2)
+  rerender(authorized)
+  await play()
+  expect(api.synthesize).toHaveBeenCalledExactlyOnceWith({
+    requestId: expect.any(String), serviceId: grant.serviceId, revision: grant.revision,
+    petId: remotePet.id, generation: remotePet.generation, line: { libraryId, id: 'hello' },
+    params: expect.objectContaining({ volume: 20 }), text: sentence.text,
+  })
+  expect(load).toHaveBeenCalledTimes(4)
+  rerender(remotePet)
+  expect(contexts.at(-1)!.source.stop).toHaveBeenCalledOnce()
+})
+
+it('gives a saved work voice choice precedence and selects one playable source before attempting playback', async () => {
+  const { api, speak } = audio()
+  const load = vi.fn(async () => new ArrayBuffer(24))
+  const pet = { ...remotePet, grant }
+  const { result, rerender } = renderHook((profile: Profile) => useSpeech(true, config, [localPet, profile], api),
+    { initialProps: pet })
+  const play = (item = sentence) => act(async () => { result.current.line(pet, libraryId, item, load) })
+  rerender({ ...pet, dialogue: { libraryId, voice: 'silent', idleSeconds: 0 } })
+  await play()
+  rerender({ ...pet, dialogue: { libraryId, voice: 'audio', idleSeconds: 0 } })
+  await play({ ...sentence, audio: undefined })
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(load).not.toHaveBeenCalled()
+  await play()
+  expect(load).toHaveBeenCalledOnce()
+  act(() => result.current.stopLine())
+  rerender(pet)
+  await play({ ...sentence, voice: 'preferAudio' })
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(load).toHaveBeenCalledTimes(2)
+  act(() => result.current.stopLine())
+  api.synthesize.mockRejectedValueOnce('ttsRateLimit')
+  await play({ ...sentence, voice: 'preferAudio', audio: undefined })
+  expect(api.synthesize).toHaveBeenCalledOnce()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(result.current.chatError).toBe('')
+  expect(result.current.phase).toBe('idle')
+  act(() => result.current.line(localPet, libraryId, sentence, load))
+  expect(speak).toHaveBeenCalledOnce()
+  expect(speak.mock.calls[0]![0].text).toBe(sentence.text)
+})
+
+it('drops automatic lines during manual playback and cancels only automatic work on a preview or read', async () => {
+  const { api, contexts, speak, cancel } = audio()
+  const load = vi.fn(async () => new ArrayBuffer(32))
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  const line = () => result.current.line(localPet, libraryId, sentence, load)
+  act(() => {
+    line()
+    result.current.stopChat()
+    result.current.stopPreview()
+  })
+  expect(cancel).not.toHaveBeenCalled()
+  act(() => {
+    result.current.read(localPet, turn)
+    line()
+  })
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(speak).toHaveBeenCalledTimes(2)
+  expect(result.current.waiting).toBe(0)
+  await act(async () => {
+    result.current.stopChat()
+    line()
+    result.current.sample(load, '工作台原音')
+    line()
+    result.current.stopLine()
+  })
+  expect(cancel).toHaveBeenCalledTimes(3)
+  expect(result.current.previewing).toBe(true)
+  expect(result.current.name).toBe('工作台原音')
+  expect(contexts[0]!.source.start).toHaveBeenCalledOnce()
+  act(() => result.current.stopPreview())
+  expect(result.current.previewing).toBe(false)
+  expect(contexts[0]!.source.stop).toHaveBeenCalledOnce()
+  expect(load).toHaveBeenCalledOnce()
+  expect(api.synthesize).not.toHaveBeenCalled()
+})
+
+it('cancels slow line synthesis, ignores stopped sample bytes and never retries after failure', async () => {
+  vi.useFakeTimers()
+  const { api, decode, contexts } = audio()
+  const pet = { ...remotePet, grant }
+  const { result } = renderHook(() => useSpeech(true, config, [localPet, pet], api))
+  let finish!: (bytes: ArrayBuffer) => void
+  const load = () => new Promise<ArrayBuffer>(resolve => { finish = resolve })
+  api.synthesize.mockImplementationOnce(load)
+  act(() => {
+    result.current.line(pet, libraryId, sentence, load)
+    vi.advanceTimersByTime(6000)
+  })
+  expect(api.synthesize).toHaveBeenCalledOnce()
+  expect(api.cancel).toHaveBeenCalledExactlyOnceWith(api.synthesize.mock.calls[0]![0].requestId)
+  await act(async () => finish(new ArrayBuffer(32)))
+  await act(async () => {
+    result.current.sample(load, '试听')
+    result.current.stopPreview()
+    finish(new ArrayBuffer(32))
+  })
+  expect(contexts.every(context => context.close.mock.calls.length === 1)).toBe(true)
+  expect(decode).not.toHaveBeenCalled()
+  await act(async () => result.current.sample(async () => { throw Error('private path') }, '试听'))
+  expect(result.current.previewError).toBe('读取语音文件失败。')
+})
+
+it('lets a new touch interrupt idle speech, and never starts a late line after its bubble expires', async () => {
+  vi.useFakeTimers()
+  const { api, speak, cancel, decode } = audio()
+  const pet = { ...remotePet, grant }
+  const { result } = renderHook(() => useSpeech(true, config, [localPet, pet], api))
+  const load = vi.fn()
+  api.synthesize.mockImplementationOnce(() => new Promise(() => {}))
+  act(() => {
+    result.current.line(localPet, libraryId, { ...sentence, scene: 'idle' }, load)
+    result.current.line(pet, libraryId, { ...sentence, scene: 'head' }, load, Date.now() + 3500)
+    result.current.line(localPet, libraryId, { ...sentence, scene: 'idle' }, load)
+  })
+  expect(speak).toHaveBeenCalledOnce()
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(api.synthesize).toHaveBeenCalledOnce()
+  act(() => vi.advanceTimersByTime(3500))
+  expect(api.cancel).toHaveBeenCalledOnce()
+  expect(result.current.phase).toBe('idle')
+  expect(load).not.toHaveBeenCalled()
+  expect(decode).not.toHaveBeenCalled()
 })

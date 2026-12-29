@@ -59,6 +59,8 @@ pub(super) struct Info {
     pub poster: Option<String>,
     pub assets: BTreeMap<u16, Asset>,
     pub actions: BTreeMap<String, Vec<u16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<super::lines::Index>,
     #[serde(skip)]
     pub legacy: bool,
 }
@@ -165,6 +167,7 @@ impl Info {
         if self.schema_version != 2
             || self.pack_id != id
             || self.bytes > STORAGE
+            || self.lines.as_ref().is_some_and(|index| !index.valid())
             || self.display_name.trim().is_empty()
             || self.display_name.chars().count() > 96
             || !self.actions.contains_key("idle")
@@ -209,6 +212,10 @@ impl Info {
 
     pub fn files(&self) -> Result<BTreeSet<String>, String> {
         let mut names: BTreeSet<_> = self.poster.iter().cloned().collect();
+        if let Some(index) = &self.lines {
+            names.insert(super::lines::SIDECAR.into());
+            names.extend(index.clips.iter().cloned());
+        }
         for asset in self.assets.values() {
             if let Some(file) = asset.still() {
                 names.insert(file.to_owned());

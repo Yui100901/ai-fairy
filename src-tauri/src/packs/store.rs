@@ -6,6 +6,7 @@ impl Packs {
         Self {
             dir: data.join("packs-v1"),
             pending: Mutex::new(None),
+            drafts: Mutex::default(),
             exiting: AtomicBool::new(false),
         }
     }
@@ -72,6 +73,10 @@ impl Packs {
         self.exiting.store(true, Ordering::Release);
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         *pending = None;
+        self.drafts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     pub(super) fn stage(&self, source: &Path, kind: Kind) -> Result<Preview, String> {
@@ -216,17 +221,27 @@ impl Packs {
     }
 
     pub(super) fn removable_files(&self, info: &Info) -> Result<Vec<PathBuf>, String> {
-        let dir = self.dir.join(&info.pack_id);
-        let permitted = info.files()?;
+        Self::known_files(
+            &self.dir.join(&info.pack_id),
+            info.manifest(),
+            &info.files()?,
+        )
+    }
+
+    pub(super) fn known_files(
+        dir: &Path,
+        manifest: &str,
+        permitted: &BTreeSet<String>,
+    ) -> Result<Vec<PathBuf>, String> {
         let mut files = Vec::new();
         // Never recursively delete unrecognised files, even inside our own directory.
-        for item in fs::read_dir(&dir).map_err(|_| BROKEN)? {
+        for item in fs::read_dir(dir).map_err(|_| BROKEN)? {
             let file = item.map_err(|_| BROKEN)?;
             let name = file.file_name();
             if !not_link(&file.path())?.is_file() {
                 return Err(BROKEN.into());
             }
-            if name == info.manifest() {
+            if name == manifest {
                 continue;
             }
             if !name.to_str().is_some_and(|n| permitted.contains(n)) {
@@ -241,10 +256,18 @@ impl Packs {
         let _guard = self.pending.try_lock().map_err(|_| BUSY)?;
         let info = self.installed(id).map_err(|_| BROKEN)?;
         let dir = self.dir.join(id);
-        for file in self.removable_files(&info)? {
+        Self::remove_files(&dir, info.manifest(), self.removable_files(&info)?)
+    }
+
+    pub(super) fn remove_files(
+        dir: &Path,
+        manifest: &str,
+        files: Vec<PathBuf>,
+    ) -> Result<(), String> {
+        for file in files {
             fs::remove_file(file).map_err(|_| "无法移除本地副本")?;
         }
-        fs::remove_file(dir.join(info.manifest()))
+        fs::remove_file(dir.join(manifest))
             .and_then(|_| fs::remove_dir(dir))
             .map_err(|_| "无法移除本地副本".into())
     }
