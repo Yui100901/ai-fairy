@@ -1,5 +1,5 @@
 import { ClipAudition, clipLabel } from '../appearance/ClipAudition'
-import { displayOrder, playbackClip, type ModelSource, type ModelInfo, type PlaybackSettings } from '../appearance/model3d'
+import { displayOrder, playbackClip, type ModelSource, type ModelInfo, type ModelSettings, type PlaybackSettings } from '../appearance/model3d'
 import { actions as names, scenes, type Scene } from '../studio/model'
 import type { Action } from '../appearance/actions'
 import { useEffect, useMemo, useState } from 'react'
@@ -48,9 +48,10 @@ function describe(item: Candidate) {
   return formats[item.kind] + (item.hasAudio ? ' · 有音轨' : '')
 }
 
-function Sample({ packId, action, plan, index, outlines, previewClip }: {
+function Sample({ packId, action, plan, index, outlines, previewClip, display }: {
   packId: string; action: string; plan?: Plan; index?: number; outlines: boolean
   previewClip?: number | null
+  display?: ModelSettings
 }) {
   const [listen, setListen] = useState(false)
   const [notice, setNotice] = useState('')
@@ -58,7 +59,7 @@ function Sample({ packId, action, plan, index, outlines, previewClip }: {
   const [revision, retry] = useState(0)
   const asset = plan?.candidates[index ?? 0]
   const settings = useMemo<PlaybackSettings>(() => plan ? { packId, mode: '2d' }
-    : { packId, mode: '3d', previewClip }, [packId, plan, previewClip])
+    : { ...display, packId, mode: '3d', previewClip }, [packId, plan, previewClip, display])
   function align(canvas: HTMLCanvasElement) {
     const frame = getFrame(canvas)
     if (!frame?.regions.length) return setOverlay(undefined)
@@ -173,19 +174,23 @@ function ModelDetails({ model, listClips }: { model: ModelInfo; listClips: boole
   </>
 }
 
-export function Preview({ pack, size }: { pack: Pack; size: string }) {
-  return <PackPreview key={pack.packId + '/' + pack.model?.assetId} pack={pack} size={size} />
+interface PreviewProps { pack: Pack; size: string; display?: ModelSettings }
+
+export function Preview({ pack, size, display }: PreviewProps) {
+  const settings = display?.packId === pack.packId ? display : undefined
+  return <PackPreview key={[pack.packId, pack.model?.assetId, settings?.mode].join('/')}
+    pack={pack} size={size} display={settings} />
 }
 
-function PackPreview({ pack, size }: { pack: Pack; size: string }) {
+function PackPreview({ pack, size, display }: PreviewProps) {
   const [action, setAction] = useState('idle')
   const [previewClip, setPreviewClip] = useState<number | null>()
   const [outlines, setOutlines] = useState(false)
   const [mode, setMode] = useState(() => displayOrder({
     ...pack, candidates: pack.kinds, posterAvailable: pack.hasPoster,
-  }, pack.packId)[0])
+  }, pack.packId, display)[0])
   const model = mode === '3d' ? pack.model : undefined
-  const clip = model && playbackClip(model, action as Action, { previewClip }).index
+  const clip = model && playbackClip(model, action as Action, { clips: display?.clips, previewClip }).index
   const poses = ['idle', 'touched', 'low']
   function standard(id: string) {
     setPreviewClip(undefined)
@@ -222,7 +227,7 @@ function PackPreview({ pack, size }: { pack: Pack; size: string }) {
       <div className="wardrobe-selection">
         <strong>{model.type.toUpperCase()} · {clip == null ? '基础姿态' : '#' + clip + ' ' + (model.animations[clip]?.name.trim() || '未命名')}</strong>
       </div>
-      <Sample packId={pack.packId} action={action} outlines={outlines} previewClip={previewClip} />
+      <Sample packId={pack.packId} action={action} outlines={outlines} display={display} previewClip={previewClip} />
     </div> : <ActionPreview key={action} pack={pack} action={action} outlines={outlines} />}
     {model && <ClipAudition model={model} value={previewClip} onChange={setPreviewClip} />}
     {pack.regions.length > 0 && <label className="wardrobe-audio">

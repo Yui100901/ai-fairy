@@ -31,6 +31,7 @@ import { Welcome } from './play/Welcome'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
 import { Diagnostics } from './diagnostics/Diagnostics'
+import { useModelRetry } from './appearance/useModelRetry'
 import { Fairy } from './appearance/Fairy'
 import { useFollow } from './profiles/useFollow'
 import { usePreviews, type CardPreview } from './preview/usePreview'
@@ -79,6 +80,7 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
   visible: boolean
   busy: boolean
 }) {
+  const model = useModelRetry(pet.generation)
   const { state, send, pose, message } = preview
   const dispatch = useRef(send)
   dispatch.current = send
@@ -150,7 +152,7 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
             body.current = event.detail === 1 && zone === 'body'
             if (zone === 'head') petHead()
           }}>
-          <Fairy target="home" instanceId={pet.id} revision={pet.generation} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
+          <Fairy target="home" instanceId={pet.id} {...model.display} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
             pose={listening ? 'listening' : paper ? 'happy' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
             action={listening ? 'listening' : paper ? 'playing' : cue?.action ?? response?.action ?? action} size={186} />
         </button>
@@ -159,6 +161,7 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
         </div>
       </div>
       <div className="controls">
+        {model.prompt}
         {wallet && <div className="quota">
           <span>DeepSeek 钱包</span>
           <strong className="wallet-mode">{pet.dshBalance ? '手动查询' : '查询已关闭'}</strong>
