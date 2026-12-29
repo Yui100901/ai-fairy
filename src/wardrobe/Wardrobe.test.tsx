@@ -9,7 +9,8 @@ const native = vi.hoisted(() => ({
   isTauri: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => native)
-vi.mock('../appearance/Fairy', () => ({ Fairy: () => <span>内置形象</span> }))
+const builtin = vi.hoisted(() => vi.fn())
+vi.mock('../appearance/drawFairy', () => ({ drawFairy: builtin }))
 
 const item = {
   packId: 'one', displayName: '月亮', attribution: '手绘样例', actions: ['idle', 'tired'],
@@ -25,6 +26,7 @@ const close = vi.fn()
 const choose = vi.fn()
 
 beforeEach(() => {
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
   native.isTauri.mockReturnValue(true)
   native.invoke.mockImplementation(async (command, args) => {
     if (command === 'list_packs') return [item]
@@ -52,11 +54,12 @@ afterEach(() => {
 })
 
 it('uses no local file operations in browser preview', () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   native.isTauri.mockReturnValue(false)
   render(<><Wardrobe packId={null} choose={choose} />
     <PackFairy packId="one" petId="codex" pose="idle" size={50} /></>)
   expect(screen.queryByText('本地形象')).toBeNull()
-  expect(screen.getByText('内置形象')).toBeTruthy()
+  expect(builtin).toHaveBeenCalledOnce()
   expect(native.invoke).not.toHaveBeenCalled()
 })
 
@@ -142,19 +145,22 @@ it('discards superseded reads, letterboxes at physical resolution and resamples 
 })
 
 it('falls back to built-in drawing if the installed pack disappears', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   native.invoke.mockRejectedValueOnce('形象不可用')
   render(<PackFairy packId="one" petId="codex" pose="happy" size={150} />)
-  await screen.findByText('内置形象')
+  await waitFor(() => expect(builtin).toHaveBeenCalledOnce())
   expect(paint).not.toHaveBeenCalled()
 })
 
 it('retries the next pose after an isolated failure in the same pack', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   native.invoke.mockRejectedValueOnce('动作不可用')
   const view = render(<PackFairy packId="one" petId="codex" pose="happy" size={150} />)
-  await screen.findByText('内置形象')
+  await waitFor(() => expect(builtin).toHaveBeenCalledOnce())
   view.rerender(<PackFairy packId="one" petId="codex" pose="idle" size={150} />)
   await waitFor(() => expect(paint).toHaveBeenCalledOnce())
-  expect(screen.queryByText('内置形象')).toBeNull()
+  expect(builtin).toHaveBeenCalledOnce()
+  expect(view.container.querySelector('canvas')?.dataset.aspect).toBe('2')
 })
 
 it('selects a local species configuration and allows cancelling back to an image without changing the binding', async () => {

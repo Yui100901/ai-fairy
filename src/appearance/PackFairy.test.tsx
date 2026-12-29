@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { drawFairy } from './drawFairy'
 import { PackFairy } from './PackFairy'
+import type { Plan } from './pack'
+import { packAdapter } from './packAdapter'
+import { RenderSurface } from './RenderSurface'
+import { getFrame } from './frame'
 
+vi.mock('./drawFairy', () => ({ drawFairy: vi.fn() }))
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
 
@@ -215,4 +221,71 @@ it('ignores a late visibility callback from a replaced player after resizing', a
   intersect(false)
   await advance(250)
   expect(paint.mock.calls.length).toBeGreaterThan(count)
+})
+
+it('pins a wardrobe asset across DPR, size and visibility changes and invalidates a retired frame', async () => {
+  vi.useFakeTimers()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.stubGlobal('devicePixelRatio', 1)
+  const drawImage = vi.fn()
+  const close = vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage, clearRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 20, height: 10, close })))
+  invoke.mockResolvedValue(btoa('still'))
+  const registry = { pack: packAdapter }
+  const plan: Plan = {
+    posterAvailable: false, idleStillId: null, resolvedAction: 'idle', regions: [],
+    candidates: [2, 4].map(assetId => ({
+      kind: 'still', assetId, hasAudio: true, hasPoster: false, frameCount: 1, perStrip: 6, fps: 1,
+    })),
+  }
+  const pin = (size: number) => <RenderSurface registry={registry} target="sample" purpose="wardrobe"
+    appearance="codex" pose="idle" packId="demo" size={size} plan={plan} candidate={1} />
+  const ui = render(pin(80))
+  const canvas = ui.container.querySelector('canvas')!
+  await advance()
+  expect(getFrame(canvas)?.rect).toEqual({ x: 0, y: .25, width: 1, height: .5 })
+  vi.stubGlobal('devicePixelRatio', 2)
+  window.dispatchEvent(new Event('resize'))
+  await advance()
+  expect(canvas.width).toBe(160)
+  ui.rerender(pin(100))
+  await advance()
+  expect(canvas.width).toBe(200)
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await advance(5000)
+  expect(getFrame(canvas)).toBeNull()
+  expect(drawImage).toHaveBeenCalledTimes(3)
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await advance()
+  expect(getFrame(canvas)?.aspect).toBe(2)
+  ui.unmount()
+  expect(getFrame(canvas)).toBeNull()
+  expect(invoke.mock.calls).toEqual(Array(4).fill(['read_pack_still', { packId: 'demo', assetId: 4 }]))
+  expect(close).toHaveBeenCalledTimes(4)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps one visible target and its hit data when a missing action falls back and then recovers', async () => {
+  const { view, paint } = setup(2, true)
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
+  await advance()
+  const canvas = view.container.querySelector('canvas')!
+  expect(getFrame(canvas)?.regions).toEqual(regions)
+  invoke.mockRejectedValueOnce(new Error('missing plan'))
+  view.rerender(<PackFairy packId="demo" petId="codex" pose="happy" size={100} />)
+  await advance()
+  expect(drawFairy).toHaveBeenCalledOnce()
+  expect(view.container.querySelectorAll('canvas')).toHaveLength(1)
+  expect(canvas.style.display).toBe('block')
+  expect(getFrame(canvas)?.regions).toEqual([])
+  view.rerender(<PackFairy packId="demo" petId="codex" pose="idle" size={100} />)
+  await advance()
+  expect(view.container.querySelector('canvas')).toBe(canvas)
+  expect(getFrame(canvas)?.regions).toEqual(regions)
+  expect(paint).toHaveBeenCalledTimes(2)
 })

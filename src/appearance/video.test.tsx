@@ -259,3 +259,47 @@ it('toggling preview audio never refetches, restarts or drops the video', async 
   expect(f.draw.mock.calls.length).toBeGreaterThan(initial)
   expect(invoke.mock.calls.filter(([name]) => name === 'resolve_pack_action')).toHaveLength(1)
 })
+
+it('publishes at most 24 verified video frames per second and ignores retired audio callbacks', async () => {
+  const f = fixture('frame-limit')
+  await advance()
+  f.load()
+  await advance()
+  const playing = f.sounds[0]!.onplaying!
+  const loaded = f.videos[0]!.onloadeddata
+  expect(loaded).toBeNull()
+  f.change('frame-limit', 'idle', false)
+  const notices = f.notice.mock.calls.length
+  playing.call(f.sounds[0]!, new Event('playing'))
+  await advance(999)
+  expect(f.notice).toHaveBeenCalledTimes(notices)
+  expect(f.sample.mock.calls.length).toBeGreaterThan(1)
+  expect(f.sample.mock.calls.length).toBeLessThanOrEqual(24)
+  expect(f.draw).toHaveBeenCalledTimes(1 + f.sample.mock.calls.length) // initial poster
+  expect(f.videos).toHaveLength(1)
+  expect(f.requests).toEqual([false, true])
+  f.view.unmount()
+  expect(f.urls.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('drops a late poster decode on replacement without asking for another fallback or an old video', async () => {
+  const f = fixture('old-outfit', true, false, false)
+  let finish!: (value: ImageBitmap) => void
+  const close = vi.fn()
+  vi.mocked(createImageBitmap).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await advance()
+  f.change('current-outfit')
+  await advance()
+  expect(f.draw).toHaveBeenCalledOnce()
+  finish({ width: 10, height: 10, close } as ImageBitmap)
+  await advance()
+  expect(close).toHaveBeenCalledOnce()
+  expect(f.draw).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.filter(([, args]) => args.packId === 'old-outfit')
+    .map(([command]) => command)).toEqual(['resolve_pack_action', 'read_pack_still'])
+  expect(f.requests).toEqual([false])
+  f.view.unmount()
+  expect(f.urls.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
