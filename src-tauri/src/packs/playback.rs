@@ -1,4 +1,5 @@
 //! Resolve a pose once. Subsequent reads address a single normalized asset.
+mod atomic;
 use super::{
     bytes, child, decode,
     duet::flat_action,
@@ -15,6 +16,12 @@ use std::path::Path;
 pub struct Plan {
     pub(super) resolved_action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    requested_action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<super::avatar::glb::Details>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preferred: Option<super::avatar::Preferred>,
@@ -27,6 +34,12 @@ pub struct Plan {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Candidate {
     pub asset_id: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variant: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weight: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut: Option<atomic::Cut>,
     pub kind: &'static str,
     pub frame_count: u32,
     pub fps: f64,
@@ -41,23 +54,55 @@ pub struct Strip {
     pub(super) frames: u32,
 }
 
+fn related(requested: &str) -> &'static [&'static str] {
+    match requested {
+        "touched" | "playing" | "done" | "restored" => &["happy", "playing", "touched"],
+        "happy" => &["touched", "playing"],
+        "dragging" => &["moving", "touched"],
+        "moving" => &["dragging"],
+        "sleep" | "low" | "empty" => &["tired", "sleep"],
+        "tired" => &["sleep"],
+        "thinking" => &["listening", "talking"],
+        "listening" | "talking" => &["thinking"],
+        _ => &[],
+    }
+}
+
+impl Candidate {
+    fn new(id: u16, asset: &Asset) -> Self {
+        let (frame_count, fps) = match asset {
+            Asset::Strip {
+                frame_count, fps, ..
+            } => (*frame_count, *fps),
+            _ => (1, 1.0),
+        };
+        Self {
+            asset_id: id,
+            kind: asset.kind(),
+            frame_count,
+            fps,
+            per_strip: PER_STRIP,
+            has_audio: asset.audio().is_some(),
+            has_poster: matches!(
+                asset,
+                Asset::Video {
+                    poster: Some(_),
+                    ..
+                }
+            ),
+            variant: None,
+            weight: None,
+            cut: None,
+        }
+    }
+}
+
 impl Info {
     fn resolve<'a>(&self, requested: &'a str) -> &'a str {
         if self.actions.contains_key(requested) {
             return requested;
         }
-        let related: &[&str] = match requested {
-            "touched" | "playing" | "done" | "restored" => &["happy", "playing", "touched"],
-            "happy" => &["touched", "playing"],
-            "dragging" => &["moving", "touched"],
-            "moving" => &["dragging"],
-            "sleep" | "low" | "empty" => &["tired", "sleep"],
-            "tired" => &["sleep"],
-            "thinking" => &["listening", "talking"],
-            "listening" | "talking" => &["thinking"],
-            _ => &[],
-        };
-        related
+        related(requested)
             .iter()
             .copied()
             .find(|s| self.actions.contains_key(*s))
@@ -78,33 +123,13 @@ impl Info {
             .get(name)
             .into_iter()
             .flatten()
-            .map(|&id| {
-                let asset = &self.assets[&id];
-                let (frame_count, fps) = match asset {
-                    Asset::Strip {
-                        frame_count, fps, ..
-                    } => (*frame_count, *fps),
-                    _ => (1, 1.0),
-                };
-                Candidate {
-                    asset_id: id,
-                    kind: asset.kind(),
-                    frame_count,
-                    fps,
-                    per_strip: PER_STRIP,
-                    has_audio: asset.audio().is_some(),
-                    has_poster: matches!(
-                        asset,
-                        Asset::Video {
-                            poster: Some(_),
-                            ..
-                        }
-                    ),
-                }
-            })
+            .map(|&id| Candidate::new(id, &self.assets[&id]))
             .collect();
         Ok(Plan {
             resolved_action: name.into(),
+            requested_action: None,
+            catalog_revision: None,
+            reason: None,
             model: self.model.as_ref().map(|m| m.details.clone()),
             preferred: self.preferred,
             regions: self.regions.clone(),

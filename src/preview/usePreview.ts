@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Profile } from '../profiles/model'
 import { display, initialPreview, previewReducer, type Action, type Preview } from './model'
 
@@ -26,3 +26,14 @@ export function usePreviews(pets: Profile[]) {
 }
 
 export type CardPreview = ReturnType<typeof usePreviews>[string]
+
+export function PreviewTimer({ preview: { state, send } }: { preview: CardPreview }) {
+  const dispatch = useRef(send)
+  dispatch.current = send
+  useEffect(() => {
+    if (!state.reaction || state.sleeping) return
+    const id = window.setTimeout(() => dispatch.current({ type: 'settle' }), 2200)
+    return () => window.clearTimeout(id)
+  }, [state])
+  return null
+}

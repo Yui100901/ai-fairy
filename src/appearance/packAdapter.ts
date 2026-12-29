@@ -14,8 +14,8 @@ import { playSound, playVideo } from './video'
 function choose(ctx: RenderContext, plan: Plan) {
   const { candidate, selection } = ctx
   const asset = candidate === undefined
-    ? plan.candidates.find(item => item.assetId === selection.selected?.assetId)
-      ?? selectAsset(plan, selection.history)
+    ? plan.candidates.find(item => item.assetId === selection.selected?.assetId && item.variant === selection.selected.variant)
+      ?? selectAsset(plan, selection.history, ctx.modelSettings?.mode ?? 'auto')
     : plan.candidates[candidate]
   if (!asset || !['still', 'strip', 'video'].includes(asset.kind)
     || !Number.isInteger(asset.assetId) || asset.assetId < 0) throw new Error('素材不可用')
@@ -47,7 +47,8 @@ function painter(ctx: RenderContext, plan: Plan) {
 }
 
 function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate): Player {
-  const { notice, current, audioReady } = ctx
+  const { current, audioReady } = ctx
+  const notice = (message: string) => ctx.notice([plan.reason, message].filter(Boolean).join(' '))
   const { assetId, hasAudio } = asset
   const paint = painter(ctx, plan)
   let stopClock: (() => void) | undefined
@@ -64,8 +65,8 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
   if (plan.posterAvailable) stillIds.add(null)
   if (plan.idleStillId != null) stillIds.add(plan.idleStillId)
 
-  async function still() {
-    for (const id of stillIds) {
+  async function still(ids: Iterable<number | null> = stillIds) {
+    for (const id of ids) {
       if (!current()) break
       try {
         const png = await invoke<string>('read_pack_still', { packId, assetId: id })
@@ -118,6 +119,14 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
     else ctx.fail(reason + '已显示内置形象。')
   }
 
+  function finished() {
+    ready = false
+    stopClock?.()
+    stopAudio?.()
+    stopAudio = undefined
+    if (asset.cut?.mode === 'once' && plan.idleStillId != null) void still([plan.idleStillId])
+  }
+
   async function start() {
     if (asset.kind === 'video') {
       const poster = await still()
@@ -126,7 +135,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
       let started = false
       notice('正在检查视频首帧和透明背景…')
       stopMotion = playVideo({
-        packId, assetId, ready: beginAudio,
+        packId, assetId, cut: asset.cut, ready: beginAudio, finished,
         fallback: reason => void fallback(reason, started ? undefined : poster),
         paint: frame => {
           paint(frame, 1, 0, !started)
@@ -137,7 +146,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
       stopMotion = playStrips(packId, asset, (bitmap, frames, frame) => {
         paint(bitmap, frames, frame)
         beginAudio()
-      }, () => void fallback('精灵图分片不可用。'), ctx.track)
+      }, () => void fallback('精灵图分片不可用。'), ctx.track, finished)
     } else if (await still()) {
       beginAudio()
     } else {
@@ -181,7 +190,10 @@ export const packAdapter: Adapter = {
       if (!packId) throw new Error('未选择形象')
       const duet = !ctx.plan && ctx.duet ? await exactDuet(packId, ctx.duet, ctx.modelSettings) : undefined
       if (!ctx.current()) return
-      const plan = ctx.plan ?? duet ?? await resolveAction(packId, action)
+      const { atomic } = ctx
+      const plan = ctx.plan ?? duet ?? (atomic
+        ? await resolveAction(packId, atomic.action, { petId: atomic.petId, sourceId: atomic.sourceId })
+        : await resolveAction(packId, action))
       // A chat selector is a thumbnail, not a second animated preview of
       // every original. Never reserve a graphics context for these icons.
       if (ctx.thumbnail && plan.model) {
@@ -197,7 +209,7 @@ export const packAdapter: Adapter = {
         if (!ctx.current()) return
         // A live scene can outlast its original action, size and screen.
         // Re-resolve the current static pose only if its request has changed.
-        const currentPlan = !ctx.plan && latest.action !== action ? await resolveAction(packId, latest.action) : plan
+        const currentPlan = !ctx.plan && !atomic && latest.action !== action ? await resolveAction(packId, latest.action) : plan
         if (!ctx.current()) return
         const visual = { ...ctx, ...latest }
         if (currentPlan.candidates.length) {
@@ -208,9 +220,10 @@ export const packAdapter: Adapter = {
           player = play(visual, packId, currentPlan, choose(ctx, currentPlan))
           player.listen?.(listening)
         } else if (currentPlan.posterAvailable) {
-          void poster(visual, packId, currentPlan, reason)
-        } else ctx.fail(reason + '已显示内置形象。')
+          void poster(visual, packId, currentPlan, reason + (currentPlan.reason ?? ''))
+        } else ctx.fail(reason + (currentPlan.reason ?? '') + '已显示内置形象。')
       }
+      if (plan.requestedAction && ctx.modelSettings?.mode === '2d') return flat()
       if (displayOrder(plan, packId, ctx.modelSettings)[0] === '3d') {
         // Wait until the owner is installed even if the pool rejects immediately.
         if (ctx.selection.modelFailure) return flat(ctx.selection.modelFailure)

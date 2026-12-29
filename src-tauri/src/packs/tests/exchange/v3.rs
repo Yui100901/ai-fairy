@@ -28,6 +28,42 @@ fn custom(root: &Path) -> Value {
 }
 
 #[test]
+fn standalone_2d_plan_pins_an_installed_custom_sheet_without_reopening_author_media() {
+    let src = tempdir().unwrap();
+    custom(src.path());
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let preview = store.stage(src.path(), Kind::Folder).unwrap();
+    let id = &preview.info.pack_id;
+    let plan = store
+        .atomic_plan(id, "picnic:bite", true, None, None)
+        .unwrap();
+    assert_eq!(plan.candidates[0].asset_id, 1);
+    assert!(store
+        .atomic_plan(id, "picnic:bite", false, None, None)
+        .is_err());
+    store.finish(id, true).unwrap();
+    drop(src);
+    let data = serde_json::to_value(
+        store
+            .atomic_plan(id, "picnic:bite", false, None, None)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(data["requestedAction"], "picnic:bite");
+    assert_eq!(data["resolvedAction"], "picnic:bite");
+    let sheet = &data["candidates"][0];
+    assert_eq!(sheet["assetId"], 1);
+    assert_eq!(sheet["cut"]["lastFrame"], 23);
+    assert_eq!(sheet["cut"]["markers"][0]["atMs"], 400);
+    let per_strip = sheet["perStrip"].as_u64().unwrap() as u32;
+    assert!(store.strip(id, 1, 23 / per_strip, false).is_ok());
+    assert!(store
+        .atomic_plan(id, "unpublished:item", false, None, None)
+        .is_err());
+}
+
+#[test]
 fn roundtrip_keeps_custom_only_sheet_and_public_key() {
     let src = tempdir().unwrap();
     custom(src.path());

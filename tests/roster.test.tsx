@@ -150,6 +150,7 @@ it('holds the nap, account-free chat and settings against a stable id across a r
   await screen.findByRole('article', { name: label })
   openDemo()
   expect(screen.getByRole('checkbox', { name: '选择' + label, checked: true })).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox', { name: '联动桌面' }))
   demoAction('打个盹')
   fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
   await click('新建与管理精灵')

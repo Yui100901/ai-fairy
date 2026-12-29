@@ -50,7 +50,7 @@ impl Packs {
     }
 }
 
-fn notify(window: &WebviewWindow, revision: u64, removed: Option<String>) {
+pub(super) fn notify(window: &WebviewWindow, revision: u64, removed: Option<String>) {
     let _ = window.emit("action-catalog-changed", Change { revision, removed });
 }
 
@@ -73,15 +73,21 @@ pub(crate) fn read_action_bindings(
     pet_id: String,
     pack_id: String,
     action_id: String,
+    source_id: Option<String>,
 ) -> Result<[serde_json::Value; 2], String> {
     main_only(window.label())?;
-    Ok(packs
-        .binding_layers(&pet_id, &pack_id, &action_id)?
-        .map(|layer| match layer {
-            None => serde_json::Value::Null,
-            Some(None) => serde_json::json!("skip"),
-            Some(Some(candidates)) => serde_json::json!(candidates),
-        }))
+    let layers = if let Some(source) = source_id {
+        packs
+            .shelf()?
+            .layers_for(Some(&source), &pet_id, &pack_id, &action_id)
+    } else {
+        packs.binding_layers(&pet_id, &pack_id, &action_id)?
+    };
+    Ok(layers.map(|layer| match layer {
+        None => serde_json::Value::Null,
+        Some(None) => serde_json::json!("skip"),
+        Some(Some(candidates)) => serde_json::json!(candidates),
+    }))
 }
 
 #[tauri::command]
@@ -99,9 +105,12 @@ pub(crate) fn action_library_users(
     window: WebviewWindow,
     packs: State<'_, Packs>,
     source_id: String,
+    profiles: State<'_, crate::core::Profiles>,
 ) -> Result<Vec<Use>, String> {
     main_only(window.label())?;
-    Ok(packs.shelf()?.compiled.users(&source_id))
+    let mut affected = packs.shelf()?.users(&source_id);
+    affected.extend(profiles.action_users(&source_id)?);
+    Ok(affected)
 }
 
 #[tauri::command]
@@ -128,9 +137,12 @@ pub(crate) fn validate_action_library(
     window: WebviewWindow,
     packs: State<'_, Packs>,
     id: String,
+    profiles: State<'_, crate::core::Profiles>,
 ) -> Result<Review, String> {
     main_only(window.label())?;
-    packs.shelf()?.validate(&id)
+    let mut review = packs.shelf()?.validate(&id)?;
+    review.affected.extend(profiles.action_users(&id)?);
+    Ok(review)
 }
 
 #[tauri::command]
@@ -175,7 +187,13 @@ pub(crate) async fn import_action_library(window: WebviewWindow) -> Result<Optio
             return Ok(None);
         };
         let path = file.into_path().map_err(|_| "仅支持本地文件")?;
-        window.state::<Packs>().shelf()?.import(&path).map(Some)
+        let mut review = window.state::<Packs>().shelf()?.import(&path)?;
+        review.affected.extend(
+            window
+                .state::<crate::core::Profiles>()
+                .action_users(&review.source_id)?,
+        );
+        Ok(Some(review))
     })
     .await
     .map_err(|_| "无法读取所选动作库")?

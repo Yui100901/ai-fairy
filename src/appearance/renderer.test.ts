@@ -68,6 +68,16 @@ it('owns a generation per target and preserves its selection until an action or 
   expect(contexts).toHaveLength(7)
 })
 
+it('maps the built-in semantic fallback while leaving the canonical request available to packs', () => {
+  const { host, contexts } = fixture()
+  host.update({ ...input, action: 'core:playing', round: 1 }, view)
+  expect(contexts[0]).toMatchObject({ pose: 'happy', action: 'playing', atomic: { action: 'core:playing' } })
+  host.update({ ...input, action: 'core:playing', round: 2 }, view)
+  expect(contexts[1]!.selection).not.toBe(contexts[0]!.selection)
+  expect(contexts[1]!.selection.history).toBe(contexts[0]!.selection.history)
+  host.dispose()
+})
+
 it('rejects stale draws, success, error and audio before drawing or notifying', () => {
   const { host, contexts, events } = fixture()
   host.listen(true)

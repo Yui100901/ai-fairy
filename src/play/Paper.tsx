@@ -11,11 +11,12 @@ const nextStage: Partial<Record<Stage, Stage>> = {
 }
 type Pair = [PetId, PetId]
 type Round = { id: string; stage: Stage; pair: string; open: PetId[]; participants: Pair }
-type Event = { type: 'start'; round: Round } | { type: 'tick' | 'drop'; id: string }
+type Event = { type: 'start'; round: Round } | { type: 'tick' | 'drop' | 'stop'; id: string }
 
 export function playStep(round: Round | null, event: Event): Round | null {
   if (event.type === 'start') return round ?? event.round
   if (!round || round.id !== event.id) return round
+  if (event.type === 'stop') return null
   if (event.type === 'drop') return round.stage === 'drop' ? round : { ...round, stage: 'drop' }
   const stage = nextStage[round.stage]
   return stage ? { ...round, stage } : null
@@ -60,16 +61,18 @@ function PaperBall({ phase, participants }: { phase: Stage; participants: Pair }
   return <span ref={ref} className={'paper-ball ' + phase} aria-hidden="true" />
 }
 
-export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop: boolean, occupied: PetId[] = []) {
+export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop: boolean, occupied: PetId[] = [], active = true) {
   const [round, dispatch] = useReducer(playStep, null)
   const serial = useRef(0)
+  const live = useRef(round)
+  useLayoutEffect(() => { live.current = round }, [round])
   const channel = useRef<BroadcastChannel | undefined>(undefined)
   const [chosen, choose] = useState<Pair>()
   const ids = pets.map(p => p.id)
   const participants: Pair = chosen?.every(id => ids.includes(id)) ? chosen : [ids[0] ?? '', ids[1] ?? '']
   const pair = JSON.stringify([ids, participants, pets.filter(p => participants.includes(p.id))
     .map(p => [p.id, p.generation, p.appearance, p.packId])])
-  const ready = !busy && pets.length >= 2 && participants.every(id => !occupied.includes(id))
+  const ready = active && !busy && pets.length >= 2 && participants.every(id => !occupied.includes(id))
   const lost = !ready || (round && (round.pair !== pair || round.open.some(id => !open.includes(id))))
 
   useEffect(() => {
@@ -80,12 +83,20 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
     bus.onmessage = ({ data }) => {
       if (data?.cue === 'busy') dispatch({ type: 'drop', id: data.round })
     }
-    return () => { channel.current = undefined; bus.close() }
+    return () => {
+      const previous = live.current
+      if (previous && previous.stage !== 'drop') {
+        for (const pet of previous.open) bus.postMessage({ round: previous.id, pet, cue: 'clear' })
+      }
+      channel.current = undefined
+      bus.close()
+    }
   }, [desktop])
 
   useEffect(() => {
     if (!round) return
     const { id, stage } = round
+    if (!active) return dispatch({ type: 'stop', id })
     const drop = () => dispatch({ type: 'drop', id })
     if (stage !== 'drop' && (lost || document.hidden)) {
       drop()
@@ -119,7 +130,7 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
       window.clearTimeout(timeout)
       document.removeEventListener('visibilitychange', drop)
     }
-  }, [round, lost])
+  }, [round, lost, active])
 
   function start() {
     if (!ready || round || document.hidden) return

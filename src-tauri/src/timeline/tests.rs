@@ -294,3 +294,23 @@ fn event_at_boundary_cannot_change_branch() {
         );
     }
 }
+
+#[test]
+fn bundled_star_mail_uses_the_same_contract_and_cast_order() {
+    let lib = validate_json(include_str!("../../../src/play/starMail.json")).unwrap();
+    let mut cast = actors();
+    for actor in &mut cast {
+        actor.variants = lib.atoms.iter().map(|a| (a.id.clone(), 1)).collect();
+    }
+    assert_eq!(lib.composites.len(), 6);
+    for scene in &lib.composites {
+        let roles = &cast[..usize::from(scene.slots)];
+        let plan = inspect(&lib, &scene.id, roles, &[], 42).unwrap();
+        assert_eq!(plan.roles(), roles);
+        assert!(!plan.needs_confirmation());
+    }
+    let plan = inspect(&lib, "starmail:relay", &cast, &[], 42).unwrap();
+    assert_eq!(plan.parts()[0].slots, [0, 1]);
+    assert_eq!(plan.parts()[1].slots, [1, 2]);
+    assert_eq!(plan.parts()[2].slots, [0, 1, 2]);
+}

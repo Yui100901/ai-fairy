@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use crate::packs::{importers, not_link, receipt::Inputs, Packs, MAX_JSON};
+pub(crate) mod patch;
 const BUILTIN: &str = include_str!("../../../../src/appearance/builtinActions.json");
 const CONFLICT: &str = "目录、草稿或依赖已变化，请重新预检";
 const CORRUPT: &str = "动作库索引或历史快照已损坏";
@@ -36,6 +37,8 @@ struct Layer {
 struct Index {
     #[serde(default)]
     layers: Vec<Layer>,
+    #[serde(default)]
+    rules: Vec<patch::RuleOverride>,
     revision: u64,
     published: BTreeMap<String, u64>,
     history: BTreeMap<String, BTreeMap<u64, Release>>,
@@ -285,19 +288,14 @@ impl Shelf {
         Ok(())
     }
 
-    fn commit(&mut self, mut index: Index, sources: Sources) -> Result<(), String> {
+    fn commit(&mut self, index: Index, sources: Sources) -> Result<(), String> {
         if index.history.len() > LIMIT {
             return Err("本机动作库已达到上限".into());
         }
         let compiled = compile(&sources, &self.compiled.catalog)?;
-        index.revision = self.index.revision.checked_add(1).ok_or(WRITE)?;
-        self.verify()?;
-        directory(&self.disk.root)?;
-        atomic_write(&self.disk.root.join(CATALOG_FILE), &encoded(&index)?)?;
+        self.update(index)?;
         self.sources = sources;
-        self.index = index;
         self.compiled = compiled;
-        self.checked = None;
         Ok(())
     }
 
@@ -399,7 +397,7 @@ impl Shelf {
             version: lib.revision,
             revision: self.revision(),
             token,
-            affected: self.compiled.users(id),
+            affected: self.users(id),
             dependencies,
             warnings: compiled
                 .items

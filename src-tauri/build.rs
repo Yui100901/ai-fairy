@@ -59,13 +59,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     icns.extend_from_slice(&(len + 8).to_be_bytes());
     icns.extend_from_slice(&png);
     write_icon("icon.icns", &icns)?;
-    // Tauri normally canonicalizes the configured icon path before handing it to
-    // windres. A canonical path can contain non-ASCII checkout directories,
-    // which the Windows GNU resource compiler cannot read reliably. Keep the
-    // generated icon and pass a project-relative path instead.
-    let attributes = tauri_build::Attributes::new().windows_attributes(
-        tauri_build::WindowsAttributes::new().window_icon_path("gen/icons/icon.ico"),
-    );
+    // tauri-winres canonicalizes even a relative path. Keep *both* inputs
+    // (ICO and RC) next to windres's output, independent of the checkout.
+    let mut attributes = tauri_build::Attributes::new();
+    if std::env::var("TARGET")?.ends_with("-windows-gnu") {
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").ok_or("missing OUT_DIR")?);
+        if !out.canonicalize()?.as_os_str().is_ascii() {
+            return Err("MinGW windres requires an ASCII output directory. Set CARGO_TARGET_DIR to an ASCII path (see README).".into());
+        }
+        let path = out.join("shell.ico");
+        if fs::read(&path).ok().as_deref() != Some(ico.as_slice()) {
+            fs::write(&path, &ico)?;
+        }
+        attributes = attributes
+            .windows_attributes(tauri_build::WindowsAttributes::new().window_icon_path(path));
+    }
     tauri_build::try_build(attributes)?;
     Ok(())
 }

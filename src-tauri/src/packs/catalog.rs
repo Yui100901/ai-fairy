@@ -16,7 +16,8 @@ use tempfile::NamedTempFile;
 pub(crate) mod api;
 mod compiler;
 mod search;
-mod shelf;
+pub(crate) mod shelf;
+pub(crate) use compiler::Use as ActionUse;
 pub(super) use shelf::Shelf;
 
 const CATALOG_FILE: &str = "catalog.json";

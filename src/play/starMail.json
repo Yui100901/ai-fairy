@@ -1,0 +1,239 @@
+{
+  "format": "ai-fairy-actions",
+  "version": 1,
+  "id": "starmail",
+  "revision": 1,
+  "atoms": [
+    { "id": "core:happy", "name": "开心", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "core:playing", "name": "玩耍", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "core:thinking", "name": "思考", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "core:done", "name": "完成", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "core:touched", "name": "摸头", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "core:listening", "name": "倾听", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "core:moving", "name": "走路", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "core:talking", "name": "说话", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [] },
+    { "id": "duet:wave", "name": "挥手", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:happy" },
+    { "id": "duet:photo", "name": "拍照", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:thinking" },
+    { "id": "duet:give", "name": "递礼物", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:playing" },
+    { "id": "duet:open", "name": "开礼物", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:touched" },
+    { "id": "duet:lantern", "name": "提灯", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:listening" },
+    { "id": "duet:stretch", "name": "伸懒腰", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:happy" },
+    { "id": "duet:fold", "name": "折纸飞机", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:thinking" },
+    { "id": "duet:launch", "name": "放飞机", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:playing" },
+    { "id": "duet:snack", "name": "吃饼干", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:playing" },
+    { "id": "duet:startle", "name": "惊讶", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:touched" },
+    { "id": "duet:party", "name": "放礼花", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:done" },
+    { "id": "duet:umbrella", "name": "撑伞", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:playing" },
+    { "id": "duet:rain", "name": "淋雨", "tags": ["星邮局"], "entries": ["demo"], "durationMs": 1200, "markers": [], "fallback": "core:moving" }
+  ],
+  "composites": [
+    {
+      "id": "starmail:snack",
+      "name": "午后小点心",
+      "tags": [
+        "星邮局",
+        "点心"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 1,
+      "segments": [
+        {
+          "id": "part0",
+          "startMs": 0,
+          "durationMs": 2600,
+          "steps": [
+            { "id": "body-0-0", "slot": 0, "kind": "body", "action": "duet:snack", "atMs": 0, "durationMs": 1200 },
+            { "id": "cookie", "kind": "prop", "slot": 0, "atMs": 200, "durationMs": 800 },
+            { "id": "body-0-1400", "slot": 0, "kind": "body", "action": "duet:wave", "atMs": 1400, "durationMs": 900 },
+            { "id": "yum", "kind": "dialogue", "slot": 0, "atMs": 1400, "durationMs": 1200 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "starmail:paper",
+      "name": "纸飞机回信",
+      "tags": [
+        "星邮局",
+        "交接"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 2,
+      "segments": [
+        {
+          "id": "part0",
+          "startMs": 0,
+          "durationMs": 4200,
+          "steps": [
+            { "id": "body-0-0", "slot": 0, "kind": "body", "action": "duet:fold", "atMs": 0, "durationMs": 1100 },
+            { "id": "fold", "kind": "dialogue", "slot": 0, "atMs": 0, "durationMs": 1200 },
+            { "id": "body-1-0", "slot": 1, "kind": "body", "action": "core:listening", "atMs": 0, "durationMs": 1600 },
+            { "id": "body-0-1100", "slot": 0, "kind": "body", "action": "duet:launch", "atMs": 1100, "durationMs": 1100 },
+            { "id": "plane", "kind": "prop", "atMs": 1500, "durationMs": 800 },
+            { "id": "body-1-2100", "slot": 1, "kind": "body", "action": "duet:open", "atMs": 2100, "durationMs": 1000 },
+            { "id": "reply", "kind": "dialogue", "slot": 1, "atMs": 2300, "durationMs": 1700 },
+            { "id": "body-1-3100", "slot": 1, "kind": "body", "action": "duet:wave", "atMs": 3100, "durationMs": 1100 },
+            { "id": "body-0-2900", "slot": 0, "kind": "body", "action": "duet:wave", "atMs": 2900, "durationMs": 1300 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "starmail:rain",
+      "name": "雨天接站",
+      "tags": [
+        "星邮局",
+        "相遇"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 2,
+      "segments": [
+        {
+          "id": "part0",
+          "startMs": 0,
+          "durationMs": 4500,
+          "steps": [
+            { "id": "body-0-0", "slot": 0, "kind": "body", "action": "duet:rain", "atMs": 0, "durationMs": 2100 },
+            { "id": "rain", "kind": "dialogue", "slot": 0, "atMs": 0, "durationMs": 1900 },
+            { "id": "body-1-0", "slot": 1, "kind": "body", "action": "duet:lantern", "atMs": 0, "durationMs": 1600 },
+            { "id": "body-1-1600", "slot": 1, "kind": "body", "action": "duet:umbrella", "atMs": 1600, "durationMs": 2900 },
+            { "id": "shelter", "kind": "dialogue", "slot": 1, "atMs": 1600, "durationMs": 2100 },
+            { "id": "body-0-2100", "slot": 0, "kind": "body", "action": "core:happy", "atMs": 2100, "durationMs": 2400 },
+            { "id": "safe", "kind": "dialogue", "slot": 0, "atMs": 3200, "durationMs": 1300 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "starmail:wave",
+      "name": "接龙挥爪",
+      "tags": [
+        "星邮局",
+        "同步"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 3,
+      "segments": [
+        {
+          "id": "part0",
+          "startMs": 0,
+          "durationMs": 3450,
+          "steps": [
+            { "id": "body-0-0", "slot": 0, "kind": "body", "action": "duet:wave", "atMs": 0, "durationMs": 1000 },
+            { "id": "one", "kind": "dialogue", "slot": 0, "atMs": 0, "durationMs": 930 },
+            { "id": "body-0-2150", "slot": 0, "kind": "body", "action": "core:happy", "atMs": 2150, "durationMs": 1300 },
+            { "id": "body-1-550", "slot": 1, "kind": "body", "action": "duet:wave", "atMs": 550, "durationMs": 1000 },
+            { "id": "two", "kind": "dialogue", "slot": 1, "atMs": 550, "durationMs": 930 },
+            { "id": "body-1-2150", "slot": 1, "kind": "body", "action": "core:happy", "atMs": 2150, "durationMs": 1300 },
+            { "id": "body-2-1100", "slot": 2, "kind": "body", "action": "duet:wave", "atMs": 1100, "durationMs": 1000 },
+            { "id": "three", "kind": "dialogue", "slot": 2, "atMs": 1100, "durationMs": 930 },
+            { "id": "body-2-2150", "slot": 2, "kind": "body", "action": "core:happy", "atMs": 2150, "durationMs": 1300 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "starmail:relay",
+      "name": "星光接力",
+      "tags": [
+        "星邮局",
+        "交接"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 3,
+      "segments": [
+        {
+          "id": "part0",
+          "startMs": 0,
+          "durationMs": 2000,
+          "steps": [
+            { "id": "body-0-0", "slot": 0, "kind": "body", "action": "duet:give", "atMs": 0, "durationMs": 1000 },
+            { "id": "body-1-800", "slot": 1, "kind": "body", "action": "duet:open", "atMs": 800, "durationMs": 1200 },
+            { "id": "star-give", "kind": "prop", "slot": 0, "atMs": 0, "durationMs": 400 },
+            { "id": "star-air", "kind": "prop", "atMs": 400, "durationMs": 800 },
+            { "id": "star-receive", "kind": "prop", "slot": 1, "atMs": 1200, "durationMs": 800 },
+            { "id": "start", "kind": "dialogue", "slot": 0, "atMs": 0, "durationMs": 1150 },
+            { "id": "catch", "kind": "dialogue", "slot": 1, "atMs": 1200, "durationMs": 800 }
+          ],
+          "next": [
+            {
+              "id": "part1"
+            }
+          ]
+        },
+        {
+          "id": "part1",
+          "startMs": 2000,
+          "durationMs": 2000,
+          "steps": [
+            { "id": "body-1-0", "slot": 1, "kind": "body", "action": "duet:give", "atMs": 0, "durationMs": 1000 },
+            { "id": "body-2-800", "slot": 2, "kind": "body", "action": "duet:open", "atMs": 800, "durationMs": 1200 },
+            { "id": "star-give", "kind": "prop", "slot": 1, "atMs": 0, "durationMs": 400 },
+            { "id": "star-air", "kind": "prop", "atMs": 400, "durationMs": 800 },
+            { "id": "star-receive", "kind": "prop", "slot": 2, "atMs": 1200, "durationMs": 800 },
+            { "id": "pass", "kind": "dialogue", "slot": 1, "atMs": 0, "durationMs": 1150 },
+            { "id": "finish", "kind": "dialogue", "slot": 2, "atMs": 1200, "durationMs": 800 }
+          ],
+          "next": [
+            {
+              "id": "part2"
+            }
+          ]
+        },
+        {
+          "id": "part2",
+          "startMs": 4000,
+          "durationMs": 1600,
+          "steps": [
+            { "id": "body-0-0", "slot": 0, "kind": "body", "action": "duet:wave", "atMs": 0, "durationMs": 1600 },
+            { "id": "body-1-0", "slot": 1, "kind": "body", "action": "core:happy", "atMs": 0, "durationMs": 1600 },
+            { "id": "body-2-0", "slot": 2, "kind": "body", "action": "duet:party", "atMs": 0, "durationMs": 1600 },
+            { "id": "spark", "kind": "dialogue", "slot": 2, "atMs": 0, "durationMs": 1600 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "starmail:photo",
+      "name": "星夜合影",
+      "tags": [
+        "星邮局",
+        "合影"
+      ],
+      "entries": [
+        "demo"
+      ],
+      "slots": 3,
+      "segments": [
+        {
+          "id": "part0",
+          "startMs": 0,
+          "durationMs": 5100,
+          "steps": [
+            { "id": "body-0-0", "slot": 0, "kind": "body", "action": "duet:photo", "atMs": 0, "durationMs": 3000 },
+            { "id": "lens", "kind": "dialogue", "slot": 0, "atMs": 0, "durationMs": 2600 },
+            { "id": "body-1-0", "slot": 1, "kind": "body", "action": "duet:lantern", "atMs": 0, "durationMs": 3000 },
+            { "id": "body-2-0", "slot": 2, "kind": "body", "action": "duet:stretch", "atMs": 0, "durationMs": 1400 },
+            { "id": "body-2-1400", "slot": 2, "kind": "body", "action": "duet:startle", "atMs": 1400, "durationMs": 1600 },
+            { "id": "late", "kind": "dialogue", "slot": 2, "atMs": 1350, "durationMs": 1700 },
+            { "id": "body-0-3000", "slot": 0, "kind": "body", "action": "core:happy", "atMs": 3000, "durationMs": 2100 },
+            { "id": "body-1-3000", "slot": 1, "kind": "body", "action": "duet:wave", "atMs": 3000, "durationMs": 2100 },
+            { "id": "body-2-3000", "slot": 2, "kind": "body", "action": "duet:party", "atMs": 3000, "durationMs": 2100 },
+            { "id": "again", "kind": "dialogue", "slot": 1, "atMs": 3150, "durationMs": 1950 }
+          ]
+        }
+      ]
+    }
+  ],
+  "rules": []
+}

@@ -1,0 +1,72 @@
+.editor.score-preview {
+  width: min(640px, calc(100% - 24px));
+  color: #243652;
+  padding: clamp(12px, 3vw, 24px);
+}
+.score-set {
+  position: relative;
+  display: flex;
+  background:
+    radial-gradient(ellipse at 20% 105%, #d8f7e7, transparent 60%),
+    radial-gradient(ellipse at 95% 110%, #ffead1, transparent 55%),
+    linear-gradient(#e6ecff, #f9faff);
+  border-radius: 20px;
+  margin-top: 18px;
+  padding: 16px 0;
+}
+.score-role {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+.score-role bdi {
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.score-role canvas { max-width: 95%; height: auto !important; aspect-ratio: 1; }
+.score-text {
+  padding: 5px 8px;
+  background: #ffffffed;
+  border-radius: 12px 12px 12px 2px;
+  min-height: 44px;
+  margin: 0 2px;
+  text-align: center;
+  display: grid;
+  place-items: center;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.score-text:empty { visibility: hidden; }
+.score-prop {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, 50%);
+  font-size: clamp(24px, 5vw, 38px);
+  color: #ffad26;
+  filter: drop-shadow(0 1px 2px #ad642c55);
+  -webkit-text-stroke: 1px #fff9cd;
+}
+.score-time, .score-tools { display: flex; align-items: center; gap: 8px; margin: 14px 0; }
+.score-time { font-variant-numeric: tabular-nums; font-size: 12px; }
+.score-preview .score-time input { min-width: 0; flex: 1; width: auto; accent-color: #217468; padding: 0; }
+.score-tools { flex-wrap: wrap; }
+.score-preview .score-tools button {
+  padding: 8px 14px;
+  border-radius: 10px;
+  color: #285751;
+  background: #e6f4f0;
+}
+.score-preview .score-tools button:first-child { background: #217468; color: white; }
+.score-preview .score-tools button:last-child { margin-left: auto; background: #f1f3f7; color: #45576f; }
+.score-preview .score-tools button:hover { filter: brightness(.93); }
+.score-preview p { color: #596b80; font-size: 12px; line-height: 1.45; }
+@media (max-width: 420px) {
+  .score-text { min-height: 56px; padding: 4px; font-size: 11px; }
+}

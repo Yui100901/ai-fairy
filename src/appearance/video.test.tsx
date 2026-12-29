@@ -79,6 +79,41 @@ function fixture(id: string, audio = true, reduced = false, listen = true) {
   }
 }
 
+it.each(['hold', 'once', 'loop'])('keeps a cropped video in its source interval (%s)', async mode => {
+  const f = fixture('crop-' + mode, false, false, false)
+  const original = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (name, args) => {
+    const result = await original(name, args)
+    if (name === 'resolve_pack_action') result.candidates[0].cut = { inMs: 400, outMs: 1100, mode, markers: [] }
+    return result
+  })
+  f.change('cut-' + mode, 'picnic:bite')
+  await advance()
+  f.load()
+  const video = f.videos.at(-1)!
+  expect(video.currentTime).toBe(.4)
+  expect(f.draw.mock.calls.every(([frame]) => frame === f.poster)).toBe(true)
+  video.dispatchEvent(new Event('seeked'))
+  await advance(100)
+  expect(f.draw.mock.calls.at(-1)![0]).not.toBe(f.poster)
+  const before = f.draw.mock.calls.length
+  video.currentTime = 1.1
+  video.dispatchEvent(new Event('timeupdate'))
+  await advance(100)
+  if (mode === 'loop') {
+    expect(video.currentTime).toBe(.4)
+    expect(video.hasAttribute('src')).toBe(true)
+  } else {
+    expect(video.hasAttribute('src')).toBe(false)
+    expect(f.draw.mock.calls.length - before).toBe(mode === 'hold' ? 0 : 1)
+    expect(f.urls.size).toBe(0)
+  }
+  f.view.unmount()
+  expect(video.onseeked).toBeNull()
+  expect(video.ontimeupdate).toBeNull()
+  expect(f.urls.size).toBe(0)
+})
+
 it('A23 never paints opaque pixels, caches a rejection per engine and retries after an engine change', async () => {
   const f = fixture('opaque')
   await advance()

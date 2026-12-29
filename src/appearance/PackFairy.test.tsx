@@ -198,6 +198,62 @@ it('alternates candidates per resolved slot, keeping the selection across visibi
   expect(invoke).not.toHaveBeenCalledWith('read_pack_media', expect.anything())
 })
 
+it('selects an individual weighted cut once, then restarts the same asset on a new round', async () => {
+  const { view, reads, paint, released } = setup(48)
+  const random = vi.spyOn(Math, 'random').mockReturnValue(.85)
+  invoke.mockImplementation(async (name, args) => {
+    if (name === 'resolve_pack_action') return {
+      requestedAction: args.action, resolvedAction: args.action, regions: [],
+      candidates: [0, 24].map((firstFrame, variant) => ({
+        assetId: 3, variant, weight: 1, kind: 'strip', frameCount: 48, fps: 20, perStrip: 6,
+        cut: { firstFrame, lastFrame: firstFrame + 23, mode: 'hold', markers: [] },
+      })),
+    }
+    if (name !== 'read_pack_strip') throw new Error()
+    reads.push(args.index)
+    return { png: btoa('strip'), frames: 6 }
+  })
+  const change = async (round: number, size: number) => {
+    view.rerender(<Fairy instanceId="codex" target="test" packId="picnic" appearance="codex"
+      pose="idle" action="picnic:bite" round={round} size={size} />)
+    await advance()
+  }
+  await change(1, 100)
+  expect(invoke).toHaveBeenCalledWith('resolve_pack_action', {
+    action: 'picnic:bite', packId: 'picnic', petId: 'codex', sourceId: undefined,
+  })
+  expect(reads).toEqual([4])
+  await advance(300)
+  expect(reads).toEqual([4, 5])
+  await change(1, 128)
+  expect(reads).toEqual([4, 5, 4])
+  expect(random).toHaveBeenCalledOnce()
+  await change(2, 128)
+  await advance(3000)
+  expect(reads.slice(3)).toEqual([0, 1, 2, 3])
+  expect(paint.mock.calls.at(-1)?.slice(1, 3)).toEqual([100, 0])
+  expect(released).toHaveLength(reads.length)
+  expect(vi.getTimerCount()).toBe(0)
+  view.unmount()
+})
+
+it('a canonical forced 2D request cannot launch a model, even if its last strip disappeared', async () => {
+  const { view } = setup(12)
+  invoke.mockImplementation(async (name, args) => {
+    if (name === 'resolve_pack_action') return {
+      requestedAction: args.action, resolvedAction: 'core:playing', regions: [], candidates: [],
+      preferred: '3d', model: { type: 'glb', assetId: 100 }, posterAvailable: true,
+    }
+    if (name === 'read_pack_still') return btoa('poster')
+    throw new Error()
+  })
+  view.rerender(<Fairy target="test" packId="mix" appearance="codex" pose="idle" action="picnic:bite"
+    modelSettings={{ packId: 'mix', mode: '2d' }} size={99} />)
+  await advance(100)
+  expect(invoke).not.toHaveBeenCalledWith('read_pack_model', expect.anything())
+  expect(invoke).toHaveBeenCalledWith('read_pack_still', { packId: 'mix', assetId: null })
+})
+
 it('discards a first bitmap that finishes decoding after a switch and closes it once', async () => {
   const { view, paint } = setup(12)
   let finish!: (bitmap: ImageBitmap) => void

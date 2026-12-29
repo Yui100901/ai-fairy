@@ -12,6 +12,8 @@ use image::{imageops, GenericImageView, RgbaImage};
 use serde_json::{json, Value};
 use std::{fs, io::Write, path::Path, sync::atomic::Ordering};
 
+mod solo;
+
 const WRITE: &str = "无法导出角色包，请检查目标目录权限和可用空间。";
 const LARGE: &str = "导出的精灵图超出原生包尺寸或容量限制，请使用原始素材制作角色包。";
 
@@ -91,6 +93,7 @@ fn spritesheet(dir: &Path, asset: &Asset) -> Result<(Value, Vec<u8>), String> {
 }
 
 struct Writer<'a> {
+    keys: std::collections::BTreeSet<String>,
     root: &'a Path,
     used: u64,
 }
@@ -104,6 +107,7 @@ impl Writer<'_> {
         fs::File::create_new(self.root.join(&file))
             .and_then(|mut out| out.write_all(data))
             .map_err(|_| WRITE)?;
+        self.keys.insert(file.clone());
         Ok(Value::String(file))
     }
 
@@ -273,7 +277,11 @@ impl Packs {
         info.ensure_shareable()?;
         let dir = child(&self.dir, id)?;
         self.publish(destination, &info.display_name, |root| {
-            let mut writer = Writer { root, used: 0 };
+            let mut writer = Writer {
+                root,
+                used: 0,
+                keys: Default::default(),
+            };
             let modules = modules.unwrap_or_else(|| PublicModules {
                 persona: info.persona.clone(),
                 behavior: info.behavior.clone(),

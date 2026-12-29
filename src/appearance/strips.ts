@@ -1,3 +1,4 @@
+import { sampleFrame, stripRange } from './atomic'
 import type { Track } from './duetClock'
 import { invoke } from '@tauri-apps/api/core'
 import { decode, type Candidate } from './pack'
@@ -11,7 +12,7 @@ interface Strip {
 // bitmap until it can hand it over to the current player or close it.
 export function playStrips(packId: string, asset: Candidate,
   paint: (bitmap: ImageBitmap, frames: number, frame: number) => void,
-  fallback: () => void, track?: Track) {
+  fallback: () => void, track?: Track, finished?: () => void) {
   const { assetId, frameCount, fps, perStrip } = asset
   const count = Math.ceil(frameCount / perStrip)
   const interval = 1000 / fps
@@ -78,40 +79,70 @@ export function playStrips(packId: string, asset: Candidate,
       fallback()
     }
   }
+  // A scrubbed or cropped strip loads the requested shard directly. Prepare
+  // on the offscreen bitmap and only commit while this generation owns it.
+  let last = -1
+  let unregister: (() => void) | undefined
+  function unavailable(): undefined {
+    if (disposed) return
+    stop()
+    unregister?.()
+    fallback()
+  }
+  async function prepare(frame: number) {
+    if (disposed || last === frame) return
+    if (!Number.isInteger(frame) || frame < 0 || frame >= frameCount) return unavailable()
+    const requested = Math.floor(frame / perStrip)
+    if (requested !== index || !current) {
+      const loaded = await load(requested)
+      if (disposed) { loaded?.bitmap.close(); return }
+      if (!loaded) return unavailable()
+      current?.bitmap.close()
+      current = loaded
+      index = requested
+    }
+    return () => {
+      if (!disposed && current && requested === index) {
+        try {
+          paint(current.bitmap, current.frames, frame % perStrip)
+          last = frame
+        } catch { unavailable() }
+      }
+    }
+  }
   if (track) {
-    // A scrubbed strip has no independent timer or speculative lookahead.
-    // The shared clock never asks for two decodes on this track at once.
-    let last = -1
-    const unregister = track.clock.register(async frame => {
-      if (disposed || last === frame) return
-      const requested = Math.floor(frame / perStrip)
-      if (requested !== index || !current) {
-        const loaded = await load(requested)
-        if (disposed) return
-        if (!loaded) {
+    unregister = track.clock.register(prepare, track.cut)
+    return () => { unregister?.(); stop() }
+  }
+  if (asset.cut) {
+    const { start, end } = stripRange(asset)
+    let origin: number | undefined
+    const draw = async () => {
+      if (disposed) return
+      const elapsed = origin === undefined ? 0 : performance.now() - origin
+      const frame = sampleFrame(asset, elapsed)
+      const commit = await prepare(frame)
+      if (disposed) return
+      origin ??= performance.now()
+      // A slow decoder can span several frames. Recompute instead of queuing
+      // old frames, and never render a neighbouring cut.
+      const now = performance.now() - origin
+      if (sampleFrame(asset, now) === frame) commit?.()
+      else { timer = window.setTimeout(draw, 1); return }
+      if (disposed) return
+      if (asset.cut?.mode !== 'loop' && now >= end - start - interval - 1e-8) {
+        timer = window.setTimeout(() => {
+          if (disposed) return
           stop()
-          unregister()
-          fallback()
-          return
-        }
-        current?.bitmap.close()
-        current = loaded
-        index = requested
+          finished?.()
+        }, Math.max(0, Math.ceil(end - start - now)))
+        return
       }
-      return () => {
-        if (!disposed && current) {
-          try {
-            paint(current.bitmap, current.frames, frame % perStrip)
-            last = frame
-          } catch {
-            stop()
-            unregister()
-            fallback()
-          }
-        }
-      }
-    }, track.cut)
-    return () => { unregister(); stop() }
+      const nextFrame = (Math.floor(now / interval + 1e-8) + 1) * interval
+      timer = window.setTimeout(draw, Math.max(1, Math.ceil(nextFrame - now)))
+    }
+    void draw().catch(unavailable)
+    return stop
   }
   next = load(0)
   void tick()

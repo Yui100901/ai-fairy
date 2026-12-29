@@ -6,7 +6,7 @@ import type { Desktop } from '../src/desktop'
 import { defaults } from '../src/profiles/model'
 import { demoAction, openDemo, toggleDemoPet } from './demoHelpers'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 const panel = () => screen.getByRole('tabpanel', { name: '动作演示' })
 const order = () => within(panel()).getAllByRole('article').map(a => a.dataset.petId)
 const disabled = (name: string) => within(panel()).getByRole('button', { name }).matches(':disabled')
@@ -59,6 +59,68 @@ it('uses the same ordered cast across actions and never transfers the demo after
   expect(panel().querySelector('.fairy-heart')).toBeNull()
   expect(disabled('抛纸团')).toBe(false)
   expect(host.drag).not.toHaveBeenCalled()
+  expect(host.show).not.toHaveBeenCalled()
+})
+
+it('isolates naps and trial balances from the roster and clears them when hidden or leaving', () => {
+  vi.useFakeTimers()
+  let hidden = false
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
+  render(<Workbench />)
+  openDemo()
+  demoAction('模拟低额')
+  demoAction('打个盹')
+  expect(within(panel()).getByText('呼噜呼噜…')).toBeTruthy()
+  expect(within(panel()).getByText('8%')).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
+  const white = within(screen.getByRole('article', { name: '小白' }))
+  expect(white.getByText('35%')).toBeTruthy()
+  expect(white.queryByText('呼噜呼噜…')).toBeNull()
+  openDemo()
+  expect(disabled('抛纸团')).toBe(false)
+  demoAction('模拟低额')
+  hidden = true
+  fireEvent(document, new Event('visibilitychange'))
+  hidden = false
+  fireEvent(document, new Event('visibilitychange'))
+  expect(within(panel()).getByText('35%')).toBeTruthy()
+  expect(disabled('抛纸团')).toBe(false)
+})
+
+it('requires consent for the selected cast and clears desktop cues when a linked pass is interrupted', async () => {
+  const sent = vi.fn()
+  vi.stubGlobal('BroadcastChannel', class {
+    constructor(readonly name: string) {}
+    postMessage(data: unknown) { if (this.name === 'ai-fairy:paper:v1') sent(data) }
+    close() {}
+  })
+  const host = {
+    list: async () => ['codex', 'antigravity'], watch: async () => () => {}, drag: vi.fn(), show: vi.fn(),
+  } satisfies Desktop
+  await act(async () => { render(<Workbench host={host} />) })
+  vi.useFakeTimers()
+  openDemo('星星')
+  const linked = () => within(panel()).getByRole<HTMLInputElement>('checkbox', { name: '联动桌面' })
+  expect(linked().checked).toBe(false)
+  demoAction('传纸团')
+  expect(sent).not.toHaveBeenCalled()
+  demoAction('取消传球')
+  act(() => vi.advanceTimersByTime(900))
+  fireEvent.click(linked())
+  expect(linked().checked).toBe(true)
+  toggleDemoPet('星星')
+  toggleDemoPet('星星')
+  expect(linked().checked).toBe(false)
+  fireEvent.click(linked())
+  demoAction('传纸团')
+  expect(sent.mock.calls.map(([signal]) => signal.cue)).toEqual(['check', 'check', 'throw'])
+  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
+  act(() => vi.advanceTimersByTime(10_000))
+  expect(sent.mock.calls.slice(3).map(([signal]) => [signal.pet, signal.cue]))
+    .toEqual([['codex', 'clear'], ['antigravity', 'clear']])
+  openDemo()
+  expect(linked().checked).toBe(false)
+  expect(disabled('传纸团')).toBe(false)
   expect(host.show).not.toHaveBeenCalled()
 })
 
