@@ -434,3 +434,61 @@ fn reduced_motion_limits_both_roles_and_never_creates_a_cooperative_receipt() {
         assert!(e.scene().is_none());
     }
 }
+
+#[test]
+fn blocked_lift_tries_one_flight_on_the_same_ticket_and_only_settles_actual_motion() {
+    let mut members = [pet("a", 0.), pet("b", 140.)];
+    for m in &mut members {
+        m.mobile = true;
+        m.contact = true;
+    }
+    members[0].flies = true;
+    members[0].capacity = 1;
+    members[1].mass = 1;
+    let familiar = |_: &str, _: &str| Affinity {
+        score: 4,
+        ..Default::default()
+    };
+    let mut engine = paired(&members, Action::Carry);
+    assert!(!engine.companion_flight(Mode::Off));
+    assert!(engine.companion_flight(Mode::Daily));
+    assert!(!engine.companion_flight(Mode::Daily));
+    for t in [0, 1000, 2000, 3000, 4000] {
+        for m in &mut members {
+            m.sampled_at = t;
+        }
+        assert!(engine.tick(t, Mode::Daily, &members, familiar).is_none());
+    }
+    for m in &members {
+        let cue = engine.cue(m).unwrap();
+        assert_eq!(
+            (cue.interaction, cue.segment, cue.action, cue.duration),
+            (1, 0, Action::Fly, 4000)
+        );
+        engine.ack(4000, m, 1, 0, Ack::Done);
+    }
+    let event = engine.tick(4000, Mode::Daily, &members, familiar).unwrap();
+    assert_eq!(event.action, Action::Fly);
+    assert!(engine.scene().is_none());
+    // The new history entry is Fly, so even a second failed lift cannot
+    // bypass the pair's repeat cooldown.
+    for m in &mut members {
+        m.sampled_at = 100_000;
+    }
+    engine.active = Some(Play::reserve(
+        100_000,
+        2,
+        0,
+        Action::Carry,
+        [&members[0], &members[1]],
+    ));
+    assert!(!engine.companion_flight(Mode::Daily));
+    for m in &members {
+        engine.ack(100_000, m, 2, 0, Ack::Ready);
+    }
+    assert!(!engine.companion_flight(Mode::Daily));
+    assert!(engine.fallback());
+    assert_eq!(engine.scene().unwrap().action, Action::Greet);
+    engine.cancel("a");
+    assert!(!engine.companion_flight(Mode::Daily));
+}

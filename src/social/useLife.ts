@@ -17,10 +17,25 @@ const evade = async (reason: 'flee' | 'escape') => {
 }
 const control = (action: Action) => invoke<void>('life_control', { action })
 
+// Desktop notifications are shared by all openings. The two per-pet
+// records contain primitives only; compare by value, independent of key order.
+function sameFields<T extends object>(a: T | null, b: T | null) {
+  if (!a || !b) return a === b
+  const keys = Object.keys(a) as (keyof T)[]
+  return keys.length === Object.keys(b).length && keys.every(k => a[k] === b[k])
+}
+
+function sameMine(a: Mine, b: Mine) {
+  return a.social === b.social && a.reduced === b.reduced && a.pauseUntil === b.pauseUntil &&
+    sameFields(a.prefs, b.prefs) && sameFields(a.ability, b.ability)
+}
+
 // Subscribe before the first read. A delayed reply cannot restore a withdrawn
 // permission or a previous profile. Pausing schedules one wakeup, no polling.
-function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled: boolean, command: string, key: string) {
-  const [value, set] = useState<T>()
+function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled: boolean, command: string,
+  key: string, same?: (a: T, b: T) => boolean) {
+  const [snapshot, set] = useState<{ key: string; data: T; paused: boolean }>()
+  const value = enabled && snapshot?.key === key ? snapshot.data : undefined
   const [failed, fail] = useState(false)
   const retry = useRef<() => Promise<void>>(async () => {})
   useLayoutEffect(() => {
@@ -34,9 +49,12 @@ function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled
         const data = await invoke<T>(command)
         if (!live || order !== version) return
         window.clearTimeout(timer)
-        set(data)
         fail(false)
         const wait = (data.pauseUntil ?? data.config?.pauseUntil ?? 0) * 1000 - Date.now()
+        // The timestamp itself stays unchanged when a timed pause ends.
+        const paused = wait > 0
+        set(old => old?.key === key && old.paused === paused && same?.(old.data, data)
+          ? old : { key, data, paused })
         if (wait > 0) timer = window.setTimeout(refresh, Math.min(2_000_000_000, wait + 50))
       } catch {
         if (live && order === version) { set(undefined); fail(true) }
@@ -56,7 +74,7 @@ function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled
       window.clearTimeout(timer)
       unsubscribe.forEach(off => off())
     }
-  }, [enabled, command, key])
+  }, [enabled, command, key, same])
   return { value, failed, refresh: useCallback(() => retry.current(), []) }
 }
 
@@ -82,19 +100,40 @@ interface Options {
   original: { left: number; top: number; size: number }
 }
 
-export function receiptFor(reply: Reply | undefined, blocked: boolean): Receipt | undefined {
-  const cue = reply?.cue
-  if (!cue || !reply) return
-  const key: [number, number] = [cue.interaction, cue.segment]
-  if (blocked) return [...key, 'refuse']
-  if (cue.start === null) return [...key, 'ready']
-  if (reply.now >= cue.start + cue.duration) return [...key, 'done']
+// Keep visual evidence local to one opening and one segment. A stable
+// torso lets the renderer switch clips, but is never proof of playback.
+function playbackReceipts() {
+  let segment: string | undefined
+  let missing: number | undefined
+  let played = false
+  return (reply: Reply | undefined, blocked: boolean, visible: boolean): Receipt | undefined => {
+    const cue = reply?.cue
+    const id = cue ? [cue.interaction, cue.segment, cue.role, cue.action, cue.start].join('/') : undefined
+    if (segment !== id) {
+      segment = id
+      missing = undefined
+      played = false
+    }
+    if (!cue || !reply) return
+    const key: [number, number] = [cue.interaction, cue.segment]
+    if (blocked) return [...key, 'refuse']
+    if (cue.start === null) return [...key, visible ? 'ready' : 'refuse']
+    const now = performance.now()
+    if (missing !== undefined && now - missing >= 350) return [...key, 'refuse']
+    if (!visible) {
+      missing ??= now
+      return
+    }
+    missing = undefined
+    if (reply.now >= cue.start + cue.duration) return [...key, played ? 'done' : 'refuse']
+    if (reply.now >= cue.start) played = true
+  }
 }
 
 export function useLife({ enabled, root, visual, busy, hidden, compatible, original }: Options) {
   const { left, top, size } = original
   const key = [visual.id, visual.revision, visual.packId, visual.appearance].join('/')
-  const { value: settings } = useSnapshot<Mine>(enabled, 'my_life', key)
+  const { value: settings } = useSnapshot<Mine>(enabled && !hidden, 'my_life', key, sameMine)
   const [reply, set] = useState<Reply>()
   const touch = useRef(0)
   const blocked = useRef(busy)
@@ -110,6 +149,7 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
     let live = true
     let timer: number | undefined
     let previous: Reply | undefined
+    const receiptFor = playbackReceipts()
     let body: number[] | undefined
     const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const poll = async () => {
@@ -117,17 +157,21 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
       const reduced = settings.reduced || !!media?.matches
       try {
         const canvas = root.current?.querySelector<HTMLCanvasElement>('[data-member="0"] canvas')
-        const frame = canvas && getFrame(canvas)
+        const current = canvas && getFrame(canvas)
+        const rect = current?.rect
+        const frame = rect && rect.x >= 0 && rect.y >= 0 && rect.width > 0 && rect.height > 0 &&
+          rect.x + rect.width <= 1 && rect.y + rect.height <= 1 ? current : undefined
         // Freeze the body throughout an action. A fresh bound is required after
         // a resize, a replacement player or a lost frame.
         if (!frame && !blocked.current && !previous?.cue) body = undefined
         else if (frame && !body && !blocked.current && frame.rect.width && frame.rect.height)
           body = bodyBox(frame, size, left, top)
         const point = frame && settings.ability && settings.prefs.lift && contactPoint(frame, settings.ability)
-        const busy = blocked.current || !body
+        const receipt = receiptFor(previous, blocked.current || !body, !!frame)
+        const busy = blocked.current || !body || receipt?.[2] === 'refuse'
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
-          touch: touch.current, receipt: receiptFor(previous, busy) ?? null }
+          touch: touch.current, receipt: receipt ?? null }
         const result = await invoke<Reply>('life_sample', { sample })
         if (!live) return
         previous = result

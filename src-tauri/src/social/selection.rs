@@ -128,10 +128,19 @@ impl History {
     }
 
     fn can_repeat(&self, now: u64, limits: Limits, a: &Member, b: &Member, action: Action) -> bool {
+        self.can_repeat_pair(now, limits, &a.id, &b.id, action)
+    }
+
+    pub(super) fn can_repeat_pair(
+        &self,
+        now: u64,
+        limits: Limits,
+        a: &str,
+        b: &str,
+        action: Action,
+    ) -> bool {
         !self.played.iter().any(|e| {
-            now.saturating_sub(e.when) < limits.same
-                && e.same_pair(&a.id, &b.id)
-                && e.action == action
+            now.saturating_sub(e.when) < limits.same && e.same_pair(a, b) && e.action == action
         })
     }
 

@@ -163,6 +163,35 @@ impl Engine {
         self.decision.as_ref()
     }
 
+    /// A confirmed carry has stricter prerequisites than flying alongside.
+    /// Only the native preflight may switch it, before any motion is issued.
+    /// Reuse both receipts and the budget entry, without bypassing a cooldown.
+    pub fn companion_flight(&mut self, mode: Mode) -> bool {
+        let (Some(p), Some(limits)) = (self.active.as_mut(), mode.limits()) else {
+            return false;
+        };
+        let scene = &mut p.scene;
+        let Some(start) = scene.start else {
+            return false;
+        };
+        if scene.action != Action::Carry
+            || p.done != [false, false]
+            || !self.history.can_repeat_pair(
+                start,
+                limits,
+                &scene.ids[0],
+                &scene.ids[1],
+                Action::Fly,
+            )
+        {
+            return false;
+        }
+        scene.action = Action::Fly;
+        scene.duration = Action::Fly.duration();
+        self.history.replace(scene.action);
+        true
+    }
+
     /// If native preflight cannot find a safe route, downgrade once before
     /// delivering the first playing cue. The substitute cannot earn credit.
     pub fn fallback(&mut self) -> bool {

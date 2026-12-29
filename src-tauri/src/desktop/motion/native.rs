@@ -1,7 +1,7 @@
 //! Each performance owns one native clock, including both windows of a lift.
 //! Only one frame may be queued. A late frame must recheck its opening token.
 use super::path::{Rect, Route, Stage};
-use super::{layout, platform, Kind, Outcome, Profiles, Registry, State, Ticket};
+use super::{layout, platform, Kind, Outcome, Profiles, Registry, State, Ticket, Track};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -222,6 +222,7 @@ impl Performance {
             for &label in labels {
                 let track = tracks.entry(label.to_owned()).or_default();
                 track.temporary = true;
+                track.issued = None;
                 track.ticket = Some(ticket.clone());
             }
         }
@@ -309,36 +310,103 @@ impl Performance {
 
     fn abort(&self, app: &AppHandle) {
         self.ticket.finish(Outcome::Cancelled);
-        let labels: Vec<_> = self.labels.iter().map(String::as_str).collect();
-        let zones = app.state::<State>().1.lock().unwrap().clone();
-        let Some(stage) = stage(app, &self.screen, &labels, None, &zones) else {
+        for (label, &target) in self.labels.iter().zip(&self.actors) {
+            Rollback {
+                ticket: self.ticket.clone(),
+                screen: self.screen.clone(),
+                target,
+                partner: self.labels.iter().find(|other| *other != label).cloned(),
+            }
+            .restore(app, label);
+        }
+    }
+}
+
+/// An interrupted menu or recording owns the window until release. A genuine
+/// drag, explicit home, or newer performance invalidates the rollback ticket.
+pub(super) struct Rollback {
+    ticket: Arc<Ticket>,
+    screen: Screen,
+    target: Rect,
+    partner: Option<String>,
+}
+
+impl Rollback {
+    fn owns(&self, track: &Track) -> bool {
+        track
+            .ticket
+            .as_ref()
+            .is_some_and(|t| Arc::ptr_eq(t, &self.ticket))
+    }
+
+    fn ready(self, track: &mut Track) -> Option<Self> {
+        if !self.owns(track) {
+            return None;
+        }
+        if track.control.is_some() {
+            track.deferred = Some(self);
+            return None;
+        }
+        Some(self)
+    }
+
+    fn safe(&self, current: Rect, stage: &Stage) -> bool {
+        current.w == self.target.w
+            && current.h == self.target.h
+            && stage.clear(current, self.target)
+    }
+
+    pub(super) fn restore(self, app: &AppHandle, label: &str) {
+        let state = app.state::<State>();
+        let Some(rollback) = state
+            .0
+            .lock()
+            .unwrap()
+            .get_mut(label)
+            .and_then(|track| self.ready(track))
+        else {
             return;
         };
-        for (i, &label) in labels.iter().enumerate() {
-            let Some((view, current)) = read(app, label, &self.screen) else {
-                continue;
-            };
-            let target = self.actors[i];
-            let owns = app
-                .state::<State>()
+        // A lift may overlap its original partner, but never ignore a window
+        // that has since been moved by its user or claimed by another run.
+        let mut labels = vec![label];
+        if let Some(other) = &rollback.partner {
+            if state
                 .0
                 .lock()
                 .unwrap()
-                .get(label)
-                .is_some_and(|t| {
-                    t.control.is_none()
-                        && t.ticket
-                            .as_ref()
-                            .is_some_and(|r| Arc::ptr_eq(r, &self.ticket))
-                });
-            if owns
-                && current.w == target.w
-                && current.h == target.h
-                && stage.clear(current, target)
+                .get(other)
+                .is_some_and(|track| rollback.owns(track))
             {
-                self.screen.place(&view, target);
+                labels.push(other);
             }
         }
+        let zones = state.1.lock().unwrap().clone();
+        let Some(stage) = stage(app, &rollback.screen, &labels, None, &zones) else {
+            return;
+        };
+        let Some((view, current)) = read(app, label, &rollback.screen) else {
+            return;
+        };
+        if !rollback.safe(current, &stage) || current == rollback.target {
+            return;
+        }
+        let rollback = {
+            let current_zones = state.1.lock().unwrap();
+            let mut tracks = state.0.lock().unwrap();
+            let Some(track) = tracks.get_mut(label) else {
+                return;
+            };
+            if *current_zones != zones {
+                return;
+            }
+            let Some(ready) = rollback.ready(track) else {
+                return;
+            };
+            track.issued = Some(ready.target.point());
+            ready
+        };
+        rollback.screen.place(&view, rollback.target);
     }
 }
 
@@ -366,6 +434,89 @@ fn next_fraction(sent: f64, elapsed: f64, lift: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn interrupted() -> (Track, Rollback) {
+        let ticket = Arc::new(Ticket::default());
+        let track = Track {
+            ticket: Some(ticket.clone()),
+            temporary: true,
+            ..Track::default()
+        };
+        let target = Rect {
+            x: 100.,
+            y: 50.,
+            w: 100.,
+            h: 140.,
+        };
+        let screen = Screen {
+            name: None,
+            work: Rect {
+                x: 0.,
+                y: 0.,
+                w: 800.,
+                h: 600.,
+            },
+            scale: 1.,
+        };
+        (
+            track,
+            Rollback {
+                ticket,
+                screen,
+                target,
+                partner: None,
+            },
+        )
+    }
+
+    #[test]
+    fn menu_or_recording_defers_a_safe_return_until_release() {
+        for early_release in [false, true] {
+            let (mut track, rollback) = interrupted();
+            let current = rollback.target.at((120., 0.));
+            let point = current.point();
+            track.interact(true, point);
+            assert_eq!(rollback.ticket.status(), Outcome::Cancelled);
+            let rollback = if early_release {
+                assert!(track.interact(false, point).is_none());
+                rollback
+            } else {
+                assert!(rollback.ready(&mut track).is_none());
+                track.interact(false, point).unwrap()
+            };
+            let rollback = rollback.ready(&mut track).unwrap();
+            let mut stage = Stage {
+                work: rollback.screen.work,
+                scale: 1.,
+                obstacles: vec![],
+                visit: None,
+            };
+            assert!(rollback.safe(current, &stage));
+            stage.obstacles.push(rollback.target);
+            assert!(!rollback.safe(current, &stage));
+            assert!(!track.may_save(point));
+        }
+    }
+
+    #[test]
+    fn dragging_from_a_menu_invalidates_pending_and_late_returns() {
+        for early_release in [false, true] {
+            let (mut track, rollback) = interrupted();
+            let start = rollback.target.at((120., 0.)).point();
+            let end = rollback.target.at((135., 55.)).point();
+            track.interact(true, start);
+            track.interact(true, start);
+            if early_release {
+                assert!(track.interact(false, end).is_none());
+                assert!(rollback.ready(&mut track).is_none());
+            } else {
+                assert!(rollback.ready(&mut track).is_none());
+                assert!(track.interact(false, end).is_none());
+            }
+            assert!(track.deferred.is_none());
+            assert!(track.may_save(end));
+        }
+    }
 
     #[test]
     fn slow_frames_cannot_skip_alignment_landing_or_endpoint_confirmation() {

@@ -178,3 +178,94 @@ it('delivers an anonymous desktop beat without local typing, social or gaze perm
   expect(hook.samples()).toHaveLength(1)
   expect(hook.result.current.attention?.attention?.typingPulse).toBeUndefined()
 })
+
+it('keeps a reservation, frozen torso and pending receipt through another pet’s settings refresh', async () => {
+  let x = .25
+  const read = vi.fn(() => ({ ...mine, prefs: { ...standard, lift: true }, ability: { ...abilityFor(visual), x } }))
+  const hook = await mount(read, () => ({ ...empty, cue: waiting }))
+  const prefs = hook.result.current.prefs
+  const initial = hook.samples()[0]
+  setFrame(hook.canvas, { ...frame, rect: { x: 0, y: 0, width: 1, height: 1 } })
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(hook.result.current.prefs).toBe(prefs)
+  expect(hook.result.current.reserved).toBe(true)
+  expect(hook.samples()).toHaveLength(1)
+  await nextPoll()
+  expect(hook.samples()[1]).toMatchObject({ body: initial.body, receipt: [9, 0, 'ready'] })
+  x = .75
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  expect(hook.samples()[2]).toMatchObject({ anchor: [155, 30], receipt: null })
+})
+
+it('resumes at the pause deadline even when a notification and the timer read identical settings', async () => {
+  const paused = { ...mine, pauseUntil: 1_800_000_001 }
+  const hook = await mount(() => paused, () => empty)
+  await act(async () => { await vi.advanceTimersByTimeAsync(950) })
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  expect(hook.samples()).toHaveLength(0)
+  await act(async () => { await vi.advanceTimersByTimeAsync(110) })
+  expect(hook.samples()).toHaveLength(1)
+})
+
+it('reads fresh settings and discards old receipts after hiding, reopening or changing revisions', async () => {
+  const read = vi.fn(() => ({ ...mine, prefs: { ...standard } }))
+  const hook = await mount(read, () => ({ ...empty, cue: waiting }))
+  hook.rerender({ ...hook.options, hidden: true })
+  expect(hook.result.current.reserved).toBe(false)
+  expect(hook.result.current.prefs).toBeUndefined()
+  await act(async () => { hook.rerender(hook.options) })
+  await nextPoll()
+  const revision = visual.revision + 1
+  await act(async () => { hook.rerender({ ...hook.options, visual: { ...visual, revision } }) })
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(hook.samples().map(s => s.receipt)).toEqual([null, null, [9, 0, 'ready'], null])
+  expect(hook.samples().at(-1).revision).toBe(revision)
+})
+
+it('refuses a reservation when the current renderer has lost its frame', async () => {
+  const hook = await mount(() => mine, () => ({ ...empty, cue: waiting }))
+  setFrame(hook.canvas, null)
+  await nextPoll()
+  expect(hook.samples()[1]).toMatchObject({ busy: true, receipt: [9, 0, 'refuse'] })
+})
+
+it('tolerates a brief clip switch but requires a current frame to acknowledge landing', async () => {
+  const cue = { ...waiting, start: 500 }
+  const answer = vi.fn()
+    .mockReturnValueOnce({ ...empty, now: 600, cue })
+    .mockReturnValue({ ...empty, now: 3000, cue })
+  const hook = await mount(() => mine, answer)
+  await nextPoll()
+  setFrame(hook.canvas, null)
+  await nextPoll()
+  expect(hook.samples()[2]).toMatchObject({ busy: false, receipt: null })
+  setFrame(hook.canvas, frame)
+  await nextPoll()
+  expect(hook.samples()[3].receipt).toEqual([9, 0, 'done'])
+})
+
+it('refuses after a sustained frame loss instead of confirming from a frozen torso', async () => {
+  const cue = { ...waiting, start: 500 }
+  const hook = await mount(() => mine, () => ({ ...empty, now: 1500, cue }))
+  await nextPoll()
+  setFrame(hook.canvas, { ...frame, rect: { ...frame.rect, width: 0 } })
+  await nextPoll()
+  await act(async () => { await vi.advanceTimersByTimeAsync(340) })
+  expect(hook.samples().at(-1)).toMatchObject({ busy: false, receipt: null })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ busy: true, receipt: [9, 0, 'refuse'] })
+})
+
+it('never credits a relay segment that skipped all of its playing frames', async () => {
+  const cue = { ...waiting, start: 500 }
+  const answer = vi.fn()
+    .mockReturnValueOnce({ ...empty, now: 600, cue })
+    .mockReturnValueOnce({ ...empty, now: 3000, cue })
+    .mockReturnValue({ ...empty, now: 6000, cue: { ...cue, start: 3100, segment: 1 } })
+  const hook = await mount(() => mine, answer)
+  await nextPoll()
+  await nextPoll()
+  await nextPoll()
+  expect(hook.samples().map(s => s.receipt)).toEqual([null, null, [9, 0, 'done'], [9, 1, 'refuse']])
+})
