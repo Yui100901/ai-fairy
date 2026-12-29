@@ -1,4 +1,5 @@
 import { actionNames, type Action, type Gaze } from './actions'
+import { sampleModelClip } from './modelTimeline'
 import { sampleTime, type Cut, type Timing } from './atomic'
 
 export type DisplayMode = '2d' | '3d'
@@ -114,7 +115,12 @@ export function modelRange(model: ModelInfo, clip: ModelCut) {
 export function sampleModel(model: ModelInfo, clip: ModelCut, sample: ModelSample) {
   const range = modelRange(model, clip)
   if (!range) throw Error('模型片段已更换或裁剪超出范围。')
-  return sampleTime(range, clip.cut, sample.elapsedMs, sample.timing)
+  if (sample.timing) return sampleTime(range, clip.cut, sample.elapsedMs, sample.timing)
+  // The standalone player has no director's markers. Its timeline is local
+  // to this cut; the mixer always receives the original clip's absolute time.
+  const source = model.animations[clip.index]!
+  const timeline = { index: clip.index, name: source.name, durationMs: range.end - range.start }
+  return range.start + sampleModelClip(timeline, Math.max(0, sample.elapsedMs), clip.cut.mode).timeMs
 }
 
 export function modelChoices(model: ModelInfo, binding: ModelBinding, settings?: PlaybackSettings) {
@@ -160,7 +166,9 @@ export function modelContact(take: ModelTake, requested: string, markerId: strin
   const markers = take.clip.cut.markers.filter(marker => marker.id === markerId)
   const marker = markers[0]
   if (markers.length !== 1 || !marker || !!marker.node === !!marker.bone) return
-  return marker.bone ? 'bone:' + marker.bone : marker.node
+  if (marker.bone) return 'bone:' + marker.bone
+  const node = marker.node!
+  return /^(node|bone):/.test(node) ? 'node:' + node : node
 }
 
 // A stale, fractional or out-of-range preview index is never handed to the mixer.

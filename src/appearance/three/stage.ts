@@ -119,7 +119,7 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
     gltf.scene.traverse(node => {
       const source = gltf.parser?.associations?.get(node)?.nodes
       const label = source === undefined ? undefined : gltf.parser.json.nodes?.[source]?.name
-      if (label === name || node.name === name) {
+      if ((label ?? node.name) === name) {
         found = node
         matches++
       }
@@ -131,7 +131,7 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
     world, camera,
     project(name: string) {
       if (disposed || !name || name.length > 101) return
-      const target = name.startsWith('bone:') ? human?.bone?.(name.slice(5)) : uniqueNode(name)
+      const target = name.startsWith('bone:') ? human?.bone?.(name.slice(5)) : uniqueNode(name.replace(/^node:/, ''))
       if (!target) return
       let inside = false
       for (let node: Object3D | null = target; node; node = node.parent) {

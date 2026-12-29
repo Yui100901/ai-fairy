@@ -31,6 +31,12 @@ it('uses only the current installation, respects zero/null and never promotes a 
   expect(left.clip?.index).toBe(0)
   expect(modelContact(left, requestedAction, 'catch')).toBe('triangle')
   expect(modelContact(left, requestedAction, 'other')).toBeUndefined()
+  const reserved = { ...left, clip: { ...clip, cut: { ...clip.cut,
+    markers: [{ id: 'catch', atMs: 450, node: 'bone:hips' }] } } }
+  expect(modelContact(reserved, requestedAction, 'catch')).toBe('node:bone:hips')
+  expect(sampleModel(model, clip, { elapsedMs: 1250 })).toBe(900)
+  expect(sampleModel(model, { ...clip, cut: { ...clip.cut, mode: 'loop' } },
+    { elapsedMs: 1250 })).toBe(550)
   expect(selectModelTake(plan, 'p', { packId: 'p', previewClip: 0 }, new Map())).toBeUndefined()
   expect(() => selectModelTake(plan, 'replacement', undefined, new Map())).toThrow('更换')
   const stale = { ...modelBinding, slots: [
