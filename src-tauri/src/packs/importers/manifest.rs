@@ -67,7 +67,7 @@ impl<'de> Visitor<'de> for Json {
     }
 }
 
-fn safe(value: &Value, crosspet: bool) -> bool {
+pub(super) fn safe(value: &Value, crosspet: bool) -> bool {
     match value {
         Value::Object(items) => items.iter().all(|(k, v)| {
             let key = k.trim().to_ascii_lowercase();
@@ -139,12 +139,15 @@ pub(super) fn info(pack: &mut PackSpec, data: &Value) {
     if let Some(name) = data["name"].as_str().map(text).filter(|s| !s.is_empty()) {
         pack.display_name = name;
     }
-    let labels: Vec<_> = ["author", "license", "attribution"]
-        .into_iter()
-        .filter_map(|key| data[key].as_str().map(text))
+    let credits = ["author", "license", "attribution"]
+        .map(|key| data[key].as_str().map(text).unwrap_or_default());
+    let labels: Vec<_> = credits
+        .iter()
+        .map(String::as_str)
         .filter(|s| !s.is_empty())
         .collect();
     if !labels.is_empty() {
         pack.attribution = labels.join(" · ");
+        pack.credits = Some(credits);
     }
 }

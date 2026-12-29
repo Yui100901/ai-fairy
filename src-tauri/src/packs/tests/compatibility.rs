@@ -82,7 +82,16 @@ fn native_mixed_pool_survives_removal_of_originals_and_preserves_audio_boundarie
     assert_eq!(touched.resolved_action, "happy");
     assert_eq!(touched.candidates[0].fps, 11.5);
     assert_eq!(reopened.strip(id, 2, 0, false).unwrap().frames, 2);
+    let portable = export::roundtrip(&reopened, id);
+    assert_eq!(portable["author"], "云");
+    assert_eq!(portable["license"], "示例");
+    assert_eq!(portable["attribution"], "原创");
+    assert_eq!(portable["actions"]["idle"], json!(["a0", "a1", "a2"]));
+    assert_eq!(portable["actions"]["happy"], json!(["a2", "a1"]));
     fs::write(saved.join("sound-1.webm"), b"changed").unwrap();
+    let out = tempdir().unwrap();
+    assert!(reopened.export(id, out.path()).is_err());
+    assert_eq!(out.path().read_dir().unwrap().count(), 0);
     assert!(reopened.media(id, 1, true, true).is_err());
     assert!(reopened.still(id, Some(1), false).is_ok());
     reopened.remove(id).unwrap();
@@ -128,6 +137,7 @@ fn v1_static_animation_and_video_are_read_in_place_without_migrating_files() {
             assert_eq!(store.media(&id, 5, true, true).unwrap(), sound);
             assert!(store.media(&id, 5, true, false).is_err());
         }
+        export::roundtrip(&store, &id);
         store.mark_used(&id);
         assert_eq!(fs::read_to_string(&file).unwrap(), original.to_string());
         assert!(!dir.join(MANIFEST).exists());

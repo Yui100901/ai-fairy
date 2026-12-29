@@ -20,6 +20,7 @@ interface Props {
   packId: string | null
   choose: (id: string | null) => void
   onBusy?: (value: boolean) => void
+  onRenaming?: (value: boolean) => void
   onListed?: (ids: string[]) => void
   onRemoved?: (id: string) => void
 }
@@ -32,6 +33,11 @@ function displaySize(bytes: number) {
   return bytes < 1024 * 1024
     ? Math.ceil(bytes / 1024) + ' KiB'
     : (bytes / 1024 / 1024).toFixed(1) + ' MiB'
+}
+
+function shortId(item: Installed, items: Installed[]) {
+  const suffix = item.packId.slice(-6)
+  return items.some(p => p.packId !== item.packId && p.packId.endsWith(suffix)) ? item.packId : suffix
 }
 
 function Cleanup({ items, bytes, full, remove }: {
@@ -53,16 +59,16 @@ function Cleanup({ items, bytes, full, remove }: {
         <p>按上次选用或导入时间从早到晚排列。只列出未绑定、无需撤销且与本次导入不同名的副本。</p>
         <ul>
           {ordered.map(item => <li key={item.packId} className="wardrobe-row">
-            <span>{item.displayName} · {item.packId.slice(-6)}
+            <span>{item.displayName} · {shortId(item, items)}
               <small>{displaySize(item.bytes)} · {item.lastUsedAt === null ? '时间未知' :
                 new Date(item.lastUsedAt).toLocaleDateString('zh-CN')}</small>
             </span>
             <button type="button" className="remove" onClick={() => setPendingId(item.packId)}
-              aria-label={'清理 ' + item.displayName + ' ' + item.packId.slice(-6)}>清理</button>
+              aria-label={'清理 ' + item.displayName + ' ' + shortId(item, items)}>清理</button>
           </li>)}
         </ul>
         {candidate && <>
-          <p className="warning">移除“{candidate.displayName} · {candidate.packId.slice(-6)}”的本地副本？
+          <p className="warning">移除“{candidate.displayName} · {shortId(candidate, items)}”的本地副本？
             原文件会保留。即使取消本次导入，移除也不会撤销。</p>
           <div className="wardrobe-actions">
             <button type="button" className="remove" onClick={() => {
@@ -84,16 +90,53 @@ function Protection({ pack }: { pack: Installed }) {
   return pack.canRemove ? null : <p>副本目录包含异常文件，已暂停移除。</p>
 }
 
+function Rename({ original, save, cancel }: {
+  original: string
+  save: (name: string) => void
+  cancel: () => void
+}) {
+  const [draft, setDraft] = useState(original)
+  const name = draft.trim()
+  // Match the native Unicode character limit. HTML maxlength counts UTF-16 units.
+  const valid = /[^\s\p{Cf}]/u.test(name) && !/\p{Cc}/u.test(draft) && [...name].length <= 96
+  const changed = valid && name !== original
+  return <>
+    <label className="wardrobe-list">形象名称
+      <input autoFocus value={draft} aria-invalid={!valid} onChange={e => setDraft(e.target.value)}
+        onKeyDown={event => {
+          // This control lives inside the profile form. Never submit the nickname
+          // or close the whole editor when accepting or dismissing the rename.
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            if (changed) save(name)
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            cancel()
+          }
+        }} />
+    </label>
+    {valid ? <p>只更改本地形象名称，立即生效。精灵昵称和原文件保持不变。</p>
+      : <p role="alert">请输入 1–96 个可见字符。</p>}
+    <div className="wardrobe-actions">
+      <button type="button" className="primary" disabled={!changed} onClick={() => save(name)}>保存名称</button>
+      <button type="button" onClick={cancel}>取消重命名</button>
+    </div>
+  </>
+}
+
 export function Wardrobe(props: Props) {
   return isTauri() ? <LocalWardrobe {...props} /> : null
 }
 
-function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
+function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved }: Props) {
   const [packs, setPacks] = useState<Installed[]>([])
   const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState(packId)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [confirm, setConfirm] = useState(false)
+  const [action, setAction] = useState<'remove' | 'rename'>()
+  const confirm = action === 'remove'
+  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const alive = useRef(false)
@@ -110,10 +153,16 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
   const removable = packs.filter(p => !p.inUse && p.canRemove && p.packId !== packId &&
     p.displayName !== draft?.displayName)
 
-  useEffect(() => {
-    setSelected(packId)
-    setConfirm(false)
-  }, [packId])
+  function select(id: string | null, action?: 'remove' | 'rename') {
+    setSelected(id)
+    setAction(action)
+    setError('')
+    setNotice('')
+  }
+
+  useEffect(() => { select(packId) }, [packId])
+  const renaming = !draft && !!current && action === 'rename'
+  useEffect(() => { onRenaming?.(renaming) }, [renaming, onRenaming])
 
   async function refresh() {
     const request = ++revision.current
@@ -143,8 +192,9 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
     if (locked.current) return
     locked.current = true
     setError('')
+    setNotice('')
     setBusy(true)
-    setConfirm(false)
+    if (confirm) setAction(undefined)
     onBusy?.(true)
     try {
       await job()
@@ -165,6 +215,7 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
       if (!next) return
       if (!alive.current) return discard(next.packId)
       pending.current = next.packId
+      setAction(undefined)
       setDraft(next)
     })
   }
@@ -201,6 +252,29 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
     })
   }
 
+  function rename(item: Installed, name: string) {
+    void run(async () => {
+      await invoke<void>('rename_pack', { packId: item.packId, name })
+      if (!alive.current) return
+      setAction(undefined)
+      setNotice('形象已重命名为“' + name + '”。')
+      // The rename has committed even if reloading the sorted list fails.
+      setPacks(previous => previous.map(p => p.packId === item.packId ? { ...p, displayName: name } : p))
+      await refresh()
+    })
+  }
+
+  function exportPack(item: Installed) {
+    void run(async () => {
+      const folder = await invoke<string | null>('export_pack', { packId: item.packId })
+      if (alive.current) setNotice(folder === null ? '已取消导出。' : '已导出到新文件夹“' + folder + '”。')
+    })
+  }
+
+  function label(item: Installed) {
+    return shortId(item, packs) + ' · ' + item.displayName
+  }
+
   return (
     <section className="wardrobe" aria-label="本地形象" aria-busy={busy}>
       <fieldset disabled={busy}>
@@ -220,17 +294,9 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
           <p>可选择 AI精灵原生包 fairy.json 或包所在目录。文件夹优先识别原生包，也支持 CrossPet、AboutMe 和 dsh-pet。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
           {packs.length > 0 &&
             <label className="wardrobe-list">已导入
-              <select value={current?.packId ?? ''} onChange={event => {
-                setSelected(event.target.value || null)
-                setConfirm(false)
-                setError('')
-              }}>
+              <select value={current?.packId ?? ''} onChange={event => select(event.target.value || null)}>
                 <option value="">选择形象预览</option>
-                {packs.map(p => (
-                  <option key={p.packId} value={p.packId}>
-                    {p.displayName} · {p.packId.slice(-6)}
-                  </option>
-                ))}
+                {packs.map(p => <option key={p.packId} value={p.packId}>{label(p)}</option>)}
               </select>
             </label>}
         </>}
@@ -247,26 +313,32 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
           </div>
           <p>{draft.duplicate ? '保留两份不会改变当前选择。用新版换装后，保存设置才生效，可选回上次形象。'
             : '导入会创建本地副本。保存设置后精灵才会换装。'}</p>
-        </> : current && <>
-          {confirm && <p className="warning">移除“{current.displayName}”的本地副本？原文件会保留，之后如需使用请重新导入。</p>}
+        </> : current && (action === 'rename' ? <Rename key={current.packId} original={current.displayName}
+          save={name => rename(current, name)} cancel={() => select(current.packId)} /> : <>
+          {confirm && <p className="warning">移除“{label(current)}”的本地副本？原文件会保留，之后如需使用请重新导入。</p>}
           <div className="wardrobe-actions">
             {confirm ? <>
               <button type="button" className="remove" onClick={() => remove(current)}>确认移除</button>
-              <button type="button" onClick={() => setConfirm(false)}>取消</button>
+              <button type="button" onClick={() => select(current.packId)}>取消</button>
             </> : <>
               {packId !== current.packId &&
                 <button type="button" className="primary" onClick={() => choose(current.packId)}>选用此形象</button>}
+              <button type="button" onClick={() => select(current.packId, 'rename')}>重命名</button>
+              <button type="button" onClick={() => exportPack(current)}>导出角色包</button>
               {!current.inUse && current.canRemove && packId !== current.packId &&
-                <button type="button" className="remove" onClick={() => setConfirm(true)}>移除副本</button>}
+                <button type="button" className="remove" onClick={() => select(current.packId, 'remove')}>移除副本</button>}
             </>}
           </div>
+          {!confirm && <p>导出时选择目录，程序会新建子文件夹，写入 fairy.json 和本地副本的素材。
+            导入时缩小的图片会保留当前分辨率，原文件不变。</p>}
           <Protection pack={current} />
-        </>}
+        </>)}
         {packId && !draft && loaded && !busy && (chosen
-          ? <p className="wardrobe-note">已选 {chosen.displayName}，更换后请保存设置。</p>
+          ? <p className="wardrobe-note">已选 {label(chosen)}，更换后请保存设置。</p>
           : <p className="warning">未找到当前形象，请重新导入或选择内置形象。</p>)}
       </fieldset>
       {busy && <p role="status">正在处理本地形象…</p>}
+      {!busy && notice && <p role="status" className="wardrobe-note">{notice}</p>}
       {error && <p role="alert">{error}</p>}
     </section>
   )

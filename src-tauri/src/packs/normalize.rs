@@ -190,6 +190,7 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         pack_id,
         display_name: spec.display_name,
         attribution: spec.attribution,
+        credits: spec.credits,
         bytes: output.bytes,
         warnings,
         regions: spec.regions,

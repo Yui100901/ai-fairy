@@ -76,6 +76,30 @@ fn group(out: &mut Vec<u8>, id: u64, content: &[u8]) {
     out.extend(content);
 }
 
+fn payload(entry: Element<'_>) -> Result<Option<(&[u8], u64)>> {
+    match entry.id {
+        0xa3 => Ok(Some((entry.data, 0))),
+        0xa0 => {
+            let fields = elements(entry.data)?;
+            let duration = if fields.iter().any(|e| e.id == 0x9b) {
+                unsigned(field(&fields, 0x9b)?)?
+            } else {
+                0
+            };
+            Ok(Some((field(&fields, 0xa1)?, duration)))
+        }
+        _ => Ok(None),
+    }
+}
+
+// Relative block timecodes are signed, including codec preroll.
+fn timecode(block: &[u8], bytes: usize) -> Result<i16> {
+    if block.len() <= bytes + 3 {
+        return Err(INVALID);
+    }
+    Ok(i16::from_be_bytes([block[bytes], block[bytes + 1]]))
+}
+
 struct Track {
     number: u64,
     content: Vec<u8>,
@@ -96,29 +120,15 @@ impl Track {
                 }
             }
             for entry in fields {
-                let (block, duration) = match entry.id {
-                    0xa3 => (entry.data, 0),
-                    0xa0 => {
-                        let fields = elements(entry.data)?;
-                        let duration = if fields.iter().any(|e| e.id == 0x9b) {
-                            unsigned(field(&fields, 0x9b)?)?
-                        } else {
-                            0
-                        };
-                        (field(&fields, 0xa1)?, duration)
-                    }
-                    _ => continue,
+                let Some((block, duration)) = payload(entry)? else {
+                    continue;
                 };
                 let (number, bytes) = vint(block, false)?;
                 if number != self.number {
                     continue;
                 }
-                if block.len() <= bytes + 3 {
-                    return Err(INVALID);
-                }
                 // Duration is optional and can understate the actual timeline.
-                // Relative block timecodes are signed, including codec preroll.
-                let offset = i16::from_be_bytes([block[bytes], block[bytes + 1]]);
+                let offset = timecode(block, bytes)?;
                 let end = i128::from(timestamp) + i128::from(offset) + i128::from(duration);
                 if end > i128::from(self.max_ticks) {
                     return Err("音视频轨道时长超过 120 秒");
@@ -288,4 +298,110 @@ pub(super) fn split(data: &[u8]) -> Result<Media> {
         muted: media.has_audio && audio.is_none(),
         audio,
     })
+}
+
+struct Cluster<'a> {
+    timestamp: u64,
+    stamp: &'a [u8],
+    blocks: Vec<(i16, &'a [u8])>,
+}
+
+// Only consume the isolated form produced by Track::assemble. Preserve raw
+// BlockGroups (including alpha and durations) and each track's decode order.
+fn clusters<'a>(media: &Container<'a>, number: u64) -> Result<Vec<Cluster<'a>>> {
+    let mut out = Vec::new();
+    let mut count = 0;
+    let mut previous = 0;
+    for cluster in media.segment.iter().filter(|e| e.id == CLUSTER) {
+        let mut entries = elements(cluster.data)?.into_iter();
+        let stamp = entries.next().filter(|e| e.id == 0xe7).ok_or(INVALID)?;
+        let timestamp = unsigned(stamp.data)?;
+        if timestamp < previous {
+            return Err(INVALID);
+        }
+        previous = timestamp;
+        let mut blocks = Vec::new();
+        for entry in entries {
+            let (block, _) = payload(entry)?.ok_or(INVALID)?;
+            let (track, bytes) = vint(block, false)?;
+            count += 1;
+            if track != number || count > 7200 {
+                return Err(INVALID);
+            }
+            blocks.push((timecode(block, bytes)?, entry.raw));
+        }
+        out.push(Cluster {
+            timestamp,
+            stamp: stamp.raw,
+            blocks,
+        });
+    }
+    Ok(out)
+}
+
+/// Reassemble the original compressed streams for a portable v1 video.
+/// Single-track clusters can be absent from either side after separation.
+pub(super) fn join(video: &[u8], audio: &[u8]) -> Result<Vec<u8>> {
+    let picture = parse(video)?;
+    let sound = parse(audio)?;
+    let v = picture.video.as_ref().ok_or(INVALID)?.number;
+    let a = sound.audio.as_ref().ok_or(INVALID)?.number;
+    let timing = field(&picture.segment, INFO)?;
+    if picture.track_count != 1
+        || sound.track_count != 1
+        || v == a
+        || picture.header != sound.header
+        || timing != field(&sound.segment, INFO)?
+    {
+        return Err("音视频轨道或时间基准不匹配");
+    }
+    let tracks = [
+        field(&picture.segment, TRACKS)?,
+        field(&sound.segment, TRACKS)?,
+    ]
+    .concat();
+    let mut segment = Vec::new();
+    group(&mut segment, INFO, timing);
+    group(&mut segment, TRACKS, &tracks);
+    let mut frames = clusters(&picture, v)?.into_iter().peekable();
+    let mut samples = clusters(&sound, a)?.into_iter().peekable();
+    while let Some(time) = frames
+        .peek()
+        .into_iter()
+        .chain(samples.peek())
+        .map(|c| c.timestamp)
+        .min()
+    {
+        let frame = frames.next_if(|c| c.timestamp == time);
+        let sample = samples.next_if(|c| c.timestamp == time);
+        let mut data = frame
+            .as_ref()
+            .or(sample.as_ref())
+            .ok_or(INVALID)?
+            .stamp
+            .to_owned();
+        let mut audio_blocks = sample.into_iter().flat_map(|c| c.blocks).peekable();
+        for (offset, block) in frame.into_iter().flat_map(|c| c.blocks) {
+            while let Some((_, raw)) = audio_blocks.next_if(|(at, _)| *at < offset) {
+                data.extend_from_slice(raw);
+            }
+            data.extend_from_slice(block);
+        }
+        for (_, raw) in audio_blocks {
+            data.extend_from_slice(raw);
+        }
+        group(&mut segment, CLUSTER, &data);
+        if (picture.header.len() + 8 + segment.len()) as u64 > MAX_MEDIA {
+            return Err("音视频合并后超过 16 MiB");
+        }
+    }
+    let mut output = picture.header.to_owned();
+    group(&mut output, SEGMENT, &segment);
+    // Run the same validation as reimport. Never silently discard a track
+    // or publish an export that would produce different playable bytes.
+    let check = split(&output)?;
+    if check.video != video || check.audio.as_deref() != Some(audio) {
+        return Err(INVALID);
+    }
+    Ok(output)
 }

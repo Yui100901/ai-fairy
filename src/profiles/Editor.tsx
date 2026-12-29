@@ -22,6 +22,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
   const [draft, setDraft] = useState(original)
   const unlinkedMode = useRef<Profile['mode']>('manual')
   const [saving, setBusy] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const [importing, setImporting] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const busy = saving || importing || selecting
@@ -46,7 +47,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
     } finally { setSelecting(false) }
   }
   const submit = async () => {
-    if (busy || !draft.name.trim()) return
+    if (busy || renaming || !draft.name.trim()) return
     const patch: Patch = {}
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
     for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
@@ -92,7 +93,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
             选回上次形象
           </button>}
           {persistent && <Wardrobe packId={draft.packId} choose={packId => change({ packId })}
-            onBusy={setImporting} onListed={setAvailable}
+            onBusy={setImporting} onRenaming={setRenaming} onListed={setAvailable}
             onRemoved={id => { if (previous?.packId === id) setPrevious(null) }} />}
           <label>桌面大小<input type="range" min="0.75" max="1.5" step="0.05" value={draft.scale}
             onChange={e => change({ scale: Number(e.target.value) })} />
@@ -153,8 +154,8 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
         </fieldset>
         {message && <p className="error" role="alert">{message}</p>}
         <div className="editor-actions">
-          <small>{persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
-          <button type="submit" disabled={busy || !draft.name.trim()}>{selecting ? '选择中…' : busy ? '保存中…' : '保存'}</button>
+          <small>{renaming ? '请先保存名称或取消重命名' : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
+          <button type="submit" disabled={busy || renaming || !draft.name.trim()}>{selecting ? '选择中…' : busy ? '保存中…' : '保存'}</button>
         </div>
       </form>
     </dialog>

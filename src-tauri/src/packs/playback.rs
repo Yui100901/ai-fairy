@@ -190,26 +190,30 @@ impl Packs {
         }
         self.read(id, main, |info, dir| {
             let asset = info.assets.get(&asset_id).ok_or(BROKEN)?;
-            let (file, hash) = if audio {
-                let track = asset.audio().ok_or(BROKEN)?;
-                (&track.file, track.sha256)
-            } else if let Asset::Video {
-                picture,
-                picture_sha256,
-                ..
-            } = asset
-            {
-                (picture, *picture_sha256)
-            } else {
-                return Err(BROKEN.into());
-            };
-            let data = bytes(&child(dir, file)?, MAX_MEDIA)?;
-            if <[u8; 32]>::from(Sha256::digest(&data)) != hash {
-                return Err(BROKEN.into());
-            }
-            Ok(data)
+            checked_media(dir, asset, audio)
         })
     }
+}
+
+pub(super) fn checked_media(dir: &Path, asset: &Asset, audio: bool) -> Result<Vec<u8>, String> {
+    let (file, hash) = if audio {
+        let track = asset.audio().ok_or(BROKEN)?;
+        (&track.file, track.sha256)
+    } else if let Asset::Video {
+        picture,
+        picture_sha256,
+        ..
+    } = asset
+    {
+        (picture, *picture_sha256)
+    } else {
+        return Err(BROKEN.into());
+    };
+    let data = bytes(&child(dir, file)?, MAX_MEDIA)?;
+    if <[u8; 32]>::from(Sha256::digest(&data)) != hash {
+        return Err(BROKEN.into());
+    }
+    Ok(data)
 }
 
 #[test]

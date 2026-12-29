@@ -7,7 +7,7 @@ use std::{
 };
 
 pub const MAX_JSON: u64 = 1024 * 1024;
-const MAX_SOURCE: u64 = 32 * 1024 * 1024;
+pub(super) const MAX_SOURCE: u64 = 32 * 1024 * 1024;
 const MAX_DECODED: u64 = 384 * 1024 * 1024;
 const MAX_SIDE: u32 = 16_384;
 const TARGET: u32 = 384;

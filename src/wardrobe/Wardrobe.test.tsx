@@ -312,3 +312,129 @@ it('previews a native mixed action one candidate at a time and resets listening 
   await screen.findByText('选择 fairy.json')
   expect(choose).not.toHaveBeenCalled()
 })
+
+it('renames an active copy by id, survives a reordered list and keeps namesakes and the profile separate', async () => {
+  const host = native.invoke.getMockImplementation()!
+  const current = { ...item, packId: 'first-123456', inUse: true, protection: 'active', canRemove: false }
+  const other = { ...item, packId: 'other-123456', displayName: '晴天' }
+  const busy = vi.fn()
+  const submit = vi.fn()
+  let renamed = false
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'list_packs') return renamed
+      ? [other, { ...current, displayName: '晴天' }] : [current, other]
+    if (command === 'rename_pack') {
+      renamed = true
+      return
+    }
+    return host(command, args)
+  })
+  render(<form onSubmit={submit}>
+    <label>昵称<input defaultValue="小白" /></label>
+    <Wardrobe packId={current.packId} choose={choose} onBusy={busy} />
+  </form>)
+  const list = await screen.findByLabelText('已导入') as HTMLSelectElement
+  fireEvent.click(screen.getByText('重命名'))
+  const input = screen.getByLabelText('形象名称') as HTMLInputElement
+  expect(input.value).toBe('月亮')
+  expect((screen.getByText('保存名称') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(input, { target: { value: '  晴天  ' } })
+  expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(false)
+  await screen.findByText('形象已重命名为“晴天”。')
+  expect(native.invoke).toHaveBeenCalledWith('rename_pack', { packId: current.packId, name: '晴天' })
+  expect(Array.from(list.options, o => o.text).slice(1)).toEqual(['other-123456 · 晴天', 'first-123456 · 晴天'])
+  expect(list.value).toBe(current.packId)
+  expect(screen.getByRole('group', { name: '晴天预览' })).toBeTruthy()
+  expect(screen.getByText(/已选 first-123456 · 晴天/)).toBeTruthy()
+  expect((screen.getByLabelText('昵称') as HTMLInputElement).value).toBe('小白')
+  expect(busy.mock.calls).toEqual([[true], [false]])
+  expect(submit).not.toHaveBeenCalled()
+  expect(choose).not.toHaveBeenCalled()
+  expect(screen.queryByText('移除副本')).toBeNull()
+})
+
+it('validates Unicode names, cancels without a write and preserves the draft after a failed rename', async () => {
+  const host = native.invoke.getMockImplementation()!
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'rename_pack') throw '本地副本暂不可写。'
+    return host(command, args)
+  })
+  render(<Wardrobe packId={null} choose={choose} />)
+  const list = await screen.findByLabelText('已导入') as HTMLSelectElement
+  fireEvent.change(list, { target: { value: item.packId } })
+  fireEvent.click(screen.getByText('重命名'))
+  const input = screen.getByLabelText('形象名称')
+  for (const value of ['  ', '\u200b', 'a\u0001b', '🌙'.repeat(97)]) {
+    fireEvent.change(input, { target: { value } })
+    expect((screen.getByText('保存名称') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('1–96')
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+  fireEvent.change(input, { target: { value: '🌙'.repeat(96) } })
+  expect((screen.getByText('保存名称') as HTMLButtonElement).disabled).toBe(false)
+  expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false)
+  expect(native.invoke).not.toHaveBeenCalledWith('rename_pack', expect.anything())
+  fireEvent.click(screen.getByText('重命名'))
+  fireEvent.change(screen.getByLabelText('形象名称'), { target: { value: '新名字' } })
+  fireEvent.click(screen.getByText('保存名称'))
+  expect((await screen.findByRole('alert')).textContent).toBe('本地副本暂不可写。')
+  expect((screen.getByLabelText('形象名称') as HTMLInputElement).value).toBe('新名字')
+  expect(list.selectedOptions[0]?.text).toContain('月亮')
+  fireEvent.click(screen.getByText('取消重命名'))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it('exports a protected previous copy, releases the picker lock on cancel or failure and keeps the selection', async () => {
+  const host = native.invoke.getMockImplementation()!
+  const previous = { ...item, packId: 'prior', inUse: true, protection: 'previous', canRemove: false }
+  let cancel!: () => void
+  const picker = vi.fn().mockImplementationOnce(() => new Promise(done => { cancel = () => done(null) }))
+    .mockRejectedValueOnce('导出目录不可写。').mockResolvedValueOnce('AI-Fairy-2')
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'list_packs') return [item, previous]
+    if (command === 'export_pack') return picker(args)
+    return host(command, args)
+  })
+  const busy = vi.fn()
+  render(<Wardrobe packId={item.packId} choose={choose} onBusy={busy} />)
+  const list = await screen.findByLabelText('已导入') as HTMLSelectElement
+  fireEvent.change(list, { target: { value: previous.packId } })
+  await screen.findByRole('group', { name: '月亮预览' })
+  expect(screen.getByText(/子文件夹.*fairy.json.*本地副本/)).toBeTruthy()
+  const button = screen.getByText('导出角色包')
+  fireEvent.click(button)
+  expect(button.matches(':disabled')).toBe(true)
+  expect(screen.getByText('重命名').matches(':disabled')).toBe(true)
+  expect(list.matches(':disabled')).toBe(true)
+  expect(picker).toHaveBeenCalledExactlyOnceWith({ packId: 'prior' })
+  await act(async () => cancel())
+  expect(screen.getByText('已取消导出。')).toBeTruthy()
+  expect(native.invoke.mock.calls.map(([cmd]) => cmd).filter(cmd => ![
+    'list_packs', 'resolve_pack_action', 'read_pack_still',
+  ].includes(cmd))).toEqual(['export_pack'])
+  fireEvent.click(button)
+  expect((await screen.findByRole('alert')).textContent).toBe('导出目录不可写。')
+  expect(button.matches(':disabled')).toBe(false)
+  fireEvent.click(button)
+  await screen.findByText('已导出到新文件夹“AI-Fairy-2”。')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(picker).toHaveBeenCalledTimes(3)
+  expect(list.value).toBe('prior')
+  expect(screen.getByText(/已选 one · 月亮/)).toBeTruthy()
+  expect(choose).not.toHaveBeenCalled()
+  expect(busy.mock.calls).toEqual([[true], [false], [true], [false], [true], [false]])
+})
+
+it('distinguishes namesakes with the same short id during cleanup and confirmation', async () => {
+  const packs = ['one-123456', 'two-123456'].map(packId => ({ ...item, packId, displayName: '小雨' }))
+  native.invoke.mockResolvedValueOnce(packs)
+  render(<Wardrobe packId={null} choose={choose} />)
+  await screen.findByLabelText('已导入')
+  native.invoke.mockResolvedValueOnce({ ...selected, maxPacks: 2 })
+  fireEvent.click(screen.getByText('选择图片'))
+  const first = await screen.findByRole('button', { name: '清理 小雨 one-123456' })
+  expect(screen.getByRole('button', { name: '清理 小雨 two-123456' })).toBeTruthy()
+  fireEvent.click(first)
+  expect(screen.getByText(/移除“小雨 · one-123456”/)).toBeTruthy()
+})
