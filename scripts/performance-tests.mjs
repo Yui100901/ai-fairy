@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { scenarios, summarize } from './performance.mjs'
 import './gpu-performance-tests.mjs'
+import './model-fixtures-tests.mjs'
 
 function fixtures() {
   return Object.fromEntries(scenarios.map(scenario => [scenario, {
