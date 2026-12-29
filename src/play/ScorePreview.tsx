@@ -27,8 +27,16 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
     document.addEventListener('visibilitychange', hide)
     return () => document.removeEventListener('visibilitychange', hide)
   }, [close])
-  const key = JSON.stringify([score.title, score.duration, score.sourceId, score.steps,
-    score.plans?.map(list => [...list.values()].map(p => [p.catalogRevision, p.modelBinding?.revision])),
+  // Workbench edits can change a cut or contact without publishing a new
+  // revision. Recheck the selected actions and release the previous session.
+  const bindings = score.plans?.map(list => [...list].map(([id, plan]) => {
+    const atom = score.atoms?.get(id)
+    const model = plan.modelBinding
+    return [id, score.sources?.get(id), atom?.durationMs, atom?.markers, plan.catalogRevision,
+      plan.resolvedAction, plan.preferred, plan.candidates, plan.model?.type, plan.model?.assetId,
+      plan.model?.view, model?.revision, model?.slots.find(slot => slot.action === id)]
+  }))
+  const key = JSON.stringify([score.title, score.duration, score.sourceId, score.steps, bindings,
     cast.map(p => [p.id, p.generation, p.revision, p.packId, p.modelSettings]), still])
   return <dialog className="editor codex score-preview" ref={modal} aria-labelledby="score-title"
     onCancel={event => { event.preventDefault(); close() }}>

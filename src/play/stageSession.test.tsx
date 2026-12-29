@@ -363,6 +363,24 @@ it('scrubs, replays and hides the shared preview without stale text, extra props
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it.each(['strip', 'vrm'])('rechecks an edited %s draft even before its published revision changes', async kind => {
+  const { cast, score, plans } = fixture('strip', 'vrm')
+  const args = { cast, score, autoPlay: false, still: false, close: vi.fn() }
+  const view = render(<ScorePreview {...args} />)
+  await act(settle)
+  expect(opens).toHaveLength(1)
+  const cut = kind === 'strip'
+    ? plans[0]!.get('starmail:throw')!.candidates[0]!.cut!
+    : plans[1]!.get('starmail:catch')!.modelBinding!.slots[0]!.clips[0]!.cut
+  cut.markers = []
+  view.rerender(<ScorePreview {...args} />)
+  await act(settle)
+  expect(screen.queryByRole('alert')).not.toBeNull()
+  expect(view.container.querySelector('.score-prop')).toBeNull()
+  expect(opens[0]!.dispose).toHaveBeenCalledOnce()
+  expect(freeModelSlots()).toBe(2)
+})
+
 it('keeps reduced-motion captions readable and waits for consent before a whole-scene substitute', async () => {
   const { cast, score } = fixture('glb', 'glb', 'vrm')
   score.steps.push({ id: 'intro', kind: 'dialogue', atMs: 500, durationMs: 300, slot: 1, text: '下一棒交给我！' })
