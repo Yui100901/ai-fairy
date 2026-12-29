@@ -1,3 +1,4 @@
+import { weighted } from '../runtime/opportunity'
 import { openChannel } from '../runtime/channel'
 export { actionPose } from '../appearance/actions'
 import type { PetId } from '../preview/model'
@@ -39,10 +40,8 @@ export function linePicker() {
     const highest = Math.max(...eligible.map(line => line.priority))
     const tier = eligible.filter(line => line.priority === highest)
     const pool = tier.length > 1 ? tier.filter(line => line.id !== previous.get(scene)) : tier
-    let ticket = random() * pool.reduce((sum, line) => sum + line.weight, 0)
-    for (const line of pool) {
-      ticket -= line.weight
-      if (ticket >= 0) continue
+    const line = weighted(pool, random)
+    if (line) {
       previous.set(scene, line.id)
       until.set(line.id, now + line.cooldown * 1000)
       return line
@@ -67,7 +66,8 @@ export function sceneHistory() {
     const line = pick(candidates, scene, now, random)
     if (!line && !rule.action) return
     last.set(scene, now)
-    return { line, message: line?.text ?? '', action: rule.action ?? line?.action ?? sceneAction[scene] }
+    const safe = line?.action && Object.hasOwn(actions, line.action) ? line.action : undefined
+    return { line, message: line?.text ?? '', action: rule.action ?? safe ?? sceneAction[scene] }
   }
   return { ready, choose }
 }
