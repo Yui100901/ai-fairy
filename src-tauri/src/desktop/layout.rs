@@ -19,8 +19,76 @@ fn dimensions(scale: f64) -> LogicalSize<f64> {
     )
 }
 
+// Keep one bounded hit map per window, regardless of how many copies share it.
+pub(super) const MAX_WIDTH: u16 = 1024;
+pub(super) const MAX_HEIGHT: u16 = 768;
+
+fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64> {
+    if let [single] = scales {
+        return dimensions(*single);
+    }
+    let width = f64::from(MAX_WIDTH);
+    let height = f64::from(MAX_HEIGHT);
+    let (width, height) = area.map_or((width, height), |a| {
+        // Reserve space for title bars in compatibility mode and for moving
+        // the group between desktops with slightly different work areas.
+        let fit = |pixels: u32, limit: f64| {
+            let extent = (f64::from(pixels) / a.scale).floor();
+            (extent - 2. * MARGIN).max(160.).min(extent).min(limit)
+        };
+        (fit(a.size.width, width), fit(a.size.height, height))
+    });
+    let edge = (164. * scales.iter().copied().fold(0.75, f64::max)).round() + 8.;
+    // Same cell pitch as groupLayout.ts. Reflow first, then reduce every
+    // member proportionally only when its requested size cannot fit.
+    let count = scales.len();
+    let mut best = (0., f64::INFINITY);
+    let mut size = LogicalSize::new(1., 1.);
+    for n in 1..=count {
+        let cols = n as f64;
+        let rows = count.div_ceil(n) as f64;
+        let side = edge
+            .min(width / cols)
+            .min((height - 36.) / rows)
+            .floor()
+            .max(1.);
+        let cost = cols * rows + (cols - 1.5 * rows).abs() / count as f64;
+        if side > best.0 || (side == best.0 && cost < best.1) {
+            best = (side, cost);
+            size = LogicalSize::new(cols * side, rows * side + 36.);
+        }
+    }
+    size
+}
+
 pub(super) fn size(app: &AppHandle, pet: &Pet) -> LogicalSize<f64> {
-    dimensions(app.state::<Profiles>().scale(pet.id))
+    let profiles = app.state::<Profiles>();
+    let scales = profiles.group_scales(pet.id);
+    if let [single] = scales.as_slice() {
+        return dimensions(*single);
+    }
+    let current = app
+        .get_webview_window(pet.label)
+        .and_then(|w| w.current_monitor().ok().flatten());
+    let saved = || {
+        let name = profiles.position(pet.id)?.monitor;
+        areas(app).into_iter().find(|area| area.name == name)
+    };
+    let area = current
+        .as_ref()
+        .map(Area::from)
+        .filter(Area::usable)
+        .or_else(saved)
+        .or_else(|| {
+            app.get_webview_window(MAIN)?
+                .current_monitor()
+                .ok()
+                .flatten()
+                .as_ref()
+                .map(Area::from)
+                .filter(Area::usable)
+        });
+    grid_size(&scales, area.as_ref())
 }
 
 #[derive(Clone, PartialEq)]
@@ -431,6 +499,19 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
             let pet = &PETS[slot];
             match live_area(&target) {
                 Ok(Some(area)) => {
+                    // Refit a group after a cross-monitor move or work-area
+                    // change. Leave ordinary single-pet sizing untouched.
+                    let scales = target.state::<Profiles>().group_scales(pet.id);
+                    if scales.len() > 1 {
+                        let desired = grid_size(&scales, Some(&area));
+                        let expected = desired.to_physical::<u32>(area.scale);
+                        if target.inner_size().is_ok_and(|actual| {
+                            actual.width.abs_diff(expected.width) > 1
+                                || actual.height.abs_diff(expected.height) > 1
+                        }) {
+                            let _ = target.set_size(desired);
+                        }
+                    }
                     let dimensions =
                         outer_size(&target).unwrap_or_else(|| size(target.app_handle(), pet));
                     if !area.intersects(dimensions, point) {
@@ -455,6 +536,25 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_size_preserves_individual_scales_and_reflows_on_narrow_screens() {
+        let mut area = left_screen();
+        assert_eq!(grid_size(&[1.5], Some(&area)), dimensions(1.5));
+        assert_eq!(
+            grid_size(&[0.75, 1.5], Some(&area)),
+            LogicalSize::new(508., 290.)
+        );
+        area.size = PhysicalSize::new(465, 1080);
+        let size = grid_size(&[0.75, 1.5], Some(&area));
+        assert_eq!(size, LogicalSize::new(254., 544.));
+        area.size = PhysicalSize::new(330, 510);
+        let compact = grid_size(&[1.5, 1., 0.75], Some(&area));
+        assert!(compact.width <= 220. && compact.height <= 340.);
+        let point = area.arrange(&[compact], 0);
+        assert!(area.intersects(compact, point));
+        assert_eq!(area.restore(compact, &area.logical(point)), point);
+    }
 
     #[test]
     fn a18_workbench_recovery_ignores_transient_probes_and_detects_hotplug_or_dpi_changes() {

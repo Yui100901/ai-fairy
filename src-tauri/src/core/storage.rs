@@ -1,4 +1,4 @@
-use super::{Config, PetId, Profile, Recovery, Snapshot, Status, VERSION};
+use super::{groups, Config, GroupEdit, PetId, Profile, Recovery, Snapshot, Status, VERSION};
 use serde::Deserialize;
 use std::{
     fs::{self, File, OpenOptions},
@@ -159,10 +159,21 @@ impl Store {
             original: original.unwrap_or_default(),
             snapshot: Snapshot {
                 config,
+                groups: groups::defaults(),
                 status,
                 has_backup,
             },
         }
+    }
+
+    fn candidate(&self, id: PetId, revision: Option<u64>) -> Result<Snapshot, String> {
+        if self.snapshot.status != Status::Ready {
+            return Err("配置处于只读状态，请先处理恢复提示".into());
+        }
+        if revision.is_some_and(|expected| expected != self.snapshot.config.pet(id).revision) {
+            return Err("精灵设置已更改，请刷新后重试".into());
+        }
+        Ok(self.snapshot.clone())
     }
 
     pub(super) fn edit(
@@ -171,14 +182,8 @@ impl Store {
         revision: Option<u64>,
         apply: impl FnOnce(&mut Profile) -> Result<(), String>,
     ) -> Result<Snapshot, String> {
-        if self.snapshot.status != Status::Ready {
-            return Err("配置处于只读状态，请先处理恢复提示".into());
-        }
-        let mut config = self.snapshot.config.clone();
-        let pet = config.pet_mut(id);
-        if revision.is_some_and(|expected| expected != pet.revision) {
-            return Err("精灵设置已更改，请刷新后重试".into());
-        }
+        let mut next = self.candidate(id, revision)?;
+        let pet = next.config.pet_mut(id);
         apply(pet)?;
         if pet == self.snapshot.config.pet(id) {
             return Ok(self.snapshot.clone());
@@ -188,7 +193,40 @@ impl Store {
             pet.revision += 1;
         }
         pet.validate()?;
-        self.commit(config, false)
+        if id == PetId::Dsh && !pet.dsh_enabled {
+            next.groups.insert(id, groups::Group::default());
+        }
+        self.commit(next, false)
+    }
+
+    pub(super) fn edit_group(
+        &mut self,
+        id: PetId,
+        revision: u64,
+        edit: GroupEdit,
+    ) -> Result<(Snapshot, Vec<PetId>), String> {
+        let mut next = self.candidate(id, Some(revision))?;
+        edit.apply(&mut next, id)?;
+        let mut changed = Vec::new();
+        let mut persist = false;
+        for pet in &mut next.config.pets {
+            let resized = self.snapshot.config.pet(pet.id).scale != pet.scale;
+            if resized || self.snapshot.groups[&pet.id] != next.groups[&pet.id] {
+                pet.revision += 1;
+                pet.validate()?;
+                changed.push(pet.id);
+                persist |= resized;
+            }
+        }
+        // Publish all members together only after any original sizes have
+        // reached disk. Copy-only changes never rotate a settings backup.
+        let snapshot = if persist {
+            self.commit(next, false)?
+        } else {
+            self.snapshot = next;
+            self.snapshot.clone()
+        };
+        Ok((snapshot, changed))
     }
 
     pub(super) fn recover(&mut self, source: Recovery) -> Result<Snapshot, String> {
@@ -203,11 +241,17 @@ impl Store {
                 .and_then(|bytes| decode(&bytes).ok())
                 .ok_or("没有可用的备份")?,
         };
-        self.commit(config, true)
+        let next = Snapshot {
+            config,
+            groups: groups::defaults(),
+            status: Status::Ready,
+            has_backup: self.snapshot.has_backup,
+        };
+        self.commit(next, true)
     }
 
-    fn commit(&mut self, config: Config, recovering: bool) -> Result<Snapshot, String> {
-        let bytes = serde_json::to_vec_pretty(&config).map_err(|_| IO_ERROR)?;
+    fn commit(&mut self, mut next: Snapshot, recovering: bool) -> Result<Snapshot, String> {
+        let bytes = serde_json::to_vec_pretty(&next.config).map_err(|_| IO_ERROR)?;
         fs::create_dir_all(&self.dir).map_err(|_| IO_ERROR)?;
         let lock = OpenOptions::new()
             .write(true)
@@ -221,7 +265,6 @@ impl Store {
         if read(&self.dir, PRIMARY).map_err(|_| IO_ERROR)? != self.original {
             return Err("配置已由其他程序更改，请重新启动后重试".into());
         }
-        let mut has_backup = self.snapshot.has_backup;
         if let Some(original) = &self.original {
             if recovering {
                 // Keep damaged data intact for manual recovery. Never rotate it into backup.
@@ -235,16 +278,12 @@ impl Store {
                     }
                 }
                 replace(&self.dir, BACKUP, original)?;
-                has_backup = true;
+                next.has_backup = true;
             }
         }
         replace(&self.dir, PRIMARY, &bytes)?;
         self.original = Some(bytes);
-        self.snapshot = Snapshot {
-            config,
-            status: Status::Ready,
-            has_backup,
-        };
+        self.snapshot = next;
         Ok(self.snapshot.clone())
     }
 }

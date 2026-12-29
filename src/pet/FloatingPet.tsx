@@ -1,12 +1,14 @@
 import { useFrameMeter } from '../appearance/frameMeter'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Desktop } from '../desktop'
 import { usePetQuota } from '../panels/quota/petQuota'
 import { usePaperCue } from '../play/paperCue'
 import type { Pet } from '../preview/model'
 import { appNames, type Visual } from '../profiles/model'
 import { useVisual } from '../profiles/useProfiles'
-import { PackFairy } from '../appearance/PackFairy'
+import { useGroupActivity, useRandomActivity } from './groupActivity'
+import { useGroupFrames } from './groupFrames'
+import { groupLayout } from './groupLayout'
 import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
 import { useHitMap } from './hitMap'
@@ -56,36 +58,48 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
     return () => { live = false }
   }, [host])
   const { value, failed } = useVisual(pet, host?.profiles)
-  const previousScale = useRef<number | undefined>(undefined)
+  const scales = [value.scale, ...(value.group?.copies ?? [])].join(',')
+  const previousScale = useRef<string | undefined>(undefined)
   const [resizeFailed, setResizeFailed] = useState(false)
   useEffect(() => {
     const previous = previousScale.current
-    previousScale.current = value.scale
-    if (previous === undefined || previous === value.scale || !host?.resize) return
+    previousScale.current = scales
+    if (previous === undefined || previous === scales || !host?.resize) return
     let live = true
     void host.resize().then(() => { if (live) setResizeFailed(false) })
       .catch(() => { if (live) setResizeFailed(true) })
     return () => { live = false }
-  }, [host, value.scale])
+  }, [host, scales])
 
   // Never transfer a menu, captured pointer or a delayed callback to a new
   // visual, or allow a pending play action to interrupt a microphone session.
-  return <PetSurface key={[pet.id, value.revision, value.appearance, value.packId, recording].join('/')}
+  return <PetSurface key={[pet.id, value.revision, value.appearance, value.packId, recording, scales, value.group?.mode].join('/')}
     pet={pet} host={host} status={status} visual={value} recording={recording} failed={failed || resizeFailed} />
 }
 
 function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   visual: Visual; failed: boolean; status?: Status
 }) {
-  const { name, appearance, packId, app, scale } = visual
+  const { name, appearance, packId, app, group } = visual
+  const [viewport, setViewport] = useState(() => [window.innerWidth, window.innerHeight])
+  useLayoutEffect(() => {
+    const resize = () => setViewport([window.innerWidth, window.innerHeight])
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  const { members, width, height } = groupLayout(visual, ...viewport)
+  const grouped = members.length > 1
+  const free = grouped && group?.mode === 'free'
+  const [selected, setSelected] = useState(0)
+  const anchor = members[selected]!
+  const memberName = (index: number) => index ? '副本 ' + index : '原件'
   const [error, setError] = useState(false)
   const [panel, setPanel] = useState<Panel>()
   const menu = panel !== undefined
   const [hidden, setHidden] = useState(document.hidden)
   const [hovered, setHovered] = useState(false)
-  const touch = useRef<HTMLButtonElement>(null)
   const keyboard = useRef(false)
-  const [activity, setActivity] = useState<{ kind: Activity; turn: number }>({ kind: 'idle', turn: 0 })
+  const activity = useGroupActivity(members.length, free)
   const compatible = new URLSearchParams(location.search).get('compat') === '1' ||
     (status !== undefined && status.mode !== 'desktop')
   const hint = !compatible ? '' : status?.mode === 'wayland' ? 'Wayland · 拖动标题栏'
@@ -95,37 +109,37 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const suppressed = useRef(false)
   const firstClick = useRef<Zone | null | undefined>(undefined)
   const dragging = useRef<(() => void) | undefined>(undefined)
-  const size = Math.round(164 * scale)
+  const firstMember = useRef<number | undefined>(undefined)
   const kind = recording ? 'record' : activity.kind
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const cue = usePaperCue(pet.id, menu || hidden || kind !== 'idle')
   const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (kind !== 'idle' && kind !== 'chat'))
-  const { pose, action, message, ms, toy } = feedback[kind]
+  useRandomActivity(members.length, free, occupied || menu || !!cue || !!live, activity.play)
+  const { message } = feedback[kind]
+  const plays = activity.plays
+  const selectedKind = plays[selected]!.kind
+  const frames = members.map(({ size }, index) => {
+    const { pose, action } = feedback[recording ? 'record' : plays[index]!.kind]
+    return { size, pose: cue ? 'happy' as const : live?.pose ?? pose, action: cue?.action ?? live?.action ?? action }
+  })
+  const images = useGroupFrames(visual, frames)
   const actions = shortcuts(visual.shortcuts)
   const fail = useCallback(() => setError(true), [])
 
-  useHitMap(host, root, [name, appearance, packId, app, size, action, cue?.action, live?.action, error, failed].join('/'),
-    compatible, fail)
+  const mask = [name, appearance, packId, app, width, height, ...frames.map(frame => frame.action), error, failed]
+  useHitMap(host, root, mask.join('/'), compatible, fail)
 
-  const play = useCallback((next: Activity) => {
-    setActivity(current => ({ kind: next, turn: current.turn + 1 }))
+  const play = useCallback((next: Activity, index?: number) => {
+    activity.play(next, index)
     setPanel(undefined)
-  }, [])
+  }, [activity.play])
 
   useLayoutEffect(() => {
     if (!menu && keyboard.current) {
       keyboard.current = false
-      if (!occupied) touch.current?.focus()
+      if (!occupied) root.current?.querySelector<HTMLButtonElement>(`[data-member="${selected}"]`)?.focus()
     }
-  }, [menu, occupied])
-
-  useEffect(() => {
-    if (!ms || hidden) return
-    const id = window.setTimeout(() => {
-      setActivity(current => current === activity ? { kind: 'idle', turn: current.turn + 1 } : current)
-    }, ms)
-    return () => window.clearTimeout(id)
-  }, [activity, ms, hidden])
+  }, [menu, occupied, selected])
 
   useLayoutEffect(() => {
     if (hidden || (!menu && !recording) || !host?.interaction) return
@@ -191,8 +205,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     })
   }
 
-  function toggle(byKey = false) {
+  function toggle(index = 0, byKey = false) {
     if (occupied) return
+    setSelected(index)
     keyboard.current = byKey
     setHovered(false)
     origin.current = null
@@ -200,8 +215,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     setPanel(previous => previous ? undefined : 'play')
   }
 
-  function chat() {
-    play('chat')
+  function chat(index: number) {
+    play('chat', index)
     setError(false)
     if (host?.openChat) void host.openChat().catch(fail)
   }
@@ -225,69 +240,78 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }
 
   return (
-    <main className={'companion ' + appearance + (compatible ? ' compatible' : '')}
+    <main className={'companion ' + appearance + (compatible ? ' compatible' : '') + (grouped ? ' grouped' : '')}
       aria-label={name} ref={root}
       onContextMenu={event => { event.preventDefault(); toggle() }}
-      style={{ width: Math.max(160, Math.round(176 * scale)), height: size + 36 }}>
-      <div className="fairy-stage" style={{ height: size }}>
-        <button type="button" className="touch" ref={touch} aria-label={'摸摸' + name + '的头'}
-          disabled={occupied || menu} aria-expanded={menu} aria-keyshortcuts="Shift+F10"
-          aria-description="拖动移动，双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
-          onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
-          onMouseLeave={() => setHovered(false)}
-          onPointerDown={event => {
-            if (event.button !== 0 || !event.isPrimary) return
-            suppressed.current = !hit(event)
-            origin.current = null
-            if (suppressed.current) {
+      style={{ width, height, '--member-x': anchor.left + anchor.size / 2 + 'px',
+        '--member-y': anchor.top + anchor.size / 2 + 'px' } as CSSProperties}>
+      <div className="fairy-stage" style={{ height: height - 36 }}>
+        {members.map(({ left, top, size }, index) => (
+          <button type="button" key={index} className="touch" data-member={index}
+            style={{ left, top, width: size, height: size }}
+            aria-label={'摸摸' + name + (index ? '副本 ' + index : '') + '的头'}
+            onContextMenu={event => { event.preventDefault(); event.stopPropagation(); toggle(index) }}
+            disabled={occupied || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
+            aria-description="拖动移动，双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
+            onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
+            onMouseLeave={() => setHovered(false)}
+            onPointerDown={event => {
+              if (event.button !== 0 || !event.isPrimary) return
+              suppressed.current = !hit(event)
+              origin.current = null
+              if (suppressed.current) {
+                firstClick.current = null
+                return
+              }
+              const { clientX, clientY, pointerId } = event
+              origin.current = { clientX, clientY, pointerId }
+              event.currentTarget.setPointerCapture?.(pointerId)
+            }}
+            onPointerMove={event => {
+              if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
+              origin.current = null
+              suppressed.current = true
+              drag()
+            }}
+            onPointerCancel={() => {
               firstClick.current = null
-              return
-            }
-            const { clientX, clientY, pointerId } = event
-            origin.current = { clientX, clientY, pointerId }
-            event.currentTarget.setPointerCapture?.(pointerId)
-          }}
-          onPointerMove={event => {
-            if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
-            origin.current = null
-            suppressed.current = true
-            drag()
-          }}
-          onPointerCancel={() => {
-            firstClick.current = null
-            origin.current = null
-            suppressed.current = true
-          }}
-          onPointerUp={event => {
-            if (!event.isPrimary) return
-            if (moved(event)) suppressed.current = true
-            origin.current = null
-          }}
-          onKeyDown={event => {
-            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-              event.preventDefault()
-              if (!event.repeat) toggle(true)
-            }
-            if (event.key === 'Enter' || event.key === ' ') suppressed.current = false
-          }}
-          onClick={event => {
-            if (suppressed.current || occupied || menu) return
-            if (!event.detail) return play('head')
-            const zone = hit(event)
-            if (event.detail === 1) firstClick.current = zone
-            if (zone) play(zone)
-          }}
-          onDoubleClick={event => {
-            if (occupied || menu || suppressed.current || hit(event) !== 'body') return
-            if (firstClick.current !== undefined && firstClick.current !== 'body') return
-            firstClick.current = null
-            chat()
-          }}>
-          <PackFairy packId={packId} petId={appearance} pose={cue ? 'happy' : live?.pose ?? pose}
-            action={cue?.action ?? live?.action ?? action} size={size} />
-        </button>
-        {!menu && toy &&
-          <i key={activity.turn} aria-hidden="true" className={'fairy-toy fairy-' + kind} />}
+              origin.current = null
+              suppressed.current = true
+            }}
+            onPointerUp={event => {
+              if (!event.isPrimary) return
+              if (moved(event)) suppressed.current = true
+              origin.current = null
+            }}
+            onKeyDown={event => {
+              if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                event.preventDefault()
+                if (!event.repeat) toggle(index, true)
+              }
+              if (event.key === 'Enter' || event.key === ' ') suppressed.current = false
+            }}
+            onClick={event => {
+              if (suppressed.current || occupied || menu) return
+              if (!event.detail) return play('head', index)
+              const zone = hit(event)
+              if (event.detail === 1) {
+                firstClick.current = zone
+                firstMember.current = index
+              }
+              if (zone) play(zone, index)
+            }}
+            onDoubleClick={event => {
+              if (occupied || menu || suppressed.current || hit(event) !== 'body') return
+              if (firstClick.current !== undefined && (firstClick.current !== 'body' || firstMember.current !== index)) return
+              firstClick.current = null
+              chat(index)
+            }}>
+            {images[index]}
+            {!menu && !cue && !live && feedback[plays[index]!.kind].toy &&
+              <i key={plays[index]!.turn} aria-hidden="true" className={'fairy-toy fairy-' + plays[index]!.kind} />}
+            {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
+          </button>
+        ))}
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message ||
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             message || (failed || error ? '请回主窗口' : hint)))}</div>
@@ -299,21 +323,21 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           <div className="fairy-menu-title">
             <strong title={host ? '按住名牌拖动' : undefined} onMouseDown={event => {
               if (event.button === 0) { event.preventDefault(); drag(true) }
-            }}>{name} · {appNames[visual.runtime ?? app]}</strong>
+            }}>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name} · {appNames[visual.runtime ?? app]}</strong>
             <button type="button" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
           </div>
           {actions.map(id => {
-            const wake = id === 'sleep' && kind === 'sleep'
+            const wake = id === 'sleep' && selectedKind === 'sleep'
             return <button key={id} type="button" className="fairy-action"
-              onClick={() => play(wake ? 'idle' : id)}>{wake ? '叫醒' : actionName(id)}</button>
+              onClick={() => play(wake ? 'idle' : id, selected)}>{wake ? '叫醒' : actionName(id)}</button>
           })}
-          {kind !== 'idle' && <button type="button" onClick={() => play('idle')}>取消动作</button>}
-          {host?.openChat && <button type="button" onClick={chat}>聊天</button>}
+          {selectedKind !== 'idle' && <button type="button" onClick={() => play('idle', selected)}>取消动作</button>}
+          {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
           {host?.petControl && <button type="button" onClick={() => setPanel('desktop')}>桌面管理</button>}
           {host && <button type="button" aria-label={'收起' + name} onClick={() => {
             setPanel(undefined)
             void host.show(pet.id, false).catch(fail)
-          }}>收起</button>}
+          }}>{grouped ? '收起整组' : '收起'}</button>}
         </> : panel === 'desktop' ? <>
           <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>
           <button type="button" onClick={() => manage('settings')}>打开小屋</button>

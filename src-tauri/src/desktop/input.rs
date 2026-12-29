@@ -1,5 +1,6 @@
 // The renderer reports a compact snapshot on pose/layout changes. The OS owns
 // pointer routing: never synthesize clicks or forward them to another process.
+use super::layout::{MAX_HEIGHT, MAX_WIDTH};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -43,11 +44,11 @@ impl Masks {
 // Rows use half-open [start,end) spans in CSS pixels. Leave a small margin
 // above the largest supported size for rounding under fractional scaling.
 fn valid(rows: &Rows) -> bool {
-    rows.len() <= 320
+    rows.len() <= usize::from(MAX_HEIGHT) + 1
         && rows.iter().all(|row| {
-            row.len() <= 288
+            row.len() <= usize::from(MAX_WIDTH) + 2
                 && row.len().is_multiple_of(2)
-                && row.last().is_none_or(|&x| x <= 288)
+                && row.last().is_none_or(|&x| x <= MAX_WIDTH + 1)
                 && row.windows(2).all(|pair| pair[0] <= pair[1])
                 && row.as_chunks::<2>().0.iter().all(|pair| pair[0] < pair[1])
         })
@@ -264,16 +265,17 @@ mod tests {
     #[test]
     fn only_ordered_complete_spans_inside_the_viewport_are_accepted() {
         assert!(valid(&vec![vec![], vec![1, 3, 9, 14]]));
+        assert!(valid(&vec![vec![4, 140, 176, 325, 344, 508]]));
         for row in [
             vec![2],
             vec![2, 1],
             vec![2, 2],
             vec![1, 8, 7, 14],
-            vec![0, 300],
+            vec![0, MAX_WIDTH + 2],
         ] {
             assert!(!valid(&vec![row]));
         }
-        assert!(!valid(&vec![vec![]; 321]));
+        assert!(!valid(&vec![vec![]; usize::from(MAX_HEIGHT) + 2]));
     }
 
     #[test]

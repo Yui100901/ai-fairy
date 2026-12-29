@@ -1,4 +1,4 @@
-use super::{notify_main, recall, show_pet, PETS};
+use super::{recall, show_all, PETS};
 use tauri::{
     async_runtime::{self, Mutex},
     menu::{CheckMenuItem, Menu, MenuItem},
@@ -51,14 +51,7 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
                     }
                     "fairy-summon" | "fairy-hide" => {
                         let visible = event.id().as_ref() == "fairy-summon";
-                        let mut failed = Vec::new();
-                        for (slot, pet) in PETS.iter().enumerate() {
-                            if show_pet(&app, slot, pet, visible).is_err() {
-                                failed.push(pet.id);
-                            }
-                        }
-                        crate::follow::tray_all(&app, visible, &failed);
-                        notify_main(&app);
+                        let _ = show_all(&app, visible);
                     }
                     "fairy-reset" => {
                         let _ = recall(&app);

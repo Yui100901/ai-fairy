@@ -15,11 +15,12 @@ interface FrameProps {
   plan?: Plan
   candidate?: number
   listen?: boolean
+  onPaint?: (canvas: HTMLCanvasElement) => void
   onNotice?: (message: string) => void
   fallback: ReactNode
 }
 
-function renderer(canvas: HTMLCanvasElement, size: number) {
+function renderer(canvas: HTMLCanvasElement, size: number, onPaint?: FrameProps['onPaint']) {
   let lastSignal = -Infinity
   return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false) => {
     const context = canvas.getContext('2d')
@@ -40,6 +41,7 @@ function renderer(canvas: HTMLCanvasElement, size: number) {
     if (frames === 1) context.drawImage(bitmap, x, y, width, height)
     else context.drawImage(bitmap, frame * w, 0, w, bitmap.height, x, y, width, height)
     painted()
+    onPaint?.(canvas)
     // Pixel hit maps are independent of the playback frame rate. Always
     // resample when switching between a movie and its static fallback.
     const now = performance.now()
@@ -51,14 +53,14 @@ function renderer(canvas: HTMLCanvasElement, size: number) {
 }
 
 function play(canvas: HTMLCanvasElement, packId: string, size: number, plan: Plan, asset: Candidate,
-  reduced: boolean, notice: (message: string) => void, failed: () => void) {
+  reduced: boolean, notice: (message: string) => void, failed: () => void, onPaint?: FrameProps['onPaint']) {
   let disposed = false
   let stopMotion: (() => void) | undefined
   let stopAudio: (() => void) | undefined
   let ready = false
   let listen = false
   let sync: HTMLVideoElement | undefined
-  const paint = renderer(canvas, size)
+  const paint = renderer(canvas, size, onPaint)
   const { assetId, hasAudio } = asset
   canvas.dataset.regions = JSON.stringify(plan.regions)
   const stillIds = new Set<number | null>()
@@ -157,7 +159,7 @@ function play(canvas: HTMLCanvasElement, packId: string, size: number, plan: Pla
 
 // A new action gets a fresh canvas. Visibility, scale and motion preference
 // changes reuse its selection, without drawing a new random item.
-function Surface({ packId, action, size, plan, candidate, listen, onNotice, fallback, history }:
+function Surface({ packId, action, size, plan, candidate, listen, onNotice, onPaint, fallback, history }:
   FrameProps & { history: Map<string, number> }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [failed, setFailed] = useState(false)
@@ -211,7 +213,7 @@ function Surface({ packId, action, size, plan, candidate, listen, onNotice, fall
           : data.candidates[candidate]
         if (!asset) throw new Error()
         selected.current = asset
-        player.current = play(canvas, packId, size, data, asset, !!reduced?.matches, notice, fail)
+        player.current = play(canvas, packId, size, data, asset, !!reduced?.matches, notice, fail, onPaint)
         player.current.changeAudio(listening.current)
       } catch {
         notice('本地形象无法显示，可重新导入或选择其他图片。')
@@ -238,7 +240,7 @@ function Surface({ packId, action, size, plan, candidate, listen, onNotice, fall
       window.removeEventListener('resize', refresh)
       observer?.disconnect()
     }
-  }, [packId, action, size, failed, plan, candidate, onNotice, history])
+  }, [packId, action, size, failed, plan, candidate, onNotice, onPaint, history])
 
   if (failed) return fallback
   return <canvas ref={ref} aria-hidden="true" width={size} height={size}
@@ -250,8 +252,10 @@ export function PackFrame(props: FrameProps) {
   return <Surface {...props} history={history} key={[props.packId, props.action, props.candidate].join('/')} />
 }
 
-export function PackFairy({ packId, action, ...props }: FairyProps & { packId: string | null; action?: string }) {
+export function PackFairy({ packId, action, ...props }: FairyProps & {
+  packId: string | null; action?: string; onPaint?: FrameProps['onPaint']
+}) {
   const builtin = <Fairy {...props} />
   if (!packId || !isTauri()) return builtin
-  return <PackFrame packId={packId} action={action ?? props.pose} size={props.size} fallback={builtin} />
+  return <PackFrame packId={packId} action={action ?? props.pose} size={props.size} onPaint={props.onPaint} fallback={builtin} />
 }

@@ -210,6 +210,36 @@ pub fn apply_visibility(app: &AppHandle, id: &str, visible: bool) -> Result<(), 
     Ok(())
 }
 
+// Workbench and tray use the same explicit visibility policy. Always try
+// every group even if a native window has disappeared during the operation.
+fn show_all(app: &AppHandle, visible: bool) -> Result<(), String> {
+    let mut failed = Vec::new();
+    for (slot, pet) in PETS.iter().enumerate() {
+        if show_pet(app, slot, pet, visible).is_err() {
+            failed.push(pet.id);
+        }
+    }
+    crate::follow::tray_all(app, visible, &failed);
+    notify_main(app);
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err("有精灵窗口未能切换，请重试。".into())
+    }
+}
+
+#[tauri::command]
+pub async fn hide_all_pets(
+    window: WebviewWindow,
+    changes: State<'_, Mutex<()>>,
+) -> Result<(), String> {
+    if window.label() != MAIN {
+        return Err("仅主窗口可以收回所有精灵".into());
+    }
+    let _guard = changes.lock().await;
+    show_all(window.app_handle(), false)
+}
+
 // Rearrange existing, visible windows only. A window disappearing halfway
 // through a recall must not strand the other pet off screen.
 fn recall_visible<W>(

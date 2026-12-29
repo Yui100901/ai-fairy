@@ -95,7 +95,6 @@ impl Policy {
         }
     }
 
-    #[cfg(any(test, not(target_os = "linux")))]
     pub(super) fn tray_all(&mut self, visible: bool) {
         self.hide_all = !visible;
         for pet in self.pets.values_mut() {

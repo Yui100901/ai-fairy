@@ -54,7 +54,7 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
     assert_eq!(reopened.store().unwrap().snapshot, b);
     assert_eq!(reopened.position("codex"), Some(location()));
     assert_eq!(reopened.position("antigravity"), None);
-    assert_eq!(reopened.scale("codex"), 1.25);
+    assert_eq!(reopened.group_scales("codex"), [1.25]);
     let data = serde_json::to_value(&b).unwrap();
     assert_eq!(data["schemaVersion"], 3);
     assert_eq!(data["hasBackup"], true);
@@ -109,6 +109,7 @@ fn visual_projection_exposes_runtime_and_shortcuts_but_no_account_data() {
         json!({
             "name":"星星", "id":"antigravity", "appearance":"antigravity",
             "scale":1.0,"app":"antigravity","revision":0,"packId":null,
+            "group":{"mode":"sync","copies":[]},
             "runtime":"antigravity","shortcuts":["ball","snack","sleep"]
         })
     );
@@ -125,6 +126,7 @@ fn unsupported_fields_or_invalid_values_never_change_a_valid_config() {
         json!({"name":"a\nb"}),
         json!({"voice":"a".repeat(49)}),
         json!({"scale":0.74}),
+        json!({"scale":0.76}),
         json!({"scale":1.51}),
         json!({"appearance":"unknown"}),
         json!({"id":"antigravity"}),
@@ -543,4 +545,172 @@ fn a05_two_positions_survive_reopen_and_explicit_backup_recovery() {
             .config,
         pair
     );
+}
+
+fn group_edit(store: &mut Store, id: PetId, rev: u64, edit: Value) -> Result<Vec<PetId>, String> {
+    let edit = serde_json::from_value(edit).map_err(|e| e.to_string())?;
+    store.edit_group(id, rev, edit).map(|(_, changed)| changed)
+}
+
+#[test]
+fn copies_survive_look_changes_and_preserve_original_identity_until_cancelled() {
+    use PetId::{Antigravity, Codex};
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let mut store = profiles.store().unwrap();
+    let pair = json!({"type":"compose","count":2,"mode":"free"});
+    assert_eq!(
+        group_edit(&mut store, Codex, 0, pair.clone()).unwrap(),
+        [Codex]
+    );
+    assert!(group_edit(&mut store, Codex, 1, pair).unwrap().is_empty());
+    let resize = json!({"type":"scale","target":1,"percent":75});
+    assert!(group_edit(&mut store, Codex, 0, resize.clone()).is_err());
+    group_edit(&mut store, Codex, 1, resize).unwrap();
+    assert!(!dir.path().join("profiles.json").exists());
+    change(
+        &mut store,
+        Codex,
+        2,
+        json!({"appearance":"antigravity","scale":1.25}),
+    )
+    .unwrap();
+    group_edit(
+        &mut store,
+        Codex,
+        3,
+        json!({"type":"compose","count":3,"mode":"sync"}),
+    )
+    .unwrap();
+    let snapshot = serde_json::to_value(&store.snapshot).unwrap();
+    assert_eq!(
+        snapshot["groups"]["codex"],
+        json!({"mode":"sync","copies":[0.75,1.25]})
+    );
+    assert_eq!(snapshot["groups"]["antigravity"]["copies"], json!([]));
+    drop(store);
+    assert_eq!(profiles.group_scales("codex"), [1.25, 0.75, 1.25]);
+    let visual = serde_json::to_value(profiles.visual("pet-codex").unwrap()).unwrap();
+    assert_eq!(visual["group"], snapshot["groups"]["codex"]);
+    assert!(visual.get("groups").is_none());
+    assert_eq!(profiles.bindings().len(), 2);
+    let mut store = profiles.store().unwrap();
+    let mut original = store.snapshot.config.pet(Codex).clone();
+    assert_eq!(original.appearance, Antigravity);
+    original.revision += 1;
+    group_edit(
+        &mut store,
+        Codex,
+        4,
+        json!({"type":"compose","count":1,"mode":"free"}),
+    )
+    .unwrap();
+    assert_eq!(store.snapshot.config.pet(Codex), &original);
+    assert_eq!(store.snapshot.groups, groups::defaults());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("profiles.json")).unwrap()).unwrap();
+    assert!(saved.get("groups").is_none());
+    let reopened = Profiles::open(dir.path().into());
+    assert_eq!(reopened.group_scales("codex"), [1.25]);
+}
+
+#[test]
+fn size_scopes_update_only_targeted_members_and_persist_originals_together() {
+    use PetId::{Antigravity, Codex, Dsh};
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let mut store = profiles.store().unwrap();
+    let disabled = store.snapshot.config.pet(Dsh).clone();
+    let pair = json!({"type":"compose","count":2,"mode":"free"});
+    assert!(group_edit(&mut store, Dsh, 0, pair.clone()).is_err());
+    group_edit(&mut store, Codex, 0, pair).unwrap();
+    group_edit(
+        &mut store,
+        Codex,
+        1,
+        json!({"type":"scale","target":0,"percent":150}),
+    )
+    .unwrap();
+    assert_eq!(store.snapshot.groups[&Codex].copies, [1.0]);
+    assert_eq!(store.snapshot.config.pet(Codex).scale, 1.5);
+    let group = json!({"type":"scale","target":"group","percent":75});
+    assert_eq!(group_edit(&mut store, Codex, 2, group).unwrap(), [Codex]);
+    assert_eq!(store.snapshot.groups[&Codex].copies, [0.75]);
+    assert_eq!(store.snapshot.config.pet(Codex).scale, 0.75);
+    assert_eq!(store.snapshot.config.pet(Antigravity).scale, 1.0);
+    let pair_on_disk = fs::read(dir.path().join("profiles.json")).unwrap();
+    let all = json!({"type":"scale","target":"all","percent":145});
+    assert_eq!(
+        group_edit(&mut store, Antigravity, 0, all).unwrap(),
+        [Codex, Antigravity]
+    );
+    assert_eq!(store.snapshot.config.pet(Dsh), &disabled);
+    assert_eq!(
+        fs::read(dir.path().join("profiles.backup.json")).unwrap(),
+        pair_on_disk
+    );
+    assert_eq!(store.snapshot.config.pet(Codex).generation, 1);
+    assert_eq!(store.snapshot.config.pet(Antigravity).revision, 1);
+    drop(store);
+    assert_eq!(profiles.group_scales("codex"), [1.45, 1.45]);
+    let reopened = Profiles::open(dir.path().into());
+    assert_eq!(reopened.group_scales("codex"), [1.45]);
+    assert_eq!(reopened.group_scales("antigravity"), [1.45]);
+}
+
+#[test]
+fn invalid_edits_and_failed_batch_save_leave_every_group_intact() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("profiles.json");
+    let mut store = Store::open(dir.path().into());
+    let id = PetId::Codex;
+    change(&mut store, id, 0, json!({"name":"小雪"})).unwrap();
+    group_edit(
+        &mut store,
+        id,
+        1,
+        json!({"type":"compose","count":2,"mode":"sync"}),
+    )
+    .unwrap();
+    let before = store.snapshot.clone();
+    let bytes = fs::read(&path).unwrap();
+    for edit in [
+        json!({"type":"compose","mode":"sync","count":0}),
+        json!({"type":"compose","mode":"sync","count":65}),
+        json!({"type":"compose","mode":"sync","count":1.5}),
+        json!({"type":"compose","mode":"invalid","count":2}),
+        json!({"type":"compose","mode":"free","count":2,"runtime":"codex"}),
+        json!({"type":"scale","target":2,"percent":100}),
+        json!({"type":"scale","target":-1,"percent":100}),
+        json!({"type":"scale","target":"group","percent":151}),
+        json!({"type":"scale","target":"all","percent":74}),
+        json!({"type":"scale","target":1,"percent":82}),
+    ] {
+        assert!(group_edit(&mut store, id, 2, edit).is_err());
+    }
+    fs::create_dir(dir.path().join("profiles.backup.json")).unwrap();
+    let all = json!({"type":"scale","target":"all","percent":150});
+    assert!(group_edit(&mut store, id, 2, all).is_err());
+    assert_eq!(store.snapshot, before);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn disabling_dsh_drops_its_copies_and_all_includes_it_only_when_enabled() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(dir.path().into());
+    let id = PetId::Dsh;
+    change(&mut store, id, 0, json!({"dshEnabled":true})).unwrap();
+    let all = json!({"type":"scale","target":"all","percent":110});
+    assert_eq!(group_edit(&mut store, id, 1, all).unwrap(), PetId::IDS);
+    assert_eq!(store.snapshot.config.pet(id).scale, 1.1);
+    group_edit(
+        &mut store,
+        id,
+        2,
+        json!({"type":"compose","count":2,"mode":"free"}),
+    )
+    .unwrap();
+    change(&mut store, id, 3, json!({"dshEnabled":false})).unwrap();
+    assert_eq!(store.snapshot.groups[&id], groups::Group::default());
 }

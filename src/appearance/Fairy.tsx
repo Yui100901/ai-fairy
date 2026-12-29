@@ -5,7 +5,9 @@ import { drawFairy, type FairyProps } from './drawFairy'
 const frameInterval = 1000 / 12
 
 /** Presentation only. The surrounding control owns pointer and keyboard interactions. */
-export function Fairy({ petId, pose, size }: FairyProps) {
+export function Fairy({ petId, pose, size, onPaint }: FairyProps & {
+  onPaint?: (canvas: HTMLCanvasElement) => void
+}) {
   const ref = useRef<HTMLCanvasElement>(null)
 
   useLayoutEffect(() => {
@@ -30,6 +32,7 @@ export function Fairy({ petId, pose, size }: FairyProps) {
       const time = reduced.matches ? 0 : (performance.now() - started) / 1000
       drawFairy(ctx, { petId, pose, size: pixels }, time)
       painted()
+      onPaint?.(canvas)
       if (!reduced.matches) timer = window.setTimeout(paint, frameInterval)
     }
 
@@ -55,7 +58,7 @@ export function Fairy({ petId, pose, size }: FairyProps) {
       document.removeEventListener('visibilitychange', restart)
       window.removeEventListener('resize', paint)
     }
-  }, [petId, pose, size])
+  }, [petId, pose, size, onPaint])
 
   return <canvas ref={ref} aria-hidden="true" width={size} height={size}
     style={{ display: 'block', width: size, height: size }} />
