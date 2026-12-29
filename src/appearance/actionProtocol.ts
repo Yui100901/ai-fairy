@@ -1,6 +1,16 @@
 export const ACTION_LIBRARY_FORMAT = 'ai-fairy-actions'
 export const ACTION_LIBRARY_VERSION = 1
 export const ACTION_ID = /^[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$/
+export const LEGACY_ACTION_ALIASES: Readonly<Record<string, ActionId>> = Object.freeze({
+  idle: 'core:idle', happy: 'core:happy', tired: 'core:tired', sleep: 'core:sleep', listening: 'core:listening',
+  thinking: 'core:thinking', talking: 'core:talking', touched: 'core:touched', moving: 'core:moving',
+  dragging: 'core:dragging', playing: 'core:playing', done: 'core:done', restored: 'core:restored',
+  'duet-give': 'duet:give', 'duet-open': 'duet:open', 'duet-photo': 'duet:photo', 'duet-wave': 'duet:wave',
+  'duet-rain': 'duet:rain', 'duet-umbrella': 'duet:umbrella', 'duet-snack': 'duet:snack',
+  'duet-startle': 'duet:startle', 'duet-fold': 'duet:fold', 'duet-launch': 'duet:launch',
+  'duet-dinner': 'duet:dinner', 'duet-party': 'duet:party',
+})
+
 export const LIMITS = {
   atoms: 256, composites: 128, rules: 256, segments: 16, steps: 64, expandedSteps: 1024,
   maxPathMs: 60_000, slots: 3,
@@ -39,6 +49,10 @@ export interface ActionLibrary {
 }
 
 export interface ActionDiagnostic { code: string; path: string; message: string }
+export function normalizeLegacyActionId(value: string): ActionId | undefined {
+  if (ACTION_ID.test(value)) return value as ActionId
+  return LEGACY_ACTION_ALIASES[value]
+}
 export type ActionValidation = { ok: true; value: ActionLibrary } | { ok: false; diagnostics: ActionDiagnostic[] }
 
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key)
