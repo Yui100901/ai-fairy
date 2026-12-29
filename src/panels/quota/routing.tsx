@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { PetId } from '../../preview/model'
 import type { Profile } from '../../profiles/model'
-import { isRuntime, sourceNames, type SourceId, type QuotaApi } from './api'
-import { forget } from './history'
+import { isRuntime, sourceNames, type SourceId, type QuotaApi } from '../../quota/api'
+import { forget } from '../../quota/history'
 
 const key = 'fairy.quota.routing.v1'
 type Choice = SourceId | 'off'

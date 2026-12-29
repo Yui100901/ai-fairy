@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { PackFairy } from './PackFairy'
+import { PackFairy } from '../appearance/PackFairy'
 import { Wardrobe } from './Wardrobe'
 
 const native = vi.hoisted(() => ({
@@ -9,7 +9,7 @@ const native = vi.hoisted(() => ({
   isTauri: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => native)
-vi.mock('../pet/Fairy', () => ({ Fairy: () => <span>内置形象</span> }))
+vi.mock('../appearance/Fairy', () => ({ Fairy: () => <span>内置形象</span> }))
 
 const item = {
   packId: 'one', displayName: '月亮', attribution: '手绘样例', actions: ['idle', 'tired'],

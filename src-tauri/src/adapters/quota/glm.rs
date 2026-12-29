@@ -1,11 +1,9 @@
-//! Read-only plan sources. The webview supplies only a fixed source ID, never
-//! credentials, URLs, installation paths, command names or arguments.
-use super::{plan_cli, Fault, Processes, QuotaItem};
+//! Domestic GLM and international Z.ai Coding Plans use separate fixed
+//! endpoints and credentials. No credential is shared between the two sites.
+use super::{percentage, Fault, QuotaItem};
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION};
 use serde_json::Value;
 use std::{env, time::Duration};
-
-mod bailian;
 
 const MAX_BYTES: usize = 64 * 1024;
 
@@ -15,19 +13,19 @@ struct Plan {
     group: &'static str,
 }
 
-fn glm(source: &str) -> Option<Plan> {
-    match source {
-        "glm" => Some(Plan {
-            variable: "AI_FAIRY_GLM_API_KEY",
-            url: "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
-            group: "智谱 Coding Plan",
-        }),
-        "zai" => Some(Plan {
+fn plan(international: bool) -> Plan {
+    if international {
+        Plan {
             variable: "AI_FAIRY_ZAI_API_KEY",
             url: "https://api.z.ai/api/monitor/usage/quota/limit",
             group: "Z.ai Coding Plan",
-        }),
-        _ => None,
+        }
+    } else {
+        Plan {
+            variable: "AI_FAIRY_GLM_API_KEY",
+            url: "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
+            group: "智谱 Coding Plan",
+        }
     }
 }
 
@@ -45,18 +43,12 @@ fn grant(plan: &Plan) -> Result<HeaderValue, Fault> {
     authorization(&env::var(plan.variable).map_err(|_| Fault::Missing)?)
 }
 
-pub(super) fn available(source: &str) -> bool {
-    match source {
-        "qwen" => plan_cli::program("bl").is_some(),
-        _ => glm(source).is_some_and(|plan| grant(&plan).is_ok()),
-    }
+pub(super) fn available(international: bool) -> bool {
+    grant(&plan(international)).is_ok()
 }
 
-pub(super) async fn read(source: &str, processes: &Processes) -> Result<Vec<QuotaItem>, Fault> {
-    if source == "qwen" {
-        return bailian::read(processes).await;
-    }
-    let plan = glm(source).ok_or(Fault::Unsupported)?;
+pub(super) async fn read(international: bool) -> Result<Vec<QuotaItem>, Fault> {
+    let plan = plan(international);
     let key = grant(&plan)?;
     let client = reqwest::Client::builder()
         .https_only(true)
@@ -107,24 +99,6 @@ fn check_code(status: u64) -> Result<(), Fault> {
         500..=599 => Err(Fault::Network),
         _ => Err(Fault::Invalid),
     }
-}
-
-fn percentage(id: &str, group: &str, window: &str, used: f64, reset: &Value) -> Option<QuotaItem> {
-    if !(0.0..=100.0).contains(&used) {
-        return None;
-    }
-    Some(QuotaItem {
-        id: id.to_owned(),
-        group: group.to_owned(),
-        window: window.to_owned(),
-        unit: "percent",
-        currency: None,
-        remaining: Some(100.0 - used),
-        // Both protocols use Unix milliseconds. Never guess seconds or a new reset.
-        reset_at: reset
-            .as_u64()
-            .filter(|n| (1_000_000_000_000..=253_402_300_799_999).contains(n)),
-    })
 }
 
 fn limits(bytes: &[u8], group: &str) -> Result<Vec<QuotaItem>, Fault> {

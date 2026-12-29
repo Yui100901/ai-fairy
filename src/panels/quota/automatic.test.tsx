@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Workbench, FloatingPet } from '../../App'
 import { pets, type PetId } from '../../preview/model'
 import { defaults } from '../../profiles/model'
-import type { QuotaApi, SourceId, Snapshot } from './api'
+import type { QuotaApi, SourceId, Snapshot } from '../../quota/api'
 import { project, usePetQuota, usePublishQuota } from './petQuota'
 
 const packets: unknown[] = []

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { FloatingPet, Workbench } from '../App'
-import type { Snapshot } from '../panels/quota/api'
+import type { Snapshot } from '../quota/api'
 import { pets } from '../preview/model'
 
 afterEach(() => {

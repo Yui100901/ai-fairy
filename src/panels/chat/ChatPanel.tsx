@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { PetId } from '../../preview/model'
 import { appNames, type Profile } from '../../profiles/model'
-import { PackFairy } from '../../wardrobe/PackFairy'
+import { PackFairy } from '../../appearance/PackFairy'
 import { createDemo, type ChatApi, type ChatTarget } from './api'
 import { tooLong, useConversation } from './useConversation'
 import { History } from './History'

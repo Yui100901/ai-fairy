@@ -1,6 +1,7 @@
 //! Read-only Bailian plan queries. Never evaluate a shell launcher, package
 //! script, or a path/argument supplied by a webview.
-use super::{discovery, Fault, Processes};
+use super::{Fault, Processes};
+use crate::adapters::discovery;
 use std::{
     env,
     path::{Path, PathBuf},

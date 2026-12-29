@@ -30,23 +30,33 @@
 
 ## 组件和数据归属
 
-| 位置（拟建） | 职责 | 约束 |
+| 位置 | 职责 | 约束 |
 | --- | --- | --- |
-| `src-tauri/src/desktop` | 单实例、托盘、自启动、进程识别、窗口、显示器 | 仅匹配用户选择的程序，不读进程命令行中的对话内容 |
-| `src-tauri/src/core` | 精灵生命周期、绑定、消息归属、提醒去重、配置迁移 | 状态只在这里写入，向各窗口推送不可变快照 |
-| `src-tauri/src/adapters` | Codex、Antigravity、DSH 协议，独立管理子进程 | 子进程只走固定指令和标准输入输出，不开放模型代理端口 |
-| `src-tauri/src/packs.rs` 与 `voice` | 导入校验、解码分片、麦克风与可选离线语音 | 使用本机数据目录，素材只作数据解析 |
-| `src/pet` | Canvas 2D、姿态选择、交互区、拖放、联动表演 | 不将逐帧更新送入 React 状态或跨进程接口 |
-| `src/panels` 与 `src/contracts` | React 设置、单个共享聊天面板、额度卡、类型定义 | 窗口只拿自身需要的数据，聊天正文按纯文本展示 |
+| [src/appearance](../src/appearance) | 内置形象绘制、形象包渲染、视频播放与帧率采样 | 只放代码与测试。用户形象、图片、音视频和模型留在仓库外 |
+| [src/wardrobe](../src/wardrobe) | 本地衣柜、导入预览、选择与删除界面 | 调用原生导入校验，不直接使用用户指定路径播放资源 |
+| [src/pet](../src/pet) 与 [src/play](../src/play) | 桌面浮窗、热区、手势、右键菜单、动作和多宠互动 | 桌面浮窗仅接收本只精灵的显示数据，不独立查询厂商 |
+| [src/profiles](../src/profiles) | 按精灵编辑昵称、外观、动作与关联启动 | 改形象、跟随程序或额度来源均不切换聊天账号 |
+| [src/panels](../src/panels) | 小屋的聊天和额度界面、来源设置、向浮窗投递简化读数 | 每只精灵单独选择显示来源。隐藏单只的读数与全局停用来源相互独立 |
+| [src/quota](../src/quota) | 查询协议、刷新与失效、历史记录、提醒去重、读数格式 | 按来源共用监视器，无效读数不可当作 0% |
+| [src/adapters/quota.ts](../src/adapters/quota.ts) | 封装桌面额度命令和通知 | 所有来源使用同一个查询入口，不向界面提供自定义命令 |
+| [src-tauri/src/adapters/quota](../src-tauri/src/adapters/quota) | 原生额度适配器、并发控制、快照协议及独立套餐查询 | 只允许主窗口访问。套餐查询不赋予聊天能力 |
+| [src-tauri/src/adapters/runtimes](../src-tauri/src/adapters/runtimes) | Codex、Antigravity、DeepSeek Harness 各自的运行时协议 | 复用官方运行时及已有权限。只允许固定操作 |
+| [src-tauri/src/adapters](../src-tauri/src/adapters) | 安装识别、程序选择、能力检测、桥接和子进程管理 | 不接受前端提交的任意可执行文件、参数或服务端点 |
+| [integrations/deepseek-harness/balance-plugin](../integrations/deepseek-harness/balance-plugin) | 供用户选装到 DSH 的 Cordis 插件，在 DSH 进程内调用账户余额服务 | 单独安装授权。只需复制入口文件，既有安装无需调整 |
+| [src-tauri/src/core](../src-tauri/src/core) 与 [session.rs](../src-tauri/src/session.rs) | 精灵档案、配置迁移、会话归属与任务取消 | 配置校验与会话权限分开处理 |
+| [src-tauri/src/desktop](../src-tauri/src/desktop) 与 [follow](../src-tauri/src/follow) | 窗口、托盘、登录启动、应用识别和跟随策略 | 只匹配选定的桌面程序，查额子进程不触发跟随 |
+| [packs.rs](../src-tauri/src/packs.rs)、[pack_import](../src-tauri/src/pack_import) 和 [voice](../src-tauri/src/voice) | 本地形象导入、解码、麦克风与可选离线语音 | 用户数据存放于本机，角色包仅作数据处理 |
+
+新接入额度来源时，先确定官方提供的是订阅窗口、余额还是会话用量。前两种进入[统一额度适配器](integrations.md#统一额度适配器)，会话用量不能充当剩余配额。跨模块行为在 [tests](../tests) 回归，协议与渲染用例就近存放。
 
 **窗口策略。** 首版每只精灵用贴合角色边界的透明小窗，聊天和设置按需创建。首批测试两只同屏，不硬编码只能有两只。以逻辑像素保存工作区内相对坐标，恢复时根据当前显示器缩放和可见区域重新限位。透明像素的命中测试与整窗穿透分开做。录音、拖动和选择菜单期间不进入穿透。若双窗内存不达标，先评估每屏共用画布，再决定是否调整。
 
 **状态分层。** 生命周期负责显示、隐藏、退出宽限和销毁。交互层负责拖动、录音、思考、朗读、玩耍和待机。提醒是单独一层。低额度不能打断录音，摸头不能取消正在生成的消息。所有异步事件带 `petId` 及绑定代次，旧代次的回调直接丢弃。
 
-**持久化。** 首版用带 `schemaVersion` 的本机 JSON 保存设置与提醒记录。写临时文件并原子替换，备份上一份可用配置。启动先迁移再验证，损坏时提示恢复，不覆盖原件。会话正文、录音、访问令牌不写入应用日志或配置。卸载时区分应用缓存和用户导入的原件。
+**持久化。** 用带 `schemaVersion` 的本机 JSON 保存精灵设置，主窗口在本地 WebView 保存额度显示偏好、可持久化的提醒去重信息和限时 Codex 历史。写临时文件并原子替换，备份上一份可用配置。启动先迁移再验证，损坏时提示恢复，不覆盖原件。会话正文、录音、访问令牌不写入应用日志或配置。卸载时区分应用缓存和用户导入的原件。
 
 ## 工程约定
 
 前端采用 pnpm、TypeScript、Vitest 和 Testing Library。Rust 使用 Tokio 管理异步任务，Serde 校验协议与配置，使用 cargo test、rustfmt 和 Clippy。桌宠只调用按职责划分的 [Tauri capabilities](https://v2.tauri.app/security/capabilities/)，不对页面开放任意外部命令和任意文件路径。
 
-v0.0 原型的开发、构建和测试命令见 [README](../README.md)。窗口协调由 Rust 处理，前端的模拟额度和动作只存在于预览卡片中。原生窗口验收独立于前端单元测试。提交记录应附任务编号、验证环境、通过项、失败项与未测项。详细门槛见[验收手册](acceptance.md)。
+开发、构建和测试命令见 [README](../README.md)。窗口协调由 Rust 处理，前端的模拟额度和动作只存在于预览卡片中。原生窗口验收独立于前端单元测试。提交记录应附任务编号、验证环境、通过项、失败项与未测项。详细门槛见[验收手册](acceptance.md)。

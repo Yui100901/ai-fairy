@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
-import { PackFrame } from './PackFairy'
+import { PackFrame } from '../appearance/PackFairy'
 import './wardrobe.css'
 
 interface Pack {

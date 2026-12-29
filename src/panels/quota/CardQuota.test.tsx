@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest'
 import { Workbench } from '../../App'
 import { defaults } from '../../profiles/model'
-import type { QuotaApi, QuotaItem, Snapshot } from './api'
+import type { QuotaApi, QuotaItem, Snapshot } from '../../quota/api'
 
 afterEach(() => {
   cleanup()

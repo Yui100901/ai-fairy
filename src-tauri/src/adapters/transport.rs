@@ -42,7 +42,7 @@ impl Query {
 }
 
 fn command(probe: &Probe, args: &[&str], interactive: bool) -> Result<Command, Fault> {
-    let mut cmd = super::providers::command(probe.runtime, &probe.path)?;
+    let mut cmd = super::installations::command(probe.runtime, &probe.path)?;
     if probe.runtime == Runtime::Dsh {
         cmd.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
     }

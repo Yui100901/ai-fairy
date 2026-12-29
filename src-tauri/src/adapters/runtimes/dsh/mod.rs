@@ -6,7 +6,7 @@ mod chat;
 mod tests;
 mod wallet;
 
-use super::{
+use crate::adapters::{
     bridge, certified, transport::Connection, Check, Checked, Fault, Login, Probe, Processes,
     QuotaItem, Report, Runtime,
 };
@@ -20,7 +20,7 @@ const MODEL: &str = "deepseek-v4-flash";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Capabilities {
+pub(in crate::adapters) struct Capabilities {
     chat_preset: bool,
     tools_disabled: bool,
     web_disabled: bool,
@@ -65,7 +65,7 @@ impl Hello {
     }
 }
 
-pub(super) fn supported(help: &[u8]) -> Result<(), Fault> {
+pub(in crate::adapters) fn supported(help: &[u8]) -> Result<(), Fault> {
     let help = std::str::from_utf8(help).map_err(|_| Fault::Invalid)?;
     for flag in ["--profile", "--patch"] {
         if !help
@@ -141,7 +141,7 @@ async fn frame(wire: &mut impl Wire) -> Result<Value, Fault> {
             Some(401) => Fault::SignedOut,
             Some(403) => Fault::Restricted,
             Some(429) => Fault::Quota,
-            Some(_) => super::protocol::failure(error.to_string().as_bytes()).into(),
+            Some(_) => crate::adapters::protocol::failure(error.to_string().as_bytes()).into(),
             None => Fault::Invalid,
         });
     } else if !msg["id"].is_u64() || !msg["result"].is_object() {
@@ -201,7 +201,7 @@ async fn probe_once(processes: &Processes, probe: &Probe, balance: bool) -> Resu
     result
 }
 
-pub(super) async fn inspect(
+pub(in crate::adapters) async fn inspect(
     processes: &Processes,
     probe: &Probe,
     help: &[u8],
@@ -237,7 +237,7 @@ pub(super) async fn inspect(
     Ok(())
 }
 
-pub(super) async fn quota(
+pub(in crate::adapters) async fn quota(
     processes: &Processes,
     probe: &Probe,
 ) -> Result<(Option<String>, Vec<QuotaItem>), Fault> {
@@ -245,14 +245,14 @@ pub(super) async fn quota(
     Ok((None, wallet::items(result)?))
 }
 
-pub(super) struct Dsh<'a> {
+pub(in crate::adapters) struct Dsh<'a> {
     processes: &'a Processes,
     probe: Probe,
     chat: Option<chat::Chat<Connection>>,
 }
 
 impl<'a> Dsh<'a> {
-    pub(super) fn new(processes: &'a Processes, probe: Probe) -> Self {
+    pub(in crate::adapters) fn new(processes: &'a Processes, probe: Probe) -> Self {
         Self {
             processes,
             probe,

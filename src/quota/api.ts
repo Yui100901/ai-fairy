@@ -1,5 +1,5 @@
-import type { PetId } from '../../preview/model'
-import { appNames } from '../../profiles/model'
+import type { PetId } from '../preview/model'
+import { appNames } from '../profiles/model'
 
 export const sourceNames = { ...appNames, claude: 'Claude Code', qwen: '千问 · 百炼', glm: '智谱 GLM', zai: 'Z.ai' }
 export type SourceId = keyof typeof sourceNames

@@ -3,17 +3,15 @@ use serde_json::json;
 
 #[test]
 fn endpoints_are_fixed_and_credentials_never_fall_back_between_regions() {
-    let domestic = glm("glm").unwrap();
-    let global = glm("zai").unwrap();
-    assert_ne!(domestic.variable, global.variable);
+    let domestic = plan(false);
+    let global = plan(true);
+    assert_eq!(domestic.variable, "AI_FAIRY_GLM_API_KEY");
+    assert_eq!(global.variable, "AI_FAIRY_ZAI_API_KEY");
     assert_eq!(
         domestic.url,
         "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
     );
     assert_eq!(global.url, "https://api.z.ai/api/monitor/usage/quota/limit");
-    for name in ["grok", "qwen", "glm/../zai", "https://example.invalid"] {
-        assert!(glm(name).is_none());
-    }
     assert!(authorization("synthetic.test").unwrap().is_sensitive());
     for invalid in ["", "Bearer synthetic", "x\r\nHeader: change", " leading"] {
         assert_eq!(authorization(invalid).unwrap_err(), Fault::SignedOut);

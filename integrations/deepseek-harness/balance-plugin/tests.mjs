@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from './index.mjs'
-import { assess } from '../../src-tauri/src/adapters/dsh/guard.mjs'
+import { assess } from '../../../src-tauri/src/adapters/runtimes/dsh/guard.mjs'
 
 const ready = {
   status: 'ready',

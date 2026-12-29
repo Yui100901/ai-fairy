@@ -1,13 +1,13 @@
 //! Native authority for the shared panels. A floating window can reveal
 //! only its own chat. It cannot read metadata, launch a client or send text.
-use super::{antigravity, certified, codex, dsh, protocol, Probe, Processes, Query, QuotaItem};
-use crate::core::Profiles;
-use ai_fairy::session::{Fault, Request, Runtime, Sessions, Target, HANDSHAKE};
-use serde::Serialize;
-use std::{
-    process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
+use super::{
+    antigravity, certified, codex, dsh, protocol,
+    quota::{QuotaAdapter, Snapshot},
+    Probe, Processes, Query,
 };
+use crate::core::Profiles;
+use ai_fairy::session::{Fault, Request, Runtime, Sessions, Target};
+use std::process::{Command, Stdio};
 use tauri::{ipc::Channel, Emitter, Manager, State, WebviewWindow};
 use tokio::time::timeout;
 
@@ -100,30 +100,6 @@ pub(crate) async fn open_official_app(
     }
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Snapshot {
-    runtime: Runtime,
-    account_ref: Option<String>,
-    observed_at: u64,
-    items: Vec<QuotaItem>,
-}
-
-impl Snapshot {
-    fn new(runtime: Runtime, account_ref: Option<String>, items: Vec<QuotaItem>) -> Self {
-        let observed_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        Self {
-            runtime,
-            account_ref,
-            observed_at,
-            items,
-        }
-    }
-}
-
 pub(super) async fn prepare(
     processes: &Processes,
     probe: &mut Probe,
@@ -159,123 +135,6 @@ pub(super) async fn prepare(
     Ok(())
 }
 
-// Only a new successful account/read in THIS request may authorize the
-// UI to recover historical data. Plain errors carry no identity.
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(crate) enum ReadError {
-    Failure(Fault),
-    Confirmed {
-        reason: Fault,
-        #[serde(rename = "accountRef")]
-        account_ref: String,
-    },
-}
-
-impl ReadError {
-    fn new(reason: Fault, confirmed: Option<String>) -> Self {
-        match (reason, confirmed) {
-            (Fault::Network | Fault::Timeout | Fault::Disconnected, Some(account_ref)) => {
-                Self::Confirmed {
-                    reason,
-                    account_ref,
-                }
-            }
-            _ => Self::Failure(reason),
-        }
-    }
-}
-
-impl From<Fault> for ReadError {
-    fn from(fault: Fault) -> Self {
-        Self::Failure(fault)
-    }
-}
-
-#[tauri::command]
-pub(crate) async fn read_quota(
-    window: WebviewWindow,
-    processes: State<'_, Processes>,
-    runtime: Runtime,
-    watch_id: Option<u32>,
-) -> Result<Snapshot, ReadError> {
-    main_only(window.label())?;
-    let profiles = window.state::<Profiles>();
-    let pool = if runtime == Runtime::Dsh {
-        if !profiles.dsh_enabled() || !profiles.dsh_balance_enabled() {
-            return Err(Fault::Restricted.into());
-        }
-        Some(processes.dsh_pool(true)?)
-    } else {
-        None
-    };
-    let lock = super::locations::gate(runtime);
-    let _guard = lock.try_lock().map_err(|_| Fault::Busy)?;
-    let mut confirmed = None;
-    let ticket = match (runtime, watch_id) {
-        (Runtime::Codex, Some(id)) => Some(window.state::<super::watch::Watches>().claim(id)?),
-        _ => None,
-    };
-    // The opt-in DSH balance plugin has its own 30-second deadline.
-    let deadline = if runtime == Runtime::Dsh {
-        std::time::Duration::from_secs(40)
-    } else {
-        HANDSHAKE
-    };
-    let result = timeout(deadline, async {
-        let processes = pool.as_deref().unwrap_or(&processes);
-        let mut probe = super::locations::resolve(
-            super::locations::dir(&window)?,
-            processes,
-            runtime,
-            &mut None,
-        )
-        .await?;
-        prepare(processes, &mut probe, false).await?;
-        match runtime {
-            Runtime::Codex => codex::quota(processes, &probe, &mut confirmed, ticket).await,
-            Runtime::Antigravity => antigravity::quota(processes, &probe).await,
-            Runtime::Dsh => dsh::quota(processes, &probe).await,
-        }
-    })
-    .await
-    .unwrap_or(Err(Fault::Timeout));
-    if let Some(owner) = pool {
-        // A disabled or re-registered plugin cannot publish its late snapshot.
-        if !profiles.dsh_enabled()
-            || !profiles.dsh_balance_enabled()
-            || !std::sync::Arc::ptr_eq(&owner, &processes.dsh_pool(true)?)
-        {
-            return Err(Fault::Cancelled.into());
-        }
-        let (account, items) = result?;
-        return Ok(Snapshot::new(runtime, account, items));
-    }
-    let sessions = window.state::<Sessions>();
-    match result {
-        Ok((account, items)) => {
-            if account.is_some() {
-                sessions.account_changed(runtime, account.as_deref());
-            }
-            Ok(Snapshot::new(runtime, account, items))
-        }
-        Err(e) => {
-            if matches!(
-                e,
-                Fault::SignedOut | Fault::SubscriptionRequired | Fault::Stale
-            ) {
-                sessions.account_changed(runtime, None);
-            }
-            if let Some(account) = confirmed.as_deref() {
-                if matches!(e, Fault::Network | Fault::Timeout | Fault::Disconnected) {
-                    sessions.account_changed(runtime, Some(account));
-                }
-            }
-            Err(ReadError::new(e, confirmed))
-        }
-    }
-}
-
 #[tauri::command]
 pub(crate) async fn send_chat(
     window: WebviewWindow,
@@ -301,7 +160,7 @@ pub(crate) async fn send_chat(
                 let _ = window.emit_to(
                     "main",
                     "quota-updated",
-                    Snapshot::new(runtime, account, items),
+                    Snapshot::new(QuotaAdapter::Runtime(runtime), account, items),
                 );
             };
             sessions
@@ -354,34 +213,6 @@ pub(crate) fn reset_chat(window: WebviewWindow, target: Target) -> Result<(), Fa
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_confirmed_transient_failures_authorize_history() {
-        for reason in [Fault::Network, Fault::Timeout, Fault::Disconnected] {
-            assert!(serde_json::to_value(ReadError::new(reason, None))
-                .unwrap()
-                .is_string());
-            let r = serde_json::to_value(ReadError::new(reason, Some("opaque".into()))).unwrap();
-            assert_eq!(
-                r,
-                serde_json::json!({"reason":reason,"accountRef":"opaque"})
-            );
-        }
-        for reason in [
-            Fault::Stale,
-            Fault::Invalid,
-            Fault::SignedOut,
-            Fault::Restricted,
-            Fault::Cancelled,
-            Fault::SubscriptionRequired,
-        ] {
-            assert!(
-                serde_json::to_value(ReadError::new(reason, Some("opaque".into())))
-                    .unwrap()
-                    .is_string()
-            );
-        }
-    }
-
     #[test]
     fn main_only_and_per_pet_window_labels_are_separate() {
         for id in ["codex", "antigravity", "dsh"] {

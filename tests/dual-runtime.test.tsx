@@ -7,7 +7,7 @@ import { Workbench } from '../src/App'
 import { desktop } from '../src/desktop'
 import type { Report } from '../src/diagnostics/Diagnostics'
 import type { ChatRequest } from '../src/panels/chat/api'
-import type { Snapshot } from '../src/panels/quota/api'
+import type { Snapshot } from '../src/quota/api'
 import type { PetId } from '../src/preview/model'
 import { appNames, defaults } from '../src/profiles/model'
 
@@ -78,7 +78,6 @@ function replay() {
     switch (command) {
       case 'get_profiles': return defaults()
       case 'quota_sources': return ['codex', 'antigravity', 'claude', 'qwen', 'glm', 'zai']
-      case 'read_plan': return { ...snapshot('codex'), runtime: args.source, accountRef: null }
       case 'get_follow_state': return { running: {}, autostart: false, fullscreen: false }
       case 'list_visible_pets': return ['codex', 'antigravity']
       case 'probe_runtime': return {
@@ -88,6 +87,7 @@ function replay() {
         chat: args.metadata ? chat[id] : 'unverified',
       } satisfies Report
       case 'read_quota':
+        if (['claude', 'qwen', 'glm', 'zai'].includes(id)) return { ...snapshot('codex'), runtime: id, accountRef: null }
         if (errors[id]) throw errors[id]
         return snapshot(id)
       case 'send_chat': return new Promise<void>((finish, fail) => {
@@ -375,8 +375,7 @@ it('dispatches automatic sources through the desktop bridge without using chat o
   render(<Workbench host={{ ...desktop!, welcome: false }} />)
   await tick(0)
   const calls = (name: string) => ipc.invoke.mock.calls.filter(([cmd]) => cmd === name).map(([, args]) => args)
-  expect(calls('read_plan')).toEqual(['claude', 'qwen', 'glm', 'zai'].map(source => ({ source })))
-  expect(calls('read_quota').map(a => a.runtime).sort()).toEqual(['antigravity', 'codex'])
+  expect(calls('read_quota').map(a => a.runtime).sort()).toEqual(['antigravity', 'claude', 'codex', 'glm', 'qwen', 'zai'])
   expect(calls('send_chat')).toEqual([])
   expect(calls('probe_runtime')).toEqual([])
   expect(screen.queryByRole('region', { name: 'Antigravity 额度' })).toBeNull()
@@ -384,6 +383,6 @@ it('dispatches automatic sources through the desktop bridge without using chat o
   expect(balance('codex').textContent).toContain('60%')
   fireEvent.change(screen.getByLabelText('星星的额度来源'), { target: { value: 'qwen' } })
   expect(screen.getByRole('article', { name: '星星' }).textContent).toContain('千问 · 百炼')
-  expect(calls('read_plan')).toHaveLength(4)
+  expect(calls('read_quota')).toHaveLength(6)
   expect(calls('send_chat')).toHaveLength(0)
 })

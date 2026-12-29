@@ -11,7 +11,7 @@
 ## 可选余额插件
 
 1. 先在 DSH 官方流程中初始化 `sdk-preset`。关闭相关实例后，备份该配置的 `cordis.patch.yml`。使用本机设置确定实际的 `$DSH_HOME/profiles/sdk-preset/` 目录。
-2. 将 [index.mjs](../plugins/dsh-balance/index.mjs) 复制为该目录下的 `ai-fairy-balance.mjs`。只需要这个文件，无额外 npm 依赖。它是可执行代码，请先审核。
+2. 将 [index.mjs](../integrations/deepseek-harness/balance-plugin/index.mjs) 复制为该目录下的 `ai-fairy-balance.mjs`。只需要这个文件，无额外 npm 依赖。它是可执行代码，请先审核。
 3. 在该配置的 `cordis.patch.yml` 顶层补丁列表中添加下方一项。保留已有条目，不要重复插入相同 ID。家目录的全局配置可能覆盖单个配置文件。
 
 ```yaml
@@ -39,12 +39,12 @@
 实现参照上游 master 的 [a27af8b](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc)。此提交是协议参考，尚未获得桌面版实测认证。
 
 - [SDK 预设](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/bundle/sdk-preset/README.md) 默认选择 standard。原生 chat 也允许网页搜索和抓取。每次操作创建私有临时目录，使用固定命令 `dsh --profile sdk-preset --patch ./ai-fairy.patch.yml` 覆盖本次进程的预设。临时补丁只为 chat 保留人设和 `allow: []` 的原生工具注册表，关闭对应的热重载、MCP 管理器和计划任务。避免将工作目录、已打开的会话或用户指定路径传入。
-- [本地检测模块](../src-tauri/src/adapters/dsh/guard.mjs) 等待 Loader 就绪，检查默认 chat 组合，取得 [预设作用域](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/preset/agent-preset-registry/src/index.ts)，读取有效工具列表后释放。以自定义 JSON-RPC 通知 `ai-fairy.capabilities` 汇报。官方 SDK 本身没有余额方法，此通知属于 AI Fairy 的扩展。有登录记录不等于服务端已验证。用户安装的其它 Host 插件可能改变实际行为，检测结果不能独立解锁聊天。
+- [本地检测模块](../src-tauri/src/adapters/runtimes/dsh/guard.mjs) 等待 Loader 就绪，检查默认 chat 组合，取得 [预设作用域](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/preset/agent-preset-registry/src/index.ts)，读取有效工具列表后释放。以自定义 JSON-RPC 通知 `ai-fairy.capabilities` 汇报。官方 SDK 本身没有余额方法，此通知属于 AI Fairy 的扩展。有登录记录不等于服务端已验证。用户安装的其它 Host 插件可能改变实际行为，检测结果不能独立解锁聊天。
 - [SDK 线协议](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/sdk/protocol/README.md) 使用逐行 JSON-RPC 2.0。握手固定请求账户路由与 `deepseek-v4-flash`，不向其它路由降级。仅当平台、精确 CLI 版本和运行时检查全部通过时，才以全新会话通过 `session/prompt` 传单个纯文本块。永不使用可执行斜杠命令的 `session/query` 或 `session/resume`。校验会话号、用户消息回执、助手文本、成功结束事件和 `session/wait` 后才返回最终文本。拒绝授权与交互请求。取消使用 `shutdown` 并回收这一轮的自建进程，无自动重发。DSH 自身的会话留存策略需要随具体安装版本复核。
 - [账户接口](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/docs/subsystems/account.md) 只使用安全状态和 `getBalance`。后者通过用户安装的插件调用，发送调用方版本、语言和时区偏移。所有访问均由 DSH 现有账户服务处理。
 
 ## 验证
 
-在项目根目录运行 `node --test plugins/dsh-balance/tests.mjs` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets dsh`。前者使用虚拟 Cordis 服务，后者使用合成协议及独立自建进程。测试不会启动真实 DSH 或发出推理请求。
+在项目根目录运行 `node --test integrations/deepseek-harness/balance-plugin/tests.mjs` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets dsh`。前者使用虚拟 Cordis 服务，后者使用合成协议及独立自建进程。测试不会启动真实 DSH 或发出推理请求。
 
 按[验收手册 A21](acceptance.md)分开记录无插件、错误供应商、未登录、刷新失败、三只并发、关闭余额、关闭 DSH 和卸载结果。另核对新会话、有效工具、网页访问、用户配置变化、会话留存和阻止执行斜杠命令。未验证时只能记录降级表现，不能宣称真实聊天通过。

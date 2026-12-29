@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defaults } from '../../profiles/model'
 import { QuotaPanel } from './QuotaPanel'
-import type { QuotaApi, Snapshot } from './api'
-import { historyFor, lifetime, remember } from './history'
+import type { QuotaApi, Snapshot } from '../../quota/api'
+import { historyFor, lifetime, remember } from '../../quota/history'
 
 const id = 'acct-' + 'e'.repeat(64)
 const other = 'acct-' + 'd'.repeat(64)

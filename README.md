@@ -86,7 +86,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | --- | --- |
 | [产品需求](docs/product.md) | 多只如何出现、如何选中、如何提醒、何时退场 |
 | [开发顺序](docs/roadmap.md) | 先做什么、各项依赖、哪些工作能并行、每个阶段如何交付 |
-| [技术决策](docs/architecture.md) | Tauri 2、Rust、React 和 TypeScript 如何分工，包体怎样控制 |
+| [工程目录与技术决策](docs/architecture.md#组件和数据归属) | 形象、桌面交互、衣柜、各家运行时与原生能力分别放在哪里 |
+| [统一额度适配器](docs/integrations.md#统一额度适配器) | 如何新增额度来源，何时需要安装 [DSH 余额插件](integrations/deepseek-harness/balance-plugin/README.md) |
 | [本机 AI 接入](docs/integrations.md) | 如何复用官方运行时，如何将聊天与工作区隔离 |
 | [双运行时联调](docs/dual-runtime-checks.md) | 真实 CLI、模拟账号和故障恢复的验证范围及复现命令 |
 | [平台兼容性](docs/desktop-compatibility.md) | 透明窗、兼容模式、找回入口与平台实测范围 |

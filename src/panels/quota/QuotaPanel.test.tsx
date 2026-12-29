@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defaults } from '../../profiles/model'
 import { QuotaPanel } from './QuotaPanel'
-import type { QuotaApi, QuotaItem, Snapshot } from './api'
+import type { QuotaApi, QuotaItem, Snapshot } from '../../quota/api'
 
 const account = 'acct-1234567890abcdef'
 const minute = 60_000

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocalVoices, voiceKey } from '../voice/speech'
 import { Wardrobe } from '../wardrobe/Wardrobe'
-import { Fairy } from '../pet/Fairy'
+import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
 import { dshPet, pets, type PetId } from '../preview/model'

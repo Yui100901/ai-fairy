@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { validWallet } from '../panels/quota/monitor'
-import type { QuotaApi, Snapshot } from '../panels/quota/api'
+import { validWallet } from '../quota/monitor'
+import type { QuotaApi, Snapshot } from '../quota/api'
 import type { Profile, Patch } from '../profiles/model'
 
 type Props = {

@@ -1,21 +1,19 @@
 //! Local CLI discovery and capability checks. The caller can select a runtime and the depth of the
 //! check, never an executable, working directory, protocol message or prompt.
-mod antigravity;
 pub(crate) mod bridge;
-pub(crate) mod claude_plan;
-mod codex;
 mod discovery;
-mod dsh;
-mod extra_plans;
+mod installations;
 pub(crate) mod locations;
-mod plan_cli;
-pub(crate) mod plans;
 mod protocol;
-mod providers;
+pub(crate) mod quota;
+mod runtimes;
 mod transport;
 pub(crate) mod watch;
 pub(crate) mod work;
+
 use ai_fairy::session::{self, Fault, Runtime};
+use quota::QuotaItem;
+use runtimes::{antigravity, codex, dsh};
 pub(crate) use transport::Processes;
 use transport::Query;
 #[cfg(test)]
@@ -319,18 +317,6 @@ impl From<Fault> for Check {
             _ => Self::Failed,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct QuotaItem {
-    id: String,
-    group: String,
-    window: String,
-    unit: &'static str,
-    currency: Option<String>,
-    remaining: Option<f64>,
-    reset_at: Option<u64>,
 }
 
 // F03 and F15 require real isolation evidence before enabling a build.
