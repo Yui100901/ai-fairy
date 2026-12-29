@@ -531,7 +531,13 @@ impl Packs {
         let (_, mut appearance) = write_mixed(root);
         let (mut doc, mut bin) = triangle();
         add_motion(&mut doc, &mut bin);
-        let mut pool = vec![json!({"clip":0,"inMs":100,"outMs":1200})];
+        let spec: &[u8] = if kind == "vrm" {
+            include_bytes!("../../../../../../schemas/picnic/vrm/bindings.json")
+        } else {
+            include_bytes!("../../../../../../schemas/picnic/glb/bindings.json")
+        };
+        let mut binding: serde_json::Value = serde_json::from_slice(spec).unwrap();
+        let pool = binding["picnic:bite"].as_array_mut().unwrap();
         if kind == "mixed" {
             pool.push(json!({"asset":"a"}));
         } else {
@@ -550,6 +556,7 @@ impl Packs {
             appearance["model"]["src"] = json!("figure.vrm");
             root.join("art/figure.vrm")
         } else {
+            doc["nodes"][0]["name"] = json!("hand");
             doc["asset"]["extras"] = json!({"author":"Fixture","allowRedistribution":true});
             root.join("art/figure.glb")
         };
@@ -560,14 +567,10 @@ impl Packs {
         fs::write(root.join("art/appearance.json"), appearance.to_string()).unwrap();
         fs::write(
             root.join("library.json"),
-            include_bytes!("../../../../../../schemas/ai-fairy-actions-v1.sample.json"),
+            include_bytes!("../../../../../../schemas/picnic/actions.json"),
         )
         .unwrap();
-        fs::write(
-            root.join("bindings.json"),
-            json!({"picnic:bite":pool}).to_string(),
-        )
-        .unwrap();
+        fs::write(root.join("bindings.json"), binding.to_string()).unwrap();
         let id = self.stage(root, Kind::Folder).unwrap().info.pack_id;
         self.finish(&id, true).unwrap();
         (id, bytes)
