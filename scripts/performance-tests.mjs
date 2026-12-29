@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { scenarios, summarize } from './performance.mjs'
+import './gpu-performance-tests.mjs'
 
 function fixtures() {
   return Object.fromEntries(scenarios.map(scenario => [scenario, {
@@ -141,4 +142,32 @@ test('PID ancestry, replacements and normalized CPU use synthetic Windows counte
     webViews: 2, started: 0, exited: 0 })
   assert.deepEqual(replaced, { ...stable, cpuPercent: null, started: 1, exited: 1 })
   assert.equal(rejected, true)
+})
+
+test('GPU sampler excludes foreign counters, detects PID reuse and leaves absent fields unmeasured', {
+  skip: !available && 'PowerShell unavailable',
+}, () => {
+  const result = ps(String.raw`
+    . ./measure-gpu-windows.ps1
+    $scope = @{ Owned = @{ 1 = @{ElapsedTime=2}; 2 = @{ElapsedTime=3} } }
+    $engines = @(
+        @{Name='pid_2_luid_0x0000_0x0042_phys_0_eng_1_engtype_3D';UtilizationPercentage=7}
+        @{Name='pid_1_luid_0x0000_0x0042_phys_0_eng_0_engtype_Copy';UtilizationPercentage=2}
+        @{Name='pid_20_luid_0x0000_0x0042_phys_0_eng_1_engtype_3D';UtilizationPercentage=85}
+    )
+    $memory = @(
+        @{Name='pid_2_luid_0x0000_0x0042_phys_0';DedicatedUsage=123;SharedUsage=456}
+        @{Name='pid_20_luid_0x0000_0x0042_phys_0';DedicatedUsage=800;SharedUsage=1000}
+    )
+    $measured = Measure-FairyGpu $scope $engines $memory
+    $missing = Measure-FairyGpu $scope @() @()
+    $other = @{ Owned = @{ 1 = @{ElapsedTime=2}; 2 = @{ElapsedTime=8} } }
+    $changed = Get-FairyGpuSample $scope $scope $other $measured 4
+    ConvertTo-Json -Compress -InputObject @($measured, $missing, $changed)
+  `)
+  assert.equal(result.status, 0, result.stderr)
+  const [measured, missing, changed] = JSON.parse(result.stdout)
+  assert.deepEqual(measured, { gpuProcesses: 2, maxProcessEnginePercent: 7, dedicatedBytes: 123, sharedBytes: 456 })
+  assert.deepEqual(missing, { gpuProcesses: null, maxProcessEnginePercent: null, dedicatedBytes: null, sharedBytes: null })
+  assert.deepEqual(changed, { status: 'process-changed' })
 })
