@@ -118,7 +118,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | macOS | `pnpm run package:dmg` |
 | Linux | `pnpm run package:deb` |
 
-[验证记录](docs/prototype.md)区分模拟测试、实际构建和需要真机复核的行为。推送 main 和提交 PR 时检查 Web、Linux 和 Windows。macOS 暂缓自动构建，可在 GitHub Actions 的 Desktop checks 手动运行。
+[验证记录](docs/prototype.md)区分模拟测试、实际构建和需要真机复核的行为。推送 main 和提交 PR 时检查 Web、Linux 和 Windows。macOS 暂缓自动构建，可在 GitHub Actions 的 Desktop checks 手动运行。手动运行默认构建 macOS，也可选择 [Windows 隔离验收包](docs/acceptance.md#构建-windows-验收包)。
 
 ## 发布节奏
 

@@ -1,8 +1,15 @@
 name: Desktop checks
 
 on:
-  # Manual runs exercise the macOS package separately from push and PR gates.
   workflow_dispatch:
+    inputs:
+      target:
+        description: Manual package (no release)
+        type: choice
+        default: macos
+        options:
+          - macos
+          - windows-qa
   pull_request:
   push:
     branches: [main]
@@ -12,8 +19,8 @@ permissions:
 
 concurrency:
   # Re-running an older PR commit must not cancel the current head.
-  # Keep the original group for main and manual packaging.
-  group: desktop-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && (github.run_attempt == '1' && '-current' || format('-retry-{0}', github.run_id)) || '' }}
+  # A long-running QA build must survive the next push to main.
+  group: desktop-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-manual-{0}', inputs.target) || '' }}${{ github.event_name == 'pull_request' && (github.run_attempt == '1' && '-current' || format('-retry-{0}', github.run_id)) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -47,7 +54,9 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(github.event_name == 'workflow_dispatch'
-            && '[{"os":"macos-15","format":"dmg"}]'
+            && (inputs.target == 'windows-qa'
+              && '[{"os":"windows-2022","format":"nsis","qa":true}]'
+              || '[{"os":"macos-15","format":"dmg"}]')
             || '[{"os":"ubuntu-24.04","format":"deb"},{"os":"windows-2022","format":"nsis"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -87,6 +96,10 @@ jobs:
         shell: bash
         run: rm -rf src-tauri/target/release/bundle
       - run: pnpm run package:${{ matrix.format }}
+        if: matrix.qa != true
+      - name: Build a separate Windows acceptance installer
+        if: github.event_name == 'workflow_dispatch' && matrix.qa == true
+        run: pnpm run package:nsis:qa
       - name: Check the isolated Windows host and the bundled export template
         if: runner.os == 'Windows'
         run: |
@@ -97,7 +110,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: needs.web.outputs.tag != '' || github.event_name == 'workflow_dispatch'
         with:
-          name: installer-${{ matrix.format }}
+          name: installer-${{ matrix.format }}${{ matrix.qa == true && '-qa' || '' }}
           if-no-files-found: error
           retention-days: 5
           path: |
