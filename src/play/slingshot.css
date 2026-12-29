@@ -1,0 +1,22 @@
+.sling-board {
+  position: relative; isolation: isolate; overflow: hidden; width: 100%; border-radius: 20px;
+  background: radial-gradient(ellipse 88% 32% at 50% 100%, #c0e6d4 95%, transparent 96%),
+    linear-gradient(150deg, #cdf3ee, #fff6d7);
+}
+.sling-receiver { position: absolute; top: 32%; width: 23%; transform: translateX(-50%); }
+.sling-receiver canvas { width: 100% !important; height: auto !important; }
+.sling-paper, .sling-guide, .sling-ring { position: absolute; transform: translate(-50%, -50%); }
+.sling-paper {
+  width: max(32px, 7.4%); aspect-ratio: 1; touch-action: none; cursor: grab;
+  display: grid; place-items: center; border-radius: 50%;
+}
+.sling-paper::after {
+  content: ""; width: 85%; height: 85%; border: 1px solid #b98c45; border-radius: 52% 65% 41% 52%;
+  box-shadow: 1px 5px 6px #8e643128;
+  background: conic-gradient(from 80deg at 47% 58%, white, #ecc87e 26%, #fff9d4 26%, #f3d794 50%, white 50%, #ffebb9 70%, white 70%);
+}
+.sling-guide { border-radius: 50%; width: 1.4%; aspect-ratio: 1; background: #26776e; opacity: .7; }
+.sling-ring { border: 2px dashed #7fa199; border-radius: 50%; width: 8%; aspect-ratio: 1; }
+.sling-board[data-phase=pull] .sling-paper { cursor: grabbing; }
+.sling-board[data-phase=flight] .sling-paper { cursor: pointer; }
+.sling-board .sling-paper:disabled { opacity: 1; cursor: default; }
