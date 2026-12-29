@@ -350,3 +350,52 @@ fn solo_ai_preset_has_no_author_service_material_or_implicit_grants() {
         assert!(!document.contains(name));
     }
 }
+
+#[test]
+fn solo_full_template_has_no_login_permission_in_the_archive() {
+    let root = tempdir().unwrap();
+    let profiles = crate::core::Profiles::open(root.path().into());
+    let packs = Packs::new(root.path().into());
+    let mut input = options();
+    input.preset = Some("full".into());
+    let job = Request {
+        input,
+        icon: icon::Choice::Default,
+        picked: None,
+        release: "1".repeat(32),
+    };
+    let (bundle, review) = job.prepare(&profiles, &packs).unwrap();
+    let manifest = &bundle.manifest;
+    for name in [
+        "follow",
+        "autoStart",
+        "work",
+        "quota",
+        "chat",
+        "memory",
+        "networkVoice",
+    ] {
+        assert!(manifest.required.iter().any(|f| f == name));
+    }
+    assert!(review.review.report.missing_optional.is_empty());
+    assert!(manifest
+        .effective(CAPABILITIES, &[])
+        .unwrap()
+        .iter()
+        .all(|f| matches!(*f, "play" | "audio")));
+    let text = serde_json::to_string(manifest).unwrap();
+    for field in [
+        "accountRef",
+        "grant",
+        "runtimePath",
+        "programPath",
+        "workCode",
+        "authToken",
+        "credential",
+        "sessionId",
+        "wallet",
+        "login-location",
+    ] {
+        assert!(!text.contains(field));
+    }
+}

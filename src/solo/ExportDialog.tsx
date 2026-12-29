@@ -76,7 +76,7 @@ function Inspect({ preview, template }: { preview: Preview; template: Template }
   const lines = (modules['lines.json'] as { lines?: { audio?: string }[] } | undefined)?.lines ?? []
   return <section className="solo-review" aria-label="成品清单">
     <header><strong>{preview.fileName}</strong><span>约 {bytes(template.bytes + report.payloadBytes)}</span></header>
-    <p>{manifest.preset === 'ai' ? 'AI 桌宠' : '纯桌宠'} · {pet.name} · v{manifest.edition} · {pet.model ? '含三维模型' : pet.pack ? '二维形象' : '内置形象'} · {media.length} 个媒体文件</p>
+    <p>{{ full: '完整独立版', ai: 'AI 桌宠', offline: '纯桌宠' }[manifest.preset]} · {pet.name} · v{manifest.edition} · {pet.model ? '含三维模型' : pet.pack ? '二维形象' : '内置形象'} · {media.length} 个媒体文件</p>
     <p>{lines.length} 句台词 · {lines.filter(line => line.audio).length} 句带原音 · {pet.persona ? '附公开人设' : '无人设'} · {pet.behavior ? '附行为规则' : '默认行为'}</p>
     <p>动作 · {actions ? Object.keys(actions).join('、') || '模型动画' : '内置动作'}<br />
       快捷入口 · {pet.shortcuts.join('、') || '无'}</p>
@@ -230,7 +230,9 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
             <label><input type="radio" name="preset" checked={input.preset === 'ai'}
               disabled={!['chat', 'memory', 'networkVoice'].every(feature => template?.capabilities.some(c => c === feature))}
               onChange={() => patch({ preset: 'ai' })} />AI 桌宠 · 聊天、记忆与语音，需接收方配置服务</label>
-            <label><input type="radio" name="preset" disabled />完整独立版 · 另含跟随与工作状态，需接收方授权</label>
+            <label><input type="radio" name="preset" checked={input.preset === 'full'}
+              disabled={!['chat', 'memory', 'networkVoice', 'follow', 'autoStart', 'quota', 'work'].every(feature => template?.capabilities.some(c => c === feature))}
+              onChange={() => patch({ preset: 'full' })} />完整独立版 · 另含跟随、登录启动、额度及工作状态，需接收方授权</label>
             <small>本机朗读需在设置中开启。聊天、记忆及联网语音初始关闭，接收者单独配置和授权。</small>
           </fieldset>
           <div className="solo-choices">{(Object.keys(options) as (keyof typeof options)[]).map(key =>

@@ -17,7 +17,7 @@ import type { FollowApi } from './profiles/useFollow'
 export interface Desktop {
   shortcut?(key: string, revision: number): Promise<CatalogItem>
   resolveSingle?: SingleResolver
-  solo?: { visual: Visual; exit(): Promise<void> }
+  solo?: { visual: Visual; quota?: boolean; exit(): Promise<void> }
   life?: boolean
   welcome?: boolean
   status?: () => Promise<{

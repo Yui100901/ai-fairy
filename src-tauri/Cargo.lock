@@ -63,6 +63,7 @@ name = "ai-fairy"
 version = "0.3.0-dev.0"
 dependencies = [
  "aes-gcm",
+ "auto-launch",
  "base64 0.22.1",
  "flate2",
  "getrandom 0.4.4",

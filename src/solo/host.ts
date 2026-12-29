@@ -9,10 +9,12 @@ import type { Desktop } from '../desktop'
 import type { Group, Profile } from '../profiles/model'
 import { bindSoloChannels } from '../runtime/channel'
 import { readSolo, type SoloManifest } from './manifest'
+import type { Surface } from './links'
 
 export interface Info {
   manifest: SoloManifest
   services?: boolean
+  links?: Surface
   content?: {
     persona?: Persona | null; autoLines?: number
     packId?: string | null; model?: ModelInfo; hasFlat: boolean; view?: unknown

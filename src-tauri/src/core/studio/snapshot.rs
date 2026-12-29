@@ -216,12 +216,23 @@ impl Profiles {
         let preset = input.preset.as_deref().unwrap_or("offline");
         let required = match preset {
             "offline" => vec!["play".into()],
-            "ai" => vec![
-                "play".into(),
-                "chat".into(),
-                "memory".into(),
-                "networkVoice".into(),
-            ],
+            "ai" | "full" => {
+                let mut features = vec![
+                    "play".into(),
+                    "chat".into(),
+                    "memory".into(),
+                    "networkVoice".into(),
+                ];
+                if preset == "full" {
+                    features.extend([
+                        "follow".into(),
+                        "autoStart".into(),
+                        "work".into(),
+                        "quota".into(),
+                    ]);
+                }
+                features
+            }
             _ => return Err("当前模板不支持此预设。".into()),
         };
         let manifest = Manifest {

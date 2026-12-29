@@ -35,4 +35,4 @@ codecs!(
 pub use packs::recipient;
 
 #[cfg(all(feature = "solo-host", not(test)))]
-pub use crate::core::recipient_services;
+pub use crate::core::{recipient_links, recipient_services};

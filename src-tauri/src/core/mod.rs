@@ -5,6 +5,9 @@ pub(crate) mod roster;
 pub(crate) use roster::{PetId, Provider};
 #[cfg(any(test, feature = "solo-host"))]
 #[allow(dead_code)]
+pub mod recipient_links;
+#[cfg(any(test, feature = "solo-host"))]
+#[allow(dead_code)]
 pub mod recipient_services;
 pub(crate) mod shortcut;
 pub mod solo_export;

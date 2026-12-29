@@ -26,6 +26,7 @@ png = "0.18"
 sha2 = "0.11"
 
 [dependencies]
+auto-launch = "0.6.1"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["alloc", "aes"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
 tauri = { version = "2.12.1", features = [] }

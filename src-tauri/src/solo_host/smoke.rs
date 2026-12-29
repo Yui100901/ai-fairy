@@ -42,6 +42,9 @@ fn exercise(app: &AppHandle) -> Result {
             let script = if host.manifest.preset == "offline" {
                 r#"if (document.querySelector('.solo-services') && !document.querySelector('.chat-panel') && !document.querySelector('.solo-services input:checked'))
                     document.querySelector('[aria-label="分身数量"] button:last-child')?.click()"#
+            } else if host.manifest.preset == "full" {
+                r#"if(document.querySelector('.solo-links [data-grants="none"]') && !document.querySelector('.solo-services') && !document.querySelector('.solo-links input:checked'))
+                    document.querySelector('[aria-label="分身数量"] button:last-child')?.click()"#
             } else {
                 r#"(() => {
                     const controls=document.querySelector('.solo-services')
@@ -91,6 +94,14 @@ fn windows_offline_webview() {
         .ok()
         .filter(|s| matches!(s.as_str(), "ai" | "full"))
     {
+        if edition == "full" {
+            manifest.manifest.required.extend([
+                "follow".into(),
+                "autoStart".into(),
+                "quota".into(),
+                "work".into(),
+            ]);
+        }
         manifest.manifest.preset = edition;
         manifest
             .manifest

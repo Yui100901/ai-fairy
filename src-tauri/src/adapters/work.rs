@@ -163,6 +163,40 @@ impl Drop for Inbox {
     }
 }
 
+/// A single receiver, owned by this release's native grant. The bridge
+/// code is only ever shown to its settings window.
+#[cfg(any(test, feature = "solo-host"))]
+#[allow(dead_code)]
+pub(crate) struct SoloWork {
+    pub(crate) code: String,
+    pub(crate) runtime: Runtime,
+    pub(crate) generation: u64,
+    inbox: Inbox,
+}
+#[cfg(any(test, feature = "solo-host"))]
+#[allow(dead_code)]
+impl SoloWork {
+    pub(crate) fn new(pet_id: &str, runtime: Runtime, generation: u64) -> Result<Self> {
+        let (code, inbox) = Inbox::new(Target {
+            pet_id: pet_id.to_owned(),
+            runtime: Some(runtime),
+            generation,
+            account_ref: None,
+            session_id: None,
+            direct: None,
+        })?;
+        Ok(Self {
+            code,
+            inbox,
+            runtime,
+            generation,
+        })
+    }
+    pub(crate) fn read(&self) -> Result<Vec<Signal>> {
+        self.inbox.take()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Work(Mutex<HashMap<String, Inbox>>);
 

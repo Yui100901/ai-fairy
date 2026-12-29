@@ -243,11 +243,31 @@ it('preflights a separate AI choice only on a template providing all of its serv
   await click('导出独立程序')
   await review()
   await next()
+  expect(screen.getByLabelText(/完整独立版/).hasAttribute('disabled')).toBe(true)
   const ai = screen.getByLabelText(/AI 桌宠/) as HTMLInputElement
   expect(ai.disabled).toBe(false)
   expect(ai.checked).toBe(false)
   fireEvent.click(ai)
   await review()
   expect(base.review.mock.calls.at(-1)?.[0].preset).toBe('ai')
+  expect(base.save).not.toHaveBeenCalled()
+})
+
+it('preflights a full edition only with all receiver-side capabilities and no local grants', async () => {
+  const base = api()
+  const solo: SoloApi = { ...base, template: async () => ({ ...await base.template(),
+    capabilities: ['play', 'chat', 'memory', 'networkVoice', 'follow', 'work', 'quota', 'autoStart'] }) }
+  await act(async () => { render(<BlankHouse solo={solo} />) })
+  await click('应用与导出')
+  await click('导出独立程序')
+  await review()
+  await next()
+  const control = screen.getByLabelText(/完整独立版/) as HTMLInputElement
+  expect(control.disabled || control.checked).toBe(false)
+  fireEvent.click(control)
+  await review()
+  const input = base.review.mock.calls.at(-1)?.[0]
+  expect(input?.preset).toBe('full')
+  expect(JSON.stringify(input)).not.toMatch(/workCode|programPath|accountRef|autostart|grants/i)
   expect(base.save).not.toHaveBeenCalled()
 })

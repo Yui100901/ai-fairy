@@ -53,6 +53,23 @@ fn solo_edition_command_routes_and_first_open_are_closed_by_default() {
             assert_eq!(a.features.accepts(command), edition != "offline")
         }
         assert!(a.features.accepts("save_tts"));
+        for command in [
+            "solo_services",
+            "send_chat",
+            "test_chat",
+            "solo_voice",
+            "edit_private",
+            "synthesize_tts",
+        ] {
+            assert_eq!(
+                a.features.permitted(command, || false),
+                edition != "full" && a.features.accepts(command)
+            );
+            assert_eq!(
+                a.features.permitted(command, || true),
+                a.features.accepts(command)
+            );
+        }
         let dir = tempdir().unwrap();
         let profiles = profiles(dir.path().into(), &manifest, &a).unwrap();
         let store = profiles.store().unwrap();

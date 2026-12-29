@@ -18,6 +18,7 @@ mod tray;
 mod windows;
 
 use ai_fairy::recipient::{Content, Summary};
+use ai_fairy::recipient_links as links;
 use ai_fairy::recipient_services::{self as services, View};
 use ai_fairy::solo::{
     content::Bundle,
@@ -73,6 +74,8 @@ struct Initial {
     info: Info,
     content: Summary,
     services: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    links: Option<links::Surface>,
 }
 
 #[tauri::command]
@@ -83,7 +86,9 @@ fn solo_info(window: WebviewWindow) -> Result<Initial> {
     Ok(Initial {
         info,
         content: host.content.clone(),
-        services: host.services,
+        services: host.services
+            && (host.manifest.preset != "full" || links::chat_enabled(window.app_handle())),
+        links: links::surface(window.app_handle()),
     })
 }
 
@@ -152,6 +157,14 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
         Some((view, audible))
     })
     .is_ok();
+    let _ = links::install(app, &instance, &bundle.manifest, |w| {
+        let view = match owner(w).ok()? {
+            Role::Pet => View::Pet,
+            Role::Settings => View::Settings,
+        };
+        let shown = w.state::<Host>().session().shown;
+        Some((view, shown))
+    });
     app.manage(media::Media::new(media));
     app.manage(platform::Platform::startup());
     app.manage(input::Masks::default());
@@ -219,7 +232,7 @@ fn embedded() -> Result<(Bundle, Scope)> {
 
 fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
-        .invoke_handler(services::handler(tauri::generate_handler![
+        .invoke_handler(links::handler(services::handler(tauri::generate_handler![
             solo_info,
             solo_status,
             solo_action,
@@ -234,7 +247,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             media::read_pack_strip,
             media::read_pack_media,
             media::read_pack_model
-        ]))
+        ])))
         .on_window_event(|w, event| {
             let app = w.app_handle();
             if !matches!(event, WindowEvent::Destroyed) {
@@ -309,6 +322,7 @@ fn main() {
                 let _ = windows::action(app, Action::Show);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                links::close(app);
                 services::close(app, true);
                 if let Some(host) = app.try_state::<Host>() {
                     host.closing.store(true, Ordering::Release);

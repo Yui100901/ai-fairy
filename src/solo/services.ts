@@ -36,10 +36,11 @@ function overlay(state: Info, saved?: Profile): Profile {
 export function useServices(state: Info) {
   const features = services(state)
   const enabled = state.services === true && features.available
-  const [slot, set] = useState<Snapshot>()
+  const [saved, set] = useState<Snapshot>()
+  const slot = enabled ? saved : undefined
   const [failed, fail] = useState(false)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) { set(undefined); fail(false); return }
     let active = true
     let serial = 0
     const refresh = () => {
