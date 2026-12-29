@@ -35,3 +35,7 @@ M01/M02 静止边界为 x −0.45 至 0.45，y −0.35 至 0.65，z −0.2 至 0
 上述反例用于原生导入阶段，均不应发布安装副本。生成器测试只校验样例结构和预期，实际拒绝由 #144 的原生验证完成。按[格式约定](model-format.md)核对资源和引用。按[采样协议](gpu-measurement.md)以 M08、M01、M05、M09 分别测 image、glb-static、glb-animated、vrm。同机双宠与分身复用同一份 M05。Web CI 不提供真实桌面 GPU 或窗口穿透结果。
 
 2026-12-29 在临时目录用 glTF Validator 对 M01、M02、M03 的 glTF 基础数据分别得到 0 错误和 0 警告。该工具不校验 VRM 扩展。另以 three 0.188.0 和 three-vrm 3.7.0 在 Node 中解析，识别四个实际片段及其时长、Block Pilot 和 happy。加载器为无名片段补上 animation_3，界面应以原始序号区分。此记录只覆盖解码，不代表实机绘制。
+
+## 原生交叉验证
+
+安装 Rust 和项目构建依赖后，在根目录执行 `cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets offline_matrix_agrees_with_native_inspection`。原生测试在独立临时目录里调用同一生成器，经正式声明与二进制检查核对 M01–09 的格式、片段和表情，以及 E01–07 的拒绝结果。测试结束自动移除临时目录。此步骤不操作文件选择器、不写入用户安装目录。

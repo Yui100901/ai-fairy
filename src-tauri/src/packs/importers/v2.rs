@@ -77,7 +77,12 @@ pub(super) fn load(root: &Path, data: Value, pack: &mut PackSpec) -> Result<(), 
                     }
                     // Never install a mixed package as plain 2D before binary
                     // validation, storage and authorized playback are available.
-                    if avatar::declaration(dir, &module)?.1.is_some() {
+                    if let Some(model) = avatar::declaration(dir, &module)?.1 {
+                        let bytes = crate::packs::decode::bytes(
+                            &child(dir, &model.src)?,
+                            avatar::glb::MAX_FILE,
+                        )?;
+                        avatar::glb::inspect(&bytes, &model).map_err(|e| format!("model · {e}"))?;
                         return Err("model · 当前版本尚未接通模型导入。".into());
                     }
                     pack.appearance_file = format!("{file} · appearance");
