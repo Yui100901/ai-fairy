@@ -146,6 +146,16 @@ impl Dock {
     }
 }
 
+// Only a finished two-party segment may trigger a visit in the workbench.
+#[derive(Clone, Serialize)]
+struct Encounter {
+    ids: [String; 2],
+    interaction: u64,
+    segment: u8,
+    #[serde(skip)]
+    book_changed: bool,
+}
+
 struct Travel {
     labels: Vec<String>,
     kind: Kind,
@@ -258,7 +268,7 @@ impl State {
         now: u64,
         member: &Member,
         sample: &Sample,
-    ) -> (Option<Travel>, bool) {
+    ) -> (Option<Travel>, Option<Encounter>) {
         let id = &member.id;
         self.samples.insert(id.clone(), member.clone());
         let was = self.engine.scene().and_then(|s| s.start);
@@ -293,7 +303,7 @@ impl State {
             self.engine.clear();
             self.moving = None;
         }
-        let mut changed = false;
+        let mut changed = None;
         if self.config.mode != Mode::Off
             && (now >= self.next_tick || self.engine.scene().is_some() || was.is_some())
         {
@@ -319,7 +329,12 @@ impl State {
             if let Some(s) = self.engine.tick(now, self.config.mode, &members, |a, b| {
                 affinity(book, clock, memory, a, b)
             }) {
-                changed = self.settle(s, clock);
+                changed = Some(Encounter {
+                    ids: s.ids.clone(),
+                    interaction: s.interaction,
+                    segment: s.segment,
+                    book_changed: self.settle(s, clock),
+                });
             }
         }
         let scene = self.engine.scene();
@@ -473,8 +488,15 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             }
         }
     }
-    if changed {
-        let _ = app.emit_to(MAIN, "partners-changed", ());
+    if let Some(encounter) = changed {
+        if encounter.book_changed {
+            let _ = app.emit_to(MAIN, "partners-changed", ());
+        }
+        if app.get_webview_window(MAIN).is_some_and(|room| {
+            room.is_visible().unwrap_or(false) && !room.is_minimized().unwrap_or(true)
+        }) {
+            let _ = app.emit_to(MAIN, "trip-encounter", encounter);
+        }
     }
     let activity = if prefs.desktop_rhythm && !reduce && !member.busy && !moving {
         super::rhythm::activity(app)
@@ -604,6 +626,19 @@ mod tests {
         assert!(dock.observe(2440, (20., 0.), (0., 0.)));
         assert!(dock.observe(2540, (30., 0.), (0., 0.)));
         assert!(!dock.observe(2640, (30., 0.), (0., 0.)));
+    }
+    #[test]
+    fn travel_receipts_send_only_the_pair_and_completed_segment() {
+        let receipt = Encounter {
+            ids: ["a".into(), "b".into()],
+            interaction: 32,
+            segment: 1,
+            book_changed: true,
+        };
+        assert_eq!(
+            serde_json::to_value(receipt).unwrap(),
+            serde_json::json!({"ids": ["a", "b"], "interaction": 32, "segment": 1})
+        );
     }
     #[test]
     fn greetings_and_spectators_are_not_cooperation() {

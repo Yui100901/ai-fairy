@@ -36,6 +36,7 @@ import { Slingshot } from './play/Slingshot'
 import { Gathering } from './play/Gathering'
 import { DuetStage } from './play/DuetStage'
 import { Welcome } from './play/Welcome'
+import { useTravel } from './travel/Travel'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
 import { Diagnostics } from './diagnostics/Diagnostics'
@@ -304,6 +305,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
     muted: muted || !!paper.ball || !!playPanel || duetOpen, busy: busy || profiles.loading || packs.loading,
   })
+  const travel = useTravel({
+    roster, open: windows.open, enabled: canEdit, desktop: !!host?.life, settings: life.value,
+    busy: muted || busy || !!paper.ball || !!playPanel, blocked: [...occupied, ...blocked, ...Object.keys(lines.cues)],
+  })
   return (
     <main className="workbench">
       <header>
@@ -357,7 +362,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <section className="room" aria-label="我的精灵">
         {pets.map(pet => (
           <PetCard label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
-            cue={lines.cues[pet.id]} onHead={() => lines.trigger(pet.id, 'head')}
+            cue={lines.cues[pet.id] ?? travel.cue(pet.id)} onHead={() => lines.trigger(pet.id, 'head')}
             balance={balance(pet)}
             listening={receiving === pet.id} preview={previews[pet.id]!} paper={paper.cue(pet.id)}
             onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined :
@@ -405,6 +410,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             return true
           }} />
         {canEdit && <WorkPanel pets={pets} epochs={access.epochs} change={work.change} />}
+        {travel.panel}
       </div>
       <div id="general" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>通用设置</h2>}
