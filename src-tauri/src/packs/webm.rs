@@ -1,6 +1,7 @@
 //! Bounded WebM track separation. Keep compressed video blocks (including
 //! BlockAdditions carrying alpha) intact. Never hand an audio decoder or
 //! unrelated attachments, scripts, indexes or tags to the video element.
+use super::MAX_MEDIA;
 const INVALID: &str = "WebM 文件损坏或结构不受支持";
 type Result<T> = std::result::Result<T, &'static str>;
 const SEGMENT: u64 = 0x18538067;
@@ -79,6 +80,7 @@ struct Track {
     number: u64,
     content: Vec<u8>,
     blocks: usize,
+    max_ticks: u64,
 }
 
 impl Track {
@@ -86,6 +88,7 @@ impl Track {
         for element in segment.iter().filter(|entry| entry.id == CLUSTER) {
             let fields = elements(element.data)?;
             let start = self.blocks;
+            let timestamp = unsigned(field(&fields, 0xe7)?)?;
             let mut cluster = Vec::new();
             for field in &fields {
                 if field.id == 0xe7 {
@@ -93,9 +96,17 @@ impl Track {
                 }
             }
             for entry in fields {
-                let block = match entry.id {
-                    0xa3 => entry.data,
-                    0xa0 => field(&elements(entry.data)?, 0xa1)?,
+                let (block, duration) = match entry.id {
+                    0xa3 => (entry.data, 0),
+                    0xa0 => {
+                        let fields = elements(entry.data)?;
+                        let duration = if fields.iter().any(|e| e.id == 0x9b) {
+                            unsigned(field(&fields, 0x9b)?)?
+                        } else {
+                            0
+                        };
+                        (field(&fields, 0xa1)?, duration)
+                    }
                     _ => continue,
                 };
                 let (number, bytes) = vint(block, false)?;
@@ -104,6 +115,13 @@ impl Track {
                 }
                 if block.len() <= bytes + 3 {
                     return Err(INVALID);
+                }
+                // Duration is optional and can understate the actual timeline.
+                // Relative block timecodes are signed, including codec preroll.
+                let offset = i16::from_be_bytes([block[bytes], block[bytes + 1]]);
+                let end = i128::from(timestamp) + i128::from(offset) + i128::from(duration);
+                if end > i128::from(self.max_ticks) {
+                    return Err("音视频轨道时长超过 120 秒");
                 }
                 self.blocks += 1;
                 if self.blocks > 7200 {
@@ -121,10 +139,14 @@ impl Track {
         Ok(())
     }
 
-    fn output(self, header: &[u8]) -> Vec<u8> {
+    fn output(mut self, header: &[u8], segment: &[Element<'_>]) -> Result<Vec<u8>> {
+        self.assemble(segment)?;
+        if (header.len() + 8 + self.content.len()) as u64 > MAX_MEDIA {
+            return Err("单条轨道超过 16 MiB");
+        }
         let mut output = header.to_owned();
         group(&mut output, SEGMENT, &self.content);
-        output
+        Ok(output)
     }
 }
 
@@ -134,7 +156,19 @@ pub(super) struct Media {
     pub muted: bool,
 }
 
-pub(super) fn split(data: &[u8]) -> Result<Media> {
+struct Container<'a> {
+    header: &'a [u8],
+    segment: Vec<Element<'a>>,
+    video: Option<Track>,
+    audio: Option<Track>,
+    has_audio: bool,
+    track_count: usize,
+}
+
+fn parse(data: &[u8]) -> Result<Container<'_>> {
+    if data.len() as u64 > MAX_MEDIA {
+        return Err("WebM 文件超过 16 MiB");
+    }
     let top = elements(data)?;
     let header = top.first().filter(|e| e.id == 0x1a45dfa3).ok_or(INVALID)?;
     if header.data.len() > 1024 || field(&elements(header.data)?, 0x4282)? != b"webm" {
@@ -147,6 +181,12 @@ pub(super) fn split(data: &[u8]) -> Result<Media> {
         return Err(INVALID);
     }
     let info = elements(metadata)?;
+    let scale = if info.iter().any(|e| e.id == 0x2ad7b1) {
+        unsigned(field(&info, 0x2ad7b1)?)?
+    } else {
+        1_000_000
+    };
+    let max_ticks = 120_000_000_000_u64.checked_div(scale).ok_or(INVALID)?;
     if info.iter().any(|e| e.id == 0x4489) {
         let ticks = match field(&info, 0x4489)? {
             bytes if bytes.len() == 4 => {
@@ -154,14 +194,9 @@ pub(super) fn split(data: &[u8]) -> Result<Media> {
             }
             bytes => f64::from_be_bytes(bytes.try_into().map_err(|_| INVALID)?),
         };
-        let scale = if info.iter().any(|e| e.id == 0x2ad7b1) {
-            unsigned(field(&info, 0x2ad7b1)?)?
-        } else {
-            1_000_000
-        };
         let seconds = ticks * scale as f64 / 1_000_000_000.0;
         if !seconds.is_finite() || seconds <= 0.0 || seconds > 120.0 {
-            return Err("视频时长无效或超过 120 秒");
+            return Err("音视频时长无效或超过 120 秒");
         }
     }
     let timing: Vec<u8> = info
@@ -187,6 +222,7 @@ pub(super) fn split(data: &[u8]) -> Result<Media> {
             number,
             content,
             blocks: 0,
+            max_ticks,
         };
         match unsigned(field(&track, 0x83)?)? {
             1 => {
@@ -213,15 +249,43 @@ pub(super) fn split(data: &[u8]) -> Result<Media> {
             _ => {}
         }
     }
-    let mut video = video.ok_or("WebM 缺少画面轨道")?;
-    video.assemble(&segment)?;
-    let audio = audio.and_then(|mut stream| {
-        stream.assemble(&segment).ok()?;
-        Some(stream.output(header.raw))
-    });
+    Ok(Container {
+        header: header.raw,
+        segment,
+        video,
+        audio,
+        has_audio,
+        track_count: numbers.len(),
+    })
+}
+
+/// A declared external sound is a single pure audio file. Reject mixed
+/// containers instead of silently selecting a track from an unrelated video.
+pub(super) fn audio(data: &[u8]) -> Result<Vec<u8>> {
+    const REQUIRED: &str = "请使用仅含单路 Opus 或 Vorbis 音轨的 WebM 文件";
+    let media = parse(data)?;
+    if media.track_count != 1 || media.video.is_some() {
+        return Err(REQUIRED);
+    }
+    media
+        .audio
+        .ok_or(REQUIRED)?
+        .output(media.header, &media.segment)
+}
+
+pub(super) fn split(data: &[u8]) -> Result<Media> {
+    let media = parse(data)?;
+    let video = media
+        .video
+        .ok_or("WebM 缺少画面轨道")?
+        .output(media.header, &media.segment)?;
+    // Existing dsh packages remain playable if their embedded sound is broken.
+    let audio = media
+        .audio
+        .and_then(|track| track.output(media.header, &media.segment).ok());
     Ok(Media {
-        video: video.output(header.raw),
-        muted: has_audio && audio.is_none(),
+        video,
+        muted: media.has_audio && audio.is_none(),
         audio,
     })
 }

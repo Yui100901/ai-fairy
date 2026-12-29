@@ -1,38 +1,74 @@
-// Deterministic, synthetic 12-frame sheet for A20. No artist assets required.
+// Deterministic fixtures generated outside the repository. Default: A20 AboutMe.
+// node scripts/generate-test-pack.mjs [--fairy] [existing-output-directory]
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
+import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
 
+const { values, positionals } = parseArgs({
+  options: { fairy: { type: 'boolean' } }, allowPositionals: true,
+})
+if (positionals.length > 1) throw Error('仅支持一个输出目录')
 const project = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'))
-const parent = realpathSync(process.argv[2] ?? tmpdir())
+const parent = realpathSync(positionals[0] ?? tmpdir())
 const rel = relative(project, parent)
 if (!isAbsolute(rel) && rel.split(sep)[0] !== '..') throw Error('请选择仓库外的临时目录')
-const folder = mkdtempSync(join(parent, 'fairy-12fps-'))
-const width = 1024, height = 768, stride = 1 + width * 4
-const rows = Buffer.alloc(height * stride)
-for (let y = 0; y < height; y++) {
-  for (let x = 0; x < width; x++) {
-    const frame = (y >> 8) * 4 + (x >> 8)
-    const dx = (x % 256) - 128, dy = (y % 256) - 128 - Math.round(18 * Math.sin(frame * Math.PI / 6))
-    if (dx * dx + dy * dy < 96 ** 2) rows.writeUInt32BE(0x43bda1ff, y * stride + 1 + 4 * x)
-  }
-}
+const folder = mkdtempSync(join(parent, values.fairy ? 'fairy-mixed-' : 'fairy-12fps-'))
+
 function uint(n) { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b }
 function chunk(name, payload) {
   const data = Buffer.concat([Buffer.from(name), payload])
   return Buffer.concat([uint(payload.length), data, uint(crc32(data))])
 }
-writeFileSync(join(folder, 'sheet.png'), Buffer.concat([
-  Buffer.from([137,80,78,71,13,10,26,10]),
-  chunk('IHDR', Buffer.concat([uint(width), uint(height), Buffer.from([8,6,0,0,0])])),
-  chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0)),
-]))
-writeFileSync(join(folder, 'manifest.json'), JSON.stringify({
-  name: 'AI Fairy 12 fps', idleAnimationId: 'rest',
-  animations: [{ id: 'rest', sources: { webp: 'sheet.png' }, spritesheet: {
-    frameWidth: 256, frameHeight: 256, rows: 3, columns: 4, frameCount: 12, fps: 12,
-  } }],
-}))
+function png(file, width, height, pixel) {
+  const stride = 1 + width * 4
+  const rows = Buffer.alloc(height * stride)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      rows.writeUInt32BE(pixel(x, y), y * stride + 1 + 4 * x)
+    }
+  }
+  writeFileSync(join(folder, file), Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', Buffer.concat([uint(width), uint(height), Buffer.from([8, 6, 0, 0, 0])])),
+    chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0)),
+  ]))
+}
+
+const spritesheet = { frameWidth: 256, frameHeight: 256, rows: 3, columns: 4, frameCount: 12, fps: 12 }
+png('sheet.png', 1024, 768, (x, y) => {
+  const frame = (y >> 8) * 4 + (x >> 8)
+  const dx = (x % 256) - 128, dy = (y % 256) - 128 - Math.round(18 * Math.sin(frame * Math.PI / 6))
+  return dx * dx + dy * dy < 96 ** 2 ? 0x43bda1ff : 0
+})
+
+if (values.fairy) {
+  png('portrait.png', 256, 256, (x, y) => {
+    const dx = Math.abs(x - 128), dy = y - 128
+    if (dx * dx + dy * dy >= 96 ** 2) return 0
+    if ((dx - 32) ** 2 + (dy + 12) ** 2 < 8 ** 2) return 0x512d3eff
+    if (dx < 20 && Math.abs(dy - 28 + dx ** 2 / 50) < 3) return 0x512d3eff
+    if ((dx - 50) ** 2 + (dy - 8) ** 2 < 12 ** 2) return 0xff8d74ff
+    return 0xffd479ff
+  })
+  writeFileSync(join(folder, 'fairy.json'), JSON.stringify({
+    schemaVersion: 1, name: 'AI Fairy 混合动作示例', poster: 'portrait.png',
+    regions: [
+      { id: 'head', x: 0.23, y: 0.2, width: 0.54, height: 0.3 },
+      { id: 'body', x: 0.23, y: 0.5, width: 0.54, height: 0.3 },
+    ],
+    assets: {
+      bounce: { type: 'spritesheet', src: 'sheet.png', ...spritesheet },
+      portrait: { type: 'image', src: 'portrait.png' },
+    },
+    actions: { idle: ['bounce', 'portrait'], happy: ['portrait', 'bounce'], touched: ['portrait'] },
+  }, null, 2))
+} else {
+  writeFileSync(join(folder, 'manifest.json'), JSON.stringify({
+    name: 'AI Fairy 12 fps', idleAnimationId: 'rest',
+    animations: [{ id: 'rest', sources: { webp: 'sheet.png' }, spritesheet }],
+  }))
+}
 console.log(folder)

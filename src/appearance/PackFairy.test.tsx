@@ -42,14 +42,17 @@ function setup(total = 13, reduced = false) {
     const cells = rule.matches ? 1 : Math.min(6, total - (n * 6) % total)
     return { width: cells * 20, height: 10, close: () => released.push(n) }
   }))
-  invoke.mockImplementation(async (command: string, options: {index: number; reduced: boolean}) => {
-    if (command === 'read_pack_frame') return btoa('static')
-    if (command !== 'read_pack_chunk') throw new Error('unexpected command')
-    reads.push(options.index)
-    return {
-      png: options.reduced ? null : btoa('strip'), frameCount: total, fps: 10, perStrip: 6,
-      frames: Math.min(6, total - options.index * 6), regions,
+  invoke.mockImplementation(async (command: string, options: {index: number; assetId: number}) => {
+    if (command === 'resolve_pack_action') return {
+      resolvedAction: 'playing', regions, posterAvailable: false, idleStillId: 1,
+      candidates: [{ assetId: 3, kind: 'strip', frameCount: total, fps: 10, perStrip: 6,
+        hasAudio: true, hasPoster: false }],
     }
+    if (options.assetId !== 3) throw new Error('wrong asset')
+    if (command === 'read_pack_still') return btoa('static')
+    if (command !== 'read_pack_strip') throw new Error('unexpected command')
+    reads.push(options.index)
+    return { png: btoa('strip'), frames: Math.min(6, total - options.index * 6) }
   })
   const view = render(<PackFairy packId="demo" petId="codex" pose="idle" action="playing" size={100} />)
   return {
@@ -65,7 +68,9 @@ it('renders at the declared fps, streams two strips at most and skips padded cel
   const { view, paint, reads, released } = setup()
   await advance()
   const canvas = view.container.querySelector('canvas')!
-  expect(invoke).toHaveBeenCalledWith('read_pack_frame', { packId: 'demo', action: 'playing' })
+  expect(invoke).toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'playing' })
+  expect(invoke).toHaveBeenCalledWith('read_pack_strip', { packId: 'demo', assetId: 3, index: 0 })
+  expect(invoke).not.toHaveBeenCalledWith('read_pack_media', expect.anything())
   expect(JSON.parse(canvas.dataset.regions!)).toEqual(regions)
   expect(canvas.dataset.aspect).toBe('2')
   expect(reads).toEqual([0, 1])
@@ -111,8 +116,8 @@ it('shows one still for reduced motion and resumes after the preference changes'
   await advance(5000)
   expect(paint).toHaveBeenCalledOnce()
   expect(released).toEqual([0])
-  expect(reads).toEqual([0])
-  expect(invoke).toHaveBeenLastCalledWith('read_pack_chunk', expect.objectContaining({ reduced: true }))
+  expect(reads).toEqual([])
+  expect(invoke).toHaveBeenLastCalledWith('read_pack_still', { packId: 'demo', assetId: 3 })
   rule.matches = false
   rule.dispatchEvent(new Event('change'))
   await advance(500)
@@ -123,7 +128,7 @@ it('stops polling on a missing strip and shows the approved first frame', async 
   const { paint, reads } = setup(13)
   const original = invoke.getMockImplementation()!
   invoke.mockImplementation((command: string, options: { index?: number }) => {
-    if (command === 'read_pack_chunk' && options.index === 2) return Promise.reject(new Error('missing'))
+    if (command === 'read_pack_strip' && options.index === 2) return Promise.reject(new Error('missing'))
     return original(command, options)
   })
   await advance(3000)
@@ -152,4 +157,62 @@ it('A19 releases every decoded bitmap after 30 changes, hides and restores', asy
   await advance()
   expect(released.length).toBe(vi.mocked(createImageBitmap).mock.calls.length)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('alternates candidates per resolved slot, keeping the selection across visibility changes', async () => {
+  const { view, hide } = setup(2)
+  const still = { assetId: 0, kind: 'still', hasAudio: true }
+  const strip = { assetId: 1, kind: 'strip', frameCount: 2, fps: 6, perStrip: 6, hasAudio: true }
+  const chosen: number[] = []
+  invoke.mockImplementation(async (name, args) => {
+    if (name === 'resolve_pack_action') {
+      const idle = args.action === 'idle'
+      return { resolvedAction: idle ? 'idle' : 'happy', regions, posterAvailable: false, idleStillId: 2,
+        candidates: idle ? [{ ...still, assetId: 2 }] : [still, strip] }
+    }
+    chosen.push(args.assetId)
+    if (name === 'read_pack_still') return btoa('still')
+    if (name === 'read_pack_strip') return { png: btoa('strip'), frames: 2 }
+    throw new Error()
+  })
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  const change = async (action: string, size = 100) => {
+    view.rerender(<PackFairy packId="mix" petId="codex" pose="idle" action={action} size={size} />)
+    await advance()
+  }
+  await change('happy')
+  hide(true)
+  hide(false)
+  await advance()
+  await change('idle')
+  await change('touched')
+  await change('touched', 120)
+  await change('playing')
+  expect(chosen).toEqual([0, 0, 2, 1, 1, 0])
+  expect(invoke).not.toHaveBeenCalledWith('read_pack_media', expect.anything())
+})
+
+it('discards a first bitmap that finishes decoding after a switch and closes it once', async () => {
+  const { view, paint } = setup(12)
+  let finish!: (bitmap: ImageBitmap) => void
+  const close = vi.fn()
+  vi.mocked(createImageBitmap).mockImplementationOnce(() => new Promise(done => { finish = done }))
+  await advance()
+  view.unmount()
+  finish({ width: 120, height: 20, close } as ImageBitmap)
+  await advance(1000)
+  expect(paint).not.toHaveBeenCalled()
+  expect(close).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('ignores a late visibility callback from a replaced player after resizing', async () => {
+  const { view, paint, intersect } = setup(12)
+  await advance()
+  view.rerender(<PackFairy packId="demo" petId="codex" pose="idle" action="playing" size={130} />)
+  await advance()
+  const count = paint.mock.calls.length
+  intersect(false)
+  await advance(250)
+  expect(paint.mock.calls.length).toBeGreaterThan(count)
 })

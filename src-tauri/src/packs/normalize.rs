@@ -1,0 +1,204 @@
+//! One import path for every pack format. Deduplicate *candidates*, not just
+//! their main file: a different frame grid, timing, poster or sound matters.
+use super::{
+    decode,
+    model::{Asset, Info, Sound},
+    spec::{PackSpec, Source},
+    webm, BROKEN, FRAME_BYTES, MAX_MEDIA, PER_STRIP, STORAGE, WRITE_FAILED,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
+};
+
+mod encode;
+use encode::Output;
+
+const LIMIT: usize = 256;
+type Fingerprint = [u8; 32];
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum Layout {
+    Image,
+    Sheet {
+        frame_width: u32,
+        frame_height: u32,
+        columns: u32,
+        rows: u32,
+        frame_count: u32,
+        fps_bits: u64,
+    },
+    Video,
+}
+
+// Check the path key first to avoid rereading a file used by several actions.
+// The digest key also collapses identical files with unrelated local names.
+#[derive(Eq, Hash, PartialEq)]
+struct Candidate<T> {
+    layout: Layout,
+    media: T,
+    sidecar: Option<T>,
+}
+
+fn paths(source: &Source) -> Result<Candidate<&Path>, String> {
+    let (layout, media, sidecar) = match source {
+        Source::Image { src, audio } => (Layout::Image, src, audio),
+        Source::Video { src, poster } => (Layout::Video, src, poster),
+        Source::Sheet { src, sheet, audio } => {
+            sheet.preflight()?;
+            let layout = Layout::Sheet {
+                frame_width: sheet.frame_width,
+                frame_height: sheet.frame_height,
+                columns: sheet.columns,
+                rows: sheet.rows,
+                frame_count: sheet.frame_count,
+                fps_bits: sheet.fps.to_bits(),
+            };
+            (layout, src, audio)
+        }
+    };
+    Ok(Candidate {
+        layout,
+        media,
+        sidecar: sidecar.as_deref(),
+    })
+}
+
+fn read_webm(path: &Path) -> Result<Vec<u8>, String> {
+    if !path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("webm"))
+    {
+        return Err("音视频文件应为 WebM 格式。".into());
+    }
+    decode::bytes(path, MAX_MEDIA)
+}
+
+impl Candidate<&Path> {
+    fn load(&self) -> Result<Candidate<Vec<u8>>, String> {
+        let (media, sidecar) = match self.layout {
+            Layout::Video => (
+                read_webm(self.media)?,
+                self.sidecar.map(decode::image).transpose()?,
+            ),
+            _ => (
+                decode::image(self.media)?,
+                self.sidecar.map(read_webm).transpose()?,
+            ),
+        };
+        Ok(Candidate {
+            layout: self.layout,
+            media,
+            sidecar,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Sources {
+    seen: HashSet<Fingerprint>,
+    bytes: u64,
+}
+
+impl Sources {
+    fn account(&mut self, data: &[u8]) -> Result<Fingerprint, String> {
+        let hash = Sha256::digest(data).into();
+        if self.seen.insert(hash) {
+            self.bytes += data.len() as u64;
+            if self.bytes > STORAGE {
+                return Err("单个角色的源媒体合计不得超过 256 MiB。".into());
+            }
+        }
+        Ok(hash)
+    }
+
+    fn key(&mut self, input: &Candidate<Vec<u8>>) -> Result<Candidate<Fingerprint>, String> {
+        Ok(Candidate {
+            layout: input.layout,
+            media: self.account(&input.media)?,
+            sidecar: input
+                .sidecar
+                .as_deref()
+                .map(|data| self.account(data))
+                .transpose()?,
+        })
+    }
+}
+
+pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<Info, String> {
+    if spec.assets.is_empty() || spec.assets.len() > LIMIT || !spec.actions.contains_key("idle") {
+        return Err("角色包须包含待机动作和 1 至 256 个资产。".into());
+    }
+    let mut output = Output::new(dir);
+    let mut sources = Sources::default();
+    let poster = if let Some(file) = spec.poster {
+        let image = decode::image(&file)?;
+        sources.account(&image)?;
+        Some(output.still("poster.png".into(), &image)?)
+    } else {
+        None
+    };
+
+    let mut by_path = HashMap::new();
+    let mut by_content = HashMap::new();
+    let mut assets = BTreeMap::new();
+    let mut actions = BTreeMap::new();
+    // The first idle candidate is always asset 0. For every pool retain the
+    // first occurrence of each distinct candidate, in the author's order.
+    let mut ordered = spec.actions;
+    let idle = ordered.remove_entry("idle").ok_or(BROKEN)?;
+    for (action, names) in std::iter::once(idle).chain(ordered) {
+        if names.is_empty() || names.len() > LIMIT {
+            return Err("每个动作须包含 1 至 256 个候选。".into());
+        }
+        let mut pool = Vec::new();
+        for name in names {
+            let source = spec.assets.get(&name).ok_or("动作引用了未知资产。")?;
+            let key = paths(source)?;
+            let id = if let Some(id) = by_path.get(&key) {
+                *id
+            } else {
+                let input = key.load()?;
+                let digest = sources.key(&input)?;
+                let id = if let Some(id) = by_content.get(&digest) {
+                    *id
+                } else {
+                    // Each candidate comes from one of at most 256 declarations.
+                    let id = assets.len() as u16;
+                    let asset = output.write(id, source, input)?;
+                    assets.insert(id, asset);
+                    by_content.insert(digest, id);
+                    id
+                };
+                by_path.insert(key, id);
+                id
+            };
+            if !pool.contains(&id) {
+                pool.push(id);
+            }
+        }
+        actions.insert(action, pool);
+    }
+    let mut warnings = spec.warnings;
+    if output.muted {
+        warnings.push("部分音轨无法读取，相应动作将静音播放。".into());
+    }
+    Ok(Info {
+        schema_version: 2,
+        pack_id,
+        display_name: spec.display_name,
+        attribution: spec.attribution,
+        bytes: output.bytes,
+        warnings,
+        regions: spec.regions,
+        poster,
+        assets,
+        actions,
+        legacy: false,
+    })
+}
+
+#[cfg(test)]
+mod tests;

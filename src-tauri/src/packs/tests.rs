@@ -3,6 +3,23 @@ use image::{GenericImageView, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
+impl Packs {
+    fn frame(&self, id: &str, action: &str, main: bool) -> Result<String, String> {
+        let plan = self.plan(id, action, main)?;
+        let first = &plan.candidates[0];
+        if first.kind == "video" && !first.has_poster {
+            if plan.poster_available {
+                return self.still(id, None, main);
+            }
+            if plan.idle_still_id.is_none() {
+                return Ok(String::new());
+            }
+            return self.still(id, plan.idle_still_id, main);
+        }
+        self.still(id, Some(first.asset_id), main)
+    }
+}
+
 fn image(path: &Path, width: u32, color: u8) {
     RgbaImage::from_pixel(width, 2, Rgba([color, 24, 48, 255]))
         .save(path)
@@ -115,10 +132,10 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
     fs::write(&config, shape.to_string()).unwrap();
     let animation = root.join("云-animation");
     fs::create_dir(&animation).unwrap();
-    for name in ["停留", "等待", "拖动"] {
+    for (i, name) in ["停留", "等待", "拖动"].into_iter().enumerate() {
         fs::write(
             animation.join(format!("{name}.webm")),
-            fake_webm(Some("A_OPUS"), 40),
+            fake_webm(Some("A_OPUS"), 40 + i as u16),
         )
         .unwrap();
     }
@@ -129,34 +146,39 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
     let id = &preview.info.pack_id;
     assert_eq!(preview.info.display_name, "云朵");
     let visible = serde_json::to_value(&preview).unwrap();
-    assert_eq!(visible["videos"], json!({"photo":true}));
+    assert_eq!(visible["hasPoster"], true);
+    assert_eq!(visible["counts"]["idle"], 2);
+    assert_eq!(visible["hasAudio"], true);
+    assert!(visible.get("assets").is_none());
     assert_eq!(&visible["packId"], id);
     assert_eq!(preview.info.actions.len(), 15);
     assert_eq!(store.frame(id, "touched", true).unwrap(), preview.preview);
-    let chunk = serde_json::to_value(store.chunk(id, "idle", 0, true, false).unwrap()).unwrap();
-    assert_eq!(chunk["videos"].as_array().unwrap().len(), 2);
-    let index = chunk["videos"][0]["id"].as_u64().unwrap() as u16;
-    assert_eq!(chunk["videos"][0]["audio"], true);
-    assert!(store.media(id, "idle", index, false, false).is_err());
-    let bytes = store.media(id, "idle", index, false, true).unwrap();
+    let plan = store.plan(id, "idle", true).unwrap();
+    assert_eq!(plan.candidates.len(), 2);
+    let index = plan.candidates[0].asset_id;
+    assert!(plan.candidates[0].has_audio);
+    assert!(store.media(id, index, false, false).is_err());
+    let bytes = store.media(id, index, false, true).unwrap();
     fs::write(animation.join("停留.webm"), b"changed").unwrap();
     store.finish(id, true).unwrap();
     let reopened = Packs::new(home.path().into());
-    assert_eq!(
-        reopened.media(id, "idle", index, false, false).unwrap(),
-        bytes
-    );
-    assert!(reopened.media(id, "idle", index, true, true).is_ok());
-    assert!(reopened.media(id, "idle", index, true, false).is_err());
-    assert!(reopened.media(id, "idle", u16::MAX, false, true).is_err());
-    assert!(reopened.media(id, "dragging", index, false, true).is_err());
+    assert_eq!(reopened.media(id, index, false, false).unwrap(), bytes);
+    assert!(reopened.media(id, index, true, true).is_ok());
+    assert!(reopened.media(id, index, true, false).is_err());
+    assert!(reopened.media(id, u16::MAX, false, true).is_err());
+    assert!(reopened
+        .plan(id, "dragging", true)
+        .unwrap()
+        .candidates
+        .iter()
+        .all(|asset| asset.asset_id != index));
     assert_eq!(fs::read_dir(reopened.dir.join(id)).unwrap().count(), 8);
     fs::write(
         reopened.dir.join(id).join(format!("movie-{index}.webm")),
         b"changed",
     )
     .unwrap();
-    assert!(reopened.media(id, "idle", index, false, true).is_err());
+    assert!(reopened.media(id, index, false, true).is_err());
     reopened.remove(id).unwrap();
     assert!(reopened.list().unwrap().is_empty());
     assert_eq!(fs::read(animation.join("停留.webm")).unwrap(), b"changed");
@@ -212,8 +234,8 @@ fn a23_rejects_remote_scripts_escapes_bad_idle_and_oversize_before_commit() {
     store.finish(id, true).unwrap();
     assert!(store.contains(id));
     assert_eq!(store.frame(id, "touched", false).unwrap(), "");
-    assert!(store.media(id, "touched", 0, true, true).is_err());
-    assert!(store.media(id, "touched", 0, false, false).is_ok());
+    assert!(store.media(id, 0, true, true).is_err());
+    assert!(store.media(id, 0, false, false).is_ok());
     store.remove(id).unwrap();
 }
 
@@ -275,7 +297,14 @@ fn crosspet_requires_idle_and_imports_only_picture_poses() {
     let p = store.stage(path, Kind::Folder).unwrap();
     assert_eq!(p.info.display_name, "Sprite");
     assert_eq!(p.info.attribution, "A · Test");
-    assert_eq!(p.info.actions, ["happy", "idle"]);
+    assert_eq!(
+        p.info
+            .actions
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["happy", "idle"]
+    );
     let id = &p.info.pack_id;
     assert_ne!(store.frame(id, "happy", true).unwrap(), p.preview);
     store.finish(id, true).unwrap();
@@ -308,7 +337,14 @@ fn aboutme_follows_actual_path_merges_actions_and_crops_one_frame() {
     let store = Packs::new(root.path().into());
     let p = store.stage(root.path(), Kind::Folder).unwrap();
     assert_eq!(p.info.regions.len(), 1);
-    assert_eq!(p.info.actions, ["happy", "idle"]);
+    assert_eq!(
+        p.info
+            .actions
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["happy", "idle"]
+    );
     assert!(p.info.warnings.iter().any(|m| m.contains("重复")));
     let image = image::load_from_memory(&STANDARD.decode(&p.preview).unwrap()).unwrap();
     assert_eq!(image.dimensions(), (2, 2));
@@ -400,7 +436,7 @@ fn tampered_oversized_thumbnails_do_not_reach_webviews() {
     image(&file, 4, 32);
     let id = store.stage(&file, Kind::Image).unwrap().info.pack_id;
     store.finish(&id, true).unwrap();
-    image(&store.dir.join(&id).join("idle.png"), 385, 66);
+    image(&store.dir.join(&id).join("asset-0.png"), 385, 66);
     assert!(store.frame(&id, "idle", false).is_err());
 }
 
@@ -425,48 +461,42 @@ fn animation_strips_keep_row_order_partial_tail_and_original_fps() {
     );
     let staged = store.stage(root, Kind::Folder).unwrap();
     let id = &staged.info.pack_id;
-    assert!(store.chunk(id, "idle", 0, false, false).is_err());
-    let preview = store.chunk(id, "idle", 0, true, false).unwrap().png;
-    assert!(preview.is_some());
-    assert!(store
-        .chunk(id, "idle", 0, true, true)
-        .unwrap()
-        .png
-        .is_none());
+    assert!(store.plan(id, "idle", false).is_err());
+    assert!(store.strip(id, 0, 0, false).is_err());
+    let preview = store.strip(id, 0, 0, true).unwrap().png;
+    assert!(!preview.is_empty());
+    assert_eq!(store.still(id, Some(0), true).unwrap(), staged.preview);
     let temp = store
         .pending
         .lock()
         .unwrap()
         .as_ref()
         .unwrap()
-        .strips
+        .dir
         .path()
         .to_owned();
     store.finish(id, true).unwrap();
     assert!(!temp.exists());
-    assert_eq!(
-        store.chunk(id, "idle", 0, false, false).unwrap().png,
-        preview
-    );
+    assert_eq!(store.strip(id, 0, 0, false).unwrap().png, preview);
     let restored = Packs::new(root.into());
     let mut values = Vec::new();
     for index in 0..3 {
-        let strip = restored.chunk(id, "idle", index, false, false).unwrap();
-        let data = serde_json::to_value(&strip).unwrap();
-        assert_eq!(data["fps"], 12.5);
-        assert_eq!(data["frameCount"], 13);
+        let strip = restored.strip(id, 0, index, false).unwrap();
+        let data = serde_json::to_value(restored.plan(id, "idle", false).unwrap()).unwrap();
+        assert_eq!(data["candidates"][0]["fps"], 12.5);
+        assert_eq!(data["candidates"][0]["frameCount"], 13);
         assert_eq!(data["regions"][0]["id"], "head");
-        let image = image::load_from_memory(&STANDARD.decode(strip.png.unwrap()).unwrap()).unwrap();
+        let image = image::load_from_memory(&STANDARD.decode(strip.png).unwrap()).unwrap();
         assert_eq!(image.width(), 2 * strip.frames);
         for local in 0..strip.frames {
             values.push(image.get_pixel(local * 2, 0)[0]);
         }
     }
     assert_eq!(values, (0..13).collect::<Vec<_>>());
-    assert!(restored.chunk(id, "idle", 3, false, false).is_err());
-    assert!(restored.chunk(id, "idle", u32::MAX, false, false).is_err());
-    fs::remove_file(restored.dir.join(id).join("idle-1.png")).unwrap();
-    assert!(restored.chunk(id, "idle", 1, false, false).is_err());
+    assert!(restored.strip(id, 0, 3, false).is_err());
+    assert!(restored.strip(id, 0, u32::MAX, false).is_err());
+    fs::remove_file(restored.dir.join(id).join("asset-0-1.png")).unwrap();
+    assert!(restored.strip(id, 0, 1, false).is_err());
     assert_eq!(restored.frame(id, "idle", false).unwrap(), staged.preview);
     restored.remove(id).unwrap();
     assert!(root.join("dance.webp").exists());
@@ -487,9 +517,20 @@ fn same_group_fallback_applies_to_both_static_and_animated_assets() {
     let id = &p.info.pack_id;
     for action in ["touched", "done", "playing", "restored"] {
         assert_ne!(store.frame(id, action, true).unwrap(), p.preview);
+        let action_plan = store.plan(id, action, true).unwrap();
+        assert_eq!(action_plan.resolved_action, "happy");
+        let candidate = action_plan.candidates[0].asset_id;
         assert_eq!(
-            store.chunk(id, action, 0, true, false).unwrap().png,
-            store.chunk(id, "happy", 0, true, false).unwrap().png
+            store.strip(id, candidate, 0, true).unwrap().png,
+            store
+                .strip(
+                    id,
+                    store.plan(id, "happy", true).unwrap().candidates[0].asset_id,
+                    0,
+                    true
+                )
+                .unwrap()
+                .png
         );
     }
     assert_eq!(store.frame(id, "sleep", true).unwrap(), p.preview);
@@ -499,7 +540,7 @@ fn same_group_fallback_applies_to_both_static_and_animated_assets() {
         .unwrap()
         .as_ref()
         .unwrap()
-        .strips
+        .dir
         .path()
         .to_owned();
     store.finish(id, false).unwrap();
@@ -507,7 +548,7 @@ fn same_group_fallback_applies_to_both_static_and_animated_assets() {
 }
 
 #[test]
-fn legacy_info_without_clip_metadata_stays_static() {
+fn new_single_image_is_a_static_candidate() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let path = root.join("single.png");
@@ -519,12 +560,12 @@ fn legacy_info_without_clip_metadata_stays_static() {
     let stored = fs::read_to_string(store.dir.join(id).join(MANIFEST)).unwrap();
     assert!(!stored.contains("clips"));
     assert_eq!(store.frame(id, "idle", false).unwrap(), preview.preview);
-    assert!(store
-        .chunk(id, "idle", 0, false, false)
-        .unwrap()
-        .png
-        .is_none());
-    assert!(store.chunk(id, "idle", 1, false, false).is_err());
+    assert_eq!(
+        store.plan(id, "idle", false).unwrap().candidates[0].kind,
+        "still"
+    );
+    assert!(store.strip(id, 0, 0, false).is_err());
+    assert!(store.strip(id, 0, 1, false).is_err());
 }
 
 #[test]
@@ -544,10 +585,10 @@ fn exiting_during_preview_removes_only_staged_strips_and_blocks_late_pickers() {
         .unwrap()
         .as_ref()
         .unwrap()
-        .strips
+        .dir
         .path()
         .to_owned();
-    assert!(dir.join("idle-0.png").exists());
+    assert!(dir.join("asset-0-0.png").exists());
 
     store.shutdown();
     store.shutdown();
@@ -555,11 +596,7 @@ fn exiting_during_preview_removes_only_staged_strips_and_blocks_late_pickers() {
     assert!(store.finish(&preview, true).is_err());
     assert!(store.stage(root, Kind::Folder).is_err());
     assert!(root.join("idle.webp").exists());
-    assert!(store
-        .chunk(&installed, "idle", 0, false, false)
-        .unwrap()
-        .png
-        .is_some());
+    assert!(!store.strip(&installed, 0, 0, false).unwrap().png.is_empty());
 }
 
 #[test]
@@ -587,11 +624,12 @@ fn a20_smoke_import_generated_256px_animation() {
     let test = store.stage(&source, Kind::Folder).unwrap();
     let id = test.info.pack_id;
     for i in 0..2 {
-        let chunk = store.chunk(&id, "idle", i, true, false).unwrap();
-        let data = serde_json::to_value(&chunk).unwrap();
+        let chunk = store.strip(&id, 0, i, true).unwrap();
+        let data =
+            &serde_json::to_value(store.plan(&id, "idle", true).unwrap()).unwrap()["candidates"][0];
         assert_eq!(data["frameCount"], 12);
         assert_eq!(data["fps"].as_f64(), Some(12.));
-        let frame = image::load_from_memory(&STANDARD.decode(chunk.png.unwrap()).unwrap()).unwrap();
+        let frame = image::load_from_memory(&STANDARD.decode(chunk.png).unwrap()).unwrap();
         assert_eq!(frame.dimensions(), (6 * 256, 256));
     }
     store.finish(&id, true).unwrap();
@@ -681,3 +719,4 @@ fn namesakes_have_independent_usage_times_and_frame_reads_do_not_touch_them() {
     assert!(read_time(old_id) > before);
     assert_eq!(read_time(new_id), untouched);
 }
+mod compatibility;

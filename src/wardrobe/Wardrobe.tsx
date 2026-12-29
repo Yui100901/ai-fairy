@@ -1,18 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
-import { PackFrame } from '../appearance/PackFairy'
+import { Preview, type Pack } from './Preview'
 import './wardrobe.css'
-
-interface Pack {
-  packId: string
-  displayName: string
-  attribution: string
-  bytes: number
-  actions: string[]
-  warnings: string[]
-  regions?: { id: 'head' | 'body' }[]
-  videos?: { photo: boolean }
-}
 
 interface Installed extends Pack {
   inUse: boolean
@@ -22,7 +11,6 @@ interface Installed extends Pack {
 }
 
 interface Draft extends Pack {
-  preview: string
   duplicate: boolean
   maxBytes: number
   maxPacks: number
@@ -44,52 +32,6 @@ function displaySize(bytes: number) {
   return bytes < 1024 * 1024
     ? Math.ceil(bytes / 1024) + ' KiB'
     : (bytes / 1024 / 1024).toFixed(1) + ' MiB'
-}
-
-function Preview({ pack }: { pack: Installed | Draft }) {
-  const [action, setAction] = useState('idle')
-  const [listen, setListen] = useState(false)
-  const [notice, setNotice] = useState('')
-  const poses = [
-    ['idle', '待机'],
-    [pack.actions.includes('touched') ? 'touched' : 'happy', '摸头'],
-    [pack.actions.includes('low') ? 'low' : 'tired', '低额'],
-  ] as const
-  return (
-    <>
-      <div className="wardrobe-preview">
-        <div className="wardrobe-thumb" role="img" aria-label={pack.displayName + '预览'}>
-          <PackFrame key={action} action={action} packId={pack.packId} size={84}
-            preview={action === 'idle' && 'preview' in pack ? pack.preview : undefined}
-            listen={listen} onNotice={setNotice} fallback={<span>预览不可用</span>} />
-        </div>
-        <div>
-          <strong>{pack.displayName}</strong>
-          <p>{displaySize(pack.bytes)} · {pack.actions.length} 个姿态</p>
-          <div className="wardrobe-poses" role="group" aria-label="预览姿态">
-            {poses.map(([id, label]) => (
-              <button type="button" key={id} aria-pressed={action === id}
-                onClick={() => setAction(id)}>{label}</button>
-            ))}
-          </div>
-          {!pack.actions.includes(action) &&
-            <p>没有专属动作，预览同类姿态或待机。</p>}
-        </div>
-      </div>
-      {pack.videos && <>
-        <label className="wardrobe-audio">
-          <input type="checkbox" checked={listen} onChange={event => setListen(event.target.checked)} />
-          试听动作音轨（仅本次预览）
-        </label>
-        <p>桌面精灵默认静音。无法显示透明视频时使用{pack.videos.photo ? '随包静态图' : '内置形象'}。</p>
-      </>}
-      {notice && <p role="status" className="wardrobe-note">{notice}</p>}
-      <p>{pack.attribution || '未提供作者或授权说明'}</p>
-      {pack.regions?.length ? <p>热区信息 · {pack.regions.map(area =>
-        area.id === 'head' ? '头部' : '身体').join('、')}</p> : null}
-      {pack.warnings.map((text, i) => <p key={i} className="warning">{text}</p>)}
-    </>
-  )
 }
 
 function Cleanup({ items, bytes, full, remove }: {
@@ -217,7 +159,7 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
     }
   }
 
-  function pick(kind: 'image' | 'folder' | 'dsh') {
+  function pick(kind: 'image' | 'folder' | 'native' | 'dsh') {
     void run(async () => {
       const next = await invoke<Draft | null>('preview_pack', { kind })
       if (!next) return
@@ -265,16 +207,17 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
         <div className="wardrobe-row">
           <strong>本地形象</strong>
           {!draft && (
-            <div className="wardrobe-row">
-              <button type="button" onClick={() => pick('image')}>选择图片</button>
+            <div className="wardrobe-import">
+              <button type="button" onClick={() => pick('native')}>选择 fairy.json</button>
               <button type="button" onClick={() => pick('folder')}>选择文件夹</button>
+              <button type="button" onClick={() => pick('image')}>选择图片</button>
               <button type="button" onClick={() => pick('dsh')}>选择视频配置</button>
             </div>
           )}
         </div>
         {loaded && packs.length > 0 && <p>{packs.length} 个本地副本 · 已用 {displaySize(used)}</p>}
         {!draft && <>
-          <p>支持 PNG、WebP 和 CrossPet、AboutMe 单角色目录。dsh-pet 请选与动画目录同前缀的 *-config.json。</p>
+          <p>可选择 AI精灵原生包 fairy.json 或包所在目录。文件夹优先识别原生包，也支持 CrossPet、AboutMe 和 dsh-pet。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
           {packs.length > 0 &&
             <label className="wardrobe-list">已导入
               <select value={current?.packId ?? ''} onChange={event => {
@@ -291,7 +234,8 @@ function LocalWardrobe({ packId, choose, onBusy, onListed, onRemoved }: Props) {
               </select>
             </label>}
         </>}
-        {preview && <Preview key={preview.packId} pack={preview} />}
+        {preview && <Preview key={(draft ? 'draft/' : 'installed/') + preview.packId}
+          pack={preview} size={displaySize(preview.bytes)} />}
         {draft ? <>
           {blocked && <Cleanup key={draft.packId} items={removable} bytes={needed} full={full} remove={remove} />}
           <div className="wardrobe-actions">

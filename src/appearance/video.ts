@@ -1,15 +1,17 @@
 import { invoke } from '@tauri-apps/api/core'
 
-export interface Choice { id: number; audio: boolean }
+interface Track {
+  packId: string
+  assetId: number
+  notice: (message: string) => void
+}
 
 interface Options {
   packId: string
-  action: string
-  choices: Choice[]
-  listen: boolean
+  assetId: number
+  ready: (video: HTMLVideoElement) => void
   paint: (frame: HTMLCanvasElement) => void
   fallback: (reason: string) => void
-  notice: (message: string) => void
 }
 
 const unavailable = '当前内核未能解码视频首帧。'
@@ -48,27 +50,60 @@ function transparency(pixels: Uint8ClampedArray) {
   return clear ? '首帧没有可见内容。' : opaque
 }
 
-export function playVideo({ packId, action, choices, listen, paint, fallback, notice }: Options) {
-  const keyFor = ({ id }: Choice) => [navigator.platform, navigator.userAgent, packId, id].join('/')
-  const playable = choices.filter(movie => !probes.get(keyFor(movie)))
-  const choice = playable[Math.floor(Math.random() * playable.length)]
-  if (!choice) {
-    fallback(probes.get(keyFor(choices[0]!)) || unavailable)
+// Only the wardrobe opts in. Each audio track has its own lifetime, including
+// optional tracks on still images and sprite sheets.
+export function playSound({ packId, assetId, notice }: Track, sync?: HTMLVideoElement) {
+  let sound: HTMLAudioElement | undefined
+  let disposed = false
+  const timer = window.setTimeout(silence, 5000)
+  function stop() {
+    if (disposed) return
+    disposed = true
+    window.clearTimeout(timer)
+    release(sound)
+  }
+  function silence() {
+    if (disposed) return
+    stop()
+    notice(muted)
+  }
+  async function start() {
+    const bytes = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio: true })
+    if (disposed) return
+    sound = document.createElement('audio')
+    sound.volume = 0.45
+    sound.loop = true
+    sound.onerror = sound.onstalled = silence
+    sound.onplaying = () => {
+      window.clearTimeout(timer)
+      notice('已开启预览音轨。')
+    }
+    sound.onloadeddata = () => {
+      if (sync && sound && Number.isFinite(sound.duration) && sound.duration > 0) {
+        sound.currentTime = sync.currentTime % sound.duration
+      }
+    }
+    sound.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/webm' }))
+    await sound.play()
+  }
+  void start().catch(silence)
+  return stop
+}
+
+export function playVideo({ packId, assetId, ready, paint, fallback }: Options) {
+  const key = [navigator.platform, navigator.userAgent, packId, assetId].join('/')
+  const rejection = probes.get(key)
+  if (rejection) {
+    fallback(rejection)
     return () => {}
   }
-  const key = keyFor(choice)
-  const read = (audio: boolean) => invoke<ArrayBuffer>('read_pack_media', {
-    packId, action, index: choice.id, audio,
-  })
   const video = document.createElement('video')
   const frame = document.createElement('canvas')
-  let sound: HTMLAudioElement | undefined
+  let firstFrame: number | undefined
   let timer: number | undefined
   let videoCallback: number | undefined
   let watchdog: number | undefined
-  let soundTimer: number | undefined
   let disposed = false
-  let silenced = false
   let shown = false
   let updated = -Infinity
 
@@ -77,9 +112,8 @@ export function playVideo({ packId, action, choices, listen, paint, fallback, no
     disposed = true
     window.clearTimeout(watchdog)
     window.clearTimeout(timer)
-    window.clearTimeout(soundTimer)
     if (videoCallback !== undefined) video.cancelVideoFrameCallback?.(videoCallback)
-    release(sound)
+    if (firstFrame !== undefined) window.cancelAnimationFrame(firstFrame)
     release(video)
     frame.width = frame.height = 0
   }
@@ -89,33 +123,6 @@ export function playVideo({ packId, action, choices, listen, paint, fallback, no
     if (cache) remember(key, message)
     stop()
     fallback(message)
-  }
-
-  function silence() {
-    if (disposed || silenced) return
-    silenced = true
-    window.clearTimeout(soundTimer)
-    release(sound)
-    sound = undefined
-    notice(muted)
-  }
-
-  async function audio() {
-    const bytes = await read(true)
-    if (disposed) return
-    sound = document.createElement('audio')
-    sound.volume = 0.45
-    sound.loop = true
-    sound.onerror = sound.onstalled = silence
-    sound.onplaying = () => window.clearTimeout(soundTimer)
-    sound.onloadeddata = () => {
-      if (sound && Number.isFinite(sound.duration) && sound.duration > 0) {
-        sound.currentTime = video.currentTime % sound.duration
-      }
-    }
-    soundTimer = window.setTimeout(silence, 5000)
-    sound.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/webm' }))
-    await sound.play()
   }
 
   // Decode off-screen, inspect the *unletterboxed* image, then copy only
@@ -163,7 +170,8 @@ export function playVideo({ packId, action, choices, listen, paint, fallback, no
   }
 
   async function start() {
-    const bytes = await read(false)
+    watchdog = window.setTimeout(() => fail('视频解码或启动超时。'), 5000)
+    const bytes = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio: false })
     if (disposed) return
     video.muted = true
     video.loop = true
@@ -171,18 +179,24 @@ export function playVideo({ packId, action, choices, listen, paint, fallback, no
     video.preload = 'auto'
     video.onstalled = () => fail('视频播放中断。')
     video.onerror = () => fail(shown ? '视频播放中断。' : unavailable, !shown)
-    video.onloadeddata = () => {
-      video.onloadeddata = null
+    // Some WebViews fire loadeddata before the paused first frame is
+    // available to drawImage. Give the compositor its next turn, keeping
+    // playback paused so the first frame still has to pass the alpha test.
+    const checkFirst = () => {
       if (!show()) return
       void video.play().then(() => {
         if (disposed) return
         window.clearTimeout(watchdog)
-        notice(choice!.audio ? listen ? '已开启预览音轨。' : '透明视频正常，默认静音。' : '透明视频正常，此动作无音轨。')
+        ready(video)
         tick()
-        if (listen && choice!.audio) void audio().catch(silence)
       }).catch(() => fail('系统未允许视频播放。'))
     }
-    watchdog = window.setTimeout(() => fail('视频解码或启动超时。'), 5000)
+    video.onloadeddata = () => {
+      video.onloadeddata = null
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        firstFrame = window.requestAnimationFrame(checkFirst)
+      } else checkFirst()
+    }
     video.src = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }))
     video.load()
   }

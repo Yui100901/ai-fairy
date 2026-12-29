@@ -4,6 +4,11 @@
 **/skins/
 **/pets/
 **/packs/
+# Application code for the pack format, never user media.
+!/src-tauri/src/packs/
+/src-tauri/src/packs/**/*
+!/src-tauri/src/packs/**/
+!/src-tauri/src/packs/**/*.rs
 **/models/
 **/recordings/
 **/screenshots/
