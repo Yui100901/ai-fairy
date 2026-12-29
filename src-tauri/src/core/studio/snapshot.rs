@@ -153,6 +153,7 @@ impl Config {
             model: None,
             model_settings: None,
             actions: None,
+            bindings: None,
             lines: None,
             persona: None,
             behavior: None,
