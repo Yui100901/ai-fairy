@@ -160,6 +160,12 @@ pub(in crate::desktop) fn start(app: &AppHandle, travel: Travel) -> Result<Recei
     Ok(receipt)
 }
 
+const MAX_FRAME_GAP: Duration = Duration::from_millis(150);
+
+fn first_frame(start: Instant, now: Instant) -> Option<Instant> {
+    (now.saturating_duration_since(start) <= MAX_FRAME_GAP).then_some(start.min(now))
+}
+
 struct Performance {
     travel: Travel,
     ticket: Arc<Ticket>,
@@ -231,6 +237,8 @@ impl Performance {
         let route = stage
             .plan(&actors, kind, home, getrandom::u32().unwrap_or(0) as u8)
             .ok_or(Rejection::Blocked)?;
+        let start = travel.start_time(app).ok_or(denied)?;
+        let last = first_frame(start, Instant::now()).ok_or(denied)?;
         let ticket = Arc::new(Ticket::default());
         {
             let current = state.1.lock().unwrap();
@@ -252,7 +260,6 @@ impl Performance {
                 track.ticket = Some(ticket.clone());
             }
         }
-        let now = Instant::now();
         Ok(Self {
             ticket,
             labels: labels.iter().map(|s| (*s).to_owned()).collect(),
@@ -262,8 +269,8 @@ impl Performance {
             actors,
             zones,
             duration: Duration::from_millis(ms),
-            start: now,
-            last: now,
+            start,
+            last,
             sent: 0.,
             retry: false,
         })
@@ -274,7 +281,7 @@ impl Performance {
     fn tick(&mut self, app: &AppHandle) -> Option<bool> {
         let now = Instant::now();
         if self.ticket.status() != Outcome::Running
-            || now.duration_since(self.last) > Duration::from_millis(150)
+            || now.duration_since(self.last) > MAX_FRAME_GAP
             || !self
                 .travel
                 .authorized(app, &self.screen.key, self.screen.scale, false)
@@ -288,7 +295,7 @@ impl Performance {
         let previous = self.route.sample(self.sent);
         let next = next_fraction(
             self.sent,
-            now.duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64(),
+            now.saturating_duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64(),
             self.route.lift,
         );
         let positions = self.route.sample(next);
@@ -512,6 +519,16 @@ mod tests {
                 partner: None,
             },
         )
+    }
+
+    #[test]
+    fn planning_latency_and_future_epochs_do_not_shift_the_pair_clock() {
+        let epoch = Instant::now();
+        let after = |ms| epoch + Duration::from_millis(ms);
+        assert_eq!(first_frame(epoch, after(80)), Some(epoch));
+        assert_eq!(first_frame(epoch, after(150)), Some(epoch));
+        assert_eq!(first_frame(epoch, after(151)), None);
+        assert_eq!(first_frame(after(100), epoch), Some(epoch));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use super::{motion::Kind, runtime::affinity, unix, Config, Life, Profiles, State};
 use crate::desktop::Registry;
 use ai_fairy::social::{Action, Affinity, Member, Mode, Scene};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 const FRESH_MS: u64 = 1_200;
@@ -197,6 +198,16 @@ impl Travel {
 
     pub(in crate::desktop) fn opening(&self, label: &str) -> Option<Opening> {
         self.openings.iter().find(|w| w.label == label).cloned()
+    }
+
+    // Reuse the coordinator's monotonic epoch, including a future start
+    // announced to both windows. Planning time never shifts a paired route.
+    pub(in crate::desktop) fn start_time(&self, app: &AppHandle) -> Option<Instant> {
+        let Some(segment) = self.segment else {
+            return Some(Instant::now());
+        };
+        let origin = app.state::<Life>().lock().ok()?.origin;
+        origin.checked_add(Duration::from_millis(segment.start))
     }
 
     pub(super) fn paired(&self) -> bool {

@@ -117,6 +117,10 @@ pub(super) fn affinity(
     }
 }
 
+fn confirmed(action: Action, receipt: Option<Outcome>) -> bool {
+    !action.moves() || receipt == Some(Outcome::Completed)
+}
+
 fn event(action: Action) -> Option<Event> {
     Some(match action {
         Action::Rest => Event::Rest,
@@ -288,9 +292,11 @@ impl State {
                 .filter(|m| {
                     registry.owner(&m.label).is_some_and(|owner| {
                         owner.as_str() == m.id
-                            && profiles
-                                .social_identity(owner)
-                                .is_some_and(|(revision, _, _)| revision == m.revision)
+                            && profiles.social_identity(owner).is_some_and(
+                                |(revision, _, single)| {
+                                    revision == m.revision && (!m.mobile || single)
+                                },
+                            )
                     })
                 })
                 .cloned()
@@ -298,8 +304,16 @@ impl State {
             let book = self.book.as_ref();
             let clock = book.and_then(|b| b.clock().ok());
             let memory = self.config.memory;
-            if let Some(s) = self.engine.tick(now, self.config.mode, &members, |a, b| {
+            let completed = self.engine.tick(now, self.config.mode, &members, |a, b| {
                 affinity(book, clock, memory, a, b)
+            });
+            // A native takeover can race the last acknowledgement. Re-read
+            // the exact shared ticket after validation and before any reward.
+            if let Some(s) = completed.filter(|s| {
+                confirmed(
+                    s.action,
+                    self.moving.as_ref().map(|ticket| ticket.status(app)),
+                )
             }) {
                 changed = Some(Encounter {
                     ids: s.ids.clone(),
@@ -322,7 +336,7 @@ impl State {
         } else if was.is_none() {
             if let Some(s) = scene.filter(|s| s.start.is_some()) {
                 let travel = self.plan(s);
-                if s.action == Action::Carry && travel.is_none() {
+                if s.action.moves() && travel.is_none() {
                     self.engine.clear();
                 }
                 return (travel, changed);
@@ -637,6 +651,25 @@ mod tests {
         assert!(dock.observe(2540, (30., 0.), (0., 0.)));
         assert!(!dock.observe(2640, (30., 0.), (0., 0.)));
     }
+    #[test]
+    fn settlement_requires_both_native_endpoints_even_after_a_late_takeover() {
+        for action in [
+            Action::Carry,
+            Action::Fly,
+            Action::Snuggle,
+            Action::Chase,
+            Action::Counter,
+            Action::Retreat,
+        ] {
+            assert!(!confirmed(action, None));
+            assert!(!confirmed(action, Some(Outcome::Running)));
+            assert!(!confirmed(action, Some(Outcome::Cancelled)));
+            assert!(confirmed(action, Some(Outcome::Completed)));
+        }
+        assert!(confirmed(Action::Greet, None));
+        assert!(event(Action::Greet).is_none());
+    }
+
     #[test]
     fn travel_receipts_send_only_the_pair_and_completed_segment() {
         let receipt = Encounter {

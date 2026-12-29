@@ -75,7 +75,8 @@ impl Action {
         )
     }
 
-    fn moves(self) -> bool {
+    /// Native movement must finish before this scene can be settled.
+    pub fn moves(self) -> bool {
         matches!(
             self,
             Self::Snuggle | Self::Chase | Self::Retreat | Self::Counter | Self::Fly | Self::Carry
