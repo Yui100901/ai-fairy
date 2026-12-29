@@ -30,7 +30,7 @@ export interface SoloManifest {
   pet: Pick<Dialogue, 'idleSeconds' | 'voice'> & {
     name: string; builtin: Builtin; scale: number; shortcuts: string[]
     pack?: string | null; appearance?: string | null; model?: string | null
-    modelSettings?: string | null; actions?: string | null; lines?: string | null
+    modelSettings?: string | null; actions?: string | null; bindings?: string | null; lines?: string | null
     persona?: string | null; behavior?: string | null; assets: string[]
   }
   credits: string[]
@@ -128,7 +128,7 @@ export function readSolo(json: string): SoloManifest {
   }
 
   const p = value.pet
-  object(p, '$.pet', ['name', 'builtin', 'scale', 'shortcuts', 'idleSeconds', 'voice', 'model', 'assets', ...modules])
+  object(p, '$.pet', ['name', 'builtin', 'scale', 'shortcuts', 'idleSeconds', 'voice', 'model', 'assets', ...modules, 'bindings'])
   check(text(p.name, 12) && !p.name.includes('://') && member(p.builtin, ['codex', 'antigravity', 'dsh'])
     && typeof p.scale === 'number' && ((p.scale >= 0.75 && p.scale <= 1.5) ||
       (p.scale >= 0.5 && p.scale <= 5 && Math.round(p.scale * 20) / 20 === p.scale))
@@ -167,6 +167,7 @@ export function readSolo(json: string): SoloManifest {
   }
   take(value.icon, '$.icon', ['png'])
   for (const module of modules) take(p[module], '$.pet.' + module, ['json'])
+  take(p.bindings, '$.pet.bindings', ['json'])
   take(p.model, '$.pet.model', ['glb', 'vrm'])
   check(!!p.pack === !!p.appearance && (!p.modelSettings || p.model), 'reference', '$.pet')
   const media = [...(p.appearance || p.model ? ['png', 'webm'] : []), ...(p.lines ? ['wav', 'mp3'] : [])]
