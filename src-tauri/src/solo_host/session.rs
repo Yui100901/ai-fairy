@@ -21,13 +21,6 @@ pub fn verify(json: &[u8], payload: &[u8]) -> Result<(Manifest, Scope), &'static
 
 pub fn validate(manifest: Manifest, payload: &[u8]) -> Result<(Manifest, Scope), &'static str> {
     solo::archive::compatible(&manifest)?;
-    if manifest
-        .files
-        .iter()
-        .any(|f| manifest.icon.as_ref() != Some(&f.key))
-    {
-        return Err("此运行时不支持清单中的内容或必需功能");
-    }
     let scope =
         Scope::verified(&manifest, payload).map_err(|_| "内嵌内容损坏，请向作者索取完整文件")?;
     Ok((manifest, scope))

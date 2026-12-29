@@ -1,9 +1,27 @@
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StudioApi } from './model'
 import { authorApi } from './actions/api'
+import type { Phase, Preview } from '../solo/export'
+import { readSolo } from '../solo/manifest'
 
 export const studioApi: StudioApi = {
   author: authorApi,
+  solo: {
+    template: () => invoke('solo_template'),
+    icon: () => invoke('select_program_icon'),
+    terms: input => invoke('review_solo_model', { input }),
+    review: async (input, icon) => {
+      const result = await invoke<Preview>('review_program', { input, icon })
+      return { ...result, manifest: readSolo(JSON.stringify(result.manifest)) }
+    },
+    save: (approval, notify) => {
+      const progress = new Channel<Phase>()
+      progress.onmessage = notify
+      return invoke('export_program', { approval, progress })
+    },
+    cancel: () => invoke('cancel_program'),
+    reveal: () => invoke('reveal_program'),
+  },
   listPacks: () => invoke('list_packs'),
   listBooks: () => invoke('list_books'),
   loadBook: id => invoke('load_book', { id }),

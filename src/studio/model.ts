@@ -65,6 +65,7 @@ export type StudioEdit =
   | { type: 'revoke'; petId: PetId; revision: number }
 export interface StudioApi {
   author?: AuthorApi
+  solo?: import('../solo/export').SoloApi
   listPacks(): Promise<Pack[]>
   listBooks(): Promise<BookSummary[]>
   loadBook(id: string): Promise<Library | null>

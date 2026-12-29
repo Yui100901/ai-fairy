@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { Workbench } from '../src/App'
+import { ExportProgram } from '../src/solo/ExportDialog'
+import type { IconChoice, Preview, Saved, Selection, SoloApi } from '../src/solo/export'
+import { readSolo } from '../src/solo/manifest'
+import { FairyStudio } from '../src/studio/Workbench'
+import { studioApi } from '../src/studio/api'
+import { defaultDialogue, defaultStudio, type Work } from '../src/studio/model'
+import { useSpeech } from '../src/voice/speech'
+import { defaultTts } from '../src/voice/tts'
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+})
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+const sample = readSolo(readFileSync('docs/solo.sample.json', 'utf8'))
+const work: Work = { name: '小白', appearance: 'codex', id: 'work.124', packId: null, scale: 1,
+  shortcuts: ['head'], dialogue: defaultDialogue() }
+const icon = { token: 'selected', png: '', transparent: true }
+const report = { sourceRevision: 'a', manifestDigest: 'b', missingOptional: ['systemVoice' as const], payloadBytes: 30 }
+const saved: Saved = { path: 'D:\\分享\\桌面小白.exe', bytes: 12000000, signed: false, receipt: report }
+
+function api() {
+  return {
+    template: vi.fn(async () => ({ system: 'windows', arch: 'x64', build: 1, bytes: 100, capabilities: ['play' as const] })),
+    terms: vi.fn(async () => null), icon: vi.fn(async () => icon),
+    review: vi.fn(async (input: Selection, _choice: IconChoice): Promise<Preview> => ({
+      manifest: { ...sample, pet: { ...sample.pet, name: input.nickname }, program: input.program, edition: input.edition },
+      modules: input.persona ? { 'persona.json': { style: '公开口吻' } } : {}, report,
+      fileName: input.program + '.exe', excluded: ['不含账号与私人资料'], icon,
+    })),
+    save: vi.fn<SoloApi['save']>(async () => saved), cancel: vi.fn(async () => {}), reveal: vi.fn(async () => {}),
+  } satisfies SoloApi
+}
+function studio(solo: SoloApi) {
+  return { ...studioApi, solo, listPacks: async () => [], listBooks: async () => [], loadBook: async () => null }
+}
+function BlankHouse({ solo }: { solo: SoloApi }) {
+  const speech = useSpeech(false)
+  return <FairyStudio studio={{ ...defaultStudio(), works: [work] }} pets={[]} api={studio(solo)}
+    tts={defaultTts()} speech={speech} edit={vi.fn()} summon={vi.fn()} close={vi.fn()} />
+}
+const click = (text: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name: text })) })
+const next = () => click('下一步')
+const review = () => act(async () => { await vi.advanceTimersByTimeAsync(250) })
+const modal = () => screen.getByRole('dialog', { name: '导出独立程序' })
+const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+it('keeps browsing read-only and exports a same-name instance by its own id without invoking services', async () => {
+  const offline = render(<Workbench />)
+  expect(screen.getAllByText('导出独立程序').every(b => b.hasAttribute('disabled'))).toBe(true)
+  expect(screen.getAllByText(/仅桌面版可导出/).length).toBeGreaterThan(0)
+  offline.unmount()
+  const solo = api()
+  const host = { studio: studio(solo), list: async () => [], watch: async () => () => {}, show: vi.fn(), drag: vi.fn() }
+  vi.stubGlobal('fetch', vi.fn())
+  await act(async () => { render(<Workbench host={host} />) })
+  const card = document.querySelector<HTMLElement>('[data-pet-id="codex"]')!
+  await act(async () => { fireEvent.click(within(card).getByText('导出独立程序')) })
+  await review()
+  expect(within(modal()).getByText('codex')).toBeTruthy()
+  expect(solo.review.mock.calls[0]?.[0].source).toEqual({ kind: 'pet', id: 'codex' })
+  expect(host.show).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+  fireEvent(modal(), new Event('cancel', { cancelable: true }))
+  expect(solo.cancel).toHaveBeenCalledOnce()
+})
+
+it('requires a saved work and explicitly selects its persisted version even with zero pets', async () => {
+  const solo = api()
+  const blank = render(<ExportProgram api={solo} kind="work" />)
+  expect(screen.getByText('导出独立程序').hasAttribute('disabled')).toBe(true)
+  blank.unmount()
+  await act(async () => { render(<BlankHouse solo={solo} />) })
+  enter('作品名称', '修改草稿')
+  await click('应用与导出')
+  await click('导出独立程序')
+  await review()
+  expect(solo.review).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText(/仅使用上次保存/))
+  await review()
+  expect(solo.review.mock.calls[0]?.[0]).toMatchObject({ source: { kind: 'work', id: work.id }, nickname: '小白' })
+  enter('版本', '1.2.9999999')
+  expect(screen.getByText(/版本请填写三段数字/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '下一步' }).hasAttribute('disabled')).toBe(true)
+  enter('版本', '2.0.0')
+  enter('程序名', '桌面小白')
+  enter('精灵昵称', '团子')
+  await click('选择本地 PNG')
+  await review()
+  expect(solo.review.mock.calls.at(-1)).toEqual([expect.objectContaining({ nickname: '团子', program: '桌面小白' }),
+    { kind: 'local', token: icon.token }])
+  await next()
+  expect(screen.getByLabelText(/AI 桌宠/).hasAttribute('disabled')).toBe(true)
+  expect(screen.getByText(/公开口吻/)).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('公开人设'))
+  expect(screen.getByRole('button', { name: '下一步' }).hasAttribute('disabled')).toBe(true)
+  await review()
+  expect(screen.queryByText(/公开口吻/)).toBeNull()
+  expect(screen.getByText(/不含账号/)).toBeTruthy()
+  await next()
+  fireEvent.click(screen.getByLabelText(/我已核对/))
+  solo.save.mockResolvedValueOnce(null)
+  await click('选择保存位置')
+  expect(screen.getByText('已取消导出')).toBeTruthy()
+  solo.save.mockRejectedValueOnce(new Error('同名文件已存在'))
+  await click('选择保存位置')
+  expect(screen.getByText('同名文件已存在')).toBeTruthy()
+  let finish!: (value: Saved) => void
+  solo.save.mockImplementationOnce((_approval, progress) => {
+    progress('checking')
+    return new Promise(resolve => { finish = resolve })
+  })
+  await click('选择保存位置')
+  await click('选择保存位置')
+  expect(screen.getByText('正在复核')).toBeTruthy()
+  expect(solo.save).toHaveBeenCalledTimes(3)
+  expect(solo.save.mock.calls.at(-1)?.[0]).toEqual({ sourceRevision: 'a', manifestDigest: 'b', accepted: ['systemVoice'] })
+  await act(async () => finish(saved))
+  expect(screen.getByText(saved.path)).toBeTruthy()
+  expect(solo.reveal).not.toHaveBeenCalled()
+  await click('打开所在目录')
+  expect(solo.reveal).toHaveBeenCalledOnce()
+})
+
+it.each([1, 2, 3])('allows keyboard cancellation at step %i without creating a file', async step => {
+  const solo = api()
+  render(<ExportProgram api={solo} kind="pet" item={work} />)
+  await click('导出独立程序')
+  await review()
+  for (let n = 1; n < step; n++) await next()
+  fireEvent(modal(), new Event('cancel', { cancelable: true }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(solo.save).not.toHaveBeenCalled()
+  expect(solo.cancel).toHaveBeenCalledOnce()
+})
+
+it('uses the selected copy of a duplicate name, cancels a write, and never opens the output', async () => {
+  const solo = api()
+  render(<>
+    <ExportProgram api={solo} kind="pet" item={{ ...work, id: 'codex' }} />
+    <ExportProgram api={solo} kind="pet" item={{ ...work, id: 'pet-second' }} />
+  </>)
+  await act(async () => { fireEvent.click(screen.getAllByText('导出独立程序')[1]!) })
+  await review()
+  expect(solo.review.mock.calls[0]?.[0].source.id).toBe('pet-second')
+  await next()
+  await next()
+  fireEvent.click(screen.getByLabelText(/我已核对/))
+  let aborted!: () => void
+  solo.save.mockImplementationOnce((_request, progress) => {
+    progress('writing')
+    return new Promise((_resolve, reject) => { aborted = () => reject('已取消导出') })
+  })
+  solo.cancel.mockImplementationOnce(async () => aborted())
+  await click('选择保存位置')
+  expect(screen.getByText('正在写入')).toBeTruthy()
+  await click('取消导出')
+  expect(screen.getByText('已取消导出')).toBeTruthy()
+  expect(solo.reveal).not.toHaveBeenCalled()
+})
+
+it('removes stale preflight results and requires rechecking after a source change', async () => {
+  const solo = api()
+  let release!: (preview: Preview) => void
+  const old = await solo.review({ ...work, source: { kind: 'work', id: 'old' },
+    nickname: '旧名', edition: '1.0.0', program: '旧名', persona: true, lines: true, audio: true, behavior: true,
+  }, { kind: 'default' })
+  solo.review.mockImplementationOnce(async () => new Promise(resolve => { release = resolve }))
+  render(<ExportProgram api={solo} kind="work" item={work} />)
+  await click('导出独立程序')
+  await review()
+  enter('程序名', '新名')
+  await review()
+  await act(async () => release(old))
+  await next()
+  expect(screen.getByText('新名.exe')).toBeTruthy()
+  expect(screen.queryByText('旧名.exe')).toBeNull()
+  await next()
+  fireEvent.click(screen.getByLabelText(/我已核对/))
+  solo.save.mockRejectedValueOnce('来源已更改，请重新预检。')
+  await click('选择保存位置')
+  await click('重新预检')
+  await review()
+  expect((screen.getByLabelText('程序名') as HTMLInputElement).value).toBe('新名')
+  await next()
+  await next()
+  expect(screen.getByText('选择保存位置').hasAttribute('disabled')).toBe(true)
+})

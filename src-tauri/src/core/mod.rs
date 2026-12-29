@@ -62,6 +62,23 @@ fn validate_look(pack: Option<&str>, settings: Option<&ModelSettings>) -> Result
     Ok(())
 }
 
+#[cfg(any(feature = "solo-host", test))]
+pub(crate) fn validate_embedded_view(
+    packs: &crate::packs::Packs,
+    id: &str,
+    view: &serde_json::Value,
+) -> Result<(), String> {
+    let mut value = view.clone();
+    let object = value.as_object_mut().ok_or("三维显示设置无效。")?;
+    if object.insert("packId".into(), id.into()).is_some() {
+        return Err("不接受来自其他程序的模型标识。".into());
+    }
+    let settings: ModelSettings =
+        serde_json::from_value(value).map_err(|_| "三维显示设置无效。")?;
+    validate_look(Some(id), Some(&settings))?;
+    packs.check_model_settings(id, settings.mode, &settings.clips)
+}
+
 fn valid_pack(id: &str) -> bool {
     id.strip_prefix("pack-")
         .is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_alphanumeric()))

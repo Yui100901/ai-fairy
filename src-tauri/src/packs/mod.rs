@@ -16,6 +16,9 @@ mod normalize;
 mod playback;
 mod public;
 mod receipt;
+#[cfg(any(feature = "solo-host", test))]
+#[cfg_attr(test, allow(dead_code))]
+pub mod recipient;
 pub(crate) use avatar::glb::rights::{Decision as ModelDecision, Terms as SoloTerms};
 pub(crate) use avatar::{
     validate_clip_keys, ClipOverrides, Preferred as DisplayMode, View as ModelView,

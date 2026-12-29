@@ -1,6 +1,17 @@
 use super::*;
 use crate::packs::ModelDecision;
 
+fn check_receiving_model(bundle: &Bundle, data: &[u8], view: &serde_json::Value) {
+    let cache = tempdir().unwrap();
+    let content = crate::packs::recipient::Content::open(bundle, cache.path()).unwrap();
+    let summary = serde_json::to_value(&content.summary).unwrap();
+    let pack = summary["packId"].as_str().unwrap();
+    let asset = summary["model"]["assetId"].as_u64().unwrap() as u16;
+    assert_eq!(&summary["view"], view);
+    assert_eq!(content.model(pack, asset, None).unwrap(), data);
+    assert!(content.model(pack, asset, Some("other")).is_err());
+}
+
 fn bind(profiles: &Profiles, id: &str) {
     let mut store = profiles.store().unwrap();
     let pet = &mut store.snapshot.config.pets[0];
@@ -37,6 +48,7 @@ fn solo_mixed_model_rechecks_mapping_keeps_zero_and_null_and_can_drop_every_3d_r
     input.model = Some(include(&bytes));
     let (bundle, review) = p.prepare_solo(&packs, &input, release()).unwrap();
     assert_eq!(bundle.file("model.glb"), Some(bytes.as_slice()));
+    check_receiving_model(&bundle, &bytes, &review.modules["view.json"]);
     let appearance = &review.modules["appearance.json"];
     assert_eq!(appearance["preferred"], "3d");
     assert_eq!(appearance["model"]["clips"]["touched"], 0);
@@ -110,6 +122,7 @@ fn solo_vrm_refuses_explicit_ban_even_with_a_grant_and_revalidates_the_model_dig
     input.model = Some(include(&next));
     let (bundle, review) = p.prepare_solo(&packs, &input, release()).unwrap();
     assert_eq!(bundle.file("model.vrm"), Some(next.as_slice()));
+    check_receiving_model(&bundle, &next, &review.modules["view.json"]);
     assert!(bundle.file("poster.png").is_some());
     assert!(review.modules["appearance.json"].get("assets").is_none());
     let credits = review.manifest.credits.join(" ");
@@ -140,6 +153,7 @@ fn solo_static_glb_requires_verifiable_written_grant_and_confirmation() {
     });
     let (bundle, review) = p.prepare_solo(&packs, &input, release()).unwrap();
     assert_eq!(bundle.file("model.glb"), Some(data.as_slice()));
+    check_receiving_model(&bundle, &data, &review.modules["view.json"]);
     assert!(review.modules["appearance.json"].get("actions").is_none());
     assert_eq!(review.modules["view.json"], json!({}));
     assert!(review.manifest.credits.join(" ").contains(grant));

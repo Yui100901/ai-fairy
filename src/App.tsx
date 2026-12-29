@@ -1,6 +1,7 @@
 import { openChannel } from './runtime/channel'
 import { ChatSettings } from './panels/chat/settings'
 import { CoveredPreviews } from './appearance/previewVisibility'
+import { ExportProgram } from './solo/ExportDialog'
 import { FairyStudio } from './studio/Workbench'
 import { defaultStudio } from './studio/model'
 import { actionPose, useLines, usePackPresets } from './studio/runtime'
@@ -338,6 +339,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                 onWallet={host?.profiles ? () => setEditor({ pet, initialPage: 'model' }) : undefined}
                 onEdit={canEdit && !profiles.saving ? () => setEditor({ pet }) : undefined}
                 onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined}>
+                <ExportProgram api={host?.studio?.solo} item={pet} kind="pet" disabled={!canEdit || busy || recording} />
                 {canEdit && profiles.saveGroup && <GroupPanel pet={pet} label={petLabel(pet, pets)}
                   group={profiles.snapshot.groups?.[pet.id]} visible={windows.open.includes(pet.id)}
                   preview={!host} busy={busy || recording} save={profiles.saveGroup} summon={windows.summon} />}

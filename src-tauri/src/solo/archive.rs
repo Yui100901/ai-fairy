@@ -16,7 +16,7 @@ const CORRUPT: &str = "独立程序内容不完整或已被更改，请向作者
 #[cfg(any(windows, test))]
 const IO: &str = "写入失败，请检查磁盘空间和文件权限。";
 pub const CANCELLED: &str = "已取消导出";
-pub const CAPABILITIES: &[&str] = &["play"];
+pub const CAPABILITIES: &[&str] = &["play", "audio"];
 
 pub fn architecture() -> &'static str {
     match std::env::consts::ARCH {

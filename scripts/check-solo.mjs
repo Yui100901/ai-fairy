@@ -33,6 +33,8 @@ export function checkSolo() {
     execFileSync('cargo', ['run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
       '--example', 'solo_windows', '--features', 'embed-solo', '--', out], { stdio: 'inherit' })
     assert.deepEqual(readdirSync(out), ['测试小白.exe'])
+    execFileSync('cargo', ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
+      '--bin', 'ai-fairy', '--features', 'embed-solo', 'solo_selected_programs_run_without_the_house'], { stdio: 'inherit' })
     const destination = join(root, '独立 测试')
     mkdirSync(destination)
     const file = join(destination, '测试小白.exe')

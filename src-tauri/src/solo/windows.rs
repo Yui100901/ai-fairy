@@ -28,7 +28,7 @@ pub fn bundled() -> Template {
     }
 }
 
-fn filename(program: &str) -> Result<String, &'static str> {
+pub fn filename(program: &str) -> Result<String, &'static str> {
     let stem = program
         .split('.')
         .next()
@@ -128,6 +128,15 @@ impl Template {
         bundle: &Bundle,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Output, &'static str> {
+        self.export_windows_with_progress(dir, bundle, cancelled, &|_| {})
+    }
+    pub fn export_windows_with_progress(
+        &self,
+        dir: &Path,
+        bundle: &Bundle,
+        cancelled: &impl Fn() -> bool,
+        progress: &impl Fn(&'static str),
+    ) -> Result<Output, &'static str> {
         if cancelled() {
             return Err(CANCELLED);
         }
@@ -145,6 +154,7 @@ impl Template {
             return Err(IO);
         }
         let path = room(dir, resource::space(dir)?, self.bytes.len(), bundle)?;
+        progress("writing");
         let mut tmp = tempfile::Builder::new()
             .prefix(".fairy-export-")
             .suffix(".tmp")
@@ -163,6 +173,7 @@ impl Template {
         }
         identity.apply(&tmp)?;
         archive::append(&tmp, bundle, cancelled)?;
+        progress("checking");
         let result = archive::open(&tmp, cancelled)?;
         if result.manifest != bundle.manifest || result.payload != bundle.payload {
             return Err("成品回读不一致。");

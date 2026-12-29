@@ -23,6 +23,7 @@ export function useLocalVoices(active = true) {
 
 interface Context {
   enabled: boolean
+  synthesis?: boolean
   config: TtsConfig
   pets?: Profile[]
   api?: TtsApi
@@ -226,7 +227,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     const { params, service, error, capabilities } = resolveSpeech(context.config, saved)
     const grant = saved.grant
     const local = service?.kind === 'system'
-    const canSpeak = service && !error && (local
+    const canSpeak = context.synthesis !== false && service && !error && (local
       ? !voiceProblem(localVoices(), params.voice, params.language)
       : !!context.api && !!window.AudioContext && grant?.libraryId === libraryId &&
         grant.serviceId === service.serviceId && grant.revision === service.revision)
@@ -254,7 +255,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
       failure = { message, owner: pet?.id, preview: !!preview }
       publish()
     }
-    if (!context.enabled || recording || !env.visible()) return reject('当前已静音或正在录音，暂时无法朗读。')
+    if (!context.enabled || context.synthesis === false || recording || !env.visible()) return reject('当前已静音或正在录音，暂时无法朗读。')
     if (key && (active?.entry.key === key || waiting.some(e => e.key === key))) return
     const limit = preview ? 200 : 8000
     if (!text.trim() || text.length > 2 * limit || [...text].length > limit) {
@@ -297,12 +298,12 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
   return { configure, controls: { stop, stopChat, stopPreview, stopLine, interrupt, read, preview, sample, line } }
 }
 
-export function useSpeech(enabled: boolean, config: TtsConfig = fallback, pets?: Profile[], api?: TtsApi) {
-  const voices = useLocalVoices(enabled)
+export function useSpeech(enabled: boolean, config: TtsConfig = fallback, pets?: Profile[], api?: TtsApi, synthesis = true) {
+  const voices = useLocalVoices(enabled && synthesis)
   const [view, report] = useState(idle)
   const env = useEnvironment()
   const queue = useMemo(() => playback(report, env), [env])
-  useLayoutEffect(() => { queue.configure({ enabled, config, pets, api }) }, [enabled, config, pets, api, queue])
+  useLayoutEffect(() => { queue.configure({ enabled, config, pets, api, synthesis }) }, [enabled, config, pets, api, synthesis, queue])
   useLayoutEffect(() => {
     const stop = () => queue.controls.stop()
     const hidden = () => { if (!env.visible()) stop() }
@@ -318,7 +319,7 @@ export function useSpeech(enabled: boolean, config: TtsConfig = fallback, pets?:
   }, [queue, env])
 
   function options(pet: Profile) {
-    if (!enabled) return { available: false, hint: '' }
+    if (!enabled || !synthesis) return { available: false, hint: '' }
     const { service, params, error } = resolveSpeech(config, pet)
     if (error || !service) return { available: false, hint: error || '请重新选择语音服务。' }
     if (service.kind === 'system') {
