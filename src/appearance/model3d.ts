@@ -27,6 +27,12 @@ export interface ModelSettings {
   clips?: ClipMap
 }
 
+// Transient playback controls. Only preview targets may select a raw clip.
+// undefined follows the action mapping, null stops even a mapped idle clip.
+export interface PlaybackSettings extends ModelSettings {
+  previewClip?: number | null
+}
+
 export interface ModelSource {
   preferred?: DisplayMode
   model?: ModelInfo
@@ -66,4 +72,12 @@ export function modelClip(model: ModelInfo, action: Action, overrides?: ClipMap)
     if (index !== undefined && Number.isInteger(index) && model.animations[index]) return index
   }
   return undefined
+}
+
+// A stale, fractional or out-of-range preview index is never handed to the mixer.
+export function playbackClip(model: ModelInfo, action: Action, settings?: Pick<PlaybackSettings, 'clips' | 'previewClip'>) {
+  const index = settings?.previewClip
+  if (index === null) return { index: undefined, audition: true }
+  if (index !== undefined && Number.isInteger(index) && model.animations[index]) return { index, audition: true }
+  return { index: modelClip(model, action, settings?.clips), audition: false }
 }

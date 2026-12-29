@@ -6,7 +6,7 @@ import {
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action } from '../actions'
 import type { avatar } from './vrm'
-import { modelClip, type ModelInfo, type ModelSettings } from '../model3d'
+import { playbackClip, type ModelInfo, type PlaybackSettings } from '../model3d'
 
 function measure(root: Object3D) {
   const box = new Box3()
@@ -95,20 +95,23 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof av
   const mixer = new AnimationMixer(gltf.scene)
   let playing: AnimationClip | undefined
   let still = false
+  let auditioning = false
   return {
     world, camera,
     get animated() { return !still && (human?.animated === true || !!playing && playing.duration > 0) },
-    update(action: Action, settings?: ModelSettings, reduced = false) {
+    update(action: Action, settings?: PlaybackSettings, reduced = false) {
       const view = settings?.view ?? model.view
       pivot.rotation.y = view.yaw * Math.PI / 180
       pivot.scale.setScalar(view.zoom * scale)
       pivot.position.set(view.x, -view.y, 0)
-      const index = modelClip(model, action, settings?.clips)
+      const { index, audition } = playbackClip(model, action, settings)
+      if (audition && index === undefined) reduced = true
       const clip = index === undefined ? undefined : gltf.animations[index]
-      const restart = clip !== playing || reduced !== still
+      const restart = clip !== playing || reduced !== still || audition !== auditioning
       if (restart) mixer.stopAllAction()
-      human?.pose(action, !!clip)
+      human?.pose(audition ? 'idle' : action, !!clip)
       if (!restart) return
+      auditioning = audition
       still = reduced
       playing = clip
       if (playing) {

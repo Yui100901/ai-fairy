@@ -1,13 +1,13 @@
 import { WebGLRenderer } from 'three'
 import type { Action } from '../actions'
 import type { resourceSnapshot } from '../diagnostics'
-import type { ModelInfo, ModelSettings } from '../model3d'
+import type { ModelInfo, PlaybackSettings } from '../model3d'
 import { loadGlb } from './load'
 import { resources, stage } from './stage'
 
 export interface Scene {
   readonly animated: boolean
-  update(action: Action, settings?: ModelSettings, reduced?: boolean): void
+  update(action: Action, settings?: PlaybackSettings, reduced?: boolean): void
   draw(edge: number, deltaSeconds: number, physics?: boolean): HTMLCanvasElement
   stats(): Parameters<typeof resourceSnapshot>[1]
   dispose(): void

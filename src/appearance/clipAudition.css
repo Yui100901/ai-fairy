@@ -1,0 +1,16 @@
+.clip-audition {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.clip-audition label, .editor .clip-audition label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+}
+.clip-audition select, .editor .clip-audition select { width: 100%; }
+.clip-audition > div { display: flex; gap: 5px; flex-wrap: wrap; }

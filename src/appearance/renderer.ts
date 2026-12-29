@@ -1,4 +1,4 @@
-import type { ModelSettings } from './model3d'
+import type { PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, type Action, type Pose } from './actions'
 import type { RenderFrame } from './frame'
@@ -15,7 +15,7 @@ export interface VisualInput {
   revision?: string | number
   plan?: Plan
   candidate?: number
-  modelSettings?: ModelSettings
+  modelSettings?: PlaybackSettings
 }
 
 export interface Viewport {
@@ -38,7 +38,7 @@ export interface RenderContext extends Viewport {
   packId?: string
   plan?: Plan
   candidate?: number
-  modelSettings?: ModelSettings
+  modelSettings?: PlaybackSettings
   selection: Selection
   signal: AbortSignal
   invalidate(): void
@@ -51,7 +51,7 @@ export interface RenderContext extends Viewport {
 
 export interface ModelUpdate extends Viewport {
   action: Action
-  modelSettings?: ModelSettings
+  modelSettings?: PlaybackSettings
 }
 
 export interface Player {
@@ -76,6 +76,13 @@ interface Events {
   notice?(message: string): void
   audioReady?(): void
   terminal?(reason: string): void
+}
+
+function playbackSettings({ packId, purpose, modelSettings }: VisualInput) {
+  if (!modelSettings || modelSettings.packId !== packId) return undefined
+  if (purpose === 'preview' || purpose === 'wardrobe' || !('previewClip' in modelSettings)) return modelSettings
+  const { previewClip, ...settings } = modelSettings
+  return settings
 }
 
 // One controller per display target. No global state keyed by pack or appearance.
@@ -130,7 +137,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         invalidate() { if (current()) events.invalidate() },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
-        modelSettings: kind === 'pack' && input.modelSettings?.packId === packId ? input.modelSettings : undefined,
+        modelSettings: kind === 'pack' ? playbackSettings(input) : undefined,
         candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
         notice(message) { if (current()) events.notice?.(message) },
         audioReady() { if (current() && audition && listening) events.audioReady?.() },
@@ -186,7 +193,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       if (!changed) return
       if (canUpdate && active?.player?.update?.({
         ...viewport, action: standard(next.action, next.pose),
-        modelSettings: next.modelSettings?.packId === next.packId ? next.modelSettings : undefined,
+        modelSettings: playbackSettings(next),
       })) return
       if (resourceChanged || actionChanged) {
         selection = { history: resourceChanged ? new Map() : selection.history,
