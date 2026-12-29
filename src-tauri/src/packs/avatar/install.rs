@@ -49,12 +49,25 @@ pub(in crate::packs) struct Installed {
     pub details: glb::Details,
     #[serde(with = "digest")]
     pub sha256: [u8; 32],
+    #[serde(default)]
+    pub joints: glb::Joints,
 }
 
 impl Installed {
+    // An opaque local handle, separate from public model metadata.
+    pub fn revision(&self, pack_id: &str) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let digest = Sha256::new()
+            .chain_update(pack_id)
+            .chain_update(self.sha256)
+            .finalize();
+        URL_SAFE_NO_PAD.encode(digest)
+    }
     pub fn valid(&self) -> bool {
         let model = &self.details;
-        model.asset_id == 0
+        self.joints.nodes.len() <= 2048
+            && self.joints.bones.len() <= 2048
+            && model.asset_id == 0
             && model.view.valid()
             && model.animations.len() <= 128
             && model

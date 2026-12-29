@@ -59,7 +59,7 @@ export function modelQuality(work: Workload, pressure: number) {
 // At most one scheduled tick. Static scenes have no animator. Once under
 // sustained load a session keeps the cheaper tier until a new player starts.
 export function modelClock(draw: (edge: number, delta: number, physics: boolean) => void,
-  failure: () => void) {
+  failure: () => void, keepPlaying: () => boolean = () => true) {
   let timer: number | undefined
   let last: number | undefined
   let pressure = 0
@@ -89,7 +89,7 @@ export function modelClock(draw: (edge: number, delta: number, physics: boolean)
           if (token === generation) { stop(); failure() }
           return
         }
-        if (!animated || !fps || generation !== token) return
+        if (!animated || !fps || generation !== token || !keepPlaying()) return
         const cost = performance.now() - start
         const interval = 1000 / fps
         slow = cost > interval * 0.75 ? slow + 1 : 0

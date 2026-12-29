@@ -154,7 +154,8 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         let context = |e| format!("{module}.model · {e}");
         let data = decode::bytes(&source.path, glb::MAX_FILE)
             .map_err(|e| format!("{module}.model.src · {e}（单模型最多 64 MiB）"))?;
-        let (details, thumbnail) = glb::inspect(&data, &source.model).map_err(context)?;
+        let (details, thumbnail, joints) =
+            glb::inspect_model(&data, &source.model).map_err(context)?;
         let sha256 = sources.account(&data)?;
         if poster.is_none() {
             if let Some(thumbnail) = thumbnail {
@@ -173,7 +174,11 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
             }
         }
         output.save(install::FILE, &data, glb::MAX_FILE)?;
-        Some(install::Installed { details, sha256 })
+        Some(install::Installed {
+            details,
+            sha256,
+            joints,
+        })
     } else {
         None
     };

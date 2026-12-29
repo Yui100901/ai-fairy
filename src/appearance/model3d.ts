@@ -1,4 +1,5 @@
-import type { Action } from './actions'
+import { actionNames, type Action, type Gaze } from './actions'
+import { sampleTime, type Cut, type Timing } from './atomic'
 
 export type DisplayMode = '2d' | '3d'
 // The author always points at a clip. A local null explicitly removes a
@@ -36,7 +37,28 @@ export interface PlaybackSettings extends ModelSettings {
   previewClip?: number | null
 }
 
+export interface ModelCut { index: number; weight: number; cut: Cut }
+export interface ModelBinding {
+  packId: string
+  revision: string
+  slots: { action: string; clips: ModelCut[] }[]
+}
+export interface ModelSample {
+  elapsedMs: number
+  timing?: Timing
+  expression?: string
+  gaze?: Gaze
+}
+
+export interface ModelTake {
+  action: string
+  revision: string
+  clip?: ModelCut
+  reason?: string
+}
+
 export interface ModelSource {
+  modelBinding?: ModelBinding
   preferred?: DisplayMode
   model?: ModelInfo
 }
@@ -77,6 +99,68 @@ export function modelClip(model: ModelInfo, action: Action, overrides?: ClipOver
     if (index !== undefined && Number.isInteger(index) && model.animations[index]) return index
   }
   return undefined
+}
+
+export function modelRange(model: ModelInfo, clip: ModelCut) {
+  const duration = model.animations[clip.index]?.duration
+  if (duration === undefined || !Number.isFinite(duration) || duration <= 0 || !Number.isInteger(clip.index)
+    || clip.index < 0 || clip.index >= 128) return
+  const start = clip.cut.inMs ?? 0
+  const end = clip.cut.outMs ?? duration * 1000
+  if (!(start >= 0 && start < end && end <= Math.round(duration * 1000) + .5)) return
+  return { start, end }
+}
+
+export function sampleModel(model: ModelInfo, clip: ModelCut, sample: ModelSample) {
+  const range = modelRange(model, clip)
+  if (!range) throw Error('模型片段已更换或裁剪超出范围。')
+  return sampleTime(range, clip.cut, sample.elapsedMs, sample.timing)
+}
+
+export function modelChoices(model: ModelInfo, binding: ModelBinding, settings?: PlaybackSettings) {
+  for (const slot of binding.slots) {
+    const key = slot.action.startsWith('core:') ? slot.action.slice(5) : ''
+    const local = settings?.packId === binding.packId && Object.hasOwn(actionNames, key)
+      ? settings.clips?.[key as Action] : undefined
+    if (local === null) continue
+    const clips: ModelCut[] = local === undefined ? slot.clips
+      : [{ index: local, weight: 1, cut: { mode: 'loop', markers: [] } }]
+    const available = clips.filter(clip => modelRange(model, clip) !== undefined)
+    if (available.length) return { action: slot.action, clips: available }
+  }
+}
+
+// The coordinator can pin a candidate. Local playback instead makes one
+// weighted draw per round, scoped to this installation and this renderer.
+export function selectModelTake(source: ModelSource & { requestedAction?: string }, packId: string,
+  settings: PlaybackSettings | undefined, history: Map<string, number>, candidate?: number,
+  random = Math.random): ModelTake | undefined {
+  const { model, modelBinding: binding, requestedAction } = source
+  if (!model || !binding || settings?.previewClip !== undefined) return
+  if (binding.packId !== packId || !binding.revision) throw Error('模型已更换，请重新预检。')
+  const { revision } = binding
+  const resolved = modelChoices(model, binding, settings)
+  if (!resolved) return { revision, action: 'core:idle', reason: '没有可用片段，保持三维静态姿态。' }
+  const { action, clips } = resolved
+  const key = ['3d', revision, action].join('/')
+  let index = candidate
+  if (index === undefined) {
+    const pool = clips.map((clip, i) => ({ clip, i })).filter(item => clips.length === 1 || item.i !== history.get(key))
+    let target = pool.length === 1 ? 0 : random() * pool.reduce((sum, item) => sum + item.clip.weight, 0)
+    index = pool.find(item => (target -= item.clip.weight) < 0)?.i
+  }
+  if (index === undefined || !clips[index]) throw Error('模型片段候选已失效。')
+  history.set(key, index)
+  return { action, revision, clip: clips[index], reason: action === requestedAction ? undefined
+    : (requestedAction ?? '请求动作') + ' 缺少三维片段，改用 ' + action + '。' }
+}
+
+export function modelContact(take: ModelTake, requested: string, markerId: string) {
+  if (take.action !== requested || !take.clip) return
+  const markers = take.clip.cut.markers.filter(marker => marker.id === markerId)
+  const marker = markers[0]
+  if (markers.length !== 1 || !marker || !!marker.node === !!marker.bone) return
+  return marker.bone ? 'bone:' + marker.bone : marker.node
 }
 
 // A stale, fractional or out-of-range preview index is never handed to the mixer.

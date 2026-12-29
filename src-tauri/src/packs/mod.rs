@@ -437,10 +437,15 @@ pub async fn read_pack_model(
     window: WebviewWindow,
     pack_id: String,
     asset_id: u16,
+    revision: Option<String>,
 ) -> Result<tauri::ipc::Response, String> {
     let main = access(&window, &pack_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = window.state::<Packs>().model(&pack_id, asset_id, main)?;
+        let packs = window.state::<Packs>();
+        let bytes = match revision.as_deref() {
+            Some(id) => packs.bound_model(&pack_id, asset_id, main, Some(id))?,
+            None => packs.model(&pack_id, asset_id, main)?,
+        };
         // A large read can overlap a profile change or window teardown.
         access(&window, &pack_id)?;
         Ok(tauri::ipc::Response::new(bytes))

@@ -1,14 +1,15 @@
 import { WebGLRenderer } from 'three'
 import type { Action, Gaze } from '../actions'
 import type { resourceSnapshot } from '../diagnostics'
-import type { ModelInfo, PlaybackSettings } from '../model3d'
+import type { ModelInfo, ModelSample, ModelTake, PlaybackSettings } from '../model3d'
 import { loadGlb } from './load'
 import { resources, stage } from './stage'
 
 export interface Scene {
   readonly animated: boolean
   project?(name: string): { x: number; y: number } | undefined
-  update(action: Action, settings?: PlaybackSettings, reduced?: boolean): void
+  update(action: Action, settings?: PlaybackSettings, reduced?: boolean, take?: ModelTake): void
+  seek?(sample: ModelSample): void
   draw(edge: number, deltaSeconds: number, physics?: boolean, gaze?: Gaze): HTMLCanvasElement
   stats(): Parameters<typeof resourceSnapshot>[1]
   dispose(): void
@@ -56,8 +57,9 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
     return {
       project: name => disposed ? undefined : scene.project(name),
       get animated() { return !disposed && scene.animated },
-      update(action, settings, reduced) {
-        if (!disposed) scene.update(action, settings, reduced)
+      seek(sample) { if (!disposed) scene.seek(sample) },
+      update(action, settings, reduced, take) {
+        if (!disposed) scene.update(action, settings, reduced, take)
       },
       draw(edge, deltaSeconds, physics = true, gaze) {
         if (disposed || gl.isContextLost()) throw new Error(reason)
