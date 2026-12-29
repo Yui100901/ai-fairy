@@ -137,3 +137,244 @@ fn welcome_once_and_merge_taps_until_the_original_finishes() {
     assert_eq!(observe(&mut state, &mut m, 5500), [Reason::Touch]);
     assert!(observe(&mut state, &mut m, 6500).is_empty());
 }
+
+fn tick(engine: &mut Engine, members: &mut [Member], now: u64) -> Option<Settlement> {
+    members.iter_mut().for_each(|m| m.sampled_at = now);
+    engine.tick(now, Mode::Daily, members, |_, _| Affinity::default())
+}
+
+fn meet(seed: u64, members: &mut [Member]) -> Engine {
+    let mut engine = Engine::new(seed);
+    for t in [0, 500, 1500, 2000] {
+        assert!(tick(&mut engine, members, t).is_none());
+    }
+    engine
+}
+
+fn chosen(members: &mut [Member]) -> Engine {
+    (0..20)
+        .map(|seed| meet(seed, members))
+        .find(|e| e.scene().is_some())
+        .unwrap()
+}
+
+#[test]
+fn three_originals_compete_once_and_an_empty_roll_is_final() {
+    let mut m = [pet("a", 0.), pet("b", 214.), pet("c", 340.)];
+    let engine = chosen(&mut m);
+    assert_eq!(engine.scene().unwrap().ids, ["b", "c"]);
+    assert!(engine.cue(&m[0]).is_none());
+    assert_eq!(engine.cue(&m[1]).unwrap().role, 0);
+    assert_eq!(engine.cue(&m[2]).unwrap().role, 1);
+    let mut replay = meet(42, &mut m);
+    let repeated = meet(42, &mut m);
+    assert_eq!(
+        replay.last_decision().unwrap().seed,
+        repeated.last_decision().unwrap().seed
+    );
+    assert_eq!(
+        replay.last_decision().unwrap().action,
+        repeated.last_decision().unwrap().action
+    );
+    let mut empty = (0..20)
+        .map(|seed| meet(seed, &mut m))
+        .find(|e| e.scene().is_none())
+        .unwrap();
+    let seed = empty.random.0;
+    for t in (2200..100_000).step_by(200) {
+        tick(&mut empty, &mut m, t);
+        assert!(empty.scene().is_none());
+        assert_eq!(empty.random.0, seed);
+    }
+    replay.clear();
+    assert!(replay.scene().is_none());
+    assert!(replay.last_decision().is_none());
+}
+
+#[test]
+fn role_generation_and_liveness_guard_both_ready_and_done() {
+    let mut m = [pet("a", 0.), pet("b", 120.)];
+    let mut e = chosen(&mut m);
+    let cue = e.cue(&m[0]).unwrap();
+    assert!(cue.start.is_none());
+    let id = cue.interaction;
+    let mut stale = m[1].clone();
+    stale.label = "old".into();
+    e.ack(2000, &m[0], id, 0, Ack::Ready);
+    e.ack(2000, &m[0], id, 0, Ack::Ready);
+    e.ack(2000, &stale, id, 0, Ack::Ready);
+    e.ack(2000, &m[1], id, 1, Ack::Ready);
+    e.ack(2000, &m[1], id + 1, 0, Ack::Ready);
+    assert!(e.scene().unwrap().start.is_none());
+    e.ack(2100, &m[1], id, 0, Ack::Ready);
+    assert_eq!(e.scene().unwrap().start, Some(2100));
+    e.ack(2200, &m[1], id, 0, Ack::Done); // cannot finish early
+    let end = 2100 + cue.duration;
+    for t in (2200..=end).step_by(100) {
+        assert!(tick(&mut e, &mut m, t).is_none());
+    }
+    e.ack(end, &m[0], id, 0, Ack::Done);
+    e.ack(end, &m[0], id, 0, Ack::Done);
+    e.ack(end, &stale, id, 0, Ack::Done);
+    assert!(tick(&mut e, &mut m, end).is_none());
+    e.ack(end, &m[1], id, 0, Ack::Done);
+    assert_eq!(tick(&mut e, &mut m, end).unwrap().interaction, id);
+    assert!(e.scene().is_none());
+    e.ack(end, &m[1], id, 0, Ack::Done);
+    assert!(tick(&mut e, &mut m, end).is_none());
+}
+
+#[test]
+fn cancel_on_interrupt_revoke_replace_timeout_or_refusal() {
+    for cause in [
+        "busy", "profile", "open", "paused", "screen", "timeout", "off", "refused",
+    ] {
+        let mut m = [pet("a", 0.), pet("b", 120.)];
+        let mut e = chosen(&mut m);
+        let id = e.scene().unwrap().interaction;
+        e.cancel("c");
+        assert!(e.scene().is_some());
+        match cause {
+            "busy" => m[0].busy = true,
+            "profile" => m[0].revision += 1,
+            "open" => m[0].label = "new".into(),
+            "screen" => m[0].screen = "other".into(),
+            "refused" => e.ack(2100, &m[1], id, 0, Ack::Refuse),
+            _ => (),
+        }
+        let t = if cause == "timeout" { 3201 } else { 2100 };
+        let mode = if cause == "off" {
+            Mode::Off
+        } else {
+            Mode::Daily
+        };
+        assert!(e
+            .tick(t, mode, &m, |_, _| Affinity {
+                paused: cause == "paused",
+                ..Default::default()
+            })
+            .is_none());
+        assert!(e.scene().is_none(), "{cause}");
+    }
+}
+
+#[test]
+fn permissions_precede_all_weights() {
+    let mut m = [pet("a", 0.), pet("b", 120.)];
+    m[0].initiate = false;
+    let e = chosen(&mut m);
+    assert_eq!(e.scene().unwrap().ids, ["b", "a"]);
+    m[0].respond = false;
+    assert!(meet(1, &mut m).last_decision().is_none());
+    m[0].respond = true;
+    for locked in [true, false] {
+        let mut e = Engine::new(1);
+        for t in [0, 500, 1500, 2000] {
+            m.iter_mut().for_each(|p| p.sampled_at = t);
+            e.tick(t, Mode::Daily, &m, |_, _| Affinity {
+                score: 6,
+                paused: locked,
+                avoiding: !locked,
+                warned: false,
+            });
+        }
+        assert!(e.last_decision().is_none());
+    }
+}
+
+fn paired(m: &[Member], action: Action) -> Engine {
+    let mut e = Engine::new(5);
+    e.active = Some(Play::reserve(0, 1, 0, action, [&m[0], &m[1]]));
+    for member in &m[..2] {
+        e.ack(0, member, 1, 0, Ack::Ready);
+    }
+    e
+}
+
+#[test]
+fn relay_commits_each_segment_separately_and_drops_stale_receipts() {
+    for outcome in ["busy", "decline", "leave", "complete"] {
+        let mut m = [pet("a", 0.), pet("b", 140.), pet("c", 290.)];
+        let mut e = paired(&m, Action::Paper);
+        m[2].busy = outcome == "busy";
+        for t in [0, 1000, 2000, 2400] {
+            assert!(tick(&mut e, &mut m, t).is_none());
+        }
+        for member in &m[..2] {
+            e.ack(2400, member, 1, 0, Ack::Done);
+        }
+        let ab = tick(&mut e, &mut m, 2400).unwrap();
+        assert_eq!(ab.ids, ["a", "b"]);
+        assert_eq!(ab.segment, 0);
+        if outcome == "busy" {
+            assert!(e.scene().is_none());
+            continue;
+        }
+        assert_eq!(e.scene().unwrap().ids, ["b", "c"]);
+        e.cancel("a"); // the first thrower is free to go now
+        e.ack(2400, &m[1], 1, 0, Ack::Refuse);
+        assert_eq!(e.scene().unwrap().segment, 1);
+        if outcome == "decline" {
+            e.ack(2400, &m[2], 1, 1, Ack::Refuse);
+            assert!(e.scene().is_none());
+            continue;
+        }
+        for member in &m[1..] {
+            e.ack(2400, member, 1, 1, Ack::Ready);
+        }
+        m[2].busy = outcome == "leave";
+        for t in [3000, 4000, 4800] {
+            assert!(tick(&mut e, &mut m[1..], t).is_none());
+        }
+        for member in &m[1..] {
+            e.ack(4800, member, 1, 1, Ack::Done);
+        }
+        let bc = tick(&mut e, &mut m[1..], 4800);
+        if outcome == "complete" {
+            let bc = bc.unwrap();
+            assert_eq!(bc.ids, ["b", "c"]);
+            assert_eq!(bc.interaction, ab.interaction);
+            assert_eq!(bc.segment, 1);
+        } else {
+            assert!(bc.is_none());
+        }
+        assert!(e.scene().is_none());
+    }
+}
+
+#[test]
+fn an_unsafe_route_downgrades_once_without_credit_and_revocation_aborts_midair() {
+    let mut m = [pet("a", 0.), pet("b", 140.)];
+    for p in &mut m {
+        p.contact = true;
+        p.mobile = true;
+        p.threat = true;
+    }
+    m[0].flies = true;
+    m[0].capacity = 1;
+    m[1].mass = 1;
+    for (selected, fallback) in [
+        (Action::Carry, Action::Greet),
+        (Action::Counter, Action::Threat),
+    ] {
+        let mut e = paired(&m, selected);
+        assert!(e.fallback());
+        assert!(!e.fallback());
+        let cue = e.cue(&m[1]).unwrap();
+        assert_eq!(cue.action, fallback);
+        assert!(!cue.action.cooperative());
+        assert_eq!(cue.duration, fallback.duration());
+    }
+    let mut e = paired(&m, Action::Carry);
+    let familiar = |_: &str, _: &str| Affinity {
+        score: 4,
+        ..Default::default()
+    };
+    e.tick(0, Mode::Daily, &m, familiar);
+    m[0].body.x = -500.;
+    e.tick(1000, Mode::Daily, &m, familiar);
+    assert!(e.scene().is_some());
+    m[1].mass = 0;
+    e.tick(1100, Mode::Daily, &m, familiar);
+    assert!(e.scene().is_none());
+}

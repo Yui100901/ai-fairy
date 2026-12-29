@@ -1,7 +1,282 @@
 //! Desktop encounters use one monotonic clock and original pet identities.
 //! The caller supplies trusted native geometry; no window handles, profile
 //! files, chat transcripts or audio services are available in this module.
+mod play;
 mod proximity;
-pub use proximity::{Member, Opportunity, Proximity, Reason, Rect, Temperament};
+mod selection;
 #[cfg(test)]
 mod tests;
+
+use play::Play;
+use selection::{History, Random};
+use serde::{Deserialize, Serialize};
+
+pub use play::{Cue, Scene, Settlement};
+pub use proximity::{Member, Opportunity, Proximity, Reason, Rect, Temperament};
+pub use selection::Decision;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    #[default]
+    Off,
+    Quiet,
+    Daily,
+    Lively,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    Greet,
+    Mimic,
+    Rest,
+    Welcome,
+    Watch,
+    Paper,
+    Snuggle,
+    Chase,
+    Threat,
+    Retreat,
+    Counter,
+    Tease,
+    Fly,
+    Carry,
+}
+
+impl Action {
+    pub fn duration(self) -> u64 {
+        match self {
+            Self::Watch => 800,
+            Self::Welcome | Self::Greet => 1_600,
+            Self::Mimic => 2_200,
+            Self::Rest => 2_800,
+            Self::Paper => 2_400,
+            Self::Snuggle | Self::Threat | Self::Retreat | Self::Counter | Self::Tease => 2_000,
+            Self::Chase => 3_000,
+            Self::Fly => 4_000,
+            Self::Carry => 7_000,
+        }
+    }
+
+    pub fn cooperative(self) -> bool {
+        matches!(
+            self,
+            Self::Mimic | Self::Paper | Self::Snuggle | Self::Chase | Self::Fly | Self::Carry
+        )
+    }
+
+    pub fn warning(self) -> bool {
+        matches!(
+            self,
+            Self::Threat | Self::Retreat | Self::Counter | Self::Tease
+        )
+    }
+
+    fn moves(self) -> bool {
+        matches!(
+            self,
+            Self::Snuggle | Self::Chase | Self::Retreat | Self::Counter | Self::Fly | Self::Carry
+        )
+    }
+
+    fn allowed(self, a: &Member, b: &Member, bond: Affinity) -> bool {
+        if self.moves() && !(a.mobile && b.mobile) {
+            return false;
+        }
+        if self.warning() && (bond.warned || !a.threat || !b.threat) {
+            return false;
+        }
+        match self {
+            Self::Snuggle => bond.score >= 3 && a.contact && b.contact,
+            Self::Fly => a.flies && bond.score >= 3,
+            Self::Carry => {
+                a.flies
+                    && !b.flies
+                    && bond.score >= 3
+                    && a.contact
+                    && b.contact
+                    && (1..=3).contains(&a.capacity)
+                    && b.mass > 0
+                    && a.capacity >= b.mass
+            }
+            Self::Tease => bond.score >= 3,
+            Self::Threat | Self::Retreat | Self::Counter => bond.score < 3,
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ack {
+    Ready,
+    Done,
+    Refuse,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Affinity {
+    pub score: u8,
+    pub paused: bool,
+    pub avoiding: bool,
+    pub warned: bool,
+}
+
+pub struct Engine {
+    proximity: Proximity,
+    random: Random,
+    history: History,
+    serial: u64,
+    decision: Option<Decision>,
+    active: Option<Play>,
+    last: Option<u64>,
+}
+
+impl Engine {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            proximity: Proximity::default(),
+            random: Random(seed),
+            history: History::default(),
+            serial: 0,
+            decision: None,
+            active: None,
+            last: None,
+        }
+    }
+
+    pub fn scene(&self) -> Option<&Scene> {
+        self.active.as_ref().map(|p| &p.scene)
+    }
+
+    pub fn cue(&self, member: &Member) -> Option<Cue> {
+        self.active.as_ref()?.cue(member)
+    }
+
+    pub fn last_decision(&self) -> Option<&Decision> {
+        self.decision.as_ref()
+    }
+
+    /// If native preflight cannot find a safe route, downgrade once before
+    /// delivering the first playing cue. The substitute cannot earn credit.
+    pub fn fallback(&mut self) -> bool {
+        let Some(p) = self.active.as_mut() else {
+            return false;
+        };
+        let scene = &mut p.scene;
+        if scene.start.is_none() || !scene.action.moves() || p.done != [false, false] {
+            return false;
+        }
+        scene.action = if scene.action.warning() {
+            Action::Threat
+        } else {
+            Action::Greet
+        };
+        scene.duration = scene.action.duration();
+        self.history.replace(scene.action);
+        true
+    }
+
+    pub fn cancel(&mut self, id: &str) {
+        if self
+            .scene()
+            .is_some_and(|s| s.ids.iter().any(|owner| owner == id))
+        {
+            self.active = None;
+        }
+    }
+
+    /// Discard pending events, but preserve cooldowns and the sequence number.
+    pub fn clear(&mut self) {
+        self.active = None;
+        self.decision = None;
+        self.last = None;
+        self.proximity = Proximity::default();
+    }
+
+    pub fn ack(&mut self, now: u64, member: &Member, interaction: u64, segment: u8, ack: Ack) {
+        let Some(p) = self.active.as_mut() else {
+            return;
+        };
+        let Some(role) = p.role(member) else {
+            return;
+        };
+        if p.scene.interaction != interaction || p.scene.segment != segment || !member.fresh(now) {
+            return;
+        }
+        if !p.live(now) {
+            self.active = None;
+            return;
+        }
+        if ack == Ack::Refuse {
+            self.history.refuse(now, &p.scene.ids[0], &p.scene.ids[1]);
+            self.active = None;
+        } else if p.confirm(now, role, ack) {
+            self.history.start(now, &p.scene);
+        }
+    }
+
+    pub fn tick(
+        &mut self,
+        now: u64,
+        mode: Mode,
+        members: &[Member],
+        affinity: impl Fn(&str, &str) -> Affinity,
+    ) -> Option<Settlement> {
+        let Some(limits) = mode.limits() else {
+            self.clear();
+            return None;
+        };
+        if self
+            .last
+            .is_some_and(|t| now < t || now - t > proximity::FRESH)
+        {
+            self.clear();
+        }
+        self.last = Some(now);
+        let opportunities = self.proximity.observe(now, members);
+        if let Some(p) = self.active.take() {
+            let [a, b] = &p.scene.ids;
+            let owners = p.validate(now, members, affinity(a, b))?;
+            if p.done == [true, true] {
+                let result = p.settlement();
+                // A and B already completed their segment. Reserve B and C
+                // independently, never award A/C or roll back the first pass.
+                if result.action == Action::Paper && result.segment == 0 {
+                    if let Some(c) = self
+                        .history
+                        .receiver(now, limits, owners, members, affinity)
+                    {
+                        self.active = Some(Play::reserve(
+                            now,
+                            result.interaction,
+                            1,
+                            Action::Paper,
+                            [owners[1], c],
+                        ));
+                    }
+                }
+                return Some(result);
+            }
+            self.active = Some(p);
+            return None;
+        }
+        if opportunities.is_empty() || !self.history.available(now, limits) {
+            return None;
+        }
+        let decision =
+            self.history
+                .choose(now, limits, opportunities, affinity, &mut self.random)?;
+        let Decision {
+            ref ids, action, ..
+        } = self.decision.insert(decision);
+        let action = (*action)?;
+        let [a, b] = ids
+            .each_ref()
+            .map(|id| members.iter().find(|m| &m.id == id));
+        self.serial = self.serial.checked_add(1)?;
+        self.active = Some(Play::reserve(now, self.serial, 0, action, [a?, b?]));
+        None
+    }
+}
