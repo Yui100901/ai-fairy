@@ -19,6 +19,7 @@ pub(crate) struct Sample {
     busy: bool,
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
+    first_frame: Option<super::timing::FirstFrame>,
 }
 
 #[derive(Serialize)]
@@ -520,6 +521,12 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     };
     let mut s = life.lock().unwrap();
     let cue = s.engine.cue(&member);
+    // The native work above can include route and storage checks. Stamp the
+    // reply at dispatch so a late window can seek past that time as well.
+    let dispatch = s.origin.elapsed().as_millis() as u64;
+    if let (Some(active), Some(frame)) = (cue.as_ref(), sample.first_frame) {
+        s.timings.observe(dispatch, active, frame);
+    }
     let beat = if let Some((stamp, point)) = activity.filter(|_| cue.is_none()) {
         s.rhythm
             .entry(id.into())
@@ -530,7 +537,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         false
     };
     Ok(Reply {
-        now,
+        now: dispatch,
         walking: moving && cue.is_none(),
         beat,
         cue,
