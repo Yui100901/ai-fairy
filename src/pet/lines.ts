@@ -17,7 +17,9 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     const channel = lineChannel(id, revision)
     if (!channel) return
     bus.current = channel
+    setCue(undefined)
     channel.onmessage = ({ data }) => {
+      if (bus.current !== channel) return
       if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current })
       if (data?.type === 'clear') setCue(undefined)
       if (data?.type !== 'show' || paused.current || document.hidden ||

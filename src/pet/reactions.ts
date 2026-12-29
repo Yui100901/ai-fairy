@@ -114,14 +114,13 @@ export function useWindowReaction(pet: Visual, blocked: boolean) {
   const [current, setCurrent] = useState<Reaction>()
   const { id, revision } = pet
   useEffect(() => {
-    if (blocked) {
-      setCurrent(undefined)
-      return
-    }
+    setCurrent(undefined)
+    if (blocked) return
     const bus = channel()
     if (!bus) return
+    let active = true
     bus.onmessage = ({ data }) => {
-      if (document.hidden || data?.id !== id || data.revision !== revision) return
+      if (!active || document.hidden || data?.id !== id || data.revision !== revision) return
       if (data.action === 'clear') setCurrent(undefined)
       else if (typeof data.action === 'string' && Object.hasOwn(reactions, data.action)) {
         const percent = Number.isFinite(data.percent) && data.percent >= 0 && data.percent <= 100
@@ -132,7 +131,10 @@ export function useWindowReaction(pet: Visual, blocked: boolean) {
     const ready = readiness()
     ready?.postMessage?.({ id, revision, action: 'ready' })
     ready?.close()
-    return () => bus.close()
+    return () => {
+      active = false
+      bus.close()
+    }
   }, [id, revision, blocked])
 
   useEffect(() => {
