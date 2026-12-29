@@ -1,6 +1,6 @@
 //! Consent is tied to the model bytes and public terms, independently of
 //! the installed name. The normal wardrobe export remains closed to models.
-use super::{inspect, parse, Declaration, Details, ModelType};
+use super::{inspect_model, parse, Declaration, Details, ModelType};
 use crate::packs::avatar::install::Installed;
 use ai_fairy::solo::digest;
 use serde::{Deserialize, Serialize};
@@ -98,7 +98,7 @@ impl Installed {
             clips: self.details.clips.clone(),
             view: self.details.view.clone(),
         };
-        let (details, _) = inspect(&bytes, &model)?;
+        let (details, _, _) = inspect_model(&bytes, &model)?;
         if details != self.details {
             return Err("模型元数据已改变，请重新导入核对。".into());
         }
