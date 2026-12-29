@@ -129,12 +129,12 @@ export function LinkPanel({ surface }: { surface?: Surface }) {
         </select>
       </label>
       <p>仅接收本机脚本投递的状态，无法核实来源。审批和确认请回到原应用。</p>
-      <label><input type="checkbox" checked={work}
+      <label><input type="checkbox" data-link="work" checked={work}
         onChange={e => void change({ type: 'work', runtime: e.target.checked ? runtime : null })} />接收工作状态</label>
       {work && code && <p>本次接入码 <code>{code}</code> · 关闭后失效，请勿分享。</p>}
     </section>}
     {offered.chat && <section>
-      <label><input type="checkbox" checked={chat}
+      <label><input type="checkbox" data-link="chat" checked={chat}
         onChange={e => void change({ type: 'chat', enabled: e.target.checked })} />启用聊天、记忆与语音设置</label>
       <p>联网服务仍需单独配置和授权。不会连接官方聊天客户端。</p>
     </section>}

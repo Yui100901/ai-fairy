@@ -58,6 +58,10 @@ impl Login {
         let path = file.to_str()?;
         let mut builder = AutoLaunchBuilder::new();
         builder.set_app_name(identifier).set_app_path(path);
+        // A manually extracted AppDir has no APPIMAGE and is excluded above.
+        // Use the official extraction mode at login even without a FUSE mount.
+        #[cfg(target_os = "linux")]
+        builder.set_args(&["--appimage-extract-and-run"]);
         #[cfg(windows)]
         builder.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
         Some(Self {

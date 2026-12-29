@@ -59,6 +59,46 @@ fn exercise(app: &AppHandle) -> Result {
             let _ = panel.eval(script);
         },
     )?;
+    if host.manifest.preset == "full" {
+        let has_work = || serde_json::json!(links::surface(app))["work"]["generation"].is_u64();
+        if has_work() || links::chat_enabled(app) {
+            return Err("完整独立版首次打开不得预先授权");
+        }
+        eprintln!("checking opt-in and revocation of the isolated local work inbox");
+        for enabled in [true, false] {
+            until(
+                || has_work() == enabled,
+                || {
+                    let _ = panel.eval(format!(
+                        r#"(() => {{
+                    const box=document.querySelector('.solo-links [data-link="work"]')
+                    if(box && box.checked !== {enabled})box.click()
+                }})()"#
+                    ));
+                },
+            )?;
+            if links::chat_enabled(app) {
+                return Err("工作状态不得启动聊天");
+            }
+        }
+        eprintln!("checking the chat settings gate with no saved services");
+        for enabled in [true, false] {
+            until(
+                || links::chat_enabled(app) == enabled,
+                || {
+                    let _ = panel.eval(format!(
+                        r#"(() => {{
+                    const box=document.querySelector('.solo-links [data-link="chat"]')
+                    if(box && box.checked !== {enabled})box.click()
+                }})()"#
+                    ));
+                },
+            )?;
+            if has_work() {
+                return Err("聊天设置不得启用工作订阅");
+            }
+        }
+    }
     eprintln!("checking the three-member group menu and hiding without a tray");
     until(
         || !host.session().shown,
