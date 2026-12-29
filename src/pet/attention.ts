@@ -157,5 +157,5 @@ export function useAttention(host: AttentionHost | undefined, member: Member, st
   const typing = useTypingEcho(idle && !!(input?.typing || input?.desktopRhythm), input?.typingPulse, !!input?.typing)
   const allowEscape = motion && (idle || !!state.dragging) && !state.grouped && !state.compatible && !!input?.escape
   const escape = useEscape(allowEscape, state.revision, host?.evade)
-  return { gaze, typing, caress: motion && !!input?.caress && !state.compatible, escape: allowEscape ? escape : undefined }
+  return { gaze, typing, motion, caress: motion && !!input?.caress && !state.compatible, escape: allowEscape ? escape : undefined }
 }
