@@ -18,6 +18,32 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
   const [clock, tick] = useState(0)
   const token = useRef(0)
   const read = desktop?.shortcut
+  const watch = desktop?.watchCatalog
+  const [epoch, refresh] = useState(0)
+  const [subscription, listen] = useState<'pending' | 'ready' | 'failed'>('pending')
+  const external = !!visual.shortcuts?.some(validReference)
+  const interested = external && !!watch && (menu || !!current)
+  useLayoutEffect(() => {
+    if (!watch || !interested) return
+    let live = true
+    let dispose: (() => void) | undefined
+    // Observe the catalog before looking up labels. A withdrawal must
+    // invalidate the in-flight resolve even if the menu is still open.
+    void watch(change => {
+      if (!live) return
+      ++token.current
+      set(new Map())
+      busy(false)
+      if (change.removed) play(undefined)
+      refresh(n => n + 1)
+    }).then(off => {
+      if (live) {
+        dispose = off
+        listen('ready')
+      } else off()
+    }).catch(() => { if (live) listen('failed') })
+    return () => { live = false; dispose?.(); listen('pending') }
+  }, [watch, interested])
 
   useLayoutEffect(() => {
     if (menu || blocked) play(undefined)
@@ -27,7 +53,13 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
   useEffect(() => {
     busy(false)
     warn('')
-    if (!menu || blocked) return
+    if (!menu || blocked || (interested && subscription !== 'ready')) {
+      if (menu && interested && subscription === 'failed') {
+        warn('未能监听动作库，请重新打开菜单。内置动作仍可使用。')
+        set(new Map(visual.shortcuts?.filter(validReference).map(id => [id, null] as const)))
+      } else set(previous => previous.size ? new Map() : previous)
+      return
+    }
     const requests = visual.shortcuts?.filter(validReference)
     if (!requests?.length) return
     let live = true
@@ -41,10 +73,10 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
       return [id, item] as const
     })).then(results => { if (live) set(new Map(results)) })
     return () => { live = false }
-  }, [key, read, menu, blocked])
+  }, [key, read, menu, blocked, epoch, interested, subscription])
 
   async function start(id: ActionRef, member: number, close: () => void) {
-    if (reading || !read || blocked || !menu || !env.visible()) return
+    if (reading || !read || blocked || !menu || !env.visible() || (interested && subscription !== 'ready')) return
     const version = items.get(id)?.version
     if (version == null) return
     const request = ++token.current
