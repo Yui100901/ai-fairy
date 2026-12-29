@@ -134,7 +134,7 @@ mod tests {
         );
         assert!(bundle.append("../persona.json", b"{}").is_err());
         assert!(bundle.append("icon.png", &[]).is_err());
-        bundle.payload.pop();
+        bundle.payload.truncate(1);
         assert!(bundle.file("persona.json").is_none());
     }
 }
