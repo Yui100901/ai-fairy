@@ -2,6 +2,8 @@
 
 动作库 `ai-fairy-actions` v1 是 2D、GLB、VRM、单宠和多宠共用的数据契约。协议只描述动作、能力、时间线和引用，不读取模型或音视频、不访问网络、不调度窗口，也不携带实例、凭据或本机路径。
 
+跨端操作名固定为 `catalog.query`、`action.inspect`、`session.start`、`session.ack`、`session.control`、`library.validate`、`library.publish`、`binding.patch`、`rule.patch`；它们只作为协议边界，不代表本 PR 已接入窗口或媒体执行器。
+
 机器可读 Schema：`schemas/ai-fairy-actions-v1.schema.json`。可复用样例：`schemas/ai-fairy-actions-v1.sample.json`。TypeScript 校验器位于 `src/appearance/actionProtocol.ts`，原生 Rust 校验器位于 `src-tauri/src/packs/actions.rs`。
 
 ## 稳定标识与限制
@@ -17,7 +19,7 @@
 | 单条路径 | 60 秒 |
 | 时间单位 | 整数毫秒，左闭右开 |
 
-组合只允许有限引用，校验器拒绝重复 ID、未知引用、循环、未知字段、脚本、外部地址、逆序标记和超限输入。缺少素材由后续适配器根据 `fallback` 产生可诊断的替代，不由协议层静默改写。
+组合只允许有限引用，校验器拒绝重复 ID、未知引用、循环或不可达分段、身体/运动轨道重叠、未知字段、脚本、外部地址、逆序标记和超限输入。缺少素材由后续适配器根据 `fallback` 产生可诊断的替代，不由协议层静默改写。
 
 ## 入口和执行边界
 
