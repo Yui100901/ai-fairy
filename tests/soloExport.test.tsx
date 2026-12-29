@@ -195,3 +195,21 @@ it('removes stale preflight results and requires rechecking after a source chang
   await next()
   expect(screen.getByText('选择保存位置').hasAttribute('disabled')).toBe(true)
 })
+
+it('preflights a separate AI choice only on a template providing all of its services', async () => {
+  const base = api()
+  const solo: SoloApi = { ...base, template: async () => ({ ...await base.template(),
+    capabilities: ['play', 'chat', 'memory', 'networkVoice'] }) }
+  await act(async () => { render(<BlankHouse solo={solo} />) })
+  await click('应用与导出')
+  await click('导出独立程序')
+  await review()
+  await next()
+  const ai = screen.getByLabelText(/AI 桌宠/) as HTMLInputElement
+  expect(ai.disabled).toBe(false)
+  expect(ai.checked).toBe(false)
+  fireEvent.click(ai)
+  await review()
+  expect(base.review.mock.calls.at(-1)?.[0].preset).toBe('ai')
+  expect(base.save).not.toHaveBeenCalled()
+})

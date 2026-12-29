@@ -237,7 +237,7 @@ impl Profiles {
         Ok(store.snapshot.config.clone())
     }
 
-    fn save(
+    pub(in crate::core) fn save(
         &self,
         keys: &Keyring,
         sessions: &Sessions,
@@ -338,7 +338,16 @@ pub(crate) async fn save_chat(
     edit: Edit,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
-    let app = window.app_handle().clone();
+    let result = run_save_chat(window.app_handle().clone(), revision, edit).await?;
+    let _ = window.emit_to("main", "profiles-changed", ());
+    Ok(result)
+}
+
+pub(crate) async fn run_save_chat(
+    app: tauri::AppHandle,
+    revision: u64,
+    edit: Edit,
+) -> Result<Snapshot, String> {
     let snap = tauri::async_runtime::spawn_blocking(move || {
         app.state::<Profiles>().save(
             &app.state::<Keyring>(),
@@ -349,7 +358,6 @@ pub(crate) async fn save_chat(
     })
     .await
     .map_err(|_| "模型服务未保存")??;
-    let _ = window.emit_to("main", "profiles-changed", ());
     Ok(snap)
 }
 
@@ -362,7 +370,10 @@ pub(crate) struct StatusView {
 #[tauri::command]
 pub(crate) async fn chat_status(window: WebviewWindow) -> Result<StatusView, String> {
     main_only(window.label())?;
-    let app = window.app_handle().clone();
+    run_chat_status(window.app_handle().clone()).await
+}
+
+pub(crate) async fn run_chat_status(app: tauri::AppHandle) -> Result<StatusView, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let services = app
             .state::<Profiles>()
@@ -398,7 +409,7 @@ pub(crate) async fn chat_status(window: WebviewWindow) -> Result<StatusView, Str
 pub(crate) async fn test_chat(
     window: WebviewWindow,
     revision: u64,
-    mut service: Service,
+    service: Service,
     secret: Option<String>,
     clear: Option<bool>,
     confirmed: bool,
@@ -406,7 +417,28 @@ pub(crate) async fn test_chat(
     if !confirmed || main_only(window.label()).is_err() {
         return Err(Fault::Restricted);
     }
-    let app = window.app_handle().clone();
+    run_test_chat(
+        window.app_handle().clone(),
+        revision,
+        service,
+        secret,
+        clear,
+        confirmed,
+    )
+    .await
+}
+
+pub(crate) async fn run_test_chat(
+    app: tauri::AppHandle,
+    revision: u64,
+    mut service: Service,
+    secret: Option<String>,
+    clear: Option<bool>,
+    confirmed: bool,
+) -> Result<(), Fault> {
+    if !confirmed {
+        return Err(Fault::Restricted);
+    }
     let (service, secret) = tauri::async_runtime::spawn_blocking(move || {
         let config = app
             .state::<Profiles>()

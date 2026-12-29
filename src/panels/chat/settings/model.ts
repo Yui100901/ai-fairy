@@ -15,6 +15,7 @@ export type ChatEdit =
 export type ChatStatus = { credentials: Record<string, boolean>; busy: PetId[] }
 export type SaveChat = (revision: number, edit: ChatEdit) => Promise<Snapshot>
 export interface ModelSettings {
+  solo?: boolean
   snapshot: Snapshot
   save: SaveChat
   status?: () => Promise<ChatStatus>

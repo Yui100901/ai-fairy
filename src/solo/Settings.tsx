@@ -1,3 +1,4 @@
+import { ServicesPanel } from './ServicesPanel'
 import { useState } from 'react'
 import { action, change, type Change, type Info } from './host'
 
@@ -27,7 +28,7 @@ export function Settings({ state }: { state: Info }) {
   return <main className="solo-panel" aria-label="本只设置">
     <div className="solo-identity">
       <div>
-        <span>{shown ? '桌面陪伴中' : '已收起'} · 纯桌宠</span>
+        <span>{shown ? '桌面陪伴中' : '已收起'} · {{ offline: '纯桌宠', ai: 'AI 桌宠', full: '完整独立版' }[manifest.preset]}</span>
         <h1>{manifest.pet.name}</h1>
       </div>
       <button className="solo-primary" disabled={waiting}
@@ -65,6 +66,7 @@ export function Settings({ state }: { state: Info }) {
       </div>}
       <p>分身共享一套声音和设置。重启后只保留原件。</p>
     </fieldset>
+    <ServicesPanel state={state} />
     <details open={typeof status === 'object' || undefined}>
       <summary>关于与本机数据</summary>
       <h2>{manifest.program} · {manifest.edition}</h2>
@@ -73,7 +75,7 @@ export function Settings({ state }: { state: Info }) {
       {manifest.credits.map((line, i) => <p key={i}>{line}</p>)}
       <p>仅按素材原有条款使用。程序不授予额外分发许可。</p>
       <h2>本机设置 · {state.key.slice(0, 8)}</h2>
-      <p>位置、大小和声音只保存在本机，恢复默认值仅影响本只。</p>
+      <p>位置、大小和声音只保存在本机，恢复桌面默认值会保留本只的服务和私人资料。</p>
       {backup && <button disabled={waiting} onClick={() => set({ restore: 'backup' })}>恢复备份</button>}
       {confirm ? <div className="solo-actions">
         <button onClick={() => setConfirm(false)}>取消</button>

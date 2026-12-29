@@ -20,7 +20,7 @@ fn show_panel(app: &AppHandle) -> Result {
                 .data_directory(directory(&host)?)
                 .on_navigation(session::local)
                 .title(format!("{} · 本只设置", host.manifest.pet.name))
-                .inner_size(396., 572.)
+                .inner_size(488., 640.)
                 .min_inner_size(308., 320.)
                 .center()
                 .build()

@@ -32,8 +32,20 @@ impl Memory {
     pub(crate) fn new(directory: PathBuf) -> Self {
         Self {
             directory,
-            keyring: Box::new(System),
+            keyring: Box::<System>::default(),
             temporary: Mutex::default(),
+        }
+    }
+
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn scoped(directory: PathBuf, scope: &ai_fairy::solo::scope::Scope) -> Self {
+        Self {
+            directory,
+            temporary: Mutex::default(),
+            keyring: Box::new(System(crate::credentials::Partition::new(
+                scope,
+                ai_fairy::solo::scope::Domain::Memory,
+            ))),
         }
     }
 

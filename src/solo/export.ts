@@ -3,6 +3,7 @@ import type { Approval, Feature, Preflight, Receipt, SoloManifest } from './mani
 
 export interface Selection {
   source: { kind: 'work' | 'pet'; id: string }
+  preset?: 'offline' | 'ai'
   program: string
   nickname: string
   edition: string

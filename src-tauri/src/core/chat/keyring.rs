@@ -7,7 +7,10 @@ use std::{collections::HashMap, sync::Mutex};
 
 const UNAVAILABLE: &str = "系统保管不可用，请解锁或明确选择仅本次使用";
 #[derive(Default)]
-pub(crate) struct Keyring(Mutex<HashMap<String, String>>);
+pub(crate) struct Keyring(
+    Mutex<HashMap<String, String>>,
+    crate::credentials::Partition,
+);
 
 pub(super) fn random_id() -> Result<String, String> {
     let mut buf = [0; 16];
@@ -25,6 +28,14 @@ pub(super) fn valid_secret(s: &str) -> bool {
 }
 
 impl Keyring {
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope) -> Self {
+        Self(
+            Mutex::default(),
+            crate::credentials::Partition::new(scope, ai_fairy::solo::scope::Domain::Chat),
+        )
+    }
+
     pub(super) fn put(&self, s: &Service, secret: &str, session: bool) -> Result<String, String> {
         if s.auth != Auth::Bearer || !valid_secret(secret) {
             return Err("请输入有效的独立模型密钥".into());
@@ -34,7 +45,7 @@ impl Keyring {
             if session { "session" } else { "system" },
             random_id()?
         );
-        let id = account(s, &key);
+        let id = self.1.account(&account(s, &key));
         if session {
             self.0
                 .lock()
@@ -50,7 +61,7 @@ impl Keyring {
             return Ok(None);
         }
         let key = s.credential.as_deref().ok_or(Fault::Credential)?;
-        let id = account(s, key);
+        let id = self.1.account(&account(s, key));
         let secret = if key.starts_with("session-") {
             self.0
                 .lock()
@@ -69,7 +80,7 @@ impl Keyring {
         let Some(key) = s.credential.as_deref() else {
             return;
         };
-        let id = account(s, key);
+        let id = self.1.account(&account(s, key));
         if key.starts_with("session-") {
             if let Ok(mut map) = self.0.lock() {
                 map.remove(&id);

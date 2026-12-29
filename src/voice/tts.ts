@@ -70,6 +70,7 @@ export interface Request {
   preview?: { config: TtsConfig; preferences?: Preferences; change?: Change }
 }
 export interface TtsApi {
+  requireExplicitLineTts?: boolean
   synthesize(request: Request): Promise<ArrayBuffer>
   cancel(requestId: string): Promise<void>
   status(): Promise<Record<string, boolean>>

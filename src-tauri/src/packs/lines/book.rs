@@ -273,3 +273,21 @@ impl Book {
         }
     }
 }
+
+#[cfg(any(test, feature = "solo-host"))]
+impl Book {
+    /// Never upgrade missing or unplayable original audio to a paid request.
+    pub(in crate::packs) fn automatic_lines(&self, policy: &str) -> BTreeMap<String, String> {
+        self.lines
+            .iter()
+            .filter_map(|line| {
+                let mode = if policy == "line" {
+                    &line.voice
+                } else {
+                    policy
+                };
+                matches!(mode, "tts" | "preferTts").then(|| (line.id.clone(), line.text.clone()))
+            })
+            .collect()
+    }
+}
