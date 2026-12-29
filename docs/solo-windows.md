@@ -1,0 +1,39 @@
+# Windows 单宠联合回归指南（S12）
+
+本页记录不依赖真实账号、模型或桌面设备的可重复检查。它与 [Windows 实机验收 #281](https://github.com/Yui100901/ai-fairy/issues/281) 分开：CI 通过只代表清单、宿主、模板和打包自检通过，不代表双击、WebView2、DPI、托盘或音频设备已经在真机上验收。
+
+## 自动化入口
+
+在仓库根目录运行：
+
+```sh
+pnpm check:solo-matrix
+pnpm exec vitest run tests/soloHost.test.tsx tests/soloExport.test.tsx tests/soloModel.test.tsx tests/soloActions.test.tsx tests/soloServices.test.tsx tests/soloLinks.test.tsx
+```
+
+Windows runner 还会执行：
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --locked --features solo-host --bin fairy-solo
+cargo test --manifest-path src-tauri/Cargo.toml --locked --features embed-solo --lib solo
+node scripts/check-installer.mjs nsis --solo
+```
+
+`solo-matrix.mjs` 固定检查 `docs/solo.cases.json` 中的内置、二维原音、GLB、VRM、混合形象和带原始台词的六种正例，以及格式升级、能力降级、缺引用、越界、重复键和未声明资源等拒绝例。它只检查可重建描述，不会上传素材或启动精灵。
+
+## 回归矩阵
+
+| 维度 | 组合 | 自动化证据 | 尚需真机记录 |
+| --- | --- | --- | --- |
+| 形象 | 内置、二维原音、GLB、VRM、混合 | `solo.cases.json`、模型与导出测试 | Windows GPU、透明窗口、动画和音频设备 |
+| 能力 | `offline`、`ai`、`full` | manifest/服务/联动测试 | 本机 WebView2、网络及接收者授权交互 |
+| 生命周期 | 预检→生成→回读→校验→重启/退出 | Rust `solo`、`soloHost`、安装器检查 | 双击、托盘、DPI、多屏和无小屋目录 |
+| 隔离 | 小屋、两个独立程序、同名精灵 | 作用域、单实例和隔离通道测试 | 从文件管理器移动、清理和重新启动 |
+
+每轮自动化最多使用三份合成样例。测试产物只用于校验，不能上传到 Release，也不得包含会话、密钥、作者路径或模型服务配置。
+
+## 旧成品与故障注入口径
+
+清单验证会拒绝更高版本并保留原件；宿主测试覆盖损坏主档案回退到备份或内嵌默认值、临时目录和路径别名。要记录旧成品兼容性时，使用一份固定的 `release` 和 `runtime.build` 样例，先移除源目录，再从隔离目录执行 `--solo-self-check`。该过程证明资源随成品携带，不证明系统桌面能正常显示。
+
+真实操作尚未执行的项目必须写成“待 Windows 实机验收”，不能用 CI 绿色替代。分发时另行核对未签名状态、SHA-256、WebView2 依赖和素材授权；接收者只能运行可信来源文件，导出物中的公开素材可能被取出。
