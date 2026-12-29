@@ -42,6 +42,10 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --features solo-host --
 
 每次运行只把已核对的资源解入临时目录，用与小屋相同的读取器检查素材、模型与动作映射。浮窗只能按本次发布的角色标识和不透明音频令牌读取自己的内容。退出释放临时副本。自检也会在临时目录核对实际内容，无需作者的素材目录或工作台。
 
+## macOS 13+ 单宠应用
+
+Apple 芯片 Mac 可从带模板的小屋导出完整 `.app`。详见 [Mac 使用、签名状态和构建验证](solo-macos.md)。
+
 ## Windows x64 单文件
 
 Windows 构建机使用 MSVC。执行 `pnpm package:nsis` 时先单独编译 `fairy-solo`，再把已核对 SHA-256 的模板编入小屋。模板本身不含小屋或示例清单，不能嵌套构建。安装包下载大小仍受 15 MiB 上限约束。

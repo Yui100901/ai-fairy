@@ -300,6 +300,25 @@ fn main() {
     }
     let mut context = tauri::generate_context!("solo/tauri.conf.json");
     context.config_mut().identifier = scope.identifier();
+    #[cfg(target_os = "macos")]
+    {
+        context.config_mut().product_name = Some(bundle.manifest.program.clone());
+        context.config_mut().version = Some(bundle.manifest.edition.clone());
+        context.package_info_mut().name = bundle.manifest.program.clone();
+        if let Ok(version) = bundle.manifest.edition.parse() {
+            context.package_info_mut().version = version;
+        }
+        let icon = match ai_fairy::solo::macos::icon(&bundle) {
+            Ok(icon) => icon,
+            Err(reason) => return alert(reason),
+        };
+        let (w, h) = icon.dimensions();
+        context.set_default_window_icon(Some(tauri::image::Image::new_owned(
+            icon.into_raw(),
+            w,
+            h,
+        )));
+    }
     let runtime = builder()
         .setup(move |app| {
             if let Err(reason) = app
@@ -317,9 +336,19 @@ fn main() {
     match runtime {
         Ok(app) => app.run(|app, event| {
             #[cfg(target_os = "macos")]
-            if matches!(event, tauri::RunEvent::Reopen { .. }) && app.try_state::<Host>().is_some()
-            {
-                let _ = windows::action(app, Action::Show);
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(host) = app.try_state::<Host>() {
+                        let _guard = host.changes.lock().await;
+                        let action = if host.session().prefs().through {
+                            Action::Recall
+                        } else {
+                            Action::Show
+                        };
+                        let _ = windows::action(&app, action);
+                    }
+                });
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 links::close(app);

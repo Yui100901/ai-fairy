@@ -16,6 +16,7 @@
   },
   "bundle": {
     "active": false,
+    "macOS": { "minimumSystemVersion": "13.0" },
     "icon": ["../gen/icons/icon.png", "../gen/icons/icon.ico", "../gen/icons/icon.icns"]
   }
 }

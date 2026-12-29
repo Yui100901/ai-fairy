@@ -1,2 +1,16 @@
-//! Keep this backend unavailable until its native packager is present.
-pub use super::platform::unavailable::*;
+//! A Finder application encloses an unchanged native host and signed resources.
+//! The host reads its own bundle; no external pet path enters the launch API.
+mod identity;
+mod macho;
+mod signature;
+
+#[cfg(target_os = "macos")]
+mod bundle;
+#[cfg(all(target_os = "macos", not(feature = "embed-solo")))]
+pub use super::platform::unavailable::export;
+#[cfg(all(target_os = "macos", feature = "embed-solo"))]
+pub use bundle::{bundled, export};
+#[cfg(target_os = "macos")]
+pub use bundle::{inspect, open};
+#[cfg(target_os = "macos")]
+pub use identity::icon;

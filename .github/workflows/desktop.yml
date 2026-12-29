@@ -101,6 +101,9 @@ jobs:
       - name: Build a separate Windows acceptance installer
         if: github.event_name == 'workflow_dispatch' && matrix.qa == true
         run: pnpm run package:nsis:qa
+      - name: Check the Apple Silicon template and isolated signed apps
+        if: runner.os == 'macOS'
+        run: pnpm check:solo-macos
       - name: Check the isolated Windows host and the bundled export template
         if: runner.os == 'Windows'
         run: |
