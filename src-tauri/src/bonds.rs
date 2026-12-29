@@ -10,6 +10,7 @@ use std::{
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Event {
+    Rest,
     Mimic,
     Paper,
     Carry,
@@ -31,12 +32,23 @@ impl Event {
     }
 }
 
+/// The first completion survives the five-entry activity window. Store
+/// direction relative to the canonical pair, never a copy of either name.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Keepsake {
+    event: Event,
+    day: i64,
+    reversed: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bond {
     pub score: u8,
     pub paused: bool,
     pub recent: Vec<Event>,
+    #[serde(default)]
+    pub cards: Vec<Keepsake>,
     pub avoiding: Option<String>,
     pub until: i64,
     pub warned_day: i64,
@@ -179,7 +191,8 @@ impl Book {
                 pair.avoiding = Some(if event == Event::Counter { a } else { b }.into());
                 pair.until = clock.seconds + 180;
             }
-        } else if clock.day == pair.day
+        } else if event != Event::Rest
+            && clock.day == pair.day
             && pair.score < 6
             && pair.earned < 3
             && (pair.last == 0 || clock.seconds >= pair.last + 60)
@@ -187,6 +200,20 @@ impl Book {
             pair.last = clock.seconds;
             pair.earned += 1;
             pair.score += 1;
+        }
+        // One card per event and unordered pair, in the same write as the
+        // receipt. Simple warnings and yielding do not grant a keepsake.
+        if (!event.warning() || event == Event::Counter)
+            && !pair.cards.iter().any(|c| c.event == event)
+        {
+            pair.cards.insert(
+                0,
+                Keepsake {
+                    event,
+                    day: clock.day,
+                    reversed: a > b,
+                },
+            );
         }
         pair.recent.insert(0, event);
         pair.recent.truncate(5);
@@ -202,6 +229,42 @@ mod tests {
     fn at(seconds: i64, day: i64) -> Clock {
         Clock { seconds, day }
     }
+    #[test]
+    fn cards_are_firsts_and_survive_rollover_without_changing_the_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cards.sqlite");
+        let mut book = Book::open(&path).unwrap();
+        let clock = at(100, 20261229);
+        assert!(book.complete(clock, ["b", "a"], 1, 0, Event::Rest).unwrap());
+        assert_eq!(book.get("a", "b").unwrap().score, 0);
+        assert!(!book.complete(clock, AB, 1, 0, Event::Paper).unwrap());
+        for scene in 2..9 {
+            assert!(book.complete(clock, AB, scene, 0, Event::Paper).unwrap());
+        }
+        assert!(book.get("b", "c").is_none());
+        drop(book);
+        let mut book = Book::open(&path).unwrap();
+        let pair = book.get("b", "a").unwrap();
+        assert_eq!(pair.recent, vec![Event::Paper; 5]);
+        assert_eq!(pair.cards.len(), 2);
+        assert!(pair.cards[1].reversed);
+        assert_eq!(pair.cards[1].day, clock.day);
+        assert_eq!(pair.score, 1);
+        let mut old = serde_json::to_value(pair).unwrap();
+        old.as_object_mut().unwrap().remove("cards");
+        assert!(serde_json::from_value::<Bond>(old)
+            .unwrap()
+            .cards
+            .is_empty());
+        book.pause("b", "a", true).unwrap();
+        assert!(!book.complete(clock, AB, 9, 0, Event::Counter).unwrap());
+        book.pause("a", "b", false).unwrap();
+        assert!(book.complete(clock, AB, 10, 0, Event::Counter).unwrap());
+        assert_eq!(book.get("a", "b").unwrap().cards.len(), 3);
+        book.forget("a", "b").unwrap();
+        assert!(Book::open(&path).unwrap().get("a", "b").is_none());
+    }
+
     #[test]
     fn one_receipt_per_pair_and_segment_with_a_durable_daily_budget() {
         let dir = tempfile::tempdir().unwrap();

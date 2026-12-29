@@ -54,3 +54,12 @@
 .life-settings .life-areas > * + * { margin-top: 8px; }
 .life-settings .life-areas input { width: 7.3em; }
 .life-settings .life-actions { margin-top: 5px; }
+
+.life-album summary { cursor: pointer; font-weight: 600; color: #226157; }
+.life-album ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  list-style: none; gap: 8px; padding: 0; margin: 10px 0;
+}
+.life-album li { padding: 12px; background: #eff8f3; border: 1px solid #d8e9e2; border-radius: 12px; }
+.life-album small { display: block; margin-bottom: 5px; color: #336658; }

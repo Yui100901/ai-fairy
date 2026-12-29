@@ -131,3 +131,17 @@ it('offers desktop rhythm only with Windows support, independently of in-app typ
     [pets[1]!.id]: { ...standard, typing: true },
   })
 })
+
+it('shows the first successful handoff with its original roles after changing the selected pet', () => {
+  const { value, rerender } = setup()
+  const record = value.pairs[0]!
+  rerender({ pairs: [{ ...record, cards: [{ day: 20261229, event: 'paper', reversed: true }] }] })
+  click('伙伴纪念卡 · 1 张')
+  expect(screen.getByText('2026.12.29 · 第一次传纸团')).toBeTruthy()
+  const text = pets[1]!.name + ' 接住了 ' + pets[0]!.name + ' 的纸团'
+  expect(screen.getByText(text)).toBeTruthy()
+  pick('精灵偏好', pets[1]!.id)
+  expect(screen.getByText(text)).toBeTruthy()
+  rerender({ pairs: [] })
+  expect(screen.queryByText(text)).toBeNull()
+})

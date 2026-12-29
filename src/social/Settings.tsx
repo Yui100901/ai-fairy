@@ -84,6 +84,22 @@ function Partners({ pets, source, value, run }: {
     </div>
     <p>{found?.recent.length ? '近期相遇 · ' + found.recent.map(id =>
       Object.hasOwn(recent, id) ? recent[id] : '互动').join('、') : '还没有共同经历。'}</p>
+    {found && !!found.cards?.length && <details className="life-album">
+      <summary>伙伴纪念卡 · {found.cards.length} 张</summary>
+      <ul>{found.cards.map(card => {
+        const first = (card.reversed ? found.b : found.a) === source.id
+        const actor = petLabel(first ? source : other, pets)
+        const partner = petLabel(first ? other : source, pets)
+        const date = String(card.day).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1.$2.$3')
+        return <li key={card.event}>
+          <small>{date} · 第一次{recent[card.event] ?? '互动'}</small>
+          {card.event === 'paper' ? partner + ' 接住了 ' + actor + ' 的纸团' :
+            card.event === 'counter' ? partner + ' 勇敢地回应了 ' + actor :
+            actor + ' 和 ' + partner + ' 一起' + (recent[card.event] ?? '玩耍')}
+        </li>
+      })}</ul>
+      <p>纪念卡仅保存在本机，清除这对记录会一并移除。</p>
+    </details>}
   </>
 }
 
