@@ -1,8 +1,11 @@
-export interface FairyProps {
-  petId: 'codex' | 'antigravity' | 'dsh'
+export interface DrawFairyProps {
+  appearance: 'codex' | 'antigravity' | 'dsh'
   pose: 'idle' | 'happy' | 'sleep' | 'listening' | 'tired'
   size: number
 }
+
+/** @deprecated Transitional props for the old Fairy and PackFairy views. */
+export type FairyProps = Omit<DrawFairyProps, 'appearance'> & { petId: DrawFairyProps['appearance'] }
 
 type Paint = string | CanvasGradient
 type Segment = [number, number] | [number, number, number, number] |
@@ -11,10 +14,10 @@ type Segment = [number, number] | [number, number, number, number] |
 /** A deterministic, transparent frame. Coordinates in the illustration use a 240-unit square. */
 export function drawFairy(
   ctx: CanvasRenderingContext2D,
-  { petId, pose, size }: FairyProps,
+  { appearance, pose, size }: DrawFairyProps,
   elapsedSeconds = 0,
 ) {
-  const dragon = petId === 'codex'
+  const dragon = appearance === 'codex'
   const happy = pose === 'happy'
   const sleeping = pose === 'sleep'
   const listening = pose === 'listening'
@@ -416,7 +419,7 @@ export function drawFairy(
   oval(120, 221, 69 - hop, 8, '#22345724')
   ctx.save()
   ctx.translate(0, -hop)
-  if (petId === 'dsh') {
+  if (appearance === 'dsh') {
     // Whale calf. The flukes and spout move independently of its body.
     const blue = '#245279'
     ctx.translate(0, (sleeping ? 1.2 : 4) * breath)

@@ -1,6 +1,6 @@
-import type { FairyProps } from '../appearance/drawFairy'
+import type { DrawFairyProps } from '../appearance/drawFairy'
 
-export type Builtin = FairyProps['petId']
+export type Builtin = DrawFairyProps['appearance']
 export type Provider = Builtin | 'unbound'
 export type PetId = string
 export function isBuiltin(id: unknown): id is Builtin {
@@ -62,7 +62,7 @@ export function previewReducer(state: Preview, action: Action): Preview {
   }
 }
 
-export function display(state: Preview): { pose: FairyProps['pose']; message: string } {
+export function display(state: Preview): { pose: DrawFairyProps['pose']; message: string } {
   if (state.sleeping) return { pose: 'sleep', message: '呼噜呼噜…' }
   switch (state.reaction) {
     case 'low': return { pose: 'tired', message: '只剩 ' + state.remaining + '% 啦' }
