@@ -1,4 +1,5 @@
 import { openChannel } from '../runtime/channel'
+import { localSignal } from '../runtime/signals'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 // One anonymous pulse at most every 350 ms, local to this application.
@@ -34,36 +35,55 @@ export function useTypingPulse(enabled: boolean) {
   }, [enabled])
 }
 
-export function useTypingEcho(enabled: boolean, pulse?: number, local = true) {
+export function useTypingEcho(enabled: boolean, pulse?: number, local = true,
+  scope?: { owner?: string; revision: string; desktop: boolean }) {
+  const { owner = 'local', revision, desktop = true } = scope ?? {}
   const [active, set] = useState(false)
-  const last = useRef(pulse)
+  const last = useRef(0)
+  const previousOwner = useRef(owner)
   const tick = useRef<() => void>(undefined)
   useLayoutEffect(() => {
     set(false)
+    if (previousOwner.current !== owner) last.current = 0
+    previousOwner.current = owner
+    if (pulse !== undefined && Number.isSafeInteger(pulse)) last.current = Math.max(pulse, last.current)
     if (!enabled) return
+    const signal = localSignal(owner, 'attention.typing')
     const bus = local ? channel() : undefined
     let timer: number | undefined
+    const now = () => Math.trunc(performance.now())
+    const end = () => {
+      window.clearTimeout(timer)
+      signal.end(now())
+      set(false)
+    }
+    const hide = () => { if (document.hidden) end() }
     const beat = () => {
       if (tick.current !== beat || document.hidden) return
+      const at = now()
+      if (!signal.extend(at, at + 850)) return
       set(true)
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => set(false), 850)
+      timer = window.setTimeout(end, 850)
     }
+    document.addEventListener('visibilitychange', hide)
     tick.current = beat
     if (bus) bus.onmessage = ({ data }) => { if (data === true) beat() }
     return () => {
       tick.current = undefined
+      document.removeEventListener('visibilitychange', hide)
       window.clearTimeout(timer)
+      signal.end(now())
       bus?.close()
     }
-  }, [enabled, local])
+    // A pulse renews this session. Changing the owner or grants retires it.
+  }, [enabled, local, desktop, owner, revision])
   // A platform may provide its own anonymous activity counter. Never replay
   // the last value when a paused window starts accepting activity again.
   useLayoutEffect(() => {
-    if (pulse !== last.current && pulse !== undefined && Number.isSafeInteger(pulse) && pulse > 0) {
-      tick.current?.()
-    }
+    if (pulse === undefined || !Number.isSafeInteger(pulse) || pulse <= last.current) return
     last.current = pulse
-  }, [pulse])
+    if (desktop) tick.current?.()
+  }, [pulse, desktop])
   return enabled && active
 }

@@ -317,6 +317,24 @@ it('honors short, forced, missed and canceled drags without moving the cursor or
   expect(host.evade).not.toHaveBeenCalled()
 })
 
+it.each(['cancel', 'shift', 'other'])('drops long drag on %s even with delayed native acceptance', async kind => {
+  vi.useFakeTimers()
+  const { host, grab, release, drop } = draggingHost()
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  grab()
+  act(() => vi.advanceTimersByTime(1400))
+  if (kind === 'other') {
+    fireEvent.pointerUp(window, { pointerId: 9, button: 0 })
+    await act(async () => drop())
+    act(() => vi.advanceTimersByTime(360))
+  } else {
+    if (kind === 'cancel') fireEvent.pointerCancel(window, { pointerId: 4 })
+    else fireEvent.pointerUp(window, { pointerId: 4, button: 0, shiftKey: true })
+    await release()
+  }
+  expect(host.evade).not.toHaveBeenCalled()
+})
+
 it('never treats a quiet position stream as permission to escape', async () => {
   vi.useFakeTimers()
   const { host, grab, drop } = draggingHost()

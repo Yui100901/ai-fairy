@@ -101,6 +101,24 @@ it('never steals a grab, a click, a grouped window, or an unavailable movement p
   expect(hook.evade).not.toHaveBeenCalled()
 })
 
+it('consumes a drag once and cannot revive the old pointer when escape is re-enabled', () => {
+  const draw = vi.spyOn(Math, 'random').mockReturnValueOnce(.9).mockReturnValue(0)
+  const hook = fixture({ ...settings, escape: true })
+  const drag = hook.result.current.escape!
+  act(() => { drag.attempt(); drag.attempt() })
+  expect(draw).toHaveBeenCalledOnce()
+  act(() => { expect(drag.release(true)).toBe(false) })
+  hook.change({ escape: false })
+  hook.change({ escape: true })
+  act(() => { drag.attempt(); expect(drag.release(true)).toBe(false) })
+  expect(draw).toHaveBeenCalledOnce()
+  const current = hook.result.current.escape!
+  act(() => current.attempt())
+  act(() => vi.advanceTimersByTime(30_000))
+  act(() => { expect(current.release(true)).toBe(false) })
+  expect(hook.evade).not.toHaveBeenCalled()
+})
+
 it('disallows escape movement after a live reduced-motion change', () => {
   const motion = Object.assign(new EventTarget(), { matches: false })
   vi.stubGlobal('matchMedia', () => motion)

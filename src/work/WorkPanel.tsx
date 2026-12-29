@@ -5,6 +5,7 @@ import type { PetId, Builtin } from '../preview/model'
 import { appNames, petLabel, type Profile } from '../profiles/model'
 import type { Reaction } from '../pet/reactions'
 import { labels, WorkBoard, type Phase } from './model'
+import { localSignal } from '../runtime/signals'
 
 interface Binding { petId: PetId; runtime: Builtin; generation: number }
 export interface WorkApi {
@@ -101,6 +102,8 @@ function useSubscription({ pet, api, change, register, enabled, failed }: Sessio
     show(undefined)
     if (!enabled) return
     const board = new WorkBoard(Date.now())
+    const signal = localSignal(id, 'work.phase')
+    let active: Phase | undefined
     let closed = false
     let channel: string | undefined
     let expiry: number | undefined
@@ -112,11 +115,16 @@ function useSubscription({ pet, api, change, register, enabled, failed }: Sessio
       if (closed) return
       const now = Date.now()
       const next = board.current(now)
-      show(next.phase)
-      // A simulated result must never enlist an unselected desktop pet.
-      if (api && (next.phase === 'done' || next.phase === 'failed') && board.takeResult(next.phase, now))
-        change(id, next.phase, true)
-      else change(id, next.phase)
+      const terminal = next.phase === 'done' || next.phase === 'failed'
+      if (active !== next.phase || terminal) signal.end(now)
+      active = next.phase
+      if (active && !terminal && !signal.extend(now, next.expires)) active = undefined
+      show(active)
+      // Use the original event time. A visible but late completion, a
+      // simulation or an unmasked older result cannot invite another pet.
+      const at = api && terminal && active ? board.takeResultAt(active, now) : undefined
+      if (at !== undefined && signal.instant(at, now)) change(id, active, true)
+      else change(id, active)
       window.clearTimeout(expiry)
       due = next.expires
       if (Number.isFinite(due)) expiry = window.setTimeout(publish, due - now)
@@ -130,6 +138,7 @@ function useSubscription({ pet, api, change, register, enabled, failed }: Sessio
     function stop() {
       if (closed) return
       closed = true
+      signal.end(Date.now())
       unsubscribe?.()
       window.clearTimeout(expiry)
       window.clearTimeout(polling)

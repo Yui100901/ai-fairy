@@ -11,6 +11,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
   let accepted = false
   let released = false
   let confirmed = false
+  let cancelled = false
   const longDrag = tug && window.setTimeout(tug.attempt, 1_200)
   const limit = window.setTimeout(() => finish(false), 30_000)
 
@@ -20,6 +21,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
     window.clearTimeout(longDrag)
     window.clearTimeout(quiet)
     window.removeEventListener('pointerup', release)
+    window.removeEventListener('pointercancel', abortPointer)
     stop?.()
     void host.interaction?.(false).catch(() => {})
   }
@@ -28,12 +30,17 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
     cancel()
     done(ok, confirmed)
   }
+  function abortPointer(event: PointerEvent) {
+    if (released || !tug || event.pointerId !== tug.pointerId) return
+    cancelled = true
+    window.clearTimeout(longDrag)
+  }
   function release(event: PointerEvent) {
-    if (event.button !== 0 || (tug && event.pointerId !== tug.pointerId)) return
+    if (released || event.button !== 0 || (tug && event.pointerId !== tug.pointerId)) return
     window.clearTimeout(longDrag)
     // A quiet position stream is sufficient to unlock, but never grants
     // permission to move away while the OS may still have the pointer.
-    confirmed = !event.shiftKey
+    confirmed = !cancelled && !event.shiftKey
     released = true
     if (accepted) finish(true)
   }
@@ -44,6 +51,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
   }
 
   window.addEventListener('pointerup', release)
+  window.addEventListener('pointercancel', abortPointer)
   void host.watchMove?.(settle).then(off => {
     if (active) stop = off
     else off()

@@ -285,6 +285,24 @@ it('keeps simulated results in the selected cast and preserves invitations from 
   expect(change).toHaveBeenLastCalledWith('codex', 'done', true)
 })
 
+it('keeps a late terminal visible without replaying a stale invitation', async () => {
+  const change = vi.fn()
+  let deliver!: (batch: unknown[]) => void
+  const api = {
+    open: vi.fn(async () => 'private-channel'),
+    poll: vi.fn<WorkApi['poll']>(() => new Promise(done => { deliver = done })),
+    close: vi.fn(async () => {}),
+  }
+  render(<Controls pets={defaults().pets} api={api} change={change} />)
+  await act(async () => { toggle() })
+  await tick(3001)
+  await act(async () => deliver([{ task: 23, at: t, kind: 'done' }]))
+  expect(change.mock.calls).toEqual([['codex', 'done']])
+  await tick(1499)
+  expect(change).toHaveBeenLastCalledWith('codex', undefined)
+  expect(api.close).not.toHaveBeenCalled()
+})
+
 it('never treats a live subscription as a simulation target', async () => {
   const api = {
     open: vi.fn(async () => 'lease'),
