@@ -16,5 +16,8 @@ export const actionNames = {
   restored: '额度恢复',
 }
 
+// Local screen direction within the unit disk. Positive y points down.
+export interface Gaze { x: number; y: number }
+
 export type Action = keyof typeof actionNames
 export type Pose = Extract<Action, 'idle' | 'happy' | 'sleep' | 'listening' | 'tired'>

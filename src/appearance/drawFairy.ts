@@ -1,10 +1,11 @@
 import type { Builtin } from '../preview/model'
-import type { Pose } from './actions'
+import type { Pose, Gaze } from './actions'
 
 export interface FairyProps {
   appearance: Builtin
   pose: Pose
   size: number
+  gaze?: Gaze
 }
 
 type Paint = string | CanvasGradient
@@ -14,7 +15,7 @@ type Segment = [number, number] | [number, number, number, number] |
 /** A deterministic, transparent frame. Coordinates in the illustration use a 240-unit square. */
 export function drawFairy(
   ctx: CanvasRenderingContext2D,
-  { appearance, pose, size }: FairyProps,
+  { appearance, pose, size, gaze }: FairyProps,
   elapsedSeconds = 0,
 ) {
   const dragon = appearance === 'codex'
@@ -253,8 +254,9 @@ export function drawFairy(
         ? gradient(-14, 18, '#122e42', '#176d81', '#33e0c8')
         : gradient(-14, 18, '#282250', '#67428a', '#ffb768')
       oval(0, 0, 14.6, 17.8, iris, dark, 2.9)
-      const gaze = (dragon ? 1 : -1) * 1.4 + 1.45 * Math.sin(t * 1.35 + phase)
-      oval(gaze * side, -3.5, 9.4, 11.5, dark)
+      const horizontal = gaze ? 4.5 * gaze.x : (dragon ? 1 : -1) * 1.4 + 1.45 * Math.sin(t * 1.35 + phase)
+      const vertical = gaze ? 4 * gaze.y - 1.5 : -3.5
+      oval(horizontal * side, vertical, 9.4, 11.5, dark)
       line(dark, 4.4, -12, -10, [-5, -22, 10, -23, 15, -8])
       if (!dragon) line(dark, 3.2, 12, -12, [16, -12, 18, -16])
       line(dragon ? '#9bffe5' : '#ffe9a5', 2.3, -7, 11, [-1, 16, 6, 11])
@@ -444,8 +446,10 @@ export function drawFairy(
       oval(x - 2, 143, 12, 5, '#ffadba')
       if (sleeping || tired || blink > .5) line(blue, 4, x - 7, 125, [x, 130, x + 7, 125])
       else {
-        oval(x, 123, 7, listening ? 13 : 10, '#1a3c61')
-        oval(x - 2, 119, 2.7, 3, '#fff')
+        const dx = (gaze?.x ?? 0) * 3
+        const dy = (gaze?.y ?? 0) * 2.5
+        oval(x + dx, 123 + dy, 7, listening ? 13 : 10, '#1a3c61')
+        oval(x - 2 + dx, 119 + dy, 2.7, 3, '#fff')
       }
     }
     line(blue, 3.5, 86, 135, [95, happy ? 151 : 145, 104, 135])

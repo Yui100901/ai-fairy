@@ -225,6 +225,7 @@ export const packAdapter: Adapter = {
         latest = next
         return player?.update?.(next) ?? false
       },
+      gazeChanged() { player?.gazeChanged?.() },
       listen(value) {
         listening = value
         player?.listen?.(value)

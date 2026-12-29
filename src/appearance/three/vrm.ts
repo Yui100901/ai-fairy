@@ -1,6 +1,6 @@
 import { MToonMaterial, VRM, VRMLoaderPlugin, VRMMetaLoaderPlugin } from '@pixiv/three-vrm'
 import type { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import type { Action } from '../actions'
+import type { Action, Gaze } from '../actions'
 
 // This entire module is loaded only for a native-approved VRM. The native
 // thumbnail is separate from scene textures. Do not create thumbnail URLs.
@@ -38,12 +38,15 @@ export function avatar(gltf: GLTF) {
     // A spring chain alone does not justify a permanent redraw loop.
     animated: materials.some(m => m.uvAnimationScrollXSpeedFactor !== 0 ||
       m.uvAnimationScrollYSpeedFactor !== 0 || m.uvAnimationRotationSpeedFactor !== 0),
-    pose(action: Action, clip: boolean) {
+    pose(action: Action, clip: boolean, gaze?: Gaze) {
       // Embedded glTF clips animate raw nodes. Do not copy a normalized
       // pose over their transforms every frame.
       if (!clip) {
         if (head) {
-          head.rotation.x = action === 'sleep' || action === 'tired' ? .18 : 0
+          // A small head turn also reads on rigs without eye bones. Never
+          // overwrite a raw animation's head transform to achieve it.
+          head.rotation.x = action === 'sleep' || action === 'tired' ? .18 : (gaze?.y ?? 0) * .07
+          head.rotation.y = (gaze?.x ?? 0) * .11
           head.rotation.z = action === 'touched' || action === 'listening' ? .12 : 0
         }
         humanoid.update()
@@ -54,8 +57,8 @@ export function avatar(gltf: GLTF) {
         if (name && expressionManager.getExpression(name)) expressionManager.setValue(name, 1)
       }
       if (lookAt) {
-        lookAt.yaw = action === 'thinking' ? 12 : 0
-        lookAt.pitch = action === 'thinking' ? 8 : action === 'sleep' ? -10 : 0
+        lookAt.yaw = action === 'thinking' ? 12 : (gaze?.x ?? 0) * 24
+        lookAt.pitch = action === 'thinking' ? 8 : action === 'sleep' ? -10 : (gaze?.y ?? 0) * 16
         lookAt.update(0)
       }
       expressionManager?.update()
