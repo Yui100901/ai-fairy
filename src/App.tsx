@@ -34,6 +34,7 @@ import { zoneAt } from './pet/gesture'
 import type { PetId } from './preview/model'
 import { Slingshot } from './play/Slingshot'
 import { Gathering } from './play/Gathering'
+import { DuetStage } from './play/DuetStage'
 import { Welcome } from './play/Welcome'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
@@ -216,6 +217,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const windows = useWindows(host)
   const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
+  const [duetOpen, setDuetOpen] = useState(false)
   const [editing, setEditing] = useState<Profile>()
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
@@ -276,7 +278,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     return state.sleeping || state.reaction || !!current[id] || speech.speaking === id
   }).map(p => p.id)
   const paper = usePaper(pets, windows.open,
-    !!playPanel || studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
+    duetOpen || !!playPanel || studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
   const studio = profiles.snapshot.studio ?? emptyStudio
   const companion = useCompanion({
     life: life.value, open: windows.open.filter(id => pets.some(p => p.id === id)), occupied,
@@ -293,11 +295,14 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     pets: pets.filter(p => !occupied.includes(p.id) && !work.effects[p.id] && !lifeConfig?.pets[p.id]?.paused),
     open: windows.open, reduced: lifeConfig?.reduced, close: () => setPlayPanel(undefined),
   }
+  const duetBlocked = playBlocked || !!playPanel || busy
+  useEffect(() => { if (duetBlocked) setDuetOpen(false) }, [duetBlocked])
+  const duetBusy = pets.filter(p => blocked.includes(p.id) || lifeConfig?.pets[p.id]?.paused).map(p => p.id)
   const packs = usePackPresets(pets, host?.studio)
   const lines = useLines({
     presets: packs.presets,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
-    muted: muted || !!paper.ball || !!playPanel, busy: busy || profiles.loading || packs.loading,
+    muted: muted || !!paper.ball || !!playPanel || duetOpen, busy: busy || profiles.loading || packs.loading,
   })
   return (
     <main className="workbench">
@@ -323,6 +328,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           disabled={playBlocked || busy} onClick={() => setPlayPanel('sling')}>抛纸团</button>}
         {!!pets.length && <button className="group-control" aria-haspopup="dialog"
           disabled={playBlocked || busy} onClick={() => setPlayPanel('gather')}>叫大家过来</button>}
+        {pets.length >= 2 && <button className="group-control" aria-haspopup="dialog"
+          disabled={duetBlocked || pets.length - duetBusy.length < 2}
+          onClick={() => setDuetOpen(true)}>双宠小剧场</button>}
         {host?.studio && host.profiles?.editStudio && <button className="group-control"
           aria-haspopup="dialog" disabled={!canEdit || busy || recording}
           onClick={() => setStudioOpen(true)}>精灵工作台</button>}
@@ -334,13 +342,15 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {windows.hideAll && <button className="group-control" disabled={busy || !windows.open.length}
           title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
       </div>
+      {duetOpen && !duetBlocked && <DuetStage pets={pets} occupied={duetBusy}
+        reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
       <ConfigNotice {...profiles} />
-      <CoveredPreviews.Provider value={!!playPanel || studioOpen || !!editing}>
+      <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing}>
       {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
         edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host}
         startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
       </CoveredPreviews.Provider>
-      <CoveredPreviews.Provider value={!!playPanel || studioOpen || !!editing || rosterWizard}>
+      <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
       {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
         open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
