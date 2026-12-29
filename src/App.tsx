@@ -11,7 +11,7 @@ import { HousePanel, SettingsNavigation, SystemInfo, useHouseTabs } from './prof
 import { FollowPrograms } from './profiles/FollowPrograms'
 import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
-import { useWork, WorkDemo, WorkPanel, WorkTarget } from './work/WorkPanel'
+import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri, invoke } from '@tauri-apps/api/core'
@@ -30,7 +30,7 @@ import { useAccess } from './diagnostics/useAccess'
 import { describe, useReactionDisplay, useReactions, type Reaction } from './pet/reactions'
 import type { AttentionHost } from './pet/attention'
 import { useTypingPulse } from './pet/typing'
-import { ActionDemo, useDemoCast } from './play/ActionDemo'
+import { ActionDemo, useDemoCast, useDemoLink } from './play/ActionDemo'
 import type { PetId } from './preview/model'
 import { Slingshot } from './play/Slingshot'
 import { Gathering } from './play/Gathering'
@@ -43,7 +43,7 @@ import { Diagnostics } from './diagnostics/Diagnostics'
 import { useModelRetry } from './appearance/useModelRetry'
 import { Fairy } from './appearance/Fairy'
 import { useFollow } from './profiles/useFollow'
-import { usePreviews, type CardPreview } from './preview/usePreview'
+import { PreviewTimer, usePreviews, type CardPreview } from './preview/usePreview'
 import { useWindows } from './preview/useWindows'
 import { ConfigNotice, Editor } from './profiles/Editor'
 import { GroupPanel } from './profiles/GroupPanel'
@@ -77,14 +77,7 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
   busy: boolean
 }) {
   const model = useModelRetry(pet.generation)
-  const { state, send, pose, message } = preview
-  const dispatch = useRef(send)
-  dispatch.current = send
-  useEffect(() => {
-    if (!state.reaction || state.sleeping) return
-    const id = window.setTimeout(() => dispatch.current({ type: 'settle' }), 2200)
-    return () => window.clearTimeout(id)
-  }, [state])
+  const { state, pose, message } = preview
   const playing = state.sleeping || state.reaction || listening
   useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
   const response = effect && !state.sleeping && !state.reaction ? describe(effect) : undefined
@@ -120,6 +113,7 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
   const action = state.reaction === 'pet' ? 'touched' : muted ? undefined : state.reaction
   return (
     <article data-pet-id={pet.id} aria-label={label} className={'card ' + pet.appearance}>
+      <PreviewTimer preview={preview} />
       <div className="meadow">
         <div className="identity">
           <h2 title={label}>{pet.name}</h2>
@@ -252,14 +246,23 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const { cast } = selection
   const lifeConfig = life.value?.config
   const paused = !!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now()
-  const demoDisabled = !demo || muted || busy || paused || cast.some(p => lifeConfig?.pets[p.id]?.paused)
-  const unavailable = cast.some(p => occupied.includes(p.id) || work.effects[p.id])
-  const paper = usePaper(cast.length === 2 ? cast : [], windows.open,
-    demoDisabled || duetOpen || !!playPanel || unavailable, !!host)
+  const available = demo && !muted && !busy && !paused && !cast.some(p => lifeConfig?.pets[p.id]?.paused)
+  const link = useDemoLink(cast, available, !!host)
+  const demoDisabled = !available || link.hidden
+  const local = usePreviews(demo && !link.hidden && !link.active ? pets : [])
+  const stage = link.active ? previews : local
+  const idle = (pet: Profile) => {
+    if (link.active) return !occupied.includes(pet.id) && !work.effects[pet.id]
+    const state = local[pet.id]?.state
+    return !state?.sleeping && !state?.reaction
+  }
+  const unavailable = !cast.every(idle)
+  const paper = usePaper(cast.length === 2 ? cast : [], link.active ? windows.open : [],
+    demoDisabled || duetOpen || !!playPanel || unavailable, link.active, [], !demoDisabled)
   const studio = profiles.snapshot.studio ?? emptyStudio
   const companion = useCompanion({
     life: life.value, open: windows.open.filter(id => pets.some(p => p.id === id)), occupied,
-    muted: muted || busy || !!paper.ball, effects: work.effects,
+    muted: muted || busy || (link.active && !!paper.ball), effects: work.effects,
   })
   const blocked = pets.filter(({ id }) => {
     const { state } = previews[id]!
@@ -268,21 +271,21 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const playBlocked = demoDisabled || !!paper.ball
   useEffect(() => { if (playBlocked) setPlayPanel(undefined) }, [playBlocked])
   const players = {
-    pets: cast.filter(p => !occupied.includes(p.id) && !work.effects[p.id]),
-    open: windows.open, reduced: lifeConfig?.reduced, close: () => setPlayPanel(undefined),
+    pets: cast.filter(idle),
+    open: link.active ? windows.open : [], reduced: lifeConfig?.reduced, close: () => setPlayPanel(undefined),
   }
   const duetBlocked = playBlocked || !!playPanel || busy
   useEffect(() => { if (duetBlocked) setDuetOpen(false) }, [duetBlocked])
-  const duetBusy = cast.filter(p => blocked.includes(p.id) || occupied.includes(p.id)).map(p => p.id)
+  const duetBusy = cast.filter(p => !idle(p) || (link.active && blocked.includes(p.id))).map(p => p.id)
   const packs = usePackPresets(pets, host?.studio)
   const lines = useLines({
     presets: packs.presets,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
-    muted: muted || !!paper.ball || !!playPanel || duetOpen, busy: busy || profiles.loading || packs.loading,
+    muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })
   const travel = useTravel({
     roster, roomHidden: away, open: windows.open, enabled: canEdit, desktop: !!host?.life, settings: life.value,
-    busy: muted || busy || !!paper.ball || !!playPanel, blocked: [...occupied, ...blocked, ...Object.keys(lines.cues)],
+    busy: muted || busy || (link.active && (!!paper.ball || !!playPanel)), blocked: [...occupied, ...blocked, ...Object.keys(lines.cues)],
   })
   return (
     <main className="workbench">
@@ -347,14 +350,14 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         </CoveredPreviews.Provider>
       </HousePanel>
       <HousePanel id="demo" active={tabs.active}>
-        {demo && <CoveredPreviews.Provider value={duetOpen || !!playPanel || !!access.focus || !!editing}>
-          <ActionDemo pets={pets} selection={selection} previews={previews} paper={paper} cues={lines.cues}
-            effects={work.effects} onHead={id => lines.trigger(id, 'head')}
+        {demo && !link.hidden && <CoveredPreviews.Provider value={duetOpen || !!playPanel || !!access.focus || !!editing}>
+          <ActionDemo pets={pets} selection={selection} link={link} previews={stage} paper={paper}
+            cues={link.active ? lines.cues : {}} effects={link.active ? work.effects : {}} work={work.demo}
+            onHead={id => { if (link.active) lines.trigger(id, 'head') }}
             disabled={demoDisabled || duetOpen || !!playPanel} unavailable={unavailable || !!duetBusy.length}
             reduced={lifeConfig?.reduced} preview={!host}
-            open={action => action === 'duet' ? setDuetOpen(true) : setPlayPanel(action)}>
-            <WorkDemo demo={work.demo} pets={cast} disabled={demoDisabled || duetOpen || !!playPanel || !!paper.ball} />
-          </ActionDemo>
+            open={action => action === 'duet' ? setDuetOpen(true) : setPlayPanel(action)} />
+          {Object.entries(local).map(([id, preview]) => <PreviewTimer key={id} preview={preview} />)}
         </CoveredPreviews.Provider>}
       </HousePanel>
       <HousePanel id="play" active={tabs.active}>
@@ -388,7 +391,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           onAlert={(id, level, item) => {
             const preview = previews[id]?.state
             if (!preview || muted || document.hidden || document.querySelector('dialog[open]') ||
-              paper.ball || preview.sleeping || preview.reaction) return false
+              (link.active && paper.ball) || preview.sleeping || preview.reaction) return false
             quota(id, level, item)
             return true
           }} />
