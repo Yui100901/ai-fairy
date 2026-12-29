@@ -60,6 +60,10 @@ pub(super) struct Info {
     pub bytes: u64,
     pub warnings: Vec<String>,
     pub regions: Vec<Region>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<super::avatar::install::Installed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred: Option<super::avatar::Preferred>,
     pub poster: Option<String>,
     pub assets: BTreeMap<u16, Asset>,
     pub actions: BTreeMap<String, Vec<u16>>,
@@ -162,7 +166,9 @@ impl Info {
             || self.lines.as_ref().is_some_and(|index| !index.valid())
             || self.display_name.trim().is_empty()
             || self.display_name.chars().count() > 96
-            || !self.actions.contains_key("idle")
+            || self.model.as_ref().is_some_and(|m| !m.valid())
+            || (self.actions.is_empty() && self.model.is_none())
+            || (!self.actions.is_empty() && !self.actions.contains_key("idle"))
             || self.actions.len() > 15
             || self.assets.len() > 256
             || self.regions.len() > 2
@@ -203,6 +209,9 @@ impl Info {
 
     pub fn files(&self) -> Result<BTreeSet<String>, String> {
         let mut names: BTreeSet<_> = self.poster.iter().cloned().collect();
+        if self.model.is_some() {
+            names.insert(super::avatar::install::FILE.into());
+        }
         if let Some(index) = &self.lines {
             names.insert(super::lines::SIDECAR.into());
             names.extend(index.clips.iter().cloned());
@@ -230,14 +239,15 @@ impl Info {
     }
 
     pub fn idle_still(&self) -> Option<u16> {
-        self.actions["idle"]
+        self.actions
+            .get("idle")?
             .iter()
             .copied()
             .find(|id| !matches!(self.assets[id], Asset::Video { .. }))
     }
 }
 
-mod digest {
+pub(super) mod digest {
     use serde::{Deserialize, Deserializer, Serializer};
     pub fn serialize<S: Serializer>(bytes: &[u8; 32], ser: S) -> Result<S::Ok, S::Error> {
         use std::fmt::Write;

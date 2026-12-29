@@ -479,3 +479,68 @@ it('installs without changing a binding and prevents sharing dangling behavior r
     packId: 'two', libraryId: 'none', modules: { persona: pack.persona },
   })
 })
+
+const importedModel = {
+  assetId: 4, title: 'Block Pilot', authors: ['离线样例作者'], license: '仅本机预览',
+  type: 'vrm', version: '1.0', view: { yaw: 0, zoom: 1, x: 0, y: 0 },
+  clips: { touched: 0 }, animations: [{ name: 'Hop', duration: 1.5 }], expressions: ['happy'],
+}
+
+it('previews a model with no 2D candidates, shows its terms and leaves the binding alone on install', async () => {
+  const pack = { ...selected, duplicate: false, model: importedModel, kinds: [], actions: [], counts: {} }
+  let installed = false
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'list_packs') return installed ? [item, pack] : [item]
+    if (command === 'preview_pack') return pack
+    if (command === 'resolve_pack_action') return {
+      resolvedAction: args?.action, regions: [], posterAvailable: false, candidates: [], model: importedModel,
+    }
+    if (command === 'read_pack_model') throw Error('/private/blocked.vrm')
+    if (command === 'commit_pack') installed = true
+  })
+  render(<Wardrobe packId="one" choose={choose} />)
+  fireEvent.click(await screen.findByText('选择 GLB / VRM'))
+  expect(await screen.findByText(/VRM 1.0 · Block Pilot/)).toBeTruthy()
+  expect(native.invoke).toHaveBeenCalledWith('preview_pack', { kind: 'model' })
+  expect(screen.getByText('仅本机预览')).toBeTruthy()
+  expect(screen.getByText(/模型作者 · 离线样例作者/)).toBeTruthy()
+  expect(screen.getByText(/表情 · happy/)).toBeTruthy()
+  expect(screen.getByText(/Hop · 1.5 秒/)).toBeTruthy()
+  fireEvent.click(await screen.findByText('重试三维预览'))
+  await waitFor(() => expect(native.invoke.mock.calls.filter(([name]) => name === 'read_pack_model')).toHaveLength(2))
+  expect(screen.queryByText(/private/)).toBeNull()
+  expect(screen.queryByText(/试听动作音轨/)).toBeNull()
+  fireEvent.click(screen.getByText('仅安装'))
+  await screen.findByText('选用此形象')
+  expect(native.invoke).toHaveBeenCalledWith('commit_pack', { packId: pack.packId })
+  expect(choose).not.toHaveBeenCalled()
+  expect(screen.queryByText(/导出形象包/)).toBeNull()
+  expect(native.invoke.mock.calls.every(([name]) => [
+    'list_packs', 'preview_pack', 'resolve_pack_action', 'read_pack_model', 'commit_pack',
+  ].includes(name))).toBe(true)
+})
+
+it('previews a mixed pack in its preferred mode and switches locally without changing the pet', async () => {
+  const pack = { ...selected, model: importedModel, preferred: '2d', hasPoster: true }
+  native.invoke.mockImplementation(async command => {
+    if (command === 'list_packs') return [item]
+    if (command === 'preview_pack') return pack
+    if (command === 'resolve_pack_action') return {
+      resolvedAction: 'idle', regions: [], posterAvailable: true, model: importedModel, preferred: '2d',
+      candidates: [{ kind: 'still', assetId: 0 }],
+    }
+    if (command === 'read_pack_still') return btoa('frame')
+  })
+  render(<Wardrobe packId="one" choose={choose} />)
+  fireEvent.click(await screen.findByText('选择文件夹'))
+  await waitFor(() => expect(paint).toHaveBeenCalled())
+  expect(native.invoke.mock.calls.some(([name]) => name === 'read_pack_model')).toBe(false)
+  fireEvent.click(screen.getByText('预览 3D'))
+  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('read_pack_model', { packId: 'two', assetId: 4 }))
+  fireEvent.click(screen.getByText('预览 2D'))
+  expect(await screen.findByText('静图')).toBeTruthy()
+  fireEvent.click(screen.getByText('取消导入'))
+  await screen.findByText('选择文件夹')
+  expect(choose).not.toHaveBeenCalled()
+  expect(native.invoke.mock.calls.some(([name]) => name === 'commit_pack')).toBe(false)
+})

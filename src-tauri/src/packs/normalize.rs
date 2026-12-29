@@ -1,10 +1,11 @@
 //! One import path for every pack format. Deduplicate *candidates*, not just
 //! their main file: a different frame grid, timing, poster or sound matters.
 use super::{
+    avatar::{glb, install},
     decode,
     model::{Asset, Info, Sound},
     spec::{PackSpec, Source},
-    webm, BROKEN, FRAME_BYTES, MAX_MEDIA, PER_STRIP, STORAGE, WRITE_FAILED,
+    webm, FRAME_BYTES, MAX_MEDIA, PER_STRIP, STORAGE, WRITE_FAILED,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -128,17 +129,51 @@ impl Sources {
 }
 
 pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<Info, String> {
-    if spec.assets.is_empty() || spec.assets.len() > LIMIT || !spec.actions.contains_key("idle") {
+    let only_model = spec.model.is_some() && spec.assets.is_empty() && spec.actions.is_empty();
+    if !only_model
+        && (spec.assets.is_empty()
+            || spec.assets.len() > LIMIT
+            || !spec.actions.contains_key("idle"))
+    {
         return Err("角色包须包含待机动作和 1 至 256 个资产。".into());
     }
     let mut output = Output::new(dir);
     let mut sources = Sources::default();
     let module = &spec.appearance_file;
-    let poster = if let Some(file) = spec.poster {
+    let mut poster = if let Some(file) = spec.poster {
         let context = |e: String| format!("{module}.poster · {e}");
         let image = decode::image(&file).map_err(context)?;
         sources.account(&image)?;
         Some(output.still("poster.png".into(), &image).map_err(context)?)
+    } else {
+        None
+    };
+
+    let mut display_name = spec.display_name;
+    let model = if let Some(source) = spec.model {
+        let context = |e| format!("{module}.model · {e}");
+        let data = decode::bytes(&source.path, glb::MAX_FILE)
+            .map_err(|e| format!("{module}.model.src · {e}（单模型最多 64 MiB）"))?;
+        let (details, thumbnail) = glb::inspect(&data, &source.model).map_err(context)?;
+        let sha256 = sources.account(&data)?;
+        if poster.is_none() {
+            if let Some(thumbnail) = thumbnail {
+                poster = Some(output.still("poster.png".into(), thumbnail)?);
+            }
+        }
+        if source.standalone {
+            let name = details
+                .title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(96)
+                .collect::<String>();
+            if super::importers::valid_name(&name) {
+                display_name = name.trim().into();
+            }
+        }
+        output.save(install::FILE, &data, glb::MAX_FILE)?;
+        Some(install::Installed { details, sha256 })
     } else {
         None
     };
@@ -150,8 +185,8 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
     // The first idle candidate is always asset 0. For every pool retain the
     // first occurrence of each distinct candidate, in the author's order.
     let mut ordered = spec.actions;
-    let idle = ordered.remove_entry("idle").ok_or(BROKEN)?;
-    for (action, names) in std::iter::once(idle).chain(ordered) {
+    let idle = ordered.remove_entry("idle");
+    for (action, names) in idle.into_iter().chain(ordered) {
         if names.is_empty() || names.len() > LIMIT {
             return Err("每个动作须包含 1 至 256 个候选。".into());
         }
@@ -200,7 +235,9 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         lines,
         schema_version: 2,
         pack_id,
-        display_name: spec.display_name,
+        display_name,
+        model,
+        preferred: spec.preferred,
         attribution: spec.attribution,
         credits: spec.credits,
         description: spec.description,

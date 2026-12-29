@@ -132,14 +132,15 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, crea
     {pet && api && patch && <LocalRules key={studio.revision} pet={pet} studio={studio} patch={patch} run={run} api={api}
       inherited={shelf.packs.find(p => p.packId === pet.packId)?.behavior} />}
     <strong>导出素材</strong>
-    {pack && <p>分享清单 · {files.join('、')}</p>}
-    <p>{pack ? '形象包包含形象、动作、当前选定的台词库及其原音。' : '内置形象由程序绘制，仅支持单独导出台词库。'}
+    {pack && !selected?.model && <p>分享清单 · {files.join('、')}</p>}
+    <p>{selected?.model ? '含三维模型的形象包不自动分享，可单独导出台词库。'
+      : pack ? '形象包包含形象、动作、当前选定的台词库及其原音。' : '内置形象由程序绘制，仅支持单独导出台词库。'}
       作品设置、TTS 配置、密钥、授权和账号不会导出。</p>
     <div className="fs-row">
       {api && library && <button disabled={!!shelf.draft} onClick={() => run(async () => {
         if (await api.exportBook(library.id)) return '已导出台词库和原音。'
       })}>导出台词库</button>}
-      {api && pack && <button disabled={disabled} onClick={() => run(async () => {
+      {api && pack && !selected?.model && <button disabled={disabled} onClick={() => run(async () => {
         if (await api.exportPack(pack, library?.id ?? 'none', { persona: work.persona, behavior: work.behavior })) return '已导出形象包。'
       })}>导出作品形象包</button>}
     </div>

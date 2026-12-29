@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { defaults, type Snapshot } from '../profiles/model'
 import { useSpeech } from '../voice/speech'
 import { defaultTts, initialService } from '../voice/tts'
+import type { ModelInfo } from '../appearance/model3d'
 import { FairyStudio } from './Workbench'
 import { defaultDialogue, defaultStudio, type Library, type StudioApi, type StudioEdit, type Work } from './model'
 
@@ -34,7 +35,7 @@ const original: Library = { name: '森林', id: pack, lines: [
 const work: Work = { name: '小树', appearance: 'codex', id: 'first', packId: pack, scale: 1,
   shortcuts: ['ball'], dialogue: defaultDialogue() }
 
-async function mount(saved?: Work, initialBooks: Library[] = []) {
+async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelInfo) {
   let snapshot: Snapshot = { ...defaults(), studio: { ...defaultStudio(), works: saved ? [saved] : [] } }
   const config = defaultTts()
   config.services.push({ ...initialService('openai'), serviceId: 'demo', enabled: true, revision: 7,
@@ -43,7 +44,7 @@ async function mount(saved?: Work, initialBooks: Library[] = []) {
   snapshot.pets[0]!.tts = { serviceId: 'system' }
   const books = new Map(initialBooks.map(book => [book.id, book]))
   const api = {
-    listPacks: async () => [{ packId: pack, displayName: '小狐狸', attribution: '', bytes: 64, actions: [],
+    listPacks: async () => [{ packId: pack, model, displayName: '小狐狸', attribution: '', bytes: 64, actions: [],
       counts: {}, warnings: [], regions: [], kinds: [], hasAudio: false, hasPoster: false }],
     listBooks: async () => [...books.values()].map(book =>
       ({ id: book.id, name: book.name, count: book.lines.length, audioCount: 1 })),
@@ -375,4 +376,17 @@ it('locates stale line references and permits explicit repair before exporting',
   click('应用与导出')
   await submit('导出作品形象包')
   expect(api.exportPack).toHaveBeenCalledOnce()
+})
+
+it('keeps a local model out of sharing while allowing the selected dialogue library to be exported', async () => {
+  const { api } = await mount(work, [original], {
+    assetId: 0, type: 'glb', view: { yaw: 0, zoom: 1, x: 0, y: 0 },
+    animations: [], expressions: [], clips: {},
+  })
+  click('应用与导出')
+  expect(screen.queryByText('导出作品形象包')).toBeNull()
+  expect(screen.getByText(/含三维模型的形象包不自动分享/)).toBeTruthy()
+  await submit('导出台词库')
+  expect(api.exportBook).toHaveBeenCalledWith(pack)
+  expect(api.exportPack).not.toHaveBeenCalled()
 })

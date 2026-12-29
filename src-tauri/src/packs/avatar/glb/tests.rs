@@ -1,3 +1,4 @@
+mod install;
 use super::*;
 use serde_json::json;
 
@@ -39,14 +40,7 @@ fn triangle() -> (Value, Vec<u8>) {
     (doc, bin)
 }
 
-#[test]
-fn static_and_animated_glb_retain_real_clip_indices_and_times() {
-    let (mut doc, mut bin) = triangle();
-    let mut model = declaration(ModelType::Glb);
-    let (info, _) = inspect(&encode(&doc.to_string(), &bin), &model).unwrap();
-    assert_eq!(info.title, "Triangle");
-    assert_eq!(info.license, "Demo");
-    assert!(info.animations.is_empty());
+fn add_motion(doc: &mut Value, bin: &mut Vec<u8>) {
     bin.extend([0f32, 1., 2.5].into_iter().flat_map(f32::to_le_bytes));
     doc["buffers"][0]["byteLength"] = json!(48);
     doc["bufferViews"]
@@ -55,6 +49,17 @@ fn static_and_animated_glb_retain_real_clip_indices_and_times() {
         .push(json!({"buffer":0,"byteOffset":36,"byteLength":12}));
     doc["accessors"].as_array_mut().unwrap().push(json!({"bufferView":1,"componentType":5126,"type":"SCALAR","count":3,"min":[0],"max":[2.5]}));
     doc["animations"] = json!([{"samplers":[{"input":1,"output":0}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]);
+}
+
+#[test]
+fn static_and_animated_glb_retain_real_clip_indices_and_times() {
+    let (mut doc, mut bin) = triangle();
+    let mut model = declaration(ModelType::Glb);
+    let (info, _) = inspect(&encode(&doc.to_string(), &bin), &model).unwrap();
+    assert_eq!(info.title, "Triangle");
+    assert_eq!(info.license, "Demo");
+    assert!(info.animations.is_empty());
+    add_motion(&mut doc, &mut bin);
     model.clips.insert("touched".into(), 0);
     let (info, _) = inspect(&encode(&doc.to_string(), &bin), &model).unwrap();
     assert_eq!(
@@ -125,8 +130,7 @@ fn strict_container_and_references() {
     }
 }
 
-#[test]
-fn synthetic_vrm_metadata_requires_a_humanoid_and_preserves_terms_and_thumbnail() {
+fn humanoid() -> (Value, Vec<u8>, Vec<u8>) {
     let (mut doc, mut bin) = triangle();
     let mut bones = json!({});
     let mut nodes = vec![doc["nodes"][0].clone()];
@@ -168,6 +172,12 @@ fn synthetic_vrm_metadata_requires_a_humanoid_and_preserves_terms_and_thumbnail(
         .unwrap()
         .push(json!({"buffer":0,"byteOffset":36,"byteLength":png.len()}));
     doc["images"] = json!([{"bufferView":1,"mimeType":"image/png"}]);
+    (doc, bin, png)
+}
+
+#[test]
+fn synthetic_vrm_metadata_requires_a_humanoid_and_preserves_terms_and_thumbnail() {
+    let (doc, bin, png) = humanoid();
     let glb = encode(&doc.to_string(), &bin);
     assert!(inspect(&glb, &declaration(ModelType::Glb)).is_err());
     let model = declaration(ModelType::Vrm);

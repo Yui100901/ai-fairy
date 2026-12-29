@@ -151,6 +151,10 @@ impl Packs {
             if copied != pack.info.bytes {
                 return Err(WRITE_FAILED.into());
             }
+            if let Some(model) = &pack.info.model {
+                // Recheck the staged binary copy, not just the picker source.
+                model.read(temp.path())?;
+            }
             let info = serde_json::to_vec(&pack.info).map_err(|_| WRITE_FAILED)?;
             if info.len() as u64 > MAX_JSON {
                 return Err("角色清单过大".into());

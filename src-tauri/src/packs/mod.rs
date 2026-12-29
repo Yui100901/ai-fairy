@@ -1,5 +1,5 @@
 //! Import only through a native picker. After preview the app owns normalized
-//! PNG frames and isolated WebM tracks, never source paths. Confirmation commits exactly what was shown.
+//! frames, isolated WebM tracks and inspected models. Confirmation commits exactly what was shown.
 mod avatar;
 mod decode;
 mod export;
@@ -52,6 +52,7 @@ const EXPIRED: &str = "预览已过期，请重新选择形象。";
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Image,
+    Model,
     Folder,
     Dsh,
     Native,
@@ -93,6 +94,12 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
     }
     if let Some(value) = &info.behavior {
         map.serialize_entry("behavior", value)?;
+    }
+    if let Some(model) = &info.model {
+        map.serialize_entry("model", &model.details)?;
+    }
+    if let Some(preferred) = &info.preferred {
+        map.serialize_entry("preferred", preferred)?;
     }
     map.serialize_entry("actions", &info.actions.keys().collect::<Vec<_>>())?;
     let counts: BTreeMap<_, _> = info
@@ -199,6 +206,9 @@ pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Pr
             Kind::Image => picker
                 .add_filter("PNG / WebP", &["png", "webp"])
                 .blocking_pick_file(),
+            Kind::Model => picker
+                .add_filter("GLB / VRM", &["glb", "vrm"])
+                .blocking_pick_file(),
             Kind::Folder => picker.blocking_pick_folder(),
             Kind::Native => picker
                 .add_filter("AI Fairy · manifest.json / fairy.json", &["json"])
@@ -255,9 +265,10 @@ pub async fn export_pack(
     modules: Option<PublicModules>,
 ) -> Result<Option<String>, String> {
     main_only(window.label())?;
-    if !window.state::<Packs>().contains(&pack_id) {
-        return Err(BROKEN.into());
-    }
+    window
+        .state::<Packs>()
+        .installed(&pack_id)?
+        .ensure_shareable()?;
     tauri::async_runtime::spawn_blocking(move || {
         let Some(folder) = window
             .dialog()
@@ -305,15 +316,22 @@ pub async fn delete_pack(
 // Floating windows can resolve and paint only their own current pack.
 // Audio and draft access are reserved for the wardrobe in the main window.
 fn access(window: &WebviewWindow, pack_id: &str) -> Result<bool, String> {
-    let main = window.label() == "main";
-    if !main
-        && !window
-            .state::<Profiles>()
-            .window_uses_pack(crate::desktop::pet_id(window)?, pack_id)
-    {
-        return Err("该精灵未绑定此角色包".into());
+    if window.label() == "main" {
+        return Ok(true);
     }
-    Ok(main)
+    bound(
+        &window.state::<Profiles>(),
+        crate::desktop::pet_id(window)?,
+        pack_id,
+    )?;
+    Ok(false)
+}
+
+fn bound(profiles: &Profiles, owner: crate::core::PetId, pack_id: &str) -> Result<(), String> {
+    profiles
+        .window_uses_pack(owner, pack_id)
+        .then_some(())
+        .ok_or_else(|| "该精灵未绑定此角色包".into())
 }
 
 #[tauri::command]
@@ -374,6 +392,23 @@ pub async fn read_pack_media(
             .state::<Packs>()
             .media(&pack_id, asset_id, audio, main)
             .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|_| BROKEN)?
+}
+
+#[tauri::command]
+pub async fn read_pack_model(
+    window: WebviewWindow,
+    pack_id: String,
+    asset_id: u16,
+) -> Result<tauri::ipc::Response, String> {
+    let main = access(&window, &pack_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = window.state::<Packs>().model(&pack_id, asset_id, main)?;
+        // A large read can overlap a profile change or window teardown.
+        access(&window, &pack_id)?;
+        Ok(tauri::ipc::Response::new(bytes))
     })
     .await
     .map_err(|_| BROKEN)?

@@ -251,7 +251,7 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
     }
   }
 
-  function pick(kind: 'image' | 'folder' | 'native' | 'dsh') {
+  function pick(kind: 'model' | 'image' | 'folder' | 'native' | 'dsh') {
     void run(async () => {
       const next = await invoke<Draft | null>('preview_pack', { kind })
       if (!next) return
@@ -327,6 +327,7 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
               <button type="button" onClick={() => pick('native')}>选择 manifest.json</button>
               <button type="button" onClick={() => pick('folder')}>选择文件夹</button>
               <button type="button" onClick={() => pick('image')}>选择图片</button>
+              <button type="button" onClick={() => pick('model')}>选择 GLB / VRM</button>
               <button type="button" onClick={() => pick('dsh')}>选择视频配置</button>
             </div>
           )}
@@ -334,7 +335,7 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
         {loaded && packs.length > 0 && <p>{packs.length} 个本地副本 · 已用 {displaySize(used)}</p>}
         {!draft && <>
           <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>
-          <p>可选择 manifest.json 或包所在目录。也可转换旧包 fairy.json、CrossPet、AboutMe 和 dsh-pet。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
+          <p>可选择 manifest.json 或包所在目录。也可转换旧包 fairy.json、CrossPet、AboutMe 和 dsh-pet。模型支持自包含的 GLB 和 VRM 1.0，无需封面。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
           {packs.length > 0 &&
             <label className="wardrobe-list">已导入
               <select value={current?.packId ?? ''} onChange={event => select(event.target.value || null)}>
@@ -371,7 +372,7 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
                 <button type="button" className="remove" onClick={() => select(current.packId, 'remove')}>移除副本</button>}
             </>}
           </div>
-          {!confirm && <Sharing pack={current} key={current.packId} save={(library, modules) => exportPack(current, library, modules)} />}
+          {!confirm && !current.model && <Sharing pack={current} key={current.packId} save={(library, modules) => exportPack(current, library, modules)} />}
           <Protection pack={current} />
         </>)}
         {packId && !draft && loaded && !busy && (chosen
