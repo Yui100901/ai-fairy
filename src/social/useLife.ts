@@ -1,14 +1,14 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { getFrame } from '../appearance/frame'
 import type { Visual } from '../profiles/model'
 import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
-import { perform, type Cue } from './scene'
+import { perform } from './scene'
+import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
-type Reply = { beat?: boolean; now: number; cue: Cue | null; walking: boolean; pointer: [number, number] | null }
+type Reply = ClockedCue & { beat?: boolean; walking: boolean; pointer: [number, number] | null }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix'
 const evade = async (reason: 'flee' | 'escape') => {
@@ -143,6 +143,11 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
   const on = !!settings && !settings.prefs.paused && settings.pauseUntil * 1000 <= Date.now()
   const physical = on && !compatible && !settings.reduced
   const sampling = on && !compatible && (settings.social || (physical && (prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
+  const active = !busy && sampling && reply
+  const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
+    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
+    active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
+  const takeFrame = useFirstFrame(root, scene && active && reply.cue ? reply : undefined)
   useEffect(() => {
     set(undefined)
     if (!sampling || !settings || hidden) return
@@ -156,11 +161,7 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
       if (!live || document.hidden) return
       const reduced = settings.reduced || !!media?.matches
       try {
-        const canvas = root.current?.querySelector<HTMLCanvasElement>('[data-member="0"] canvas')
-        const current = canvas && getFrame(canvas)
-        const rect = current?.rect
-        const frame = rect && rect.x >= 0 && rect.y >= 0 && rect.width > 0 && rect.height > 0 &&
-          rect.x + rect.width <= 1 && rect.y + rect.height <= 1 ? current : undefined
+        const frame = visibleFrame(root.current)
         // Freeze the body throughout an action. A fresh bound is required after
         // a resize, a replacement player or a lost frame.
         if (!frame && !blocked.current && !previous?.cue) body = undefined
@@ -171,8 +172,10 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
         const busy = blocked.current || !body || receipt?.[2] === 'refuse'
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
-          touch: touch.current, receipt: receipt ?? null }
-        const result = await invoke<Reply>('life_sample', { sample })
+          touch: touch.current, receipt: receipt ?? null,
+          firstFrame: !busy && frame ? takeFrame(previous?.cue) : undefined }
+        const data = await invoke<Omit<Reply, 'received'>>('life_sample', { sample })
+        const result = { ...data, received: performance.now() }
         if (!live) return
         previous = result
         set(old => old && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
@@ -181,7 +184,10 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
         previous = undefined
         if (live) set(undefined)
       }
-      if (live) timer = window.setTimeout(poll, previous?.cue || (!reduced && (settings.prefs.gaze || settings.prefs.flee)) ? 85 : 210)
+      // Only speed up the short ready barrier. A waiting partner learns of
+      // the shared start promptly, without increasing idle work or rerolling.
+      const tracking = previous?.cue || (!reduced && (settings.prefs.gaze || settings.prefs.flee))
+      if (live) timer = window.setTimeout(poll, previous?.cue?.start === null ? 32 : tracking ? 85 : 210)
     }
     void poll()
     return () => {
@@ -189,7 +195,7 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
       window.clearTimeout(timer)
       if (document.hidden) void control('stop').catch(() => {})
     }
-  }, [sampling, settings, hidden, key, visual.revision, left, top, size, root])
+  }, [sampling, settings, hidden, key, visual.revision, left, top, size, root, takeFrame])
 
   const cursor = physical && reply?.pointer
   const attention: AttentionHost | undefined = enabled ? { attention: {
@@ -200,10 +206,6 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
     flee: !!(physical && prefs?.flee && !prefs.fixed), escape: !!(physical && prefs?.escape && !prefs.fixed),
     pointer: cursor ? { x: cursor[0], y: cursor[1] } : null,
   }, evade } : undefined
-  const active = !busy && sampling && reply
-  const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
-    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
-    active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
