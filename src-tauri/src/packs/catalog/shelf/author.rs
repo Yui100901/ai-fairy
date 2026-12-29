@@ -116,51 +116,62 @@ impl Document {
                 let Some(pool) = &binding.candidates else {
                     continue;
                 };
-                if !(1..=16).contains(&pool.len()) {
-                    return Err(format!("{path}.candidates · 请保留 1–16 个候选"));
-                }
-                for (i, candidate) in pool.iter().enumerate() {
-                    let path = format!("{path}.candidates[{i}]");
-                    candidate
-                        .check(keys, &info.assets, info.model.as_ref())
-                        .map_err(|reason| format!("{path} · {reason}"))?;
-                    if let Some(model) = &info.model {
-                        for (m, marker) in candidate.markers.iter().enumerate() {
-                            if marker
-                                .node
-                                .as_ref()
-                                .is_some_and(|node| !model.joints.nodes.contains(node))
-                                || marker
-                                    .bone
-                                    .as_ref()
-                                    .is_some_and(|bone| !model.joints.bones.contains(bone))
-                            {
-                                return Err(format!(
-                                    "{path}.markers[{m}] · 此形象没有可定位的节点或人形骨骼"
-                                ));
-                            }
-                        }
-                    }
-                    let mut previous = None;
-                    for marker in &atom.markers {
-                        let source = candidate
-                            .markers
-                            .iter()
-                            .find(|m| m.id == marker.id)
-                            .ok_or_else(|| {
-                                format!("{path}.markers · 缺少原子标记 {}", marker.id)
-                            })?;
-                        if previous.is_some_and(|time| time >= source.at_ms) {
-                            return Err(format!("{path}.markers · 素材标记需与原子标记同序"));
-                        }
-                        previous = Some(source.at_ms);
-                    }
-                }
+                check_pool(&path, pool, atom, keys, info)?;
             }
             Ok(())
         })?;
         Ok(Some(receipt))
     }
+}
+
+// A per-pet replacement and an author snapshot have the same media,
+// marker and model-joint requirements. Keep the diagnostic path at the caller.
+pub(super) fn check_pool(
+    path: &str,
+    pool: &[Candidate],
+    atom: &actions::Atom,
+    keys: &BTreeMap<String, u16>,
+    info: &crate::packs::Info,
+) -> Result<(), String> {
+    if !(1..=16).contains(&pool.len()) {
+        return Err(format!("{path}.candidates · 请保留 1–16 个候选"));
+    }
+    for (i, candidate) in pool.iter().enumerate() {
+        let path = format!("{path}.candidates[{i}]");
+        candidate
+            .check(keys, &info.assets, info.model.as_ref())
+            .map_err(|reason| format!("{path} · {reason}"))?;
+        if let Some(model) = &info.model {
+            for (m, marker) in candidate.markers.iter().enumerate() {
+                if marker
+                    .node
+                    .as_ref()
+                    .is_some_and(|node| !model.joints.nodes.contains(node))
+                    || marker
+                        .bone
+                        .as_ref()
+                        .is_some_and(|bone| !model.joints.bones.contains(bone))
+                {
+                    return Err(format!(
+                        "{path}.markers[{m}] · 此形象没有可定位的节点或人形骨骼"
+                    ));
+                }
+            }
+        }
+        let mut previous = None;
+        for marker in &atom.markers {
+            let source = candidate
+                .markers
+                .iter()
+                .find(|m| m.id == marker.id)
+                .ok_or_else(|| format!("{path}.markers · 缺少原子标记 {}", marker.id))?;
+            if previous.is_some_and(|time| time >= source.at_ms) {
+                return Err(format!("{path}.markers · 素材标记需与原子标记同序"));
+            }
+            previous = Some(source.at_ms);
+        }
+    }
+    Ok(())
 }
 
 impl Shelf {

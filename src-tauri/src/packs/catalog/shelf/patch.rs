@@ -183,23 +183,16 @@ impl Shelf {
         });
         if !matches!(patch.change, BindingChange::Inherit) {
             let key = format!("{}:{}", patch.source_id, patch.action_id);
-            if !self
+            let atom = self
                 .compiled
                 .items
                 .get(&key)
-                .is_some_and(|item| item.atom.is_some() && item.reason.is_none())
-            {
-                return Err("目标原子不存在或依赖不可用".into());
-            }
+                .filter(|item| item.reason.is_none())
+                .and_then(|item| item.atom.as_ref())
+                .ok_or("目标原子不存在或依赖不可用")?;
             let candidates = if let BindingChange::Replace { candidates } = patch.change {
-                if !(1..=16).contains(&candidates.len()) {
-                    return Err("请提供 1 到 16 个候选".into());
-                }
                 let info = packs.installed(&patch.appearance_id)?;
-                let keys = info.asset_keys();
-                for candidate in &candidates {
-                    candidate.check(&keys, &info.assets, info.model.as_ref())?;
-                }
+                author::check_pool("$.change", &candidates, atom, &info.asset_keys(), &info)?;
                 Some(candidates)
             } else {
                 None

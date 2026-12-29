@@ -1,0 +1,27 @@
+.pet-editor .instance-actions, .pet-editor .instance-actions fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.pet-editor .instance-actions :is(input, select, label, fieldset) { min-width: 0; max-width: 100%; }
+.pet-editor .instance-actions label { display: grid; gap: 5px; margin: 0; }
+.pet-editor .instance-actions input[type=number] { width: 100%; }
+.pet-editor .instance-actions :is(h3, p) { margin: 0; }
+.pet-editor .instance-actions :is(button, input, select) {
+  border-radius: 9px;
+  padding: 7px 9px;
+  border: 1px solid #d6e2ec;
+  color: inherit;
+  font: inherit;
+}
+.pet-editor .instance-actions button {
+  justify-self: start;
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.pet-editor .instance-actions button:disabled { opacity: .55; cursor: default; }
+.pet-editor .instance-actions [role=alert] { color: #a34a32; }
+.pet-editor .instance-actions [role=status] { color: var(--accent); }
+.pet-editor .instance-actions .as-candidate { background: #f7fafc; }
+.pet-editor .instance-actions .as-contact { background: white; }

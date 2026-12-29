@@ -183,3 +183,41 @@ fn binding_replacement_checks_installed_media_and_keeps_stable_keys() {
     assert_eq!(instance.unwrap().unwrap()[0].asset.as_deref(), Some("a0"));
     assert!(work.is_none());
 }
+
+#[test]
+fn invalid_model_contacts_cannot_replace_a_saved_instance_binding() {
+    let home = tempfile::tempdir().unwrap();
+    let packs = Packs::new(home.path().into());
+    let model = packs.fixture_action_model();
+    let mut shelf = packs.shelf().unwrap();
+    let patch = |revision, candidate| BindingPatch {
+        pet_id: "codex".into(),
+        appearance_id: model.clone(),
+        source_id: "builtin".into(),
+        action_id: "core:playing".into(),
+        profile_revision: 0,
+        catalog_revision: revision,
+        work: false,
+        change: BindingChange::Replace {
+            candidates: vec![from_value(candidate).unwrap()],
+        },
+    };
+    let good = patch(0, json!({"clip":0, "inMs":0, "outMs":900}));
+    assert_eq!(shelf.patch_binding(&packs, good).unwrap(), 1);
+    let missing = patch(
+        1,
+        json!({"clip":0, "markers":[
+            {"id":"give","atMs":300,"node":"absent-from-this-model"}
+        ]}),
+    );
+    let error = shelf.patch_binding(&packs, missing).unwrap_err();
+    assert!(
+        error.contains("$.change.candidates[0].markers[0]"),
+        "{error}"
+    );
+    assert_eq!(shelf.revision(), 1);
+    let [layer, _] = shelf.layers_for(Some("builtin"), "codex", &model, "core:playing");
+    let saved = layer.unwrap().unwrap();
+    assert_eq!(saved[0].clip, Some(0));
+    assert_eq!(saved[0].out_ms, Some(900));
+}
