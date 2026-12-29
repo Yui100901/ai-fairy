@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { validateActionLibrary, type ActionId } from '../../appearance/actionProtocol'
 import { readLibrary } from '../../appearance/catalog'
 import { failure, type Confirm } from '../LibraryEditor'
@@ -84,7 +84,9 @@ export function useAuthor(api: AuthorApi | undefined, confirm: Confirm) {
     if (ticket === generation.current) accept(value)
   }
 
-  useEffect(() => {
+  // Reserve the initial load ticket before this lazily loaded tab is interactive.
+  // A new or selected draft must win over a slower first catalog read.
+  useLayoutEffect(() => {
     let active = true
     let release: (() => void) | undefined
     const warn = (error: unknown) => { if (active) setError(failure(error)) }
@@ -120,7 +122,10 @@ export function useAuthor(api: AuthorApi | undefined, confirm: Confirm) {
     else next()
   }
   function open(row: Header) {
-    guard(() => run(async () => accept(await load(row))))
+    guard(() => run(async () => {
+      generation.current++
+      accept(await load(row))
+    }))
   }
 
   function create(copy = false) {
@@ -173,6 +178,7 @@ export function useAuthor(api: AuthorApi | undefined, confirm: Confirm) {
       }
       const hash = await save()
       const review = await api.validate(file.source, hash)
+      if (review.revision !== index.revision) await refresh()
       setPending({ type: 'publish', review })
     })
   }
@@ -210,7 +216,9 @@ export function useAuthor(api: AuthorApi | undefined, confirm: Confirm) {
   function importFile() {
     if (api) guard(() => run(async () => {
       const review = await api.import()
-      if (review) setPending({ type: 'import', review })
+      if (!review) return
+      if (review.revision !== index.revision) await refresh()
+      setPending({ type: 'import', review })
     }))
   }
   function exportFile() {

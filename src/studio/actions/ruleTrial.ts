@@ -15,6 +15,7 @@ export interface Trial {
 export function tryRules(library: ActionLibrary, input: Trial) {
   const targets = new Set(ruleTargets(library).map(t => t.id))
   const excluded = (rule: ActionRule): string => {
+    if (library.hidden?.includes(rule.id)) return '规则模板已隐藏'
     if (rule.event !== input.event) return '事件不匹配'
     if (input.busy) return '角色忙碌'
     if (!targets.has(rule.action) || library.hidden?.includes(rule.action)) return '没有可用的单宠规则入口'

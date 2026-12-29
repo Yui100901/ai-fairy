@@ -13,7 +13,7 @@ it('expands both snack scripts, swaps cast positions, and simulates only the sel
   const duo = addGroup(library, 'duet', bite.id, true)
   addRule(library, solo.id)
   expect(validateActionLibrary(library)).toEqual({ ok: true, value: library })
-  expect(library.dependencies).toEqual([{ sourceId: 'builtin', major: 1, actions: ['core:playing', 'core:happy'] }])
+  expect(library.dependencies).toEqual([{ sourceId: 'builtin', major: 1, actions: ['core:playing'] }])
   expect(duo.segments[0]!.steps[0]!.slot).toBe(1)
   for (const near of [false, true]) {
     const draft = simulation(library, near)
@@ -68,5 +68,6 @@ it('reports why competing rules would be excluded without changing the real libr
   expect(tryRules(library, input).map(item => item.reason)).toEqual(['', '本次已选过同一目标', '权重为零', '优先级较低'])
   expect(tryRules(library, { ...input, near: false })[0]!.reason).toBe('条件未满足')
   expect(tryRules(library, { ...input, sinceLast: 89999 })[0]!.reason).toBe('仍在冷却')
+  expect(tryRules({ ...library, hidden: [first.id] }, input)[0]!.reason).toBe('规则模板已隐藏')
   expect(library).toEqual(before)
 })

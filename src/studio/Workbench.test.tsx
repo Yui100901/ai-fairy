@@ -111,7 +111,7 @@ async function authoring() {
     listPacks: async () => [first, { ...first, packId: 'pack-moon', displayName: '月兔' }] })
   await workspace.reopen()
   await submit('动作库')
-  await screen.findByText('新建动作库', {}, { timeout: 10000 })
+  await screen.findByText('只读内置 · v1', {}, { timeout: 10000 })
   await submit('新建动作库')
   await submit('咬一口')
   return { ...workspace, ...fixture }
@@ -204,6 +204,21 @@ it('keeps unfinished drafts, locates an invalid marker and requires new approval
   expect(api.validate).toHaveBeenCalledOnce()
 })
 
+it('invalidates open consent on a directory event and refreshes a missed revision before a new review', async () => {
+  const { api, index } = await authoring()
+  await submit('检查并发布')
+  const changed = api.changes.mock.calls.at(-1)![0]
+  index.revision++
+  await act(async () => changed({ revision: index.revision }))
+  expect((screen.getByText('确认发布') as HTMLButtonElement).disabled).toBe(true)
+  click('返回编辑')
+  index.revision++
+  await submit('检查并发布')
+  expect((screen.getByText('确认发布') as HTMLButtonElement).disabled).toBe(false)
+  expect(api.validate).toHaveBeenCalledTimes(2)
+  expect(api.publish).not.toHaveBeenCalled()
+})
+
 it('keeps the browser catalog read-only and never displays desktop import controls', async () => {
   await mount()
   await submit('动作库')
@@ -211,6 +226,22 @@ it('keeps the browser catalog read-only and never displays desktop import contro
   expect(screen.queryByText('新建动作库')).toBeNull()
   expect(screen.queryByText('导入动作库')).toBeNull()
   expect(vi.mocked(invoke)).not.toHaveBeenCalled()
+})
+
+it('does not overwrite new work with a slow initial catalog response', async () => {
+  const workspace = await mount(work)
+  const fixture = mockAuthor()
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  fixture.api.list.mockImplementationOnce(async () => { await hold; return fixture.index })
+  Object.assign(workspace.api, { author: fixture.api })
+  await workspace.reopen()
+  await submit('动作库')
+  await screen.findByText('新建动作库', {}, { timeout: 10000 })
+  await submit('新建动作库')
+  set('动作库名称', '下午茶')
+  await act(async () => { release() })
+  expect(field('动作库名称').value).toBe('下午茶')
 })
 
 it('navigates native diagnostics to the cue or appearance and exposes out-of-range roles for repair', async () => {

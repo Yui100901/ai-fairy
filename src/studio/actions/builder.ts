@@ -131,8 +131,8 @@ export function addGroup(library: ActionLibrary, pattern: Pattern, selected?: Ac
   const duet = pattern === 'duet'
   const lead = duet && swap ? 1 : 0
   const other = 1 - lead
-  const body = (id: string, slot: number, action = atom.id): Step =>
-    ({ id, slot, kind: 'body', atMs: 0, durationMs: 1200, action })
+  const body = (id: string, slot: number, durationMs = 1200): Step =>
+    ({ id, slot, kind: 'body', atMs: 0, durationMs, action: atom.id })
   const cookie = (id: string, atMs: number, durationMs: number, slot?: number): Step =>
     ({ id, slot, kind: 'prop', atMs, durationMs, prop: 'cookie', route: 'arc' })
   const line = (id: string, slot: number, text: string): Step =>
@@ -146,13 +146,20 @@ export function addGroup(library: ActionLibrary, pattern: Pattern, selected?: Ac
   }
   if (pattern === 'snack') intro.steps.push(cookie('cookie', 0, 1200, lead), line('taste', lead, '好香呀！'))
   if (duet) {
-    useBuiltin(library, 'core:happy')
-    intro.steps.push(body('watch', other, 'core:happy'), cookie('take', 0, 300, other),
-      cookie('air', 300, 600), cookie('catch', 900, 300, lead))
+    // Both roles retain the selected atom and their own appearance bindings.
+    // If the author calibrated two contacts, align the flight exactly.
+    const [a, b] = atom.markers
+    const pair = a && b && a.atMs > 0 && a.atMs < b.atMs && b.atMs < atom.durationMs && atom.durationMs <= 58_800
+    const duration = pair ? atom.durationMs : 1200
+    const give = pair ? a.atMs : 300
+    const receive = pair ? b.atMs : 900
+    intro.durationMs = duration
+    intro.steps = [body('bite', lead, duration), body('watch', other, duration),
+      cookie('take', 0, give, other), cookie('air', give, receive - give), cookie('catch', receive, duration - receive, lead)]
     intro.next = [{ id: 'share' }, { id: 'caught', when: 'near' }]
     group.segments.push(
-      { id: 'share', startMs: 1200, durationMs: 1200, steps: [body('enjoy', other), line('share', lead, '一人一半！')] },
-      { id: 'caught', startMs: 1200, durationMs: 1200, steps: [body('hide', lead, 'core:happy'), line('caught', other, '被发现啦！')] },
+      { id: 'share', startMs: duration, durationMs: 1200, steps: [body('enjoy', other), line('share', lead, '一人一半！')] },
+      { id: 'caught', startMs: duration, durationMs: 1200, steps: [body('hide', lead), line('caught', other, '被发现啦！')] },
     )
   }
   library.composites.push(group)

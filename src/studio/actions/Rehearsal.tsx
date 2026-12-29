@@ -122,6 +122,7 @@ export function Rehearsal({ document, source, action, pets, drafts }: Props) {
     {error && <p role="alert">{error}</p>}
     {preview && <ul>{preview.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>}
     {playing && score && ordered.length === cast.length && <ScorePreview score={score} cast={ordered}
+      draftSource={drafts ? source : undefined}
       still={!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches} close={() => play(false)} />}
   </section>
 }

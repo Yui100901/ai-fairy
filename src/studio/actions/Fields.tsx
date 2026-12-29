@@ -61,15 +61,19 @@ export function ActionFields({ library, item, change }: {
 }
 
 export function Markers({ atom, change }: { atom: AtomicAction; change: Change<AtomicAction> }) {
+  const last = atom.markers.at(-1)?.atMs ?? -1
   return <section className="as-card">
     <div className="fs-row"><strong className="fs-grow">动作标记</strong>
-      <button type="button" disabled={atom.markers.length >= 32}
+      <button type="button" disabled={atom.markers.length >= 32 || last + 1 >= atom.durationMs}
         onClick={() => change(next => {
-          const last = next.markers.at(-1)?.atMs ?? -1
-          next.markers.push({ id: nextKey(next.markers, 'release'), atMs: Math.floor((last + next.durationMs) / 2) })
+          const count = next.markers.length
+          const preferred = count === 0 ? next.durationMs / 4 : count === 1 ? next.durationMs * .75 :
+            (last + next.durationMs) / 2
+          next.markers.push({ id: nextKey(next.markers, count === 1 ? 'receive' : 'release'),
+            atMs: Math.max(last + 1, Math.floor(preferred)) })
         })}>添加动作标记</button></div>
-    {atom.markers.length === 0 ? <p>可在递出道具、接住或咬下等时刻添加标记，再与素材上的接点对齐。</p> :
-      atom.markers.map((marker, i) => <div key={i} className="as-fields">
+    <p>双宠模板用前两个标记确定递出与接住的时刻。先设置标记，再为双方的精灵图或三维片段校准同名接点。无标记时按虚拟位置演示。</p>
+    {atom.markers.map((marker, i) => <div key={i} className="as-fields">
         <label>标记编号<input aria-label={'动作标记编号 ' + (i + 1)} value={marker.id}
           onChange={event => change(next => { next.markers[i]!.id = event.target.value })} /></label>
         <NumberField label={'标记时间 ' + (i + 1) + '（毫秒）'} value={marker.atMs} max={atom.durationMs - 1}

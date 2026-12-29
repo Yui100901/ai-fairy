@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Fairy } from '../appearance/Fairy'
+import { Fairy, WardrobeFrame } from '../appearance/Fairy'
 import { petLabel, type Profile } from '../profiles/model'
 import { actionPose } from '../studio/scenes'
 import { sample, type Score } from './score'
@@ -13,9 +13,10 @@ interface Props {
   still: boolean
   close: () => void
   autoPlay?: boolean
+  draftSource?: string
 }
 
-export function ScorePreview({ cast, score, still, close, autoPlay = true }: Props) {
+export function ScorePreview({ cast, score, still, close, autoPlay = true, draftSource }: Props) {
   const modal = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = modal.current!
@@ -44,7 +45,8 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
       <h2 id="score-title">{score.title}</h2>
       <button type="button" aria-label="关闭预演" onClick={close}>×</button>
     </div>
-    <PreviewBody key={key} cast={cast} score={score} still={still} close={close} autoPlay={autoPlay} />
+    <PreviewBody key={key} cast={cast} score={score} still={still} close={close} autoPlay={autoPlay}
+      draftSource={draftSource} />
   </dialog>
 }
 
@@ -88,7 +90,7 @@ function PreviewBody(props: Props) {
     : <MixedStage plan={prepared} score={score} cast={cast} autoPlay={autoPlay} close={close} fallback={fallback} />
 }
 
-function Ordinary({ cast, score, still, close, autoPlay = true }: Props) {
+function Ordinary({ cast, score, still, close, autoPlay = true, draftSource }: Props) {
   const [ms, seek] = useState(0)
   const [origin, setOrigin] = useState(() => autoPlay && !still ? performance.now() : undefined)
   const [round, replay] = useState(0)
@@ -121,12 +123,21 @@ function Ordinary({ cast, score, still, close, autoPlay = true }: Props) {
     <div className="score-set">
       {cast.map((pet, i) => {
         const role = frame.roles[i]!
+        const action = role.body?.action
+        const sourceId = action && score.sources?.get(action) || score.sourceId
+        // Unpublished edits cannot be re-read from the live catalog. Keep the
+        // exact native plan for this role, including static and video cues.
+        const plan = action && draftSource && sourceId === draftSource ? score.plans?.[i]?.get(action) : undefined
         return <div className="score-role" key={pet.id}>
           <div className="score-text">{role.message}</div>
-          <Fairy key={round} instanceId={pet.id} round={round}
-            sourceId={role.body?.action && score.sources?.get(role.body.action) || score.sourceId} target="home" size={156} revision={pet.generation}
+          {plan && pet.packId && action ? <WardrobeFrame key={round + '/' + role.body?.atMs}
+            plan={plan} action={action} instanceId={pet.id} sourceId={sourceId} round={round}
+            size={156} revision={pet.generation} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
+            still={still || !playing} /> :
+            <Fairy key={round} instanceId={pet.id} round={round}
+            sourceId={sourceId} target="home" size={156} revision={pet.generation}
             packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
-            still={still || !playing} appearance={pet.appearance} pose={actionPose(role.action)} action={role.action} />
+            still={still || !playing} appearance={pet.appearance} pose={actionPose(role.action)} action={role.action} />}
           <bdi>{petLabel(pet, cast)}</bdi>
         </div>
       })}
