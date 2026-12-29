@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { petLabel, type Profile } from '../profiles/model'
 import { AnchorEditor } from './AnchorEditor'
-import { abilityFor, standard, type Config, type Preferences, type Settings } from './model'
+import { abilityFor, standard, type Ability, type Config, type Preferences, type Settings } from './model'
 import './settings.css'
 
 interface Props {
@@ -155,7 +155,7 @@ export function PetLifeSettings(props: PetLifeProps) {
 }
 
 function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeProps) {
-  const [draft, setDraft] = useState<{ revision: number; pref: Preferences; ability: ReturnType<typeof abilityFor> }()
+  const [draft, setDraft] = useState<{ revision: number; pref: Preferences; ability: Ability }()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
