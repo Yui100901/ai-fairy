@@ -108,6 +108,7 @@ fn main() {
             core::update_profile,
             core::update_group,
             core::studio::edit_studio,
+            core::studio::snapshot::preflight_solo,
             core::speech::generate_line_audio,
             core::chat::save_chat,
             core::chat::test_chat,

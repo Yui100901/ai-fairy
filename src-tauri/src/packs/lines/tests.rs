@@ -277,3 +277,27 @@ fn drafts_export_noclobber_save_new_library_reuse_and_release() {
 }
 
 mod invalid;
+
+impl Packs {
+    pub(crate) fn solo_fixture(&self) -> String {
+        let source = fixture();
+        let dir = source.path();
+        image(&dir.join("sheet.png"), 4, 87);
+        fs::write(dir.join("movie.webm"), fake_webm(Some("A_OPUS"), 24)).unwrap();
+        fs::write(
+            dir.join("appearance.json"),
+            json!({
+                "assets":{
+                    "a":{"type":"image","src":"image.png","audio":"action.webm"},
+                    "s":{"type":"spritesheet","src":"sheet.png","columns":2,"rows":1,
+                        "frameWidth":2,"frameHeight":2,"frameCount":2,"fps":12.5},
+                    "v":{"type":"video","src":"movie.webm","poster":"image.png"}
+                },
+                "actions":{"idle":["a"],"playing":["s","v"]},"poster":"image.png"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        install(self, dir)
+    }
+}

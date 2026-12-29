@@ -169,6 +169,12 @@ impl Book {
         Ok(())
     }
 
+    pub(in crate::packs) fn remove_audio(&mut self) {
+        for line in &mut self.lines {
+            line.audio = None;
+        }
+    }
+
     pub(super) fn read(root: &Path) -> Result<Self, String> {
         Self::parse(importers::metadata(root, SIDECAR)?)
     }
@@ -180,7 +186,7 @@ impl Book {
         Ok(book)
     }
 
-    pub(super) fn clips(&self) -> BTreeSet<String> {
+    pub(in crate::packs) fn clips(&self) -> BTreeSet<String> {
         self.lines
             .iter()
             .filter_map(|line| line.audio.clone())

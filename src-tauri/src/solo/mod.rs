@@ -455,5 +455,7 @@ impl Manifest {
     }
 }
 
+pub mod content;
+
 #[cfg(test)]
 mod tests;
