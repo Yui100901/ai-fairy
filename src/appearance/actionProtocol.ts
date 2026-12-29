@@ -157,7 +157,7 @@ export function validateActionLibrary(input: unknown): ActionValidation {
     if (!array(raw.entries) || raw.entries.some(e => !['demo', 'shortcut', 'rule'].includes(String(e)))) issue(diagnostics, 'invalid-entry', path + '.entries', '入口只能是 demo、shortcut 或 rule')
     boundedInt(raw.slots, 1, LIMITS.slots, path + '.slots', diagnostics)
     const segments = array(raw.segments) ? raw.segments : []
-    if (!array(raw.segments) || segments.length > LIMITS.segments || !segments.length) issue(diagnostics, 'invalid-segments', path + '.segments', '组合必须包含不超过 16 个分段')
+    if (!array(raw.segments) || segments.length > LIMITS.segments || !segments.length) issue(diagnostics, 'limit', path + '.segments', '组合必须包含不超过 16 个分段')
     const segmentIds = new Set<string>()
     const transitionTargets = new Map<string, string[]>()
     let total = 0
