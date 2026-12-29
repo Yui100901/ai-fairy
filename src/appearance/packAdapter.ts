@@ -3,9 +3,8 @@ import { exactDuet } from './duetCatalog'
 import { animationClock, loading, released } from './diagnostics'
 import { displayOrder } from './model3d'
 import { playModel } from './modelPlayer'
-import { canvasFrame } from './frame'
 import { decode, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
-import type { Adapter, ModelUpdate, Player, RenderContext } from './renderer'
+import { paintFrame, type Adapter, type ModelUpdate, type Player, type RenderContext } from './renderer'
 import { playStrips } from './strips'
 import { playSound, playVideo } from './video'
 
@@ -27,22 +26,7 @@ function painter(ctx: RenderContext, plan: Plan) {
   const { canvas, size, dpr } = ctx
   const edge = Math.max(1, Math.round(size * dpr))
   return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false) => {
-    const w = bitmap.width / frames
-    if (!w || !bitmap.height || !Number.isInteger(w)) throw new Error('无法绘制形象')
-    ctx.publish(() => {
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('无法绘制形象')
-      if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
-      else context.clearRect(0, 0, edge, edge)
-      const scale = edge / Math.max(w, bitmap.height)
-      const width = w * scale
-      const height = bitmap.height * scale
-      const x = (edge - width) / 2
-      const y = (edge - height) / 2
-      if (frames === 1) context.drawImage(bitmap, x, y, width, height)
-      else context.drawImage(bitmap, frame * w, 0, w, bitmap.height, x, y, width, height)
-      return canvasFrame(canvas, context, w / bitmap.height, plan.regions)
-    }, force)
+    ctx.publish(() => paintFrame(canvas, edge, bitmap, frames, frame, plan.regions), force)
   }
 }
 

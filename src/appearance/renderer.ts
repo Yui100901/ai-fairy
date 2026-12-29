@@ -4,8 +4,27 @@ import { isDuet, type DuetAction } from './duetCatalog'
 import type { ModelSample, ModelTake, PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
-import type { RenderFrame } from './frame'
+import { canvasFrame, type RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
+
+// A live renderer and an offscreen rehearsal must agree on the visible
+// rectangle. The transparent edges stay in the mask, outside that rectangle.
+export function paintFrame(canvas: HTMLCanvasElement, edge: number, bitmap: ImageBitmap | HTMLCanvasElement,
+  frames = 1, frame = 0, regions: Plan['regions'] = []) {
+  const w = bitmap.width / frames
+  if (!w || !bitmap.height || !Number.isInteger(w) || !Number.isInteger(frame)
+    || frame < 0 || frame >= frames) throw Error('无法绘制形象')
+  const context = canvas.getContext('2d')
+  if (!context) throw Error('无法绘制形象')
+  if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
+  else context.clearRect(0, 0, edge, edge)
+  const scale = edge / Math.max(w, bitmap.height)
+  const width = w * scale, height = bitmap.height * scale
+  const x = (edge - width) / 2, y = (edge - height) / 2
+  if (frames === 1) context.drawImage(bitmap, x, y, width, height)
+  else context.drawImage(bitmap, frame * w, 0, w, bitmap.height, x, y, width, height)
+  return canvasFrame(canvas, context, w / bitmap.height, regions)
+}
 
 export interface VisualInput {
   instanceId?: PetId
