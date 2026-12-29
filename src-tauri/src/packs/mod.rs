@@ -1,7 +1,8 @@
 //! Import only through a native picker. After preview the app owns normalized
 //! frames, isolated WebM tracks and inspected models. Confirmation commits exactly what was shown.
-#[allow(dead_code)]
-mod actions;
+// Keep the original pack namespace for adapters using the shared contract.
+#[allow(unused_imports)]
+pub(crate) use ai_fairy::actions;
 mod avatar;
 mod decode;
 mod duet;

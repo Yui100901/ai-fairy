@@ -2,6 +2,7 @@
 //! opening, profile revision, interaction and segment. No playback or reward
 //! is inferred from elapsed time alone.
 use super::{proximity::FRESH, Ack, Action, Affinity, Member};
+use crate::timeline::Barrier;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -39,8 +40,7 @@ pub(super) struct Play {
     pub spotted: bool,
     owners: [Member; 2],
     reserved: u64,
-    ready: [bool; 2],
-    pub done: [bool; 2],
+    pub barrier: Barrier,
 }
 
 impl Play {
@@ -63,8 +63,7 @@ impl Play {
             },
             owners: owners.map(Clone::clone),
             reserved: now,
-            ready: [false; 2],
-            done: [false; 2],
+            barrier: Barrier::new(2),
         }
     }
 
@@ -138,20 +137,9 @@ impl Play {
 
     /// True only on the transition from waiting to performing.
     pub fn confirm(&mut self, now: u64, role: usize, ack: Ack) -> bool {
-        match (self.scene.start, ack) {
-            (None, Ack::Ready) => {
-                self.ready[role] = true;
-                if self.ready == [true, true] {
-                    self.scene.start = Some(now);
-                    return true;
-                }
-            }
-            (Some(start), Ack::Done) if now.saturating_sub(start) >= self.scene.duration => {
-                self.done[role] = true
-            }
-            _ => (),
-        }
-        false
+        let started = self.barrier.confirm(now, role, ack, self.scene.duration);
+        self.scene.start = self.barrier.start;
+        started
     }
 
     pub fn settlement(&self) -> Settlement {
