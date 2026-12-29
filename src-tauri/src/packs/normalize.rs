@@ -186,7 +186,16 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
     // first occurrence of each distinct candidate, in the author's order.
     let mut ordered = spec.actions;
     let idle = ordered.remove_entry("idle");
-    for (action, names) in idle.into_iter().chain(ordered) {
+    let mut action_pack = spec.action_pack;
+    let bound = action_pack.as_ref().map(|p| p.keys()).unwrap_or_default();
+    // The extra pool is never part of the legacy action map. It shares the
+    // same frame limits, deduplication and aggregate source/storage budgets.
+    let extra = (!bound.is_empty()).then(|| (None, bound.into_iter().collect::<Vec<_>>()));
+    let normal = idle
+        .into_iter()
+        .chain(ordered)
+        .map(|(key, v)| (Some(key), v));
+    for (action, names) in normal.chain(extra) {
         if names.is_empty() || names.len() > LIMIT {
             return Err("每个动作须包含 1 至 256 个候选。".into());
         }
@@ -213,11 +222,18 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
                 by_path.insert(key, id);
                 id
             };
+            if action.is_none() {
+                if let Some(custom) = &mut action_pack {
+                    custom.assets.insert(name, id);
+                }
+            }
             if !pool.contains(&id) {
                 pool.push(id);
             }
         }
-        actions.insert(action, pool);
+        if let Some(action) = action {
+            actions.insert(action, pool);
+        }
     }
     let mut warnings = spec.warnings;
     if output.muted {
@@ -231,7 +247,11 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
                 .map_err(|e| format!("{} · {e}", spec.lines_file))
         })
         .transpose()?;
+    if let Some(custom) = &action_pack {
+        custom.validate(&assets, model.as_ref())?;
+    }
     Ok(Info {
+        action_pack,
         lines,
         schema_version: 2,
         pack_id,

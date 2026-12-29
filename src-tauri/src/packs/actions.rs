@@ -47,9 +47,11 @@ pub struct Atom {
     pub broadcast: bool,
     pub duration_ms: u32,
     pub markers: Vec<Marker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub required_slots: Option<u8>,
 }
 
@@ -69,6 +71,7 @@ pub struct Composite {
     pub entries: Vec<String>,
     pub slots: u8,
     pub segments: Vec<Segment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
 }
 
@@ -87,6 +90,7 @@ pub struct Segment {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Transition {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
 }
 
@@ -97,8 +101,11 @@ pub struct Step {
     pub at_ms: u32,
     pub duration_ms: u32,
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub marker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub slot: Option<u8>,
     #[serde(default)]
     pub optional: bool,
@@ -112,6 +119,7 @@ pub struct Rule {
     pub entries: Vec<String>,
     pub event: String,
     pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i32>,
 }
 

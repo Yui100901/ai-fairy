@@ -9,6 +9,7 @@ mod native;
 #[cfg(test)]
 mod tests;
 mod v2;
+mod v3;
 
 use super::{
     decode::{child, not_link, Sheet},
@@ -49,7 +50,11 @@ fn manifest_entry(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
     let data = metadata(root, "manifest.json").map_err(|e| format!("manifest.json · {e}"))?;
     // The native marker wins, even if the rest of the manifest is broken.
     if data.get("format").is_some() || data.get("appearance").is_some() {
-        v2::load(root, data, pack)
+        if data["schemaVersion"].as_u64() == Some(3) {
+            v3::load(root, data, pack)
+        } else {
+            v2::load(root, data, pack)
+        }
     } else if data.get("animations").is_some() {
         aboutme::load(root, pack, data)
     } else {
@@ -97,6 +102,14 @@ fn validate(mut pack: PackSpec) -> Result<PackSpec, String> {
                 ));
             }
             used.insert(id.clone());
+        }
+    }
+    if let Some(custom) = &pack.action_pack {
+        for key in custom.keys() {
+            if !pack.assets.contains_key(&key) {
+                return Err(format!("actionBindings · 未声明的资产 {key}"));
+            }
+            used.insert(key);
         }
     }
     let unused = pack.assets.len() - used.len();
