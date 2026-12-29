@@ -229,7 +229,8 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     const local = service?.kind === 'system'
     const canSpeak = context.synthesis !== false && service && !error && (local
       ? !voiceProblem(localVoices(), params.voice, params.language)
-      : !!context.api && !!window.AudioContext && grant?.libraryId === libraryId &&
+      : !!context.api && (!context.api.requireExplicitLineTts || mode === 'tts' || mode === 'preferTts') &&
+        !!window.AudioContext && grant?.libraryId === libraryId &&
         grant.serviceId === service.serviceId && grant.revision === service.revision)
     const audio = item.audio && window.AudioContext ? item.audio : undefined
     const base = {

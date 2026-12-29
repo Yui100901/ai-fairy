@@ -40,3 +40,11 @@
 .solo-panel button:disabled { cursor: default; }
 .solo-switch button { flex: 1; padding-inline: 4px; white-space: nowrap; }
 .solo-panel details button { margin-top: 10px; }
+
+.solo-services, .solo-consent { display: grid; gap: 10px; min-width: 0; }
+.solo-services > *, .solo-services :is(select, input, textarea) { min-width: 0; max-width: 100%; }
+.solo-services .fs-module { display: grid; gap: 8px; padding-top: 10px; }
+.solo-consent { border-top: 1px solid #e1eae6; padding-top: 10px; }
+.solo-services .fs-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.solo-panel .chat-panel { padding: 0; }
+.solo-panel .chat-panel button { margin-top: 0; }

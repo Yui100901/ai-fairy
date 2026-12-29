@@ -113,7 +113,7 @@ impl Service {
     }
 }
 
-fn placeholder(value: &serde_json::Value, target: &str) -> bool {
+pub(crate) fn placeholder(value: &serde_json::Value, target: &str) -> bool {
     match value {
         serde_json::Value::String(s) => s == target,
         serde_json::Value::Array(a) => a.iter().any(|v| placeholder(v, target)),

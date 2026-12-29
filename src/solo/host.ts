@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { ModelInfo } from '../appearance/model3d'
 import type { Behavior } from '../studio/model'
+import type { Persona } from '../wardrobe/Preview'
 import { bindModel } from './model'
 import type { Desktop } from '../desktop'
 import type { Group, Profile } from '../profiles/model'
@@ -11,7 +12,9 @@ import { readSolo, type SoloManifest } from './manifest'
 
 export interface Info {
   manifest: SoloManifest
+  services?: boolean
   content?: {
+    persona?: Persona | null; autoLines?: number
     packId?: string | null; model?: ModelInfo; hasFlat: boolean; view?: unknown
     libraryId?: string | null; behavior?: Behavior | null
   }

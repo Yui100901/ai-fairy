@@ -36,7 +36,7 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
   }}>
     <h3>聊天模型 · {pet.name}<span className="service-selection">{selection}{dirty && ' · 未保存'}</span></h3>
     <p>单独保存聊天配置。跟随软件、查额和朗读设置保持不变。</p>
-    {pet.runtime === 'unbound' && <p>可直接选择模型服务。需要官方聊天时，请先在上方选择对话程序并用底部「保存」确认。</p>}
+    {!settings.solo && pet.runtime === 'unbound' && <p>可直接选择模型服务。需要官方聊天时，请先在上方选择对话程序并用底部「保存」确认。</p>}
     {pet.runtime === 'dsh' && !pet.dshEnabled && <p>请先在上方启用 DSH 并保存。直连服务仍可独立使用。</p>}
     {grouped && <p>临时副本共用原件的聊天、记忆和授权。</p>}
     {settings.preview && <p>浏览器仅模拟绑定，不能连接模型。</p>}
@@ -46,7 +46,7 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
           const mode = e.target.value as Choice['mode']
           change({ ...choiceOf(defaultBinding()), mode })
         }}>
-          <option value="official" disabled={pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled)}>官方运行时 · {appNames[pet.runtime]}</option>
+          {!settings.solo && <option value="official" disabled={pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled)}>官方运行时 · {appNames[pet.runtime]}</option>}
           <option value="inherit">跟随默认直连</option>
           <option value="direct">指定直连服务</option>
           <option value="off">关闭聊天</option>
@@ -62,7 +62,7 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
       </label>}
     </div>
     {target.kind === 'direct' && <>
-      {target.error && <p className="model-warning">{target.error}。可在「对话设置 → 模型服务」中管理。</p>}
+      {target.error && <p className="model-warning">{target.error}。可在「{settings.solo ? '模型服务' : '对话设置 → 模型服务'}」中管理。</p>}
       {service && <>
         <div className="model-review">
           <strong>实际模型 · <bdi>{target.model}</bdi></strong>

@@ -8,6 +8,7 @@ use tempfile::tempdir;
 fn options() -> Selection {
     Selection {
         source: Source::Pet { id: PetId::Codex },
+        preset: None,
         program: "同行".into(),
         nickname: None,
         edition: "1.0.0".into(),

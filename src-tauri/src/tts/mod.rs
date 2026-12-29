@@ -84,6 +84,18 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Tts {
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope) -> Self {
+        Self {
+            vault: Arc::new(vault::Vault::scoped(scope)),
+            ..Self::default()
+        }
+    }
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn interrupt(&self) {
+        self.registry().stop();
+    }
+
     fn registry(&self) -> std::sync::MutexGuard<'_, Registry> {
         self.registry.lock().unwrap_or_else(|e| e.into_inner())
     }

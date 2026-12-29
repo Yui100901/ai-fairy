@@ -12,17 +12,18 @@ pub(super) trait Keyring: Send + Sync {
     fn remove(&self, id: &str);
 }
 
-pub(super) struct System;
+#[derive(Default)]
+pub(super) struct System(pub(super) crate::credentials::Partition);
 
 impl Keyring for System {
     fn put(&self, id: &str, secret: &str) -> bool {
-        crate::credentials::put("memory", id, secret)
+        crate::credentials::put("memory", &self.0.account(id), secret)
     }
     fn read(&self, id: &str) -> Option<String> {
-        crate::credentials::read("memory", id)
+        crate::credentials::read("memory", &self.0.account(id))
     }
     fn remove(&self, id: &str) {
-        crate::credentials::remove("memory", id)
+        crate::credentials::remove("memory", &self.0.account(id))
     }
 }
 

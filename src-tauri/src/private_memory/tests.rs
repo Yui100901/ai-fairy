@@ -357,3 +357,58 @@ fn locked_and_failed_deletes_leave_both_owners_intact_then_retire_exactly_one() 
         0
     );
 }
+
+#[test]
+fn solo_house_and_same_name_releases_reopen_retire_and_forget_independently() {
+    use crate::credentials::Partition;
+    use ai_fairy::solo::{
+        read,
+        scope::{Domain, Scope},
+    };
+    struct Scoped(FakeKeys, Partition);
+    impl Keyring for Scoped {
+        fn put(&self, id: &str, secret: &str) -> bool {
+            self.0.put(&self.1.account(id), secret)
+        }
+        fn read(&self, id: &str) -> Option<String> {
+            self.0.read(&self.1.account(id))
+        }
+        fn remove(&self, id: &str) {
+            self.0.remove(&self.1.account(id))
+        }
+    }
+    let house = tempdir().unwrap();
+    let first = tempdir().unwrap();
+    let second = tempdir().unwrap();
+    let keys = FakeKeys::default();
+    let mut sample = read(include_bytes!("../../../docs/solo.sample.json")).unwrap();
+    sample.preset = "ai".into();
+    sample.required.extend(["chat".into(), "memory".into()]);
+    sample.release = "a".repeat(32);
+    let one = Scope::verified(&sample, &[]).unwrap();
+    sample.edition = "1.0.1".into();
+    let two = Scope::verified(&sample, &[]).unwrap();
+    let recipient = |dir: &TempDir, scope: &Scope| Memory {
+        keyring: Box::new(Scoped(keys.clone(), Partition::new(scope, Domain::Memory))),
+        ..Memory::scoped(dir.path().into(), scope)
+    };
+    let home = setup(&open(&house, &keys), A, "队长", "只在小屋");
+    let a = setup(&recipient(&first, &one), A, "老师", "第一版");
+    let b = setup(&recipient(&second, &two), A, "同学", "第二版");
+    assert!(open(&house, &keys).load(A, false).unwrap() == home);
+    assert!(recipient(&first, &one).load(A, false).unwrap() == a);
+    assert!(recipient(&second, &two).load(A, false).unwrap() == b);
+    assert!(recipient(&first, &two).load(A, false).is_err());
+    assert!(open(&second, &keys).load(A, false).is_err());
+    recipient(&first, &one)
+        .edit(A, false, 3, Edit::Clear {})
+        .unwrap();
+    assert!(recipient(&first, &one)
+        .load(A, false)
+        .unwrap()
+        .facts
+        .is_empty());
+    recipient(&first, &one).retire(A).unwrap();
+    assert!(open(&house, &keys).load(A, false).unwrap() == home);
+    assert!(recipient(&second, &two).load(A, false).unwrap() == b);
+}

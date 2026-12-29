@@ -18,6 +18,7 @@ pub enum Source {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Selection {
     pub source: Source,
+    pub preset: Option<String>,
     pub program: String,
     pub nickname: Option<String>,
     pub edition: String,
@@ -211,6 +212,17 @@ impl Profiles {
             let settings = &look.model_overrides;
             packs.check_model_settings(id, settings.mode, &settings.clips)?;
         }
+        let preset = input.preset.as_deref().unwrap_or("offline");
+        let required = match preset {
+            "offline" => vec!["play".into()],
+            "ai" => vec![
+                "play".into(),
+                "chat".into(),
+                "memory".into(),
+                "networkVoice".into(),
+            ],
+            _ => return Err("当前模板不支持此预设。".into()),
+        };
         let manifest = Manifest {
             format: FORMAT.into(),
             version: VERSION,
@@ -218,8 +230,8 @@ impl Profiles {
             program: input.program.clone(),
             edition: input.edition.clone(),
             runtime: target()?,
-            preset: "offline".into(),
-            required: vec!["play".into()],
+            preset: preset.into(),
+            required,
             optional: vec!["audio".into(), "systemVoice".into()],
             icon: None,
             pet: look.pet.clone(),

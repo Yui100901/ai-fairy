@@ -33,3 +33,6 @@ codecs!(
 );
 #[cfg(all(feature = "solo-host", not(test)))]
 pub use packs::recipient;
+
+#[cfg(all(feature = "solo-host", not(test)))]
+pub use crate::core::recipient_services;

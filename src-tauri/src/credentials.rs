@@ -1,5 +1,23 @@
 //! Small OS credential adapter shared by isolated application domains.
 //! Keep the original TTS service name for backwards compatibility.
+/// A recipient slot includes the verified release digest even if two
+/// independent programs have copied the same system credential handle.
+#[derive(Default)]
+pub(crate) struct Partition(Option<String>);
+impl Partition {
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn new(
+        scope: &ai_fairy::solo::scope::Scope,
+        domain: ai_fairy::solo::scope::Domain,
+    ) -> Self {
+        Self(Some(scope.credential(domain)))
+    }
+    pub(crate) fn account(&self, name: &str) -> String {
+        self.0
+            .as_deref()
+            .map_or_else(|| name.to_owned(), |prefix| format!("{prefix}-{name}"))
+    }
+}
 pub(crate) use platform::{put, read, remove};
 fn name(domain: &str) -> &'static str {
     match domain {

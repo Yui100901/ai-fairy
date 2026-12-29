@@ -128,6 +128,11 @@ impl Store {
         }
     }
 
+    #[cfg(any(test, feature = "solo-host"))]
+    pub(super) fn is_empty(&self) -> bool {
+        self.original.is_none() && self.snapshot.status == Status::Ready
+    }
+
     fn candidate(&self, id: PetId, revision: Option<u64>) -> Result<Snapshot, String> {
         if self.snapshot.status != Status::Ready {
             return Err("配置处于只读状态，请先处理恢复提示".into());

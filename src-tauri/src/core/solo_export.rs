@@ -74,8 +74,9 @@ impl Request {
             .retain(|feature| match feature.as_str() {
                 "audio" => self.input.audio,
                 "systemVoice" => {
-                    bundle.manifest.pet.lines.is_some()
-                        && !matches!(bundle.manifest.pet.voice.as_str(), "audio" | "silent")
+                    bundle.manifest.preset != "offline"
+                        || bundle.manifest.pet.lines.is_some()
+                            && !matches!(bundle.manifest.pet.voice.as_str(), "audio" | "silent")
                 }
                 _ => true,
             });

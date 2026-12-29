@@ -9,6 +9,7 @@ import { ServiceChoice } from './PetSpeech'
 import './settings.css'
 
 interface Props {
+  solo?: boolean
   config: TtsConfig
   pets: Profile[]
   api?: TtsApi
@@ -112,7 +113,7 @@ function DeleteService({ service, config, users, save, cancel }: {
   </>
 }
 
-function Manager({ config, pets, api, speech, save, readOnly }: Props) {
+function Manager({ config, pets, api, speech, save, readOnly, solo }: Props) {
   const [editing, setEditing] = useState<(Edit & { base: TtsConfig })>()
   const [ready, setReady] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
@@ -154,7 +155,7 @@ function Manager({ config, pets, api, speech, save, readOnly }: Props) {
   }
   const cancel = () => edit()
   return <section className="tts" aria-label="语音服务管理">
-    {!api && <p>浏览器预览仅本页生效，可试用系统语音。网络服务和凭据管理仅在桌面版提供。</p>}
+    {!solo && !api && <p>浏览器预览仅本页生效，可试用系统语音。网络服务和凭据管理仅在桌面版提供。</p>}
     {readOnly && <p className="tts-warning">{api ? '语音配置只读，请先恢复设置或使用支持当前配置的版本。' : '当前为只读预览。'}</p>}
     {!api && readOnly && <Audition config={config} speech={speech} network={false} />}
     {stale && !busy && <p role="alert">语音配置已更新，请取消编辑后重试。
@@ -167,8 +168,9 @@ function Manager({ config, pets, api, speech, save, readOnly }: Props) {
             onClick={() => edit({ page: 'service', service: initialService(kind) })}>新增{kinds[kind]}</button>)}
           {api && <span>{config.services.length} / {serviceLimit} 个服务</span>}
         </div>
-        {api && <p>同一类型可添加多个服务。在「我的精灵 → 设置 → 语音」中为单只精灵指定服务。</p>}
-        <p>仅在点击朗读或试听时合成。语音服务与对话账号、离线转写相互独立。</p>
+        {api && !solo && <p>同一类型可添加多个服务。在「我的精灵 → 设置 → 语音」中为单只精灵指定服务。</p>}
+        {solo ? <p>此处的默认服务仅供本只及其分身使用。{api && '自动联网朗读需要单独授权。'}</p>
+          : <p>仅在点击朗读或试听时合成。语音服务与对话账号、离线转写相互独立。</p>}
         {api && full && <p className="tts-warning">已达到 {serviceLimit} 个语音服务的上限，含系统语音。</p>}
         {!config.services.some(s => s.enabled) ? <p className="tts-warning">没有启用的服务，可以继续文字聊天。</p>
           : !primary?.enabled && <p className="tts-warning">默认服务{primary ? '已停用' : '不存在'}，请在「全局朗读」中重新选择。</p>}

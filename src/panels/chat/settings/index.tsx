@@ -75,7 +75,7 @@ function Manager({ settings }: { settings: ModelSettings }) {
           </button>
           <span>{services.length} / {serviceLimit} 个服务</span>
         </div>
-        <p>可以添加多个 OpenAI 兼容服务。在「我的精灵 → 设置 → 模型」中跟随默认或单独指定，首次发送前需授权。</p>
+        <p>可以添加多个 OpenAI 兼容服务。在「{settings.solo ? '选择聊天模型' : '我的精灵 → 设置 → 模型'}」中跟随默认或单独指定，首次发送前需授权。</p>
         {!defaultServiceId ? <p>尚未选择默认模型服务。</p> : !primary?.enabled &&
           <p className="model-warning">默认服务{primary ? '已停用' : '不存在'}，请重新选择。跟随默认的精灵暂时无法直连。</p>}
         <div className="service-list">{services.map(s => {

@@ -9,6 +9,7 @@ use tempfile::tempdir;
 fn options() -> Selection {
     Selection {
         source: Source::Pet { id: PetId::Codex },
+        preset: None,
         program: "光之精灵".into(),
         edition: "1.2.3".into(),
         nickname: Some("萤萤".into()),
@@ -307,5 +308,45 @@ fn solo_selected_programs_run_without_the_house() {
         assert!(status.success(), "{status}");
         assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 1);
         fs::remove_file(file).unwrap();
+    }
+}
+
+#[test]
+fn solo_ai_preset_has_no_author_service_material_or_implicit_grants() {
+    let root = tempdir().unwrap();
+    let profiles = crate::core::Profiles::open(root.path().into());
+    let packs = Packs::new(root.path().into());
+    let mut input = options();
+    input.preset = Some("ai".into());
+    let job = Request {
+        input,
+        icon: icon::Choice::Default,
+        picked: None,
+        release: "1".repeat(32),
+    };
+    let (bundle, view) = job.prepare(&profiles, &packs).unwrap();
+    assert_eq!(bundle.manifest.preset, "ai");
+    assert_eq!(
+        bundle.manifest.required,
+        ["play", "chat", "memory", "networkVoice"]
+    );
+    assert!(bundle.manifest.optional.iter().any(|f| f == "systemVoice"));
+    assert!(view.review.report.missing_optional.is_empty());
+    assert!(bundle
+        .manifest
+        .effective(CAPABILITIES, &[])
+        .unwrap()
+        .iter()
+        .all(|s| matches!(*s, "play" | "audio")));
+    let document = serde_json::to_string(&bundle.manifest).unwrap();
+    for name in [
+        "accountRef",
+        "baseUrl",
+        "credential",
+        "Authorization",
+        "grant",
+        "sessionId",
+    ] {
+        assert!(!document.contains(name));
     }
 }

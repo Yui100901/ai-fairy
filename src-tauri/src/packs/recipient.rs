@@ -15,6 +15,10 @@ pub struct Summary {
     view: Option<Value>,
     library_id: Option<String>,
     behavior: Option<Behavior>,
+    pub(crate) persona: Option<Persona>,
+    auto_lines: usize,
+    #[serde(skip)]
+    pub(crate) lines: BTreeMap<String, String>,
 }
 
 pub struct Content {
@@ -48,13 +52,14 @@ impl Content {
             return Err("当前版本不能读取自定义动作目录。".into());
         }
         let persona: Option<Persona> = module(bundle, pet.persona.as_deref())?;
-        if let Some(p) = persona {
+        if let Some(p) = &persona {
             p.validate()?;
         }
         let behavior: Option<Behavior> = module(bundle, pet.behavior.as_deref())?;
         let mut result = Self {
             summary: Summary {
                 behavior,
+                persona,
                 ..Default::default()
             },
             install: None,
@@ -97,6 +102,8 @@ impl Content {
                     bundle.file(clip).ok_or(BROKEN)?.to_vec(),
                 );
             }
+            result.summary.lines = book.automatic_lines(&pet.voice);
+            result.summary.auto_lines = result.summary.lines.len();
             result.book = Some(encode(book.library(&id))?);
             result.summary.library_id = Some(id.clone());
         }
