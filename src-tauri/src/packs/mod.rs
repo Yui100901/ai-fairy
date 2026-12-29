@@ -4,6 +4,8 @@
 #[allow(unused_imports)]
 pub(crate) use ai_fairy::actions;
 mod avatar;
+#[allow(dead_code)]
+mod catalog;
 mod decode;
 mod duet;
 mod export;
