@@ -112,6 +112,7 @@ fn affinity(book: Option<&Book>, clock: Option<Clock>, memory: bool, a: &str, b:
 
 fn event(action: Action) -> Option<Event> {
     Some(match action {
+        Action::Rest => Event::Rest,
         Action::Mimic => Event::Mimic,
         Action::Paper => Event::Paper,
         Action::Carry => Event::Carry,
@@ -593,9 +594,10 @@ mod tests {
     }
     #[test]
     fn greetings_and_spectators_are_not_cooperation() {
-        for a in [Action::Greet, Action::Rest, Action::Watch, Action::Welcome] {
+        for a in [Action::Greet, Action::Watch, Action::Welcome] {
             assert!(event(a).is_none());
         }
+        assert_eq!(event(Action::Rest), Some(Event::Rest));
         assert_eq!(event(Action::Paper), Some(Event::Paper));
     }
 }

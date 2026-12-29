@@ -6,7 +6,7 @@ mod settings;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
 use ai_fairy::{
-    bonds::{Book, Event},
+    bonds::{Book, Event, Keepsake},
     social::{Engine, Member, Mode},
 };
 use serde::{Deserialize, Serialize};
@@ -192,6 +192,7 @@ struct Pair {
     score: u8,
     paused: bool,
     recent: Vec<Event>,
+    cards: Vec<Keepsake>,
 }
 
 #[tauri::command]
@@ -209,6 +210,7 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
             score: p.score,
             paused: p.paused,
             recent: p.recent.clone(),
+            cards: p.cards.clone(),
         })
         .collect();
     Ok(Snapshot {

@@ -19,6 +19,7 @@ export interface Config {
 }
 export interface Pair {
   a: string; b: string; paused: boolean; score: number; recent: string[]
+  cards?: { event: string; day: number; reversed: boolean }[]
 }
 export interface Settings { desktopRhythm?: boolean; config: Config; pairs: Pair[]; storage: boolean }
 export const standard: Preferences = {
