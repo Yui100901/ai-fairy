@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { FairyProps } from '../appearance/drawFairy'
+import type { Pose } from '../appearance/actions'
 
 const choices = {
   ball: '抛球', snack: '吃零食', sleep: '打个盹',
@@ -20,7 +20,7 @@ export function shortcuts(ids?: string[]): Shortcut[] {
 }
 
 export type Activity = Shortcut | 'idle' | 'drag' | 'land' | 'body' | 'chat' | 'record'
-type Feedback = { pose: FairyProps['pose']; action: string; message: string; ms?: number; toy?: boolean }
+type Feedback = { pose: Pose; action: string; message: string; ms?: number; toy?: boolean }
 export const feedback: Record<Activity, Feedback> = {
   idle: { pose: 'idle', action: 'idle', message: '' },
   head: { pose: 'happy', action: 'touched', message: '再摸一下！', ms: 1800 },

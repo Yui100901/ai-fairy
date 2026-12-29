@@ -1,14 +1,13 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
-import { PackFairy } from '../appearance/PackFairy'
-import type { FairyProps } from '../appearance/drawFairy'
+import { Fairy } from '../appearance/Fairy'
+import type { Pose } from '../appearance/actions'
 import { painted } from '../appearance/frameMeter'
 import type { Visual } from '../profiles/model'
-import { currentFrame } from './legacyFrame'
 
 interface Frame {
   size: number
-  pose: FairyProps['pose']
+  pose: Pose
   action: string
   // Different per-member visual states cannot share a player.
   expression?: string
@@ -37,24 +36,16 @@ function channel(id: number) {
   let latest: RenderFrame | undefined
   const copies = new Set<HTMLCanvasElement>()
   function reset() {
-    source?.removeEventListener('fairy-frame-ready', check)
     source = latest = undefined
     for (const copy of copies) clear(copy)
-  }
-  function check() {
-    if (source && getFrame(source) === null) reset()
   }
   return {
     id, reset,
     paint(canvas: HTMLCanvasElement) {
       if (document.hidden || !canvas.isConnected) return
-      const frame = currentFrame(canvas)
+      const frame = getFrame(canvas)
       if (!frame) return reset()
-      if (source !== canvas) {
-        source?.removeEventListener('fairy-frame-ready', check)
-        source = canvas
-        source.addEventListener('fairy-frame-ready', check)
-      }
+      source = canvas
       latest = frame
       for (const copy of copies) copyFrame(frame, copy)
     },
@@ -76,9 +67,10 @@ type Channel = ReturnType<typeof channel>
 
 function Source({ visual, frame, slot }: { visual: Visual; frame: Frame; slot: Channel }) {
   const { size, pose, action, expression } = frame
-  useLayoutEffect(() => slot.reset, [slot, size, pose, action, expression, visual.appearance, visual.packId])
-  return <PackFairy key={expression} petId={visual.appearance} packId={visual.packId} size={size}
-    pose={pose} action={action} onPaint={slot.paint} />
+  return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId}
+    instanceId={visual.id} target={'desktop/' + slot.id} size={size}
+    purpose={visual.group?.copies.length ? 'group' : 'desktop'}
+    pose={pose} action={action} onPaint={slot.paint} onInvalidate={slot.reset} />
 }
 
 // The key follows the player, not its current button. Moving the largest
@@ -136,7 +128,7 @@ export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject
     }
     let live = true
     const observer = new IntersectionObserver(entries => {
-      if (!live || document.hidden) return
+      if (!live) return
       setHidden(old => {
         const next = new Set(old)
         for (const { target, isIntersecting } of entries) {

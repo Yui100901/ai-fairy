@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { drawFairy } from '../appearance/drawFairy'
+import { getFrame } from '../appearance/frame'
 import { pets } from '../preview/model'
 import { defaults, type Group, type Visual } from '../profiles/model'
 import { FloatingPet } from './FloatingPet'
@@ -246,4 +247,62 @@ it('keeps a still candidate through revision, maximum source and mode changes wh
   expect(fetch).not.toHaveBeenCalled()
   ui.unmount()
   expectTimers(0)
+})
+
+it('retires a rejected owner and ignores late window and decoded frames after a look change', async () => {
+  const initial = { ...defaults().pets[0]!, packId: 'first' }
+  let changed!: () => void
+  let stale!: (value: Visual) => void
+  let finish!: (bitmap: ImageBitmap) => void
+  const visual = vi.fn<() => Promise<Visual>>().mockResolvedValue(initial)
+  const setMask = vi.fn(async (_rows: number[][]) => {})
+  const host = {
+    list: async () => [], show: vi.fn(async () => {}), watch: async () => () => {},
+    drag: vi.fn(async () => {}), setMask, profiles: {
+      list: async () => defaults(), visual, update: async () => defaults(), recover: async () => defaults(),
+      watch: async (callback: () => void) => { changed = callback; return () => {} },
+    },
+  }
+  const paint = vi.fn()
+  const release = vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: paint, clearRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  invoke.mockImplementation(async (name, args) => {
+    if (name === 'resolve_pack_action') return { resolvedAction: 'idle', regions: [],
+      candidates: [{ kind: 'still', assetId: args.packId === 'first' ? 1 : 2 }] }
+    if (name === 'read_pack_still') return btoa('image')
+    throw new Error('unrelated IPC')
+  })
+  vi.stubGlobal('createImageBitmap', vi.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValue({ width: 12, height: 6, close: vi.fn() }))
+  const view = render(<FloatingPet pet={pets[0]} host={host} />)
+  await act(async () => {})
+  visual.mockImplementationOnce(() => new Promise(resolve => { stale = resolve }))
+    .mockResolvedValueOnce({ ...initial, packId: 'second', revision: 2 })
+  await act(async () => { changed(); changed() })
+  const canvas = member(0).querySelector('canvas')!
+  expect(getFrame(canvas)?.aspect).toBe(2)
+  await act(async () => {
+    stale(initial)
+    finish({ width: 4, height: 4, close: release } as ImageBitmap)
+  })
+  expect(release).toHaveBeenCalledOnce()
+  expect(paint).toHaveBeenCalledOnce()
+  expect(getFrame(canvas)?.aspect).toBe(2)
+  visual.mockRejectedValueOnce(new Error('owner inactive'))
+  await act(async () => changed())
+  expect(getFrame(canvas)).toBeNull()
+  expect(view.container.querySelector('canvas')).toBeNull()
+  expect(setMask).toHaveBeenLastCalledWith([])
+  expect(screen.getByRole('alert').textContent).toBe('无法读取精灵')
+  fireEvent.click(screen.getByText('收起'))
+  expect(host.show).toHaveBeenCalledWith(pets[0].id, false)
+  await act(async () => fireEvent.click(screen.getByText('重试')))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(getFrame(member(0).querySelector('canvas')!)?.aspect).toBe(2)
+  view.unmount()
+  expect(invoke.mock.calls.every(([name]) =>
+    name === 'resolve_pack_action' || name === 'read_pack_still')).toBe(true)
 })

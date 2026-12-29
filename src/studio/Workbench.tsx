@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { PackFairy } from '../appearance/PackFairy'
+import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
 import type { Builtin, PetId } from '../preview/model'
@@ -276,7 +276,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
             <div className="sky"><i /><i /><i /><i /></div>
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
             <div className="fs-visual" role="img" aria-label={lookName + ' · ' + actions[action]}>
-              <PackFairy petId={work.appearance} pose={actionPose(action)} packId={work.packId}
+              <Fairy target={'work/' + work.id} appearance={work.appearance} pose={actionPose(action)} packId={work.packId}
                 action={action} size={Math.round(work.scale * 126)} />
             </div>
             <strong>{work.name.trim() || '未命名作品'}</strong>

@@ -4,7 +4,7 @@ import type { ChatActivity } from '../panels/chat/ChatPanel'
 import type { Level, QuotaItem } from '../quota/api'
 import type { PetId } from '../preview/model'
 import type { Visual } from '../profiles/model'
-import type { FairyProps } from '../appearance/drawFairy'
+import type { Pose } from '../appearance/actions'
 
 type Action = 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {
@@ -13,7 +13,7 @@ export interface Reaction {
   item?: QuotaItem
 }
 
-type Feedback = { pose: FairyProps['pose']; action: string; message: string }
+type Feedback = { pose: Pose; action: string; message: string }
 const reactions: Record<Action, Feedback> = {
   ...workPoses,
   low: { pose: 'tired', action: 'low', message: '额度不多啦' },

@@ -1,6 +1,5 @@
 import type { Builtin, PetId } from '../preview/model'
-import { actionNames, type Action } from './actions'
-import type { FairyProps } from './drawFairy'
+import { actionNames, type Action, type Pose } from './actions'
 import type { RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
 
@@ -9,7 +8,7 @@ export interface VisualInput {
   target: string
   purpose: 'preview' | 'wardrobe' | 'desktop' | 'group'
   appearance: Builtin
-  pose: FairyProps['pose']
+  pose: Pose
   action?: string
   packId?: string | null
   revision?: string | number
@@ -149,14 +148,20 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
   return {
     update(next: VisualInput, viewport: Viewport) {
       if (disposed) return
+      // Adding or removing a mirror must not restart a compatible source.
+      const presentationChanged = input?.purpose !== next.purpose
+      const desktop = (purpose: VisualInput['purpose']) => purpose === 'desktop' || purpose === 'group'
+      const shared = registry[next.packId ? 'pack' : 'builtin']?.capabilities.share
+      const sameOwner = input && desktop(input.purpose) && desktop(next.purpose)
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
-        || next.revision !== input.revision || next.packId !== input.packId || next.purpose !== input.purpose
+        || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
       const actionChanged = !input || (next.action ?? next.pose) !== (input.action ?? input.pose)
         || next.candidate !== input.candidate || next.plan !== input.plan
       if (resourceChanged || actionChanged) {
         selection = { history: resourceChanged ? new Map() : selection.history }
       }
-      const changed = resourceChanged || actionChanged || input?.pose !== next.pose
+      const changed = resourceChanged || actionChanged || (presentationChanged && !shared)
+        || input?.pose !== next.pose
         || input?.appearance !== next.appearance || view?.size !== viewport.size
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
       input = next

@@ -4,7 +4,7 @@ import type { ModelSettings } from './settings/model'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { isBuiltin, type Builtin, type PetId } from '../../preview/model'
 import { appNames, petLabel, type Profile } from '../../profiles/model'
-import { PackFairy } from '../../appearance/PackFairy'
+import { Fairy } from '../../appearance/Fairy'
 import { createDemo, type ChatApi, type ChatTarget } from './api'
 import { readable, tooLong, useConversation, type Turn } from './useConversation'
 import { History } from './History'
@@ -119,7 +119,8 @@ function Dialog({
           {labeled.map((pet, index) => (
             <button key={pet.id} className={pet.appearance} aria-pressed={(review ? review.selected : active.id) === pet.id}
               onClick={() => review ? address.choose(pet.id) : selectPet(pet.id)}>
-              <PackFairy size={40} petId={pet.appearance} packId={pet.packId} pose="idle" />
+              <Fairy target="chat" instanceId={pet.id} revision={pet.generation}
+                size={40} appearance={pet.appearance} packId={pet.packId} pose="idle" />
               <span><bdi title={pet.name}>{pet.name}</bdi><small>{routes[index]!.label}</small></span>
             </button>
           ))}

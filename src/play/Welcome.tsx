@@ -72,7 +72,10 @@ export function Welcome({ pets, follow, save }: Props) {
         const update = (patch: Patch) => setDraft(old =>
           old.map(p => p.id === pet.id ? { ...p, ...patch } : p))
         return <div className={'welcome-row ' + pet.appearance} key={pet.id}>
-          <div><Fairy petId={pet.appearance} pose="idle" size={64} /><strong>{pet.name}</strong></div>
+          <div>
+            <Fairy target="welcome" instanceId={pet.id} appearance={pet.appearance} pose="idle" size={64} />
+            <strong>{pet.name}</strong>
+          </div>
           <div>
             <label>出场
               <select aria-label={pet.name + '出场'} value={pet.mode}

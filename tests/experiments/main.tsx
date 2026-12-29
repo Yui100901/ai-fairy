@@ -30,8 +30,8 @@ function Experiments() {
     <header>
       <div><strong>AI FAIRY</strong><h1>精灵实验室</h1></div>
       <div className="companions" aria-hidden="true">
-        <Fairy petId="codex" size={82} pose="happy" />
-        <Fairy petId="antigravity" size={72} pose="idle" />
+        <Fairy target="experiment" appearance="codex" size={82} pose="happy" />
+        <Fairy target="experiment" appearance="antigravity" size={72} pose="idle" />
       </div>
     </header>
     <nav aria-label="选择实验">

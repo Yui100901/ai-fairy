@@ -59,7 +59,7 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
     void host?.status?.().then(value => { if (live) setStatus(value) }).catch(() => {})
     return () => { live = false }
   }, [host])
-  const { value, failed } = useVisual(pet, host?.profiles)
+  const { value, failed, retry } = useVisual(pet, host?.profiles)
   const scales = [value.scale, ...(value.group?.copies ?? [])].join(',')
   const previousScale = useRef<string | undefined>(undefined)
   const [resizeFailed, setResizeFailed] = useState(false)
@@ -73,11 +73,20 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
     return () => { live = false }
   }, [host, scales])
 
-  // Never transfer a menu, captured pointer or a delayed callback to a new
-  // visual, or allow a pending play action to interrupt a microphone session.
-  if (value.id !== pet.id) return null
+  // A rejected refresh may mean the owner was disabled or removed. Leave no
+  // previous player or hit map active while waiting for an authorized read.
+  useEffect(() => {
+    if (failed) void host?.setMask?.([]).catch(() => {})
+  }, [failed, host])
+  if (failed) return <main className="fairy-unavailable">
+    <span role="alert">无法读取精灵</span>
+    <button onClick={() => void retry()}>重试</button>
+    {host && <button onClick={() => void host.show(pet.id, false).catch(() => retry())}>收起</button>}
+  </main>
+
+  // Never transfer a captured pointer or pending action to a new owner or look.
   return <PetSurface key={[pet.id, value.appearance, value.packId, recording].join('/')}
-    pet={pet} host={host} status={status} visual={value} recording={recording} failed={failed || resizeFailed} />
+    pet={pet} host={host} status={status} visual={value} recording={recording} failed={resizeFailed} />
 }
 
 function PetSurface({ pet, host, visual, recording, failed, status }: Props & {

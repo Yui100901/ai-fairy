@@ -1,13 +1,27 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { builtinAdapter } from './builtin'
-import type { FairyProps } from './drawFairy'
-import { RenderSurface } from './RenderSurface'
+import { packAdapter } from './packAdapter'
+import { RenderSurface, type SurfaceProps } from './RenderSurface'
 
-const registry = { builtin: builtinAdapter }
+const registry = { builtin: builtinAdapter, pack: packAdapter }
 
-// The remaining callers still use petId for the built-in look only.
-export function Fairy({ petId, pose, size, onPaint }: FairyProps & {
-  onPaint?: (canvas: HTMLCanvasElement) => void
-}) {
-  return <RenderSurface registry={registry} appearance={petId} pose={pose} size={size}
-    target="builtin" purpose="preview" onPaint={onPaint} />
+type Display = Pick<SurfaceProps, 'instanceId' | 'target' | 'appearance' | 'pose' | 'size'
+  | 'action' | 'packId' | 'revision' | 'onPaint' | 'onInvalidate'> & {
+  purpose?: 'preview' | 'desktop' | 'group'
+}
+
+// Preview and desktop callers cannot pin a draft or opt into an audio track.
+export function Fairy({ purpose = 'preview', packId, ...display }: Display) {
+  return <RenderSurface {...display} registry={registry} purpose={purpose}
+    packId={packId && isTauri() ? packId : null} />
+}
+
+type Sample = Pick<SurfaceProps, 'plan' | 'candidate' | 'listen' | 'size' | 'onNotice'
+  | 'onPaint' | 'onInvalidate'> & { packId: string; action: string }
+
+// The main-window wardrobe alone receives an explicit audition control.
+// Native commands independently check the window, binding and asset ID.
+export function WardrobeFrame({ packId, ...sample }: Sample) {
+  return <RenderSurface {...sample} registry={registry} purpose="wardrobe" target="wardrobe"
+    packId={isTauri() ? packId : null} appearance="codex" pose="idle" />
 }

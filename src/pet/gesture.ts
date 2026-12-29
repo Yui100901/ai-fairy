@@ -1,6 +1,6 @@
 import type { RenderFrame } from '../appearance/frame'
 import type { Region } from '../appearance/pack'
-import { currentFrame } from './legacyFrame'
+import { getFrame } from '../appearance/frame'
 
 export type Zone = Region['id']
 export const hitThreshold = 24
@@ -23,7 +23,7 @@ export function zoneAt(canvas: HTMLCanvasElement, clientX: number, clientY: numb
   const u = (clientX - bounds.left) / bounds.width
   const v = (clientY - bounds.top) / bounds.height
   try {
-    const frame = currentFrame(canvas)
+    const frame = getFrame(canvas)
     // The native mask is sampled less frequently than animation frames.
     // Recheck the actual point before committing to a gesture.
     if (!frame || !inside(frame.rect, u, v) || !(frame.alphaAt(u, v) >= hitThreshold)) return null

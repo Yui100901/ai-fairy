@@ -1,10 +1,10 @@
-import type { FairyProps } from '../appearance/drawFairy'
+import type { Pose } from '../appearance/actions'
 
 export const labels = { thinking: '思考', busy: '忙碌', waiting: '等待', done: '完成', failed: '失败' }
 export type Phase = keyof typeof labels
 export type WorkAction = `work-${Phase}`
 
-export const workPoses: Record<WorkAction, { pose: FairyProps['pose']; action: string; message: string }> = {
+export const workPoses: Record<WorkAction, { pose: Pose; action: string; message: string }> = {
   'work-thinking': { pose: 'idle', action: 'thinking', message: '正在思考工作任务…' },
   'work-busy': { pose: 'idle', action: 'thinking', message: '工作进行中…' },
   'work-waiting': { pose: 'idle', action: 'idle', message: '等待处理，请到原应用查看' },

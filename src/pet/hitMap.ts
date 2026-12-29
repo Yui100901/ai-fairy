@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react'
 import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { hitThreshold, inside } from './gesture'
-import { currentFrame } from './legacyFrame'
+import { getFrame } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
 interface Box { left: number; top: number; width: number; height: number }
@@ -57,7 +57,7 @@ export function readMask(element: HTMLElement) {
   for (const canvas of element.querySelectorAll('canvas')) {
     const box = canvas.getBoundingClientRect()
     if (!box.width || !box.height || !canvas.width || !canvas.height) continue
-    const frame = currentFrame(canvas)
+    const frame = getFrame(canvas)
     if (!frame) continue
     // A shared source only needs one bulk read for the entire group. Other
     // backends may choose to supply just the normalized hit function.

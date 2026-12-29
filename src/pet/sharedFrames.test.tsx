@@ -9,8 +9,8 @@ import { useGroupFrames } from './groupFrames'
 import { readMask } from './hitMap'
 
 const players = new Map<HTMLCanvasElement, (frame: RenderFrame | null) => void>()
-vi.mock('../appearance/PackFairy', () => ({
-  PackFairy({ onPaint }: { onPaint(canvas: HTMLCanvasElement): void }) {
+vi.mock('../appearance/Fairy', () => ({
+  Fairy({ onPaint, onInvalidate }: { onPaint(canvas: HTMLCanvasElement): void; onInvalidate(): void }) {
     const ref = useRef<HTMLCanvasElement>(null)
     useLayoutEffect(() => {
       const canvas = ref.current!
@@ -18,9 +18,10 @@ vi.mock('../appearance/PackFairy', () => ({
       players.set(canvas, frame => {
         setFrame(canvas, frame)
         if (frame) onPaint(canvas)
+        else onInvalidate()
       })
-      return () => { players.delete(canvas) }
-    }, [onPaint])
+      return () => { players.delete(canvas); onInvalidate() }
+    }, [onPaint, onInvalidate])
     return <canvas ref={ref} />
   },
 }))
@@ -109,7 +110,10 @@ it('moves a single player when the largest member hides or leaves and drops obso
   expect(getFrame(canvas(1))).toBeNull()
   previous(source.parentElement!, false)
   expect(canvas(0)).toBe(source)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   report(canvas(1).parentElement!, true)
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
   expect(canvas(1)).toBe(source)
   emit(still)
   view.rerender(<Group sizes={[100]} />)

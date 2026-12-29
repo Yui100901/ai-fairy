@@ -1,7 +1,7 @@
 import { actions as names, scenes, type Scene } from '../studio/model'
-import { useEffect, useRef, useState } from 'react'
-import { Fairy } from '../appearance/Fairy'
-import { PackFrame } from '../appearance/PackFairy'
+import { useEffect, useState } from 'react'
+import { WardrobeFrame } from '../appearance/Fairy'
+import { getFrame, type RenderFrame } from '../appearance/frame'
 import { resolveAction, type Candidate, type Plan, type Region } from '../appearance/pack'
 
 export type Persona = Partial<Record<'address' | 'relationship' | 'personality' | 'style' |
@@ -50,25 +50,25 @@ function Sample({ packId, action, plan, index, outlines }: {
 }) {
   const [listen, setListen] = useState(false)
   const [notice, setNotice] = useState('')
-  const [aspect, setAspect] = useState(0)
-  const container = useRef<HTMLDivElement>(null)
+  const [overlay, setOverlay] = useState<Pick<RenderFrame, 'rect' | 'regions'>>()
   const asset = plan.candidates[index]!
-  useEffect(() => {
-    const el = container.current!
-    const align = () => setAspect(Number(el.querySelector('canvas')?.dataset.aspect) || 0)
-    align()
-    el.addEventListener('fairy-frame-ready', align)
-    return () => el.removeEventListener('fairy-frame-ready', align)
-  }, [])
+  function align(canvas: HTMLCanvasElement) {
+    const frame = getFrame(canvas)
+    if (!frame?.regions.length) return setOverlay(undefined)
+    const { rect, regions } = frame
+    setOverlay(last => last?.regions === regions && last.rect.x === rect.x && last.rect.y === rect.y
+      && last.rect.width === rect.width && last.rect.height === rect.height ? last : { rect, regions })
+  }
   return <>
-    <div className="wardrobe-thumb" ref={container} role="img" aria-label={names[plan.resolvedAction] + '预览'}>
-      <PackFrame action={action} packId={packId} size={100} plan={plan} candidate={index}
+    <div className="wardrobe-thumb" role="img" aria-label={names[plan.resolvedAction] + '预览'}>
+      <WardrobeFrame action={action} packId={packId} size={100} plan={plan} candidate={index}
         listen={listen} onNotice={setNotice}
-        fallback={<Fairy petId="codex" pose="idle" size={100} />} />
-      {outlines && aspect > 0 && <div className="wardrobe-outlines" aria-hidden="true" style={{
-        width: Math.min(1, aspect) * 100, height: Math.min(1, 1 / aspect) * 100,
+        onPaint={align} onInvalidate={() => setOverlay(undefined)} />
+      {outlines && overlay && <div className="wardrobe-outlines" aria-hidden="true" style={{
+        left: 1 + overlay.rect.x * 100, top: 1 + overlay.rect.y * 100,
+        width: overlay.rect.width * 100, height: overlay.rect.height * 100,
       }}>
-        {plan.regions.map(area => <span key={area.id} data-region={area.id} style={{
+        {overlay.regions.map(area => <span key={area.id} data-region={area.id} style={{
           left: area.x * 100 + '%', top: area.y * 100 + '%',
           width: area.width * 100 + '%', height: area.height * 100 + '%',
         }}>{regionName[area.id]}</span>)}
