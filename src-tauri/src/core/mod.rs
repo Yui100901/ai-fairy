@@ -166,6 +166,8 @@ pub struct ProfilePatch {
     #[serde(default, rename = "modelSettings", deserialize_with = "requested")]
     model_settings: Option<Option<ModelSettings>>,
     scale: Option<f64>,
+    #[serde(rename = "groupScale")]
+    group_scale: Option<groups::GroupScale>,
     voice: Option<String>,
     tts: Option<Preferences>,
     alerts: Option<bool>,
@@ -761,18 +763,16 @@ pub async fn update_profile(
     }
     let mut changed = false;
     let mut store = profiles.store()?;
-    let check = (patch.behavior.is_some()
+    let check = patch.behavior.is_some()
         || patch.model_settings.is_some()
         || patch.pack_id.is_some()
-        || patch.appearance.is_some())
-    .then(|| store.snapshot.config.clone());
-    let snapshot = store.edit(id, Some(revision), |pet| {
-        let before = pet.generation;
-        pet.apply(patch)?;
-        if let Some(config) = check {
+        || patch.appearance.is_some();
+    let (snapshot, affected) = store.edit_profile(id, revision, patch, |config, pet| {
+        if check {
             config.validate_rules(pet, &packs)?;
         }
-        changed = before != pet.generation && pet.chat.choice.mode == chat::Mode::Official;
+        changed = config.require(id)?.generation != pet.generation
+            && pet.chat.choice.mode == chat::Mode::Official;
         Ok(())
     })?;
     drop(store);
@@ -786,7 +786,9 @@ pub async fn update_profile(
     }
     drop(_guard);
     roster::reconcile(window.app_handle(), &profiles);
-    crate::desktop::notify_profile(window.app_handle(), id);
+    for pet_id in affected {
+        crate::desktop::notify_profile(window.app_handle(), pet_id);
+    }
     let _ = window.emit_to("main", "profiles-changed", ());
     crate::follow::refresh(window.app_handle());
     Ok(snapshot)

@@ -13,9 +13,11 @@ export interface Group {
   copies: number[]
 }
 
+export type GroupScale = { target: number | 'group' | 'all'; percent: number }
+
 export type GroupEdit =
   | { type: 'compose'; count: number; mode: Group['mode'] }
-  | { type: 'scale'; target: number | 'group' | 'all'; percent: number }
+  | ({ type: 'scale' } & GroupScale)
 
 export interface Visual {
   group?: Group
@@ -65,7 +67,7 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
+  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>> & { groupScale?: GroupScale }
 export type Recovery = 'defaults' | 'backup'
 
 export interface CreatePet {

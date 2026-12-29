@@ -107,9 +107,9 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, crea
     </div>}
     <strong>应用到{pet ? ' ' + pet.name + ' · ' + shortId(pet.id) : '已有精灵'}</strong>
     {pet ? <>
-      <p>默认仅换装为 {selected?.displayName ?? builtins[work.appearance]}。保留模型、账号、私人人设、记忆及 TTS 偏好。跟随形象的台词与行为会随换装改变。</p>
+      <p>默认仅换装为 {selected?.displayName ?? builtins[work.appearance]}。保留桌面大小、模型、账号、私人人设、记忆及 TTS 偏好。跟随形象的台词与行为会随换装改变。</p>
       <label className="fs-check"><input type="checkbox" checked={details} onChange={e => setDetails(e.target.checked)} />
-        同时更改昵称、大小和快捷动作 · {work.name} · {Math.round(work.scale * 100)}% · {work.shortcuts.length} 项</label>
+        同时更改昵称和快捷动作 · {work.name} · {work.shortcuts.length} 项</label>
       <label className="fs-check"><input type="checkbox" checked={dialogue} onChange={e => {
         setDialogue(e.target.checked)
         setAllow(false)
@@ -297,7 +297,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                   ? { ...(work.modelSettings?.packId === sourcePack.packId ? work.modelSettings : {}),
                     packId: sourcePack.packId, mode: '3d', previewClip: play?.previewClip }
                   : work.modelSettings}
-                action={action} size={Math.round(work.scale * 126)} />
+                action={action} size={126} />
             </div>
             <strong>{work.name.trim() || '未命名作品'}</strong>
             <span>{lookName} · {line && scenes[line.scene] + ' / '}{actions[action]}</span>
@@ -399,10 +399,6 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                   value={Number.isFinite(seconds) ? seconds : ''}
                   onChange={event => update({ idleSeconds: event.target.valueAsNumber })} /></label>
               </div>
-              <label>桌面大小 · {Math.round(work.scale * 100)}%
-                <input aria-label="桌面大小" type="range" min="0.75" max="1.5" step="0.05"
-                  value={work.scale} onChange={event => patch({ scale: Number(event.target.value) })} />
-              </label>
               <Shortcuts value={work.shortcuts} onChange={shortcuts => patch({ shortcuts })} />
             </> : page === 1 ? <>
               {work.dialogue.voice !== 'line' && <div className="fs-row">

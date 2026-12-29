@@ -1,0 +1,23 @@
+.pet-editor .pet-size {
+  padding: 13px 14px; margin: 16px 0; border: 1px solid #dbe5ed; border-radius: 15px;
+  font-size: 13px; min-width: 0;
+}
+.size-heading, .size-track { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.pet-editor .size-heading select { max-width: 60%; padding: 6px 8px; }
+.size-track { margin: 10px 0; }
+.size-track input { margin: 0; height: 22px; cursor: pointer; }
+.size-track output { font-size: 16px; color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 600; }
+.size-presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.size-presets button {
+  padding: 7px 0; border-radius: 8px; font-size: 12px; font-weight: 550;
+  background: #eff3f7; color: #455569;
+}
+.size-presets button:hover { color: var(--accent); background: var(--tint); }
+.size-presets button[aria-pressed=true] { background: var(--accent); color: #fff; }
+.pet-size p { color: #58697e; font-size: 12px; line-height: 1.6; }
+.pet-size p[role=alert] { color: #a23421; }
+@media (max-width: 380px) {
+  .pet-editor .pet-size { padding: 10px; }
+  .size-presets { gap: 3px; }
+  .pet-editor .size-heading select { font-size: 12px; }
+}

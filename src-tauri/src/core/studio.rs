@@ -464,7 +464,11 @@ impl Profiles {
                 let work = work.clone();
                 let pet = config.require_mut(pet_id)?;
                 let patch = if details {
-                    work.patch()
+                    // A template only supplies the initial size for new pets.
+                    ProfilePatch {
+                        scale: None,
+                        ..work.patch()
+                    }
                 } else {
                     work.look_patch()
                 };

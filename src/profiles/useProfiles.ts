@@ -4,7 +4,7 @@ import type { Change, TtsConfig } from '../voice/tts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { dshPet, isBuiltin, type Pet } from '../preview/model'
 import { defaults, type CreatePet, type GroupEdit, type Patch, type Profile, type ProfileApi, type Recovery, type RosterEdit, type Snapshot, type Visual } from './model'
-import { previewRoster } from './previewRoster'
+import { previewGroup, previewRoster } from './previewRoster'
 
 // Resolve only the most recent read. Subscribe before the first read so a
 // change while the webview is loading cannot be missed.
@@ -99,8 +99,8 @@ export function useProfiles(api?: ProfileApi) {
     if (added.length !== 1) throw new Error('名单已变更，请重新核对。')
     return added[0]!
   })
-  const saveGroup = updateGroup ? async (pet: Profile, edit: GroupEdit) => {
-    await write(() => updateGroup(pet.id, pet.revision, edit))
+  const saveGroup = !api || updateGroup ? async (pet: Profile, edit: GroupEdit) => {
+    await write(async () => updateGroup ? updateGroup(pet.id, pet.revision, edit) : previewGroup(value, pet, edit))
   } : undefined
 
   async function editStudio(edit: StudioEdit) {
@@ -117,16 +117,18 @@ export function useProfiles(api?: ProfileApi) {
       await write(() => api.update(original.id, original.revision, patch))
     } else {
       // Browser preview keeps edits local to this page and never stores account data.
+      const { groupScale, ...fields } = patch
+      const next = groupScale ? previewGroup(value, original, { type: 'scale', ...groupScale }) : value
       const rebound = patch.runtime !== undefined && patch.runtime !== original.runtime
       accept({
-        ...value,
-        pets: value.pets.map(p => p.id !== original.id ? p : {
-          ...p, ...patch,
+        ...next,
+        pets: next.pets.map(p => p.id !== original.id ? p : {
+          ...p, ...fields,
           previousLook: (patch.appearance && patch.appearance !== p.appearance)
             || (patch.packId !== undefined && patch.packId !== p.packId)
             || (patch.modelSettings !== undefined && patch.modelSettings !== p.modelSettings)
             ? { appearance: p.appearance, packId: p.packId, modelSettings: p.modelSettings } : p.previousLook,
-          revision: p.revision + 1, generation: p.generation + Number(rebound),
+          revision: original.revision + 1, generation: p.generation + Number(rebound),
         }),
       })
     }

@@ -1,4 +1,6 @@
-use super::{groups, Config, GroupEdit, PetId, Profile, Recovery, Snapshot, Status, VERSION};
+use super::{
+    groups, Config, GroupEdit, PetId, Profile, ProfilePatch, Recovery, Snapshot, Status, VERSION,
+};
 use serde::Deserialize;
 use std::{
     fs::{self, File, OpenOptions},
@@ -160,6 +162,26 @@ impl Store {
         self.commit(next, false)
     }
 
+    pub(super) fn edit_profile(
+        &mut self,
+        id: PetId,
+        revision: u64,
+        mut patch: ProfilePatch,
+        validate: impl FnOnce(&Config, &Profile) -> Result<(), String>,
+    ) -> Result<(Snapshot, Vec<PetId>), String> {
+        let mut next = self.candidate(id, Some(revision))?;
+        if let Some(scale) = patch.group_scale.take() {
+            if patch.scale.is_some() || matches!(scale.target, groups::Target::Member(0)) {
+                return Err("请只选择一个大小调节范围，原件使用单独的大小设置".into());
+            }
+            GroupEdit::Scale(scale).apply(&mut next, id)?;
+        }
+        let pet = next.config.require_mut(id)?;
+        pet.apply(patch)?;
+        validate(&self.snapshot.config, pet)?;
+        self.commit_members(next)
+    }
+
     pub(super) fn edit_group(
         &mut self,
         id: PetId,
@@ -168,19 +190,24 @@ impl Store {
     ) -> Result<(Snapshot, Vec<PetId>), String> {
         let mut next = self.candidate(id, Some(revision))?;
         edit.apply(&mut next, id)?;
+        self.commit_members(next)
+    }
+
+    // Both edits preserve roster order. Each affected profile advances once,
+    // even when the same save changes its settings and several copies.
+    fn commit_members(&mut self, mut next: Snapshot) -> Result<(Snapshot, Vec<PetId>), String> {
         let mut changed = Vec::new();
         let mut persist = false;
-        for pet in &mut next.config.pets {
-            let resized = self.snapshot.config.require(pet.id)?.scale != pet.scale;
-            if resized || self.snapshot.groups[&pet.id] != next.groups[&pet.id] {
+        for (pet, before) in next.config.pets.iter_mut().zip(&self.snapshot.config.pets) {
+            let edited = pet != before;
+            if edited || self.snapshot.groups[&pet.id] != next.groups[&pet.id] {
                 pet.revision += 1;
                 pet.validate()?;
                 changed.push(pet.id);
-                persist |= resized;
+                persist |= edited;
             }
         }
-        // Publish all members together only after any original sizes have
-        // reached disk. Copy-only changes never rotate a settings backup.
+        // Copy-only changes never rotate a settings backup.
         let snapshot = if persist {
             self.commit(next, false)?
         } else {
