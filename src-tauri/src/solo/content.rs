@@ -46,6 +46,7 @@ impl Bundle {
             ("behavior.json", _) => p.behavior = id,
             ("persona.json", _) => p.persona = id,
             ("actions.json", _) => p.actions = id,
+            ("bindings.json", _) => p.bindings = id,
             ("view.json", _) => p.model_settings = id,
             ("icon.png", _) => self.manifest.icon = id,
             (_, "glb" | "vrm") if p.model.is_none() => p.model = id,

@@ -298,3 +298,26 @@ impl Packs {
         })
     }
 }
+
+impl Info {
+    /// Check the same first display path as displayOrder/modelChoices.
+    /// Historic related slots and implicit idle are never proof that the
+    /// requested authored action is actually present.
+    pub(in crate::packs) fn solo_direct(
+        &self,id:&str, library:&Library, selected:Option<Vec<bindings::Candidate>>,
+        view:&serde_json::Value,
+    )->Result<bool,String>{
+        let plan=self.atomic(id,Some(library),|key| {
+            Ok([if key==id{selected.clone().map(Some)}else{None}, None])
+        })?;
+        let preferred=serde_json::to_value(plan.preferred).map_err(|_|BROKEN)?;
+        let flat=!plan.candidates.is_empty();
+        if self.model.is_some() && (!flat || view.get("mode").unwrap_or(&preferred) == "3d"){
+            if let Some(index)=id.strip_prefix("core:").and_then(|name|view.get("clips")?.get(name)){
+                return Ok(index.is_u64())
+            }
+            return Ok(plan.model_binding.as_ref().and_then(|b|b.slots.first()).is_some_and(|s|s.action==id&&!s.clips.is_empty()));
+        }
+        Ok(flat&&plan.resolved_action==id)
+    }
+}

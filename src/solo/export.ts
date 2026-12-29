@@ -7,6 +7,8 @@ export interface Selection {
   nickname: string
   edition: string
   model?: ModelDecision
+  extras?: string[]
+  removeUnavailable?: boolean
   lines: boolean
   audio: boolean
   persona: boolean

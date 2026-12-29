@@ -273,3 +273,16 @@ impl Book {
         }
     }
 }
+
+impl Book {
+    pub(in crate::packs) fn map_single_actions(
+        &mut self,mut resolve:impl FnMut(&str,&str)->Result<Option<String>,String>
+    )->Result<(),String> {
+        for line in &mut self.lines{
+            if let Some(key)=line.action.as_deref().filter(|key|key.contains('/')){
+                line.action=resolve(&line.id,key)?;
+            }
+        }
+        Ok(())
+    }
+}

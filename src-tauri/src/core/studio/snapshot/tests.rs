@@ -16,6 +16,8 @@ fn options() -> Selection {
         audio: true,
         behavior: true,
         model: None,
+        extras: vec![],
+        remove_unavailable: false,
     }
 }
 fn release() -> String {

@@ -7,6 +7,7 @@ use super::{
 use crate::packs::{importers, not_link, receipt::Inputs, Packs, MAX_JSON};
 pub(crate) mod author;
 pub(crate) mod patch;
+pub(in crate::packs) mod solo;
 use author::{Binding, Document, Header};
 const BUILTIN: &str = include_str!("../../../../src/appearance/builtinActions.json");
 const CONFLICT: &str = "目录、草稿或依赖已变化，请重新预检";

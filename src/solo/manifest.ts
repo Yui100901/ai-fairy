@@ -1,3 +1,4 @@
+import { validReference } from '../runtime/single'
 import type { Builtin } from '../preview/model'
 import type { Dialogue } from '../studio/model'
 
@@ -30,7 +31,7 @@ export interface SoloManifest {
   pet: Pick<Dialogue, 'idleSeconds' | 'voice'> & {
     name: string; builtin: Builtin; scale: number; shortcuts: string[]
     pack?: string | null; appearance?: string | null; model?: string | null
-    modelSettings?: string | null; actions?: string | null; lines?: string | null
+    modelSettings?: string | null; actions?: string | null; bindings?: string | null; lines?: string | null
     persona?: string | null; behavior?: string | null; assets: string[]
   }
   credits: string[]
@@ -69,7 +70,7 @@ const member = (value: unknown, options: readonly string[]): value is string =>
   typeof value === 'string' && options.includes(value)
 const mib = 1024 * 1024
 const sizes = { json: 1, png: 32, webm: 16, wav: 8, mp3: 8, glb: 64, vrm: 64 }
-const modules = ['pack', 'appearance', 'modelSettings', 'actions', 'lines', 'persona', 'behavior'] as const
+const modules = ['pack', 'appearance', 'modelSettings', 'actions', 'bindings', 'lines', 'persona', 'behavior'] as const
 
 // JSON.parse silently overwrites earlier keys. Tokenize quoted strings as
 // whole units before visiting keys, including escaped variants of a name.
@@ -135,7 +136,7 @@ export function readSolo(json: string): SoloManifest {
     && integer(p.idleSeconds) && (p.idleSeconds === 0 || (p.idleSeconds >= 10 && p.idleSeconds <= 3600))
     && member(p.voice, ['line', 'silent', 'audio', 'tts', 'preferAudio', 'preferTts'])
     && Array.isArray(p.shortcuts) && p.shortcuts.length <= 4 && p.shortcuts.length === new Set(p.shortcuts).size
-    && p.shortcuts.every(s => member(s, ['ball', 'snack', 'sleep', 'head', 'spin', 'jump', 'heart', 'bubble', 'star'])),
+    && p.shortcuts.every(s => typeof s === 'string' && validReference(s) || member(s, ['ball', 'snack', 'sleep', 'head', 'spin', 'jump', 'heart', 'bubble', 'star'])),
     'invalid', '$.pet')
   check(Array.isArray(value.credits) && value.credits.length <= 128 && value.credits.every(s => text(s, 2048)),
     'invalid', '$.credits')

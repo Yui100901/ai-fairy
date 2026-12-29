@@ -17,6 +17,8 @@ fn options() -> Selection {
         persona: true,
         lines: true,
         model: None,
+        extras: vec![],
+        remove_unavailable: false,
     }
 }
 fn approve(preview: &Preview) -> Approval {

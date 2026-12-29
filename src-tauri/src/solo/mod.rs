@@ -77,6 +77,8 @@ pub struct Pet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actions: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub bindings: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lines: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
@@ -301,18 +303,19 @@ impl Manifest {
             || p.shortcuts.len() > 4
             || p.shortcuts.iter().enumerate().any(|(i, s)| {
                 p.shortcuts[..i].contains(s)
-                    || !matches!(
-                        s.as_str(),
-                        "ball"
-                            | "snack"
-                            | "sleep"
-                            | "head"
-                            | "spin"
-                            | "jump"
-                            | "heart"
-                            | "bubble"
-                            | "star"
-                    )
+                    || (crate::actions::action_reference(s).is_err()
+                        && !matches!(
+                            s.as_str(),
+                            "ball"
+                                | "snack"
+                                | "sleep"
+                                | "head"
+                                | "spin"
+                                | "jump"
+                                | "heart"
+                                | "bubble"
+                                | "star"
+                        ))
             })
         {
             return Err(problem("invalid", "$.pet"));
@@ -365,6 +368,7 @@ impl Manifest {
             ("persona", &p.persona),
             ("behavior", &p.behavior),
             ("actions", &p.actions),
+            ("bindings", &p.bindings),
             ("modelSettings", &p.model_settings),
         ] {
             take(&format!("$.pet.{field}"), key, &["json"])?;
