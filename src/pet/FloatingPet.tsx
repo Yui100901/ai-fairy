@@ -170,6 +170,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useLayoutEffect(() => {
     companionBusy.current = life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
+  const toy = custom ?? line
   const frames = members.map(({ size }, index) => {
     if (custom && (!free || custom.member === index)) {
       return { size, pose: actionPose(custom.action), action: custom.action, sourceId: custom.sourceId, round: custom.round }
@@ -421,7 +422,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {images[index]}
             {attention.typing && (!free || index === 0) && plays[index]!.kind === 'idle' &&
               <span aria-hidden="true" className="fairy-keyboard" />}
-            {!menu && !cue && !live && feedback[plays[index]!.kind].toy &&
+            {!menu && toy?.prop && (!free || toy.member === index) &&
+              <i key={String(toy.round) + '/' + toy.prop.at} aria-hidden="true"
+                style={{ animationDuration: toy.prop.duration + 'ms', animationIterationCount: 1 }}
+                className={'fairy-toy fairy-' + (toy.prop.kind === 'cookie' ? 'snack' : toy.prop.kind)} />}
+            {!menu && !toy && !cue && !live && feedback[plays[index]!.kind].toy &&
               <i key={plays[index]!.turn} aria-hidden="true" className={'fairy-toy fairy-' + plays[index]!.kind} />}
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>

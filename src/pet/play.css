@@ -267,6 +267,21 @@
     linear-gradient(140deg, #f36c74 0 37%, white 38% 59%, #ffb54b 60%);
   animation: fairy-ball 1.2s 2;
 }
+.fairy-plane {
+  top: 49%;
+  right: 14%;
+  width: 22%;
+  border: none;
+  border-radius: 0;
+  background: linear-gradient(156deg, #f6fbff 46%, #7aa0bc 47% 54%, #accde0 55%);
+  clip-path: polygon(0 32%, 100% 0, 68% 87%, 41% 62%, 27% 84%, 27% 54%);
+  animation: fairy-plane 1s ease-in-out both;
+}
+@keyframes fairy-plane {
+  0% { transform: translate(-95%, 35%) rotate(18deg); }
+  65% { transform: translate(18%, -40%) rotate(-10deg); }
+  100% { transform: translate(34%, -50%); opacity: 0; }
+}
 .fairy-snack {
   right: 23%;
   top: 61%;

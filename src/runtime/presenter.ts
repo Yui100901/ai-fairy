@@ -207,7 +207,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       }
       const next = Math.min(beat?.next ?? Infinity, hasLine ? textDuration : Infinity, elapsed + 12_000)
       const cue: WindowCue = { member, action: beat?.action ?? 'core:idle', message: beat?.message ?? (hasLine ? message : ''),
-        sourceId: sequence.sourceId, round, expires: start + next }
+        sourceId: sequence.sourceId, prop: beat?.prop, round, expires: start + next }
       slot.cue = cue
       slot.expiry = env.delay(present, next - elapsed)
       publish()
