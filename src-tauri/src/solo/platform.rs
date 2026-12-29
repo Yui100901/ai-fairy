@@ -39,6 +39,7 @@ mod native {
         archive::open(exe, &|| false)
     }
 
+    #[cfg(feature = "embed-solo")]
     pub fn export(
         template: &Template,
         dir: &Path,
@@ -54,6 +55,21 @@ mod native {
             signature: None,
             receipt: result.receipt,
         })
+    }
+
+    // A debug host can still use the Windows reader, but it does not contain
+    // the trusted runtime template. Keep the public platform entry fail-closed
+    // so callers cannot reach the writer with an arbitrary (or installer)
+    // image when `embed-solo` was not enabled.
+    #[cfg(not(feature = "embed-solo"))]
+    pub fn export(
+        _template: &Template,
+        _dir: &Path,
+        _bundle: &Bundle,
+        _cancelled: &impl Fn() -> bool,
+        _progress: &impl Fn(&'static str),
+    ) -> Result<Output, &'static str> {
+        Err(MISSING)
     }
 }
 
@@ -162,5 +178,34 @@ mod tests {
     #[test]
     fn house_without_a_template_cannot_offer_an_export() {
         assert_eq!(bundled().err(), Some(MISSING));
+    }
+
+    #[cfg(not(feature = "embed-solo"))]
+    #[test]
+    fn house_without_a_template_never_calls_a_platform_writer() {
+        let bundle = crate::solo::content::Bundle::new(
+            crate::solo::read(include_bytes!("../../../docs/solo.sample.json")).unwrap(),
+        )
+        .unwrap();
+        let template = Template {
+            // This marker is intentionally an installer-like fixture. The
+            // non-embedded entry must reject it before inspecting any bytes.
+            bytes: b"NullsoftInst",
+            sha256: "",
+            system: "windows",
+            arch: "x64",
+            build: 0,
+        };
+        assert_eq!(
+            export(
+                &template,
+                Path::new("/not-used"),
+                &bundle,
+                &|| false,
+                &|_| {},
+            )
+            .err(),
+            Some(MISSING)
+        );
     }
 }
