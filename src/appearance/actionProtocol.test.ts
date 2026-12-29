@@ -68,6 +68,25 @@ describe('action protocol v1', () => {
     }
   })
 
+  it('rejects overlapping body tracks and unreachable segment branches', () => {
+    const invalid = structuredClone(valid) as Record<string, unknown>
+    const composite = (invalid.composites as Record<string, unknown>[])[0]
+    composite.segments = [
+      { id: 'start', startMs: 0, durationMs: 800, steps: [
+        { id: 'body-a', atMs: 0, durationMs: 500, kind: 'body', action: 'picnic:bite', slot: 0 },
+        { id: 'body-b', atMs: 400, durationMs: 300, kind: 'body', action: 'core:playing', slot: 0 },
+      ], next: [{ id: 'missing' }] },
+      { id: 'orphan', startMs: 900, durationMs: 100, steps: [] },
+    ]
+    const result = validateActionLibrary(invalid)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.diagnostics.some(item => item.code === 'track-overlap')).toBe(true)
+      expect(result.diagnostics.some(item => item.code === 'unknown-reference')).toBe(true)
+      expect(result.diagnostics.some(item => item.code === 'unreachable-segment')).toBe(true)
+    }
+  })
+
   it('rejects unsafe script-like and external fields', () => {
     const invalid = structuredClone(valid) as Record<string, unknown>
     ;(invalid.atoms as Record<string, unknown>[])[0].script = 'alert(1)'
