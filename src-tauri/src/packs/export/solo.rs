@@ -26,6 +26,22 @@ fn merge_rules(preset: Option<Behavior>, local: Option<Behavior>) -> Option<Beha
 }
 
 impl Packs {
+    pub(crate) fn model_terms(
+        &self,
+        pack_id: Option<&str>,
+    ) -> Result<Option<crate::packs::SoloTerms>, String> {
+        let _pending = self.pending.try_lock().map_err(|_| BUSY)?;
+        let Some(id) = pack_id else {
+            return Ok(None);
+        };
+        let info = self.installed(id)?;
+        let Some(model) = info.model.as_ref() else {
+            return Ok(None);
+        };
+        let verified = model.review(&child(&self.dir, id)?, info.actions.contains_key("idle"))?;
+        Ok(Some(verified.terms))
+    }
+
     pub(crate) fn solo_modules(
         &self,
         bundle: &mut Bundle,
@@ -41,8 +57,8 @@ impl Packs {
             .as_deref()
             .map(|id| self.installed(id))
             .transpose()?;
-        if info.as_ref().is_some_and(|i| i.model.is_some()) {
-            return Err("此形象含模型，需先核对独立分发许可。".into());
+        if options.model.is_some() && info.as_ref().is_none_or(|i| i.model.is_none()) {
+            return Err("模型已移除，请重新预检。".into());
         }
         if info.as_ref().is_some_and(|i| i.action_pack.is_some()) {
             return Err("此形象含自定义动作，需先通过单宠动作依赖检查。".into());
@@ -91,6 +107,29 @@ impl Packs {
         };
         if let Some(i) = &mut info {
             let dir = child(&self.dir, &i.pack_id)?;
+            let mut model = None;
+            if let Some(installed) = i.model.as_ref() {
+                let verified = installed.review(&dir, i.actions.contains_key("idle"))?;
+                match verified.terms.authorize(options.model.as_ref())? {
+                    None => {
+                        i.model = None;
+                        i.preferred = None;
+                        // The cover may be derived from a VRM thumbnail.
+                        i.poster = None;
+                        excluded
+                            .push("仅导出二维形象，已移除模型、模型取景、动画映射与封面。".into());
+                    }
+                    Some(credits) => {
+                        bundle.manifest.credits.extend(credits);
+                        let spec = verified.model;
+                        let key = writer.put(spec.src, &verified.bytes)?;
+                        model = Some(
+                            json!({"type":spec.kind,"src":key,"view":spec.view,"clips":spec.clips}),
+                        );
+                        writer.json("view.json", &look.model_overrides)?;
+                    }
+                }
+            }
             i.description = None;
             i.display_name = look.pet.name.clone();
             if let Some(credits) = &i.credits {
@@ -107,7 +146,7 @@ impl Packs {
             if count != i.actions.len() {
                 excluded.push("已排除仅限多宠的动作".into())
             }
-            if !i.actions.contains_key("idle") {
+            if model.is_none() && !i.actions.contains_key("idle") {
                 return Err("appearance.actions.idle 缺少待机动作".into());
             }
             let keep: BTreeSet<_> = i.actions.values().flatten().copied().collect();
@@ -125,6 +164,7 @@ impl Packs {
                 i,
                 selected.is_some(),
                 PublicModules { persona, behavior },
+                model,
             )?;
         } else {
             if let Some(persona) = persona {
