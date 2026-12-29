@@ -4,7 +4,7 @@ use super::{Declaration, ModelType, View};
 use crate::packs::importers::unique_json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod buffers;
 mod content;
@@ -169,10 +169,57 @@ fn check_data(v: &Value) -> Check<()> {
     Ok(())
 }
 
-pub(in crate::packs) fn inspect<'a>(
+/// Names are local to one installed binary. Keep the original names rather
+/// than Three's generated aliases, which may silently disambiguate duplicates.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(in crate::packs) struct Joints {
+    pub nodes: BTreeSet<String>,
+    pub bones: BTreeSet<String>,
+}
+
+fn joints(doc: &Value, scene: &Value) -> Check<Joints> {
+    let all = list(doc, "nodes")?;
+    let mut pending = list(scene, "nodes")?.to_vec();
+    let mut visible = BTreeSet::new();
+    let mut nodes = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    while let Some(index) = pending.pop() {
+        if !visible.insert(number(&index)?) {
+            continue;
+        }
+        let node = get(all, &index)?;
+        if let Some(name) = node["name"].as_str().filter(|s| {
+            !s.is_empty() && s.chars().count() <= 96 && !s.chars().any(char::is_control)
+        }) {
+            if !nodes.insert(name.to_owned()) {
+                duplicates.insert(name.to_owned());
+            }
+        }
+        pending.extend_from_slice(list(node, "children")?);
+    }
+    nodes.retain(|name| !duplicates.contains(name));
+    let mut bones = BTreeSet::new();
+    if let Some(entries) = doc["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"].as_object() {
+        for (name, value) in entries {
+            if name.len() <= 96 && visible.contains(&number(&value["node"])?) {
+                bones.insert(name.clone());
+            }
+        }
+    }
+    Ok(Joints { nodes, bones })
+}
+
+#[cfg(test)]
+fn inspect<'a>(bytes: &'a [u8], model: &Declaration) -> Check<(Details, Option<&'a [u8]>)> {
+    let (info, thumbnail, _) = inspect_model(bytes, model)?;
+    Ok((info, thumbnail))
+}
+
+pub(in crate::packs) fn inspect_model<'a>(
     bytes: &'a [u8],
     model: &Declaration,
-) -> Check<(Details, Option<&'a [u8]>)> {
+) -> Check<(Details, Option<&'a [u8]>, Joints)> {
     let (doc, bin) = parse(bytes)?;
     check_data(&doc)?;
     for ext in list(&doc, "extensionsRequired")? {
@@ -224,5 +271,5 @@ pub(in crate::packs) fn inspect<'a>(
         Some(ext) => vrm::inspect(&doc, ext, &mut info, &buffers.images)?,
         None => None,
     };
-    Ok((info, thumbnail))
+    Ok((info, thumbnail, joints(&doc, scene)?))
 }

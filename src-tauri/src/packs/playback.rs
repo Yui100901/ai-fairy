@@ -24,6 +24,8 @@ pub struct Plan {
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<super::avatar::glb::Details>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    model_binding: Option<atomic::ModelBinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     preferred: Option<super::avatar::Preferred>,
     regions: Vec<Region>,
     pub(super) poster_available: bool,
@@ -131,6 +133,7 @@ impl Info {
             catalog_revision: None,
             reason: None,
             model: self.model.as_ref().map(|m| m.details.clone()),
+            model_binding: None,
             preferred: self.preferred,
             regions: self.regions.clone(),
             poster_available: self.poster.is_some(),
@@ -222,12 +225,24 @@ impl Packs {
         })
     }
     pub(super) fn model(&self, id: &str, asset_id: u16, main: bool) -> Result<Vec<u8>, String> {
+        self.bound_model(id, asset_id, main, None)
+    }
+    pub(super) fn bound_model(
+        &self,
+        id: &str,
+        asset_id: u16,
+        main: bool,
+        revision: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
         let bytes = self.read(id, main, |info, dir| {
             let model = info
                 .model
                 .as_ref()
                 .filter(|m| m.details.asset_id == asset_id)
                 .ok_or(BROKEN)?;
+            if revision.is_some_and(|r| r != model.revision(id)) {
+                return Err("模型已更换，请重新预检。".into());
+            }
             model.read(dir)
         })?;
         if main {

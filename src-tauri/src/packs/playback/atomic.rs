@@ -89,7 +89,93 @@ fn keys(request: &str, library: Option<&Library>) -> Result<Vec<String>, String>
     Ok(result)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ModelBinding {
+    pack_id: String,
+    revision: String,
+    slots: Vec<ModelSlot>,
+}
+#[derive(Serialize)]
+struct ModelSlot {
+    action: String,
+    clips: Vec<ModelCut>,
+}
+#[derive(Serialize)]
+struct ModelCut {
+    index: u16,
+    weight: u16,
+    cut: Cut,
+}
+
 impl Info {
+    fn model_slot(
+        &self,
+        id: &str,
+        choices: Option<&[bindings::Candidate]>,
+    ) -> Result<ModelSlot, String> {
+        let model = self.model.as_ref().ok_or(BROKEN)?;
+        let mut clips = Vec::new();
+        if let Some(pool) = choices {
+            if !(1..=16).contains(&pool.len()) {
+                return Err("自定义候选数量无效".into());
+            }
+            for binding in pool {
+                let Some(index) = binding.clip else { continue };
+                if binding
+                    .check(&Default::default(), &self.assets, Some(model))
+                    .is_err()
+                {
+                    continue;
+                }
+                let mut cut = Cut::from(binding);
+                // A clip can still be shown without a usable contact. Retain
+                // its time marker without advertising a precise handoff.
+                for marker in &mut cut.markers {
+                    if marker
+                        .node
+                        .as_ref()
+                        .is_some_and(|n| !model.joints.nodes.contains(n))
+                    {
+                        marker.node = None
+                    }
+                    if marker
+                        .bone
+                        .as_ref()
+                        .is_some_and(|n| !model.joints.bones.contains(n))
+                    {
+                        marker.bone = None
+                    }
+                }
+                clips.push(ModelCut {
+                    index,
+                    weight: binding.weight,
+                    cut,
+                });
+            }
+        }
+        if clips.is_empty() {
+            if let Some(index) = legacy(id).and_then(|slot| model.details.clips.get(&slot)) {
+                clips.push(ModelCut {
+                    index: u16::from(*index),
+                    weight: 1,
+                    cut: Cut {
+                        first_frame: None,
+                        last_frame: None,
+                        in_ms: None,
+                        out_ms: None,
+                        mode: "loop".into(),
+                        markers: vec![],
+                    },
+                });
+            }
+        }
+        Ok(ModelSlot {
+            action: id.into(),
+            clips,
+        })
+    }
+
     pub(in crate::packs) fn atomic(
         &self,
         request: &str,
@@ -102,6 +188,11 @@ impl Info {
         let mut plan = self.plan("idle")?;
         plan.requested_action = Some(request.into());
         plan.candidates.clear();
+        plan.model_binding = self.model.as_ref().map(|model| ModelBinding {
+            pack_id: self.pack_id.clone(),
+            revision: model.revision(&self.pack_id),
+            slots: vec![],
+        });
         let assets = self.asset_keys();
         let mut reason = vec![];
         for id in chain {
@@ -116,6 +207,16 @@ impl Info {
                 Some(Some(pool)) => Some(pool),
                 None => authored,
             };
+            // Resolve 2D and 3D independently. A first-choice strip may
+            // coexist with a fallback clip, and conversely.
+            if let Some(binding) = plan.model_binding.as_mut() {
+                binding
+                    .slots
+                    .push(self.model_slot(&id, choices.map(Vec::as_slice))?);
+            }
+            if !plan.candidates.is_empty() {
+                continue;
+            }
             if let Some(pool) = choices {
                 if !(1..=16).contains(&pool.len()) {
                     return Err("自定义候选数量无效".into());
@@ -153,12 +254,17 @@ impl Info {
                         plan.resolved_action
                     ))
                 }
-                return Ok(plan);
+                if plan.model_binding.is_none() {
+                    break;
+                }
+                continue;
             }
             reason.push(format!("{id} 无可用二维素材"));
         }
-        plan.resolved_action = "core:idle".into();
-        plan.reason = Some(format!("{}。", reason.join("，")));
+        if plan.candidates.is_empty() {
+            plan.resolved_action = "core:idle".into();
+            plan.reason = Some(format!("{}。", reason.join("，")));
+        }
         Ok(plan)
     }
 }

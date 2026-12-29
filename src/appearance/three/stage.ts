@@ -1,3 +1,4 @@
+import { sampleModel } from '../atomic'
 import {
   AnimationMixer, Box3, DirectionalLight, Group, HemisphereLight, Mesh, OrthographicCamera,
   Scene, ShaderMaterial, SkinnedMesh, Texture, Vector3, type AnimationClip, type BufferGeometry,
@@ -6,7 +7,7 @@ import {
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action, Gaze } from '../actions'
 import type { avatar } from './vrm'
-import { playbackClip, type ModelInfo, type PlaybackSettings } from '../model3d'
+import { playbackClip, type ModelInfo, type ModelSample, type ModelTake, type PlaybackSettings } from '../model3d'
 
 function measure(root: Object3D) {
   const box = new Box3()
@@ -86,7 +87,9 @@ export function resources(gltf: GLTF) {
   }
 }
 
-export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof avatar>) {
+type Human = Pick<ReturnType<typeof avatar>, 'pose' | 'animated' | 'advance'> & Partial<ReturnType<typeof avatar>>
+
+export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
   const { center, scale } = measure(gltf.scene)
   const world = new Scene()
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 100)
@@ -105,42 +108,88 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof av
   let still = false
   let auditioning = false
   let tracking = false
+  let take: ModelTake | undefined
+  let expressionPose: Action = 'idle'
+  let disposed = false
+
+  // GLTFLoader can rewrite a repeated name to "hand_1". Count original
+  // labels first so the app never picks an arbitrary side of the model.
+  function uniqueNode(name: string) {
+    let found: Object3D | undefined
+    let matches = 0
+    gltf.scene.traverse(node => {
+      const source = gltf.parser?.associations?.get(node)?.nodes
+      const label = source === undefined ? undefined : gltf.parser.json.nodes?.[source]?.name
+      if (label === name || node.name === name) {
+        found = node
+        matches++
+      }
+    })
+    return matches === 1 ? found : undefined
+  }
   let previousGaze: Gaze | undefined
   return {
     world, camera,
     project(name: string) {
-      if (!name || name.length > 96) return
-      const target = gltf.scene.getObjectByName(name)
-      if (!target || !target.visible) return
+      if (disposed || !name || name.length > 101) return
+      const target = name.startsWith('bone:') ? human?.bone?.(name.slice(5)) : uniqueNode(name.replace(/^node:/, ''))
+      if (!target) return
+      let inside = false
+      for (let node: Object3D | null = target; node; node = node.parent) {
+        if (!node.visible) return
+        if (node === gltf.scene) inside = true
+      }
+      if (!inside) return
       camera.updateMatrixWorld()
       const position = target.getWorldPosition(new Vector3()).project(camera)
       if (![position.x, position.y, position.z].every(v => Math.abs(v) <= 1)) return
       return { x: (1 + position.x) / 2, y: (1 - position.y) / 2 }
     },
     get animated() { return !still && (human?.animated === true || !!playing && playing.duration > 0) },
-    update(action: Action, settings?: PlaybackSettings, reduced = false) {
+    update(action: Action, settings?: PlaybackSettings, reduced = false, selected?: ModelTake) {
       const view = settings?.view ?? model.view
       pivot.rotation.y = view.yaw * Math.PI / 180
       pivot.scale.setScalar(view.zoom * scale)
       pivot.position.set(view.x, -view.y, 0)
-      const { index, audition } = playbackClip(model, action, settings)
+      const { index, audition } = selected && settings?.previewClip === undefined
+        ? { index: selected.clip?.index, audition: false } : playbackClip(model, action, settings)
       if (audition && index === undefined) reduced = true
       const clip = index === undefined ? undefined : gltf.animations[index]
-      const restart = clip !== playing || reduced !== still || audition !== auditioning
+      if (selected && index !== undefined && !clip) throw Error('模型片段已更换。')
+      const restart = clip !== playing || reduced !== still || audition !== auditioning || selected !== take
+      take = audition ? undefined : selected
       if (restart) mixer.stopAllAction()
-      tracking = !audition && !reduced && action === 'idle' && Math.cos(pivot.rotation.y) > .1
+      tracking = !take && !audition && !reduced && action === 'idle' && Math.cos(pivot.rotation.y) > .1
       previousGaze = undefined
-      human?.pose(audition ? 'idle' : action, !!clip)
+      expressionPose = audition ? 'idle' : action
+      human?.protect?.(clip)
+      human?.pose(expressionPose, !!clip)
       if (!restart) return
       auditioning = audition
       still = reduced
       playing = clip
       if (playing) {
-        mixer.clipAction(playing).reset().play()
+        const motion = mixer.clipAction(playing).reset().play()
+        if (take?.clip) {
+          motion.paused = true
+          motion.time = sampleModel(model, take.clip, { elapsedMs: 0 }) / 1000
+        }
         mixer.update(0)
       }
     },
+    seek(sample: ModelSample) {
+      if (disposed || !take) return
+      if (take.clip && playing) {
+        const time = sampleModel(model, take.clip, sample)
+        const motion = mixer.clipAction(playing)
+        motion.time = Math.min(playing.duration, time / 1000)
+        mixer.update(0)
+      }
+      human?.pose(expressionPose, !!playing, sample.gaze, sample.expression)
+      human?.advance(0, false)
+    },
     advance(delta: number, physics = true, gaze?: Gaze) {
+      if (take) return
       if (tracking && human && (previousGaze?.x !== gaze?.x || previousGaze?.y !== gaze?.y)) {
         previousGaze = gaze
         human.pose('idle', !!playing, gaze)
@@ -149,6 +198,9 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof av
       human?.advance(still ? 0 : delta, physics && !still)
     },
     dispose() {
+      disposed = true
+      human?.clear?.()
+      take = undefined
       mixer.stopAllAction()
       mixer.uncacheRoot(gltf.scene)
       world.clear()

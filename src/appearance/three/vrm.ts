@@ -1,4 +1,5 @@
-import { MToonMaterial, VRM, VRMLoaderPlugin, VRMMetaLoaderPlugin } from '@pixiv/three-vrm'
+import type { AnimationClip } from 'three'
+import { MToonMaterial, VRM, VRMLoaderPlugin, VRMMetaLoaderPlugin, VRMHumanBoneName } from '@pixiv/three-vrm'
 import type { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action, Gaze } from '../actions'
 
@@ -34,11 +35,30 @@ export function avatar(gltf: GLTF) {
   }
   humanoid.update()
   let moving = false
+  let protectedGaze = false
+  const guarded = ['head', 'neck', 'leftEye', 'rightEye'] as const
+  const nodes = guarded.map(name => humanoid.getRawBoneNode(name)).filter(node => !!node)
   return {
     // A spring chain alone does not justify a permanent redraw loop.
     animated: materials.some(m => m.uvAnimationScrollXSpeedFactor !== 0 ||
       m.uvAnimationScrollYSpeedFactor !== 0 || m.uvAnimationRotationSpeedFactor !== 0),
-    pose(action: Action, clip: boolean, gaze?: Gaze) {
+    bone(name: string) {
+      const key = Object.values(VRMHumanBoneName).find(value => value === name)
+      return key ? humanoid.getRawBoneNode(key) ?? undefined : undefined
+    },
+    protect(clip?: AnimationClip) {
+      const next = !!clip?.tracks.some(track => nodes.some(node =>
+        track.name.startsWith(node.name + '.') || track.name.startsWith(node.uuid + '.')))
+      if (next && !protectedGaze && lookAt) { lookAt.yaw = lookAt.pitch = 0; lookAt.update(0) }
+      protectedGaze = next
+    },
+    clear() {
+      if (lookAt) { lookAt.yaw = lookAt.pitch = 0; lookAt.update(0) }
+      expressionManager?.resetValues()
+      expressionManager?.update()
+      protectedGaze = false
+    },
+    pose(action: Action, clip: boolean, gaze?: Gaze, requestedExpression?: string) {
       // Embedded glTF clips animate raw nodes. Do not copy a normalized
       // pose over their transforms every frame.
       if (!clip) {
@@ -53,10 +73,10 @@ export function avatar(gltf: GLTF) {
       }
       if (expressionManager) {
         expressionManager.resetValues()
-        const name = expression[action]
+        const name = requestedExpression ?? expression[action]
         if (name && expressionManager.getExpression(name)) expressionManager.setValue(name, 1)
       }
-      if (lookAt) {
+      if (lookAt && !protectedGaze) {
         lookAt.yaw = action === 'thinking' ? 12 : (gaze?.x ?? 0) * 24
         lookAt.pitch = action === 'thinking' ? 8 : action === 'sleep' ? -10 : (gaze?.y ?? 0) * 16
         lookAt.update(0)

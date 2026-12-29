@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { resourceSnapshot } from './diagnostics'
 import { modelFrame } from './modelFrame'
 import { modelClock, modelPool } from './modelBudget'
+import { actionNames, type Action } from './actions'
+import { modelRange, selectModelTake, type ModelTake } from './model3d'
 import type { Plan } from './pack'
 import type { ModelUpdate, Player, RenderContext } from './renderer'
 import type { Scene } from './three'
@@ -19,6 +21,9 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   const { canvas } = ctx
   const abort = new AbortController()
   let settings: ModelUpdate = ctx
+  let take: ModelTake | undefined
+  let origin: number | undefined
+  let ended = false
   let published: ReturnType<typeof modelFrame> | undefined
   let refreshMask = true
   let scene: Scene | undefined
@@ -26,6 +31,17 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   const current = () => ctx.current() && !abort.signal.aborted
   const clock = modelClock((edge, delta, physics) => {
     if (!current() || !scene) return
+    if (take) {
+      const now = performance.now()
+      origin ??= now
+      const sample = settings.modelSample ?? { elapsedMs: settings.reduced ? 0 : now - origin, gaze: ctx.gaze?.() }
+      const range = take.clip && modelRange(model, take.clip)
+      ended = !settings.modelSample && !!range && take.clip?.cut.mode !== 'loop'
+        && sample.elapsedMs >= range.end - range.start
+      if (ended && take.clip?.cut.mode === 'once') scene.update('idle', settings.modelSettings, true)
+      else scene.seek?.(sample)
+      if (ended) resourceSnapshot(canvas, { ...scene.stats(), clocks: 0, animations: 0 })
+    }
     const frame = scene.draw(edge, delta, physics, ctx.gaze?.())
     if (!current()) return
     const output = canvas.getContext('2d')
@@ -41,7 +57,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       return published.frame
     }, refreshMask)
     refreshMask = false
-  }, () => fail('三维绘制失败，可重试或使用轻量显示。'))
+  }, () => fail('三维绘制失败，可重试或使用轻量显示。'), () => !ended)
 
   function dispose() {
     if (abort.signal.aborted) return
@@ -63,26 +79,37 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
     settings = next
     if (scene) {
       try {
-        scene.update(next.action, next.modelSettings, next.reduced)
-        resourceSnapshot(canvas, scene.stats())
+        if (take) {
+          const key = take.action.startsWith('core:') ? take.action.slice(5) : ''
+          const pose = Object.hasOwn(actionNames, key) ? key as Action : next.action
+          scene.update(pose, next.modelSettings, next.reduced, take)
+        } else scene.update(next.action, next.modelSettings, next.reduced)
+        const stats = scene.stats()
+        resourceSnapshot(canvas, take && next.modelSample ? { ...stats, clocks: 0, animations: 0 } : stats)
         // Static models may never draw again. Refresh even inside the normal
         // hit-map throttle when a pose, view, pixel ratio or size changes.
         refreshMask = true
-        clock.refresh({ ...next, lightweight: next.modelSettings?.lightweight }, scene.animated)
+        const moving = take ? !!take.clip && !next.modelSample && !next.reduced : scene.animated
+        clock.refresh({ ...next, lightweight: next.modelSettings?.lightweight }, moving)
       } catch { fail('模型动作或取景不可用，请重试。') }
     }
     return true
   }
   async function load() {
     ctx.notice('正在加载本地三维形象…')
-    input = pool.acquire(packId + '/' + model.assetId,
-      () => invoke<ArrayBuffer>('read_pack_model', { packId, assetId: model.assetId }))
+    if (plan.modelBinding) {
+      take = ctx.selection.take ?? selectModelTake(plan, packId, settings.modelSettings, ctx.selection.history, ctx.candidate)
+      ctx.selection.take = take
+    }
+    const revision = plan.modelBinding?.revision
+    input = pool.acquire([packId, model.assetId, revision ?? ''].join('/'),
+      () => invoke<ArrayBuffer>('read_pack_model', { packId, assetId: model.assetId, ...(revision ? { revision } : {}) }))
     const [engine, bytes] = await Promise.all([loadEngine(), input.bytes])
     if (!current()) return
     const result = await engine.openScene(bytes, model, fail, abort.signal)
     if (!current()) { result.dispose(); return }
     scene = result
-    ctx.notice('')
+    ctx.notice(take?.reason ?? '')
     update(settings)
   }
   // Native errors may carry paths. Only forward local rendering messages.

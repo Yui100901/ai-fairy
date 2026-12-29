@@ -11,7 +11,7 @@ const model: ModelInfo = {
 
 // Minimal VRM 1.0 hierarchy over an in-memory mesh, with optional expression,
 // gaze, spring and MToon components. No user model or renderer stub.
-function pilot(optional: boolean) {
+function pilot(optional: boolean, animateHead = false) {
   const nodes: { name: string; translation: number[]; children?: number[]; mesh?: number }[] = [
     { name: 'hips', translation: [0, 1, 0], children: [1, 3, 9] },
     { name: 'spine', translation: [0, .3, 0], children: [2, 6, 12] },
@@ -40,7 +40,10 @@ function pilot(optional: boolean) {
     VRMC_springBone: optional ? { specVersion: '1.0', springs: [{ joints: [{ node: 6 }, { node: 7 }] }] } : undefined,
   }
   return triangle(undefined, {
-    nodes, animations: [], extensions,
+    nodes, animations: animateHead ? [{
+      name: 'head', samplers: [{ input: 1, output: 2 }],
+      channels: [{ sampler: 0, target: { node: 2, path: 'translation' } }],
+    }] : [], extensions,
     extensionsUsed: optional ? ['VRMC_vrm', 'VRMC_springBone', 'VRMC_materials_mtoon'] : ['VRMC_vrm'],
     materials: optional ? [{ extensions: { VRMC_materials_mtoon: { specVersion: '1.0' } } }] : undefined,
     meshes: [{ primitives: [{
@@ -56,6 +59,34 @@ async function fixture(bytes: ArrayBuffer) {
   const assets = resources(gltf)
   return { scene, vrm, dispose() { scene.dispose(); assets.dispose(); close() } }
 }
+
+it('samples a real VRM bone, protects its head animation and clears transient expressions', async () => {
+  const { gltf, close, avatar } = await loadGlb(pilot(true, true), undefined, 'vrm')
+  const scene = stage(gltf, { ...model, animations: [{ name: 'head', duration: 1 }] }, avatar)
+  const vrm: VRM = gltf.userData.vrm
+  const head = vrm.humanoid.getRawBoneNode('head')!
+  try {
+    scene.update('idle', { packId: 'vrm', view: { ...autoView, zoom: .5 } }, false, {
+      action: 'test:expression', revision: 'vrm',
+      clip: { index: 0, weight: 1, cut: { mode: 'hold', markers: [] } },
+    })
+    scene.seek({ elapsedMs: 450, expression: 'happy', gaze: { x: 1, y: 1 } })
+    expect(head.position.x).toBeCloseTo(.225)
+    expect(vrm.lookAt?.yaw).toBe(0)
+    expect(scene.project('bone:head')).toBeDefined()
+    expect(scene.project('bone:tail')).toBeUndefined()
+    expect(vrm.expressionManager?.getValue('happy')).toBe(1)
+    scene.seek({ elapsedMs: 500, expression: 'unavailable' })
+    expect(head.position.x).toBeCloseTo(.25)
+    expect(vrm.expressionManager?.getValue('happy')).toBe(0)
+    scene.seek({ elapsedMs: 0, expression: 'happy' })
+  } finally {
+    scene.dispose()
+    expect(vrm.expressionManager?.getValue('happy')).toBe(0)
+    resources(gltf).dispose()
+    close()
+  }
+})
 
 it('rejects a mismatched or legacy model instead of discarding its usage conditions', async () => {
   await expect(loadGlb(triangle(undefined, { extensions: { VRM: {} } }), undefined, 'vrm')).rejects.toThrow('0.x')

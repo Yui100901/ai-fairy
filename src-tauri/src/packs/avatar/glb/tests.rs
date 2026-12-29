@@ -176,6 +176,25 @@ fn humanoid() -> (Value, Vec<u8>, Vec<u8>) {
 }
 
 #[test]
+fn indexes_only_unambiguous_nodes_in_the_live_scene_and_real_humanoid_bones() {
+    let (mut doc, bin, _) = humanoid();
+    doc["nodes"][0]["name"] = json!("hand");
+    doc["nodes"][1]["name"] = json!("hand");
+    doc["nodes"][2]["name"] = json!("hair");
+    doc["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"outside"}));
+    let data = encode(&doc.to_string(), &bin);
+    let (_, _, joints) = inspect_model(&data, &declaration(ModelType::Vrm)).unwrap();
+    assert!(joints.nodes.contains("hair"));
+    assert!(!joints.nodes.contains("hand"));
+    assert!(!joints.nodes.contains("outside"));
+    assert!(joints.bones.contains("leftHand"));
+    assert!(!joints.bones.contains("tail"));
+}
+
+#[test]
 fn synthetic_vrm_metadata_requires_a_humanoid_and_preserves_terms_and_thumbnail() {
     let (doc, bin, png) = humanoid();
     let glb = encode(&doc.to_string(), &bin);
