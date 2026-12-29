@@ -17,8 +17,17 @@ describe('GLB/VRM clip timing', () => {
     expect(projectClipMarker(1000, 900, 800, 800)).toBe(1600)
   })
 
+  it('keeps empty and duplicate display names by index, including static clips', () => {
+    const slots = createModelClipTiming([{ name: '', duration: 0 }, { name: '', duration: 1 }])
+    expect(slots.map(s => s.index)).toEqual([0, 1])
+    expect(sampleModelClip(slots[0]!, 500, 'loop')).toEqual({ index: 0, timeMs: 0, ended: true })
+    expect(sampleModelClip(slots[1]!, 500)).toEqual({ index: 1, timeMs: 500, ended: false })
+    expect(createModelClipTiming(Array(128).fill({ name: 'same', duration: 1 }))).toHaveLength(128)
+  })
+
   it('rejects malformed clips and intervals', () => {
-    expect(() => createModelClipTiming([{ name: '', duration: 1 }])).toThrow(RangeError)
+    expect(() => createModelClipTiming(Array(129).fill({ name: '', duration: 1 }))).toThrow(RangeError)
+    expect(() => createModelClipTiming([{ name: '', duration: Number.MAX_VALUE }])).toThrow(RangeError)
     expect(() => createModelClipTiming([{ name: 'bad', duration: -1 }])).toThrow(RangeError)
     expect(() => projectClipMarker(1, 0, 0, 1)).toThrow(RangeError)
   })

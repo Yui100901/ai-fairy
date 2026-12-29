@@ -18,8 +18,12 @@ export interface ModelClipSample {
 }
 
 export function createModelClipTiming(animations: readonly { name: string; duration: number }[]): ModelClipTiming[] {
+  if (animations.length > 128) throw new RangeError('too many model clips')
   return animations.map((clip, index) => {
-    if (!clip.name || !Number.isFinite(clip.duration) || clip.duration < 0) {
+    // The index is authoritative. Unnamed clips and duplicate labels are
+    // valid in both glTF and VRM and must retain their original positions.
+    if (typeof clip.name !== 'string' || !Number.isFinite(clip.duration)
+      || !Number.isFinite(clip.duration * 1000) || clip.duration < 0) {
       throw new RangeError('invalid model clip')
     }
     return { index, name: clip.name, durationMs: clip.duration * 1000 }
