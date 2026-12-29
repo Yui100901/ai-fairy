@@ -36,6 +36,8 @@ pub(crate) struct ModelSettings {
     pack_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<crate::packs::ModelView>,
+    #[serde(default, skip_serializing_if = "crate::packs::ClipOverrides::is_empty")]
+    clips: crate::packs::ClipOverrides,
 }
 
 fn validate_look(pack: Option<&str>, settings: Option<&ModelSettings>) -> Result<(), String> {
@@ -44,8 +46,9 @@ fn validate_look(pack: Option<&str>, settings: Option<&ModelSettings>) -> Result
     }
     if let Some(settings) = settings {
         if pack != Some(settings.pack_id.as_str()) {
-            return Err("模型构图与所选形象不匹配，请重新选择形象。".into());
+            return Err("模型设置与所选形象不匹配，请重新选择形象。".into());
         }
+        crate::packs::validate_clip_keys(&settings.clips)?;
         if settings.view.as_ref().is_some_and(|view| !view.valid()) {
             return Err("模型朝向、缩放或偏移超出范围。".into());
         }
@@ -724,8 +727,11 @@ pub async fn update_profile(
     }
     let mut changed = false;
     let mut store = profiles.store()?;
-    let check = (patch.behavior.is_some() || patch.pack_id.is_some() || patch.appearance.is_some())
-        .then(|| store.snapshot.config.clone());
+    let check = (patch.behavior.is_some()
+        || patch.model_settings.is_some()
+        || patch.pack_id.is_some()
+        || patch.appearance.is_some())
+    .then(|| store.snapshot.config.clone());
     let snapshot = store.edit(id, Some(revision), |pet| {
         let before = pet.generation;
         pet.apply(patch)?;

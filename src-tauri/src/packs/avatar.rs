@@ -104,6 +104,41 @@ pub(super) fn declaration(
     Ok((preferred, Some(spec)))
 }
 
+// The absence of a key inherits the author. A saved null suppresses that
+// specific binding without suppressing the existing fallback chain.
+pub(crate) type ClipOverrides = BTreeMap<String, Option<u8>>;
+
+pub(crate) fn validate_clip_keys(clips: &ClipOverrides) -> Result<(), String> {
+    if clips
+        .iter()
+        .any(|(name, index)| !valid_action(name) || index.is_some_and(|id| id >= 128))
+    {
+        return Err("三维动作名称或动画编号无效。".into());
+    }
+    Ok(())
+}
+
+impl super::Packs {
+    pub(crate) fn check_model_clips(&self, id: &str, clips: &ClipOverrides) -> Result<(), String> {
+        if clips.is_empty() {
+            return Ok(());
+        }
+        validate_clip_keys(clips)?;
+        let model = self
+            .installed(id)?
+            .model
+            .ok_or("所选形象不含三维模型，请恢复默认映射。")?;
+        if clips
+            .values()
+            .flatten()
+            .any(|index| usize::from(*index) >= model.details.animations.len())
+        {
+            return Err("三维动画片段已失效，请在工作台重新映射或恢复默认。".into());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { ModelActions, type ActionPreview } from './ModelActions'
+import { mappingError, setMapping } from './modelMappings'
 import { ModelViewControls } from '../appearance/ModelViewControls'
 import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
@@ -156,6 +158,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
   const [target, setTarget] = useState('')
   const [page, setPage] = useState(0)
   const [framing, setFraming] = useState(false)
+  const [audition, setAudition] = useState<ActionPreview>()
   const [busy, setBusy] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean }>()
@@ -188,9 +191,11 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
   const pet = pets.find(item => item.enabled && item.id === target)
   const look = lookKey(work)
   const sourcePack = packs.find(pack => pack.packId === work.packId)
+  const play = page === 0 && sourcePack?.model ? audition : undefined
   const framePreview = page === 0 && framing && !!sourcePack?.model
+  const mappingProblem = shelf.loading ? undefined : mappingError(look, sourcePack?.model, work.modelSettings)
   const lookName = work.packId ? sourcePack?.displayName ?? '本地形象' : builtins[work.appearance]
-  const action = line ? line.action ?? sceneAction[line.scene] : 'idle'
+  const action = play?.action ?? (line ? line.action ?? sceneAction[line.scene] : 'idle')
   const saved = studio.works.find(item => item.id === work.id)
   const changed = JSON.stringify(initial ?? blank(work.id)) !== JSON.stringify(work)
   const conflict = JSON.stringify(initial) !== JSON.stringify(saved)
@@ -199,11 +204,12 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
   const invalid = !work.name.trim() || [...work.name.trim()].length > 12 ? '请填写 1–12 个字符的作品名称。' :
     !Number.isInteger(seconds) || (seconds !== 0 && (seconds < 10 || seconds > 3600)) ?
       '空闲间隔可填 0 或 10–3600 的整数。' : moduleError(work, shelf.book)
-  const blocked = !api || !!invalid || !!shelf.error || shelf.loading || !!draft || generating
+  const blocked = !api || !!mappingProblem || !!invalid || !!shelf.error || shelf.loading || !!draft || generating
   const canDeploy = !blocked && !!saved && !dirty && !conflict
   const defaultId = studio.defaults[look]
 
   useLayoutEffect(() => {
+    setAudition(undefined)
     if (body.current) body.current.scrollTop = 0
   }, [page, work.id])
   useEffect(() => { if (draft) setStatus(undefined) }, [draft])
@@ -216,6 +222,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
 
   function open(next?: Work) {
     setFraming(false)
+    setAudition(undefined)
     shelf.reset()
     setInitial(next)
     setWork(next ?? blank())
@@ -283,7 +290,10 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
             <div className="fs-visual" role="img" aria-label={lookName + ' · ' + actions[action]}>
               <Fairy target={'work/' + work.id} appearance={work.appearance} pose={actionPose(action)} packId={work.packId}
-                modelSettings={framePreview ? { ...work.modelSettings, packId: sourcePack.packId, mode: '3d' } : work.modelSettings}
+                modelSettings={sourcePack && (framePreview || play)
+                  ? { ...(work.modelSettings?.packId === sourcePack.packId ? work.modelSettings : {}),
+                    packId: sourcePack.packId, mode: '3d', previewClip: play?.previewClip }
+                  : work.modelSettings}
                 action={action} size={Math.round(work.scale * 126)} />
             </div>
             <strong>{work.name.trim() || '未命名作品'}</strong>
@@ -319,10 +329,12 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                     const source = packs.find(pack => pack.packId === id)
                     const select = () => {
                       setFraming(false)
+                      setAudition(undefined)
                       patch({ ...(source ? { packId: id } : { appearance: id as Builtin, packId: null }),
                         modelSettings: undefined, persona: source?.persona, behavior: source?.behavior })
                     }
-                    if (work.persona || work.behavior) confirm('切换形象会重新载入对应公开人设和行为，替换当前作品草稿中的两项设置。', '切换形象', select)
+                    if (work.modelSettings?.clips) confirm('切换形象会清除当前作品的动画映射，重新载入新形象的公开人设和行为。已应用的精灵不受影响。', '切换形象', select)
+                    else if (work.persona || work.behavior) confirm('切换形象会重新载入对应公开人设和行为，替换当前作品草稿中的两项设置。', '切换形象', select)
                     else select()
                   }}>
                   <optgroup label="内置形象">{Object.entries(builtins).map(([key, name]) =>
@@ -335,7 +347,8 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
               </div>
               <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>
               {sourcePack?.model && <>
-                <button type="button" aria-expanded={framePreview} onClick={() => setFraming(!framing)}>
+                <button type="button" aria-expanded={framePreview}
+                  onClick={() => { setAudition(undefined); setFraming(!framing) }}>
                   {framePreview ? '结束取景预览' : '调整三维取景'}
                 </button>
                 {framePreview && <>
@@ -343,7 +356,19 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                     onChange={modelSettings => patch({ modelSettings })} />
                   <p>此处临时显示三维模型。保存作品后应用到目标精灵才会改变桌面构图。</p>
                 </>}
+                <button type="button" aria-expanded={!!play} onClick={() => {
+                  setFraming(false)
+                  setAudition(play ? undefined : { action: 'idle' })
+                }}>{play ? '结束动画预览' : '编辑模型动作'}</button>
+                {play && <ModelActions key={work.id + '/' + sourcePack.packId}
+                  model={sourcePack.model} packId={sourcePack.packId} settings={work.modelSettings}
+                  change={modelSettings => patch({ modelSettings })} preview={play} play={setAudition} />}
               </>}
+              {mappingProblem && !play && <div className="fs-warning" role="alert">{mappingProblem}
+                <button type="button" onClick={() => patch({ modelSettings: setMapping(look, work.modelSettings) })}>
+                  恢复全部默认映射
+                </button>
+              </div>}
               {choose}
               <div className="fs-row">
                 <button onClick={() => setPage(1)}>{shelf.book ? '编辑台词与语音' : '创建或导入台词'}</button>
@@ -395,7 +420,8 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
       <div className="fs-bottom fs-row">
         <div className="fs-message" role={status?.error ? 'alert' : 'status'}>
           {busy ? '处理中…' : generating ? '正在生成语音，修改台词或切换精灵将停止。' : status?.text ||
-            (draft ? shelf.invalid || '台词库尚未保存。' : shelf.loading ? '正在读取素材…' : invalid ||
+            (draft ? shelf.invalid || '台词库尚未保存。' : shelf.loading ? '正在读取素材…' :
+              (mappingProblem && '请在形象搭配页修复动画映射。') || invalid ||
               (dirty || !saved ? '保存作品不会更改目标精灵。' : '已保存到本机'))}
         </div>
         {draft ? <>

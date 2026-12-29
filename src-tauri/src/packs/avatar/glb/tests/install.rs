@@ -210,3 +210,43 @@ fn bindings_protect_a_shared_copy_and_revoke_detached_windows() {
     assert!(packs.remove_if_unused(&one, &id).is_err());
     assert_eq!(read(PetId::Antigravity).unwrap(), data);
 }
+
+#[test]
+fn local_action_overrides_validate_installed_indices_without_changing_the_author() {
+    let home = tempdir().unwrap();
+    let source = tempdir().unwrap();
+    let (mut doc, mut bin) = triangle();
+    add_motion(&mut doc, &mut bin);
+    let file = source.path().join("one.glb");
+    fs::write(&file, encode(&doc.to_string(), &bin)).unwrap();
+    let packs = Packs::new(home.path().into());
+    let id = packs.stage(&file, Kind::Model).unwrap().info.pack_id;
+    let overrides = serde_json::from_value(json!({"touched":0, "idle":null})).unwrap();
+    assert!(packs.check_model_clips(&id, &overrides).is_err());
+    packs.finish(&id, true).unwrap();
+    packs.check_model_clips(&id, &overrides).unwrap();
+    for invalid in [
+        json!({"idle":1}),
+        json!({"playing":128}),
+        json!({"unknown":0}),
+    ] {
+        assert!(packs
+            .check_model_clips(&id, &serde_json::from_value(invalid).unwrap())
+            .is_err());
+    }
+    let plan = serde_json::to_value(packs.plan(&id, "touched", false).unwrap()).unwrap();
+    assert_eq!(plan["model"]["clips"], json!({}));
+}
+
+impl Packs {
+    pub(crate) fn animated_glb_fixture(&self) -> String {
+        let source = tempdir().unwrap();
+        let (mut doc, mut bin) = triangle();
+        add_motion(&mut doc, &mut bin);
+        let file = source.path().join("motion.glb");
+        fs::write(&file, encode(&doc.to_string(), &bin)).unwrap();
+        let id = self.stage(&file, Kind::Model).unwrap().info.pack_id;
+        self.finish(&id, true).unwrap();
+        id
+    }
+}

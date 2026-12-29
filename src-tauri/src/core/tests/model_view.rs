@@ -115,3 +115,39 @@ fn invalid_overrides_are_rejected_without_touching_files_or_previous_looks() {
         Status::Damaged
     );
 }
+
+#[test]
+fn clip_overrides_survive_restart_and_skip_the_other_pet_and_previous_pack() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(dir.path().into());
+    let id = PetId::Codex;
+    let settings = json!({"packId":FIRST, "clips":{"idle":1,"touched":2,"happy":null}});
+    let first = change(
+        &mut store,
+        id,
+        0,
+        json!({"packId":FIRST,"modelSettings":settings}),
+    )
+    .unwrap();
+    assert!(first
+        .config
+        .pet(PetId::Antigravity)
+        .model_settings
+        .is_none());
+    let reopened = Profiles::open(dir.path().into());
+    let saved = serde_json::to_value(reopened.visual(id).unwrap()).unwrap();
+    assert_eq!(saved["modelSettings"], settings);
+    for map in [json!({"weird":0}), json!({"touched":128})] {
+        assert!(change(
+            &mut store,
+            id,
+            1,
+            json!({"modelSettings":{"packId":FIRST,"clips":map}})
+        )
+        .is_err());
+    }
+    let switched = change(&mut store, id, 1, json!({"packId":OTHER})).unwrap();
+    assert!(switched.config.pet(id).model_settings.is_none());
+    let before = serde_json::to_value(&switched.config.pet(id).previous_look).unwrap();
+    assert_eq!(before["modelSettings"], settings);
+}
