@@ -6,7 +6,7 @@ import { defaultDialogue, type Behavior, type Library, type Scene } from '../stu
 import { resolveBehavior, sceneHistory, type Cue, type WindowCue } from '../studio/scenes'
 import { inbox, opportunity, ruleHistory, type Opportunity } from './opportunity'
 import { forScene, idleInterval, selectRule, type RuntimeRules } from './rules'
-import { beatAt, type SingleSequence } from './single'
+import { beatAt, validReference, type ActionRef, type SingleSequence } from './single'
 import { useEnvironment, type SceneEnvironment } from './environment'
 
 export interface SceneContent {
@@ -25,6 +25,7 @@ export interface SceneTarget {
 
 export interface Playback {
   api?: SceneContent
+  lineAction?: (pet: Profile, key: ActionRef) => Promise<SingleSequence | undefined>
   speech: Pick<Speech, 'phase' | 'line' | 'stopLine'>
   voiceRevision: number
   muted: boolean
@@ -133,7 +134,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       elapsedMs, alone: targets.filter(t => t.open && t.pet.enabled).length <= 1,
     }, env, current) : undefined
     if (!current() || (configured.length && !selection)) return
-    const sequence = selection?.target
+    let sequence = selection?.target
     const scriptedText = sequence?.beats.some(b => b.message)
     const { member } = event
     const { api, libraryId, pet } = slot
@@ -157,9 +158,16 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       env.cancel(slot.idle)
       slot.idleMs = 0
     }
+    const pending = slot.history.prepare(lines, scene, sequence ? { ...rule, action: sequence.actionId } : rule, env.now(), env.random)
+    if (!pending) return
+    const key = pending.choice.line?.action
+    if (!sequence && !rule.action && context.lineAction && key && validReference(key)) {
+      sequence = await context.lineAction(pet, key).catch(() => undefined)
+      if (!current()) return
+    }
     const shown = env.now()
     if (selection && !selection.commit(shown)) return
-    const chosen = slot.history.choose(lines, scene, sequence ? { ...rule, action: sequence.actionId } : rule, shown, env.random)
+    const chosen = pending.commit(shown)
     if (!chosen) return
     const { line, message, action } = chosen
     if (sequence) {

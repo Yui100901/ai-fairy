@@ -7,7 +7,7 @@ use tauri::{State, WebviewWindow};
 
 pub(super) fn reference<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let name = String::deserialize(d)?;
-    crate::packs::catalog::shortcut_key(&name).map_err(serde::de::Error::custom)?;
+    crate::packs::catalog::action_reference(&name).map_err(serde::de::Error::custom)?;
     Ok(name)
 }
 

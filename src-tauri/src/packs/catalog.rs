@@ -311,11 +311,11 @@ fn digest(bytes: &[u8]) -> String {
     hash
 }
 
-pub(crate) fn shortcut_key(key: &str) -> Result<(&str, &str), String> {
+pub(crate) fn action_reference(key: &str) -> Result<(&str, &str), String> {
     let (source, action) = key.split_once('/').ok_or("需要指定动作来源")?;
     valid_source_id(source)?;
     if !super::bindings::action_id(action) {
-        return Err("快捷动作编号无效".into());
+        return Err("动作编号无效".into());
     }
     Ok((source, action))
 }

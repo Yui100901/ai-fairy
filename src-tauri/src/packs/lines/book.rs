@@ -150,7 +150,9 @@ impl Book {
                 || line.text.chars().count() > 200
                 || line.text.chars().any(|c| c.is_control() && c != '\n')
                 || !importers::valid_name(&line.text)
-                || line.action.as_deref().is_some_and(|a| !valid_action(a))
+                || line.action.as_deref().is_some_and(|a| {
+                    !valid_action(a) && crate::packs::catalog::action_reference(a).is_err()
+                })
                 || line.priority > 100
                 || !(1..=100).contains(&line.weight)
                 || line.cooldown > 3600

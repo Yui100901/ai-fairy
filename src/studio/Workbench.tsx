@@ -196,7 +196,10 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   const framePreview = page === 0 && framing && !!sourcePack?.model
   const mappingProblem = shelf.loading ? undefined : mappingError(look, sourcePack?.model, work.modelSettings)
   const lookName = work.packId ? sourcePack?.displayName ?? '本地形象' : builtins[work.appearance]
-  const action = play?.action ?? (line ? line.action ?? sceneAction[line.scene] : 'idle')
+  const atom = !play && line?.action ? shelf.atoms?.get(line.action) : undefined
+  const action = play?.action ?? atom?.actionId ?? (line ?
+    (line.action && Object.hasOwn(actions, line.action) ? line.action : sceneAction[line.scene]) : 'idle')
+  const actionName = atom?.name ?? actions[action]
   const saved = studio.works.find(item => item.id === work.id)
   const changed = JSON.stringify(initial ?? blank(work.id)) !== JSON.stringify(work)
   const conflict = JSON.stringify(initial) !== JSON.stringify(saved)
@@ -302,16 +305,16 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
           <div className={'fs-scene ' + work.appearance}>
             <div className="sky"><i /><i /><i /><i /></div>
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
-            <div className="fs-visual" role="img" aria-label={lookName + ' · ' + actions[action]}>
+            <div className="fs-visual" role="img" aria-label={lookName + ' · ' + actionName}>
               <Fairy {...model.display} target={'work/' + work.id} appearance={work.appearance} pose={actionPose(action)} packId={work.packId}
                 modelSettings={sourcePack && (framePreview || play)
                   ? { ...(work.modelSettings?.packId === sourcePack.packId ? work.modelSettings : {}),
                     packId: sourcePack.packId, mode: '3d', previewClip: play?.previewClip }
                   : work.modelSettings}
-                action={action} size={126} />
+                action={action} sourceId={atom?.sourceId} size={126} />
             </div>
             <strong>{work.name.trim() || '未命名作品'}</strong>
-            <span>{lookName} · {line && scenes[line.scene] + ' / '}{actions[action]}</span>
+            <span>{lookName} · {line && scenes[line.scene] + ' / '}{actionName}</span>
           </div>
           <label>目标精灵<select aria-label="目标精灵" value={pet?.id ?? ''}
             onChange={event => { setTarget(event.target.value); setStatus(undefined) }}>
