@@ -154,10 +154,10 @@ export function QuotaPanel({ pets, api, epochs, routing, loading, muted, quiet: 
     else historyFor()
     previous.current = codex
   }, [codex, api, loading])
-  if (!api || !pets.length) return null
-  const runtimes = routing?.active ?? [...new Set(pets.map(p => p.runtime).filter(isBuiltin))]
+
+  const runtimes = !api || !pets.length ? [] : routing?.active ?? [...new Set(pets.map(p => p.runtime).filter(isBuiltin))]
   return <section className={'balance-panel' + (routing ? ' automatic' : '')} aria-label="官方额度">
-    {routing && <QuotaSettings routing={routing} pets={pets} />}
+    {routing && <QuotaSettings routing={routing} />}
     <div className="balance-heading">
     <div className="balance-line">
       <h2>官方额度</h2>
@@ -166,11 +166,12 @@ export function QuotaPanel({ pets, api, epochs, routing, loading, muted, quiet: 
         onQuiet?.(e.target.checked)
       }} />本次勿扰</label>
     </div>
-    <p>{routing ? '可见时每 5 分钟刷新，Claude Code 每 30 秒检查本地状态。' : '启用后通过本机官方运行时联网查询，窗口可见时每 5 分钟刷新。'}剩余 20%、10% 和用尽时提醒。</p>
+    {!api || !pets.length ? <p>{!api ? '桌面版可查看官方额度。' : '启用精灵后可查看额度。'}本次勿扰会暂停自动提醒与朗读。</p>
+      : <p>{routing ? '可见时每 5 分钟刷新，Claude Code 每 30 秒检查本地状态。' : '启用后通过本机官方运行时联网查询，窗口可见时每 5 分钟刷新。'}剩余 20%、10% 和用尽时提醒。</p>}
     {runtimes.includes('codex') && <p>Codex 的最近一次通用额度会在本机保留 24 小时，仅在确认同一账号后显示。停用即清除。</p>}
     </div>
     <div className="balance-grid">
-      {runtimes.map(runtime => {
+      {api && runtimes.map(runtime => {
         const bound = assigned(runtime)
         return <Source key={binding(runtime) + '/' + routing?.epoch} routing={routing} runtime={runtime} pets={bound} api={api}
           {...callbacks} muted={muted || quiet} />

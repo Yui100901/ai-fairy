@@ -5,8 +5,7 @@ import { ChatPanel } from '../panels/chat/ChatPanel'
 import type { ChatApi } from '../panels/chat/api'
 import { defaults, petLabel } from '../profiles/model'
 import type { Transcript, VoiceApi } from './api'
-import { useAddressing } from './AddressEntry'
-import { useMicrophone } from './useMicrophone'
+import { AddressSettings, useAddressPreferences } from './AddressEntry'
 
 beforeEach(() => {
   Object.assign(HTMLDialogElement.prototype, {
@@ -30,6 +29,11 @@ const press = async (name = '按住点名') => act(async () => {
 const release = async () => act(async () => { fireEvent.pointerUp(window, { pointerId: 8 }) })
 const record = async () => { await press(); await release() }
 
+function WithSettings(props: React.ComponentProps<typeof ChatPanel>) {
+  const addressPrefs = useAddressPreferences()
+  return <><AddressSettings preferences={addressPrefs} /><ChatPanel {...props} addressPrefs={addressPrefs} /></>
+}
+
 function mount(transcript: Transcript, roster = defaults().pets) {
   const api = {
     send: vi.fn<ChatApi['send']>(async () => {}),
@@ -42,7 +46,7 @@ function mount(transcript: Transcript, roster = defaults().pets) {
     pets, voice: { start }, api, focus: { petId: pets[1]!.id, serial: 1 },
     enabled: { codex: true, antigravity: true }, onClose: vi.fn(),
   }
-  return { ...render(<ChatPanel {...props} />), api, props, start, finish }
+  return { ...render(<WithSettings {...props} />), api, props, start, finish }
 }
 
 it('uses the original tab only as a lease and submits exactly once after explicit review', async () => {
@@ -80,11 +84,12 @@ it('retains single-pet dictation and does not overwrite a pre-existing typed dra
 })
 
 it('persists only the opt-in and aliases and requires an avatar for duplicate normalized names', async () => {
+  localStorage.setItem('ai-fairy:voice-address:v2', JSON.stringify({
+    enabled: false, aliases: { codex: 'ＦＯＸ', antigravity: 'fox' },
+  }))
   const ui = mount('FOX，问候')
   toggle()
-  fireEvent.click(screen.getByText('点名别名'))
-  write('小白 · Codex 的别名', 'ＦＯＸ')
-  write('星星 · Antigravity 的别名', 'fox')
+  expect(screen.queryByText('点名别名')).toBeNull()
   expect(screen.getByText(/重名需选择头像/)).toBeTruthy()
   ui.unmount()
   const { api } = mount('FOX，问候')
@@ -134,14 +139,14 @@ it.each(['rename', 'binding', 'account', 'epoch', 'missing', 'disable', 'runtime
     await record()
     const stale = button('发送给小白')
     if (reason === 'disable') toggle()
-    else if (reason === 'epoch') rerender(<ChatPanel {...props} epochs={{ codex: 2 }} />)
-    else if (reason === 'runtime') rerender(<ChatPanel {...props} enabled={{ antigravity: true }} />)
-    else if (reason === 'missing') rerender(<ChatPanel {...props} pets={props.pets.slice(1)} />)
+    else if (reason === 'epoch') rerender(<WithSettings {...props} epochs={{ codex: 2 }} />)
+    else if (reason === 'runtime') rerender(<WithSettings {...props} enabled={{ antigravity: true }} />)
+    else if (reason === 'missing') rerender(<WithSettings {...props} pets={props.pets.slice(1)} />)
     else {
       const patch = reason === 'rename' ? { name: '新名字' }
         : reason === 'binding' ? { generation: 2 } : { accountRef: 'changed' }
       const pets = props.pets.map(p => p.id === 'codex' ? { ...p, ...patch } : p)
-      rerender(<ChatPanel {...props} pets={pets} />)
+      rerender(<WithSettings {...props} pets={pets} />)
     }
     expect(screen.queryByLabelText('点名正文')).toBeNull()
     fireEvent.click(stale)
@@ -155,7 +160,7 @@ it('ignores a late transcript when a different pet becomes ambiguous during capt
   finish.mockImplementationOnce(() => new Promise(done => { complete = () => done('小白，迟到') }))
   toggle()
   await record()
-  rerender(<ChatPanel {...props} pets={props.pets.map(p => ({ ...p, name: '小白' }))} />)
+  rerender(<WithSettings {...props} pets={props.pets.map(p => ({ ...p, name: '小白' }))} />)
   expect(start.mock.calls[0]![1].aborted).toBe(true)
   await act(async () => complete())
   expect(screen.queryByLabelText('点名正文')).toBeNull()
@@ -179,7 +184,7 @@ it('requires a specific owner for a shared alias and keeps the chosen draft acro
   fireEvent.click(choices.getByText(label))
   expect(input('点名正文').value).toBe('明天见')
   write('点名正文', '明天再见')
-  rerender(<ChatPanel {...props} pets={[...props.pets].reverse()} />)
+  rerender(<WithSettings {...props} pets={[...props.pets].reverse()} />)
   expect(input('点名正文').value).toBe('明天再见')
   await act(async () => { click('发送给' + label) })
   expect(api.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -193,8 +198,7 @@ it('keeps disabled aliases but forgets deleted owners without changing the activ
   const aliases = { [first]: '甲', [second]: '乙' }
   localStorage.setItem(key, JSON.stringify({ enabled: true, aliases }))
   const { result, rerender } = renderHook((roster: typeof twins | undefined) => {
-    const mic = useMicrophone(undefined, false, vi.fn())
-    return useAddressing(twins.slice(1), mic, false, false, undefined, undefined, roster)
+    return useAddressPreferences(roster)
   }, { initialProps: undefined as typeof twins | undefined })
   expect(result.current.settings.aliases).toEqual(aliases)
   rerender([{ ...twins[0]!, enabled: false }, twins[1]!])

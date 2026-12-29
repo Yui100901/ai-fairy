@@ -1,5 +1,10 @@
 import './services.css'
 import './editorTabs.css'
+import { PetQuotaSource, type Routing } from '../panels/quota/routing'
+import type { QuotaApi } from '../quota/api'
+import { DshPanel } from '../diagnostics/DshPanel'
+import { LocalRules, PetGrant, type PetStudio } from '../studio/Modules'
+import type { AddressPreferences } from '../voice/AddressEntry'
 import { TabList, TabPanel } from './Tabs'
 import { CoveredPreviews } from '../appearance/previewVisibility'
 import { PetLifeSettings } from '../social/Settings'
@@ -36,13 +41,18 @@ interface EditorProps {
   speech?: Speech
   group?: Group
   canScaleGroups?: boolean
-  custom?: Partial<Record<Builtin, boolean>>
-  onExecutable?: (appId: Builtin, clear: boolean) => Promise<void>
+  workTarget?: ReactNode
+  routing?: Routing
+  quota?: QuotaApi
+  walletEpoch?: number
+  studio?: PetStudio
+  addressPrefs?: AddressPreferences
   onSave: (pet: Profile, changes: Patch) => Promise<void>
   onClose: () => void
 }
 
-export function Editor({ original, modelSettings, persistent, custom, onExecutable, onSave, onClose,
+export function Editor({ original, modelSettings, persistent, workTarget, routing, quota, walletEpoch,
+  studio, addressPrefs, onSave, onClose,
   tts, ttsApi, speech, group, canScaleGroups, initialPage = 'basic', life }: EditorProps) {
   const prefix = useId() + '-'
   const [page, select] = useState<Page>(initialPage)
@@ -60,18 +70,25 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
   const [independentBusy, lock] = useState(false)
   const [modelDirty, setModelDirty] = useState(false)
   const [base, setBase] = useState(original)
+  // An external change can invalidate the saved look or revoke access while the dialog is open.
+  const current = modelSettings?.snapshot.pets.find(pet => pet.id === original.id) ?? base
   const [draft, setDraft] = useState(original)
-  const [aliasList, setAliasList] = useState(original.aliases?.join('，') ?? '')
+  const [ruleError, setRuleError] = useState('')
+  const [source, selectSource] = useState<string>(routing?.pref.selected[original.id] ?? '')
+  const legacy = addressPrefs?.settings.aliases[original.id]
+  const [initialAliases] = useState(() => [...new Set([...(original.aliases ?? []),
+    ...(legacy ?? '').split(/[,，、;；\n]/u).map(a => a.trim()).filter(Boolean)])].join('，'))
+  const [aliasList, setAliasList] = useState(initialAliases)
   const unlinkedMode = useRef<Profile['mode']>('manual')
   const [saving, setBusy] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [importing, setImporting] = useState(false)
-  const [selecting, setSelecting] = useState(false)
-  const busy = saving || importing || selecting || independentBusy
+  const busy = saving || importing || independentBusy
   const blocked: [Page, string] | undefined = !draft.name.trim() ? ['basic', '请填写昵称']
     : renaming ? ['appearance', '请先保存名称或取消重命名']
     : modelDirty ? ['model', '请先保存或放弃聊天模型修改']
     : lifeDirty ? ['interaction', '请先保存或放弃互动修改']
+    : ruleError ? ['interaction', ruleError]
     : memoryDirty ? ['memory', '请先保存或放弃人设与记忆草稿'] : undefined
   const [previous, setPrevious] = useState(original.previousLook)
   const [available, setAvailable] = useState<string[]>([])
@@ -115,26 +132,22 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
     else if (switching) setResetDisplay(!!draft.modelSettings)
     setDraft(prev => ({ ...prev, ...(switching && { modelSettings: undefined }), ...patch }))
   }
-  const selectProgram = async (clear: boolean) => {
-    if (!onExecutable || busy || draft.app === 'unbound') return
-    setSelecting(true)
-    setMessage('')
-    try { await onExecutable(draft.app, clear) }
-    catch {
-      setMessage(clear ? '未能恢复自动识别，请检查本机配置目录权限。'
-        : '无法设置跟随程序。请选择对应的桌面主程序或 .app，确认配置目录可写。')
-    } finally { setSelecting(false) }
-  }
   const submit = async () => {
     if (busy || blocked) return
     const patch: Patch = {}
     const aliases = [...new Set(aliasList.split(/[,，、]/).map(a => a.trim()).filter(Boolean))]
-    if (aliases.length > 8 || aliases.some(a => Array.from(a).length > 12 || /\p{Cc}/u.test(a))) {
+    const aliasesEdited = aliasList !== initialAliases
+    if (aliasesEdited && (aliases.length > 8 || aliases.some(a => Array.from(a).length > 12 || /\p{Cc}/u.test(a)))) {
       reveal('voice', ref.current?.querySelector<HTMLInputElement>('[name=aliases]'))
       setMessage('最多可设置 8 个别名，每个别名限 12 个可见字符。')
       return
     }
-    if (JSON.stringify(aliases) !== JSON.stringify(original.aliases ?? [])) patch.aliases = aliases
+    if (aliasesEdited && JSON.stringify(aliases) !== JSON.stringify(original.aliases ?? [])) patch.aliases = aliases
+    if (JSON.stringify(draft.behavior ?? {}) !== JSON.stringify(original.behavior ?? {})) patch.behavior = draft.behavior ?? {}
+    if (draft.runtime === 'dsh') {
+      if (!!draft.dshEnabled !== !!original.dshEnabled) patch.dshEnabled = !!draft.dshEnabled
+      if (!!draft.dshBalance !== !!original.dshBalance) patch.dshBalance = !!draft.dshBalance
+    }
     if (original.runtime === 'dsh' && original.runtime !== draft.runtime) {
       patch.dshEnabled = false
       patch.dshBalance = false
@@ -173,6 +186,9 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
     setMessage('')
     try {
       if (Object.keys(patch).length) await onSave(base, patch)
+      // Commit WebView-only choices after the native profile accepted all its changes.
+      if (aliasesEdited && legacy) addressPrefs?.clearLegacy(original.id)
+      if (routing && source !== (routing.pref.selected[original.id] ?? '')) routing.select(original.id, source)
       onClose()
     } catch (reason) {
       setMessage(typeof reason === 'string' ? reason : '未保存。请关闭后重新打开设置，检查是否有更新或写入错误。')
@@ -200,7 +216,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             </section>
             <SizeSettings original={original.scale} group={group} canScaleGroups={canScaleGroups}
               choice={size} change={resize} />
-            {(persistent || draft.runtime !== 'dsh') && <section className="pet-fields">
+            {(persistent || routing || draft.runtime !== 'dsh') && <section className="pet-fields">
               {persistent && <label>关联启动
                 <input type="checkbox" checked={draft.mode === 'follow'} onChange={e => {
                   if (e.target.checked) unlinkedMode.current = draft.mode
@@ -225,16 +241,8 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
                 <p className="follow-note">AI精灵运行时，打开所选桌面软件会召唤这只精灵，检测到软件退出约 15 秒后自动收起。
                   手动召唤的精灵会保留。此设置不改变对话程序或系统登录启动。</p>
               </>}
-              {persistent && draft.mode === 'follow' && draft.app !== 'unbound' && onExecutable &&
-                <details>
-                  <summary>{appNames[draft.app]} · {custom?.[draft.app] ? '已指定主程序' : '自动识别安装位置'}</summary>
-                  <p>非标准安装可选择桌面主程序，macOS 请选择 .app。仅在本机比对路径，不会运行该文件。
-                    此项立即应用于所有跟随 {appNames[draft.app]} 的精灵。</p>
-                  <button type="button" className="edit" onClick={() => void selectProgram(false)}>选择桌面主程序</button>
-                  {custom?.[draft.app] && <button type="button" className="edit"
-                    onClick={() => void selectProgram(true)}>恢复自动识别</button>}
-                </details>}
-              {draft.runtime !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
+              {routing && <PetQuotaSource routing={routing} pet={draft} value={source} change={selectSource} />}
+              {(draft.runtime !== 'dsh' || (source && source !== 'off')) && <label>额度提醒<input type="checkbox" checked={draft.alerts}
                 onChange={e => change({ alerts: e.target.checked })} /></label>}
             </section>}
           </>)}
@@ -275,6 +283,9 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
               </label>
               <p className="follow-note">仅官方聊天跟随此程序。更改后请用底部「保存」确认。</p>
             </section>
+            {persistent && draft.runtime === 'dsh' && <DshPanel key={walletEpoch} profile={draft}
+              change={change} api={quota} canQuery={active === 'model' && current.generation === base.generation &&
+                current.runtime === 'dsh' && !!current.dshEnabled && !!current.dshBalance} />}
             {modelSettings && <PetModel settings={modelSettings} pet={base} grouped={grouped}
               onDirty={setModelDirty} lock={lock} saved={setBase} />}
           </>)}
@@ -283,6 +294,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             <section className="pet-fields">
               <label>语音别名<input name="aliases" placeholder="用逗号分隔，最多 8 个" value={aliasList}
                 onChange={event => { setAliasList(event.target.value); setMessage('') }} /></label>
+              {legacy && <p className="follow-note">已包含原有本机点名别名。修改此栏并保存后，将统一使用这只精灵的语音别名。</p>}
               {!tts && <label>离线朗读音色
                 <select value={draft.voice} onChange={e => change({ voice: e.target.value })}>
                   <option value="">自动选择本机音色</option>
@@ -293,18 +305,22 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
               </label>}
               {!tts && <p>{voices.length ? '只使用系统标记为本机的音色。' : '暂无本机音色，可继续使用文字。'}</p>}
             </section>
+            {studio && <PetGrant pet={base} edit={studio.edit} onBusy={lock} saved={setBase} />}
             {tts && <PetSpeech config={tts} pet={draft} speech={speech} network={!!ttsApi}
               visible={active === 'voice'} grouped={grouped} change={tts => change({ tts })} />}
           </>)}
 
-          {panel('interaction', <>
+          {panel('interaction', <CoveredPreviews.Provider value={active !== 'interaction'}>
             <Shortcuts expanded value={draft.shortcuts} onChange={shortcuts => change({ shortcuts })} disabled={busy} />
             {life && !life.value && (life.failed
               ? <button type="button" className="edit" onClick={() => void life.refresh()}>重试读取桌面互动</button>
               : <p role="status">正在读取互动偏好…</p>)}
-            {life && preferences && <PetLifeSettings pet={base} value={preferences} readOnly={!life.value}
+            {life && preferences && <PetLifeSettings pet={current} value={preferences} readOnly={!life.value}
               save={life.save} onDirty={setLifeDirty} onBusy={lock} />}
-          </>)}
+            {workTarget}
+            {studio && <LocalRules pet={draft} original={original} {...studio}
+              change={behavior => change({ behavior })} onError={setRuleError} />}
+          </CoveredPreviews.Provider>)}
 
           {modelSettings && panel('memory', <PrivateEditor embedded petId={base.id} preview={modelSettings.preview}
             onDirty={setMemoryDirty} onBusy={lock} />)}
@@ -317,7 +333,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
               {active !== blocked[0] && <button type="button" disabled={busy}
                 onClick={() => reveal(blocked[0])}>前往{pages.find(([id]) => id === blocked[0])?.[1]}</button>}
             </> : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
-            <button type="submit" disabled={busy || !!blocked}>{selecting ? '选择中…' : busy ? '保存中…' : '保存'}</button>
+            <button type="submit" disabled={busy || !!blocked}>{busy ? '保存中…' : '保存'}</button>
           </div>
         </footer>
       </form>

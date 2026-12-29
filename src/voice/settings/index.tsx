@@ -167,7 +167,7 @@ function Manager({ config, pets, api, speech, save, readOnly }: Props) {
             onClick={() => edit({ page: 'service', service: initialService(kind) })}>新增{kinds[kind]}</button>)}
           {api && <span>{config.services.length} / {serviceLimit} 个服务</span>}
         </div>
-        {api && <p>同一类型可添加多个服务。在「我的精灵 → 设置 → 朗读设置」中为单只精灵指定服务。</p>}
+        {api && <p>同一类型可添加多个服务。在「我的精灵 → 设置 → 语音」中为单只精灵指定服务。</p>}
         <p>仅在点击朗读或试听时合成。语音服务与对话账号、离线转写相互独立。</p>
         {api && full && <p className="tts-warning">已达到 {serviceLimit} 个语音服务的上限，含系统语音。</p>}
         {!config.services.some(s => s.enabled) ? <p className="tts-warning">没有启用的服务，可以继续文字聊天。</p>

@@ -7,14 +7,7 @@
   font-size: 13px;
   color: #52657c;
 }
-.address-entry label { display: flex; align-items: center; gap: 5px; }
-.address-entry input { accent-color: var(--accent); }
-.address-entry details { cursor: pointer; color: var(--accent); }
-.address-entry details[open] { flex-basis: 100%; order: 1; }
-.address-entry details div { display: grid; gap: 6px; margin-top: 6px; max-height: 120px; overflow-y: auto; }
-.address-entry details label { justify-content: space-between; }
-.address-entry details input { width: 50%; }
-.address-entry details input, .address-review textarea {
+.address-review textarea {
   border: 1px solid #d9deea;
   border-radius: 10px;
   padding: 6px;

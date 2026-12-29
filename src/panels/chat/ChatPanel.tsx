@@ -11,7 +11,7 @@ import { History } from './History'
 import type { VoiceApi } from '../../voice/api'
 import { useMicrophone, type Microphone } from '../../voice/useMicrophone'
 import { useSpeech, type Speech } from '../../voice/speech'
-import { AddressDraft, AddressEntry, useAddressing } from '../../voice/AddressEntry'
+import { AddressDraft, AddressEntry, useAddressing, type AddressPreferences } from '../../voice/AddressEntry'
 import { VoiceButton, VoiceStatus } from '../../voice/VoiceControls'
 import './chat.css'
 
@@ -34,6 +34,7 @@ interface AudioControls {
 }
 
 interface Props extends Controls {
+  addressPrefs?: AddressPreferences
   speech?: Speech
   voice?: VoiceApi
   quiet?: boolean
@@ -57,7 +58,7 @@ function Standalone(props: Props) {
 }
 
 function Dialog({
-  pets, focus, onClose, onSelect, api, enabled, epochs, voice, speech, onRecording, ...controls
+  pets, focus, onClose, onSelect, api, enabled, epochs, voice, speech, onRecording, addressPrefs, ...controls
 }: Props & { speech: Speech }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [selection, select] = useState<{ origin: Focus; id: PetId }>()
@@ -75,8 +76,7 @@ function Dialog({
   const open = !!active
   const mic = useMicrophone(voice, open, speech.interrupt, onRecording)
   const { stopChat } = speech
-  const address = useAddressing(pets, mic, open, !!api, epochs, enabled,
-    controls.modelSettings?.readOnly ? undefined : controls.modelSettings?.snapshot.pets)
+  const address = useAddressing(pets, mic, open, !!api, addressPrefs?.settings ?? { enabled: false, aliases: {} }, epochs, enabled)
   const review = address.review
   const labeled = pets.map(p => ({ ...p, name: petLabel(p, pets) }))
   const routes = pets.map(p => destination(p, controls.modelSettings?.snapshot.chat))
@@ -135,7 +135,7 @@ function Dialog({
       </div>}
       {open && speech.chatError && <div role="status" className="chat-notice">{speech.chatError}</div>}
       <VoiceStatus mic={mic} />
-      {active && mic.available && <AddressEntry active={active} mic={mic} address={address} pets={pets} />}
+      {active && mic.available && <AddressEntry active={active} mic={mic} address={address} />}
       {pets.map((pet, index) => {
         const route = routes[index]!
         const { target, kind } = route

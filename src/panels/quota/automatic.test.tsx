@@ -21,6 +21,10 @@ class Bus {
   close() { Bus.all.delete(this) }
 }
 beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
   vi.useFakeTimers()
   vi.setSystemTime(1_800_000_000_000)
   vi.stubGlobal('BroadcastChannel', Bus)
@@ -42,6 +46,12 @@ const sample = (runtime: SourceId, remaining = 62, resetAt: number | null = null
 const home = () => fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
 const alerts = () => fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
 const card = (name = '小白') => within(screen.getByRole('article', { name }))
+function sourceField(name: string) {
+  home()
+  fireEvent.click(card(name).getByLabelText('设置' + name))
+  return screen.getByLabelText(name + '的额度来源') as HTMLSelectElement
+}
+const saveSource = () => fireEvent.click(within(screen.getByRole('dialog')).getByText('保存'))
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 function host(ids: SourceId[], open: PetId[] = []) {
   const read = vi.fn<QuotaApi['read']>(async id => sample(id))
@@ -89,9 +99,8 @@ it('retains a per-pet source and the global off switch, and never falls back to 
   const ui = render(<Workbench host={desktop} />)
   await tick()
   for (const name of ['星星', '小白']) {
-    alerts()
-    fireEvent.change(screen.getByLabelText(name + '的额度来源'), { target: { value: 'glm' } })
-    home()
+    fireEvent.change(sourceField(name), { target: { value: 'glm' } })
+    saveSource()
     expect(card(name).getByText('49%')).toBeTruthy()
     expect(card(name).queryByText('89%')).toBeNull()
   }
@@ -105,7 +114,10 @@ it('retains a per-pet source and the global off switch, and never falls back to 
   await tick()
   expect(read).not.toHaveBeenCalled()
   alerts()
-  expect((screen.getByLabelText('小白的额度来源') as HTMLSelectElement).value).toBe('glm')
+  expect(screen.queryByLabelText('小白的额度来源')).toBeNull()
+  expect(sourceField('小白').value).toBe('glm')
+  fireEvent.click(screen.getByLabelText('关闭设置'))
+  alerts()
   fireEvent.click(screen.getByLabelText('智谱 GLM'))
   await tick()
   expect(read.mock.calls).toEqual([['glm']])
@@ -195,8 +207,9 @@ it('keeps wallet values private to DSH and only queries after separate plugin pe
   expect(read.mock.calls).toEqual([['dsh']])
   expect(card('小鲸').getByText('24.5 CNY')).toBeTruthy()
   expect(card().queryByText('24.5 CNY')).toBeNull()
+  expect(within(sourceField('小白')).queryByText('DSH')).toBeNull()
+  fireEvent.click(screen.getByLabelText('关闭设置'))
   alerts()
-  expect(within(screen.getByLabelText('小白的额度来源')).queryByText('DSH')).toBeNull()
   third.dshBalance = false
   await act(async () => notify())
   expect(screen.queryByText('24.5 CNY')).toBeNull()
@@ -226,8 +239,8 @@ it('isolates two DSH profiles sharing a look and persists an explicit source for
   expect(card('甲').getByText('30 CNY')).toBeTruthy()
   expect(card('乙').queryByText('30 CNY')).toBeNull()
   expect(card('丙').queryByText('62%')).toBeNull()
-  alerts()
-  fireEvent.change(screen.getByLabelText('丙的额度来源'), { target: { value: 'codex' } })
+  fireEvent.change(sourceField('丙'), { target: { value: 'codex' } })
+  saveSource()
   await tick()
   home()
   expect(card('丙').getByText('62%')).toBeTruthy()

@@ -18,12 +18,11 @@ import type { Run } from './LineAudio'
 import { actions, defaultDialogue, lookKey, newId, scenes, voiceModes, type Dialogue, type Grant,
   type Studio, type StudioApi, type StudioEdit, type Work } from './model'
 import { actionPose, sceneAction } from './scenes'
-import { ApplyPersona, LocalRules, PublicEditor, moduleError, type PatchPet } from './Modules'
+import { ApplyPersona, PublicEditor, moduleError } from './Modules'
 import './studio.css'
 
 interface Props {
   create?: (value: CreatePet) => Promise<Profile>
-  patch?: PatchPet
   studio: Studio
   pets: Profile[]
   api?: StudioApi
@@ -67,10 +66,8 @@ function Ask({ question, yes, proceed, cancel }: Question & { cancel: () => void
 }
 
 type Choices = { grant?: Grant; dialogue?: boolean; details?: boolean; behavior?: boolean }
-function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, create, patch, studio }: {
+function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create }: {
   create?: () => void
-  patch?: PatchPet
-  studio: Studio
   work: Work
   pet?: Profile
   shelf: Shelf
@@ -78,7 +75,6 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, crea
   tts: TtsConfig
   disabled: boolean
   apply: (summon: boolean, choices: Choices) => void
-  revoke: () => void
   run: Run
 }) {
   const [allow, setAllow] = useState(false)
@@ -117,8 +113,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, crea
       <label className="fs-check"><input type="checkbox" checked={behavior} onChange={e => setBehavior(e.target.checked)} />
         同时应用行为 · {work.behavior ? '以作品预设替换本机覆盖' : '清除本机覆盖，恢复继承'}</label>
     </> : <p>从左侧选择要更新的精灵。临时分身随原件同步。</p>}
-    {pet?.grant && <div className="fs-row"><span>当前已授权自动联网。替换台词时将重置，库或服务变更后失效。</span>
-      <button onClick={revoke}>撤销当前授权</button></div>}
+    {pet?.grant && <p>当前已授权自动联网。替换台词时将重置，库或服务变更后失效。可在精灵卡片的「设置 → 语音」撤销授权。</p>}
     {pet && usesTts && error && <p className="fs-warning">{error}</p>}
     {dialogue && network && <div className="fs-confirm">
       <Destination service={service} />
@@ -134,8 +129,6 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, crea
     </div>
     <div className="fs-separator" />
     {pet && work.persona && !disabled && <ApplyPersona run={run} pet={pet} persona={work.persona} />}
-    {pet && api && patch && <LocalRules key={studio.revision} pet={pet} studio={studio} patch={patch} run={run} api={api}
-      inherited={shelf.packs.find(p => p.packId === pet.packId)?.behavior} />}
     <strong>导出素材</strong>
     {pack && !selected?.model && <p>分享清单 · {files.join('、')}</p>}
     <p>{selected?.model ? '含三维模型的形象包不自动分享，可单独导出台词库。'
@@ -152,7 +145,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, revoke, run, crea
   </>
 }
 
-export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech, tts, ttsApi, edit, summon, close }: Props) {
+export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, edit, summon, close }: Props) {
   const dialog = useModal()
   const body = useRef<HTMLDivElement>(null)
   const [initial, setInitial] = useState<Work | undefined>(studio.works[0])
@@ -409,19 +402,14 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
               <LibraryEditor shelf={shelf} confirm={confirm} api={api} pet={pet} speech={speech}
                 tts={tts} ttsApi={ttsApi} run={run} generating={setGenerating} />
             </> : page === 3 ? <PublicEditor work={work} patch={patch} book={shelf.book} /> :
-              <Deploy studio={studio} patch={patchPet} create={create && (() => run(async () => {
+              <Deploy create={create && (() => run(async () => {
                 const created = await create({ name: work.name, appearance: work.appearance, packId: work.packId,
                   workId: work.id, studioRevision: studio.revision })
                 setTarget(created.id)
                 return '已新建 ' + created.name + ' · ' + shortId(created.id) + '。'
               }))} key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
               work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
-              apply={apply} run={run} revoke={() => {
-                if (pet) run(async () => {
-                  await edit({ type: 'revoke', petId: pet.id, revision: pet.revision })
-                  return '已撤销自动联网授权。'
-                })
-              }} />}
+              apply={apply} run={run} />}
           </div>
         </div>
       </div>

@@ -122,7 +122,7 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
       {client.id === 'dsh' && report?.dsh?.balancePlugin && !report.dsh.accountProvider &&
         <p>已检测到余额插件。当前供应商不支持 DeepSeek 钱包。</p>}
       {client.id === 'dsh' && report?.dsh?.balancePlugin && report.dsh.accountProvider && report.quota === 'untested' &&
-        <p>已检测到余额插件和 DeepSeek 账户服务。请在第三只精灵设置中允许并手动查询余额。</p>}
+        <p>已检测到余额插件和 DeepSeek 账户服务。请在相应精灵的「设置 → 模型」中授权查询余额。</p>}
       {report?.cli === 'missing' && <p>未发现兼容的本机程序。请检查安装位置，或手动选择运行时。</p>}
       {report?.cli === 'selectionMissing' && <p>已暂停查询。请重选程序或恢复自动查找。</p>}
       {report?.login === 'signedOut' && <p>此运行时未识别到有效登录。请确认官方应用的账号和本机环境。</p>}

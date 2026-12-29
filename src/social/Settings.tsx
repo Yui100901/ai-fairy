@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { petLabel, type Profile } from '../profiles/model'
 import { AnchorEditor } from './AnchorEditor'
-import { abilityFor, standard, type Config, type Preferences, type Settings } from './model'
+import { abilityFor, currentAbility, standard, type Ability, type Config, type Preferences, type Settings } from './model'
 import './settings.css'
 
 interface Props {
@@ -103,11 +103,10 @@ function Partners({ pets, source, value, run }: {
   </>
 }
 
-function PetPreferenceFields({ pref, update, desktopRhythm, picker, children }: {
+function PetPreferenceFields({ pref, update, desktopRhythm, children }: {
   pref: Preferences
   update(patch: Partial<Preferences>): void
   desktopRhythm?: boolean
-  picker?: ReactNode
   children?: ReactNode
 }) {
   function toggles(...keys: (keyof typeof labels)[]) {
@@ -120,7 +119,7 @@ function PetPreferenceFields({ pref, update, desktopRhythm, picker, children }: 
   }
   return <>
     <div className="life-row life-divider">
-      {picker ?? <h4>自主活动与伙伴</h4>}
+      <h4>自主活动与伙伴</h4>
       <label>性格<select value={pref.temperament} onChange={e =>
         update({ temperament: e.target.value as Preferences['temperament'] })}>
         <option value="calm">沉稳</option><option value="playful">活泼好玩</option>
@@ -154,34 +153,46 @@ export function PetLifeSettings(props: PetLifeProps) {
   return <PetLifeEditor key={props.pet.id} {...props} />
 }
 
+function changed<T extends object>(original: T, next: T) {
+  return (Object.keys(next) as (keyof T)[]).some(k => original[k] !== next[k]) ? next : undefined
+}
+
 function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeProps) {
-  const [draft, setDraft] = useState<{ revision: number; pref: Preferences }>()
+  const [draft, setDraft] = useState<{ revision: number; pref?: Preferences; ability?: Ability }>()
+  const [editing, edit] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const { config } = value
   const original = config.pets[pet.id] ?? standard
   const pref = draft?.pref ?? original
+  const ability = draft?.ability ?? config.abilities[pet.id] ?? abilityFor(pet)
   const dirty = !!draft
-  const conflict = dirty && draft.revision !== config.revision
+  const changedLook = !!draft?.ability && draft.ability.look !== (pet.packId ?? pet.appearance)
+  const conflict = dirty && (draft.revision !== config.revision || changedLook)
+  const invalidNode = !!draft?.ability && new TextEncoder().encode(draft.ability.node).length > 96
   useEffect(() => { onDirty(dirty) }, [onDirty, dirty])
 
-  function update(patch: Partial<Preferences>) {
+  function update(next: Preferences, point?: Ability) {
     if (busy || readOnly || conflict) return
     setNotice('')
     setError('')
-    const next = { ...pref, ...patch }
-    const changed = (Object.keys(standard) as (keyof Preferences)[]).some(k => next[k] !== original[k])
-    setDraft(changed ? { revision: config.revision, pref: next } : undefined)
+    const updated = changed(original, next)
+    const anchor = point && changed(currentAbility(config, pet), point)
+    setDraft(updated || anchor ? { revision: config.revision, pref: updated, ability: anchor } : undefined)
   }
 
   async function apply() {
-    if (!draft || busy || readOnly || conflict) return
+    if (!draft || busy || readOnly || conflict || invalidNode) return
     setBusy(true)
     onBusy(true)
     setError('')
     try {
-      await save({ ...config, pets: { ...config.pets, [pet.id]: draft.pref } })
+      await save({
+        ...config,
+        pets: draft.pref ? { ...config.pets, [pet.id]: draft.pref } : config.pets,
+        abilities: draft.ability ? { ...config.abilities, [pet.id]: draft.ability } : config.abilities,
+      })
       setDraft(undefined)
       setNotice('已保存互动偏好')
     } catch {
@@ -194,13 +205,23 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
 
   return <section className="life-settings pet-life-settings" aria-label="互动偏好">
     <h3>互动偏好</h3>
-    <p>仅修改这只精灵的互动偏好，请在此单独保存。底部的「保存」只处理其他设置。</p>
+    <p>点击「保存互动偏好」，一并保存这只精灵的偏好、形象能力与接点。底部的「保存」只处理其他设置。</p>
     {config.mode === 'off' && <p>小屋已关闭社交，伙伴互动和自主散步暂时停用，仍可开启与你的互动。</p>}
     <fieldset disabled={busy || readOnly || conflict}>
-      <PetPreferenceFields pref={pref} update={update} desktopRhythm={value.desktopRhythm} />
+      <PetPreferenceFields pref={pref} update={patch => update({ ...pref, ...patch }, draft?.ability)}
+        desktopRhythm={value.desktopRhythm}>
+        <button type="button" aria-expanded={editing} onClick={() => edit(!editing)}>
+          {editing ? '收起形象能力与接点' : '编辑形象能力与接点'}
+        </button>
+        {editing && <>
+          <p>接点以已保存的形象为准。如需换装，请先保存新形象，再重新标注接点。</p>
+          <AnchorEditor pet={pet} value={ability} change={point => update(pref, point)} />
+        </>}
+      </PetPreferenceFields>
     </fieldset>
+    {invalidNode && <p role="alert">三维节点名最多可用 96 个 UTF-8 字节，请展开「形象能力与接点」修改。</p>}
     <div className="life-row life-actions">
-      <button type="button" className="life-save" disabled={!dirty || busy || readOnly || conflict}
+      <button type="button" className="life-save" disabled={!dirty || busy || readOnly || conflict || invalidNode}
         onClick={() => void apply()}>保存互动偏好</button>
       {dirty && <button type="button" disabled={busy}
         onClick={() => { setDraft(undefined); setError('') }}>
@@ -208,26 +229,22 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
       {notice && <span role="status">{notice}</span>}
     </div>
     {conflict && !busy
-      ? <p role="alert">互动设置已在别处更新。请核对草稿并载入最新偏好后再修改。</p>
+      ? <p role="alert">{changedLook ? '形象已切换，无法保存原接点。' : '互动设置已在别处更新。'}请核对草稿并载入最新偏好后再修改。</p>
       : error && <p role="alert">{error}</p>}
   </section>
 }
 
 export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
   const [draft, set] = useState<Config>()
-  const [selected, select] = useState<string>()
-  const [editing, edit] = useState<string>()
+  const [source, selectSource] = useState<string>()
   const [busy, lock] = useState(false)
   const [error, fail] = useState('')
   const [notice, tell] = useState('')
   const config = draft ?? value.config
-  const pet = pets.find(p => p.id === selected) ?? pets[0]
-  const pref = pet && (config.pets[pet.id] ?? standard)
+  const pet = pets.find(p => p.id === source) ?? pets[0]
   const conflict = config.revision !== value.config.revision
-  const invalidNode = pets.find(p => new TextEncoder().encode(config.abilities[p.id]?.node ?? '').length > 96)
   const invalidArea = config.exclusions.some(area => area.length !== 4 ||
     area.some((n, i) => !Number.isFinite(n) || n < 0 || n > 1_000_000 || (i >= 2 && !n)))
-  const invalid = invalidArea || !!invalidNode
   const until = value.config.pauseUntil * 1000
   const [, refresh] = useState(0)
   useEffect(() => {
@@ -243,11 +260,8 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
     clear()
     set({ ...config, ...patch })
   }
-  function update(patch: Partial<Preferences>) {
-    if (pet && pref) change({ pets: { ...config.pets, [pet.id]: { ...pref, ...patch } } })
-  }
   async function apply(action: () => Promise<void>, message: string) {
-    if (busy || conflict || invalid) return
+    if (busy || conflict || invalidArea) return
     lock(true)
     clear()
     try {
@@ -282,36 +296,29 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
           低空搭乘实验</label>
       </div>
       <p>搭乘需要双方许可、匹配的接点和安全路线，默认仅伴飞。</p>
+      <p>要设置单只精灵的性格、互动权限或接点，请前往「我的精灵」，在该精灵卡片的设置中选择「互动」。</p>
       <Exclusions areas={config.exclusions} change={exclusions => change({ exclusions })} />
       {invalidArea && <p role="alert">禁区各项须在 0 至 1,000,000 之间，宽高须大于 0。</p>}
-      {pet && pref && <PetPreferenceFields pref={pref} update={update} desktopRhythm={value.desktopRhythm}
-        picker={
-          <label>精灵偏好<select value={pet.id} onChange={e => { select(e.target.value); edit(undefined) }}>
-            {pets.map(p => <option key={p.id} value={p.id}>{petLabel(p, pets)}</option>)}
-          </select></label>
-        }>
-        <button type="button" aria-expanded={editing === pet.id}
-          onClick={() => edit(editing === pet.id ? undefined : pet.id)}>
-          {editing === pet.id ? '收起形象能力与接点' : '编辑形象能力与接点'}
-        </button>
-        {editing === pet.id && <AnchorEditor key={pet.id + '/' + (pet.packId ?? pet.appearance)}
-          pet={pet} value={config.abilities[pet.id] ?? abilityFor(pet)}
-          change={ability => change({ abilities: { ...config.abilities, [pet.id]: ability } })} />}
-      </PetPreferenceFields>}
       <div className="life-row life-actions">
-        <button type="button" className="life-save" disabled={!draft || invalid || conflict}
+        <button type="button" className="life-save" disabled={!draft || invalidArea || conflict}
           onClick={() => void apply(() => save(config), '已保存互动设置')}>保存互动设置</button>
         {draft && <button type="button" onClick={() => { set(undefined); clear() }}>
           {conflict ? '放弃更改并载入最新设置' : '撤销未保存的更改'}</button>}
         {draft && !conflict && <span>保存后可操作全局暂停和伙伴关系。</span>}
         {notice && <span role="status">{notice}</span>}
       </div>
-      {invalidNode && <p role="alert">{petLabel(invalidNode, pets)} 的三维节点名最多可用 96 个 UTF-8 字节。</p>}
       {conflict && <p role="alert">其他窗口已更新互动设置。当前草稿仍在，请先核对再载入最新设置。</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>
     <fieldset className="life-divider" disabled={busy || !!draft}>
-      <h4>伙伴关系{pet && ' · ' + petLabel(pet, pets)}</h4>
+      <div className="life-row">
+        <h4>伙伴关系</h4>
+        {value.storage && pet && pets.length > 1 && <label>选择精灵
+          <select value={pet.id} onChange={e => selectSource(e.target.value)}>
+            {pets.map(p => <option key={p.id} value={p.id}>{petLabel(p, pets)}</option>)}
+          </select>
+        </label>}
+      </div>
       {!value.storage ? <p>本机关系列表暂不可用，仍可进行基础互动。</p> : pet &&
         <Partners key={pet.id} pets={pets} source={pet} value={value} run={(other, action) =>
           void apply(() => pair(pet.id, other, action), '已更新伙伴关系')} />}

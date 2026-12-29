@@ -68,7 +68,6 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
   } satisfies StudioApi
   const ttsApi = { synthesize: vi.fn(), status: vi.fn(), cancel: vi.fn(async () => {}) }
   const create = vi.fn(async () => ({ ...snapshot.pets[0]!, id: 'pet-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }))
-  const patch = vi.fn(async () => {})
   const close = vi.fn()
   const summon = vi.fn(async () => {})
   const preview = vi.fn()
@@ -89,7 +88,7 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
 
   function Main({ turn }: { turn: number }) {
     const speech = useSpeech(true, config, snapshot.pets, ttsApi)
-    return <FairyStudio key={turn} create={create} patch={patch} api={api} pets={snapshot.pets} studio={snapshot.studio!} edit={async change => {
+    return <FairyStudio key={turn} create={create} api={api} pets={snapshot.pets} studio={snapshot.studio!} edit={async change => {
       const result = await edit(change)
       view.rerender(<Main turn={turn} />)
       return result
@@ -100,7 +99,7 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
   const refresh = () => view.rerender(<Main turn={0} />)
   let turn = 0
   const reopen = async () => act(async () => { view.rerender(<Main turn={++turn} />) })
-  return { api, ttsApi, create, patch, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
+  return { api, ttsApi, create, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
 }
 
 it('keeps camera edits local to a work until save and clears them on replacement', async () => {
@@ -193,8 +192,8 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   await submit('仅应用')
   expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 0,
     dialogue: true, grant: { serviceId: 'demo', revision: 7, libraryId: 'lib-0' } })
-  await submit('撤销当前授权')
-  expect(edit).toHaveBeenLastCalledWith({ type: 'revoke', petId: 'antigravity', revision: 1 })
+  expect(screen.queryByText('撤销当前授权')).toBeNull()
+  expect(screen.getByText(/精灵卡片的「设置 → 语音」撤销授权/)).toBeTruthy()
   expect(summon).not.toHaveBeenCalled()
   await reopen()
   expect(field('作品名称').value).toBe('星月')
@@ -207,7 +206,7 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   await submit('应用并召唤')
   expect(close).toHaveBeenCalledBefore(summon)
   expect(summon).toHaveBeenCalledWith('antigravity')
-  expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 2 })
+  expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 1 })
   expect(ttsApi.synthesize).not.toHaveBeenCalled()
   expect(api.generate).toHaveBeenCalledTimes(1)
 })
@@ -347,7 +346,7 @@ it('stops generation on request, releases unused media and counts shared audio o
 })
 
 it('shares only the public template and copies chosen fields after a separate target-specific review', async () => {
-  const { api, create, edit, patch } = await mount(work, [original])
+  const { api, create, edit } = await mount(work, [original])
   click('人设与行为')
   click('添加公开人设')
   expect(screen.getByText('保存作品').matches(':disabled')).toBe(true)
@@ -382,12 +381,8 @@ it('shares only the public template and copies chosen fields after a separate ta
     petId: 'codex', revision: 17, spaceId: 'local', personaOnly: true, sessionOnly: false,
     edit: { type: 'persona', persona: { ...persona, style: '温和' } },
   })
-  set('行为空闲间隔', '75')
-  await submit('保存单宠行为')
-  expect(patch).toHaveBeenCalledWith('codex', 0, { behavior: { idleSeconds: 75 } })
-  click('全部恢复继承')
-  await submit('保存单宠行为')
-  expect(patch).toHaveBeenLastCalledWith('codex', 0, { behavior: {} })
+  expect(screen.queryByLabelText('行为空闲间隔')).toBeNull()
+  expect(screen.queryByText('保存单宠行为')).toBeNull()
   await submit('导出作品形象包')
   expect(api.exportPack).toHaveBeenCalledWith(pack, pack, {
     persona: { address: '朋友', style: '温和' }, behavior: { idleSeconds: 20, events: { head: { action: 'happy' } } },
