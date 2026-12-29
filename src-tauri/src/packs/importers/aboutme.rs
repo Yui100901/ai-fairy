@@ -111,10 +111,14 @@ pub(super) fn load(root: &Path, pack: &mut PackSpec, data: Value) -> Result<(), 
                 duplicate = true;
                 continue;
             }
-            let Some(name) = pose(&data, &entry) else {
+            // Standard poses keep their original semantics. A specific role
+            // is also reachable by its exact name, never via a category.
+            let standard = pose(&data, &entry);
+            let role = super::super::duet::aboutme(&entry.id);
+            if standard.is_none() && role.is_none() {
                 skipped += 1;
                 continue;
-            };
+            }
             // Distinct animations may describe the same pose. Keep the source
             // order and let normalization coalesce identical frames.
             let asset = format!("pose-{}", pack.assets.len());
@@ -126,12 +130,18 @@ pub(super) fn load(root: &Path, pack: &mut PackSpec, data: Value) -> Result<(), 
                     audio: None,
                 },
             );
-            pack.actions.entry(name.into()).or_default().push(asset);
+            for name in standard.into_iter().chain(role) {
+                pack.actions
+                    .entry(name.into())
+                    .or_default()
+                    .push(asset.clone());
+            }
         }
     }
     if skipped > 0 {
-        pack.warnings
-            .push(format!("有 {skipped} 个动画无法匹配标准动作，已跳过。"));
+        pack.warnings.push(format!(
+            "有 {skipped} 个动画无法匹配标准或双宠动作，已跳过。"
+        ));
     }
     if duplicate {
         pack.warnings

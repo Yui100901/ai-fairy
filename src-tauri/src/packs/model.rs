@@ -71,7 +71,7 @@ pub(super) struct Info {
     pub lines: Option<super::lines::Index>,
 }
 
-use super::{valid_action, BROKEN, MANIFEST, PER_STRIP, STORAGE};
+use super::{duet::flat_action, BROKEN, MANIFEST, PER_STRIP, STORAGE};
 use std::collections::BTreeSet;
 
 impl Asset {
@@ -169,7 +169,7 @@ impl Info {
             || self.model.as_ref().is_some_and(|m| !m.valid())
             || (self.actions.is_empty() && self.model.is_none())
             || (!self.actions.is_empty() && !self.actions.contains_key("idle"))
-            || self.actions.len() > 15
+            || self.actions.len() > 15 + super::duet::SLOTS.len()
             || self.assets.len() > 256
             || self.regions.len() > 2
             || !self.regions.iter().all(Region::valid)
@@ -190,7 +190,7 @@ impl Info {
         let mut used = BTreeSet::new();
         for (action, pool) in &self.actions {
             let mut members = BTreeSet::new();
-            if !valid_action(action)
+            if !flat_action(action)
                 || pool.is_empty()
                 || pool.len() > 256
                 || pool

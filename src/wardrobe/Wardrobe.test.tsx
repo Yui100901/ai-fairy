@@ -544,3 +544,17 @@ it('previews a mixed pack in its preferred mode and switches locally without cha
   expect(choose).not.toHaveBeenCalled()
   expect(native.invoke.mock.calls.some(([name]) => name === 'commit_pack')).toBe(false)
 })
+
+it('separates duet slots from standard action counts and previews exact material', async () => {
+  native.invoke.mockResolvedValueOnce([{
+    ...item, actions: ['idle', 'duet-snack'], counts: { idle: 1, 'duet-snack': 1 },
+  }])
+  render(<Wardrobe packId="one" choose={choose} />)
+  const picker = await screen.findByLabelText('预览动作') as HTMLSelectElement
+  expect(screen.getByText(/1 \/ 15 个动作 · 双宠动作 1 项/)).toBeTruthy()
+  expect(picker.options).toHaveLength(16)
+  fireEvent.change(picker, { target: { value: 'duet-snack' } })
+  await screen.findByLabelText('偷吃零食被抓住预览')
+  expect(native.invoke).toHaveBeenCalledWith('resolve_pack_action', { packId: 'one', action: 'duet-snack' })
+  expect(native.invoke).not.toHaveBeenCalledWith('read_pack_media', expect.anything())
+})

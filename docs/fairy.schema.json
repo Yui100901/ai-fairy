@@ -63,7 +63,13 @@
       "propertyNames": {
         "enum": [
           "idle", "happy", "tired", "sleep", "listening", "thinking", "talking", "touched",
-          "moving", "dragging", "playing", "low", "empty", "done", "restored"
+          "moving", "dragging", "playing", "low", "empty", "done", "restored",
+          "duet-give", "duet-open", "duet-photo", "duet-wave", "duet-rain",
+          "duet-umbrella", "duet-snack", "duet-startle", "duet-fold", "duet-launch",
+          "duet-grind", "duet-smell", "duet-light", "duet-yawn", "duet-doze",
+          "duet-bubbles", "duet-cube", "duet-violin", "duet-beat", "duet-dinner",
+          "duet-flower", "duet-shy", "duet-work", "duet-stretch", "duet-party",
+          "duet-lantern"
         ]
       },
       "additionalProperties": {

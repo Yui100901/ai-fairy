@@ -12,8 +12,9 @@ mod v2;
 
 use super::{
     decode::{child, not_link, Sheet},
+    duet::flat_action,
     spec::{PackSpec, Source},
-    valid_action, Kind, Region,
+    Kind, Region,
 };
 use manifest::{info, text};
 pub(super) use manifest::{metadata, unique_json};
@@ -82,7 +83,7 @@ fn validate(mut pack: PackSpec) -> Result<PackSpec, String> {
     }
     let mut used = BTreeSet::new();
     for (action, pool) in &mut pack.actions {
-        if !valid_action(action) || !(1..=LIMIT).contains(&pool.len()) {
+        if !flat_action(action) || !(1..=LIMIT).contains(&pool.len()) {
             return Err(format!(
                 "{module}.actions.{action} · 动作名称无效或动作池不在 1 至 256 项范围内。"
             ));
