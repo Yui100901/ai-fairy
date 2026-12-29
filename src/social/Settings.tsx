@@ -155,13 +155,15 @@ export function PetLifeSettings(props: PetLifeProps) {
 }
 
 function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeProps) {
-  const [draft, setDraft] = useState<{ revision: number; pref: Preferences }>()
+  const [draft, setDraft] = useState<{ revision: number; pref: Preferences; ability: ReturnType<typeof abilityFor }>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const { config } = value
   const original = config.pets[pet.id] ?? standard
+  const originalAbility = config.abilities[pet.id] ?? abilityFor(pet)
   const pref = draft?.pref ?? original
+  const ability = draft?.ability ?? originalAbility
   const dirty = !!draft
   const conflict = dirty && draft.revision !== config.revision
   useEffect(() => { onDirty(dirty) }, [onDirty, dirty])
@@ -172,7 +174,19 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
     setError('')
     const next = { ...pref, ...patch }
     const changed = (Object.keys(standard) as (keyof Preferences)[]).some(k => next[k] !== original[k])
-    setDraft(changed ? { revision: config.revision, pref: next } : undefined)
+    const nextAbility = draft?.ability ?? originalAbility
+    setDraft(changed || JSON.stringify(nextAbility) !== JSON.stringify(originalAbility)
+      ? { revision: config.revision, pref: next, ability: nextAbility } : undefined)
+  }
+
+  function updateAbility(nextAbility: ReturnType<typeof abilityFor>) {
+    if (busy || readOnly || conflict) return
+    setNotice('')
+    setError('')
+    const nextPref = draft?.pref ?? original
+    setDraft(JSON.stringify(nextAbility) !== JSON.stringify(originalAbility) ||
+      JSON.stringify(nextPref) !== JSON.stringify(original)
+      ? { revision: config.revision, pref: nextPref, ability: nextAbility } : undefined)
   }
 
   async function apply() {
@@ -181,7 +195,10 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
     onBusy(true)
     setError('')
     try {
-      await save({ ...config, pets: { ...config.pets, [pet.id]: draft.pref } })
+      await save({ ...config,
+        pets: { ...config.pets, [pet.id]: draft.pref },
+        abilities: { ...config.abilities, [pet.id]: draft.ability },
+      })
       setDraft(undefined)
       setNotice('已保存互动偏好')
     } catch {
@@ -198,6 +215,8 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
     {config.mode === 'off' && <p>小屋已关闭社交，伙伴互动和自主散步暂时停用，仍可开启与你的互动。</p>}
     <fieldset disabled={busy || readOnly || conflict}>
       <PetPreferenceFields pref={pref} update={update} desktopRhythm={value.desktopRhythm} />
+      <h4>形象能力与接点</h4>
+      <AnchorEditor pet={pet} value={ability} change={updateAbility} />
     </fieldset>
     <div className="life-row life-actions">
       <button type="button" className="life-save" disabled={!dirty || busy || readOnly || conflict}
@@ -215,19 +234,15 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
 
 export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
   const [draft, set] = useState<Config>()
-  const [selected, select] = useState<string>()
-  const [editing, edit] = useState<string>()
   const [busy, lock] = useState(false)
   const [error, fail] = useState('')
   const [notice, tell] = useState('')
   const config = draft ?? value.config
   const pet = pets.find(p => p.id === selected) ?? pets[0]
-  const pref = pet && (config.pets[pet.id] ?? standard)
   const conflict = config.revision !== value.config.revision
-  const invalidNode = pets.find(p => new TextEncoder().encode(config.abilities[p.id]?.node ?? '').length > 96)
   const invalidArea = config.exclusions.some(area => area.length !== 4 ||
     area.some((n, i) => !Number.isFinite(n) || n < 0 || n > 1_000_000 || (i >= 2 && !n)))
-  const invalid = invalidArea || !!invalidNode
+  const invalid = invalidArea
   const until = value.config.pauseUntil * 1000
   const [, refresh] = useState(0)
   useEffect(() => {
@@ -242,9 +257,6 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
   function change(patch: Partial<Config>) {
     clear()
     set({ ...config, ...patch })
-  }
-  function update(patch: Partial<Preferences>) {
-    if (pet && pref) change({ pets: { ...config.pets, [pet.id]: { ...pref, ...patch } } })
   }
   async function apply(action: () => Promise<void>, message: string) {
     if (busy || conflict || invalid) return
@@ -284,20 +296,7 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
       <p>搭乘需要双方许可、匹配的接点和安全路线，默认仅伴飞。</p>
       <Exclusions areas={config.exclusions} change={exclusions => change({ exclusions })} />
       {invalidArea && <p role="alert">禁区各项须在 0 至 1,000,000 之间，宽高须大于 0。</p>}
-      {pet && pref && <PetPreferenceFields pref={pref} update={update} desktopRhythm={value.desktopRhythm}
-        picker={
-          <label>精灵偏好<select value={pet.id} onChange={e => { select(e.target.value); edit(undefined) }}>
-            {pets.map(p => <option key={p.id} value={p.id}>{petLabel(p, pets)}</option>)}
-          </select></label>
-        }>
-        <button type="button" aria-expanded={editing === pet.id}
-          onClick={() => edit(editing === pet.id ? undefined : pet.id)}>
-          {editing === pet.id ? '收起形象能力与接点' : '编辑形象能力与接点'}
-        </button>
-        {editing === pet.id && <AnchorEditor key={pet.id + '/' + (pet.packId ?? pet.appearance)}
-          pet={pet} value={config.abilities[pet.id] ?? abilityFor(pet)}
-          change={ability => change({ abilities: { ...config.abilities, [pet.id]: ability } })} />}
-      </PetPreferenceFields>}
+      <p>单只精灵的性格、自主活动、快捷动作和形象能力，请从精灵卡片的「设置 → 互动」进入。这里仅管理全局开关、禁区和伙伴关系。</p>
       <div className="life-row life-actions">
         <button type="button" className="life-save" disabled={!draft || invalid || conflict}
           onClick={() => void apply(() => save(config), '已保存互动设置')}>保存互动设置</button>
@@ -306,7 +305,6 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
         {draft && !conflict && <span>保存后可操作全局暂停和伙伴关系。</span>}
         {notice && <span role="status">{notice}</span>}
       </div>
-      {invalidNode && <p role="alert">{petLabel(invalidNode, pets)} 的三维节点名最多可用 96 个 UTF-8 字节。</p>}
       {conflict && <p role="alert">其他窗口已更新互动设置。当前草稿仍在，请先核对再载入最新设置。</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset>
