@@ -9,10 +9,11 @@ import type { ChatApi } from './panels/chat/api'
 import { quota } from './adapters/quota'
 import type { QuotaApi } from './quota/api'
 import { isPetId, type PetId, type Builtin } from './preview/model'
-import type { ProfileApi } from './profiles/model'
+import type { ProfileApi, Visual } from './profiles/model'
 import type { FollowApi } from './profiles/useFollow'
 
 export interface Desktop {
+  solo?: { visual: Visual; exit(): Promise<void> }
   life?: boolean
   welcome?: boolean
   status?: () => Promise<{

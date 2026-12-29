@@ -4,6 +4,15 @@ version = "0.3.0-dev.0"
 edition = "2021"
 description = "AI Fairy desktop companion"
 publish = false
+default-run = "ai-fairy"
+
+[features]
+solo-host = ["tauri/custom-protocol", "dep:rfd"]
+
+[[bin]]
+name = "fairy-solo"
+path = "src/solo_host/main.rs"
+required-features = ["solo-host"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -21,6 +30,7 @@ sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
 base64 = "0.22"
 sha2 = "0.11"
