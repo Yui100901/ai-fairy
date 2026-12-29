@@ -1,0 +1,249 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import library from '../../schemas/ai-fairy-actions-v1.paper.json'
+import { validateActionLibrary, type ActionId } from '../appearance/actionProtocol'
+import { autoView } from '../appearance/model3d'
+import { freeModelSlots } from '../appearance/modelPlayer'
+import type { Candidate, Plan } from '../appearance/pack'
+import { defaults } from '../profiles/model'
+import { rehearsal } from './score'
+import { cueAt, stagePlan, type Media, type StageScore } from './stagePlan'
+import { propPosition, startStage, type Presented } from './stageSession'
+
+const { invoke, openScene } = vi.hoisted(() => ({ invoke: vi.fn(), openScene: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke }))
+vi.mock('../appearance/three', () => ({ openScene }))
+
+const checked = validateActionLibrary(library)
+if (!checked.ok) throw Error(checked.diagnostics[0]?.message)
+const { atoms, composites } = checked.value
+type Format = Media['kind']
+
+function fixture(...formats: Format[]) {
+  const cast = formats.map((format, i) => ({
+    ...defaults().pets[0]!, packId: format, id: 'pet-' + i, name: format + '-' + i,
+  }))
+  const atomMap = new Map(atoms.map(a => [a.id, a]))
+  const actions = cast.map(() => new Map(atoms.map(a => [a.id, a.id])))
+  const plans = formats.map(format => new Map(atoms.map((atom, i): [ActionId, Plan] => {
+    const id = atom.markers[0]!.id
+    const atMs = id === 'release' ? 400 : 450
+    const item: Candidate = {
+      assetId: i, kind: 'strip', frameCount: 24, fps: 20, perStrip: 4, hasAudio: true, hasPoster: false,
+      cut: { mode: 'hold', markers: [{ id, atMs, x: .75, y: .25 }] },
+    }
+    const base: Plan = { requestedAction: atom.id, resolvedAction: atom.id, posterAvailable: false,
+      candidates: [], idleStillId: null, regions: [], catalogRevision: 7 }
+    if (format === 'strip') return [atom.id, { ...base, candidates: [item] }]
+    const joint = format === 'vrm' ? { bone: 'leftHand' } : { node: 'glove' }
+    return [atom.id, { ...base,
+      model: { type: format, view: autoView, clips: {}, expressions: [], assetId: 0,
+        animations: [{ name: '', duration: 1 }] },
+      modelBinding: { packId: format, revision: 'v1', slots: [{ action: atom.id, clips: [{
+        index: 0, weight: 1, cut: { mode: 'hold', markers: [{ id, atMs, ...joint }] },
+      }] }] },
+    }]
+  })))
+  const score: StageScore = { ...rehearsal(composites[cast.length - 2]!, actions), atoms: atomMap, plans }
+  return { cast, score, plans, run: () => stagePlan(score, cast) }
+}
+
+function scene() {
+  const output = document.createElement('canvas')
+  output.width = output.height = 128
+  return {
+    update: vi.fn(), seek: vi.fn(), dispose: vi.fn(), stats: vi.fn(() => ({})),
+    draw: vi.fn(() => output), project: vi.fn(() => ({ x: .25, y: .5 })),
+  }
+}
+
+let opens: ReturnType<typeof scene>[]
+let closes: ReturnType<typeof vi.fn>[]
+const active: ReturnType<typeof startStage>[] = []
+const sheet = () => ({ png: 'AA==', frames: 4 })
+const settle = async () => { await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(0) }
+const read = async (name: string) => {
+  if (name === 'read_pack_strip') return sheet()
+  if (name === 'read_pack_model') return new ArrayBuffer(32)
+  throw Error('unexpected media read')
+}
+beforeEach(() => {
+  vi.useFakeTimers()
+  opens = []
+  closes = []
+  openScene.mockImplementation(async () => {
+    const instance = scene()
+    opens.push(instance)
+    return instance
+  })
+  invoke.mockImplementation(read)
+  vi.stubGlobal('createImageBitmap', async () => {
+    const close = vi.fn()
+    closes.push(close)
+    return { width: 16, height: 4, close }
+  })
+  const data = new Uint8ClampedArray(4 * 4 * 4)
+  for (const cell of [5, 6, 9, 10]) data[cell * 4 + 3] = 255
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(), clearRect: vi.fn(), getImageData: () => ({ data, width: 4, height: 4 }),
+  } as unknown as CanvasRenderingContext2D)
+})
+afterEach(() => {
+  active.splice(0).forEach(s => s.dispose())
+  expect(freeModelSlots()).toBe(2)
+  for (const close of closes) expect(close).toHaveBeenCalledOnce()
+  for (const item of opens) expect(item.dispose).toHaveBeenCalledOnce()
+  openScene.mockReset()
+  invoke.mockReset()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+function start(...formats: Format[]) {
+  const { run } = fixture(...formats)
+  const frames: Presented[] = []
+  const fail = vi.fn()
+  const outputs = formats.map(() => document.createElement('canvas'))
+  const session = startStage(run(), outputs, frame => frames.push(frame), fail)
+  active.push(session)
+  return { ...session, frames, fail, outputs }
+}
+
+describe('mixed stage with a virtual clock', () => {
+  it.each<[Format, Format]>([['strip', 'vrm'], ['vrm', 'strip'], ['strip', 'strip'],
+    ['glb', 'strip'], ['glb', 'vrm'], ['vrm', 'vrm']])('aligns %s with %s', async (a, b) => {
+    const { seek, frames, fail } = start(a, b)
+    await settle()
+    expect(fail).not.toHaveBeenCalled()
+    expect(frames.map(f => f.ms)).toEqual([0])
+    await seek(400)
+    const released = frames.at(-1)!
+    expect(released.poses[0]).toMatchObject({ kind: a, sourceMs: 400 })
+    if (a === 'strip') expect(released.poses[0]!.frame).toBe(8)
+    expect(released.prop?.from.slot).toBe(0)
+    expect(released.prop?.to?.slot).toBe(1)
+    await seek(1200)
+    expect(frames.at(-1)!.poses[1]).toMatchObject({ kind: b, sourceMs: 450 })
+    expect(frames.at(-1)!.prop).toEqual({ from: { slot: 1, point: expect.any(Object) } })
+    await seek(0)
+    await seek(1200)
+    expect(frames.at(-1)).toEqual(frames[2])
+    await seek(2000)
+    expect(frames.at(-1)!.prop).toBeUndefined()
+    expect(invoke.mock.calls.every(([cmd]) => ['read_pack_strip', 'read_pack_model'].includes(cmd))).toBe(true)
+    if (a === b && a === 'vrm') {
+      expect(opens).toHaveLength(2)
+      expect(opens[0]!.seek.mock.calls).not.toEqual(opens[1]!.seek.mock.calls)
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_model')).toHaveLength(1)
+    }
+  })
+
+  it('uses visible bounds, responsive scale and mirrored endpoints exactly once across both relay legs', async () => {
+    const { seek, frames } = start('strip', 'glb', 'vrm')
+    await settle()
+    const box = { left: 50, top: 20, width: 600, height: 200 }
+    const actors = [50, 250, 450].map(left => ({ left, top: 20, width: 160, height: 160 }))
+    const position = () => propPosition(frames.at(-1)!, box, actors, [true, false, false])
+    await seek(400)
+    expect(position()).toEqual({ x: 60, y: 60 })
+    await seek(800)
+    expect(position()!.x).toBe(150)
+    expect(position()!.y).toBeLessThan(70)
+    await seek(1200)
+    expect(position()).toEqual({ x: 240, y: 80 })
+    await seek(2400)
+    expect(position()).toEqual({ x: 240, y: 80 })
+    await seek(3200)
+    expect(position()).toEqual({ x: 440, y: 80 })
+    expect(opens[0]!.project).toHaveBeenCalledWith('glove')
+    expect(opens[1]!.project).toHaveBeenCalledWith('bone:leftHand')
+  })
+
+  it('refuses an idle, a video, a lost marker or a third model before opening any decoder', () => {
+    const { plans, run } = fixture('strip', 'vrm')
+    const plan = plans[0]!.get('starmail:throw')!
+    const selected = plan.candidates[0]!
+    selected.kind = 'video'
+    expect(run).toThrow('可定位')
+    selected.kind = 'strip'
+    plan.resolvedAction = 'core:idle'
+    expect(run).toThrow('可定位')
+    plan.resolvedAction = plan.requestedAction!
+    selected.cut!.markers[0]!.x = undefined
+    expect(run).toThrow('接点')
+    plan.candidates.push({ ...selected, cut: { mode: 'once', markers: [{ id: 'release', atMs: 400, x: 1, y: 1 }] } })
+    expect(cueAt(run().parts[0]!, 400).frame).toEqual(8)
+    expect(fixture('vrm', 'glb', 'vrm').run).toThrow('最多两块')
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('discards pending frames while a slow sheet loads and publishes only the latest target', async () => {
+    const { frames, seek, fail } = start('strip', 'vrm')
+    await settle()
+    let finish!: () => void
+    const blocked = new Promise<void>(resolve => { finish = resolve })
+    invoke.mockImplementationOnce(async () => { await blocked; return sheet() })
+    const old = seek(600)
+    await settle()
+    const second = seek(800), latest = seek(1100)
+    expect(frames).toHaveLength(1)
+    finish()
+    await Promise.all([old, second, latest])
+    expect(frames.map(f => f.ms)).toEqual([0, 1100])
+    expect(fail).not.toHaveBeenCalled()
+  })
+
+  it('enforces a shared two-context budget, releases on loss and ignores late callbacks', async () => {
+    const live = start('glb', 'vrm')
+    await settle()
+    expect(freeModelSlots()).toBe(0)
+    const blocked = start('strip', 'glb')
+    await settle()
+    expect(blocked.fail).toHaveBeenCalledWith(expect.stringContaining('画布不足'))
+    expect(blocked.frames).toHaveLength(0)
+    expect(openScene).toHaveBeenCalledTimes(2)
+    const lost = openScene.mock.calls[1]![2]
+    lost('三维画布丢失')
+    lost('重复回调')
+    await live.seek(1200)
+    expect(live.fail).toHaveBeenCalledOnce()
+    expect(live.frames.map(f => f.ms)).toEqual([0])
+    expect(freeModelSlots()).toBe(2)
+  })
+
+  it('aborts on a missing projected contact or failed loading without disclosing IPC data', async () => {
+    openScene.mockRejectedValueOnce(Error('private path'))
+    const rejected = start('vrm', 'strip')
+    await settle()
+    expect(rejected.fail.mock.calls[0]![0]).not.toContain('private')
+    expect(rejected.frames).toHaveLength(0)
+    const missing = start('vrm', 'strip')
+    await settle()
+    opens.at(-1)!.project.mockReturnValue(undefined as never)
+    await missing.seek(400)
+    expect(missing.fail).toHaveBeenCalledWith(expect.stringContaining('不可见'))
+    expect(missing.frames).toHaveLength(1)
+    expect(freeModelSlots()).toBe(2)
+  })
+
+  it('times out an incomplete first frame, even if a late model eventually loads', async () => {
+    let finish!: () => void
+    const blocked = new Promise<void>(resolve => { finish = resolve })
+    invoke.mockImplementation(async name => {
+      if (name === 'read_pack_model') await blocked
+      return read(name)
+    })
+    const item = start('strip', 'vrm')
+    await settle()
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(item.frames).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(item.fail).toHaveBeenCalledWith(expect.stringContaining('三秒'))
+    expect(freeModelSlots()).toBe(2)
+    finish()
+    await settle()
+    expect(openScene).not.toHaveBeenCalled()
+    expect(item.frames).toHaveLength(0)
+  })
+})
