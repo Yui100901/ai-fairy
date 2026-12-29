@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 mod buffers;
 mod content;
+pub(in crate::packs) mod rights;
 #[cfg(test)]
 mod tests;
 mod vrm;

@@ -25,6 +25,7 @@ pub struct Selection {
     pub lines: bool,
     pub audio: bool,
     pub behavior: bool,
+    pub model: Option<crate::packs::ModelDecision>,
 }
 
 #[derive(Serialize)]
@@ -36,8 +37,21 @@ pub struct Review {
     pub excluded: Vec<String>,
 }
 
+#[derive(Default, Serialize)]
+pub(crate) struct Overrides {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<crate::packs::DisplayMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lightweight: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view: Option<crate::packs::ModelView>,
+    #[serde(skip_serializing_if = "crate::packs::ClipOverrides::is_empty")]
+    clips: crate::packs::ClipOverrides,
+}
+
 pub(crate) struct PublicLook {
     pub pack_id: Option<String>,
+    pub model_overrides: Overrides,
     pub library: Option<String>,
     pub persona: Option<crate::packs::Persona>,
     pub behavior: Option<crate::packs::Behavior>,
@@ -54,43 +68,66 @@ fn string(value: impl Serialize) -> Result<String, String> {
 
 impl Config {
     fn solo_look(&self, options: &Selection) -> Result<PublicLook, String> {
-        let (name, appearance, pack, scale, shortcuts, dialogue, persona, behavior, revision) =
-            match &options.source {
-                Source::Work { id } => {
-                    let work = self
-                        .studio
-                        .works
-                        .iter()
-                        .find(|w| &w.id == id)
-                        .ok_or("所选作品已移除")?;
-                    work.validate()?;
-                    (
-                        &work.name,
-                        work.appearance,
-                        &work.pack_id,
-                        work.scale,
-                        &work.shortcuts,
-                        &work.dialogue,
-                        work.persona.clone(),
-                        work.behavior.clone(),
-                        self.studio.revision,
-                    )
-                }
-                Source::Pet { id } => {
-                    let p = self.require(*id)?;
-                    (
-                        &p.name,
-                        p.appearance,
-                        &p.pack_id,
-                        p.scale,
-                        &p.shortcuts,
-                        &p.dialogue,
-                        None,
-                        p.behavior.clone(),
-                        p.revision,
-                    )
-                }
-            };
+        let (
+            name,
+            appearance,
+            pack,
+            scale,
+            shortcuts,
+            dialogue,
+            persona,
+            behavior,
+            settings,
+            revision,
+        ) = match &options.source {
+            Source::Work { id } => {
+                let work = self
+                    .studio
+                    .works
+                    .iter()
+                    .find(|w| &w.id == id)
+                    .ok_or("所选作品已移除")?;
+                work.validate()?;
+                (
+                    &work.name,
+                    work.appearance,
+                    &work.pack_id,
+                    work.scale,
+                    &work.shortcuts,
+                    &work.dialogue,
+                    work.persona.clone(),
+                    work.behavior.clone(),
+                    work.model_settings.as_ref(),
+                    self.studio.revision,
+                )
+            }
+            Source::Pet { id } => {
+                let p = self.require(*id)?;
+                (
+                    &p.name,
+                    p.appearance,
+                    &p.pack_id,
+                    p.scale,
+                    &p.shortcuts,
+                    &p.dialogue,
+                    None,
+                    p.behavior.clone(),
+                    p.model_settings.as_ref(),
+                    p.revision,
+                )
+            }
+        };
+        crate::core::validate_look(pack.as_deref(), settings)?;
+        // A receiving pack has a new local id. Preserve explicit nulls in
+        // clip overrides and omit inherited fields without copying the id.
+        let model_overrides = settings
+            .map(|s| Overrides {
+                mode: s.mode,
+                lightweight: s.lightweight,
+                view: s.view.clone(),
+                clips: s.clips.clone(),
+            })
+            .unwrap_or_default();
         let key = pack.as_deref().unwrap_or(appearance.as_str());
         let library = dialogue
             .selection(&self.studio, key)
@@ -123,6 +160,7 @@ impl Config {
         };
         Ok(PublicLook {
             pack_id: pack.clone(),
+            model_overrides,
             library: library.map(str::to_owned),
             persona,
             behavior,
@@ -165,6 +203,14 @@ impl Profiles {
     ) -> Result<(Bundle, Review), String> {
         let _binding = PACK_WRITES.lock().map_err(|_| "精灵正在换装，请稍后重试")?;
         let look = self.selected(input)?;
+        if matches!(
+            input.model,
+            Some(crate::packs::ModelDecision::Include { .. })
+        ) {
+            let id = look.pack_id.as_deref().ok_or("模型已移除，请重新预检。")?;
+            let settings = &look.model_overrides;
+            packs.check_model_settings(id, settings.mode, &settings.clips)?;
+        }
         let manifest = Manifest {
             format: FORMAT.into(),
             version: VERSION,
@@ -205,6 +251,20 @@ impl Profiles {
         };
         Ok((bundle, review))
     }
+}
+
+#[tauri::command]
+pub async fn review_solo_model(
+    window: WebviewWindow,
+    input: Selection,
+) -> Result<Option<crate::packs::SoloTerms>, String> {
+    main_only(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let look = window.state::<Profiles>().selected(&input)?;
+        window.state::<Packs>().model_terms(look.pack_id.as_deref())
+    })
+    .await
+    .map_err(|_| "检查模型许可中断")?
 }
 
 #[tauri::command]
