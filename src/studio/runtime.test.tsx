@@ -454,6 +454,9 @@ it('uses the floating owner visibility, deduplicates delivery and releases the l
   const head = { type: 'gesture', scene: 'head', member: 0, eventId: 'event-1' }
   await act(async () => window.postMessage(head))
   await act(async () => window.postMessage(head))
+  await act(async () => window.postMessage({ ...head, member: 1 }))
+  await act(async () => window.postMessage({ ...head, eventId: 'expired', at: env.now() - 4000, expires: env.now() - 1000 }))
+  await act(async () => window.postMessage({ ...head, eventId: 'future', at: env.now() + 10 }))
   expect(line).toHaveBeenCalledTimes(2)
   visible = false
   act(() => listeners.forEach(fn => fn()))
