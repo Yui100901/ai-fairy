@@ -2,6 +2,20 @@
 
 此处维护通用用例，首轮结果见[原型验证记录](prototype.md)。任务编号对应[开发顺序](roadmap.md)。每项按“通过、失败、阻塞、未测、不适用”记录。不适用必须注明原因。模拟通过不能代替真机和真实账号验证。
 
+## 功能回归与实机记录
+
+功能修复随开发工单记录。需要硬件、桌面会话、系统授权或登录账号的步骤保留完整用例，分别记录结果。下表说明到哪里补证据，也列出不依赖设备的复核方式。
+
+| 用例 | 可复现检查 | 待补的环境和跟踪位置 |
+| --- | --- | --- |
+| A01、A19、A20 | `node --test scripts/installer-tests.mjs scripts/performance-tests.mjs`，CI 安装包摘要和[性能测量](performance.md) | [#20](https://github.com/Yui100901/ai-fairy/issues/20) 的三端安装、升级、驻留与长稳，macOS 包另见 [#18](https://github.com/Yui100901/ai-fairy/issues/18) |
+| A02、A05–A09、A23 | Rust 的 `desktop::`、`core::`、`follow::`、`packs::`，以及 `pnpm exec vitest run tests/play.test.tsx src/pet src/appearance src/wardrobe` | [#20](https://github.com/Yui100901/ai-fairy/issues/20) 的多屏、托盘、前台焦点、系统文件选择器与实际 WebView |
+| A03、A11、A12、A15、A21 | `cargo test --locked --manifest-path src-tauri/Cargo.toml adapters::`，`pnpm exec vitest run tests/dual-runtime.test.tsx src/diagnostics` | [#3](https://github.com/Yui100901/ai-fairy/issues/3) 的版本与隔离矩阵、[#15](https://github.com/Yui100901/ai-fairy/issues/15) 的双账号联调、[#21](https://github.com/Yui100901/ai-fairy/issues/21) 的真实第三方运行时 |
+| A16、A17 | `pnpm exec vitest run src/voice` 和 Rust 的 `voice::`，见[音频中断约定](voice.md) | [#20](https://github.com/Yui100901/ai-fairy/issues/20) 的真实系统权限、锁屏、设备变化、离线十句与双音色 |
+| A18 | [桌面兼容性](desktop-compatibility.md)的布局测试、窗口降级和手动场景 | macOS 与 Linux 的 X11、Wayland、无托盘分别留证，结果汇总到 [#20](https://github.com/Yui100901/ai-fairy/issues/20) |
+
+本轮复核在 Debian 13 x64 使用临时配置和合成协议。Chromium 模拟桌面通信并使用真实同源窗口，复核了宽窄布局下的双宠往返、菜单打断和道具回收。使用空配置目录单测本机 Codex 未登录握手与子进程退出。没有尝试用真实账号发信、扣费或给未验证版本开放工具。
+
 ## 测试准备
 
 - **自动化**　使用临时应用数据目录、可推进的时钟、模拟进程、固定账号 A 和 B、可控制乱序与错误的协议替身。素材数据由测试程序临时生成，包含两帧正常动作、损坏头、超界索引和缺失待机图。结束时清理临时目录。
@@ -72,7 +86,7 @@
 
 ## 候选提交与实测状态
 
-使用 CI 中同一提交的构建记录。每次打包打印提交 SHA、版本、下载字节和 SHA-256。Windows 核验 NSIS 文件标识、x64 应用和大小预算。Linux 核验 amd64、版本、WebKitGTK 4.1、GTK 3、可执行文件和桌面入口。macOS 仅手动触发，校验 DMG 并临时保留。均不自动安装。发布仍由独立的次版本规则控制。
+使用 CI 中同一提交的构建记录。安装包校验成功后，CI 步骤摘要列出本次实际构建的提交 SHA、架构、版本、安装包字节、主程序字节和安装包 SHA-256。PR 流程对应测试合并提交，正式采样请核对所安装版本的提交和摘要。主程序文件大小与安装后总占用分别记录。Windows 核验 NSIS 文件标识、x64 应用和大小预算。Linux 核验 amd64、版本、WebKitGTK 4.1、GTK 3、可执行文件和桌面入口。macOS 仅手动触发，校验 DMG 并临时保留。均不自动安装。发布仍由独立的次版本规则控制。
 
 - 在仓库根目录运行 `node --test scripts/installer-tests.mjs scripts/performance-tests.mjs`，再按 README 执行完整回归。模拟时钟覆盖 30 轮换装和收起恢复、隐藏停止绘制、两小时低额与暂停唤醒。Rust 用例使用 Node 24 在临时目录生成 256 像素 12 FPS 对照动画，导入后验证分片、移除副本及原件完整性。
 - 使用[性能复测手册](performance.md)采集数据。实测表每个提交、设备和会话环境各填一份，禁止跨构建拼接。当前没有三端实测结论。未验证的账号和工具权限见[运行时矩阵](runtime-matrix.md)。

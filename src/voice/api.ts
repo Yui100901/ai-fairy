@@ -1,10 +1,11 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { ChatRequest } from '../panels/chat/api'
 import worklet from './capture.js?url&no-inline'
 
 export const limitSeconds = 60
 const rate = 16_000
-type Interrupt = 'lost' | 'denied' | 'limit'
+type Interrupt = 'lost' | 'denied' | 'limit' | 'cancelled'
 
 // The current native engine returns plain text. A source that actually
 // reports uncertainty can require manual selection without invented scores.
@@ -33,6 +34,7 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
     }
     let reserved = false
     let finished = false
+    let unsubscribe: UnlistenFn | undefined
     let stream: MediaStream | undefined
     let permission: PermissionStatus | undefined
     let context: AudioContext | undefined
@@ -40,11 +42,17 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
     let samples: DataView | undefined
     let length = 0
     const lost = () => interrupt('lost')
-    const changed = () => { if (permission?.state === 'denied') interrupt('denied') }
+    let granted = false
+    // Some engines revert a revoked live grant to "prompt". A one-shot
+    // grant can also expire normally when we stop the track for transcription.
+    const revoked = () => permission?.state === 'denied' ||
+      (!!stream && granted && permission?.state === 'prompt')
+    const changed = () => {
+      if (revoked()) interrupt('denied')
+      else if (permission?.state === 'granted') granted = true
+    }
 
     function stopAudio() {
-      permission?.removeEventListener('change', changed)
-      permission = undefined
       if (processor) {
         processor.onprocessorerror = null
         processor.port.onmessage = null
@@ -63,6 +71,12 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
     }
 
     function dispose() {
+      // Keep revocation listeners alive through transcription, even though
+      // releasing the button immediately closes the microphone itself.
+      unsubscribe?.()
+      unsubscribe = undefined
+      permission?.removeEventListener('change', changed)
+      permission = undefined
       stopAudio()
       if (samples) new Uint8Array(samples.buffer).fill(0)
       samples = undefined
@@ -75,11 +89,21 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
 
     function check() {
       if (signal.aborted) throw 'cancelled'
+      if (revoked()) throw 'denied'
+      // Device events can be queued behind a pointer release.
+      if (stream) {
+        const track = stream.getAudioTracks()[0]
+        if (!track || track.readyState !== 'live' || track.muted || track.enabled === false) throw 'lost'
+      }
     }
 
     try {
       check()
       signal.addEventListener('abort', dispose, { once: true })
+      unsubscribe = await listen<string>('voice-interrupted', ({ payload }) => {
+        if (payload === request.requestId && !signal.aborted) interrupt('cancelled')
+      })
+      check()
       await invoke('begin_voice', { request })
       reserved = true
       check()
@@ -87,14 +111,13 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
         audio: { channelCount: 1, echoCancellation: true }, video: false,
       })
       check()
-      const track = stream.getAudioTracks()[0]
-      if (!track || track.readyState !== 'live' || track.muted) throw 'lost'
+      const track = stream.getAudioTracks()[0]!
       track.addEventListener('ended', lost)
       track.addEventListener('mute', lost)
       // Some WebViews only report track events. A permission change, where
       // supported, can arrive earlier than the end of the audio track.
       void navigator.permissions?.query({ name: 'microphone' }).then(status => {
-        if (!stream || signal.aborted) return
+        if (!unsubscribe || signal.aborted) return
         permission = status
         status.addEventListener('change', changed)
         changed()
@@ -102,6 +125,8 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       context = new AudioContext({ sampleRate: rate })
       if (context.sampleRate !== rate || !context.audioWorklet) throw 'unsupported'
       await Promise.all([context.audioWorklet.addModule(worklet), context.resume()])
+      check()
+      await invoke('arm_voice', { request })
       check()
       processor = new AudioWorkletNode(context, 'fairy-mono', {
         numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
@@ -127,11 +152,11 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
 
     return {
       async finish() {
-        check()
         if (finished || !samples) throw 'cancelled'
         finished = true
-        stopAudio()
         try {
+          check()
+          stopAudio()
           if (!length) throw 'empty'
           const pcm = new Uint8Array(samples.buffer, 0, length)
           const text = await invoke<string>('transcribe_voice', pcm, {

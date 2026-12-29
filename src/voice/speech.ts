@@ -100,11 +100,16 @@ export function useSpeech(enabled: boolean) {
       fail('')
       return
     }
-    const hidden = () => { if (document.hidden) queue.stop() }
+    const stop = () => queue.stop()
+    const hidden = () => { if (document.hidden) stop() }
     document.addEventListener('visibilitychange', hidden)
+    document.addEventListener('freeze', stop)
+    window.addEventListener('pagehide', stop)
     return () => {
       document.removeEventListener('visibilitychange', hidden)
-      queue.stop()
+      document.removeEventListener('freeze', stop)
+      window.removeEventListener('pagehide', stop)
+      stop()
     }
   }, [enabled, queue])
 

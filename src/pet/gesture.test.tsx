@@ -166,25 +166,31 @@ it('interrupts play on a visual change and gives a recording priority over play 
 it('accepts local paper cues only for this idle pet, yielding to a menu or a nap', () => {
   const send = vi.fn()
   const close = vi.fn()
-  let signal!: (pet: string) => void
+  let signal!: (pet: string, cue?: string, round?: string) => void
   vi.stubGlobal('BroadcastChannel', class {
     onmessage?: (event: MessageEvent) => void
     constructor() {
-      signal = pet => this.onmessage?.(new MessageEvent('message', {
-        data: { cue: 'catch', pet, round: 'test' },
+      signal = (pet, cue = 'catch', round = 'test') => this.onmessage?.(new MessageEvent('message', {
+        data: { cue, pet, round },
       }))
     }
     postMessage = send
     close = close
   })
   const view = render(<FloatingPet pet={pets[0]} />)
-  act(() => signal('antigravity'))
+  act(() => signal('antigravity', 'check'))
+  act(() => signal('codex'))
+  expect(screen.getByRole('status').textContent).toBe('')
+  act(() => signal('codex', 'check'))
+  act(() => signal('codex', 'catch', 'old'))
   expect(screen.getByRole('status').textContent).toBe('')
   act(() => signal('codex'))
   expect(screen.getByText('接到啦！')).toBeTruthy()
   fireEvent.contextMenu(screen.getByRole('main'))
   expect(send).toHaveBeenCalledWith({ cue: 'busy', pet: 'codex', round: 'test' })
   fireEvent.click(screen.getByText('打个盹'))
+  act(() => signal('codex', 'check', 'next'))
+  expect(send).toHaveBeenCalledWith({ cue: 'busy', pet: 'codex', round: 'next' })
   act(() => signal('codex'))
   expect(screen.getByText('呼噜呼噜…')).toBeTruthy()
   view.unmount()

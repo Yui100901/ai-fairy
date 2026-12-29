@@ -5,7 +5,7 @@ mod platform;
 mod tray;
 
 use crate::core::Profiles;
-pub(crate) use layout::restore_main;
+pub(crate) use layout::{restore_main, DisplayWatch};
 use platform::Platform;
 use tauri::{
     async_runtime::Mutex, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow,
@@ -322,6 +322,11 @@ pub async fn list_visible_pets(
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if matches!(event, WindowEvent::CloseRequested { .. }) {
         if let Ok(pet) = pet_window(window.label()) {
+            // A title-bar close bypasses show_pet() and can arrive before a
+            // final move has reached the debounced position writer.
+            if let Some(view) = window.app_handle().get_webview_window(pet.label) {
+                layout::remember(&view, pet);
+            }
             crate::follow::manual(window.app_handle(), pet.id, false);
         }
     }

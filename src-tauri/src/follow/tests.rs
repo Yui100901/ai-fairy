@@ -1,5 +1,13 @@
 use super::*;
 use crate::core::PetId::{Antigravity, Codex};
+use presence::Sample;
+
+fn codex(active: bool) -> Option<Sample> {
+    Some(Sample::mock([(
+        "codex",
+        if active { &[(1, 100)] } else { &[] },
+    )]))
+}
 
 fn apply(
     policy: &mut Policy,
@@ -7,12 +15,7 @@ fn apply(
     active: bool,
     fullscreen: bool,
 ) -> Vec<(&'static str, bool)> {
-    let changes = policy.changes(
-        &Presence::from([("codex", active)]),
-        fullscreen,
-        now,
-        |_| false,
-    );
+    let (_, changes) = policy.changes(codex(active), fullscreen, now, |_| false);
     for &(id, visible) in &changes {
         policy.applied(id, visible);
     }
@@ -35,12 +38,8 @@ fn startup_restart_grace_and_deferred_exit() {
     assert!(apply(&mut policy, after(t, 25), false, false).is_empty());
     assert!(apply(&mut policy, after(t, 39), false, false).is_empty());
     assert!(policy
-        .changes(
-            &Presence::from([("codex", false)]),
-            false,
-            after(t, 40),
-            |_| true
-        )
+        .changes(codex(false), false, after(t, 40), |_| true)
+        .1
         .is_empty());
     assert_eq!(
         apply(&mut policy, after(t, 41), false, false),
@@ -111,9 +110,9 @@ fn changing_one_trigger_cancels_its_old_grace_and_leaves_the_other_link_intact()
         (Codex, Mode::Follow, PetId::Dsh),
         (Antigravity, Mode::Follow, Codex),
     ]);
-    let running = Presence::from([("codex", false), ("dsh", true)]);
+    let running = Some(Sample::mock([("codex", &[]), ("dsh", &[(2, 200)])]));
     assert_eq!(
-        policy.changes(&running, false, after(t, 16), |_| false),
+        policy.changes(running, false, after(t, 16), |_| false).1,
         [("antigravity", false)]
     );
 }
@@ -124,7 +123,10 @@ fn disabled_follow_does_not_request_process_data_and_fullscreen_is_temporary() {
         (Codex, Mode::Manual, Codex),
         (Antigravity, Mode::Resident, Antigravity),
     ];
-    assert!(presence::scan(&bindings, &Installs::default()).is_empty());
+    assert!(presence::scan(&bindings, &Installs::default())
+        .unwrap()
+        .presence()
+        .is_empty());
     let mut policy = Policy::default();
     policy.bind(&bindings);
     let t = Instant::now();
@@ -165,9 +167,8 @@ fn binding_changes_do_not_reuse_previous_grace_and_failed_actions_retry() {
     let mut policy = Policy::default();
     policy.bind(&[(Codex, Mode::Follow, Codex)]);
     let t = Instant::now();
-    let sample = Presence::from([("codex", true)]);
     assert_eq!(
-        policy.changes(&sample, false, t, |_| false),
+        policy.changes(codex(true), false, t, |_| false).1,
         [("codex", true)]
     );
     assert_eq!(apply(&mut policy, t, true, false), [("codex", true)]);
@@ -189,7 +190,8 @@ fn unknown_scan_cannot_hide_a_pet_or_extend_the_deadline() {
     apply(&mut policy, t, true, false);
     apply(&mut policy, t, false, false);
     assert!(policy
-        .changes(&Presence::new(), false, after(t, 15), |_| false)
+        .changes(None, false, after(t, 15), |_| false)
+        .1
         .is_empty());
     assert_eq!(
         apply(&mut policy, after(t, 16), false, false),
@@ -220,4 +222,85 @@ fn tray_single_hide_while_both_follow_one_app_preserves_the_other_and_its_grace(
         apply(&mut policy, after(t, 16), true, false),
         [("antigravity", true), ("codex", true)]
     );
+}
+
+#[test]
+fn a06_restart_between_scans_requires_all_old_instances_to_be_gone() {
+    let mut policy = Policy::default();
+    policy.bind(&[
+        (Codex, Mode::Follow, Codex),
+        (Antigravity, Mode::Follow, Codex),
+    ]);
+    let t = Instant::now();
+    assert_eq!(apply(&mut policy, t, true, false).len(), 2);
+    policy.manual("codex", false);
+    // A second instance opens, then one exits. The original choice holds
+    // as long as there is at least one process common to both samples.
+    for (i, runs) in [&[(1, 100), (2, 101)][..], &[(2, 101)][..]]
+        .into_iter()
+        .enumerate()
+    {
+        let scan = Sample::mock([("codex", runs)]);
+        let (visible, changes) =
+            policy.changes(Some(scan), false, after(t, i as u64 + 1), |_| false);
+        assert_eq!(visible, Presence::from([("codex", true)]));
+        assert!(changes.is_empty());
+    }
+    // Failed sample, then a new process reusing the previous PID. The
+    // other fairy was already visible and must not be created a second time.
+    assert!(policy
+        .changes(None, false, after(t, 3), |_| false)
+        .1
+        .is_empty());
+    let scan = Sample::mock([("codex", &[(2, 110)])]);
+    assert_eq!(
+        policy.changes(Some(scan), false, after(t, 4), |_| false).1,
+        [("codex", true)]
+    );
+}
+
+#[test]
+fn a07_tray_hide_and_fullscreen_win_over_fast_restart() {
+    let mut policy = Policy::default();
+    policy.bind(&[(Codex, Mode::Follow, Codex)]);
+    let t = Instant::now();
+    apply(&mut policy, t, true, false);
+    policy.manual("codex", false);
+    let scan = || Some(Sample::mock([("codex", &[(2, 105)])]));
+    assert!(policy
+        .changes(scan(), true, after(t, 5), |_| false)
+        .1
+        .is_empty());
+    assert_eq!(
+        policy.changes(scan(), false, after(t, 10), |_| false).1,
+        [("codex", true)]
+    );
+    policy.tray_all(false);
+    assert!(apply(&mut policy, after(t, 15), true, false).is_empty());
+}
+
+#[test]
+fn a06_deadline_is_not_rounded_up_to_the_following_five_second_poll() {
+    let mut policy = Policy::default();
+    policy.bind(&[(Codex, Mode::Follow, Codex)]);
+    let t = Instant::now();
+    apply(&mut policy, t, true, false);
+    let jitter = Duration::from_millis(25);
+    let stop = after(t, 5) + jitter;
+    let deadline = after(stop, 15);
+    apply(&mut policy, stop, false, false);
+    let early = after(t, 20);
+    assert!(apply(&mut policy, early, false, false).is_empty());
+    assert_eq!(policy.next_departure(early), Some(deadline));
+    // Busy or unknown at expiry must never cause a zero-timeout retry loop.
+    assert!(policy
+        .changes(codex(false), false, deadline, |_| true)
+        .1
+        .is_empty());
+    assert_eq!(policy.next_departure(deadline), None);
+    assert_eq!(
+        apply(&mut policy, deadline + jitter, false, false),
+        [("codex", false)]
+    );
+    assert_eq!(policy.next_departure(deadline + jitter), None);
 }

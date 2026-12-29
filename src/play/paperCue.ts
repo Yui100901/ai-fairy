@@ -39,7 +39,13 @@ export function usePaperCue(id: PetId, unavailable: boolean) {
         return
       }
       if (data.cue !== 'check' && data.cue !== 'throw' && data.cue !== 'catch') return
-      active = data.round
+      // A window opened or remounted halfway through a round has not
+      // accepted that round. Ignore late catches after cancellation, too.
+      if (data.cue === 'check') {
+        active = data.round
+        setCurrent(undefined)
+      }
+      if (data.round !== active) return
       if (busy.current || document.hidden) stop()
       else if (data.cue !== 'check') setCurrent(data)
     }
@@ -47,6 +53,7 @@ export function usePaperCue(id: PetId, unavailable: boolean) {
     return () => {
       document.removeEventListener('visibilitychange', stop)
       interrupt.current = undefined
+      if (active) channel.postMessage({ round: active, pet: id, cue: 'busy' })
       channel.close()
     }
   }, [id])

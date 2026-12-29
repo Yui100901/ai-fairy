@@ -1,8 +1,11 @@
-// A system snapshot stays inside this module. Only boolean presence for the
-// explicitly selected applications leaves the scan.
+// Keep process identities private to this module. Only boolean presence for
+// selected applications and a restart signal reach the follow policy.
 use super::{install::desktop_names, Binding, Installs, Presence};
 use crate::core::Mode;
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 fn matches_executable(app: &str, path: &Path) -> bool {
@@ -56,14 +59,47 @@ fn candidate(app: &str, stem: &str) -> bool {
     })
 }
 
-pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
-    let mut result: Presence = bindings
-        .iter()
-        .filter(|(_, mode, _)| *mode == Mode::Follow)
-        .map(|(_, _, app)| (app.as_str(), false))
-        .collect();
-    if result.is_empty() {
-        return result;
+// A fast restart can happen entirely between two five-second polls. A new
+// window alongside an old one, or closing only one of many, is not a restart.
+#[derive(Default)]
+pub(super) struct Sample(BTreeMap<&'static str, BTreeSet<(u32, u64)>>);
+
+impl Sample {
+    pub(super) fn presence(&self) -> Presence {
+        self.0
+            .iter()
+            .map(|(&name, instances)| (name, !instances.is_empty()))
+            .collect()
+    }
+
+    pub(super) fn restarted(&self, previous: &Self, app: &str) -> bool {
+        match (self.0.get(app), previous.0.get(app)) {
+            (Some(now), Some(last)) => !now.is_empty() && !last.is_empty() && now.is_disjoint(last),
+            _ => false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn mock<const N: usize>(items: [(&'static str, &[(u32, u64)]); N]) -> Self {
+        Self(
+            items
+                .into_iter()
+                .map(|(name, runs)| (name, runs.iter().copied().collect()))
+                .collect(),
+        )
+    }
+}
+
+pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Option<Sample> {
+    let mut result = Sample(
+        bindings
+            .iter()
+            .filter(|(_, mode, _)| *mode == Mode::Follow)
+            .map(|(_, _, app)| (app.as_str(), BTreeSet::new()))
+            .collect(),
+    );
+    if result.0.is_empty() {
+        return Some(result);
     }
 
     let mut system = System::new();
@@ -71,7 +107,7 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
     let fields = ProcessRefreshKind::nothing().without_tasks();
     let count = system.refresh_processes_specifics(ProcessesToUpdate::All, true, fields);
     if count == 0 {
-        return Presence::new();
+        return None;
     }
     let matches = system
         .processes()
@@ -79,7 +115,7 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
         .filter(|process| {
             let name = process.name().to_string_lossy().to_ascii_lowercase();
             let stem = name.strip_suffix(".exe").unwrap_or(&name);
-            (stem == "electron" || result.keys().any(|app| candidate(app, stem)))
+            (stem == "electron" || result.0.keys().any(|app| candidate(app, stem)))
                 && process
                     .parent()
                     .is_none_or(|pid| pid.as_u32() != std::process::id())
@@ -106,7 +142,7 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
         {
             continue;
         }
-        for (app, running) in &mut result {
+        for (app, instances) in &mut result.0 {
             let matched = installs
                 .matches(app, exe)
                 .unwrap_or_else(|| matches_executable(app, exe));
@@ -126,10 +162,10 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Presence {
             {
                 continue;
             }
-            *running = true;
+            instances.insert((pid.as_u32(), p.start_time()));
         }
     }
-    result
+    Some(result)
 }
 
 #[cfg(not(windows))]

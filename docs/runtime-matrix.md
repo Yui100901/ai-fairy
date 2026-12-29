@@ -7,7 +7,7 @@
 打开桌面版主窗口的“本机 AI 检测”。桌面程序是否运行、命令行程序是否存在、协议能否握手、登录、查额和对话分别展示。只有将精灵设为跟随对应软件才会检查桌面进程，未启用或暂时无法判断时显示“未检测”。浏览器预览没有本机权限，隐藏此入口。
 
 1. 点击某一行的“检测版本”。对本机候选执行 `--version`，显示来源和版本。Windows 开发版优先查找 [Codex 桌面版附带的程序](windows-codex.md)，支持 [Antigravity IDE 和 DSH 安装入口](provider-discovery.md)，保留系统 PATH。多个候选并存时先检查帮助信息。也可手动选择可信运行时或恢复自动查找。
-2. 用户再次点击“检测登录与额度”才启动官方程序进行协议探测。此步可能通过官方 CLI 联网。先复核版本和 `--help` 中的子命令，避免旧版 CLI 把未知参数当作提示词。仅展示可用性，不能用来判断真实剩余次数。
+2. 点击“检测登录与额度”后，诊断页启动官方程序进行协议探测。此步可能通过官方 CLI 联网。先复核版本和 `--help` 中的子命令，避免旧版 CLI 把未知参数当作提示词。诊断页只展示可用性。实际用量由独立的额度面板按来源配置读取，可能早于手动诊断。
 3. 登录失效时在官方程序登录，再重新检测。CLI 登录与桌面登录不保证相同。检测结果仅保存在当前界面，重测丢弃旧值。官方应用自身的数据处理仍依其设置。
 4. 对话保持关闭。检测不创建工作线程、会话或模型请求，不处理工具请求。显示协议可用只表示握手格式已确认。
 
@@ -26,9 +26,10 @@
 
 | 运行时 | 用户选择元数据检测后的动作 | 合成测试的判定 |
 | --- | --- | --- |
-| [Codex App Server](https://learn.chatgpt.com/docs/app-server) | stdio 初始化，发送 initialized 通知和 account/read，不强制刷新。只有 ChatGPT 登录类型才继续 account/rateLimits/read | 未登录与 API Key 均不查订阅额度。多项视图或单项视图中至少一个窗口具有有效 usedPercent 才标记可用 |
+| [Codex App Server](https://learn.chatgpt.com/docs/app-server) | stdio 初始化，发送 initialized 通知和 account/read，不强制刷新。只有 ChatGPT 登录类型才继续 account/rateLimits/read | 未登录与 API Key 均不查订阅额度。诊断与展示共用窗口解析，多项视图优先，同一额度的旧版字段不能覆盖它。合并查询期间的更新后至少一个窗口具有有效 usedPercent 才标记可用 |
 | [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) | 只协商 [ACP 初始化](https://agentclientprotocol.com/protocol/initialization)，不提供终端和文件操作能力 | 协议版本须为 1，必须返回能力对象。客户端不提供工具不能证明代理内部无工具 |
-| [Antigravity usage](https://antigravity.google/docs/cli/commands/usage/) | 使用 `agy usage --json`，独立于 ACP 成功与否 | 暂按[公开样例](https://ai.win10.support/antigravity-desktop-2-37-0-cli-1-5-22-updates/)识别分组和额度窗。比例和次数均有合成样本，未知格式返回未识别，待真实版本核实 |
+| [Antigravity usage](https://antigravity.google/docs/cli/commands/usage/) | 使用 `agy usage --json`，独立于 ACP 成功与否 | 按[样例与版本说明](provider-discovery.md)识别比例和次数。不同 ID 的同名组分别显示，重复行可补齐未知数值，空的 remaining_amount 可以取有效 remaining_count。未知格式不会显示成零 |
+| [DSH SDK](dsh.md) | 独立启用 DSH 后，检测 SDK 握手、登录状态、预设与插件能力 | 检测不请求余额。三路合成会话使用独立进程，可先撤销余额再关闭 DSH，核对另外两路继续收发 |
 
 在仓库根运行 `pnpm exec vitest run src/diagnostics` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked adapters::`。前端替身分别演示仅聊天、仅额度、两者均不可用。生产程序有独立的离线演示，真实消息通道仍然关闭。Rust 合成回放校验协议顺序、请求编号、无用户资料透传、异常回复和拒绝入站请求。每个运行时只允许一个检测在途，诊断总超时 10 秒，DSH 手动余额查询最多 40 秒。单个子进程标准输出最多读取 256 KiB。探测进程从临时空目录启动，仅 agy usage 额外读取最多 8 KiB 标准错误以分类失败原因，不保存或显示原文。
 
@@ -36,7 +37,7 @@
 
 目前已验证可用的聊天版本清单为空。每次增加系统、CLI 版本、登录方式或代理配置，需分别记录真实握手和查额状态。在官方运行时能明确禁用文件、命令、电脑操作、外部 MCP、未选择的搜索和自动授权后，再由获准的测试账号在专用环境执行 A11，记录两轮短问答、中断和零工具调用的结果。不能确认隔离时维持关闭，不发送真实问题。验收材料不包含令牌、原始返回、用户路径或对话内容。
 
-## v0.2.0 预览
+## 当前开发版的表现
 
 - 双击精灵身体或选择“聊天”。两只共用面板，草稿、流式回复和停止按钮按精灵、代次和请求号隔离。演示仅在本机播放预设文字。工作线程不会被列出、恢复或清空。
 - “官方额度”按精灵绑定和本机配置自动发现来源。小屋或关联精灵可见时每 5 分钟读一次，查询失败按 5、10、20、30 分钟退避。Claude Code 每 30 秒检查本地状态。停用来源或全部隐藏后停止定时读取。重试和来源选择见“提醒与状态 → 额度来源与显示”。[额外套餐及配置](extra-plans.md)。查询可能联网。桌面版的登录只有在选中的本机运行时能识别时才可复用。
@@ -47,3 +48,13 @@
 ## v0.2.0 联调
 
 [双运行时联调记录](dual-runtime-checks.md)分别记录空白账号下的 Codex 实测、双子进程故障回放、界面测试、复现命令和 A11、A15 的未测项。
+
+## 2026-12-29 复核与待验收
+
+| 范围 | 无需真实账号的回归 | 放行条件 |
+| --- | --- | --- |
+| [#3](https://github.com/Yui100901/ai-fairy/issues/3)、[#11](https://github.com/Yui100901/ai-fairy/issues/11) | 本地模拟安装目录和 stdio、同额度别名、旧视图冲突、查询中间推送与账号变更 | 记录每个平台的已登录实测结果，确认专属线程工具限制、两轮问答和中断 |
+| [#12](https://github.com/Yui100901/ai-fairy/issues/12) | 仅有 usage、同名分组与窗口、旧版零值、组织限制、ACP 拒绝权限 | 核实真实 agy 的 usage 输出与主会话限制，按精确版本登记通过的模式 |
+| [#15](https://github.com/Yui100901/ai-fairy/issues/15)、[#21](https://github.com/Yui100901/ai-fairy/issues/21) | 自建子进程交错回复、故障隔离、第三路撤销，使用合成身份和协议 | 两个已授权测试账号联调，另行核验 DSH 真实供应商、可选余额插件及三路同时收发 |
+
+本轮没有调用模型、访问真实账号或增加认证条目。真实模型调用可能计费。测试进程能收发合成数据，仅能证明路由和回收行为。A11、A15、A21 的真实问答与隔离结论仍待实测。

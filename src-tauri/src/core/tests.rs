@@ -483,3 +483,64 @@ fn deletion_protects_undo_across_restart_until_a_new_look_is_saved() {
     .unwrap();
     assert_eq!(profiles.pack_protection(pack), Some("active"));
 }
+
+#[test]
+fn a05_two_positions_survive_reopen_and_explicit_backup_recovery() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("profiles.json");
+    let profiles = Profiles::open(dir.path().into());
+    {
+        let mut store = profiles.store().unwrap();
+        for (id, name, scale) in [
+            (PetId::Codex, "雪球", 0.75),
+            (PetId::Antigravity, "豆豆", 1.5),
+        ] {
+            change(
+                &mut store,
+                id,
+                0,
+                json!({"name":name,"appearance":"codex","scale":scale}),
+            )
+            .unwrap();
+        }
+    }
+    let right = Position {
+        monitor: "primary".into(),
+        x: 852.5,
+        y: 330.0,
+    };
+    profiles.save_position("codex", Some(location())).unwrap();
+    profiles
+        .save_position("antigravity", Some(right.clone()))
+        .unwrap();
+    let pair = profiles.store().unwrap().snapshot.config.clone();
+    drop(profiles);
+
+    let reopened = Profiles::open(dir.path().into());
+    assert_eq!(reopened.position("codex"), Some(location()));
+    assert_eq!(reopened.position("antigravity"), Some(right));
+    assert_eq!(reopened.store().unwrap().snapshot.config, pair);
+    // Rotate the pair into the validated backup, then simulate a broken primary.
+    change(
+        &mut reopened.store().unwrap(),
+        PetId::Codex,
+        1,
+        json!({"alerts":false}),
+    )
+    .unwrap();
+    drop(reopened);
+    fs::write(&path, b"partial").unwrap();
+    let damaged = Profiles::open(dir.path().into());
+    assert!(damaged.save_position("codex", None).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"partial");
+    let restored = damaged.store().unwrap().recover(Recovery::Backup).unwrap();
+    assert_eq!(restored.config, pair);
+    assert_eq!(
+        Profiles::open(dir.path().into())
+            .store()
+            .unwrap()
+            .snapshot
+            .config,
+        pair
+    );
+}

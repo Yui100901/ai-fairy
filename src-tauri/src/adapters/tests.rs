@@ -129,11 +129,34 @@ fn acp_only_negotiates_capabilities_never_starts_a_session() {
 
 #[test]
 fn only_usable_windows_are_reported_as_supported() {
+    let diagnostic = |mut frames: Vec<Value>| {
+        let mut messages = vec![
+            json!({"id":1,"result":{"userAgent":"test"}}),
+            json!({"id":2,"result":{"account":{"type":"chatgpt"}}}),
+        ];
+        messages.append(&mut frames);
+        let (report, result, sent) = handshake(Runtime::Codex, messages);
+        result.unwrap();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(report.chat, Check::Unverified);
+        report.quota
+    };
     for value in [0, 100, -1, 101] {
-        let status =
-            protocol::codex_quota(&json!({"rateLimits":{"primary":{"usedPercent":value}}}));
+        let status = diagnostic(vec![
+            json!({"id":3,"result":{"rateLimits":{"primary":{"usedPercent":value}}}}),
+        ]);
         assert_eq!(status == Check::Ready, (0..=100).contains(&value));
     }
+    let legacy = json!({"primary":{"usedPercent":0}});
+    let stale = json!({"rateLimits":legacy,"rateLimitsByLimitId":{"codex":{"primary":{}}}});
+    let reply = json!({"id":3,"result":stale});
+    assert_eq!(diagnostic(vec![reply.clone()]), Check::Invalid);
+    let push = json!({"method":"account/rateLimits/updated","params":{"rateLimits":legacy}});
+    assert_eq!(diagnostic(vec![push.clone(), reply.clone()]), Check::Ready);
+    assert_eq!(
+        diagnostic(vec![push, json!({"method":"account/updated"}), reply]),
+        Check::SignedOut
+    );
     for (row, status) in [
         (json!({"remaining_fraction":0.25}), Check::Ready),
         (json!({"remaining_count":0}), Check::Ready),

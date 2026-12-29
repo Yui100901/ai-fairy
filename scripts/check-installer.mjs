@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { appendFileSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -25,6 +25,30 @@ export function checkNsis(buffer) {
   assert.ok(buffer.length <= 15 * 1024 * 1024, 'Windows installer exceeds 15 MiB')
 }
 
+// Only publish results from a validated package. Build outputs, on-disk
+// installation footprint and resident memory are different measurements.
+export function buildSummary({ commit, version, format, bytes, sha256, appBytes, arch }) {
+  assert.match(commit, /^[0-9a-f]{40}$/)
+  assert.match(version, /^\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$/)
+  assert.match(sha256, /^[0-9a-f]{64}$/)
+  const platform = { nsis: 'Windows', deb: 'Linux', dmg: 'macOS' }
+  assert.ok(Object.hasOwn(platform, format))
+  assert.ok(['arm64', 'x64', 'x86_64', 'amd64', 'universal'].includes(arch))
+  assert.ok([bytes, appBytes].every(n => Number.isSafeInteger(n) && n > 0))
+  return [
+    '### AI Fairy ' + version + ' · ' + platform[format] + ' ' + arch,
+    '',
+    '| 构建提交 | 格式 | 下载字节 | 主程序字节 |',
+    '| --- | --- | ---: | ---: |',
+    '| ' + commit + ' | ' + format + ' | ' + bytes + ' | ' + appBytes + ' |',
+    '',
+    '**安装包 SHA-256**  ' + sha256,
+    '',
+    '已完成构建产物校验。实际安装增量、系统 WebView、内存及 CPU 须另行实测。',
+    '',
+  ].join('\n')
+}
+
 function main(format) {
   assert.ok(['deb', 'nsis', 'dmg'].includes(format))
   const folder = join('src-tauri', 'target', 'release', 'bundle', format)
@@ -36,22 +60,31 @@ function main(format) {
   assert.ok(bytes.length)
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version
   const hash = createHash('sha256').update(bytes).digest('hex')
-  console.log(JSON.stringify({ commit: process.env.GITHUB_SHA, version, format, bytes: bytes.length, sha256: hash }))
+  const binary = join('src-tauri', 'target', 'release', format === 'nsis' ? 'ai-fairy.exe' : 'ai-fairy')
+  let arch
   if (format === 'nsis') {
     checkNsis(bytes)
     // The installer stub may be 32-bit. Check the application payload separately.
-    const app = readFileSync(join('src-tauri', 'target', 'release', 'ai-fairy.exe'))
+    const app = readFileSync(binary)
     assert.equal(app.readUInt16LE(app.readUInt32LE(60) + 4), 0x8664, 'x64 application expected')
+    arch = 'x64'
   } else if (format === 'deb') {
     const dpkg = (action, ...fields) => execFileSync('dpkg-deb', [action, path, ...fields],
       { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim()
     const dependencies = dpkg('--field', 'Depends')
     console.log('Depends', dependencies)
-    checkDeb({ architecture: dpkg('--field', 'Architecture'), version: dpkg('--field', 'Version'),
+    arch = dpkg('--field', 'Architecture')
+    checkDeb({ architecture: arch, version: dpkg('--field', 'Version'),
       dependencies, files: dpkg('--contents') }, version)
   } else {
     execFileSync('hdiutil', ['verify', path], { stdio: 'inherit' })
+    const targets = execFileSync('lipo', ['-archs', binary], { encoding: 'utf8' }).trim().split(/\s+/)
+    arch = targets.length === 1 ? targets[0] : 'universal'
   }
+  const record = { commit: process.env.GITHUB_SHA, version, format, bytes: bytes.length,
+    sha256: hash, arch, appBytes: statSync(binary).size }
+  console.log(JSON.stringify(record))
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, buildSummary(record))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv[2])

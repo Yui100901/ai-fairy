@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef } from 'react'
 import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import { paperChannel, type Cue } from './paperCue'
@@ -18,6 +18,44 @@ export function playStep(round: Round | null, event: Event): Round | null {
   if (event.type === 'drop') return round.stage === 'drop' ? round : { ...round, stage: 'drop' }
   const stage = nextStage[round.stage]
   return stage ? { ...round, stage } : null
+}
+
+// The room can have two or three columns or stack vertically. Measure the
+// two participants, so the throw still lands on the receiver after a resize.
+function PaperBall({ phase }: { phase: Stage }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const ball = ref.current
+    const room = ball?.parentElement
+    if (!room || !ball) return
+    const [from, to] = room.querySelectorAll<HTMLElement>(':scope > .card .touch')
+    if (!from || !to) return
+    const position = () => {
+      const bounds = room.getBoundingClientRect()
+      const start = from.getBoundingClientRect()
+      const end = to.getBoundingClientRect()
+      if (!start.width || !end.width) return
+      const horizontal = Math.abs(end.left - start.left) > Math.abs(end.top - start.top)
+      const anchor = (name: string, box: DOMRect, side: number) => {
+        const dx = horizontal ? side * 0.2 : 0.2
+        ball.style.setProperty('--' + name + '-x', box.left - bounds.left + box.width * (0.5 + dx) + 'px')
+        ball.style.setProperty('--' + name + '-y', box.top - bounds.top + box.height * 0.6 + 'px')
+      }
+      anchor('from', start, 1)
+      anchor('to', end, -1)
+    }
+    position()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(position)
+    observer?.observe(room)
+    observer?.observe(from)
+    observer?.observe(to)
+    window.addEventListener('resize', position)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', position)
+    }
+  }, [])
+  return <span ref={ref} className={'paper-ball ' + phase} aria-hidden="true" />
 }
 
 export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop: boolean) {
@@ -47,9 +85,12 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
       drop()
       return
     }
-    const notify = (pet: PetId, cue: Cue) => channel.current?.postMessage({ round: id, pet, cue })
+    const notify = (pet: PetId, cue: Cue) => {
+      if (round.open.includes(pet)) channel.current?.postMessage({ round: id, pet, cue })
+    }
     switch (stage) {
       case 'throw':
+        notify('codex', 'check')
         notify('antigravity', 'check')
         notify('codex', 'throw')
         break
@@ -93,6 +134,6 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
     onClick={() => round ? dispatch({ type: 'drop', id: round.id }) : start()}>
     <i aria-hidden="true" />{message}
   </button>
-  const ball = playing && <span className={'paper-ball ' + phase} aria-hidden="true" />
+  const ball = playing && phase && <PaperBall phase={phase} />
   return { button, ball, cue }
 }

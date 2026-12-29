@@ -39,6 +39,29 @@ fn equal_windows_in_distinct_groups_stay_separate_and_count_is_not_a_percent() {
 }
 
 #[test]
+fn same_named_groups_and_late_data_keep_distinct_alert_identities() {
+    let raw = sample(json!([
+        {"name":"Gemini","id":"group-a","buckets":[
+            {"id":"bucket","window":"weekly","remaining_amount":null},
+            {"id":"bucket","window":"weekly","remaining_amount":0,"remaining_count":8},
+            {"id":"bucket","window":"weekly","remaining_count":8,"reset_time":1767225600}
+        ]},
+        {"name":"Gemini","id":"group-b","buckets":[
+            {"id":"bucket","window":"weekly","remaining_amount":null,"remaining_count":0}
+        ]}
+    ]));
+    let normalized = normalize_usage(raw, "1.5.27").unwrap();
+    let rows = usage(&normalized).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].remaining, Some(8.0));
+    assert_eq!(rows[0].reset_at, Some(1_767_225_600_000));
+    assert_eq!(rows[1].remaining, Some(0.0));
+    assert_eq!(rows[0].id, rows[1].id);
+    assert_ne!(rows[0].group, rows[1].group);
+    assert_eq!(rows[0].unit, "count");
+}
+
+#[test]
 fn missing_fields_are_unknown_and_do_not_erase_other_groups() {
     let rows = usage(&sample(json!([
         {"name":"No visibility"},

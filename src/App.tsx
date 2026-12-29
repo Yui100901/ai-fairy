@@ -198,10 +198,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   }, [muted, pets, current, clear])
   const [first, second] = pets
   const previews = { codex: usePreview(first?.generation), antigravity: usePreview(second?.generation), dsh: usePreview(third?.generation) }
-  const occupied = Object.values(previews).some(({ state }) => state.sleeping || state.reaction)
+  const occupied = pair.some(({ id }) => {
+    const { state } = previews[id]
+    return state.sleeping || state.reaction || !!current[id]
+  })
   const paper = usePaper(pair, windows.open.filter(id => id !== 'dsh'),
-    occupied || !!editing || windows.busy || profiles.loading || !!access.focus || thinking ||
-      recording || Object.values(current).some(Boolean), !!host)
+    occupied || !!editing || windows.busy || profiles.loading || !!access.focus || recording, !!host)
   return (
     <main className="workbench">
       <header>

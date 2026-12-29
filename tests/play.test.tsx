@@ -168,3 +168,57 @@ it('defers a low quota reaction during play and resets the demo on rebinding', a
   expect(updated.getByText('35%')).toBeTruthy()
   expect(updated.queryByText('只剩 8% 啦')).toBeNull()
 })
+
+it('aims at the two playing cards after resize, independently of other room content', () => {
+  vi.useFakeTimers()
+  const { container } = render(<Workbench />)
+  const room = container.querySelector<HTMLElement>('.room')!
+  const [a, b] = room.querySelectorAll<HTMLElement>('.card .touch')
+  room.getBoundingClientRect = () => new DOMRect(20, 90, 960, 450)
+  a!.getBoundingClientRect = () => new DOMRect(85, 136, 180, 180)
+  b!.getBoundingClientRect = () => new DOMRect(410, 136, 180, 180)
+  fireEvent.click(screen.getByText('传纸团'))
+  const ball = container.querySelector<HTMLElement>('.paper-ball')!
+  const coord = (key: string) => parseFloat(ball.style.getPropertyValue('--' + key))
+  expect(coord('from-x')).toBeCloseTo(191)
+  expect(coord('to-x')).toBeCloseTo(444)
+  expect(coord('to-y')).toBeCloseTo(154)
+  b!.getBoundingClientRect = () => new DOMRect(85, 520, 180, 180)
+  fireEvent(window, new Event('resize'))
+  expect(coord('from-x')).toBeCloseTo(coord('to-x'))
+  expect(coord('to-y')).toBeCloseTo(538)
+})
+
+it('finishes the offline welcome, plays twice, and never sends an end cue to a late window', async () => {
+  const host = desktop()
+  host.list.mockResolvedValue(['codex'])
+  const network = vi.fn()
+  vi.stubGlobal('fetch', network)
+  const post = vi.fn()
+  vi.stubGlobal('BroadcastChannel', class {
+    constructor(readonly name: string) {}
+    postMessage(data: unknown) { if (this.name === 'ai-fairy:paper:v1') post(data) }
+    close() {}
+  })
+  const { container } = render(<Workbench host={host} />)
+  await screen.findByText('欢迎来到精灵小屋')
+  fireEvent.click(screen.getByText('跳过'))
+  await screen.findByText('从桌面收起')
+  vi.useFakeTimers()
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(screen.getByText('传纸团'))
+    if (i === 0) {
+      host.list.mockResolvedValue(['codex', 'antigravity'])
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+    }
+    for (const dt of [320, 680, 520, 680, 700]) advance(dt)
+    expect(container.querySelector('.paper-ball')).toBeNull()
+  }
+  const messages = post.mock.calls.map(([signal]) => signal)
+  const rounds = Array.from(new Set(messages.map(m => m.round)))
+  expect(rounds).toHaveLength(2)
+  const recipient = (index: number) => messages.filter(m => m.pet === 'antigravity' && m.round === rounds[index])
+  expect(recipient(0)).toEqual([])
+  expect(recipient(1).map(m => m.cue)).toEqual(['check', 'catch', 'throw', 'clear'])
+  expect(network).not.toHaveBeenCalled()
+})

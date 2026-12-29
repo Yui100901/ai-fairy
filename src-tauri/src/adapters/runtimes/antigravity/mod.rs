@@ -4,7 +4,11 @@
 use crate::adapters::{transport::Connection, Fault, Probe, Processes, Query, QuotaItem, Runtime};
 use ai_fairy::session::{Access, Driver, Event, Exchange};
 use serde_json::{json, Value};
-use std::{collections::HashSet, future::Future, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    time::Duration,
+};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 fn failure(error: &Value) -> Fault {
@@ -124,16 +128,22 @@ fn remaining(bucket: &Value) -> (&'static str, Option<f64>) {
         .filter(|v| (0.0..=1.0).contains(v));
     if let Some(value) = fraction {
         ("percent", Some(value * 100.0))
-    } else if let Some(amount) = bucket
-        .get("remaining_amount")
-        .or_else(|| bucket.get("remaining_count"))
+    } else if bucket.get("remaining_amount").is_some()
+        || bucket.get("remaining_count").is_some()
+        || bucket["unit"] == "count"
     {
-        let count = amount
-            .as_f64()
-            .filter(|v| (0.0..=9_007_199_254_740_991.0).contains(v) && v.fract() == 0.);
-        ("count", count)
-    } else if bucket["unit"] == "count" {
-        ("count", None)
+        let valid_count = |value: &Value| {
+            value
+                .as_f64()
+                .filter(|v| (0.0..=9_007_199_254_740_991.0).contains(v) && v.fract() == 0.)
+        };
+        // A null placeholder (including a normalized pre-1.5.28 zero)
+        // must not shadow an explicit count in the compatibility field.
+        (
+            "count",
+            valid_count(&bucket["remaining_amount"])
+                .or_else(|| valid_count(&bucket["remaining_count"])),
+        )
     } else {
         ("percent", None)
     }
@@ -164,8 +174,19 @@ fn usage(bytes: &[u8]) -> Result<Vec<QuotaItem>, Fault> {
             other => other,
         });
     };
-    let mut seen = HashSet::new();
-    let mut rows = Vec::new();
+    // The UI keys rows and thresholds by the visible group, bucket, window
+    // and unit. Distinct groups can share every one of those display names.
+    let mut titles = HashMap::<&str, HashSet<&str>>::new();
+    for group in groups {
+        if let Some(title) = label(&group["name"]).or_else(|| label(&group["id"])) {
+            titles
+                .entry(title)
+                .or_default()
+                .insert(label(&group["id"]).unwrap_or(title));
+        }
+    }
+    let mut seen = HashMap::new();
+    let mut rows: Vec<QuotaItem> = Vec::new();
     let mut info_only = false;
     let mut disabled = false;
     for (i, group) in groups.iter().enumerate() {
@@ -178,6 +199,11 @@ fn usage(bytes: &[u8]) -> Result<Vec<QuotaItem>, Fault> {
             .map(str::to_owned)
             .unwrap_or_else(|| format!("模型组 {}", i + 1));
         let key = label(&group["id"]).unwrap_or(&title);
+        let display = if titles.get(title.as_str()).is_some_and(|ids| ids.len() > 1) {
+            format!("{title} ({key})")
+        } else {
+            title.clone()
+        };
         for (j, bucket) in buckets.iter().enumerate() {
             if !bucket.is_object() {
                 continue;
@@ -198,17 +224,28 @@ fn usage(bytes: &[u8]) -> Result<Vec<QuotaItem>, Fault> {
                 }
             });
             let (unit, remaining) = remaining(bucket);
-            if !seen.insert((key.to_owned(), id.clone(), window.to_owned(), unit)) {
+            let identity = (key.to_owned(), id.clone(), window.to_owned(), unit);
+            let reset_at = reset(&bucket["reset_time"]);
+            if let Some(&index) = seen.get(&identity) {
+                // An incomplete row may precede its complete copy.
+                let previous: &mut QuotaItem = &mut rows[index];
+                if previous.remaining.is_none() && remaining.is_some() {
+                    previous.remaining = remaining;
+                    previous.reset_at = reset_at.or(previous.reset_at);
+                } else if previous.remaining == remaining && previous.reset_at.is_none() {
+                    previous.reset_at = reset_at;
+                }
                 continue;
             }
+            seen.insert(identity, rows.len());
             rows.push(QuotaItem {
                 id,
-                group: title.clone(),
+                group: display.clone(),
                 window: window.to_owned(),
                 unit,
                 currency: None,
                 remaining,
-                reset_at: reset(&bucket["reset_time"]),
+                reset_at,
             });
         }
     }

@@ -47,4 +47,6 @@
 
 在项目根目录运行 `node --test integrations/deepseek-harness/balance-plugin/tests.mjs` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets dsh`。前者使用虚拟 Cordis 服务，后者使用合成协议及独立自建进程。测试不会启动真实 DSH 或发出推理请求。
 
+其中 [A21 并发回放](../src-tauri/src/adapters/transport_replay.rs) 为三路会话和余额查询分别启动本地测试子进程。先关闭余额查询，第三路应能继续接收片段。再撤销第三路目标和进程，前两路应各自完成回答，下一轮仅携带各自的模拟历史。此测试使用本地协议替身，真实账号和模型仍需独立验证。
+
 按[验收手册 A21](acceptance.md)分开记录无插件、错误供应商、未登录、刷新失败、三只并发、关闭余额、关闭 DSH 和卸载结果。另核对新会话、有效工具、网页访问、用户配置变化、会话留存和阻止执行斜杠命令。未验证时只能记录降级表现，不能宣称真实聊天通过。
