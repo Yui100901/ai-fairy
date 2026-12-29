@@ -14,6 +14,11 @@
 .demo-cast label:has(:disabled) { opacity: .65; cursor: default; }
 .demo-cast bdi { overflow-wrap: anywhere; }
 .demo-cast span { background: var(--accent); color: white; padding: 1px 5px; font-size: 11px; border-radius: 10px; }
+.demo-link { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; margin-top: 12px; }
+.demo-link strong { color: #216b5e; }
+.demo-link[data-linked] strong { color: #9b4908; }
+.demo-link label { display: inline-flex; gap: 6px; align-items: center; min-height: 30px; }
+.demo-link small { flex: 1 1 270px; line-height: 1.5; font-size: 12px; overflow-wrap: anywhere; }
 .demo-stage.room { margin-top: 14px; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .demo-stage[data-count="1"] { grid-template-columns: minmax(0, 1fr); }
 .demo-stage[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }

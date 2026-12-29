@@ -63,21 +63,24 @@ export function useWork() {
   return { effects, change, demo, target, setTarget }
 }
 
-export function WorkDemo({ pets, demo, disabled }: { pets: Profile[]; demo: Demo; disabled?: boolean }) {
+export function WorkDemo({ pets, demo, disabled, rehearse }: {
+  pets: Profile[]; demo: Demo; disabled?: boolean; rehearse?: (phase: Phase) => void
+}) {
   const [task, choose] = useState(1)
-  const missing = pets.filter(p => !demo.targets[p.id])
+  const missing = rehearse ? [] : pets.filter(p => !demo.targets[p.id])
   const blocked = disabled || !pets.length || !!missing.length
   function send(phase: Phase) {
     if (blocked) return
+    if (rehearse) return rehearse(phase)
     for (const pet of pets) demo.targets[pet.id]?.(task, phase)
   }
   return <div role="group" aria-label="工作状态模拟" className="work-demo">
     <div className="demo-row voice-install">
       <strong>工作状态模拟</strong>
-      <select aria-label="模拟任务" disabled={blocked} value={task} onChange={e => choose(Number(e.currentTarget.value))}>
+      {!rehearse && <select aria-label="模拟任务" disabled={blocked} value={task} onChange={e => choose(Number(e.currentTarget.value))}>
         <option value="1">任务一</option>
         <option value="2">任务二</option>
-      </select>
+      </select>}
       {(Object.keys(labels) as Phase[]).map(p =>
         <button key={p} type="button" disabled={blocked} onClick={() => send(p)}>{labels[p]}</button>)}
     </div>
