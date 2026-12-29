@@ -13,8 +13,14 @@ const toys = ['ball', 'snack', 'spin', 'jump', 'heart', 'bubble', 'star'] as con
 
 // One expiry timer per window. Targeted actions on different free members can
 // overlap. Omitting a target always applies to the whole window (e.g. drag).
-export function useGroupActivity(count: number, free: boolean) {
-  const [plays, setPlays] = useState<Play[]>(() => Array(count).fill(idle))
+export function useGroupActivity(count: number, free: boolean, interaction: string) {
+  const [saved, setPlays] = useState<Play[]>(() => Array(count).fill(idle))
+  const [identity, setIdentity] = useState(interaction)
+  const plays = identity === interaction ? saved : Array<Play>(count).fill(idle)
+  if (identity !== interaction) {
+    setIdentity(interaction)
+    setPlays(plays)
+  }
   const turn = useRef(0)
   const play = useCallback((kind: Activity, target?: number, automatic = false) => {
     const until = Date.now() + (feedback[kind].ms ?? Infinity)

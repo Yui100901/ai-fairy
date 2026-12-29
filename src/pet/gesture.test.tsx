@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { canvasFrame, setFrame } from '../appearance/frame'
 import type { Desktop } from '../desktop'
 import { pets } from '../preview/model'
 import { defaults } from '../profiles/model'
 import { FloatingPet } from './FloatingPet'
 import { zoneAt } from './gesture'
+
+vi.mock('../appearance/drawFairy', () => ({ drawFairy: vi.fn() }))
 
 afterEach(() => {
   cleanup()
@@ -27,7 +30,9 @@ function bridge() {
 function pixels(canvas: HTMLCanvasElement) {
   canvas.width = canvas.height = 328
   const getImageData = vi.fn(() => ({ data: Uint8ClampedArray.of(0, 0, 0, 255) }))
-  vi.spyOn(canvas, 'getContext').mockReturnValue({ getImageData } as unknown as CanvasRenderingContext2D)
+  const context = { getImageData } as unknown as CanvasRenderingContext2D
+  vi.spyOn(canvas, 'getContext').mockReturnValue(context)
+  setFrame(canvas, canvasFrame(canvas, context))
   vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 164, 164))
   return getImageData
 }
@@ -42,17 +47,17 @@ it('checks a single backing pixel and normalizes custom regions inside letterbox
   expect(read).toHaveBeenCalledWith(164, 82, 1, 1)
   read.mockReturnValueOnce({ data: Uint8ClampedArray.of(0, 0, 0, 23) })
   expect(zoneAt(canvas, 92, 61)).toBeNull()
-  canvas.dataset.aspect = '2'
-  canvas.dataset.regions = JSON.stringify([
+  setFrame(canvas, canvasFrame(canvas, canvas.getContext('2d')!, 2, [
     { id: 'body', x: 0, y: 0, width: 0.8, height: 1 },
     { id: 'head', x: 0.4, y: 0, width: 0.2, height: 0.2 },
-  ])
+  ]))
   expect(zoneAt(canvas, 92, 60)).toBeNull()
   expect(zoneAt(canvas, 92, 70)).toBe('head')
   expect(zoneAt(canvas, 92, 90)).toBe('body')
   expect(zoneAt(canvas, 160, 90)).toBeNull()
-  canvas.dataset.aspect = '0.5'
-  canvas.dataset.regions = 'malformed'
+  setFrame(canvas, canvasFrame(canvas, canvas.getContext('2d')!, .5, [
+    { id: 'head', x: 0, y: 0, width: 2, height: 1 },
+  ]))
   expect(zoneAt(canvas, 44, 125)).toBeNull()
   expect(zoneAt(canvas, 92, 150)).toBe('body')
 })
@@ -62,6 +67,9 @@ it('opens chat once for two body clicks without passing a destination or a messa
   render(<FloatingPet pet={pets[0]} host={host} />)
   const touch = screen.getByLabelText('摸摸小白的头')
   pixels(touch.querySelector('canvas')!)
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} takeRecords() {} })
   fireEvent.click(touch, { ...head, detail: 1 })
   expect(screen.getByText('再摸一下！')).toBeTruthy()
   fireEvent.click(touch, { ...body, detail: 2 })
@@ -222,4 +230,15 @@ it('waits for movement to settle even if native drag resolves immediately', asyn
   expect(screen.getByRole('status').textContent).toBe('请回主窗口')
   expect(screen.getByLabelText('摸摸小白的头').hasAttribute('disabled')).toBe(false)
   expect(host.interaction).toHaveBeenLastCalledWith(false)
+})
+
+it('ignores right clicks through transparent pixels but still allows the keyboard menu', () => {
+  render(<FloatingPet pet={pets[0]} />)
+  const touch = screen.getByLabelText('摸摸小白的头')
+  const sample = pixels(touch.querySelector('canvas')!)
+  sample.mockReturnValueOnce({ data: Uint8ClampedArray.of(0, 0, 0, 23) })
+  fireEvent.contextMenu(touch, { ...head, button: 2 })
+  expect(screen.queryByLabelText('关闭快捷菜单')).toBeNull()
+  fireEvent.keyDown(touch, { key: 'F10', shiftKey: true })
+  expect(screen.getByLabelText('关闭快捷菜单')).toBeTruthy()
 })

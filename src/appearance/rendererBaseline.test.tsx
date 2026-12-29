@@ -200,7 +200,7 @@ it('shares one strip clock, closes on hide and discards a late decode after both
   await advance(100)
   expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['resolve_pack_action', 'read_pack_strip'])
   expect(draws).toEqual([
-    ['0', 'blank', 0, 0, 160, 160], // Attach takes a copy before the asynchronous first frame.
+    // f984b44 copied an empty canvas here. #133 only copies published frames.
     ['1', 4, 0, 0, 80, 40, 0, 60, 240, 120], ['0', '1', 0, 0, 160, 160],
     ['1', 4, 80, 0, 80, 40, 0, 60, 240, 120], ['0', '1', 0, 0, 160, 160],
   ])
@@ -212,10 +212,10 @@ it('shares one strip clock, closes on hide and discards a late decode after both
   expect(closes[0]).toHaveBeenCalledOnce()
   expect(vi.getTimerCount()).toBe(0)
   await advance(10000)
-  expect(draws).toHaveLength(5)
+  expect(draws).toHaveLength(4)
   hide(false)
   await advance()
-  expect(draws.slice(5)).toEqual(draws.slice(1, 3))
+  expect(draws.slice(4)).toEqual(draws.slice(0, 2))
   hide(true)
   await advance()
   expect(closes[1]).toHaveBeenCalledOnce()
@@ -231,6 +231,6 @@ it('shares one strip clock, closes on hide and discards a late decode after both
   await advance(1000)
   expect(decode).toHaveBeenCalledTimes(3)
   expect(close).toHaveBeenCalledOnce()
-  expect(draws).toHaveLength(7)
+  expect(draws).toHaveLength(6)
   expect(vi.getTimerCount()).toBe(0)
 })
