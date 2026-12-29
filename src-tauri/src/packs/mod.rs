@@ -2,6 +2,8 @@
 //! frames, isolated WebM tracks and inspected models. Confirmation commits exactly what was shown.
 #[allow(dead_code)]
 mod actions;
+#[allow(dead_code)]
+mod catalog;
 mod avatar;
 mod decode;
 mod duet;
