@@ -1,3 +1,4 @@
+import { toys } from './shortcutCatalog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { feedback, type Activity } from './Play'
 
@@ -9,7 +10,6 @@ interface Play {
 }
 
 const idle: Play = { kind: 'idle', turn: 0, automatic: false, until: Infinity }
-const toys = ['ball', 'snack', 'spin', 'jump', 'heart', 'bubble', 'star'] as const
 
 // One expiry timer per window. Targeted actions on different free members can
 // overlap. Omitting a target always applies to the whole window (e.g. drag).

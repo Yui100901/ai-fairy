@@ -1,0 +1,11 @@
+[
+  {"id":"shortcut:ball","name":"抛球","slots":1,"action":"core:playing","pose":"happy","message":"看我接球！","durationMs":2700,"default":true,"toy":true},
+  {"id":"shortcut:snack","name":"吃零食","slots":1,"action":"core:playing","pose":"happy","message":"真好吃！","durationMs":2200,"default":true,"toy":true},
+  {"id":"shortcut:sleep","name":"打个盹","slots":1,"action":"core:sleep","pose":"sleep","message":"呼噜呼噜…","default":true},
+  {"id":"shortcut:head","name":"摸摸头","slots":1,"action":"core:touched","pose":"happy","message":"再摸一下！","durationMs":1800},
+  {"id":"shortcut:spin","name":"转风车","slots":1,"action":"core:playing","pose":"happy","message":"起风啦！","durationMs":2900,"toy":true},
+  {"id":"shortcut:jump","name":"蹦蹦跳","slots":1,"action":"core:playing","pose":"happy","message":"跳得好高！","durationMs":2300,"toy":true},
+  {"id":"shortcut:heart","name":"比个心","slots":1,"action":"core:happy","pose":"happy","message":"送你一颗心","durationMs":2400,"toy":true},
+  {"id":"shortcut:bubble","name":"吹泡泡","slots":1,"action":"core:talking","pose":"listening","message":"咕噜咕噜…","durationMs":2800,"toy":true},
+  {"id":"shortcut:star","name":"摘星星","slots":1,"action":"core:done","pose":"happy","message":"摘到一颗星！","durationMs":2700,"toy":true}
+]

@@ -44,6 +44,21 @@ const search = (value: string) => fireEvent.change(screen.getByRole('searchbox')
 const button = (name: string) => screen.getByRole('button', { name })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); stage.mockReset(); localStorage.clear() })
 
+it('recognizes old favorites after reload and stores each canonical controller only once', async () => {
+  mock()
+  const store = 'ai-fairy:favorite-demos:v1'
+  localStorage.setItem(store, JSON.stringify(['host/toy-ball', 'host/shortcut:ball', 'host/story-duet-give-duet-open',
+    'published/independent/shortcut:ball']))
+  render(<Library />)
+  await act(async () => {})
+  search('shortcut:ball')
+  expect(button('收藏抛球').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(button('收藏抛球'))
+  search('story:give-open')
+  expect(button('收藏包裹到了').getAttribute('aria-pressed')).toBe('true')
+  expect(JSON.parse(localStorage.getItem(store)!)).toEqual(['host/story:give-open', 'published/independent/shortcut:ball'])
+})
+
 it('lists published demo entries once, filters by metadata, remembers favorites and removes a rule-only update', async () => {
   const { query, read, change, release } = mock()
   const ui = render(<Library />)

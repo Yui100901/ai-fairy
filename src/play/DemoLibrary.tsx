@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { builtinSnapshot, onCatalogChanged, queryCatalog, readLibrary,
   type CatalogSnapshot } from '../appearance/catalog'
 import { petLabel, type Profile } from '../profiles/model'
-import { allowed, actorsNeeded, demoQuery, fits, initialFilters, kinds, sources, type DemoEntry } from './demoCatalog'
+import { allowed, actorsNeeded, demoQuery, favoriteKey, fits, initialFilters, kinds, sources, type DemoEntry } from './demoCatalog'
 import { inspectDemo, supportNames, type Inspection, type Support } from './inspectDemo'
 import { starMail, type Score } from './score'
 import captions from './starMailLines.json'
@@ -46,7 +46,7 @@ const storageKey = 'ai-fairy:favorite-demos:v1'
 function readFavorites(): Set<string> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
-    if (Array.isArray(value)) return new Set(value.filter(id => typeof id === 'string'))
+    if (Array.isArray(value)) return new Set(value.filter(id => typeof id === 'string').map(favoriteKey))
   } catch { /* Storage is optional for a local preview. */ }
   return new Set()
 }

@@ -1,28 +1,23 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { exactDuet, type DuetAction } from '../appearance/duetCatalog'
+import registry from './stories.json'
+import { exactDuet, isDuet, type DuetAction } from '../appearance/duetCatalog'
 import type { Cut } from '../appearance/duetClock'
 import type { Plan } from '../appearance/pack'
 import type { Profile } from '../profiles/model'
 
 export type Story = readonly [title: string, left: DuetAction, right: DuetAction, lead: string, reply: string]
-export const stories: Story[] = [
-  ['包裹到了', 'duet-give', 'duet-open', '有你的包裹！', '我来拆开看看'],
-  ['快看镜头', 'duet-photo', 'duet-wave', '三、二、一…', '茄子！'],
-  ['挤一把小伞', 'duet-rain', 'duet-umbrella', '下雨了！', '快到伞下来'],
-  ['偷吃被发现', 'duet-snack', 'duet-startle', '就吃一小口…', '被我看见啦！'],
-  ['你折，我来飞', 'duet-fold', 'duet-launch', '折好啦', '飞得真远！'],
-  ['闻香而来', 'duet-grind', 'duet-smell', '刚磨的咖啡豆', '好香呀！'],
-  ['搭个小影棚', 'duet-light', 'duet-photo', '灯光就位', '准备开拍！'],
-  ['哈欠传过去了', 'duet-yawn', 'duet-doze', '困了吗？', '就眯一会儿…'],
-  ['谁的泡泡更大', 'duet-bubbles', 'duet-bubbles', '看我的泡泡', '我也来！'],
-  ['魔方竞速', 'duet-cube', 'duet-cube', '开始！', '还差一面'],
-  ['桌边搭档', 'duet-violin', 'duet-beat', '跟上节奏', '咚咚，哒！'],
-  ['一起吃火锅', 'duet-dinner', 'duet-dinner', '菜熟啦', '开动！'],
-  ['藏着一朵花', 'duet-flower', 'duet-shy', '送给你', '谢谢…'],
-  ['忙完伸个懒腰', 'duet-work', 'duet-stretch', '终于忙完了', '来休息一下'],
-  ['开箱礼花', 'duet-party', 'duet-open', '惊喜！', '礼物收到啦'],
-  ['提灯照路', 'duet-lantern', 'duet-doze', '我来照路', '晚安啦'],
-]
+const ids = new Set<string>()
+export const storyCatalog = registry.map(({ id, name, left, right, lead, reply, slots }) => {
+  const a = left.replace('duet:', 'duet-'), b = right.replace('duet:', 'duet-')
+  if (!isDuet(a) || !isDuet(b) || id !== 'story:' + a.slice(5) + '-' + b.slice(5) ||
+    slots !== 2 || ids.has(id) || !name.trim() || !lead.trim() || !reply.trim()) {
+    throw new Error('无效的内置双宠剧目 ' + id)
+  }
+  ids.add(id)
+  const story: Story = [name, a, b, lead, reply]
+  return { id, name, slots, story }
+})
+export const stories = storyCatalog.map(row => row.story)
 export type Pair = [Profile, Profile]
 export type Plans = [Plan, Plan]
 
