@@ -149,7 +149,7 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
 }
 
 fn compile_fixture(source: &str, exe: &Path) {
-    let output = Command::new("rustc")
+    let status = Command::new("rustc")
         .args(["--edition=2021", "--crate-name", "test_cli"])
         .arg(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -158,14 +158,9 @@ fn compile_fixture(source: &str, exe: &Path) {
         )
         .arg("-o")
         .arg(exe)
-        .output()
+        .status()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "rustc fixture failed for {}: {}",
-        exe.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(status.success());
 }
 
 #[tokio::test]
