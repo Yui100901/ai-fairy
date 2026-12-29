@@ -204,5 +204,9 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
     !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
     active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
-  return { scene, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control }
+  const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
+    ? { id: reply.cue.interaction, playing: !!scene } : undefined
+  const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
+  return { scene, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
+    watch, affection }
 }

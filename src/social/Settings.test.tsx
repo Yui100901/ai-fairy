@@ -157,3 +157,15 @@ it('shows the first successful handoff with its original roles after changing th
   rerender({ pairs: [] })
   expect(screen.queryByText(text)).toBeNull()
 })
+
+it('keeps jealousy optional and independent of hover and desktop motion', async () => {
+  const { save, value } = setup()
+  expect(screen.getByLabelText<HTMLInputElement>('围观时会争宠').checked).toBe(false)
+  click('围观时会争宠')
+  pick('精灵偏好', pets[1]!.id)
+  expect(screen.getByLabelText<HTMLInputElement>('围观时会争宠').checked).toBe(false)
+  await submit()
+  expect(save).toHaveBeenCalledWith({
+    ...value.config, pets: { [pets[0]!.id]: { ...standard, affection: true } },
+  })
+})

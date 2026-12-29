@@ -12,6 +12,7 @@ import { useGroupActivity, useRandomActivity } from './groupActivity'
 import { useGroupFrames } from './groupFrames'
 import { groupLayout } from './groupLayout'
 import { useAttention, type AttentionHost } from './attention'
+import { useAffection } from './affection'
 import { useCaress } from './caress'
 import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
@@ -136,16 +137,23 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, compatible, original: members[0]!,
     busy: menu || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
-  const scene = life.scene
   useRandomActivity(members.length, free, occupied || menu || !!cue || !!live || !!line || life.reserved, activity.play)
-  const { message } = feedback[kind]
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
     blocked: life.reserved || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
-  const handFree = !menu && !hidden && !cue && !live && !line && !life.reserved && !failed && !error
+  const available = !menu && !hidden && !cue && !live && !line && !failed && !error
+  const handFree = available && (!life.reserved || !!life.watch?.playing)
+  const affection = useAffection({
+    enabled: life.affection && attention.motion, revision: interaction,
+    available: available && kind === 'idle' && (!life.reserved || !!life.watch),
+    watch: life.watch, temperament: life.prefs?.temperament,
+  })
+  const scene = affection.reaction ?? (life.watch ? undefined : life.scene)
+  const message = affection.soothed && (kind === 'pat' || kind === 'head') && plays[0]!.kind === kind
+    ? '好啦，不生气啦！' : feedback[kind].message
   const caress = useCaress(attention.caress && handFree && kind === 'idle' && plays[0]!.kind === 'idle', interaction)
   useLayoutEffect(() => {
     if (stroking && (!attention.caress || !handFree)) activity.play('idle', 0)
@@ -183,11 +191,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index) => {
-    if ((next === 'head' || next === 'pat') && !member) life.head()
+    if ((next === 'head' || next === 'pat') && !member) {
+      life.head()
+      affection.head()
+    }
     if (next !== 'pat' && next !== 'tickle') gesture(next, member)
     activity.play(next, index)
     setPanel(undefined)
-  }, [activity.play, gesture, life.head])
+  }, [activity.play, gesture, life.head, affection.head])
 
   useLayoutEffect(() => {
     if (!menu && keyboard.current) {
