@@ -155,7 +155,7 @@ export function PetLifeSettings(props: PetLifeProps) {
 }
 
 function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeProps) {
-  const [draft, setDraft] = useState<{ revision: number; pref: Preferences; ability: ReturnType<typeof abilityFor }>()
+  const [draft, setDraft] = useState<{ revision: number; pref: Preferences; ability: ReturnType<typeof abilityFor> }()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
