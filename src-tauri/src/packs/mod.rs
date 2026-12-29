@@ -2,6 +2,7 @@
 //! frames, isolated WebM tracks and inspected models. Confirmation commits exactly what was shown.
 mod avatar;
 mod decode;
+mod duet;
 mod export;
 mod importers;
 pub mod lines;

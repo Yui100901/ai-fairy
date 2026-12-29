@@ -289,3 +289,28 @@ it('keeps one visible target and its hit data when a missing action falls back a
   expect(getFrame(canvas)?.regions).toEqual(regions)
   expect(paint).toHaveBeenCalledTimes(2)
 })
+
+it('requests only a known duet slot and resolves the normal pose on a miss', async () => {
+  const { view } = setup()
+  await advance()
+  const resolver = invoke.getMockImplementation()!
+  invoke.mockClear()
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'resolve_pack_action' && args.action === 'duet-snack') return {
+      resolvedAction: 'duet-snack', candidates: [{ assetId: 3, kind: 'still', frameCount: 1 }], regions,
+    }
+    return resolver(cmd, args)
+  })
+  const update = (action: string) => view.rerender(<Fairy purpose="desktop" target="test" packId="demo"
+    appearance="codex" pose="happy" action={action} size={100} />)
+  update('duet-snack')
+  await advance()
+  expect(invoke).toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'duet-snack' })
+  expect(invoke).not.toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'happy' })
+  update('duet-rain')
+  await advance()
+  expect(invoke).toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'happy' })
+  update('duet-unknown')
+  await advance()
+  expect(invoke).not.toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'duet-unknown' })
+})

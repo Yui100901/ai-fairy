@@ -1,3 +1,4 @@
+import { isDuet, type DuetAction } from './duetCatalog'
 import type { PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, type Action, type Gaze, type Pose } from './actions'
@@ -37,6 +38,7 @@ export interface RenderContext extends Viewport {
   appearance: Builtin
   pose: VisualInput['pose']
   action: Action
+  duet?: DuetAction
   packId?: string
   plan?: Plan
   candidate?: number
@@ -148,6 +150,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         canvas, appearance, pose, selection, current, fail, signal: abort.signal,
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
         action: standard(action, pose),
+        duet: kind === 'pack' && !view.reduced && isDuet(action) ? action : undefined,
         gaze: () => current() && !view?.reduced && (purpose === 'desktop' || purpose === 'group')
           && input?.pose === 'idle' ? input.gaze : undefined,
         invalidate() {

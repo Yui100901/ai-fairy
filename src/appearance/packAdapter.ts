@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { exactDuet } from './duetCatalog'
 import { animationClock, loading, released } from './diagnostics'
 import { displayOrder } from './model3d'
 import { playModel } from './modelPlayer'
@@ -178,7 +179,9 @@ export const packAdapter: Adapter = {
     async function load() {
       const { packId, action } = ctx
       if (!packId) throw new Error('未选择形象')
-      const plan = ctx.plan ?? await resolveAction(packId, action)
+      const duet = !ctx.plan && ctx.duet ? await exactDuet(packId, ctx.duet, ctx.modelSettings) : undefined
+      if (!ctx.current()) return
+      const plan = ctx.plan ?? duet ?? await resolveAction(packId, action)
       // A chat selector is a thumbnail, not a second animated preview of
       // every original. Never reserve a graphics context for these icons.
       if (ctx.thumbnail && plan.model) {

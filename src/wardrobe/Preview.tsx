@@ -1,6 +1,7 @@
 import { ClipAudition, clipLabel } from '../appearance/ClipAudition'
 import { displayOrder, playbackClip, type ModelSource, type ModelInfo, type ModelSettings, type PlaybackSettings } from '../appearance/model3d'
 import { actions as names, scenes, type Scene } from '../studio/model'
+import { duetName, isDuet } from '../appearance/duetCatalog'
 import type { Action } from '../appearance/actions'
 import { useEffect, useMemo, useState } from 'react'
 import { WardrobeFrame } from '../appearance/Fairy'
@@ -41,6 +42,7 @@ export interface Pack extends PublicModules, ModelSource {
   lineAudioCount?: number
 }
 
+const label = (action: string) => isDuet(action) ? duetName(action) : names[action]
 const formats = { still: '静图', strip: '精灵图', video: '透明视频' }
 const regionName = { head: '头部', body: '身体' }
 
@@ -68,7 +70,7 @@ function Sample({ packId, action, plan, index, outlines, previewClip, display }:
       && last.rect.width === rect.width && last.rect.height === rect.height ? last : { rect, regions })
   }
   return <>
-    <div className="wardrobe-thumb" role="img" aria-label={names[plan?.resolvedAction ?? action] + '预览'}>
+    <div className="wardrobe-thumb" role="img" aria-label={label(plan?.resolvedAction ?? action) + '预览'}>
       <WardrobeFrame action={action} packId={packId} size={100} plan={plan} candidate={index}
         revision={revision} modelSettings={settings} listen={listen} onNotice={setNotice}
         onPaint={align} onInvalidate={() => setOverlay(undefined)} />
@@ -191,6 +193,7 @@ function PackPreview({ pack, size, display }: PreviewProps) {
   }, pack.packId, display)[0])
   const model = mode === '3d' ? pack.model : undefined
   const clip = model && playbackClip(model, action as Action, { clips: display?.clips, previewClip }).index
+  const duetSlots = pack.actions.filter(isDuet)
   const poses = ['idle', 'touched', 'low']
   function standard(id: string) {
     setPreviewClip(undefined)
@@ -199,12 +202,13 @@ function PackPreview({ pack, size, display }: PreviewProps) {
   return <>
     <div className="wardrobe-meta">
       <strong>{pack.displayName} · {size}</strong>
-      {pack.kinds.length > 0 && <p>{pack.actions.length} / {Object.keys(names).length} 个动作 · {pack.kinds.map(kind => formats[kind]).join('、')}
+      {pack.kinds.length > 0 && <p>{pack.actions.length - duetSlots.length} / {Object.keys(names).length} 个动作
+        {!!duetSlots.length && ' · 双宠动作 ' + duetSlots.length + ' 项'} · {pack.kinds.map(kind => formats[kind]).join('、')}
         {pack.hasPoster && ' · 有封面'}{pack.hasAudio && ' · 预览默认静音'}</p>}
       {pack.model && <ModelDetails model={pack.model} listClips={!model} />}
       {pack.model && pack.kinds.length > 0 && <div className="wardrobe-poses" role="group" aria-label="仅切换当前预览">
         <button type="button" aria-pressed={mode === '2d'} onClick={() => { setPreviewClip(undefined); setMode('2d') }}>预览 2D</button>
-        <button type="button" aria-pressed={mode === '3d'} onClick={() => setMode('3d')}>预览 3D</button>
+        <button type="button" aria-pressed={mode === '3d'} onClick={() => { if (isDuet(action)) standard('idle'); setMode('3d') }}>预览 3D</button>
       </div>}
       {pack.description && <p>{pack.description}</p>}
       {pack.lineCount ? <p>{pack.lineCount} 句原配台词 · {pack.lineAudioCount ?? 0} 段语音</p>
@@ -220,6 +224,9 @@ function PackPreview({ pack, size, display }: PreviewProps) {
         <select aria-label="预览动作" value={action} onChange={event => standard(event.target.value)}>
           {Object.entries(names).map(([id, name]) =>
             <option key={id} value={id}>{name}{!model && ' · ' + (pack.counts[id] ? pack.counts[id] + ' 项' : '自动回退')}</option>)}
+          {!model && !!duetSlots.length && <optgroup label="双宠动作">
+            {duetSlots.map(id => <option key={id} value={id}>{duetName(id)} · {pack.counts[id]} 项</option>)}
+          </optgroup>}
         </select>
       </label>
     </div>

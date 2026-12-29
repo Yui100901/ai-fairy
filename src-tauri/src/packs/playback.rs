@@ -1,8 +1,9 @@
 //! Resolve a pose once. Subsequent reads address a single normalized asset.
 use super::{
     bytes, child, decode,
+    duet::flat_action,
     model::{Asset, Info},
-    valid_action, valid_id, Packs, Region, BROKEN, FRAME_BYTES, MAX_MEDIA, PER_STRIP,
+    valid_id, Packs, Region, BROKEN, FRAME_BYTES, MAX_MEDIA, PER_STRIP,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
@@ -64,7 +65,7 @@ impl Info {
     }
 
     fn plan(&self, requested: &str) -> Result<Plan, String> {
-        if !valid_action(requested) {
+        if !flat_action(requested) {
             return Err("未知动作".into());
         }
         let name = if self.actions.is_empty() {

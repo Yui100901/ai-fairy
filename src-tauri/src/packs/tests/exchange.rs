@@ -372,3 +372,62 @@ fn declared_modules_are_strict_and_preview_receipts_ignore_unreferenced_files() 
     store.finish(&id, false).unwrap();
     assert_eq!(store.list().unwrap().len(), 1);
 }
+
+#[test]
+fn aboutme_duets_keep_exact_aliases_and_standard_poses_independent() {
+    let src = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let root = src.path();
+    for (file, shade) in [("rest.webp", 1), ("snack.webp", 2), ("other.webp", 3)] {
+        image(&root.join(file), 4, shade);
+    }
+    for category in ["玩耍", "小动作", "吃喝", "情绪"] {
+        let mut snack = sheet("偷吃零食被抓住", "snack.webp");
+        snack["category"] = json!(category);
+        manifest(root, json!([sheet("rest", "rest.webp"), snack]));
+        write(
+            root,
+            "actions.json",
+            &json!({"animations":[
+                sheet("偷吃零食被抓住", "other.webp"),
+                sheet("点击回应-元气挥手", "other.webp"),
+                sheet("挥手", "snack.webp"),
+                sheet("玩耍", "other.webp"),
+                sheet("被雨淋", "other.webp"),
+                sheet("不应误匹配偷吃零食", "other.webp")
+            ]}),
+        );
+        let preview = store.stage(root, Kind::Folder).unwrap();
+        let info = &preview.info;
+        let id = &info.pack_id;
+        assert!(info.warnings.iter().any(|w| w.contains("重复")));
+        assert!(info.warnings.iter().any(|w| w.contains("1 个动画")));
+        assert_eq!(info.actions["duet-snack"].len(), 1);
+        let snack_id = info.actions["duet-snack"][0];
+        assert_eq!(
+            info.actions["playing"].contains(&snack_id),
+            category == "玩耍"
+        );
+        assert_eq!(
+            info.actions["duet-wave"],
+            [info.actions["touched"][0], snack_id]
+        );
+        assert_eq!(info.assets.len(), 3);
+        assert!(store.plan(id, "duet-invalid", true).is_err());
+        assert!(!valid_action("duet-snack"));
+        assert_eq!(
+            store.plan(id, "duet-open", true).unwrap().resolved_action,
+            "idle"
+        );
+        let first = store.frame(id, "duet-snack", true).unwrap();
+        let picture = image::load_from_memory(&STANDARD.decode(first).unwrap()).unwrap();
+        assert_eq!(picture.get_pixel(0, 0)[0], 2);
+        store.finish(id, true).unwrap();
+        let portable = export::roundtrip(&store, id);
+        assert_eq!(
+            portable["actions"]["duet-wave"].as_array().unwrap().len(),
+            2
+        );
+    }
+}
