@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 pub(super) struct PackSpec {
     pub display_name: String,
     pub attribution: String,
+    pub credits: Option<[String; 3]>,
     pub warnings: Vec<String>,
     pub regions: Vec<Region>,
     pub poster: Option<PathBuf>,
@@ -15,6 +16,7 @@ impl Default for PackSpec {
         Self {
             display_name: "本地形象".into(),
             attribution: "未提供授权说明".into(),
+            credits: None,
             warnings: Vec::new(),
             regions: Vec::new(),
             poster: None,

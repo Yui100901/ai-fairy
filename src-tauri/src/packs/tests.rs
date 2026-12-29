@@ -57,6 +57,21 @@ fn ebml(id: u32, body: &[u8]) -> Vec<u8> {
 }
 
 fn fake_webm(sound: Option<&str>, width: u16) -> Vec<u8> {
+    let mut blocks = ebml(0xe7, &[0]);
+    let frame = ebml(0xa1, &[&[0x81, 0, 0, 0][..], b"test-frame"].concat());
+    blocks.extend(ebml(0xa0, &[frame, ebml(0x75a1, b"test-alpha")].concat()));
+    if sound.is_some() {
+        blocks.extend(ebml(0xa3, &[&[0x82, 0, 0, 0][..], b"test-sound"].concat()));
+    }
+    container(
+        sound,
+        width,
+        &[],
+        &[ebml(0x1f43b675, &blocks), ebml(0x1254c367, b"discard")].concat(),
+    )
+}
+
+fn container(sound: Option<&str>, width: u16, timing: &[u8], clusters: &[u8]) -> Vec<u8> {
     let header = ebml(0x1a45dfa3, &ebml(0x4282, b"webm"));
     let dimensions = [ebml(0xb0, &width.to_be_bytes()), ebml(0xba, &[24])].concat();
     let picture = [
@@ -67,9 +82,6 @@ fn fake_webm(sound: Option<&str>, width: u16) -> Vec<u8> {
     ]
     .concat();
     let mut tracks = ebml(0xae, &picture);
-    let mut blocks = ebml(0xe7, &[0]);
-    let frame = ebml(0xa1, &[&[0x81, 0, 0, 0][..], b"test-frame"].concat());
-    blocks.extend(ebml(0xa0, &[frame, ebml(0x75a1, b"test-alpha")].concat()));
     if let Some(codec) = sound {
         tracks.extend(ebml(
             0xae,
@@ -80,16 +92,85 @@ fn fake_webm(sound: Option<&str>, width: u16) -> Vec<u8> {
             ]
             .concat(),
         ));
-        blocks.extend(ebml(0xa3, &[&[0x82, 0, 0, 0][..], b"test-sound"].concat()));
     }
     let segment = [
-        ebml(0x1549a966, &[]),
+        ebml(0x1549a966, timing),
         ebml(0x1654ae6b, &tracks),
-        ebml(0x1f43b675, &blocks),
-        ebml(0x1254c367, b"discard"),
+        clusters.to_vec(),
     ]
     .concat();
     [header, ebml(0x18538067, &segment)].concat()
+}
+
+#[test]
+fn portable_webm_merges_sparse_clusters_and_signed_offsets_without_transcoding() {
+    let cluster = |time: u16, blocks: &[(u8, i16)]| {
+        let mut contents = ebml(0xe7, &time.to_be_bytes());
+        for &(track, offset) in blocks {
+            let [high, low] = offset.to_be_bytes();
+            let data = [0x80 | track, high, low, 0, 42];
+            if track == 1 {
+                let group = [ebml(0xa1, &data), ebml(0x9b, &[7]), ebml(0x75a1, b"alpha")].concat();
+                contents.extend(ebml(0xa0, &group));
+            } else {
+                contents.extend(ebml(0xa3, &data));
+            }
+        }
+        ebml(0x1f43b675, &contents)
+    };
+    let blocks = [
+        cluster(0, &[(2, 0)]),
+        cluster(30, &[(2, -10), (1, 0), (2, 5), (1, 10), (2, 12)]),
+        cluster(60, &[(1, 0)]),
+        cluster(100, &[(1, 0), (2, 0)]),
+    ]
+    .concat();
+    let original = container(Some("A_OPUS"), 24, &[], &blocks);
+    let media = webm::split(&original).unwrap();
+    let audio = media.audio.unwrap();
+    let combined = webm::join(&media.video, &audio).unwrap();
+    assert_eq!(combined, original);
+    let restored = webm::split(&combined).unwrap();
+    assert_eq!(restored.video, media.video);
+    assert_eq!(restored.audio.as_ref(), Some(&audio));
+    let timing = ebml(0x2ad7b1, &500000u32.to_be_bytes());
+    let different = container(Some("A_OPUS"), 24, &timing, &blocks);
+    let wrong_time = webm::split(&different).unwrap().audio.unwrap();
+    assert!(webm::join(&media.video, &wrong_time).is_err());
+    assert!(webm::join(&original, &audio).is_err());
+    assert!(webm::join(&audio, &media.video).is_err());
+    let unordered = [
+        cluster(50, &[(2, 0)]),
+        cluster(30, &[(2, 0)]),
+        cluster(60, &[(1, 0)]),
+    ]
+    .concat();
+    let malformed = container(Some("A_OPUS"), 24, &[], &unordered);
+    let bad = webm::split(&malformed).unwrap().audio.unwrap();
+    assert!(webm::join(&media.video, &bad).is_err());
+}
+
+#[test]
+fn portable_webm_requires_distinct_track_numbers_and_matching_blocks() {
+    let source = fake_webm(Some("A_VORBIS"), 32);
+    let parts = webm::split(&source).unwrap();
+    let mut sound = parts.audio.unwrap();
+    let combined = webm::join(&parts.video, &sound).unwrap();
+    let restored = webm::split(&combined).unwrap();
+    assert_eq!(restored.audio.as_ref(), Some(&sound));
+    assert_eq!(restored.video, parts.video);
+    assert!(!String::from_utf8_lossy(&combined).contains("discard"));
+    let number = ebml(0xd7, &[2]);
+    let offset = sound
+        .windows(number.len())
+        .position(|w| w == number)
+        .unwrap()
+        + number.len()
+        - 1;
+    sound[offset] = 1;
+    assert!(webm::join(&parts.video, &sound).is_err());
+    sound[offset] = 3;
+    assert!(webm::join(&parts.video, &sound).is_err());
 }
 
 #[test]
@@ -172,6 +253,7 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
         .candidates
         .iter()
         .all(|asset| asset.asset_id != index));
+    export::roundtrip(&reopened, id);
     assert_eq!(fs::read_dir(reopened.dir.join(id)).unwrap().count(), 8);
     fs::write(
         reopened.dir.join(id).join(format!("movie-{index}.webm")),
@@ -310,6 +392,10 @@ fn crosspet_requires_idle_and_imports_only_picture_poses() {
     store.finish(id, true).unwrap();
     let folder = store.dir.join(id);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+    let exported = export::roundtrip(&store, id);
+    assert_eq!(exported["author"], "A");
+    assert_eq!(exported["license"], "Test");
+    assert!(exported.get("scripts").is_none() && exported.get("apps").is_none());
     fs::write(folder.join("unexpected"), "user data").unwrap();
     assert!(store.remove(id).is_err());
     assert!(store.contains(id));
@@ -493,6 +579,7 @@ fn animation_strips_keep_row_order_partial_tail_and_original_fps() {
         }
     }
     assert_eq!(values, (0..13).collect::<Vec<_>>());
+    export::roundtrip(&restored, id);
     assert!(restored.strip(id, 0, 3, false).is_err());
     assert!(restored.strip(id, 0, u32::MAX, false).is_err());
     fs::remove_file(restored.dir.join(id).join("asset-0-1.png")).unwrap();
@@ -720,3 +807,4 @@ fn namesakes_have_independent_usage_times_and_frame_reads_do_not_touch_them() {
     assert_eq!(read_time(new_id), untouched);
 }
 mod compatibility;
+mod export;

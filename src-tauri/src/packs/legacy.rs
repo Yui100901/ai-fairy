@@ -54,6 +54,7 @@ pub(super) fn adapt(raw: &[u8]) -> Result<Info, String> {
         pack_id: old.pack_id,
         display_name: old.display_name,
         attribution: old.attribution,
+        credits: None,
         bytes: old.bytes,
         warnings: old.warnings,
         regions: old.regions,

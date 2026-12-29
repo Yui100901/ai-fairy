@@ -49,6 +49,10 @@ pub(super) struct Info {
     pub pack_id: String,
     pub display_name: String,
     pub attribution: String,
+    // Earlier installed manifests only kept a joined display label. Preserve
+    // the three individual fields (author, license, attribution) for export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<[String; 3]>,
     pub bytes: u64,
     pub warnings: Vec<String>,
     pub regions: Vec<Region>,

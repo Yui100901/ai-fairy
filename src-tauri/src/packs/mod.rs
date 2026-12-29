@@ -1,11 +1,13 @@
 //! Import only through a native picker. After preview the app owns normalized
 //! PNG frames and isolated WebM tracks, never source paths. Confirmation commits exactly what was shown.
 mod decode;
+mod export;
 mod importers;
 mod legacy;
 mod model;
 mod normalize;
 mod playback;
+mod rename;
 mod spec;
 #[cfg(test)]
 mod tests;
@@ -224,6 +226,43 @@ pub async fn list_packs(
 ) -> Result<Vec<Installed>, String> {
     main_only(window.label())?;
     packs.inventory(&profiles)
+}
+
+// Pick the parent natively. No renderer-supplied output paths, overwrite
+// prompts or access to unrelated files inside the selected directory.
+#[tauri::command]
+pub async fn export_pack(window: WebviewWindow, pack_id: String) -> Result<Option<String>, String> {
+    main_only(window.label())?;
+    if !window.state::<Packs>().contains(&pack_id) {
+        return Err(BROKEN.into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("选择导出位置，将新建 AI Fairy 角色文件夹")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let path = folder.into_path().map_err(|_| "仅支持本地目录")?;
+        window.state::<Packs>().export(&pack_id, &path).map(Some)
+    })
+    .await
+    .map_err(|_| "无法导出角色包。")?
+}
+
+#[tauri::command]
+pub async fn rename_pack(
+    window: WebviewWindow,
+    pack_id: String,
+    name: String,
+) -> Result<(), String> {
+    main_only(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || window.state::<Packs>().rename(&pack_id, &name))
+        .await
+        .map_err(|_| WRITE_FAILED)?
 }
 
 #[tauri::command]

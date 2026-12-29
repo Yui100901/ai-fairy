@@ -20,6 +20,11 @@ use std::{collections::BTreeSet, path::Path};
 
 const LIMIT: usize = 256;
 
+pub(super) fn valid_name(name: &str) -> bool {
+    name.chars().any(|c| !c.is_whitespace() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
+        && manifest::safe(&serde_json::Value::String(name.to_owned()), false)
+}
+
 fn optional(dir: &Path, file: &str) -> Result<bool, String> {
     match dir.join(file).symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
