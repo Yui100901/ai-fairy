@@ -334,7 +334,10 @@ fn dependency_fingerprint(dependencies: &[Dependency]) -> Result<String, String>
 fn digest(bytes: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(bytes);
-    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn valid_source_id(value: &str) -> Result<(), String> {
