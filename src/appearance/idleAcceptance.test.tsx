@@ -124,3 +124,28 @@ it('retires both players after hiding and keeps the 2D idle path offline through
   expect(invoke.mock.calls.every(([cmd]) =>
     ['resolve_pack_action', 'read_pack_still', 'read_pack_strip'].includes(cmd))).toBe(true)
 })
+
+it('retires frozen and cached pages even when the visibility flag is unchanged', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
+  const paint = vi.fn()
+  const view = render(<Fairy target="one" appearance="codex" size={96} pose="idle" onPaint={paint} />)
+  for (const [target, hide, show] of [[document, 'freeze', 'resume'], [window, 'pagehide', 'pageshow']] as const) {
+    target.dispatchEvent(new Event(hide))
+    window.dispatchEvent(new Event('resize'))
+    await advance(5000)
+    const stopped = paint.mock.calls.length
+    await advance(10_000)
+    expect(paint).toHaveBeenCalledTimes(stopped)
+    expect(vi.getTimerCount()).toBe(0)
+    target.dispatchEvent(new Event(show))
+    target.dispatchEvent(new Event(show))
+    expect(paint).toHaveBeenCalledTimes(stopped + 1)
+    expect(vi.getTimerCount()).toBe(1)
+  }
+  view.unmount()
+  document.dispatchEvent(new Event('resume'))
+  expect(vi.getTimerCount()).toBe(0)
+})
