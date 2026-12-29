@@ -47,7 +47,11 @@ export class WorkBoard {
         if (terminal(last.kind) && event.at > last.at && event.kind !== 'begin') continue
       } else if (this.tasks.size >= 64) continue
       this.tasks.set(event.task, event)
-      if (terminal(event.kind)) this.freshResults.add(event)
+      // A same-timestamp correction wins visually. It may replace a result
+      // in this batch, but cannot invite again after another poll consumed it.
+      const correction = last && event.at === last.at && terminal(last.kind)
+      if (terminal(event.kind) && (!correction || this.freshResults.delete(last)))
+        this.freshResults.add(event)
       accepted = true
     }
     // The other task may expire on its own timer without a new batch.
