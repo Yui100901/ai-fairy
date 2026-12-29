@@ -18,6 +18,7 @@ const snack: CatalogItem = {
   composite: { id: 'picnic:snack', name: '午后点心', tags: [], entries: ['shortcut', 'rule'], slots: 1,
     segments: [{ id: 'bite', startMs: 0, durationMs: 1000, steps: [
       { id: 'pose', kind: 'body', slot: 0, action: 'core:happy', atMs: 0, durationMs: 1000 },
+      { id: 'cookie', kind: 'prop', prop: 'cookie', optional: true, slot: 0, atMs: 0, durationMs: 500 },
       { id: 'line', kind: 'dialogue', slot: 0, text: '来一口', atMs: 0, durationMs: 500 },
     ] }] },
 }
@@ -48,7 +49,8 @@ it('shares the recipient catalog across shortcuts, idle rules and lines with no 
   await expect(shortcut('cafe/picnic:snack', 2)).rejects.toThrow()
   expect(forScene(rules, 'idle')).toHaveLength(1)
   const sequence = await rules?.resolve(catalog.candidates[0]!)
-  expect(sequence?.beats.filter(b => b.message)).toEqual([{ action: 'core:happy', at: 0, message: '来一口' }])
+  expect(sequence?.beats.filter(b => b.message)).toEqual([{ action: 'core:happy', at: 0, message: '来一口',
+    prop: { kind: 'cookie', at: 0, duration: 500 } }])
   expect((await lineAction(pet, 'cafe/core:happy'))?.actionId).toBe('core:happy')
   expect(await lineAction(pet, 'cafe/picnic:snack')).toBeUndefined()
   expect(await lineAction(pet, 'other/core:happy')).toBeUndefined()
