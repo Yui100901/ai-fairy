@@ -1,0 +1,49 @@
+:root {
+  font-family: system-ui, "Microsoft Yahei", sans-serif;
+  font-size: 15px; line-height: 1.65; color: #25394a;
+  background: #f3f7f8; accent-color: #176756;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 868px; margin: auto; padding: 2rem 1rem; }
+header, nav, .scope, .companions, .actions, [role=group] { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.scope, header { justify-content: space-between; }
+header { margin: 0 .75rem 1.35rem; }
+header strong { color: #206c61; font-size: .8rem; letter-spacing: .16em; }
+h1, h2, h3 { line-height: 1.35; margin: 0; }
+h1 { font-size: 1.9rem; }
+h2 { font-size: 1.36rem; margin-bottom: .75rem; }
+h3 { font-size: 1.05rem; margin-top: 1.5rem; }
+nav { padding: 5px; background: #e2ebee; border-radius: 15px; flex-wrap: nowrap; }
+nav a { border-radius: 11px; text-align: center; flex: 1; text-decoration: none; color: #4c6070; padding: 10px 2px; font-weight: 600; }
+nav small { margin-right: 9px; font-weight: 450; }
+nav a[aria-current] { background: white; color: #155c52; box-shadow: 0 2px 5px #264c4812; }
+.scope, footer { padding: .8rem .65rem; color: #566d7c; font-size: .87rem; }
+footer { text-align: center; padding-block: 1.5rem; }
+main > section { padding: clamp(16px, 4vw, 34px); border-radius: 21px; background: white; border: 1px solid #dee8ed; box-shadow: 0 10px 32px #244b5710; overflow-wrap: anywhere; }
+p { color: #475e6e; margin: .55rem 0 .95rem; }
+fieldset, details { min-width: 0; margin: 1rem 0; border: 1px solid #dce6ea; border-radius: 12px; padding: 1rem; }
+legend, summary { font-weight: 650; }
+summary { cursor: pointer; }
+ol, ul { padding-left: 1.4rem; }
+label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: .6rem 0; }
+button, select, input, textarea { color: inherit; font: inherit; max-width: 100%; min-width: 0; }
+button, select, input:not([type=checkbox],[type=radio]), textarea {
+  padding: 7px 11px; background: #fff; border: 1px solid #bacfd7; border-radius: 9px;
+}
+input[type=checkbox], input[type=radio] { width: 17px; height: 17px; }
+button { color: #185f54; cursor: pointer; font-size: .93rem; border-color: #c0dcd5; background: #f4fbf9; margin: 3px 6px 3px 0; }
+button:disabled, label:has(input:disabled) { color: #81939c; opacity: .78; cursor: default; }
+button[aria-pressed=true], button:hover:enabled { background: #176455; color: white; border-color: #176455; }
+:focus-visible { outline: 3px solid #ce833b; outline-offset: 3px; }
+.scope button { border: 0; background: transparent; margin: 0; padding: 3px 5px; }
+[role=status], output { display: block; background: #eaf6f2; color: #13584c; border-radius: 10px; padding: 12px; margin: .8rem 0; }
+@media(max-width:520px) {
+  :root { font-size: 14px; }
+  main { padding: 1rem .7rem; }
+  nav small { display: block; margin: 0; }
+  .companions { gap: 0; }
+  .scope { gap: 0; }
+  .scope span { flex: 1; }
+  fieldset { padding: .65rem; }
+}
