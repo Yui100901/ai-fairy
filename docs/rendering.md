@@ -52,3 +52,9 @@
 使用 `pnpm check` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets` 复跑。跨入口用例在同一模拟环境中打开两个同包目标、工作台和衣柜，验证关闭工作台不提交、不召唤，衣柜只在主动试听时读取音轨。另用失效的窗口读取和迟到位图验证撤销。语音归属、聊天取消和行为冷却分别沿用 voice、panels/chat 和 studio 的调度测试。
 
 首帧前不再复制空画布，参见[桌面命中和共享帧](group-rendering.md)。真实系统的跨屏移动、穿透、透明视频和音轨、长时驻留采样仍按[桌面验收清单](instance-acceptance.md)和[性能采集方法](performance.md)复核。
+
+## 三维适配器边界
+
+[形象文件](model-format.md)的路径只在原生导入阶段使用。播放计划沿用 `resolve_pack_action`，`candidates` 仅代表独立 2D 候选。模型可用时另附 `model`，内含资源编号、类型、作者取景、片段序号映射、动画名称与时长（秒）、表情及署名信息。调用 `read_pack_model` 时只传 `packId` 和 `assetId`。主窗可读核准的临时预览，浮窗只读本实例已绑定的安装包。模型数据不得指定执行模块。
+
+`RenderSurface` 按目标创建宿主。`createRenderer` 按包过滤 `modelSettings`，动作、可见性和代次仍由宿主管理。包适配器按 `displayOrder` 决定是否需要动态加载，首帧只能在当前代发布。三维引擎持有独立的 WebGL 2 画布，输出复用现有透明帧、内容矩形、命中和共享复制契约。原件各自持有姿态与时钟，同状态分身只复制帧。缺少可选的动画或表情能力时保留模型。隐藏、失去上下文和销毁时停止时钟，废弃迟到帧，释放图形资源和监听器。

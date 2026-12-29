@@ -1,0 +1,69 @@
+import type { Action } from './actions'
+
+export type DisplayMode = '2d' | '3d'
+export type ClipMap = Partial<Record<Action, number>>
+export interface ModelView { yaw: number; zoom: number; x: number; y: number }
+export const autoView: Readonly<ModelView> = { yaw: 0, zoom: 1, x: 0, y: 0 }
+
+// Only native-inspected metadata crosses the bridge. No src, module or URL.
+export interface ModelInfo {
+  assetId: number
+  type: 'glb' | 'vrm'
+  view: ModelView
+  clips: ClipMap
+  animations: { name: string; duration: number }[]
+  expressions: string[]
+  title?: string
+  authors?: string[]
+  license?: string
+  version?: string
+}
+
+export interface ModelSettings {
+  packId: string
+  mode?: DisplayMode
+  lightweight?: boolean
+  view?: ModelView
+  clips?: ClipMap
+}
+
+export interface ModelSource {
+  preferred?: DisplayMode
+  model?: ModelInfo
+}
+
+interface Resources extends ModelSource {
+  candidates: readonly unknown[]
+  posterAvailable: boolean
+}
+
+// A finite, per-attempt list. Never write a fallback back into the profile.
+// A poster is not an independent image, and an explicit 2D choice must not
+// start the GPU as a side effect of an image failing to load.
+export function displayOrder(plan: Resources, packId: string, settings?: ModelSettings) {
+  const has2d = plan.candidates.length > 0
+  const mode = settings?.packId === packId ? settings.mode : undefined
+  const order: (DisplayMode | 'poster' | 'builtin')[] = []
+  if (plan.model && (!has2d || (mode ?? plan.preferred) === '3d')) order.push('3d')
+  if (has2d) order.push('2d')
+  if (plan.posterAvailable) order.push('poster')
+  order.push('builtin')
+  return order
+}
+
+const related: Partial<Record<Action, Action[]>> = {
+  touched: ['happy', 'playing'], playing: ['happy', 'touched'], happy: ['touched', 'playing'],
+  done: ['happy', 'playing', 'touched'], restored: ['happy', 'playing', 'touched'],
+  moving: ['dragging'], dragging: ['moving', 'touched'], sleep: ['tired'], tired: ['sleep'],
+  low: ['tired', 'sleep'], empty: ['tired', 'sleep'], thinking: ['listening', 'talking'],
+  listening: ['thinking'], talking: ['thinking'],
+}
+
+// Resolve by index, not display name. Empty and duplicate clip names are valid.
+export function modelClip(model: ModelInfo, action: Action, overrides?: ClipMap) {
+  for (const key of [action, ...(related[action] ?? []), 'idle'] as const) {
+    const index = overrides?.[key] ?? model.clips[key]
+    if (index !== undefined && Number.isInteger(index) && model.animations[index]) return index
+  }
+  return undefined
+}

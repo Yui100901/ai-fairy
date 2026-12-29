@@ -1,3 +1,4 @@
+import type { ModelSource } from '../appearance/model3d'
 import { actions as names, scenes, type Scene } from '../studio/model'
 import { useEffect, useState } from 'react'
 import { WardrobeFrame } from '../appearance/Fairy'
@@ -21,7 +22,7 @@ export interface PublicModules {
   persona?: Persona
   behavior?: Behavior
 }
-export interface Pack extends PublicModules {
+export interface Pack extends PublicModules, ModelSource {
   packId: string
   displayName: string
   attribution: string

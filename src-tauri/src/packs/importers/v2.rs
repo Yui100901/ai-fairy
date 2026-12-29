@@ -1,7 +1,7 @@
 //! Native exchange. Every edge starts at the declaring file, never at a
 //! profile, URL or guessed adjacent module. Modules cannot include modules.
 use super::{child, info, metadata, native, valid_name, PackSpec};
-use crate::packs::{lines, Behavior, Persona};
+use crate::packs::{avatar, lines, Behavior, Persona};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
@@ -62,8 +62,23 @@ pub(super) fn load(root: &Path, data: Value, pack: &mut PackSpec) -> Result<(), 
             let mut module = metadata(root, file)?;
             match key {
                 "appearance" => {
-                    if !native::only(&module, &["assets", "actions", "regions", "poster"]) {
+                    if !native::only(
+                        &module,
+                        &[
+                            "assets",
+                            "actions",
+                            "regions",
+                            "poster",
+                            "model",
+                            "preferred",
+                        ],
+                    ) {
                         return Err("appearance 含未声明的字段".into());
+                    }
+                    // Never install a mixed package as plain 2D before binary
+                    // validation, storage and authorized playback are available.
+                    if avatar::declaration(dir, &module)?.1.is_some() {
+                        return Err("model · 当前版本尚未接通模型导入。".into());
                     }
                     pack.appearance_file = format!("{file} · appearance");
                     used = native::appearance(dir, &mut module, pack)?;

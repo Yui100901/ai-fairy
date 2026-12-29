@@ -41,6 +41,9 @@
 *.onnx
 *.safetensors
 *.gguf
+*.glb
+*.vrm
+*.gltf
 *.bin
 *.zip
 *.tar

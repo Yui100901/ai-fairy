@@ -138,3 +138,24 @@ it('does not restart a shareable desktop source for its first or last mirror', (
   expect(contexts[1]!.selection.history).not.toBe(contexts[0]!.selection.history)
   host.dispose()
 })
+
+it('keeps model preferences per host, clears them for unrelated packs and ignores late context loss', () => {
+  const left = fixture({ hit: true, motion: true })
+  const right = fixture({ hit: true, motion: true })
+  const choice = { packId: 'a', mode: '3d' as const }
+  left.host.update({ ...input, modelSettings: choice }, view)
+  right.host.update({ ...input, modelSettings: { ...choice, mode: '2d' } }, view)
+  expect(right.contexts[0]!.modelSettings?.mode).toBe('2d')
+  const first = left.contexts[0]!
+  expect(first.modelSettings).toBe(choice)
+  first.fail('WebGL 上下文丢失')
+  first.fail('恢复失败')
+  expect(left.events.terminal).toHaveBeenCalledOnce()
+  left.host.update({ ...input, modelSettings: choice, revision: 1 }, view)
+  expect(left.contexts[1]!.modelSettings).toBe(choice)
+  left.host.update({ ...input, modelSettings: choice, packId: 'other' }, view)
+  expect(left.contexts[2]!.modelSettings).toBeUndefined()
+  expect(right.contexts[0]!.current()).toBe(true)
+  left.host.dispose()
+  right.host.dispose()
+})
