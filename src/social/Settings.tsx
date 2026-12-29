@@ -14,6 +14,7 @@ interface Props {
 const labels = {
   paused: '暂停这只的互动', fixed: '固定位置', initiate: '主动邀请', respond: '回应伙伴',
   move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
+  desktopRhythm: '在 Windows 桌面估算打字节奏',
   gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱',
 } satisfies Record<Exclude<keyof Preferences, 'temperament'>, string>
 
@@ -186,7 +187,12 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
           change={ability => change({ abilities: { ...config.abilities, [pet.id]: ability } })} />}
         <h4>与你互动</h4>
         {toggles('gaze', 'flee', 'typing', 'escape')}
-        <p>跟打仅响应小屋内普通文本框和搜索框的匿名节奏，不读取按键内容。按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>
+        <p>「跟着敲键盘」仅响应小屋内普通文本框和搜索框的匿名节奏。按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>
+        {value.desktopRhythm === true && <>
+          {toggles('desktopRhythm')}
+          <p>桌面估算默认关闭，可独立开启。仅在小屋失去焦点后，根据系统最近活动时间的变化和鼠标指针是否静止粗略判断打字节奏。
+            滚动滚轮、点击鼠标也可能触发。不读取按键、文本或窗口标题，不保存鼠标轨迹。</p>
+        </>}
         <p>固定位置会停用所有自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
       </>}
       <div className="life-row life-actions">

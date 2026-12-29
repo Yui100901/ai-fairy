@@ -8,7 +8,7 @@ import { bodyBox, contactPoint, type Ability, type Config, type Preferences, typ
 import { perform, type Cue } from './scene'
 
 type Mine = { prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
-type Reply = { now: number; cue: Cue | null; walking: boolean; pointer: [number, number] | null }
+type Reply = { beat?: boolean; now: number; cue: Cue | null; walking: boolean; pointer: [number, number] | null }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix'
 const evade = async (reason: 'flee' | 'escape') => {
@@ -103,7 +103,7 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
   const prefs = settings?.prefs
   const on = !!settings && !settings.prefs.paused && settings.pauseUntil * 1000 <= Date.now()
   const physical = on && !compatible && !settings.reduced
-  const sampling = on && !compatible && (settings.social || (physical && (prefs?.gaze || prefs?.flee || prefs?.escape)))
+  const sampling = on && !compatible && (settings.social || (physical && (prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
   useEffect(() => {
     set(undefined)
     if (!sampling || !settings || hidden) return
@@ -131,7 +131,7 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
         const result = await invoke<Reply>('life_sample', { sample })
         if (!live) return
         previous = result
-        set(old => old && !old.cue && !result.cue && old.walking === result.walking &&
+        set(old => old && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
           old.pointer?.[0] === result.pointer?.[0] && old.pointer?.[1] === result.pointer?.[1] ? old : result)
       } catch {
         previous = undefined
@@ -149,6 +149,8 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
 
   const cursor = physical && reply?.pointer
   const attention: AttentionHost | undefined = enabled ? { attention: {
+    desktopRhythm: !!(physical && prefs?.desktopRhythm),
+    typingPulse: physical && prefs?.desktopRhythm && reply?.beat ? reply.now : undefined,
     gaze: !!(physical && prefs?.gaze), typing: !!(on && !settings.reduced && prefs?.typing),
     flee: !!(physical && prefs?.flee && !prefs.fixed), escape: !!(physical && prefs?.escape && !prefs.fixed),
     pointer: cursor ? { x: cursor[0], y: cursor[1] } : null,

@@ -27,6 +27,7 @@ pub(crate) struct Reply {
     cue: Option<Cue>,
     pointer: Option<[f64; 2]>,
     walking: bool,
+    beat: bool,
 }
 
 struct Geometry {
@@ -366,6 +367,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             cue: None,
             pointer: None,
             walking: false,
+            beat: false,
         });
     };
     let label = window.label();
@@ -444,11 +446,26 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     if changed {
         let _ = app.emit_to(MAIN, "partners-changed", ());
     }
-    let s = life.lock().unwrap();
+    let activity = if prefs.desktop_rhythm && !reduce && !member.busy && !moving {
+        super::rhythm::activity(app)
+    } else {
+        None
+    };
+    let mut s = life.lock().unwrap();
     let cue = s.engine.cue(&member);
+    let beat = if let Some((stamp, point)) = activity.filter(|_| cue.is_none()) {
+        s.rhythm
+            .entry(id.into())
+            .or_default()
+            .observe(now, stamp, point)
+    } else {
+        s.rhythm.remove(id);
+        false
+    };
     Ok(Reply {
         now,
         walking: moving && cue.is_none(),
+        beat,
         cue,
         pointer: g.pointer,
     })

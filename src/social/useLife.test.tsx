@@ -164,3 +164,17 @@ it('activates typing only for a permitted pet and refreshes the workbench after 
   expect(hook.result.current.typing).toBe(false)
   expect(invoke.mock.calls.map(([name]) => name)).toEqual(Array(3).fill('desktop_life'))
 })
+
+it('delivers an anonymous desktop beat without local typing, social or gaze permission', async () => {
+  let desktopRhythm = true
+  const hook = await mount(() => ({ ...mine, social: false, prefs: { ...standard, desktopRhythm } }),
+    () => ({ ...empty, now: 350, beat: true }))
+  expect(hook.result.current.attention?.attention).toMatchObject({
+    desktopRhythm: true, typingPulse: 350, typing: false, pointer: null,
+  })
+  desktopRhythm = false
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  expect(hook.samples()).toHaveLength(1)
+  expect(hook.result.current.attention?.attention?.typingPulse).toBeUndefined()
+})

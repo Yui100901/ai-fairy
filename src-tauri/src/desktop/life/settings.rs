@@ -23,6 +23,8 @@ pub(super) struct Preferences {
     pub gaze: bool,
     pub flee: bool,
     pub typing: bool,
+    #[serde(default)]
+    pub desktop_rhythm: bool,
     pub escape: bool,
 }
 
