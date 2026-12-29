@@ -37,6 +37,7 @@ export interface AtomicAction {
 export interface Step {
   id: string; atMs: number; durationMs: number; kind: StepKind
   action?: ActionId; marker?: string; slot?: number; optional?: boolean
+  text?: string; prop?: 'star' | 'plane' | 'cookie'; route?: 'arc' | 'line'
 }
 export interface Segment {
   id: string; startMs: number; durationMs: number; steps: Step[]
@@ -49,10 +50,12 @@ export interface CompositeAction {
 export interface ActionRule {
   id: ActionId; name: string; entries: EntryPoint[]; event: string
   action: ActionId; priority?: number
+  weight?: number; cooldownMs?: number; afterMs?: number
+  condition?: 'always' | 'near' | 'familiar' | 'alone'
 }
 export interface ActionDependency { sourceId: string; major: number; actions: ActionId[] }
 export interface ActionLibrary {
-  major?: number; dependencies?: ActionDependency[]; hidden?: ActionId[]
+  name?: string; major?: number; dependencies?: ActionDependency[]; hidden?: ActionId[]
   format: typeof ACTION_LIBRARY_FORMAT; version: typeof ACTION_LIBRARY_VERSION
   id: string; revision: number; atoms: AtomicAction[]
   composites: CompositeAction[]; rules: ActionRule[]
@@ -76,6 +79,9 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 function string(value: unknown): value is string { return typeof value === 'string' }
+function label(value: unknown, limit: number): value is string {
+  return string(value) && !!value.trim() && [...value].length <= limit && !/[\u0000-\u001f\u007f-\u009f]/.test(value)
+}
 function integer(value: unknown): value is number { return typeof value === 'number' && Number.isInteger(value) }
 function array(value: unknown): value is unknown[] { return Array.isArray(value) }
 function keys(value: Record<string, unknown>, allowed: readonly string[], path: string, out: ActionDiagnostic[]) {
@@ -106,10 +112,11 @@ function strings(value: unknown, path: string, out: ActionDiagnostic[], max: num
 export function validateActionLibrary(input: unknown): ActionValidation {
   const diagnostics: ActionDiagnostic[] = []
   if (!object(input)) return { ok: false, diagnostics: [{ code: 'not-object', path: '$', message: '动作库必须是对象' }] }
-  keys(input, ['format', 'version', 'id', 'revision', 'atoms', 'composites', 'rules', 'major', 'dependencies', 'hidden'], '$', diagnostics)
+  keys(input, ['format', 'version', 'id', 'name', 'revision', 'atoms', 'composites', 'rules', 'major', 'dependencies', 'hidden'], '$', diagnostics)
   if (input.format !== ACTION_LIBRARY_FORMAT) issue(diagnostics, 'invalid-format', '$.format', '动作库格式不匹配')
   if (input.version !== ACTION_LIBRARY_VERSION) issue(diagnostics, 'unsupported-version', '$.version', '只支持动作库 v1')
   if (!string(input.id) || !/^[a-z][a-z0-9_-]{0,31}$/.test(input.id)) issue(diagnostics, 'invalid-library-id', '$.id', '动作库 ID 不合法')
+  if (input.name !== undefined && !label(input.name, 80)) issue(diagnostics, 'invalid-name', '$.name', '请填写 1–80 字的库名')
   boundedInt(input.revision, 0, Number.MAX_SAFE_INTEGER, '$.revision', diagnostics)
   const atoms = array(input.atoms) ? input.atoms : []
   const composites = array(input.composites) ? input.composites : []
@@ -145,7 +152,7 @@ export function validateActionLibrary(input: unknown): ActionValidation {
     if (id(raw.id, path + '.id', diagnostics)) {
       if (all.has(raw.id)) issue(diagnostics, 'duplicate-id', path + '.id', '动作 ID 已存在'); else all.add(raw.id)
     }
-    if (!string(raw.name) || raw.name.length > 80) issue(diagnostics, 'invalid-name', path + '.name', '名称不能为空且最多 80 字符')
+    if (!label(raw.name, 80)) issue(diagnostics, 'invalid-name', path + '.name', '名称不能为空且最多 80 字符')
     strings(raw.tags, path + '.tags', diagnostics, 16)
     if (!array(raw.entries) || raw.entries.some(e => !['demo', 'shortcut', 'rule'].includes(String(e)))) issue(diagnostics, 'invalid-entry', path + '.entries', '入口只能是 demo、shortcut 或 rule')
     boundedInt(raw.durationMs, 1, LIMITS.maxPathMs, path + '.durationMs', diagnostics)
@@ -172,7 +179,7 @@ export function validateActionLibrary(input: unknown): ActionValidation {
     if (id(raw.id, path + '.id', diagnostics)) {
       if (all.has(raw.id)) issue(diagnostics, 'duplicate-id', path + '.id', '动作 ID 已存在'); else all.add(raw.id)
     }
-    if (!string(raw.name) || raw.name.length > 80) issue(diagnostics, 'invalid-name', path + '.name', '名称不能为空且最多 80 字符')
+    if (!label(raw.name, 80)) issue(diagnostics, 'invalid-name', path + '.name', '名称不能为空且最多 80 字符')
     strings(raw.tags, path + '.tags', diagnostics, 16)
     if (!array(raw.entries) || raw.entries.some(e => !['demo', 'shortcut', 'rule'].includes(String(e)))) issue(diagnostics, 'invalid-entry', path + '.entries', '入口只能是 demo、shortcut 或 rule')
     boundedInt(raw.slots, 1, LIMITS.slots, path + '.slots', diagnostics)
@@ -198,11 +205,20 @@ export function validateActionLibrary(input: unknown): ActionValidation {
       for (const [stepIndex, step] of steps.entries()) {
         const stepPath = `${segmentPath}.steps[${stepIndex}]`
         if (!object(step)) { issue(diagnostics, 'not-object', stepPath, '步骤必须是对象'); continue }
-        keys(step, ['id', 'atMs', 'durationMs', 'kind', 'action', 'marker', 'slot', 'optional'], stepPath, diagnostics)
+        keys(step, ['id', 'atMs', 'durationMs', 'kind', 'action', 'marker', 'slot', 'optional', 'text', 'prop', 'route'], stepPath, diagnostics)
         if (!string(step.id) || !/^[a-z][a-z0-9_-]{0,31}$/.test(step.id)) issue(diagnostics, 'invalid-step', stepPath + '.id', '步骤 ID 不合法')
         boundedInt(step.atMs, 0, LIMITS.maxPathMs, stepPath + '.atMs', diagnostics)
         boundedInt(step.durationMs, 0, LIMITS.maxPathMs, stepPath + '.durationMs', diagnostics)
         if (!['body', 'gaze', 'expression', 'prop', 'dialogue', 'sound', 'motion', 'host'].includes(String(step.kind))) issue(diagnostics, 'invalid-kind', stepPath + '.kind', '步骤能力不支持')
+        if (step.text !== undefined && (step.kind !== 'dialogue' || !label(step.text, 180))) {
+          issue(diagnostics, 'invalid-text', stepPath + '.text', '仅对白轨道可填 1–180 字的文字')
+        }
+        if (step.prop !== undefined && (step.kind !== 'prop' || !string(step.prop) || !['star', 'plane', 'cookie'].includes(step.prop))) {
+          issue(diagnostics, 'invalid-prop', stepPath + '.prop', '仅道具轨道支持星星、纸飞机或饼干')
+        }
+        if (step.route !== undefined && (step.kind !== 'prop' || !string(step.route) || !['arc', 'line'].includes(step.route))) {
+          issue(diagnostics, 'invalid-route', stepPath + '.route', '仅道具轨道支持弧线或直线')
+        }
         if (step.action !== undefined && id(step.action, stepPath + '.action', diagnostics)) {
           const list = references.get(raw.id as string) ?? []; list.push(step.action); references.set(raw.id as string, list)
         }
@@ -243,14 +259,20 @@ export function validateActionLibrary(input: unknown): ActionValidation {
   for (const [index, raw] of rules.entries()) {
     const path = `$.rules[${index}]`
     if (!object(raw)) { issue(diagnostics, 'not-object', path, '规则必须是对象'); continue }
-    keys(raw, ['id', 'name', 'entries', 'event', 'action', 'priority'], path, diagnostics)
+    keys(raw, ['id', 'name', 'entries', 'event', 'action', 'priority', 'weight', 'cooldownMs', 'afterMs', 'condition'], path, diagnostics)
     if (id(raw.id, path + '.id', diagnostics)) {
       if (all.has(raw.id)) issue(diagnostics, 'duplicate-id', path + '.id', '动作 ID 已存在'); else all.add(raw.id)
     }
-    if (!string(raw.name) || raw.name.length > 80) issue(diagnostics, 'invalid-name', path + '.name', '名称不能为空且最多 80 字符')
+    if (!label(raw.name, 80)) issue(diagnostics, 'invalid-name', path + '.name', '名称不能为空且最多 80 字符')
     if (!string(raw.event) || !/^[a-z][a-z0-9_.-]{0,63}$/.test(raw.event)) issue(diagnostics, 'invalid-event', path + '.event', '事件名称不合法')
     if (!array(raw.entries) || raw.entries.some(e => e !== 'rule')) issue(diagnostics, 'invalid-entry', path + '.entries', '规则只能从 rule 入口触发')
     if (raw.priority !== undefined) boundedInt(raw.priority, -1000, 1000, path + '.priority', diagnostics)
+    if (raw.weight !== undefined) boundedInt(raw.weight, 0, 1000, path + '.weight', diagnostics)
+    if (raw.cooldownMs !== undefined) boundedInt(raw.cooldownMs, 0, 86_400_000, path + '.cooldownMs', diagnostics)
+    if (raw.afterMs !== undefined) boundedInt(raw.afterMs, 0, 86_400_000, path + '.afterMs', diagnostics)
+    if (raw.condition !== undefined && (!string(raw.condition) || !['always', 'near', 'familiar', 'alone'].includes(raw.condition))) {
+      issue(diagnostics, 'invalid-condition', path + '.condition', '请选择已支持的触发条件')
+    }
     if (!id(raw.action, path + '.action', diagnostics)) continue
     const list = references.get(raw.id as string) ?? []; list.push(raw.action); references.set(raw.id as string, list)
   }
