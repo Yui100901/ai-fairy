@@ -51,13 +51,14 @@ export function CardQuota({ runtime: fallback, source: runtime = fallback, autom
   </div>
 }
 
-export function CardQuotaButton({ runtime: fallback, source: runtime = fallback, automatic, available, view }: CardBalance & { runtime: SourceId }) {
+export function CardQuotaButton({ runtime: fallback, source: runtime = fallback, automatic, available, view, show }: CardBalance & {
+  runtime: SourceId; show: (target: HTMLElement | null) => void
+}) {
   if (automatic && (!available || !fresh(view))) return null
   const id = 'balance-' + runtime
   return <button type="button" disabled={!available} aria-controls={id} onClick={() => {
     const panel = document.getElementById(id)
     const target = view ? panel : panel?.querySelector<HTMLButtonElement>('.balance-toggle')
-    target?.focus({ preventScroll: true })
-    panel?.scrollIntoView?.({ block: 'center' })
+    show(target ?? null)
   }}>{view ? '额度详情' : '额度设置'}</button>
 }

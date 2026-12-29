@@ -191,9 +191,9 @@ function Manager({ config, pets, api, speech, save, readOnly }: Props) {
   </section>
 }
 
-export function TtsSettings(props: Props) {
-  const [open, setOpen] = useState(false)
-  return <details className="voice-components" onToggle={event => setOpen(event.currentTarget.open)}>
+export function TtsSettings({ defaultOpen = false, ...props }: Props & { defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return <details className="voice-components" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>语音服务</summary>
     {open && <Manager {...props} />}
   </details>

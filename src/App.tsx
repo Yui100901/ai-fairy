@@ -8,7 +8,7 @@ import { actionPose, useLines } from './studio/runtime'
 import { TtsSettings } from './voice/settings'
 import { defaultTts } from './voice/tts'
 import { useSpeech } from './voice/speech'
-import { SettingsNavigation, SystemInfo } from './profiles/Settings'
+import { HousePanel, SettingsNavigation, SystemInfo, useHouseTabs } from './profiles/Settings'
 import { DshPanel } from './diagnostics/DshPanel'
 import { useCompanion } from './work/companion'
 import { useWork, WorkPanel } from './work/WorkPanel'
@@ -71,8 +71,9 @@ function usePackPresets(pets: Profile[], api?: StudioApi) {
   return { presets: saved?.key === key ? saved.presets : undefined, loading: !!api && !!key && saved?.key !== key }
 }
 
-function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+function PetCard({ pet, label, showAlerts, cue, onHead, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
   cue?: { message: string; action: string }
+  showAlerts: (target: HTMLElement | null) => void
   onHead: () => void
   balance?: CardBalance
   count: number
@@ -134,8 +135,7 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
     const details = document.getElementById('dsh-options-' + pet.id) as HTMLDetailsElement | null
     if (!details) return
     details.open = true
-    details.querySelector('summary')?.focus()
-    details.scrollIntoView({ block: 'center' })
+    showAlerts(details.querySelector('summary'))
   }
   const petHead = () => {
     send({ type: 'pet' })
@@ -184,8 +184,8 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
         <div className="actions">
           <button onClick={petHead}>摸摸头</button>
           <button onClick={() => send({ type: 'nap' })}>{state.sleeping ? '叫醒' : '打个盹'}</button>
-          {wallet && <button onClick={showWallet}>钱包设置</button>}
-          {!wallet && balance?.source && <CardQuotaButton runtime={balance.source} {...balance} />}
+          {wallet && <button aria-controls={'dsh-options-' + pet.id} onClick={showWallet}>钱包设置</button>}
+          {!wallet && balance?.source && <CardQuotaButton show={showAlerts} runtime={balance.source} {...balance} />}
           {!wallet && !balance && <button onClick={() => send({ type: 'sample', remaining: low ? 85 : 8 })}>
             {low ? '恢复额度' : '模拟低额'}
           </button>}
@@ -202,6 +202,8 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
 }
 
 export function Workbench({ host, recording: externalRecording = false }: { host?: Desktop; recording?: boolean }) {
+  const tabs = useHouseTabs(!!(host?.status || host?.follow || host?.life || (host && isTauri())))
+  const away = tabs.active !== 'companions'
   const [receiving, setReceiving] = useState<PetId>()
   const recording = externalRecording || !!receiving
   useEffect(() => {
@@ -256,6 +258,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const tts = profiles.snapshot.tts ?? localTts
   const speech = useSpeech(canEdit && !quiet && !follow.status?.fullscreen && !externalRecording,
     tts, access.targets, host?.tts)
+  useEffect(() => {
+    if (tabs.active === 'voice') return speech.stopPreview
+  }, [tabs.active, speech.stopPreview])
   const { current, chat, quota, clear } = useReactions()
   function clearAlert(runtime: SourceId) {
     for (const pet of pets) {
@@ -279,7 +284,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     return state.sleeping || state.reaction || !!current[id] || speech.speaking === id
   }).map(p => p.id)
   const paper = usePaper(pets, windows.open,
-    duetOpen || !!playPanel || studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
+    away || duetOpen || !!playPanel || studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
   const studio = profiles.snapshot.studio ?? emptyStudio
   const companion = useCompanion({
     life: life.value, open: windows.open.filter(id => pets.some(p => p.id === id)), occupied,
@@ -306,92 +311,101 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     muted: muted || !!paper.ball || !!playPanel || duetOpen, busy: busy || profiles.loading || packs.loading,
   })
   const travel = useTravel({
-    roster, open: windows.open, enabled: canEdit, desktop: !!host?.life, settings: life.value,
+    roster, roomHidden: away, open: windows.open, enabled: canEdit, desktop: !!host?.life, settings: life.value,
     busy: muted || busy || !!paper.ball || !!playPanel, blocked: [...occupied, ...blocked, ...Object.keys(lines.cues)],
   })
   return (
     <main className="workbench">
       <header>
         <div className="brand"><i aria-hidden="true" /> AI Fairy</div>
-        {host?.status && <SettingsNavigation />}
         {windows.recall && <button className="recall" onClick={windows.recall}
           disabled={busy || !windows.open.length}>找回桌面精灵</button>}
         <div className="mode"><i /> {host ? '桌面版' : '本地体验'}</div>
       </header>
-      <div id="companions" tabIndex={-1} className="intro">
-        <h1>精灵小屋</h1>
-        {!pets.length && canEdit && <p>{roster.length ? '精灵均已停用，可重新启用或创建。' : '还没有精灵，创建一只开始吧。'}</p>}
-        {!!pets.length && !profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
-        {profiles.editRoster && <button className="group-control" aria-expanded={!!rosterOpen}
-          aria-controls="fairy-roster" disabled={!canEdit || busy || recording}
-          onClick={() => setRosterOpen(open => open ? undefined : 'list')}>{rosterOpen ? '收起名单' : '新建与管理精灵'}</button>}
-        {!pets.length && !rosterOpen && profiles.editRoster && host?.studio && isTauri() &&
-          <button className="group-control" aria-haspopup="dialog" disabled={!canEdit || busy || recording}
-            onClick={() => setRosterOpen('import')}>导入 GLB / VRM 或角色包</button>}
-        {paper.button}
-        {!!pets.length && <button className="group-control" aria-haspopup="dialog"
-          disabled={playBlocked || busy} onClick={() => setPlayPanel('sling')}>抛纸团</button>}
-        {!!pets.length && <button className="group-control" aria-haspopup="dialog"
-          disabled={playBlocked || busy} onClick={() => setPlayPanel('gather')}>叫大家过来</button>}
-        {pets.length >= 2 && <button className="group-control" aria-haspopup="dialog"
-          disabled={duetBlocked || pets.length - duetBusy.length < 2}
-          onClick={() => setDuetOpen(true)}>双宠小剧场</button>}
-        {host?.studio && host.profiles?.editStudio && <button className="group-control"
-          aria-haspopup="dialog" disabled={!canEdit || busy || recording}
-          onClick={() => setStudioOpen(true)}>精灵工作台</button>}
-        {!!pets.length && profiles.saveGroup && <button className="group-control" aria-expanded={groupsOpen}
-          aria-controls="fairy-groups" disabled={!canEdit || busy}
-          title="临时分身与大小" onClick={() => setGroupsOpen(open => !open)}><span>临时分身 · </span>复制与大小</button>}
-        {windows.showAll && <button className="group-control" disabled={!canEdit || busy || !pets.length}
-          onClick={windows.showAll}>召唤全部</button>}
-        {windows.hideAll && <button className="group-control" disabled={busy || !windows.open.length}
-          title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
-      </div>
-      {duetOpen && !duetBlocked && <DuetStage pets={pets} occupied={duetBusy}
-        reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
+      <SettingsNavigation {...tabs} />
       <ConfigNotice {...profiles} />
-      <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing}>
-      {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
-        edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host}
-        startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
-      </CoveredPreviews.Provider>
-      <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
-      {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
-        open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
-      <section className="room" aria-label="我的精灵">
-        {pets.map(pet => (
-          <PetCard label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
-            cue={lines.cues[pet.id] ?? travel.cue(pet.id)} onHead={() => lines.trigger(pet.id, 'head')}
-            balance={balance(pet)}
-            listening={receiving === pet.id} preview={previews[pet.id]!} paper={paper.cue(pet.id)}
-            onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined :
-              work.effects[pet.id] ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
-            count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
-            visible={windows.open.includes(pet.id)} busy={busy}
-            onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}
-            onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined} />
-        ))}
-        {paper.ball}
-      </section>
-      <footer>
-        <span>{host ? '可用额度会自动显示，来源可在「提醒与状态」中调整。' : '精灵卡片上的额度为模拟数据。'}</span>
-        <span>{host ? '拖动精灵移动，悬停看额度，右键打开快捷菜单。' : '在桌面版中可以召唤独立小窗。'}</span>
-      </footer>
-      {host && canEdit && dsh.map(p => <DshPanel key={p.id + '/' + access.quotaEpochs.dsh}
-        label={petLabel(p, pets)} profile={p} save={profiles.save} api={host.quota} />)}
-      {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
-        follow={follow} save={profiles.save} />}
-      <div id="conversation" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
-        {host?.status && <h2>对话与语音</h2>}
+      {follow.error && <p role="alert" className="error">{follow.error}</p>}
+      <HousePanel id="companions" active={tabs.active}>
+        <div className="intro">
+          <h1>精灵小屋</h1>
+          {!pets.length && canEdit && <p>{roster.length ? '精灵均已停用，可重新启用或创建。' : '还没有精灵，创建一只开始吧。'}</p>}
+          {!!pets.length && !profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
+          {profiles.editRoster && <button className="group-control" aria-expanded={!!rosterOpen}
+            aria-controls="fairy-roster" disabled={!canEdit || busy || recording}
+            onClick={() => setRosterOpen(open => open ? undefined : 'list')}>{rosterOpen ? '收起名单' : '新建与管理精灵'}</button>}
+          {!pets.length && !rosterOpen && profiles.editRoster && host?.studio && isTauri() &&
+            <button className="group-control" aria-haspopup="dialog" disabled={!canEdit || busy || recording}
+              onClick={() => setRosterOpen('import')}>导入 GLB / VRM 或角色包</button>}
+          {paper.button}
+          {host?.studio && host.profiles?.editStudio && <button className="group-control"
+            aria-haspopup="dialog" disabled={!canEdit || busy || recording}
+            onClick={() => setStudioOpen(true)}>精灵工作台</button>}
+          {!!pets.length && profiles.saveGroup && <button className="group-control" aria-expanded={groupsOpen}
+            aria-controls="fairy-groups" disabled={!canEdit || busy}
+            title="临时分身与大小" onClick={() => setGroupsOpen(open => !open)}><span>临时分身 · </span>复制与大小</button>}
+          {windows.showAll && <button className="group-control" disabled={!canEdit || busy || !pets.length}
+            onClick={windows.showAll}>召唤全部</button>}
+          {windows.hideAll && <button className="group-control" disabled={busy || !windows.open.length}
+            title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
+        </div>
+        <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing}>
+          {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
+            edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host}
+            startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
+        </CoveredPreviews.Provider>
+        <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
+          {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
+            open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
+          <section className="room" aria-label="我的精灵">
+            {pets.map(pet => (
+              <PetCard showAlerts={tabs.showAlerts} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
+                cue={lines.cues[pet.id] ?? travel.cue(pet.id)} onHead={() => lines.trigger(pet.id, 'head')}
+                balance={balance(pet)}
+                listening={receiving === pet.id} preview={previews[pet.id]!} paper={paper.cue(pet.id)}
+                onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined :
+                  work.effects[pet.id] ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
+                count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
+                visible={windows.open.includes(pet.id)} busy={busy}
+                onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}
+                onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined} />
+            ))}
+            {paper.ball}
+          </section>
+          <footer>
+            <span>{host ? '可用额度会自动显示，来源可在「提醒与状态」中调整。' : '精灵卡片上的额度为模拟数据。'}</span>
+            <span>{host ? '拖动精灵移动，悬停看额度，右键打开快捷菜单。' : '在桌面版中可以召唤独立小窗。'}</span>
+          </footer>
+        </CoveredPreviews.Provider>
+      </HousePanel>
+      <HousePanel id="play" active={tabs.active}>
+        <div className="house-activities">
+          <h2>一起玩</h2>
+          {!pets.length && <p>先在「我的精灵」启用一只精灵。</p>}
+          {!!pets.length && <button className="group-control" aria-haspopup="dialog"
+            disabled={playBlocked || busy} onClick={() => setPlayPanel('sling')}>抛纸团</button>}
+          {!!pets.length && <button className="group-control" aria-haspopup="dialog"
+            disabled={playBlocked || busy} onClick={() => setPlayPanel('gather')}>叫大家过来</button>}
+          {pets.length >= 2 && <button className="group-control" aria-haspopup="dialog"
+            disabled={duetBlocked || pets.length - duetBusy.length < 2}
+            onClick={() => setDuetOpen(true)}>双宠小剧场</button>}
+        </div>
+        {travel.panel}
+        <CoveredPreviews.Provider value={tabs.active !== 'play' || duetOpen || !!playPanel || !!access.focus || !!editing}>
+          {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} />}
+          {life.failed && <button type="button" onClick={() => void life.refresh()}>重试读取桌面互动</button>}
+        </CoveredPreviews.Provider>
+      </HousePanel>
+      <HousePanel id="conversation" active={tabs.active} lazy>
+        <ChatSettings defaultOpen={!access.diagnostics} settings={modelSettings} />
         <Diagnostics dsh={dsh.some(p => p.dshEnabled) && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
-        <ChatSettings settings={modelSettings} />
-        <TtsSettings config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
+      </HousePanel>
+      <HousePanel id="voice" active={tabs.active} lazy>
+        <TtsSettings defaultOpen config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
           save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />
         {host && isTauri() && <VoiceComponents />}
-      </div>
-      <div id="alerts" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
-        {host?.status && <h2>提醒与状态</h2>}
+      </HousePanel>
+      <HousePanel id="alerts" active={tabs.active}>
         <QuotaPanel routing={routing} loading={profiles.loading} pets={routing ? pets : pets.filter(p => p.runtime !== 'dsh')} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
           onView={(runtime, view) => {
@@ -410,10 +424,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             return true
           }} />
         {canEdit && <WorkPanel pets={pets} epochs={access.epochs} change={work.change} />}
-        {travel.panel}
-      </div>
-      <div id="general" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
-        {host?.status && <h2>通用设置</h2>}
+        {host && canEdit && dsh.map(p => <DshPanel key={p.id + '/' + access.quotaEpochs.dsh}
+          label={petLabel(p, pets)} profile={p} save={profiles.save} api={host.quota} />)}
+      </HousePanel>
+      {tabs.general && <HousePanel id="general" active={tabs.active}>
         {host?.follow && (
           <div className="startup">
             <label><input type="checkbox" checked={follow.status?.autostart === true}
@@ -421,11 +435,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
               onChange={e => void follow.setAutostart(e.target.checked)} />登录系统时启动 AI精灵</label>
             <span>{follow.status?.autostart == null ? '暂时无法读取登录启动设置'
               : follow.status.fullscreen ? '全屏期间暂时收起' : '在每只精灵的设置中单独开启关联启动'}</span>
-            {follow.error && <p role="alert" className="error">{follow.error}</p>}
           </div>
         )}
-        {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} />}
-        {life.failed && <button type="button" onClick={() => void life.refresh()}>重试读取桌面互动</button>}
         {host?.status && <SystemInfo host={host} />}
         {host?.life && <div className="startup">
           <span>启用互动且有精灵出场时，关闭小屋会保留桌面精灵。</span>
@@ -434,16 +445,24 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           }}>完全退出</button>
         </div>}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
-      </div>
-      <ChatPanel configure={canEdit ? id => {
-        const pet = pets.find(p => p.id === id)
-        if (pet) { access.close(); setEditing(pet) }
-      } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
-        voice={host && canEdit && !externalRecording ? voiceApi : undefined}
-        quiet={quiet || !!follow.status?.fullscreen || externalRecording}
-        pets={access.targets} focus={access.focus} onClose={access.close} onSelect={access.open}
-        api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
-        diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
+      </HousePanel>}
+      {duetOpen && !duetBlocked && <DuetStage pets={pets} occupied={duetBusy}
+        reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
+      {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
+        follow={follow} save={profiles.save} />}
+      <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
+        <ChatPanel configure={canEdit ? id => {
+          const pet = pets.find(p => p.id === id)
+          if (pet) { access.close(); setEditing(pet) }
+        } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
+          voice={host && canEdit && !externalRecording ? voiceApi : undefined}
+          quiet={quiet || !!follow.status?.fullscreen || externalRecording}
+          pets={access.targets} focus={access.focus} onClose={access.close} onSelect={access.open}
+          api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
+          diagnose={host?.openOfficial ? runtime => {
+            tabs.select('conversation')
+            access.diagnose(runtime)
+          } : undefined} openOfficial={host?.openOfficial} />
       </CoveredPreviews.Provider>
       {!playBlocked && playPanel === 'sling' && <Slingshot {...players} />}
       {!playBlocked && playPanel === 'gather' && <Gathering {...players} />}

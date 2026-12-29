@@ -1,0 +1,45 @@
+.workbench > header { flex-wrap: wrap; row-gap: 8px; }
+.house-tabs {
+  position: sticky; top: 0; z-index: 4;
+  display: flex; gap: 4px; flex-wrap: wrap;
+  margin: 16px 0 0; padding: 5px;
+  background: #e9eef3; border-radius: 16px;
+}
+.house-tabs button {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  flex: 1 1 0; white-space: nowrap; min-height: 40px;
+  color: #495973; font-size: 14px; font-weight: 550; border-radius: 12px;
+}
+.house-tabs button:hover { background: #ffffffa8; color: #205e53; }
+.house-tabs button[aria-selected=true] { background: #216b5e; color: white; box-shadow: 0 2px 5px #18494020; font-weight: 650; }
+.house-tabs button:focus-visible { outline-offset: 1px; }
+.house-panel { margin-top: 18px; min-width: 0; }
+.house-panel[hidden] { display: none; }
+.house-panel:focus-visible { outline: 2px solid #4b77d4; outline-offset: 4px; border-radius: 14px; }
+.house-panel :focus { scroll-margin-top: 62px; }
+.house-panel .intro { gap: 10px; align-items: center; margin: 0 0 16px; }
+.house-panel .intro h1 { margin-right: 4px; }
+.house-panel .intro .paper-pair { max-width: 100%; }
+.workbench > .config-note { margin-top: 14px; }
+.house-panel > :is(.voice-components, .diagnostics, .startup, .system-info) {
+  margin: 14px 0; padding: 14px 18px; background: white;
+  border: 1px solid #e0e7ea; border-radius: 16px; overflow-wrap: anywhere;
+}
+.house-panel > details > summary { font-size: 15px; font-weight: 650; color: #254d4a; width: auto; padding: 0; }
+.house-panel > .voice-components > section { padding: 12px 0 0; border-radius: 0; border-top: 1px solid #edf1f5; }
+.house-panel > .startup button { border-radius: 9px; padding: 7px 12px; color: #9a412f; background: #fff1eb; }
+.house-panel .balance-panel { margin-top: 12px; }
+.house-activities { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.house-activities h2 { margin-right: auto; font-size: 18px; }
+.house-activities p { font-size: 13px; color: #576b7d; }
+@media (max-width: 750px) {
+  .house-tabs button { font-size: 13px; gap: 4px; }
+}
+@media (max-width: 640px) {
+  .house-tabs button { flex-basis: 30%; min-height: 36px; }
+  .house-panel :focus { scroll-margin-top: 96px; }
+  .house-activities h2 { flex-basis: 100%; }
+}
+@media (max-width: 390px) {
+  .workbench > header .recall { order: 3; margin: 0; }
+}
