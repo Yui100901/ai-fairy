@@ -699,3 +699,5 @@ fn toggling_the_dsh_provider_keeps_an_independent_instance_and_its_copies() {
     change(&mut store, id, 3, json!({"dshEnabled":false})).unwrap();
     assert_eq!(store.snapshot.groups[&id].copies.len(), 1);
 }
+
+mod model_view;

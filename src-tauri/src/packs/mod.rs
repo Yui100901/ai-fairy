@@ -10,6 +10,7 @@ mod normalize;
 mod playback;
 mod public;
 mod receipt;
+pub(crate) use avatar::View as ModelView;
 pub(crate) use public::{Behavior, Persona, PublicModules};
 mod rename;
 mod spec;

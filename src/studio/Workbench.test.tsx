@@ -97,9 +97,39 @@ async function mount(saved?: Work, initialBooks: Library[] = []) {
   const view = render(<Main turn={0} />)
   await act(async () => {})
   const refresh = () => view.rerender(<Main turn={0} />)
-  const reopen = async () => act(async () => { view.rerender(<Main turn={1} />) })
+  let turn = 0
+  const reopen = async () => act(async () => { view.rerender(<Main turn={++turn} />) })
   return { api, ttsApi, create, patch, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
 }
+
+it('keeps camera edits local to a work until save and clears them on replacement', async () => {
+  const { api, edit, reopen, state, summon, sample, preview } = await mount(work)
+  const [source] = await api.listPacks()
+  Object.assign(api, { listPacks: async () => [{ ...source, model: {
+    assetId: 0, type: 'glb', view: { yaw: 90, zoom: 1, x: 0, y: 0 },
+    animations: [], expressions: [], clips: {},
+  } }] })
+  await reopen()
+  click('调整三维取景')
+  set('水平朝向', '-45')
+  expect(state().studio?.works[0]?.modelSettings).toBeUndefined()
+  expect(edit).not.toHaveBeenCalled()
+  await reopen()
+  click('调整三维取景')
+  expect(field('水平朝向').value).toBe('90')
+  set('水平朝向', '180')
+  await submit('保存作品')
+  expect(state().studio?.works[0]?.modelSettings).toEqual({
+    packId: pack, view: { yaw: 180, zoom: 1, x: 0, y: 0 },
+  })
+  await reopen()
+  click('调整三维取景')
+  expect(field('水平朝向').value).toBe('180')
+  set('形象', 'codex')
+  await submit('保存作品')
+  expect(state().studio?.works[0]?.modelSettings).toBeUndefined()
+  for (const fn of [summon, sample, preview, api.generate]) expect(fn).not.toHaveBeenCalled()
+})
 
 it('creates a voiced line, saves a work separately, applies a snapshot with scoped consent and exports after reopening', async () => {
   const { api, edit, ttsApi, preview, sample, state, reopen, close, summon } = await mount()

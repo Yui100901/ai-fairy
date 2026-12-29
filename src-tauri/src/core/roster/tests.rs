@@ -304,3 +304,52 @@ async fn same_pack_same_name_independent_settings_private_context_and_loopback_r
         }
     }
 }
+
+#[test]
+fn model_view_is_copied_independently_when_creating_from_work_or_another_pet() {
+    let mut h = House::new();
+    for id in PetId::TEMPLATES {
+        h.change(json!({"type":"remove","petId":id}));
+    }
+    let pack = h.packs.fixture_id();
+    let settings = json!({"packId":pack,"view":{"yaw":-80.0,"zoom":1.2,"x":0.25,"y":-0.25}});
+    let work = json!({"id":"one","name":"小星","appearance":"codex","packId":pack,
+        "modelSettings":settings,"scale":1.0,"shortcuts":[],"dialogue":{"voice":"line","idleSeconds":90}});
+    h.profiles
+        .edit_studio(
+            &h.packs,
+            0,
+            serde_json::from_value(json!({"type":"save","work":work})).unwrap(),
+        )
+        .unwrap();
+    let create = |edit| h.change(edit).config.pets.last().unwrap().id;
+    let a = create(json!({
+        "type":"create","name":"星","appearance":"codex","workId":"one","studioRevision":1
+    }));
+    let b = create(json!({"type":"copy","name":"月","petId":a}));
+    let c = create(json!({
+        "type":"create","name":"光","appearance":"codex","packId":pack,"modelSettings":settings
+    }));
+    h.reopen();
+    for id in [a, b, c] {
+        let pet = h.current().config.pet(id).clone();
+        assert_eq!(serde_json::to_value(pet.model_settings).unwrap(), settings);
+        assert!(pet.previous_look.is_none());
+        assert_eq!(pet.runtime, Provider::Unbound);
+    }
+    h.profiles
+        .store()
+        .unwrap()
+        .edit(a, Some(0), |pet| {
+            pet.apply(serde_json::from_value(json!({"modelSettings":null})).unwrap())
+        })
+        .unwrap();
+    h.reopen();
+    let current = h.current();
+    assert!(current.config.pet(a).model_settings.is_none());
+    assert!(current.config.pet(b).model_settings.is_some());
+    assert_eq!(
+        current.config.pet(b).model_settings,
+        current.config.pet(c).model_settings
+    );
+}

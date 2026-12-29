@@ -23,7 +23,7 @@ pub(super) enum Preferred {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-pub(super) struct View {
+pub(crate) struct View {
     pub yaw: f64,
     pub zoom: f64,
     pub x: f64,

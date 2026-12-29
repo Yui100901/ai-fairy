@@ -26,6 +26,7 @@ export function previewRoster(snapshot: Snapshot, edit: RosterEdit): Snapshot {
         previousLook: null, scale: original?.scale ?? 1, enabled: true, mode: 'manual', position: null,
         app: 'unbound', runtime: 'unbound', accountRef: null, generation: 1, revision: 0,
         chat: { ...defaultBinding(), mode: 'off' }, voice: '', alerts: true,
+        modelSettings: structuredClone(original?.modelSettings),
         shortcuts: original?.shortcuts?.slice(), behavior: structuredClone(original?.behavior),
         dialogue: original?.dialogue && { ...original.dialogue },
       }

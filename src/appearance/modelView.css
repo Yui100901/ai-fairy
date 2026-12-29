@@ -1,0 +1,14 @@
+.model-view { margin-block: 12px; min-width: 0; }
+.model-view > strong { font-size: 13px; }
+.model-view > p { margin: 4px 0 8px; font-size: 12px; }
+section.model-view > label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin: 3px 0;
+}
+section.model-view input[type=range] { min-width: 0; width: 100%; padding: 0; accent-color: var(--accent); }
+.model-view label span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.model-view > div { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }

@@ -49,7 +49,11 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
     return () => dialog.close()
   }, [])
 
-  const change = (patch: Patch) => setDraft(prev => ({ ...prev, ...patch }))
+  const change = (patch: Patch) => setDraft(prev => ({
+    ...prev,
+    ...(patch.packId !== undefined && patch.packId !== prev.packId && { modelSettings: undefined }),
+    ...patch,
+  }))
   const selectProgram = async (clear: boolean) => {
     if (!onExecutable || busy || draft.app === 'unbound') return
     setSelecting(true)
@@ -76,6 +80,9 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
     for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
       if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
+    }
+    if (JSON.stringify(draft.modelSettings ?? null) !== JSON.stringify(original.modelSettings ?? null)) {
+      patch.modelSettings = draft.modelSettings ?? null
     }
     if (tts && draft.tts !== original.tts) patch.tts = draft.tts
     const previousShortcuts = original.shortcuts ?? defaultShortcuts
@@ -118,7 +125,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
               </button>
             ))}
           </div>
-          {previous && (!previous.packId || available.includes(previous.packId)) && <button className="undo" type="button" onClick={() => change(previous)}>
+          {previous && (!previous.packId || available.includes(previous.packId)) && <button className="undo" type="button" onClick={() => change({ ...previous, modelSettings: previous.modelSettings ?? null })}>
             选回上次形象
           </button>}
           {persistent && <Wardrobe packId={draft.packId} choose={packId => change({ packId })}
