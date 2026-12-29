@@ -172,6 +172,34 @@ describe('mixed stage with a virtual clock', () => {
     expect(opens[1]!.project).toHaveBeenCalledWith('bone:leftHand')
   })
 
+  it('interpolates across several marks and both live hands within one relay clip', async () => {
+    const { score, plans, run } = fixture('strip', 'vrm', 'strip')
+    const atom = score.atoms!.get('starmail:catch')!
+    score.atoms = new Map([...score.atoms!, [atom.id, { ...atom, markers: [
+      { id: 'catch', atMs: 200 }, { id: 'release', atMs: 800 },
+    ] }]])
+    score.steps = score.steps.filter(s => s.id !== 'resend')
+    score.steps.find(s => s.id === 'receive')!.durationMs = 2400
+    // The last actor uses the same logical atom at half the duration. Keep
+    // its original catch instant via a separate one-marker definition.
+    score.atoms = new Map([...score.atoms, ['starmail:finish', { ...atom, id: 'starmail:finish' }]])
+    score.steps.find(s => s.id === 'finish')!.action = 'starmail:finish'
+    plans[2]!.set('starmail:finish', { ...plans[2]!.get(atom.id)!,
+      requestedAction: 'starmail:finish', resolvedAction: 'starmail:finish' })
+    plans[1]!.get(atom.id)!.modelBinding!.slots[0]!.clips[0]!.cut.markers.push(
+      { id: 'release', atMs: 720, bone: 'rightHand' })
+    const plan = run()
+    const middle = plan.parts[1]!
+    expect([1200, 1800, 2400].map(ms => cueAt(middle, ms).sourceMs)).toEqual([450, 585, 720])
+    const frames: Presented[] = []
+    const session = startStage(plan, plans.map(() => document.createElement('canvas')), f => frames.push(f), vi.fn())
+    active.push(session)
+    await settle()
+    opens[0]!.project.mockImplementation((...args: unknown[]) => ({ x: args[0] === 'bone:rightHand' ? .75 : .25, y: .5 }))
+    await session.seek(1800)
+    expect(frames.at(-1)!.prop!.from.point.x).toBe(.5)
+  })
+
   it('refuses an idle, a video, a lost marker or a third model before opening any decoder', () => {
     const { plans, run } = fixture('strip', 'vrm')
     const plan = plans[0]!.get('starmail:throw')!

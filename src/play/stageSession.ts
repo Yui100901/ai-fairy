@@ -128,10 +128,20 @@ export function startStage(plan: StagePlan, outputs: HTMLCanvasElement[],
         const pose = await sample(ms)
         if (signal.aborted) return
         const held = owner(ms) === slot
-        const anchor = anchors.find(s => s.cue === pose.cue && (held || ms === s.atMs))
+        const local = anchors.filter(s => s.cue === pose.cue && (held || ms === s.atMs))
         let point: Point | undefined
-        if (anchor) point = pose.point(anchor.marker)
-        else if (held && anchors.length) throw Error('道具缺少当前位置的接点，交接已停止。')
+        if (local.length) {
+          // An actor may receive and rethrow during a single clip. Follow
+          // both live joints when the prop crosses from one hand to another.
+          const before = local.filter(s => s.atMs <= ms).at(-1) ?? local[0]!
+          const after = local.find(s => s.atMs >= ms) ?? before
+          point = pose.point(before.marker)
+          if (before !== after) {
+            const other = pose.point(after.marker)
+            const t = (ms - before.atMs) / (after.atMs - before.atMs)
+            point = { x: point.x + (other.x - point.x) * t, y: point.y + (other.y - point.y) * t }
+          }
+        } else if (held && anchors.length) throw Error('道具缺少当前位置的接点，交接已停止。')
         else if (held) point = { x: .5, y: .5 }
         return () => {
           pose.commit()
