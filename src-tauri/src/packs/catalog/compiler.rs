@@ -219,7 +219,7 @@ fn link(id: &str, sources: &Sources, out: &mut Compiled) -> Result<(), String> {
     let bytes = serde_json::to_vec(lib).map_err(|_| "无法编码动作库")?;
     let locks: Vec<_> = locks.into_values().collect();
     out.locks.insert(id.into(), locks.clone());
-    out.catalog.publish(id, &bytes, locks, None)?;
+    out.catalog.index_source(id, &bytes, locks, None)?;
     for entry in &out.catalog.published[id].entries {
         let key = &entry.action_id;
         let atom = lib.atoms.iter().find(|a| a.id == *key).cloned();

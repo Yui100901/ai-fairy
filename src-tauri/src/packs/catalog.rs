@@ -15,6 +15,7 @@ use tempfile::NamedTempFile;
 
 pub(crate) mod api;
 mod compiler;
+mod search;
 mod shelf;
 pub(super) use shelf::Shelf;
 
@@ -85,7 +86,8 @@ pub(crate) struct ActionCatalog {
     published: BTreeMap<String, CatalogSnapshot>,
     #[cfg(test)]
     history: BTreeMap<String, BTreeMap<u64, CatalogSnapshot>>,
-    compiled: BTreeMap<String, Vec<CatalogEntry>>,
+    compiled: BTreeMap<String, std::sync::Arc<search::Cached>>,
+    index: search::SearchIndex,
 }
 
 impl ActionCatalog {
@@ -103,6 +105,7 @@ impl ActionCatalog {
         Ok(source_ref(source_id, &library, bytes))
     }
 
+    #[cfg(test)]
     pub(crate) fn publish(
         &mut self,
         source_id: &str,
@@ -110,6 +113,17 @@ impl ActionCatalog {
         dependencies: Vec<Dependency>,
         expected_revision: Option<u64>,
     ) -> Result<CatalogQuery, String> {
+        self.index_source(source_id, bytes, dependencies, expected_revision)?;
+        Ok(self.query(CatalogFilter::default()))
+    }
+
+    fn index_source(
+        &mut self,
+        source_id: &str,
+        bytes: &[u8],
+        dependencies: Vec<Dependency>,
+        expected_revision: Option<u64>,
+    ) -> Result<(), String> {
         valid_source_id(source_id)?;
         let library = actions::validate_json(
             std::str::from_utf8(bytes).map_err(|_| "动作库不是 UTF-8".to_owned())?,
@@ -133,11 +147,7 @@ impl ActionCatalog {
             source.content_sha256,
             dependency_fingerprint
         );
-        let entries = self
-            .compiled
-            .entry(cache_key)
-            .or_insert_with(|| entries(&source, &library))
-            .clone();
+        let entries = self.cached_entries(cache_key, &source, &library)?;
         let snapshot = CatalogSnapshot {
             source: source.clone(),
             revision: library.revision,
@@ -149,8 +159,8 @@ impl ActionCatalog {
             .entry(source_id.to_owned())
             .or_default()
             .insert(snapshot.revision, snapshot.clone());
-        self.published.insert(source_id.to_owned(), snapshot);
-        Ok(self.query(CatalogFilter::default()))
+        self.install(snapshot);
+        Ok(())
     }
 
     #[cfg(test)]
@@ -165,58 +175,8 @@ impl ActionCatalog {
             .and_then(|items| items.get(&revision))
             .cloned()
             .ok_or_else(|| format!("没有可回滚的已验证版本：{source_id}@{revision}"))?;
-        self.published.insert(source_id.to_owned(), snapshot);
+        self.install(snapshot);
         Ok(self.query(CatalogFilter::default()))
-    }
-
-    pub(crate) fn query(&self, filter: CatalogFilter) -> CatalogQuery {
-        let mut entries = self
-            .published
-            .values()
-            .flat_map(|snapshot| snapshot.entries.iter())
-            .filter(|entry| {
-                filter
-                    .source_id
-                    .as_deref()
-                    .is_none_or(|value| entry.source.source_id == value)
-            })
-            .filter(|entry| {
-                filter
-                    .action_id
-                    .as_deref()
-                    .is_none_or(|value| entry.action_id == value)
-            })
-            .filter(|entry| {
-                filter
-                    .entry
-                    .as_deref()
-                    .is_none_or(|value| entry.entries.iter().any(|item| item == value))
-            })
-            .filter(|entry| {
-                filter
-                    .tag
-                    .as_deref()
-                    .is_none_or(|value| entry.tags.iter().any(|item| item == value))
-            })
-            .filter(|entry| {
-                filter
-                    .event
-                    .as_ref()
-                    .is_none_or(|event| entry.event.as_ref() == Some(event))
-            })
-            .filter(|entry| filter.slots.is_none_or(|value| entry.slots == value))
-            .cloned()
-            .collect::<Vec<_>>();
-        entries.sort_by(|left, right| left.key.cmp(&right.key));
-        CatalogQuery {
-            revision: self
-                .published
-                .values()
-                .map(|snapshot| snapshot.revision)
-                .max()
-                .unwrap_or(0),
-            entries,
-        }
     }
 
     #[cfg(test)]
