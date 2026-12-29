@@ -206,7 +206,7 @@ impl Engine {
             return false;
         };
         if scene.action != Action::Carry
-            || p.done != [false, false]
+            || p.barrier.any_done()
             || !self.history.can_repeat_pair(
                 start,
                 limits,
@@ -230,7 +230,7 @@ impl Engine {
             return false;
         };
         let scene = &mut p.scene;
-        if scene.start.is_none() || !scene.action.moves() || p.done != [false, false] {
+        if scene.start.is_none() || !scene.action.moves() || p.barrier.any_done() {
             return false;
         }
         scene.action = if scene.action.warning() {
@@ -304,7 +304,7 @@ impl Engine {
         if let Some(p) = self.active.take() {
             let [a, b] = &p.scene.ids;
             let owners = p.validate(now, members, affinity(a, b))?;
-            if p.done == [true, true] {
+            if p.barrier.complete() {
                 let result = p.settlement();
                 // A and B already completed their segment. Reserve B and C
                 // independently, never award A/C or roll back the first pass.

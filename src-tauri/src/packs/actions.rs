@@ -3,16 +3,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const FORMAT: &str = "ai-fairy-actions";
-pub(crate) const VERSION: u32 = 1;
-pub(crate) const MAX_ATOMS: usize = 256;
-pub(crate) const MAX_COMPOSITES: usize = 128;
-pub(crate) const MAX_RULES: usize = 256;
-pub(crate) const MAX_SEGMENTS: usize = 16;
-pub(crate) const MAX_STEPS: usize = 64;
-pub(crate) const MAX_SLOTS: u8 = 3;
-pub(crate) const MAX_PATH_MS: u32 = 60_000;
-pub(crate) const ACTION_OPERATIONS: &[&str] = &[
+pub const FORMAT: &str = "ai-fairy-actions";
+pub const VERSION: u32 = 1;
+pub const MAX_ATOMS: usize = 256;
+pub const MAX_COMPOSITES: usize = 128;
+pub const MAX_RULES: usize = 256;
+pub const MAX_SEGMENTS: usize = 16;
+pub const MAX_STEPS: usize = 64;
+pub const MAX_SLOTS: u8 = 3;
+pub const MAX_PATH_MS: u32 = 60_000;
+pub const ACTION_OPERATIONS: &[&str] = &[
     "catalog.query",
     "action.inspect",
     "session.start",
@@ -26,7 +26,7 @@ pub(crate) const ACTION_OPERATIONS: &[&str] = &[
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Library {
+pub struct Library {
     pub format: String,
     pub version: u32,
     pub id: String,
@@ -38,7 +38,7 @@ pub(crate) struct Library {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Atom {
+pub struct Atom {
     pub id: String,
     pub name: String,
     pub tags: Vec<String>,
@@ -55,14 +55,14 @@ pub(crate) struct Atom {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Marker {
+pub struct Marker {
     pub id: String,
     pub at_ms: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Composite {
+pub struct Composite {
     pub id: String,
     pub name: String,
     pub tags: Vec<String>,
@@ -74,7 +74,7 @@ pub(crate) struct Composite {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Segment {
+pub struct Segment {
     pub id: String,
     pub start_ms: u32,
     pub duration_ms: u32,
@@ -85,14 +85,14 @@ pub(crate) struct Segment {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Transition {
+pub struct Transition {
     pub id: String,
     pub when: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Step {
+pub struct Step {
     pub id: String,
     pub at_ms: u32,
     pub duration_ms: u32,
@@ -106,7 +106,7 @@ pub(crate) struct Step {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Rule {
+pub struct Rule {
     pub id: String,
     pub name: String,
     pub entries: Vec<String>,
@@ -116,7 +116,7 @@ pub(crate) struct Rule {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Diagnostic {
+pub struct Diagnostic {
     pub code: &'static str,
     pub path: String,
     pub message: String,
@@ -209,7 +209,7 @@ fn visit(
     visiting.remove(source);
 }
 
-pub(crate) fn validate_json(input: &str) -> Result<Library, Vec<Diagnostic>> {
+pub fn validate_json(input: &str) -> Result<Library, Vec<Diagnostic>> {
     let library: Library = serde_json::from_str(input).map_err(|error| {
         vec![Diagnostic {
             code: "invalid-json",
@@ -220,7 +220,7 @@ pub(crate) fn validate_json(input: &str) -> Result<Library, Vec<Diagnostic>> {
     validate(library)
 }
 
-pub(crate) fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
+pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     if library.format != FORMAT {
         diagnostic(
