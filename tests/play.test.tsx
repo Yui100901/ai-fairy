@@ -167,6 +167,7 @@ it('defers a low quota reaction during play and resets the demo on rebinding', a
   expect(white.getByText('只剩 8% 啦')).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
   fireEvent.click(screen.getByLabelText('设置小白'))
+  fireEvent.click(screen.getByRole('tab', { name: '模型' }))
   fireEvent.change(screen.getByLabelText('对话程序'), { target: { value: 'antigravity' } })
   await act(async () => { fireEvent.click(screen.getByText('保存')) })
   openDemo()

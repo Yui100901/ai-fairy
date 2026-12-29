@@ -203,7 +203,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
   const [duetOpen, setDuetOpen] = useState(false)
-  const [editing, setEditing] = useState<Profile>()
+  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' }>()
+  const editing = editor?.pet
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
   const [rosterWizard, setRosterWizard] = useState(false)
@@ -220,7 +221,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const pets = roster.filter(p => p.enabled)
   const dsh = pets.filter(p => p.runtime === 'dsh')
   useEffect(() => {
-    if (editing && !pets.some(p => p.id === editing.id)) setEditing(undefined)
+    if (editing && !pets.some(p => p.id === editing.id)) setEditor(undefined)
   }, [pets, editing])
   const access = useAccess(host, pets)
   const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
@@ -334,7 +335,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         </div>
         <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing}>
           {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
-            edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host}
+            edit={profiles.editRoster} settings={pet => setEditor({ pet })} studio={host?.studio} preview={!host}
             startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
         </CoveredPreviews.Provider>
         <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
@@ -348,7 +349,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                   work.effects[pet.id] ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
                 count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
                 visible={windows.open.includes(pet.id)} busy={busy}
-                onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}
+                onEdit={canEdit && !profiles.saving ? () => setEditor({ pet }) : undefined}
                 onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined}>
                 {canEdit && profiles.saveGroup && <GroupPanel pet={pet} label={petLabel(pet, pets)}
                   group={profiles.snapshot.groups?.[pet.id]} visible={windows.open.includes(pet.id)}
@@ -437,7 +438,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
         <ChatPanel configure={canEdit ? id => {
           const pet = pets.find(p => p.id === id)
-          if (pet) { access.close(); setEditing(pet) }
+          if (pet) { access.close(); setEditor({ pet, initialPage: 'model' }) }
         } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
           voice={host && canEdit && !externalRecording ? voiceApi : undefined}
           quiet={quiet || !!follow.status?.fullscreen || externalRecording}
@@ -453,10 +454,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       {studioOpen && <FairyStudio create={profiles.create} patch={profiles.patch} studio={studio} pets={pets} api={host?.studio}
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}
-      {editing && <Editor original={editing} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
+      {editing && <Editor key={editing.id} original={editing} initialPage={editor.initialPage}
+        life={host?.life && host.profiles ? life : undefined} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
         group={profiles.snapshot.groups?.[editing.id]} canScaleGroups={!!profiles.saveGroup} persistent={!!host?.profiles}
         custom={follow.status?.custom} onExecutable={host?.follow?.setExecutable ? follow.setExecutable : undefined}
-        onClose={() => setEditing(undefined)} onSave={profiles.save} />}
+        onClose={() => setEditor(undefined)} onSave={profiles.save} />}
     </main>
   )
 }

@@ -322,7 +322,7 @@ it('refreshes offline choices on voiceschanged and keeps the profile preference'
   const save = vi.fn(async () => {})
   const pet = defaults().pets[0]!
   render(<Editor original={pet} persistent={false} onSave={save} onClose={vi.fn()} />)
-  fireEvent.click(screen.getByText('软件绑定与音色偏好'))
+  fireEvent.click(screen.getByRole('tab', { name: '语音' }))
   expect(screen.queryByText(/online/)).toBeNull()
   voices.shift()
   act(() => { synth.dispatchEvent(new Event('voiceschanged')) })

@@ -34,7 +34,11 @@ it('previews one owner’s draft, discards on close and saves only a scoped disp
   const second = { ...two!, packId: shared.packId, modelSettings: existing }
   const onSave = vi.fn(async () => {})
   const onClose = vi.fn()
-  const form = (original: typeof first) => render(<Editor original={original} persistent onSave={onSave} onClose={onClose} />)
+  const form = (original: typeof first) => {
+    const view = render(<Editor original={original} persistent onSave={onSave} onClose={onClose} />)
+    fireEvent.click(screen.getByRole('tab', { name: '形象' }))
+    return view
+  }
   const screenOne = form(first)
   const mode = await screen.findByLabelText('显示方式')
   fireEvent.change(mode, { target: { value: '2d' } })

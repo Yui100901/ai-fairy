@@ -49,6 +49,7 @@ async function mount() {
 it('selects by application only and keeps private native failures out of the draft', async () => {
   const { follow, profiles } = await mount()
   fireEvent.click(screen.getByLabelText('设置小白'))
+  expect(screen.getByRole('tab', { name: '基础设置', selected: true })).toBeTruthy()
   fireEvent.click(screen.getByLabelText('关联启动'))
   fireEvent.click(screen.getByText('Codex · 自动识别安装位置'))
   const select = screen.getByText('选择桌面主程序')

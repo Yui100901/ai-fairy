@@ -161,8 +161,11 @@ it('holds the nap, account-free chat and settings against a stable id across a r
   expect(screen.getByLabelText('写给' + label)).toBeTruthy()
   expect(screen.queryByText('打开原应用')).toBeNull()
   await click('设置聊天模型')
-  expect(screen.getByText('聊天模型 · 月亮')).toBeTruthy()
-  expect(screen.getByText('官方运行时 · 未关联').hasAttribute('disabled')).toBe(true)
+  const dialog = within(screen.getByRole('dialog', { name: '精灵设置' }))
+  expect(dialog.getByRole('tab', { name: '模型', selected: true })).toBeTruthy()
+  const model = within(dialog.getByRole('tabpanel', { name: '模型' }))
+  expect(model.getByText('聊天模型 · 月亮')).toBeTruthy()
+  expect(model.getByText('官方运行时 · 未关联').hasAttribute('disabled')).toBe(true)
 })
 
 it('pins a chosen pair among five metadata records and never hands a catch to a replacement', () => {

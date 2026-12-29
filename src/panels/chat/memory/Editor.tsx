@@ -35,9 +35,12 @@ function Confirm({ label, note, confirm, warning = false }: {
   </div>
 }
 
-function PersonaEditor({ original, commit }: { original: Persona; commit: Commit }) {
+type OnDirty = (dirty: boolean) => void
+
+function PersonaEditor({ original, commit, onDirty }: { original: Persona; commit: Commit; onDirty: OnDirty }) {
   const [draft, set] = useState(original)
   const dirty = fields.some(([key]) => draft[key] !== original[key])
+  useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   return <section>
     <h4>本只人设</h4>
     <p>选择模板会复制一份到当前草稿。保存后开启新会话，已确认的事实仍保留。</p>
@@ -113,8 +116,9 @@ function FactForm({ fact, facts, commit, close }: {
   </div>
 }
 
-function Facts({ data, commit }: { data: PrivateProfile; commit: Commit }) {
+function Facts({ data, commit, onDirty }: { data: PrivateProfile; commit: Commit; onDirty: OnDirty }) {
   const [editing, setEditing] = useState<string>()
+  useEffect(() => { onDirty(!!editing) }, [editing, onDirty])
   const close = () => setEditing(undefined)
   const { enabled, facts } = data
   return <section>
@@ -153,7 +157,18 @@ function Facts({ data, commit }: { data: PrivateProfile; commit: Commit }) {
   </section>
 }
 
-function PersonalData({ petId }: { petId: PetId }) {
+interface PrivateProps {
+  petId: PetId
+  preview: boolean
+  embedded?: boolean
+  onDirty?: OnDirty
+  onBusy?: (busy: boolean) => void
+}
+
+function PersonalData({ petId, onDirty, onBusy }: PrivateProps) {
+  const [personaDirty, setPersonaDirty] = useState(false)
+  const [factDirty, setFactDirty] = useState(false)
+  useEffect(() => { onDirty?.(personaDirty || factDirty) }, [personaDirty, factDirty, onDirty])
   const [data, setData] = useState<PrivateProfile>()
   const [busy, setBusy] = useState(true)
   const [notice, setNotice] = useState('')
@@ -163,6 +178,8 @@ function PersonalData({ petId }: { petId: PetId }) {
     let active = true
     setBusy(true)
     setData(undefined)
+    setPersonaDirty(false)
+    setFactDirty(false)
     setError('')
     setNotice('')
     load(petId).then(result => {
@@ -175,6 +192,7 @@ function PersonalData({ petId }: { petId: PetId }) {
   }, [attempt, petId])
   const commit: Commit = async (edit, message) => {
     if (busy || !data) return false
+    onBusy?.(true)
     setBusy(true)
     setError('')
     setNotice('')
@@ -187,19 +205,19 @@ function PersonalData({ petId }: { petId: PetId }) {
     } catch (reason) {
       setError(typeof reason === 'string' ? reason : '未能保存本机资料，请重新读取。')
       return false
-    } finally { setBusy(false) }
+    } finally { setBusy(false); onBusy?.(false) }
   }
   return <div aria-busy={busy} spellCheck={false} onKeyDown={e => {
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement && !e.nativeEvent.isComposing) e.preventDefault()
   }}>
     {data && <fieldset disabled={busy}>
-      <p>这里只修改本只精灵。人设与记忆单独保存，修改会结束原有会话。关闭设置或收起本栏会放弃未保存的草稿。</p>
+      <p>这里只修改本只精灵。人设与记忆单独保存，修改会结束原有会话。关闭设置会放弃未保存的草稿。</p>
       {data.revision === 0 && <label className="private-check">
         <input type="checkbox" checked={data.sessionOnly}
           onChange={e => setData({ ...data, sessionOnly: e.target.checked })} />仅本次使用</label>}
       <p>{data.sessionOnly ? '资料仅保存在内存，退出应用后消失。' : '在本机加密保存，密钥由系统保管。'}</p>
-      <PersonaEditor key={'persona-' + data.personaRevision} original={data.persona} commit={commit} />
-      <Facts key={'facts-' + data.memoryRevision} data={data} commit={commit} />
+      <PersonaEditor key={'persona-' + data.personaRevision} original={data.persona} commit={commit} onDirty={setPersonaDirty} />
+      <Facts key={'facts-' + data.memoryRevision} data={data} commit={commit} onDirty={setFactDirty} />
     </fieldset>}
     {busy && <p role="status">{data ? '保存中…' : '正在读取本机资料…'}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -209,19 +227,22 @@ function PersonalData({ petId }: { petId: PetId }) {
   </div>
 }
 
-function PrivateSection({ petId, preview }: { petId: PetId; preview: boolean }) {
+function PrivateSection(props: PrivateProps) {
+  const { petId, preview, embedded } = props
   const [open, toggle] = useState(false)
+  const content = preview ? <div>
+    <p>浏览器仅显示虚构示例，不能读取或修改本机资料。</p>
+    {petId === 'codex' || petId === 'antigravity' ? <><strong>温柔伙伴 · 称呼你为{petId === 'codex' ? '队长' : '老师'}</strong>
+    <p>饮料偏好 · {petId === 'codex' ? '无糖茶' : '热可可'}</p></> : <p>尚未设置人设和记忆。</p>}
+  </div> : <PersonalData {...props} />
+  if (embedded) return <section className="private-editor">{content}</section>
   return <details className="private-editor" onToggle={e => toggle(e.currentTarget.open)}>
     <summary>人设与长期记忆</summary>
-    {open && (preview ? <div>
-      <p>浏览器仅显示虚构示例，不能读取或修改本机资料。</p>
-      {petId === 'codex' || petId === 'antigravity' ? <><strong>温柔伙伴 · 称呼你为{petId === 'codex' ? '队长' : '老师'}</strong>
-      <p>饮料偏好 · {petId === 'codex' ? '无糖茶' : '热可可'}</p></> : <p>尚未设置人设和记忆。</p>}
-    </div> : <PersonalData petId={petId} />)}
+    {open && content}
   </details>
 }
 
 // A recipient change discards both an in-flight read and all private drafts.
-export function PrivateEditor(props: { petId: PetId; preview: boolean }) {
+export function PrivateEditor(props: PrivateProps) {
   return <PrivateSection key={props.petId + String(props.preview)} {...props} />
 }

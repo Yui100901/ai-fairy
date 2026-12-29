@@ -91,9 +91,10 @@ it('composes, changes mode, hides all and resummons the same group without dupli
 
 function sizes(pet = '小白') {
   fireEvent.click(screen.getByRole('button', { name: '设置' + pet }))
-  const form = within(screen.getByRole('dialog'))
-  const slider = form.getByLabelText('精灵大小') as HTMLInputElement
-  const scope = form.getByLabelText('调节范围')
+  const form = within(screen.getByRole('dialog', { name: '精灵设置' }))
+  const basic = within(form.getByRole('tabpanel', { name: '基础设置' }))
+  const slider = basic.getByLabelText('精灵大小') as HTMLInputElement
+  const scope = basic.getByLabelText('调节范围')
   const select = (value: number | string) => fireEvent.change(scope, { target: { value: String(value) } })
   const set = (value: number) => fireEvent.change(slider, { target: { value: String(value) } })
   const save = () => fireEvent.click(form.getByRole('button', { name: '保存' }))

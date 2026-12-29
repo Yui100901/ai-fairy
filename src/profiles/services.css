@@ -19,21 +19,7 @@
 .service-toolbar { margin: 6px 0 12px; }
 .service-toolbar span { margin-left: auto; color: #54657a; font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.editor.pet-editor { width: min(540px, 94vw); }
-.pet-editor .pet-services {
-  padding: 0 14px; margin: 16px 0; border-radius: 15px; border: 1px solid #dbe5ed;
-  background: #fff; overflow-wrap: anywhere;
-}
-.pet-services > details:first-child { border-top: none; }
-.pet-services > details > summary { font-weight: 600; line-height: 1.6; }
-.service-selection { color: #52687b; margin-left: 12px; font-size: 12px; font-weight: 400; }
-.pet-editor .editor-actions { position: sticky; bottom: -24px; background: white; padding: 12px 0; border-top: 1px solid #e4e8ef; }
-.pet-editor .editor-actions button { flex-shrink: 0; }
-.pet-editor :focus { scroll-margin-bottom: 76px; }
 @media (max-width: 540px) {
-  .editor.pet-editor { padding: 16px; }
-  .pet-editor .editor-actions { bottom: -16px; }
-  .service-selection { display: block; margin: 2px 0 0 15px; }
   .service-card { padding: 12px; }
   .service-toolbar span { margin-left: 0; }
 }
