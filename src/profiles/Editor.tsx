@@ -7,8 +7,8 @@ import { LocalRules, PetGrant, type PetStudio } from '../studio/Modules'
 import type { AddressPreferences } from '../voice/AddressEntry'
 import { TabList, TabPanel } from './Tabs'
 import { CoveredPreviews } from '../appearance/previewVisibility'
-import { PetLifeSettings } from '../social/Settings'
-import type { useLifeSettings } from '../social/useLife'
+import { InteractionSettings, interactionLabels, type InteractionLife, type InteractionPage } from './InteractionSettings'
+import type { LifePage } from '../social/Settings'
 import { SizeSettings, type SizeChoice } from './SizeSettings'
 import { PrivateEditor } from '../panels/chat/memory/Editor'
 import { PetModel } from '../panels/chat/settings/PetModel'
@@ -32,7 +32,7 @@ type Page = typeof pages[number][0]
 
 interface EditorProps {
   initialPage?: 'basic' | 'model'
-  life?: Pick<ReturnType<typeof useLifeSettings>, 'value' | 'save' | 'failed' | 'refresh'>
+  life?: InteractionLife
   original: Profile
   modelSettings?: ModelSettings
   persistent: boolean
@@ -57,15 +57,13 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const prefix = useId() + '-'
   const [page, select] = useState<Page>(initialPage)
   const active = page === 'memory' && !modelSettings ? 'basic' : page
-  const [lastLife, rememberLife] = useState(life?.value)
-  // Preserve the current draft while a refreshed roster is loading. Stale values are read-only.
-  useEffect(() => { if (life?.value) rememberLife(life.value) }, [life?.value])
-  const preferences = life?.value ?? lastLife
+  const [interaction, selectInteraction] = useState<InteractionPage>('user')
+  const interactionPrefix = prefix + 'interaction-'
   const grouped = !!group?.copies.length
   const [size, resize] = useState<SizeChoice>({ target: 0 })
   const ref = useRef<HTMLDialogElement>(null)
   const voices = useLocalVoices(!tts && active === 'voice')
-  const [lifeDirty, setLifeDirty] = useState(false)
+  const [lifePending, setLifePending] = useState<LifePage>()
   const [memoryDirty, setMemoryDirty] = useState(false)
   const [independentBusy, lock] = useState(false)
   const [modelDirty, setModelDirty] = useState(false)
@@ -84,12 +82,13 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const [renaming, setRenaming] = useState(false)
   const [importing, setImporting] = useState(false)
   const busy = saving || importing || independentBusy
-  const blocked: [Page, string] | undefined = !draft.name.trim() ? ['basic', '请填写昵称']
+  const blocked: [Page, string, InteractionPage?] | undefined = !draft.name.trim() ? ['basic', '请填写昵称']
     : renaming ? ['appearance', '请先保存名称或取消重命名']
     : modelDirty ? ['model', '请先保存或放弃聊天模型修改']
-    : lifeDirty ? ['interaction', '请先保存或放弃互动修改']
-    : ruleError ? ['interaction', ruleError]
+    : lifePending ? ['interaction', '请先保存或放弃互动修改', lifePending]
+    : ruleError ? ['interaction', ruleError, 'rules']
     : memoryDirty ? ['memory', '请先保存或放弃人设与记忆草稿'] : undefined
+  const destination = blocked?.[2]
   const [previous, setPrevious] = useState(original.previousLook)
   const [available, setAvailable] = useState<string[]>([])
   const [resetDisplay, setResetDisplay] = useState(false)
@@ -101,7 +100,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
     return () => dialog.close()
   }, [])
 
-  const pendingFocus = useRef<HTMLInputElement | Page | null>(null)
+  const pendingFocus = useRef<HTMLInputElement | string | null>(null)
   useLayoutEffect(() => {
     const target = pendingFocus.current
     pendingFocus.current = null
@@ -109,19 +108,27 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
     if (target instanceof HTMLInputElement) target.focus()
     else if (target || (ref.current?.open && (document.activeElement === document.body ||
       document.activeElement?.matches(':disabled')))) {
-      document.getElementById('tab-' + prefix + active)?.focus({ preventScroll: true })
+      document.getElementById('tab-' + (target ?? prefix + active))?.focus({ preventScroll: true })
     }
-  }, [active, busy, prefix])
+  }, [active, busy, prefix, interaction])
   function reveal(id: Page, target?: HTMLInputElement | null) {
     if (id === active) {
       (target ?? document.getElementById('tab-' + prefix + id))?.focus()
       return
     }
-    pendingFocus.current = target ?? id
+    pendingFocus.current = target ?? prefix + id
     select(id)
   }
+  function revealBlocked() {
+    if (!blocked) return
+    if (!destination) return reveal(blocked[0])
+    pendingFocus.current = interactionPrefix + destination
+    selectInteraction(destination)
+    select('interaction')
+  }
   function panel(id: Page, content: ReactNode) {
-    return <TabPanel className="pet-panel" id={prefix + id} selected={active === id} lazy>
+    return <TabPanel className={id === 'interaction' ? 'pet-panel pet-interaction' : 'pet-panel'}
+      id={prefix + id} selected={active === id} lazy>
       <fieldset disabled={busy || active !== id}>{content}</fieldset>
     </TabPanel>
   }
@@ -310,17 +317,13 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
               visible={active === 'voice'} grouped={grouped} change={tts => change({ tts })} />}
           </>)}
 
-          {panel('interaction', <CoveredPreviews.Provider value={active !== 'interaction'}>
-            <Shortcuts expanded value={draft.shortcuts} onChange={shortcuts => change({ shortcuts })} disabled={busy} />
-            {life && !life.value && (life.failed
-              ? <button type="button" className="edit" onClick={() => void life.refresh()}>重试读取桌面互动</button>
-              : <p role="status">正在读取互动偏好…</p>)}
-            {life && preferences && <PetLifeSettings pet={current} value={preferences} readOnly={!life.value}
-              save={life.save} onDirty={setLifeDirty} onBusy={lock} />}
-            {workTarget}
-            {studio && <LocalRules pet={draft} original={original} {...studio}
-              change={behavior => change({ behavior })} onError={setRuleError} />}
-          </CoveredPreviews.Provider>)}
+          {panel('interaction', <InteractionSettings prefix={interactionPrefix} page={interaction} select={selectInteraction}
+            visible={active === 'interaction'} pet={current} life={life} onPending={setLifePending} onBusy={lock}
+            shortcuts={<Shortcuts expanded={!life} saveHint="点击底部「保存」生效。" value={draft.shortcuts} disabled={busy}
+              onChange={shortcuts => change({ shortcuts })} />}
+            work={workTarget}
+            rules={studio && <LocalRules pet={draft} original={original} {...studio}
+              change={behavior => change({ behavior })} onError={setRuleError} />} />)}
 
           {modelSettings && panel('memory', <PrivateEditor embedded petId={base.id} preview={modelSettings.preview}
             onDirty={setMemoryDirty} onBusy={lock} />)}
@@ -330,8 +333,10 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           <div className="editor-actions">
             <small aria-live="polite">{blocked ? <>
               {blocked[1]}
-              {active !== blocked[0] && <button type="button" disabled={busy}
-                onClick={() => reveal(blocked[0])}>前往{pages.find(([id]) => id === blocked[0])?.[1]}</button>}
+              {(active !== blocked[0] || (destination && destination !== interaction)) &&
+                <button type="button" disabled={busy} onClick={revealBlocked}>
+                  前往{destination ? interactionLabels[destination] : pages.find(([id]) => id === blocked[0])?.[1]}
+                </button>}
             </> : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
             <button type="submit" disabled={busy || !!blocked}>{busy ? '保存中…' : '保存'}</button>
           </div>

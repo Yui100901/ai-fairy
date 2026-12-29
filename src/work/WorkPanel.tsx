@@ -81,7 +81,7 @@ export function WorkDemo({ pets, demo, disabled }: { pets: Profile[]; demo: Demo
       {(Object.keys(labels) as Phase[]).map(p =>
         <button key={p} type="button" disabled={blocked} onClick={() => send(p)}>{labels[p]}</button>)}
     </div>
-    {!!missing.length && <p>请先在「我的精灵 → 设置 → 互动 → 工作状态联动」为{missing.map(p => petLabel(p, pets)).join('、')}选择「模拟事件」并启用联动。</p>}
+    {!!missing.length && <p>请先在「我的精灵 → 设置 → 互动 → 工作联动」为{missing.map(p => petLabel(p, pets)).join('、')}选择「模拟事件」并启用联动。</p>}
   </div>
 }
 

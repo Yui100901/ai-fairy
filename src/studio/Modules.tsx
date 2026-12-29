@@ -113,7 +113,7 @@ export function PublicEditor({ work, patch, book }: {
       <button onClick={() => patch({ persona: undefined })}>移除公开人设</button>
     </> : <button onClick={() => patch({ persona: {} })}>添加公开人设</button>}
     <strong>作品行为预设</strong>
-    <p>单只精灵的行为可在卡片「设置 → 互动」中覆盖。未指定的字段沿用角色包和应用默认。仅编排本地事件。</p>
+    <p>单只精灵的行为可在卡片「设置 → 互动 → 行为规则」中覆盖。未指定的字段沿用角色包和应用默认。仅编排本地事件。</p>
     {work.behavior ? <>
       <Rules value={work.behavior} book={book} change={behavior => patch({ behavior })} />
       <button onClick={() => patch({ behavior: undefined })}>移除行为预设</button>
@@ -154,23 +154,25 @@ export function LocalRules({ pet, original, presets, studio, api, change, onErro
   const dirty = JSON.stringify(pet.behavior ?? {}) !== JSON.stringify(original.behavior ?? {})
   const invalid = ruleError(pet.behavior, book)
   // Loading or unavailable libraries must not block unrelated edits or clearing an override.
-  const blocked = dirty && invalid ? '请检查单只行为设置' : ''
+  const blocked = dirty && invalid ? '请检查行为规则' : ''
   useEffect(() => { onError(blocked) }, [blocked, onError])
   const inherited = pet.packId ? presets?.[pet.packId] : undefined
-  return <details className="pet-fields pet-rules">
-    <summary>单只行为{dirty && ' · 未保存'}</summary>
-    <p>使用本次选择的形象和台词库。留空时沿用角色包或默认行为，点击底部「保存」生效。</p>
+  return <section className="pet-fields pet-rules" aria-label="场景与台词">
+    <div className="fs-row pet-rules-head">
+      <h3>场景与台词{dirty && <small>未保存</small>}</h3>
+      <div className="fs-row">
+        {dirty && <button type="button" onClick={() => change(original.behavior ?? {})}>还原行为草稿</button>}
+        <button type="button" onClick={() => change({})}>全部恢复继承</button>
+      </div>
+    </div>
+    <p>按场景选择响应、动作和台词。留空时沿用角色包或默认行为，点击底部「保存」生效。</p>
     {problem && <p role={current ? 'alert' : 'status'}>{problem}
       {current && <button type="button" onClick={() => { setLoaded(undefined); retry(n => n + 1) }}>重试读取台词</button>}
     </p>}
+    {invalid && <p role="alert">{invalid}</p>}
     <Rules value={pet.behavior ?? {}} change={value => change(value ?? {})} book={book}
       inherited={{ idleSeconds: pet.dialogue?.idleSeconds ?? 90, ...inherited }} />
-    {invalid && <p role="alert">{invalid}</p>}
-    <div className="fs-row">
-      <button type="button" onClick={() => change({})}>全部恢复继承</button>
-      {dirty && <button type="button" onClick={() => change(original.behavior ?? {})}>还原行为草稿</button>}
-    </div>
-  </details>
+  </section>
 }
 
 export function PetGrant({ pet, edit, onBusy, saved }: Pick<PetStudio, 'edit'> & {

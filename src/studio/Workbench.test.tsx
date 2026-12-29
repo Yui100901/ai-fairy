@@ -352,6 +352,7 @@ it('shares only the public template and copies chosen fields after a separate ta
   expect(screen.getByText('保存作品').matches(':disabled')).toBe(true)
   set('公开风格', '温和')
   set('公开称呼', '朋友')
+  expect(screen.getByText(/卡片「设置 → 互动 → 行为规则」/)).toBeTruthy()
   click('添加行为预设')
   set('行为空闲间隔', '9')
   expect(screen.getByText('保存作品').matches(':disabled')).toBe(true)
