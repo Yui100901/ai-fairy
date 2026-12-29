@@ -1,3 +1,4 @@
+import { animationClock, loading, released } from './diagnostics'
 import { drawFairy } from './drawFairy'
 import { canvasFrame } from './frame'
 import type { Adapter } from './renderer'
@@ -7,6 +8,7 @@ const frameInterval = 1000 / 12
 export const builtinAdapter: Adapter = {
   capabilities: { hit: true, share: true, motion: true },
   start({ canvas, appearance, pose, size, dpr, reduced, current, publish }) {
+    loading(canvas)
     const context = window.CanvasRenderingContext2D && canvas.getContext('2d')
     if (!context) throw new Error('无法初始化内置画布')
     const pixels = Math.max(1, Math.round(size * dpr))
@@ -24,6 +26,13 @@ export const builtinAdapter: Adapter = {
       if (!reduced && current()) timer = window.setTimeout(paint, frameInterval)
     }
     paint()
-    return { dispose: () => window.clearTimeout(timer) }
+    const stop = timer === undefined ? undefined : animationClock(canvas)
+    return {
+      dispose() {
+        window.clearTimeout(timer)
+        stop?.()
+        released(canvas)
+      },
+    }
   },
 }
