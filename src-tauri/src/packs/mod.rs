@@ -4,6 +4,7 @@
 #[allow(unused_imports)]
 pub(crate) use ai_fairy::actions;
 mod avatar;
+pub(crate) mod bindings;
 mod decode;
 mod duet;
 mod export;
@@ -270,12 +271,13 @@ pub async fn export_pack(
     pack_id: String,
     library_id: Option<String>,
     modules: Option<PublicModules>,
+    schema_version: Option<u8>,
 ) -> Result<Option<String>, String> {
     main_only(window.label())?;
     window
         .state::<Packs>()
         .installed(&pack_id)?
-        .ensure_shareable()?;
+        .ensure_version(schema_version)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Some(folder) = window
             .dialog()

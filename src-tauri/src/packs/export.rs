@@ -178,12 +178,29 @@ impl Writer<'_> {
         if let Some(file) = &info.poster {
             appearance["poster"] = self.still(dir, file, "poster.png".into())?;
         }
-        let key = |id: &u16| format!("a{id}");
+        let keys = info.asset_keys();
+        if let Some(custom) = &info.action_pack {
+            manifest["schemaVersion"] = json!(3);
+            if let Some(lib) = &custom.library {
+                manifest["actionLibrary"] = self.json("actions.json", lib)?;
+            }
+            if !custom.bindings.is_empty() {
+                manifest["actionBindings"] = self.json("bindings.json", &custom.bindings)?;
+            }
+        }
+        let mut names = std::collections::BTreeMap::new();
         for (id, asset) in &info.assets {
-            appearance["assets"][key(id)] = self.asset(dir, *id, asset)?;
+            let exported = self.asset(dir, *id, asset)?;
+            for (key, local) in &keys {
+                if local == id {
+                    appearance["assets"][key] = exported.clone();
+                    names.entry(*id).or_insert(key);
+                }
+            }
         }
         for (action, pool) in &info.actions {
-            appearance["actions"][action] = json!(pool.iter().map(key).collect::<Vec<_>>());
+            appearance["actions"][action] =
+                json!(pool.iter().map(|id| names[id]).collect::<Vec<_>>());
         }
         manifest["appearance"] = self.json("appearance.json", appearance)?;
         if has_lines {
@@ -201,6 +218,20 @@ impl Writer<'_> {
 }
 
 impl Info {
+    pub(super) fn ensure_version(&self, requested: Option<u8>) -> Result<(), String> {
+        let current = if self.action_pack.is_some() { 3 } else { 2 };
+        if let Some(version) = requested {
+            if version == 2 && current == 3 {
+                let custom = self.action_pack.as_ref().ok_or(BROKEN)?;
+                return Err(format!("已停止导出 v2。将丢失 {} 个动作库、{} 个自定义映射和仅由它们引用的素材。请使用 v3。",usize::from(custom.library.is_some()),custom.bindings.len()));
+            }
+            if version != current {
+                return Err(format!("请使用角色包当前版本 v{current}。"));
+            }
+        }
+        self.ensure_shareable()
+    }
+
     pub(super) fn ensure_shareable(&self) -> Result<(), String> {
         if self.model.is_some() {
             return Err("含模型的角色包不能直接导出。请先确认再分发授权并自行制作分享包。".into());

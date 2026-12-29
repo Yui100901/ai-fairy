@@ -1,6 +1,7 @@
 //! Run the actual authoring fixtures through both pickers and a second,
 //! independent installation. No network, webview, service or private store.
 use super::*;
+mod v3;
 
 #[test]
 fn aboutme_index_requires_a_choice_and_preserves_ordered_candidates() {

@@ -19,6 +19,7 @@ pub(super) struct PackSpec {
     pub poster: Option<PathBuf>,
     pub assets: BTreeMap<String, Source>,
     pub actions: BTreeMap<String, Vec<String>>,
+    pub action_pack: Option<super::bindings::ActionPack>,
 }
 impl Default for PackSpec {
     fn default() -> Self {
@@ -39,6 +40,7 @@ impl Default for PackSpec {
             poster: None,
             assets: BTreeMap::new(),
             actions: BTreeMap::new(),
+            action_pack: None,
         }
     }
 }

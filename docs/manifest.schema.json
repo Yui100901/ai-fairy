@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Yui100901/ai-fairy/main/docs/manifest.schema.json",
-  "title": "AI Fairy v2 角色包主清单",
+  "title": "AI Fairy v2 / v3 角色包主清单",
   "type": "object",
   "additionalProperties": false,
   "required": ["format","schemaVersion","name","appearance"],
@@ -9,7 +9,7 @@
     "format": {"const":"ai-fairy"},
     "schemaVersion": {
       "type": "integer",
-      "const": 2
+      "enum": [2, 3]
     },
     "name": {"$ref":"#/$defs/text"},
     "author": {"$ref":"#/$defs/text"},
@@ -27,8 +27,12 @@
     "appearance": {"$ref":"#/$defs/module"},
     "lines": {"$ref":"#/$defs/module"},
     "persona": {"$ref":"#/$defs/module"},
-    "behavior": {"$ref":"#/$defs/module"}
+    "behavior": {"$ref":"#/$defs/module"},
+    "actionLibrary": {"$ref":"#/$defs/module"},
+    "actionBindings": {"$ref":"#/$defs/module"}
   },
+  "if": {"properties":{"schemaVersion":{"const":2}}},
+  "then": {"properties":{"actionLibrary":false,"actionBindings":false}},
   "$defs": {
     "text": {
       "type": "string",
