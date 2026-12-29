@@ -20,6 +20,7 @@ interface Draft extends Pack {
 interface Props {
   packId: string | null
   choose: (id: string | null) => void
+  creating?: boolean
   onBusy?: (value: boolean) => void
   onRenaming?: (value: boolean) => void
   onListed?: (ids: string[]) => void
@@ -171,7 +172,7 @@ export function Wardrobe(props: Props) {
   return isTauri() ? <LocalWardrobe {...props} /> : null
 }
 
-function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved }: Props) {
+function LocalWardrobe({ packId, choose, creating, onBusy, onRenaming, onListed, onRemoved }: Props) {
   const [packs, setPacks] = useState<Installed[]>([])
   const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState(packId)
@@ -276,7 +277,11 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
       setDraft(null)
       if (choice !== 'cancel') {
         setSelected(id)
-        if (choice === 'wear') choose(id)
+        if (choice === 'wear') {
+          choose(id)
+          // The creation wizard replaces this picker and rechecks installed packs.
+          if (creating) return
+        } else if (creating) setNotice('已安装本地副本，初始形象保持不变。')
         await refresh()
       }
     })
@@ -352,10 +357,11 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
             <button type="button" disabled={!loaded || blocked}
               onClick={() => finish(draft, 'keep')}>{draft.duplicate ? '保留两份' : '仅安装'}</button>
             <button type="button" className="primary" disabled={!loaded || blocked}
-              onClick={() => finish(draft, 'wear')}>{draft.duplicate ? '用新版换装' : '导入并选用'}</button>
+              onClick={() => finish(draft, 'wear')}>{draft.duplicate && !creating ? '用新版换装' : '导入并选用'}</button>
             <button type="button" onClick={() => finish(draft, 'cancel')}>取消导入</button>
           </div>
-          <p>{draft.duplicate ? '保留两份不会改变当前选择。用新版换装后，保存设置才生效，可选回上次形象。'
+          <p>{creating ? '安装会保留本地副本。选用后返回创建表单，确认创建前不会新增精灵。'
+            : draft.duplicate ? '保留两份不会改变当前选择。用新版换装后，保存设置才生效，可选回上次形象。'
             : '导入会创建本地副本。保存设置后精灵才会换装。'}</p>
         </> : current && (action === 'rename' ? <Rename key={current.packId} original={current.displayName}
           save={name => rename(current, name)} cancel={() => select(current.packId)} /> : <>
@@ -367,16 +373,16 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
             </> : <>
               {packId !== current.packId &&
                 <button type="button" className="primary" onClick={() => choose(current.packId)}>选用此形象</button>}
-              <button type="button" onClick={() => select(current.packId, 'rename')}>重命名</button>
-              {!current.inUse && current.canRemove && packId !== current.packId &&
+              {!creating && <button type="button" onClick={() => select(current.packId, 'rename')}>重命名</button>}
+              {!creating && !current.inUse && current.canRemove && packId !== current.packId &&
                 <button type="button" className="remove" onClick={() => select(current.packId, 'remove')}>移除副本</button>}
             </>}
           </div>
-          {!confirm && !current.model && <Sharing pack={current} key={current.packId} save={(library, modules) => exportPack(current, library, modules)} />}
-          <Protection pack={current} />
+          {!creating && !confirm && !current.model && <Sharing pack={current} key={current.packId} save={(library, modules) => exportPack(current, library, modules)} />}
+          {!creating && <Protection pack={current} />}
         </>)}
         {packId && !draft && loaded && !busy && (chosen
-          ? <p className="wardrobe-note">已选 {label(chosen)}，更换后请保存设置。</p>
+          ? <p className="wardrobe-note">已选 {label(chosen)}{creating ? '。' : '，更换后请保存设置。'}</p>
           : <p className="warning">未找到当前形象，请重新导入或选择内置形象。</p>)}
       </fieldset>
       {busy && <p role="status">正在处理本地形象…</p>}

@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Fairy } from '../appearance/Fairy'
 import type { Builtin } from '../preview/model'
 import type { StudioApi } from '../studio/model'
 import type { Pack } from '../wardrobe/Preview'
+import { Wardrobe } from '../wardrobe/Wardrobe'
 import { shortId, type Profile, type RosterEdit, type Snapshot } from './model'
 import './roster.css'
 
@@ -15,28 +17,54 @@ interface Props {
   studio?: StudioApi
   settings: (pet: Profile) => void
   preview: boolean
+  startImport?: boolean
+  onWizard?: (open: boolean) => void
 }
 
-export function Roster({ pets, busy, edit, studio, settings, preview }: Props) {
-  const [action, set] = useState<Action | undefined>(() => pets.length ? undefined : { type: 'create' })
+export function Roster({ pets, busy, edit, studio, settings, preview, startImport, onWizard }: Props) {
+  const canImport = !!studio && !preview && isTauri()
+  const [action, set] = useState<Action | undefined>(() => pets.length && !startImport ? undefined : { type: 'create' })
+  const wizard = action?.type === 'create' || action?.type === 'copy'
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [importing, showImport] = useState(!!startImport && canImport)
+  const [working, setWorking] = useState(false)
   const [error, warn] = useState('')
   const [notice, notify] = useState('')
-  const [packs, listed] = useState<Pack[]>([])
+  const [packs, listed] = useState<Pack[]>()
   const [name, rename] = useState('')
   const [look, select] = useState<string>('codex')
   const target = action && 'pet' in action ? action.pet : undefined
   const stale = target && !pets.some(p => p.id === target.id && p.revision === target.revision)
-  const installed = packs.find(p => 'pack:' + p.packId === look)
-  const appearance = target?.appearance ?? (installed ? 'codex' : look as Builtin)
-  const packId = target?.packId ?? installed?.packId ?? null
+  const selected = look.startsWith('pack:') ? look.slice(5) : null
+  const installed = packs?.find(p => p.packId === selected)
+  const missing = !!selected && !installed
+  const appearance = target?.appearance ?? (selected ? 'codex' : look as Builtin)
+  const packId = target?.packId ?? selected
+
+  useLayoutEffect(() => {
+    if (!wizard) return
+    const node = dialog.current!
+    onWizard?.(true)
+    node.showModal()
+    return () => {
+      node.close()
+      onWizard?.(false)
+    }
+  }, [wizard, onWizard])
 
   useEffect(() => {
-    if (!studio || action?.type !== 'create') return
+    if (!studio || action?.type !== 'create' || importing) return
     let live = true
     void studio.listPacks().then(items => { if (live) listed(items) })
       .catch(() => { if (live) warn('无法读取已安装形象，仍可选用内置形象。') })
     return () => { live = false }
-  }, [action, studio])
+  }, [action, studio, importing])
+
+  function returnToForm(id?: string | null) {
+    if (id) select('pack:' + id)
+    setWorking(false)
+    showImport(false)
+  }
 
   function begin(step?: Action) {
     set(step)
@@ -44,7 +72,9 @@ export function Roster({ pets, busy, edit, studio, settings, preview }: Props) {
     notify('')
     rename(step?.type === 'copy' ? step.pet.name : '')
     select('codex')
-    listed([])
+    listed(undefined)
+    showImport(false)
+    setWorking(false)
   }
 
   async function commit(change: RosterEdit) {
@@ -69,7 +99,7 @@ export function Roster({ pets, busy, edit, studio, settings, preview }: Props) {
       <button disabled={busy || !!action} onClick={() => begin({ type: 'create' })}>创建独立精灵</button>
     </div>
     <p>临时分身与原件共用会话和记忆。停用会保留档案，关闭该精灵的窗口、会话和互动。{preview && '浏览器演示仅在本页有效。'}</p>
-    {stale && <p role="alert">这只精灵已更改，取消后请重新选择。</p>}
+    {stale && !wizard && <p role="alert">这只精灵已更改，取消后请重新选择。</p>}
     {action?.type === 'remove' && <div role="group" aria-label="确认永久删除" className="roster-confirm">
       <strong>永久删除 {action.pet.name} · {shortId(action.pet.id)}？</strong>
       <p>将关闭本只及分身，终止请求、录音和朗读，移除其档案、授权、私人资料和记忆。共享模型、作品、形象和台词库会保留。删除后无法撤销。</p>
@@ -77,32 +107,55 @@ export function Roster({ pets, busy, edit, studio, settings, preview }: Props) {
       <button disabled={busy || stale} className="danger"
         onClick={() => void commit({ type: 'remove', petId: action.pet.id })}>确认永久删除</button>
     </div>}
-    {action && action.type !== 'remove' && <form className="roster-create" onSubmit={event => {
-      event.preventDefault()
-      if (!name.trim()) return
-      void commit(action.type === 'copy' ? { type: 'copy', petId: action.pet.id, name: name.trim() }
-        : { type: 'create', name: name.trim(), appearance, packId })
-    }}>
-      <div className={appearance}>
-        <Fairy target="roster" instanceId={target?.id} revision={target?.generation}
-          appearance={appearance} packId={packId} modelSettings={target?.modelSettings ?? undefined} pose="idle" size={92} />
-      </div>
-      <fieldset disabled={busy}>
-        <strong>{target ? '独立复制 ' + target.name + ' · ' + shortId(target.id) : '新精灵预览'}</strong>
-        <div>
-          <label>新昵称<input required maxLength={12} value={name} onChange={e => rename(e.target.value)} /></label>
-          {!target && <label>初始形象<select value={look} onChange={e => select(e.target.value)}>
-            {Object.entries(looks).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            {packs.map(p => <option key={p.packId} value={'pack:' + p.packId}>{p.displayName} · {p.packId}</option>)}
-          </select></label>}
-        </div>
-        {installed && <p>包内有 {installed.actions.length} 种动作、{installed.lineCount ?? 0} 条台词。此处使用形象及其默认行为，可到工作台组合其他内容。</p>}
-        <p>{target && '仅复制可复用的表现设置。'}新精灵有独立标识和空白私人空间，聊天默认关闭，不继承账号、记忆、密钥及联网授权。</p>
-        <button type="submit" disabled={stale || !name.trim()}>{target ? '确认独立复制' : '确认创建'}</button>
-        <button type="button" onClick={() => begin()}>取消</button>
-      </fieldset>
-    </form>}
-    {error && <p className="error" role="alert">{error}</p>}
+    {wizard && <dialog className="roster-wizard codex" ref={dialog}
+      aria-label={importing ? '导入初始形象' : target ? '独立复制精灵' : '创建独立精灵'}
+      onCancel={event => {
+        event.preventDefault()
+        if (!busy && !working) importing ? returnToForm() : begin()
+      }}>
+      {importing ? <>
+        <button type="button" disabled={working || busy} onClick={() => returnToForm()}>返回创建</button>
+        <p>安装形象后仍需填写昵称并确认创建。返回时会取消尚未安装的预览。</p>
+        <Wardrobe creating packId={selected} choose={returnToForm} onBusy={setWorking} />
+      </> : <form className="roster-create" onSubmit={event => {
+        event.preventDefault()
+        if (!name.trim() || missing) return
+        void commit(action.type === 'copy' ? { type: 'copy', petId: action.pet.id, name: name.trim() }
+          : { type: 'create', name: name.trim(), appearance, packId })
+      }}>
+        {!missing && <div className={appearance}>
+          <Fairy target="roster" instanceId={target?.id} revision={target?.generation}
+            appearance={appearance} packId={packId} modelSettings={target?.modelSettings ?? undefined} pose="idle" size={92} />
+        </div>}
+        <fieldset disabled={busy}>
+          <strong>{target ? '独立复制 ' + target.name + ' · ' + shortId(target.id) : '新精灵预览'}</strong>
+          <div>
+            <label>新昵称<input required maxLength={12} value={name} onChange={e => rename(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault() }} /></label>
+            {!target && <label>初始形象<select value={look} onChange={e => select(e.target.value)}>
+              {Object.entries(looks).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              {missing && <option disabled value={look}>待核对已安装形象</option>}
+              {packs?.map(p => <option key={p.packId} value={'pack:' + p.packId}>{p.displayName} · {p.packId}</option>)}
+            </select></label>}
+            {!target && canImport && <button type="button" onClick={() => {
+              warn('')
+              listed(undefined)
+              showImport(true)
+            }}>导入 GLB / VRM 或角色包</button>}
+          </div>
+          {installed && <p>{installed.model
+            ? installed.model.type.toUpperCase() + ' · ' + installed.model.animations.length + ' 个动画片段'
+            : installed.actions.length + ' 种动作'} · {installed.lineCount ?? 0} 条台词。此处使用形象及其默认行为，可到工作台组合其他内容。</p>}
+          <p>{target && '仅复制可复用的表现设置。'}新精灵有独立标识和空白私人空间，聊天默认关闭，不继承账号、记忆、密钥及联网授权。</p>
+          <button type="submit" disabled={stale || missing || !name.trim()}>{target ? '确认独立复制' : '确认创建'}</button>
+          <button type="button" onClick={() => begin()}>取消</button>
+        </fieldset>
+      </form>}
+      {missing && packs && <p role="alert">未找到所选形象，请重新选择。</p>}
+      {stale && <p role="alert">这只精灵已更改，取消后请重新选择。</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </dialog>}
+    {!wizard && error && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <ol>
       {pets.map((pet, index) => <li key={pet.id} aria-label={pet.name + ' · ' + shortId(pet.id)}>

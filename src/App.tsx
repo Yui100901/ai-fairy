@@ -208,7 +208,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
   const [studioOpen, setStudioOpen] = useState(false)
-  const [rosterOpen, setRosterOpen] = useState(false)
+  const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
+  const [rosterWizard, setRosterWizard] = useState(false)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
@@ -249,7 +250,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const work = useWork()
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
   const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
-    recording || thinking || studioOpen
+    recording || thinking || studioOpen || rosterWizard
   useEffect(() => {
     for (const pet of pets) {
       const effect = current[pet.id]
@@ -262,7 +263,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     return state.sleeping || state.reaction || !!current[id] || speech.speaking === id
   }).map(p => p.id)
   const paper = usePaper(pets, windows.open,
-    studioOpen || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
+    studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
   const studio = profiles.snapshot.studio ?? emptyStudio
   const blocked = pets.filter(({ id }) => {
     const { state } = previews[id]!
@@ -287,9 +288,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         <h1>精灵小屋</h1>
         {!pets.length && canEdit && <p>{roster.length ? '精灵均已停用，可重新启用或创建。' : '还没有精灵，创建一只开始吧。'}</p>}
         {!!pets.length && !profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
-        {profiles.editRoster && <button className="group-control" aria-expanded={rosterOpen}
+        {profiles.editRoster && <button className="group-control" aria-expanded={!!rosterOpen}
           aria-controls="fairy-roster" disabled={!canEdit || busy || recording}
-          onClick={() => setRosterOpen(open => !open)}>{rosterOpen ? '收起名单' : '新建与管理精灵'}</button>}
+          onClick={() => setRosterOpen(open => open ? undefined : 'list')}>{rosterOpen ? '收起名单' : '新建与管理精灵'}</button>}
+        {!pets.length && !rosterOpen && profiles.editRoster && host?.studio && isTauri() &&
+          <button className="group-control" aria-haspopup="dialog" disabled={!canEdit || busy || recording}
+            onClick={() => setRosterOpen('import')}>导入 GLB / VRM 或角色包</button>}
         {paper.button}
         {host?.studio && host.profiles?.editStudio && <button className="group-control"
           aria-haspopup="dialog" disabled={!canEdit || busy || recording}
@@ -305,7 +309,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <ConfigNotice {...profiles} />
       <CoveredPreviews.Provider value={studioOpen || !!editing}>
       {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
-        edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host} />}
+        edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host}
+        startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
+      </CoveredPreviews.Provider>
+      <CoveredPreviews.Provider value={studioOpen || !!editing || rosterWizard}>
       {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
         open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
