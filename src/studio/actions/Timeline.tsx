@@ -54,6 +54,9 @@ function StepEditor({ step, names, slots, library, change, remove }: {
         else next.slot = Number(event.target.value)
       })}>
         {prop && <option value="">飞行中</option>}
+        {step.slot != null && !slots.includes(step.slot) &&
+          <option value={step.slot} disabled>{owner(step.slot)} · 请重新选择</option>}
+        {!prop && step.slot == null && <option value="" disabled>请选择出场角色</option>}
         {slots.map(i => <option value={i} key={i}>{owner(i)}</option>)}
       </select></label>
       <NumberField label="起点（毫秒）" value={step.atMs} change={n => change(next => { next.atMs = n })} />
@@ -64,6 +67,7 @@ function StepEditor({ step, names, slots, library, change, remove }: {
         next.action = event.target.value as ActionId
         delete next.marker
       })}>
+        {!step.action && <option value="" disabled>请选择身体动作</option>}
         {step.action && !names.has(step.action) && <option value={step.action}>缺失 · {step.action}</option>}
         {[...names].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
       </select></label>

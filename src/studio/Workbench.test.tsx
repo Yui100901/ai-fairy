@@ -213,6 +213,29 @@ it('keeps the browser catalog read-only and never displays desktop import contro
   expect(vi.mocked(invoke)).not.toHaveBeenCalled()
 })
 
+it('navigates native diagnostics to the cue or appearance and exposes out-of-range roles for repair', async () => {
+  const { api } = await authoring()
+  await act(async () => { set('映射形象', 'pack-moon') })
+  set('映射方式', 'replace')
+  await act(async () => { set('映射形象', 'pack-fox') })
+  set('映射方式', 'replace')
+  click('双宠偷吃')
+  api.validate.mockRejectedValueOnce('$.composites[0].segments[2].steps[1] · 检查对白')
+  await submit('检查并发布')
+  expect(screen.getByRole('alert').textContent).toMatch(/双宠偷吃.*第 3 段.*caught.*检查对白/)
+  expect(field('对白文字').value).toBe('被发现啦！')
+  set('角色人数', '1')
+  const owner = screen.getByLabelText('出场角色') as HTMLSelectElement
+  expect(owner.selectedOptions[0]!.text).toMatch(/请重新选择/)
+  set('出场角色', '0')
+  expect(owner.value).toBe('0')
+  set('角色人数', '2')
+  api.validate.mockRejectedValueOnce('$.bindings[0].candidates[0] · 片段已变化')
+  await submit('检查并发布')
+  expect(field('映射形象').value).toBe('pack-moon')
+  expect(screen.getByRole('alert').textContent).toMatch(/咬一口.*pack-moon.*片段已变化/)
+})
+
 it('uses focusable controls to build tracks, flag overlaps and cycles, and try a disabled rule', async () => {
   const { api, draft } = await authoring()
   function activate(label: string) {
