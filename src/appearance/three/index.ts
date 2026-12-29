@@ -1,0 +1,84 @@
+import { WebGLRenderer } from 'three'
+import type { Action } from '../actions'
+import type { resourceSnapshot } from '../diagnostics'
+import type { ModelInfo, ModelSettings } from '../model3d'
+import { loadGlb } from './load'
+import { resources, stage } from './stage'
+
+export interface Scene {
+  readonly animated: boolean
+  update(action: Action, settings?: ModelSettings, reduced?: boolean): void
+  draw(edge: number, deltaSeconds: number, physics?: boolean): HTMLCanvasElement
+  stats(): Parameters<typeof resourceSnapshot>[1]
+  dispose(): void
+}
+
+export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (reason: string) => void,
+  signal?: AbortSignal): Promise<Scene> {
+  if (model.type !== 'glb') throw new Error('当前渲染器不支持此模型类型。')
+  const { gltf, close } = await loadGlb(bytes, signal)
+  const assets = resources(gltf)
+  const canvas = document.createElement('canvas')
+  const reason = '三维画布已失去 WebGL 2 上下文，可手动重试。'
+  let context: WebGL2RenderingContext | null = null
+  let renderer: WebGLRenderer | undefined
+  let subject: ReturnType<typeof stage> | undefined
+  let disposed = false
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    canvas.removeEventListener('webglcontextlost', onLost)
+    signal?.removeEventListener('abort', dispose)
+    subject?.dispose()
+    assets.dispose()
+    close()
+    renderer?.dispose()
+    if (context && !context.isContextLost()) context.getExtension('WEBGL_lose_context')?.loseContext()
+    canvas.width = canvas.height = 1
+  }
+  function onLost() {
+    if (disposed) return
+    dispose()
+    lost(reason)
+  }
+  try {
+    if (signal?.aborted) throw new DOMException('模型加载已取消', 'AbortError')
+    const scene = subject = stage(gltf, model)
+    const gl = context = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'low-power' })
+    if (!gl) throw new Error('当前环境无法创建 WebGL 2 画布。')
+    const gpu = renderer = new WebGLRenderer({ canvas, context: gl, alpha: true })
+    gpu.debug.onShaderError = () => { throw new Error('三维画布无法绘制此材质。') }
+    gpu.setClearColor(0x000000, 0)
+    canvas.addEventListener('webglcontextlost', onLost)
+    signal?.addEventListener('abort', dispose, { once: true })
+    scene.update('idle')
+    return {
+      get animated() { return !disposed && scene.animated },
+      update(action, settings, reduced) {
+        if (!disposed) scene.update(action, settings, reduced)
+      },
+      draw(edge, deltaSeconds) {
+        if (disposed || gl.isContextLost()) throw new Error(reason)
+        if (canvas.width !== edge || canvas.height !== edge) gpu.setSize(edge, edge, false)
+        scene.advance(deltaSeconds)
+        gpu.render(scene.world, scene.camera)
+        if (gl.isContextLost()) throw new Error(reason)
+        // The host copies this immediately. Do not preserve an extra GPU buffer.
+        return canvas
+      },
+      stats() {
+        const live = disposed ? 0 : 1
+        const moving = Number(!disposed && scene.animated)
+        return {
+          scenes: live, contexts: live, animations: moving, clocks: moving,
+          geometries: assets.geometries * live, textures: assets.textures * live,
+          estimatedBytes: assets.estimatedBytes * live, cachedBytes: 0,
+        }
+      },
+      dispose,
+    }
+  } catch (error) {
+    dispose()
+    throw error
+  }
+}

@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { act, cleanup, render } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Fairy } from './Fairy'
+import { getFrame } from './frame'
+import { autoView } from './model3d'
+import { finishDiagnostics, startDiagnostics } from './diagnostics'
+
+const openScene = vi.hoisted(() => vi.fn())
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('./three', () => ({ openScene }))
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke }))
+vi.mock('./drawFairy', () => ({ drawFairy: vi.fn() }))
+
+const model = { type: 'glb', assetId: 0, view: autoView, clips: {}, expressions: [], animations: [] }
+const base = { model, regions: [], candidates: [], posterAvailable: false }
+const input = { target: 'preview', appearance: 'codex', packId: 'p', size: 150, pose: 'idle' } as const
+const flat = { assetId: 1, kind: 'still', hasAudio: false }
+function scene(animated = false) {
+  let live = true
+  return {
+    animated, update: vi.fn(), draw: vi.fn(() => document.createElement('canvas')),
+    dispose: vi.fn(() => { live = false }),
+    stats: () => ({ scenes: +live, contexts: +live, geometries: +live, textures: 0, animations: 0,
+      clocks: 0, estimatedBytes: live ? 512 : 0, cachedBytes: 0 }),
+  }
+}
+const run = (time = 0) => act(async () => { await vi.advanceTimersByTimeAsync(time); await vi.dynamicImportSettled() })
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 8, close() {} }))
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(), clearRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  invoke.mockImplementation(async (cmd, { packId }) => {
+    if (cmd === 'resolve_pack_action') {
+      if (packId === 'cover') return { ...base, posterAvailable: true }
+      if (packId === 'both') return { ...base, candidates: [flat], preferred: '3d' }
+      return base
+    }
+    if (cmd === 'read_pack_model') return new ArrayBuffer(16)
+    if (cmd === 'read_pack_still') return btoa('image')
+    throw Error('unexpected call')
+  })
+})
+afterEach(() => {
+  cleanup()
+  finishDiagnostics()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  openScene.mockReset()
+  invoke.mockReset()
+})
+const reads = () => invoke.mock.calls.filter(([name]) => name === 'read_pack_model')
+
+it('loads only the selected model and keeps a still scene through resize, action and view changes', async () => {
+  const instance = scene()
+  openScene.mockResolvedValue(instance)
+  const view = render(<Fairy {...input} packId="both" modelSettings={{ packId: 'both', mode: '2d' }} />)
+  await run()
+  expect(openScene).not.toHaveBeenCalled()
+  expect(reads()).toEqual([])
+  view.rerender(<div className="fairy-stage"><Fairy {...input} /></div>)
+  await run()
+  expect(instance.draw).toHaveBeenCalledOnce()
+  startDiagnostics()
+  await run(10000)
+  expect(finishDiagnostics()[0]).toMatchObject({ frames: 0, scenes: 1, contexts: 1 })
+  view.rerender(<div className="fairy-stage"><Fairy {...input} size={200} action="touched"
+    modelSettings={{ packId: 'p', view: { ...autoView, yaw: 90 } }} /></div>)
+  await run()
+  expect(instance.update).toHaveBeenLastCalledWith('touched', expect.objectContaining({ packId: 'p' }), false)
+  expect(instance.draw).toHaveBeenCalledTimes(2)
+  expect(reads()).toEqual([['read_pack_model', { packId: 'p', assetId: 0 }]])
+  view.unmount()
+  expect(instance.dispose).toHaveBeenCalledOnce()
+})
+
+it('shares input but not poses or clocks, and retires both targets during hidden 5+10 seconds', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const one = scene(true), two = scene(true)
+  openScene.mockResolvedValueOnce(one).mockResolvedValueOnce(two).mockImplementation(async () => scene(true))
+  const view = render(<><Fairy {...input} /><Fairy {...input} target="other" action="playing" /></>)
+  await run()
+  expect(reads()).toHaveLength(1)
+  expect(one.update.mock.calls[0]![0]).toBe('idle')
+  expect(two.update.mock.calls[0]![0]).toBe('playing')
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await run(5000)
+  expect([one.dispose.mock.calls.length, two.dispose.mock.calls.length]).toEqual([1, 1])
+  await run(10000)
+  expect([one.draw.mock.calls.length, two.draw.mock.calls.length]).toEqual([1, 1])
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await run()
+  expect(vi.getTimerCount()).toBe(2)
+  view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['both', 'cover', 'p'])('invalidates a lost frame, uses a bounded fallback and retries explicitly for %s', async packId => {
+  const instance = scene(true)
+  openScene.mockResolvedValueOnce(instance).mockRejectedValue(new Error('当前环境没有 WebGL 2'))
+  const notice = vi.fn()
+  const view = render(<Fairy {...input} packId={packId} onNotice={notice} />)
+  await run()
+  const canvas = view.container.querySelector('canvas')!
+  const before = getFrame(canvas)
+  const lost = openScene.mock.calls[0]![2]
+  lost('上下文已丢失。')
+  lost('重复通知')
+  await run()
+  expect(instance.dispose).toHaveBeenCalledOnce()
+  expect(getFrame(canvas)).toBeTruthy()
+  expect(getFrame(canvas)).not.toBe(before)
+  expect(notice.mock.calls.at(-1)![0]).toContain('上下文已丢失')
+  view.rerender(<Fairy {...input} packId={packId} action="happy" onNotice={notice} />)
+  await run()
+  expect(openScene).toHaveBeenCalledOnce()
+  view.rerender(<Fairy {...input} packId={packId} revision={1} onNotice={notice} />)
+  await run()
+  expect(openScene).toHaveBeenCalledTimes(2)
+  expect(notice.mock.calls.at(-1)![0]).toContain('WebGL')
+})
+
+it('drops a late scene on unmount without publishing a frame', async () => {
+  const late = scene()
+  const frame = vi.fn()
+  let ready!: (s: typeof late) => void
+  openScene.mockImplementation(() => new Promise(resolve => { ready = resolve }))
+  const view = render(<Fairy {...input} onPaint={frame} />)
+  await run()
+  view.unmount()
+  ready(late)
+  await run()
+  expect(late.dispose).toHaveBeenCalledOnce()
+  expect(frame).not.toHaveBeenCalled()
+})

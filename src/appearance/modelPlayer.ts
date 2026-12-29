@@ -1,0 +1,81 @@
+import { invoke } from '@tauri-apps/api/core'
+import { resourceSnapshot } from './diagnostics'
+import { canvasFrame } from './frame'
+import { modelClock, modelPool } from './modelBudget'
+import type { Plan } from './pack'
+import type { ModelUpdate, Player, RenderContext } from './renderer'
+import type { Scene } from './three'
+
+const pool = modelPool()
+let pending: Promise<typeof import('./three')> | undefined
+
+function loadEngine() {
+  pending ??= import('./three').catch(error => { pending = undefined; throw error })
+  return pending
+}
+
+export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallback: (reason: string) => void): Player {
+  const model = plan.model!
+  const { canvas } = ctx
+  const abort = new AbortController()
+  let settings: ModelUpdate = ctx
+  let scene: Scene | undefined
+  let input: ReturnType<typeof pool.acquire> | undefined
+  const current = () => ctx.current() && !abort.signal.aborted
+  const clock = modelClock((edge, delta, physics) => {
+    if (!current() || !scene) return
+    const frame = scene.draw(edge, delta, physics)
+    if (!current()) return
+    const output = canvas.getContext('2d')
+    if (!output) throw Error()
+    ctx.publish(() => {
+      if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
+      else output.clearRect(0, 0, edge, edge)
+      output.drawImage(frame, 0, 0, edge, edge)
+      return canvasFrame(canvas, output, 1, plan.regions)
+    })
+  }, () => fail('三维绘制失败，可重试或使用轻量显示。'))
+
+  function dispose() {
+    if (abort.signal.aborted) return
+    clock.dispose()
+    abort.abort()
+    scene?.dispose()
+    if (scene) resourceSnapshot(canvas, scene.stats())
+    input?.release()
+  }
+  function fail(reason: string) {
+    if (!current()) return
+    dispose()
+    ctx.invalidate()
+    fallback(reason)
+  }
+  function update(next: ModelUpdate) {
+    if (!current()) return false
+    settings = next
+    if (scene) {
+      try {
+        scene.update(next.action, next.modelSettings, next.reduced)
+        resourceSnapshot(canvas, scene.stats())
+        clock.refresh({ ...next, lightweight: next.modelSettings?.lightweight }, scene.animated)
+      } catch { fail('模型动作或取景不可用，请重试。') }
+    }
+    return true
+  }
+  async function load() {
+    ctx.notice('正在加载本地三维形象…')
+    input = pool.acquire(packId + '/' + model.assetId,
+      () => invoke<ArrayBuffer>('read_pack_model', { packId, assetId: model.assetId }))
+    const [engine, bytes] = await Promise.all([loadEngine(), input.bytes])
+    if (!current()) return
+    const result = await engine.openScene(bytes, model, fail, abort.signal)
+    if (!current()) { result.dispose(); return }
+    scene = result
+    ctx.notice('')
+    update(settings)
+  }
+  // Native errors may carry paths. Only forward local rendering messages.
+  void load().catch(error => fail(error instanceof Error && /^(当前|模型|三维|请按)/.test(error.message)
+    ? error.message : '无法加载三维形象，请检查模型或 WebGL 2 支持后重试。'))
+  return { dispose, update }
+}
