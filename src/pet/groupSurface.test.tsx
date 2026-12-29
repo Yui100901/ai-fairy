@@ -53,7 +53,7 @@ async function setup(mode: Group['mode'], copies = [1], packId: string | null = 
   return {
     host, ui,
     async change(group: Group) {
-      visual = { ...visual, group }
+      visual = { ...visual, group, revision: visual.revision + 1 }
       await act(async () => changed())
     },
   }
@@ -208,4 +208,42 @@ it('shares one decoded pack asset and its touch metadata across differently size
     expect(canvas.dataset.aspect).toBe('2')
     expect(JSON.parse(canvas.dataset.regions!)).toEqual(regions)
   }
+})
+
+it('keeps a still candidate through revision, maximum source and mode changes while releasing old controls', async () => {
+  const { drawImage } = renderer(true)
+  const chosen: number[] = []
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  invoke.mockImplementation(async (name, args) => {
+    if (name === 'resolve_pack_action') return {
+      resolvedAction: 'idle', regions: [],
+      candidates: [4, 7].map(assetId => ({ assetId, kind: 'still', hasAudio: true })),
+    }
+    if (name !== 'read_pack_still') throw new Error('no audio or additional commands')
+    chosen.push(args.assetId)
+    return btoa('synthetic')
+  })
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 60, height: 60, close: vi.fn() })))
+  const { change, ui } = await setup('sync', [0.75], 'local')
+  const source = member(0).querySelector('canvas')
+  expect(chosen).toEqual([4])
+  random.mockReturnValue(.99)
+  drawImage.mockClear()
+  fireEvent.contextMenu(member(1))
+  expect(screen.getByLabelText('关闭快捷菜单')).toBeTruthy()
+  await change({ mode: 'sync', copies: [0.75, 0.5] })
+  expect(screen.queryByLabelText('关闭快捷菜单')).toBeNull()
+  expect(drawImage).toHaveBeenCalledOnce()
+  expect(drawImage.mock.calls[0]![0]).toBe(source)
+  expect(chosen).toEqual([4])
+  await change({ mode: 'free', copies: [1.5] })
+  expect(member(1).querySelector('canvas')).toBe(source)
+  expect(chosen).toEqual([4, 4])
+  await change({ mode: 'sync', copies: [] })
+  expect(member(0).querySelector('canvas')).toBe(source)
+  expect(chosen).toEqual([4, 4, 4])
+  expect(invoke.mock.calls.every(([name]) => ['resolve_pack_action', 'read_pack_still'].includes(name))).toBe(true)
+  expect(fetch).not.toHaveBeenCalled()
+  ui.unmount()
+  expectTimers(0)
 })

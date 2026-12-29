@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { drawFairy } from './drawFairy'
 import { PackFairy } from './PackFairy'
 import type { Plan } from './pack'
 import { packAdapter } from './packAdapter'
 import { RenderSurface } from './RenderSurface'
 import { getFrame } from './frame'
 
+vi.mock('./drawFairy', () => ({ drawFairy: vi.fn() }))
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
 
@@ -266,4 +268,24 @@ it('pins a wardrobe asset across DPR, size and visibility changes and invalidate
   expect(invoke.mock.calls).toEqual(Array(4).fill(['read_pack_still', { packId: 'demo', assetId: 4 }]))
   expect(close).toHaveBeenCalledTimes(4)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps one visible target and its hit data when a missing action falls back and then recovers', async () => {
+  const { view, paint } = setup(2, true)
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
+  await advance()
+  const canvas = view.container.querySelector('canvas')!
+  expect(getFrame(canvas)?.regions).toEqual(regions)
+  invoke.mockRejectedValueOnce(new Error('missing plan'))
+  view.rerender(<PackFairy packId="demo" petId="codex" pose="happy" size={100} />)
+  await advance()
+  expect(drawFairy).toHaveBeenCalledOnce()
+  expect(view.container.querySelectorAll('canvas')).toHaveLength(1)
+  expect(canvas.style.display).toBe('block')
+  expect(getFrame(canvas)?.regions).toEqual([])
+  view.rerender(<PackFairy packId="demo" petId="codex" pose="idle" size={100} />)
+  await advance()
+  expect(view.container.querySelector('canvas')).toBe(canvas)
+  expect(getFrame(canvas)?.regions).toEqual(regions)
+  expect(paint).toHaveBeenCalledTimes(2)
 })

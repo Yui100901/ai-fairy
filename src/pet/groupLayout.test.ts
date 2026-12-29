@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { canvasFrame, setFrame } from '../appearance/frame'
 import { defaults } from '../profiles/model'
 import { groupLayout } from './groupLayout'
 import { readMask } from './hitMap'
@@ -30,13 +31,17 @@ it('scales down proportionally only when necessary and keeps the quota area free
 })
 
 it('combines and clips transparent spans after scaling without capturing gaps', () => {
-  const canvas = (left: number, width: number) => ({
-    width: 4, height: 1,
-    getBoundingClientRect: () => ({ top: 0, left, width, height: 1 }),
-    getContext: () => ({ getImageData: () => ({
+  const canvas = (left: number, width: number) => {
+    const target = {
+      width: 4, height: 1, dataset: {},
+      getBoundingClientRect: () => ({ top: 0, left, width, height: 1 }),
+    } as unknown as HTMLCanvasElement
+    const context = { getImageData: () => ({
       width: 4, height: 1, data: [255, 24, 23, 255].flatMap(a => [0, 0, 0, a]),
-    }) }),
-  })
+    }) } as unknown as CanvasRenderingContext2D
+    setFrame(target, canvasFrame(target, context), false)
+    return target
+  }
   const rows = readMask({
     clientWidth: 12, clientHeight: 2,
     querySelectorAll: () => [canvas(7, 8), canvas(-1, 4), canvas(2, 2)],

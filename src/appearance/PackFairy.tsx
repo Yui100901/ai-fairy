@@ -1,12 +1,12 @@
 import { isTauri } from '@tauri-apps/api/core'
 import type { ReactNode } from 'react'
 import type { Builtin } from '../preview/model'
-import { Fairy } from './Fairy'
+import { builtinAdapter } from './builtin'
 import { packAdapter } from './packAdapter'
 import { RenderSurface, type SurfaceProps } from './RenderSurface'
 import type { VisualInput } from './renderer'
 
-const registry = { pack: packAdapter }
+const registry = { pack: packAdapter, builtin: builtinAdapter }
 
 interface FrameProps {
   packId: string
@@ -29,8 +29,8 @@ export function PackFairy({ packId, action, petId, pose, size, onPaint }: {
   petId: Builtin; pose: VisualInput['pose']; size: number
   packId: string | null; action?: string; onPaint?: SurfaceProps['onPaint']
 }) {
-  const builtin = <Fairy petId={petId} pose={pose} size={size} onPaint={onPaint} />
-  if (!packId || !isTauri()) return builtin
+  // Keep the same observed canvas when switching to the built-in. A hidden
+  // failed source would lose intersection events and shadow its own fallback.
   return <RenderSurface registry={registry} purpose="preview" target="pack" appearance={petId}
-    pose={pose} packId={packId} action={action} size={size} onPaint={onPaint} fallback={builtin} />
+    pose={pose} packId={packId && isTauri() ? packId : null} action={action} size={size} onPaint={onPaint} />
 }

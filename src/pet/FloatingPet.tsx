@@ -76,7 +76,7 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
   // Never transfer a menu, captured pointer or a delayed callback to a new
   // visual, or allow a pending play action to interrupt a microphone session.
   if (value.id !== pet.id) return null
-  return <PetSurface key={[pet.id, value.revision, value.appearance, value.packId, recording, scales, value.group?.mode].join('/')}
+  return <PetSurface key={[pet.id, value.appearance, value.packId, recording].join('/')}
     pet={pet} host={host} status={status} visual={value} recording={recording} failed={failed || resizeFailed} />
 }
 
@@ -93,7 +93,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const { members, width, height } = groupLayout(visual, ...viewport)
   const grouped = members.length > 1
   const free = grouped && group?.mode === 'free'
-  const [selected, setSelected] = useState(0)
+  const [selection, setSelected] = useState(0)
+  const selected = members[selection] ? selection : 0
   const anchor = members[selected]!
   const memberName = (index: number) => index ? '副本 ' + index : '原件'
   const [error, setError] = useState(false)
@@ -102,7 +103,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const [hidden, setHidden] = useState(document.hidden)
   const [hovered, setHovered] = useState(false)
   const keyboard = useRef(false)
-  const activity = useGroupActivity(members.length, free)
+  const interaction = [visual.revision, visual.scale, group?.mode, group?.copies.join(',')].join('/')
+  const activity = useGroupActivity(members.length, free, interaction)
   const compatible = new URLSearchParams(location.search).get('compat') === '1' ||
     (status !== undefined && status.mode !== 'desktop')
   const hint = !compatible ? '' : status?.mode === 'wayland' ? 'Wayland · 拖动标题栏'
@@ -130,11 +132,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     const { pose, action } = feedback[recording ? 'record' : plays[index]!.kind]
     return { size, pose: cue ? 'happy' as const : live?.pose ?? pose, action: cue?.action ?? live?.action ?? action }
   })
-  const images = useGroupFrames(visual, frames)
+  const images = useGroupFrames(visual, frames, root)
   const actions = shortcuts(visual.shortcuts)
   const fail = useCallback(() => setError(true), [])
 
-  const mask = [name, appearance, packId, app, width, height, ...frames.map(frame => frame.action), error, failed]
+  const mask = [name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index) => {
@@ -196,10 +198,23 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
   }, [play, menu, recording])
 
-  useLayoutEffect(() => () => {
-    dragging.current?.()
-    dragging.current = undefined
-  }, [])
+  // Layout changes must retire the previous interaction without remounting
+  // a still-valid player or selecting another asset.
+  useLayoutEffect(() => {
+    keyboard.current = false
+    setHovered(false)
+    setSelected(0)
+    setPanel(undefined)
+    setError(false)
+    return () => {
+      if (origin.current || dragging.current) suppressed.current = true
+      origin.current = null
+      firstClick.current = undefined
+      firstMember.current = undefined
+      dragging.current?.()
+      dragging.current = undefined
+    }
+  }, [interaction])
 
   function drag(fromMenu = false, member = selected) {
     if (!host || occupied || (menu && !fromMenu) || dragging.current) return
@@ -256,10 +271,15 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         '--member-y': anchor.top + anchor.size / 2 + 'px' } as CSSProperties}>
       <div className="fairy-stage" style={{ height: height - 36 }}>
         {members.map(({ left, top, size }, index) => (
-          <button type="button" key={index} className="touch" data-member={index}
+          <button type="button" key={images[index]?.key ?? index} className="touch" data-member={index}
             style={{ left, top, width: size, height: size }}
             aria-label={'摸摸' + name + (index ? '副本 ' + index : '') + '的头'}
-            onContextMenu={event => { event.preventDefault(); event.stopPropagation(); toggle(index) }}
+            onContextMenu={event => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (event.button === 2 && !hit(event)) return
+              toggle(index)
+            }}
             disabled={occupied || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
             aria-description="拖动移动，双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
             onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
