@@ -63,11 +63,19 @@ export class WorkBoard {
 
   // A waiting or busy task can mask an unrelated result. Never invite a
   // companion for that stale result when the higher-priority task clears.
-  takeResult(phase: Phase, now: number) {
-    const fresh = [...this.freshResults].some(event => event.kind === phase &&
-      this.tasks.get(event.task) === event && event.at + 4500 > now)
+  takeResultAt(phase: Phase, now: number) {
+    // Only the original timestamp leaves the private per-task board.
+    let latest: number | undefined
+    for (const event of this.freshResults) {
+      if (event.kind === phase && this.tasks.get(event.task) === event && event.at + 4500 > now)
+        latest = Math.max(latest ?? event.at, event.at)
+    }
     this.freshResults.clear()
-    return fresh
+    return latest
+  }
+
+  takeResult(phase: Phase, now: number) {
+    return this.takeResultAt(phase, now) !== undefined
   }
 
   private prune(now: number) {

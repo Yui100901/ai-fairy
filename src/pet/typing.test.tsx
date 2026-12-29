@@ -85,6 +85,24 @@ it('ignores stale and malformed signals and drops activity while hidden or busy'
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it('withdraws desktop rhythm while local typing stays on and ignores old pulses after a regrant', () => {
+  const hook = renderHook(({ desktop, pulse }) => useTypingEcho(true, pulse, true,
+    { owner: 'pet-a', revision: '1', desktop }), { initialProps: { desktop: true, pulse: 1 } })
+  hook.rerender({ desktop: true, pulse: 2 })
+  expect(hook.result.current).toBe(true)
+  hook.rerender({ desktop: false, pulse: 3 })
+  expect(hook.result.current).toBe(false)
+  hook.rerender({ desktop: true, pulse: 0 })
+  hook.rerender({ desktop: true, pulse: 2 })
+  expect(hook.result.current).toBe(false)
+  act(() => [...channels][0]!.onmessage?.({ data: true }))
+  expect(hook.result.current).toBe(true)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(hook.result.current).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('keeps the two permissions separate and clears the previous source on a switch', () => {
   const hook = renderHook(({ serial, local }) => useTypingEcho(true, serial, local),
     { initialProps: { serial: 0, local: false } })
