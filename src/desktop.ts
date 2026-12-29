@@ -28,6 +28,7 @@ export interface Desktop {
   drag: () => Promise<void>
   watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
+  hideAll?: () => Promise<void>
   recall?: () => Promise<void>
   resize?: () => Promise<void>
   setMask?: (rows: number[][]) => Promise<void>
@@ -58,6 +59,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),
   drag: () => getCurrentWindow().startDragging(),
   watchMove: moved => getCurrentWindow().onMoved(moved),
+  hideAll: () => invoke('hide_all_pets'),
   recall: () => invoke('recall_pets'),
   resize: () => invoke('resize_pet'),
   setMask: rows => invoke('set_pet_hit_map', { rows }),
@@ -73,6 +75,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
     list: () => invoke('get_profiles'),
     visual: () => invoke('get_pet_visual'),
     update: (petId, revision, patch) => invoke('update_profile', { petId, revision, patch }),
+    updateGroup: (petId, revision, edit) => invoke('update_group', { petId, revision, edit }),
     recover: source => invoke('recover_profiles', { source }),
     watch: notify => listen('profiles-changed', notify),
   },

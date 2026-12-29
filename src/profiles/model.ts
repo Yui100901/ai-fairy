@@ -1,6 +1,18 @@
 import { pets, type PetId } from '../preview/model'
 
+// Copies have no pet id, credentials or session of their own. Slot zero
+// always refers to the original. The snapshot stores only the extra scales.
+export interface Group {
+  mode: 'sync' | 'free'
+  copies: number[]
+}
+
+export type GroupEdit =
+  | { type: 'compose'; count: number; mode: Group['mode'] }
+  | { type: 'scale'; target: number | 'group' | 'all'; percent: number }
+
 export interface Visual {
+  group?: Group
   id: PetId
   name: string
   appearance: PetId
@@ -28,6 +40,7 @@ export interface Profile extends Visual {
 export interface Snapshot {
   schemaVersion: number
   pets: Profile[]
+  groups?: Partial<Record<PetId, Group>>
   status: 'ready' | 'damaged' | 'future' | 'unavailable'
   hasBackup: boolean
 }
@@ -40,6 +53,7 @@ export interface ProfileApi {
   list(): Promise<Snapshot>
   visual(): Promise<Visual>
   update(petId: PetId, revision: number, patch: Patch): Promise<Snapshot>
+  updateGroup?(petId: PetId, revision: number, edit: GroupEdit): Promise<Snapshot>
   recover(source: Recovery): Promise<Snapshot>
   watch(notify: () => void): Promise<() => void>
 }

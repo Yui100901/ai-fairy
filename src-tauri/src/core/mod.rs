@@ -1,8 +1,10 @@
 //! Profile identity is independent of appearance. Only this module writes profiles.json.
+mod groups;
 mod storage;
 #[cfg(test)]
 mod tests;
 
+use groups::{Group, GroupEdit};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Mutex};
 use storage::Store;
@@ -34,7 +36,7 @@ fn requested_pack<'de, D: serde::Deserializer<'de>>(
 const VERSION: u64 = 3;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum PetId {
     Codex,
@@ -293,6 +295,7 @@ impl Profile {
             self.pack_id = pack_id;
         }
         if let Some(scale) = patch.scale {
+            groups::check_scale(scale)?;
             self.scale = scale;
         }
         if let Some(voice) = patch.voice {
@@ -360,6 +363,8 @@ enum Status {
 pub struct Snapshot {
     #[serde(flatten)]
     config: Config,
+    // Session-only. The file writer serializes Config, never Snapshot.
+    groups: groups::Groups,
     status: Status,
     has_backup: bool,
 }
@@ -375,6 +380,7 @@ pub enum Recovery {
 #[serde(rename_all = "camelCase")]
 pub struct Visual {
     id: PetId,
+    group: Group,
     name: String,
     appearance: PetId,
     pack_id: Option<String>,
@@ -480,11 +486,13 @@ impl Profiles {
         self.store().ok()?.snapshot.config.pet(id).position.clone()
     }
 
-    pub fn scale(&self, id: &str) -> f64 {
-        match (self.store(), PetId::parse(id)) {
-            (Ok(store), Ok(id)) => store.snapshot.config.pet(id).scale,
-            _ => 1.0,
-        }
+    pub(crate) fn group_scales(&self, id: &str) -> Vec<f64> {
+        let (Ok(store), Ok(id)) = (self.store(), PetId::parse(id)) else {
+            return vec![1.0];
+        };
+        let mut scales = vec![store.snapshot.config.pet(id).scale];
+        scales.extend_from_slice(&store.snapshot.groups[&id].copies);
+        scales
     }
 
     pub fn save_position(&self, id: &str, position: Option<Position>) -> Result<(), String> {
@@ -502,6 +510,7 @@ impl Profiles {
         let profile = store.snapshot.config.pet(id);
         Ok(Visual {
             id,
+            group: store.snapshot.groups[&id].clone(),
             name: profile.name.clone(),
             appearance: profile.appearance,
             pack_id: profile.pack_id.clone(),
@@ -537,6 +546,26 @@ pub fn get_pet_visual(
     profiles: State<'_, Profiles>,
 ) -> Result<Visual, String> {
     profiles.visual(window.label())
+}
+
+#[tauri::command]
+pub async fn update_group(
+    window: WebviewWindow,
+    profiles: State<'_, Profiles>,
+    pet_id: String,
+    revision: u64,
+    edit: GroupEdit,
+) -> Result<Snapshot, String> {
+    main_only(window.label())?;
+    let id = PetId::parse(&pet_id)?;
+    let (snapshot, changed) = profiles.store()?.edit_group(id, revision, edit)?;
+    if !changed.is_empty() {
+        for affected in changed {
+            let _ = window.emit_to(affected.label(), "profiles-changed", ());
+        }
+        let _ = window.emit_to("main", "profiles-changed", ());
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]

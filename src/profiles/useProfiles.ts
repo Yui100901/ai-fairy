@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Pet } from '../preview/model'
-import { defaults, type Patch, type Profile, type ProfileApi, type Recovery, type Visual } from './model'
+import { defaults, type GroupEdit, type Patch, type Profile, type ProfileApi, type Recovery, type Snapshot, type Visual } from './model'
 
 // Resolve only the most recent read. Subscribe before the first read so a
 // change while the webview is loading cannot be missed.
@@ -55,15 +55,33 @@ const visual = (api: ProfileApi) => api.visual()
 
 export function useProfiles(api?: ProfileApi) {
   const { value, accept, failed, loading, read } = useSnapshot(api, list, defaults)
+  const [saving, setSaving] = useState(false)
+  const writing = useRef(false)
+
+  // Every write returns the entire snapshot. A late reply must not replace
+  // another pet's newer settings or a newly composed group.
+  async function write(commit: () => Promise<Snapshot>) {
+    if (writing.current) throw new Error('正在保存精灵设置')
+    writing.current = true
+    setSaving(true)
+    try {
+      accept(await commit())
+    } catch (error) {
+      await read()
+      throw error
+    } finally {
+      writing.current = false
+      setSaving(false)
+    }
+  }
+
+  const updateGroup = api?.updateGroup
+  const saveGroup = updateGroup ? (pet: Profile, edit: GroupEdit) =>
+    write(() => updateGroup(pet.id, pet.revision, edit)) : undefined
 
   async function save(original: Profile, patch: Patch) {
     if (api) {
-      try {
-        accept(await api.update(original.id, original.revision, patch))
-      } catch (error) {
-        await read()
-        throw error
-      }
+      await write(() => api.update(original.id, original.revision, patch))
     } else {
       // Browser preview keeps edits local to this page and never stores account data.
       const rebound = patch.runtime !== undefined && patch.runtime !== original.runtime
@@ -83,7 +101,7 @@ export function useProfiles(api?: ProfileApi) {
     if (api) accept(await api.recover(source))
   }
 
-  return { snapshot: value, failed, loading, reload: read, save, recover }
+  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, recover }
 }
 
 export function useVisual(pet: Pet, api?: ProfileApi) {

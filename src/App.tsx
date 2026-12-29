@@ -26,14 +26,16 @@ import { useFollow } from './profiles/useFollow'
 import { usePreview } from './preview/usePreview'
 import { useWindows } from './preview/useWindows'
 import { ConfigNotice, Editor } from './profiles/Editor'
+import { GroupPanel } from './profiles/GroupPanel'
 import { appNames, type Profile } from './profiles/model'
 import { useProfiles } from './profiles/useProfiles'
 import './profiles/editor.css'
 
 export { FloatingPet } from './pet/FloatingPet'
 
-function PetCard({ pet, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+function PetCard({ pet, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
   balance?: CardBalance
+  count: number
   effect?: Reaction
   listening: boolean
   clear: (id: PetId, effect: Reaction) => void
@@ -137,7 +139,7 @@ function PetCard({ pet, balance, listening, onToggle, onEdit, onChat, visible, b
         <div className="pet-links">
           <button className="summon" onClick={onChat} aria-label={'和' + pet.name + '聊天'}>聊天</button>
           {onToggle && <button className="summon" disabled={busy} onClick={onToggle} aria-pressed={visible}>
-            {visible ? '从桌面收起' : '召唤到桌面'}
+            {count > 1 ? (visible ? '收起' : '召唤') + ' ' + count + ' 只' : visible ? '从桌面收起' : '召唤到桌面'}
           </button>}
         </div>
       </div>
@@ -163,6 +165,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const follow = useFollow(host?.follow)
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
+  const [groupsOpen, setGroupsOpen] = useState(false)
+  const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
   const third = profiles.snapshot.pets.find(p => p.id === 'dsh')
   const pets = profiles.snapshot.pets.filter(p => p.id !== 'dsh' || (p.dshEnabled && canEdit))
@@ -203,35 +207,43 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     return state.sleeping || state.reaction || !!current[id]
   })
   const paper = usePaper(pair, windows.open.filter(id => id !== 'dsh'),
-    occupied || !!editing || windows.busy || profiles.loading || !!access.focus || recording, !!host)
+    occupied || !!editing || busy || profiles.loading || !!access.focus || recording, !!host)
   return (
     <main className="workbench">
       <header>
         <div className="brand"><i aria-hidden="true" /> AI Fairy</div>
         {host?.status && <SettingsNavigation />}
         {windows.recall && <button className="recall" onClick={windows.recall}
-          disabled={windows.busy || !windows.open.length}>找回桌面精灵</button>}
+          disabled={busy || !windows.open.length}>找回桌面精灵</button>}
         <div className="mode"><i /> {host ? '桌面版' : '本地体验'}</div>
       </header>
       <div id="companions" tabIndex={-1} className="intro">
         <h1>精灵小屋</h1>
-        <p>摸摸头，或让两只精灵一起玩。</p>
+        {!profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
         {paper.button}
+        {profiles.saveGroup && <button className="group-control" aria-expanded={groupsOpen}
+          aria-controls="fairy-groups" disabled={!canEdit || busy}
+          onClick={() => setGroupsOpen(open => !open)}>复制与大小</button>}
+        {windows.hideAll && <button className="group-control" disabled={busy || !windows.open.length}
+          title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
       </div>
       <ConfigNotice {...profiles} />
+      {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
+        open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
+      {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <section className="room" aria-label="我的精灵">
         {pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
             balance={balance(pet)}
             listening={receiving === pet.id} preview={previews[pet.id]} paper={index < 2 ? paper.cue(index) : ''}
             onChat={() => access.open(pet.id)} effect={current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
-            visible={windows.open.includes(pet.id)} busy={windows.busy}
-            onEdit={canEdit ? () => setEditing(pet) : undefined}
+            count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
+            visible={windows.open.includes(pet.id)} busy={busy}
+            onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}
             onToggle={host ? () => void windows.toggle(pet.id) : undefined} />
         ))}
         {paper.ball}
       </section>
-      {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <footer>
         <span>{host ? '可用额度会自动显示，来源可在「提醒与状态」中调整。' : '精灵卡片上的额度为模拟数据。'}</span>
         <span>{host ? '拖动精灵移动，悬停看额度，右键打开快捷菜单。' : '在桌面版中可以召唤独立小窗。'}</span>

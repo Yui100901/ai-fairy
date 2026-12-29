@@ -202,7 +202,6 @@ pub fn manual(app: &AppHandle, id: &str, visible: bool) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
 pub fn tray_all(app: &AppHandle, visible: bool, failed: &[&str]) {
     if let Some(service) = app.try_state::<Service>() {
         let bindings = app.state::<Profiles>().bindings();

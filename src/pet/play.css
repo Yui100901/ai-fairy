@@ -5,7 +5,29 @@
   justify-items: center;
   align-items: center;
 }
-.companion .fairy-stage .touch { border-radius: 0; }
+.companion .fairy-stage .touch { position: absolute; border-radius: 0; }
+.companion .member-label {
+  display: none;
+  position: absolute;
+  bottom: 2%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--accent);
+  background: #fffffff2;
+  pointer-events: none;
+}
+.companion .touch:is(:hover, :focus-visible):enabled .member-label { display: block; }
+.companion.grouped .fairy-play-options {
+  position: absolute;
+  left: clamp(min(99px, 50%), var(--member-x), max(50%, 100% - 99px));
+  top: clamp(min(117px, 50%), var(--member-y), max(50%, 100% - 117px));
+  transform: translate(-50%, -50%);
+  max-height: min(226px, 100% - 6px);
+}
 .companion .fairy-stage .touch:active { transform: none; }
 .companion .fairy-stage .touch:disabled { opacity: 1; cursor: default; }
 .companion .fairy-message {
