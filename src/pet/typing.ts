@@ -1,9 +1,10 @@
+import { openChannel } from '../runtime/channel'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 // One anonymous pulse at most every 350 ms, local to this application.
 // The keyboard event, field, pet identities and input content never cross the bus.
 function channel() {
-  try { return new window.BroadcastChannel('ai-fairy:typing:v1') }
+  try { return openChannel('ai-fairy:typing:v1') }
   catch { return undefined }
 }
 

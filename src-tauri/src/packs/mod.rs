@@ -1,8 +1,12 @@
 //! Import only through a native picker. After preview the app owns normalized
 //! frames, isolated WebM tracks and inspected models. Confirmation commits exactly what was shown.
-#[allow(dead_code)]
-mod actions;
+// Keep the original pack namespace for adapters using the shared contract.
+#[allow(unused_imports)]
+pub(crate) use ai_fairy::actions;
 mod avatar;
+pub(crate) mod bindings;
+#[allow(dead_code)]
+mod catalog;
 mod decode;
 mod duet;
 mod export;
@@ -269,12 +273,13 @@ pub async fn export_pack(
     pack_id: String,
     library_id: Option<String>,
     modules: Option<PublicModules>,
+    schema_version: Option<u8>,
 ) -> Result<Option<String>, String> {
     main_only(window.label())?;
     window
         .state::<Packs>()
         .installed(&pack_id)?
-        .ensure_shareable()?;
+        .ensure_version(schema_version)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Some(folder) = window
             .dialog()

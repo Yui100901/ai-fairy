@@ -68,6 +68,8 @@ pub(super) struct Info {
     pub assets: BTreeMap<u16, Asset>,
     pub actions: BTreeMap<String, Vec<u16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_pack: Option<super::bindings::ActionPack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<super::lines::Index>,
 }
 
@@ -155,6 +157,29 @@ impl Asset {
 }
 
 impl Info {
+    /// Stable author keys take precedence. Legacy assets receive an alias
+    /// that cannot collide with an unrelated custom binding.
+    pub fn asset_keys(&self) -> BTreeMap<String, u16> {
+        let mut keys = self
+            .action_pack
+            .as_ref()
+            .map(|p| p.assets.clone())
+            .unwrap_or_default();
+        for &id in self.assets.keys() {
+            if keys.values().any(|&other| other == id) {
+                continue;
+            }
+            let mut name = format!("a{id}");
+            let mut suffix = 0;
+            while keys.contains_key(&name) {
+                suffix += 1;
+                name = format!("a{id}_{suffix}");
+            }
+            keys.insert(name, id);
+        }
+        keys
+    }
+
     pub fn manifest(&self) -> &'static str {
         MANIFEST
     }
@@ -200,6 +225,10 @@ impl Info {
                 return Err(BROKEN.into());
             }
             used.extend(members);
+        }
+        if let Some(custom) = &self.action_pack {
+            custom.validate(&self.assets, self.model.as_ref())?;
+            used.extend(custom.assets.values().copied());
         }
         if used.len() != self.assets.len() {
             return Err(BROKEN.into());

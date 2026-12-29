@@ -1,0 +1,22 @@
+{
+  "format": "ai-fairy-solo",
+  "version": 1,
+  "release": "750c6c23ae8141d8a9b14f391256f1c8",
+  "program": "测试小白",
+  "edition": "1.0.0",
+  "runtime": { "build": 1, "min": 1, "max": 1, "os": "windows", "arch": "x64" },
+  "preset": "offline",
+  "required": ["play"],
+  "optional": ["audio", "systemVoice"],
+  "pet": {
+    "name": "小白",
+    "builtin": "codex",
+    "scale": 1,
+    "shortcuts": ["ball", "snack", "sleep"],
+    "idleSeconds": 90,
+    "voice": "line",
+    "assets": []
+  },
+  "credits": ["AI Fairy 示例 · 内置绘制"],
+  "files": []
+}

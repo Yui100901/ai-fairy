@@ -1,0 +1,143 @@
+use super::*;
+
+fn custom(root: &Path) -> Value {
+    let mut doc = minimal(root);
+    let dir = root.join("媒体");
+    image(&dir.join("bite.png"), 48, 26);
+    let mut appearance = read(&dir, "look.json");
+    appearance["assets"]["cookie"] = json!({"type":"spritesheet","src":"bite.png",
+        "frameWidth":2,"frameHeight":2,"rows":1,"columns":24,"frameCount":24,"fps":20});
+    write(&dir, "look.json", &appearance);
+    doc["schemaVersion"] = json!(3);
+    doc["actionLibrary"] = json!("actions.json");
+    doc["actionBindings"] = json!("settings/bindings.json");
+    fs::create_dir(root.join("settings")).unwrap();
+    fs::write(
+        root.join("actions.json"),
+        include_bytes!("../../../../../schemas/ai-fairy-actions-v1.sample.json"),
+    )
+    .unwrap();
+    write(
+        root,
+        "settings/bindings.json",
+        &json!({"picnic:bite":[{"asset":"cookie","firstFrame":0,"lastFrame":23,"weight":2,"mode":"hold",
+        "markers":[{"id":"release","atMs":400,"x":0.8,"y":0.5}]}]}),
+    );
+    write(root, "manifest.json", &doc);
+    doc
+}
+
+#[test]
+fn roundtrip_keeps_custom_only_sheet_and_public_key() {
+    let src = tempdir().unwrap();
+    custom(src.path());
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let preview = store.stage(src.path(), Kind::Folder).unwrap();
+    assert!(preview.info.warnings.is_empty());
+    let id = &preview.info.pack_id;
+    store.finish(id, true).unwrap();
+    drop(src);
+    let info = store.installed(id).unwrap();
+    assert_eq!(info.assets.len(), 2);
+    assert!(info.ensure_version(Some(2)).unwrap_err().contains("将丢失"));
+    assert!(info.ensure_version(None).is_ok());
+    assert_eq!(info.actions.len(), 1);
+    assert_eq!(info.actions["idle"], [0]);
+    let pack = info.action_pack.unwrap();
+    assert_eq!(pack.assets["cookie"], 1);
+    let dest = tempdir().unwrap();
+    let exported = dest.path().join(store.export(id, dest.path()).unwrap());
+    let manifest = read(&exported, "manifest.json");
+    assert_eq!(manifest["schemaVersion"], 3);
+    let bindings = read(&exported, "bindings.json");
+    assert_eq!(bindings["picnic:bite"][0]["asset"], "cookie");
+    let library = read(&exported, "actions.json");
+    assert_eq!(library["atoms"][0]["id"], "picnic:bite");
+    assert!(!library.to_string().contains(id));
+    let other = tempdir().unwrap();
+    let receiver = Packs::new(other.path().into());
+    let imported = receiver
+        .stage(&exported.join("manifest.json"), Kind::Native)
+        .unwrap()
+        .info;
+    receiver.finish(&imported.pack_id, true).unwrap();
+    drop(dest);
+    let restored = receiver.installed(&imported.pack_id).unwrap();
+    let custom = restored.action_pack.unwrap();
+    assert_eq!(custom.bindings, pack.bindings);
+    assert_eq!(custom.assets["cookie"], 1);
+    assert!(matches!(
+        restored.assets[&1],
+        Asset::Strip {
+            frame_count: 24,
+            ..
+        }
+    ));
+    assert_eq!(
+        store.still(id, Some(1), false).unwrap(),
+        receiver.still(&imported.pack_id, Some(1), false).unwrap()
+    );
+}
+
+#[test]
+fn v3_guardrails_preserve_v2_and_recheck_picker_inputs() {
+    let src = tempdir().unwrap();
+    let root = src.path();
+    let good = custom(root);
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    for (field, bad) in [
+        ("schemaVersion", json!(2)),
+        ("schemaVersion", json!(3.0)),
+        ("actionLibrary", json!("媒体/look.json")),
+        ("actionBindings", json!("../outside.json")),
+        ("actionBindings", json!("actions.json")),
+        ("credential", json!("secret")),
+    ] {
+        let mut doc = good.clone();
+        doc[field] = bad;
+        write(root, "manifest.json", &doc);
+        assert!(store.stage(root, Kind::Folder).is_err(), "{field}");
+    }
+    write(root, "manifest.json", &good);
+    let preview = store.stage(root, Kind::Folder).unwrap();
+    let id = &preview.info.pack_id;
+    let file = "settings/bindings.json";
+    fs::write(
+        root.join(file),
+        r#"{"picnic:bite":[],"picnic:bite":[{"asset":"cookie"}]}"#,
+    )
+    .unwrap();
+    assert!(store.finish(id, true).is_err());
+    store.finish(id, false).unwrap();
+    assert!(store.stage(root, Kind::Folder).is_err());
+    for bad in [
+        json!({"picnic:bite":[{"asset":"missing"}]}),
+        json!({"picnic:bite":[{"asset":"cookie","lastFrame":24}]}),
+        json!({"picnic:bite":[{"asset":"cookie","weight":0}]}),
+        json!({"picnic:bite":[{"asset":"cookie","markers":[{"id":"bad","atMs":1200}]}]}),
+        json!({"picnic:bite":[{"asset":"cookie","markers":[{"id":"bad","atMs":100,"x":1.5,"y":0.5}]}]}),
+        json!({"picnic:bite":[{"asset":"cookie","clip":0}]}),
+        json!({"picnic:bite":[{"clip":0}]}),
+        json!({"picnic:bite":[{"asset":"a","inMs":0}]}),
+        json!({"picnic:bite":[{"asset":"cookie","url":"https://example.invalid/"}]}),
+        json!({"picnic:bite":vec![json!({"asset":"cookie"});17]}),
+    ] {
+        write(root, file, &bad);
+        assert!(store.stage(root, Kind::Folder).is_err(), "{bad}");
+    }
+    write(root, file, &json!({"picnic:bite":[{"asset":"cookie"}]}));
+    let mut doc = good.clone();
+    doc.as_object_mut().unwrap().remove("actionLibrary");
+    write(root, "manifest.json", &doc);
+    let pending = store.stage(root, Kind::Folder).unwrap();
+    assert_eq!(pending.info.assets.len(), 2);
+    store.finish(&pending.info.pack_id, false).unwrap();
+    doc = good;
+    doc.as_object_mut().unwrap().remove("actionBindings");
+    write(root, "manifest.json", &doc);
+    let pending = store.stage(root, Kind::Folder).unwrap();
+    assert_eq!(pending.info.assets.len(), 1);
+    assert!(pending.info.action_pack.unwrap().library.is_some());
+}

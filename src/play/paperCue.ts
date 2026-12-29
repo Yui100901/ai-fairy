@@ -1,3 +1,4 @@
+import { openChannel } from '../runtime/channel'
 import { useEffect, useRef, useState } from 'react'
 import type { PetId } from '../preview/model'
 
@@ -7,7 +8,7 @@ const name = 'ai-fairy:paper:v1'
 export type Cue = 'check' | 'throw' | 'catch' | 'clear' | 'busy'
 type Signal = { round: string; pet: PetId; cue: Cue }
 export function paperChannel() {
-  try { return new window.BroadcastChannel(name) }
+  try { return openChannel(name) }
   catch { return undefined } // The workbench can still play on its own.
 }
 

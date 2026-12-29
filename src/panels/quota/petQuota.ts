@@ -1,3 +1,4 @@
+import { openChannel } from '../../runtime/channel'
 import { useLayoutEffect, useState } from 'react'
 import type { Visual } from '../../profiles/model'
 import { amount, rows } from '../../quota/format'
@@ -23,7 +24,7 @@ export function project(view?: View): TimedLine[] {
 }
 
 function connect(id: string, revision: number) {
-  try { return new window.BroadcastChannel('ai-fairy:quota:v1:' + id + '/' + revision) }
+  try { return openChannel('ai-fairy:quota:v1:' + id + '/' + revision) }
   catch { /* Do not query from an unsupported floating webview. */ }
 }
 

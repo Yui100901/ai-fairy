@@ -56,14 +56,38 @@ node scripts/generate-test-pack.mjs --behavior
 
 再将下文的三个示例分别保存为对应文件即可。可单独省略任何可选模块，只有行为指定 `lineIds` 时才必须提供台词。省略台词后若保留行为，请一并删除 `lineIds`。即使同一目录已有同名文件，未声明的模块也不会生效。
 
+### v3 自定义动作
+
+在上面的主清单中设置 `"schemaVersion": 3`，再按需加上 `"actionLibrary": "actions.json"` 和 `"actionBindings": "bindings.json"`。两个模块都可以省略，路径相对于主清单。动作库按[动作协议](action-protocol.md)编写。使用[内存样例](../schemas/ai-fairy-actions-v1.sample.json)时，先将它保存为 `actions.json`。以下绑定引用形象文件中另行声明的 `cookie` 精灵图，要求至少 24 帧、每秒 20 帧。即使只有此处使用该图，安装和导出也会保留它。
+
+```json
+{
+  "picnic:bite": [
+    {
+      "asset": "cookie",
+      "firstFrame": 0,
+      "lastFrame": 23,
+      "mode": "hold",
+      "weight": 2,
+      "markers": [{"id": "release", "atMs": 400, "x": 0.8, "y": 0.5}]
+    }
+  ]
+}
+```
+
+每个动作可选 1 至 16 个候选。每项二选一，`asset` 引用声明的二维素材键，`clip` 是本模型从 0 开始的动画索引。权重为 1 至 1000 的整数，默认 1。模式可用 `once`、`loop`、`hold`，默认 `once`。帧范围包括首尾帧，视频和模型按 `inMs` 含起点、`outMs` 不含终点裁剪。标记以原素材毫秒计时，最多 64 个且时间严格递增。精灵图的接点坐标均为 0 到 1，模型使用 `node` 或 VRM 的 `bone`。静图和视频没有精确接点。
+
+导出会保留原生版本。将 v3 强行导出为 v2 会丢失动作库、绑定和部分素材，因此程序会提示并停止。含模型的整包仍受既有分享限制。
+
 ### 主清单和路径
 
 | 字段 | 约束 |
 | --- | --- |
-| `format`、`schemaVersion` | 固定为字符串 `"ai-fairy"` 和整数 `2`。所有模块由这个版本统一解释，不再写版本号 |
+| `format`、`schemaVersion` | 固定为字符串 `"ai-fairy"` 和整数 `2` 或 `3`。独立动作库另有自己的格式版本 |
 | `name` | 必填，1–96 个有效字符 |
 | `appearance` | 必填，指向形象 JSON |
 | `lines`、`persona`、`behavior` | 可选，分别指向台词库、公开人设、行为 JSON |
+| `actionLibrary`、`actionBindings` | 仅 v3 可选，分别指向动作库、素材绑定 JSON。v2 拒绝这两个字段 |
 | `author`、`license`、`attribution` | 作者、许可、补充署名，分别可省略，提供时为 1–96 个字符 |
 | `description` | 可选说明文字，1–500 个字符，可换行 |
 
