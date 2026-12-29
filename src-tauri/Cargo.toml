@@ -9,7 +9,7 @@ default-run = "ai-fairy"
 [features]
 solo-host = ["tauri/custom-protocol", "dep:rfd"]
 solo-example = ["solo-host"]
-embed-solo = []
+embed-solo = ["dep:backhand"]
 
 [[bin]]
 name = "fairy-solo"
@@ -18,6 +18,10 @@ required-features = ["solo-host"]
 
 [[example]]
 name = "solo_windows"
+required-features = ["embed-solo"]
+
+[[example]]
+name = "solo_linux"
 required-features = ["embed-solo"]
 
 [build-dependencies]
@@ -53,6 +57,7 @@ tauri = { version = "2.12.1", features = ["tray-icon"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+backhand = { version = "0.25.5", default-features = false, features = ["gzip"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_UI_Shell", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi"] }

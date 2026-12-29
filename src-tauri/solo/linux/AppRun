@@ -1,0 +1,48 @@
+#!/bin/sh
+# The package never writes to its mount point. Ignore any caller-supplied
+# APPDIR when resolving its files and keep APPIMAGE for stable auto-start.
+set -eu
+unset CDPATH
+here=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
+host="$here/usr/bin/fairy-solo"
+libs="$here/usr/share/fairy-solo/dependencies.txt"
+option=${1:-}
+
+fail() {
+    printf '%s\n' "$1" >&2
+    if [ "$option" = "" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1; then
+        zenity --error --no-markup --text="$1" 2>/dev/null || :
+    fi
+    exit 69
+}
+
+case "$option" in
+    --solo-dependencies) cat "$libs"; exit 0 ;;
+    --solo-diagnose) cat "$libs" ;;
+esac
+[ -x "$host" ] || fail "独立宿主缺失或目录禁止执行。请重新复制完整 AppImage，并使用允许执行的目录。"
+command -v ldd >/dev/null 2>&1 || fail "无法检查共享库，Ubuntu 24.04 需要 libc-bin 提供的 ldd。"
+check=$(LC_ALL=C ldd "$host" 2>&1) || fail "宿主或系统库与 Ubuntu 24.04 x86_64 不兼容。
+$check"
+case "$check" in
+    *"not found"*) fail "缺少系统共享库。请核对 libwebkit2gtk-4.1-0、libgtk-3-0t64 及以下依赖。
+$(printf '%s\n' "$check" | grep 'not found')" ;;
+esac
+if [ "$option" = "--solo-diagnose" ]; then
+    if command -v gst-inspect-1.0 >/dev/null 2>&1; then
+        for codec in playbin vp8dec vorbisdec; do
+            gst-inspect-1.0 "$codec" >/dev/null 2>&1 || printf '缺少 GStreamer 插件 %s，部分音视频可能不可用。\n' "$codec"
+        done
+    else
+        printf '未找到 gst-inspect-1.0，无法核对音视频插件。\n'
+    fi
+    [ -r /dev/fuse ] && [ -w /dev/fuse ] || printf '无法读写 /dev/fuse，可用 --appimage-extract-and-run。\n'
+fi
+if [ "$option" != "--solo-self-check" ]; then
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || fail "未找到 X11 或 Wayland 图形会话，请在桌面环境启动。"
+fi
+if [ "$option" = "--solo-diagnose" ]; then
+    printf '已检测到图形会话变量，实际显示、WebGL 和音频设备需在桌面确认。\n'
+    exit 0
+fi
+exec "$host" "$@"

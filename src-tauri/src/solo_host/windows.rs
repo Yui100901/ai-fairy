@@ -47,7 +47,9 @@ fn place(view: &WebviewWindow, saved: Option<[i32; 2]>) -> Result {
     let app = view.app_handle();
     let scales = app.state::<Host>().session().scales();
     let areas = screens(app);
-    let point = saved.map(|[x, y]| PhysicalPosition::new(x, y));
+    let point = saved
+        .filter(|_| app.state::<Platform>().can_position)
+        .map(|[x, y]| PhysicalPosition::new(x, y));
     let primary = app
         .primary_monitor()
         .ok()
@@ -86,6 +88,11 @@ fn place(view: &WebviewWindow, saved: Option<[i32; 2]>) -> Result {
 }
 
 fn position(view: &WebviewWindow) -> Option<[i32; 2]> {
+    // A Wayland compositor owns absolute placement. Ignore any synthetic
+    // origin and keep the last restorable X11 position.
+    if !view.state::<Platform>().can_position {
+        return None;
+    }
     view.outer_position().ok().map(|p| [p.x, p.y])
 }
 
