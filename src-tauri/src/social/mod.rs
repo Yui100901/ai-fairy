@@ -1,6 +1,7 @@
 //! Desktop encounters use one monotonic clock and original pet identities.
 //! The caller supplies trusted native geometry; no window handles, profile
 //! files, chat transcripts or audio services are available in this module.
+mod library;
 mod play;
 mod proximity;
 mod selection;
@@ -25,7 +26,7 @@ pub enum Mode {
     Lively,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
     Greet,
@@ -46,21 +47,6 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn duration(self) -> u64 {
-        match self {
-            Self::Watch => 800,
-            Self::Snack => 4_200,
-            Self::Welcome | Self::Greet => 1_600,
-            Self::Mimic => 2_200,
-            Self::Rest => 2_800,
-            Self::Paper => 2_400,
-            Self::Snuggle | Self::Threat | Self::Retreat | Self::Counter | Self::Tease => 2_000,
-            Self::Chase => 3_000,
-            Self::Fly => 4_000,
-            Self::Carry => 7_000,
-        }
-    }
-
     pub fn cooperative(self) -> bool {
         matches!(
             self,

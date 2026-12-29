@@ -23,6 +23,14 @@ it('only plays within a confirmed segment and seeks the beat for this role', () 
   expect(perform(second, 3200, false)).toBeUndefined()
 })
 
+it('does not present a mismatched build, invalid slot or expired host clock', () => {
+  const sender = cue('paper', 0)
+  expect(perform({ ...sender, duration: sender.duration + 1 }, 1100, false)).toBeUndefined()
+  expect(perform({ ...sender, role: 2 } as unknown as Cue, 1100, true)).toBeUndefined()
+  expect(perform(sender, NaN, false)).toBeUndefined()
+  expect(perform(sender, Infinity, true)).toBeUndefined()
+})
+
 it('lets the original head tap finish and assigns relay beats to the new pair', () => {
   expect(perform(cue('watch', 0), 1050, false)).toEqual({ action: 'idle', message: '' })
   expect(perform(cue('watch', 1), 1050, false)?.action).toBe('listening')
