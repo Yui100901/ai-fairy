@@ -12,6 +12,11 @@ pub(super) fn roundtrip(packs: &Packs, id: &str) -> Value {
     for private in [
         id,
         "accountRef",
+        "personaRevision",
+        "memoryRevision",
+        "credential",
+        "defaultServiceId",
+        "chat.sqlite3",
         "packId",
         "pictureSha256",
         "runtime",

@@ -667,7 +667,9 @@ pub async fn recover_profiles(
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
-    let snapshot = profiles.store()?.recover(source)?;
+    profiles.store()?.recover(source)?;
+    profiles.sync_private(&window.state::<crate::private_memory::Memory>());
+    let snapshot = profiles.store()?.snapshot.clone();
     window.state::<ai_fairy::session::Sessions>().shutdown();
     window
         .state::<crate::adapters::Processes>()

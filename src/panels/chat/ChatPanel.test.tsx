@@ -142,7 +142,7 @@ it('confirms a local clear, cancels just this request and never appends its late
   send('旧问题')
   write('先留着')
   click('清空本地历史')
-  expect(screen.getByText(/官方历史不受影响/)).toBeTruthy()
+  expect(screen.getByText(/长期记忆和服务端记录不受影响/)).toBeTruthy()
   click('取消')
   expect(api.cancel).not.toHaveBeenCalled()
   click('清空本地历史')

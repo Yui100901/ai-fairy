@@ -89,6 +89,7 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
 
   const notices = { codex: access.codex?.notice, antigravity: access.antigravity?.notice, dsh: access.dsh?.notice }
   const targets = pets.map(pet => {
+    if (pet.chat && pet.chat.mode !== 'official') return { ...pet, accountRef: null }
     const entry = access[pet.runtime]
     return entry ? { ...pet, accountRef: entry.accountRef } : pet
   })

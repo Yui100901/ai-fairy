@@ -1,3 +1,6 @@
+import { PrivateEditor } from '../panels/chat/memory/Editor'
+import { PetModel } from '../panels/chat/settings/PetModel'
+import type { ModelSettings } from '../panels/chat/settings/model'
 import { useEffect, useRef, useState } from 'react'
 import { useLocalVoices, voiceKey, type Speech } from '../voice/speech'
 import { PetSpeech } from '../voice/settings/PetSpeech'
@@ -11,6 +14,7 @@ import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from
 
 interface EditorProps {
   original: Profile
+  modelSettings?: ModelSettings
   persistent: boolean
   tts?: TtsConfig
   ttsApi?: TtsApi
@@ -22,10 +26,12 @@ interface EditorProps {
   onClose: () => void
 }
 
-export function Editor({ original, persistent, custom, onExecutable, onSave, onClose,
+export function Editor({ original, modelSettings, persistent, custom, onExecutable, onSave, onClose,
   tts, ttsApi, speech, grouped }: EditorProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const voices = useLocalVoices(!tts)
+  const [modelDirty, setModelDirty] = useState(false)
+  const [base, setBase] = useState(original)
   const [draft, setDraft] = useState(original)
   const unlinkedMode = useRef<Profile['mode']>('manual')
   const [saving, setBusy] = useState(false)
@@ -54,7 +60,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
     } finally { setSelecting(false) }
   }
   const submit = async () => {
-    if (busy || renaming || !draft.name.trim()) return
+    if (busy || renaming || modelDirty || !draft.name.trim()) return
     const patch: Patch = {}
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
     for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
@@ -69,7 +75,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
     setBusy(true)
     setMessage('')
     try {
-      if (Object.keys(patch).length) await onSave(original, patch)
+      if (Object.keys(patch).length) await onSave(base, patch)
       onClose()
     } catch (reason) {
       setMessage(typeof reason === 'string' ? reason : '未保存。请关闭后重新打开设置，检查是否有更新或写入错误。')
@@ -141,6 +147,8 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
           {draft.id !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
             onChange={e => change({ alerts: e.target.checked })} /></label>}
           <Shortcuts value={draft.shortcuts} onChange={shortcuts => change({ shortcuts })} disabled={busy} />
+          {modelSettings && <PetModel settings={modelSettings} pet={base} grouped={grouped} onDirty={setModelDirty} lock={setBusy} saved={setBase} />}
+          {modelSettings && <PrivateEditor key={base.id} petId={base.id} preview={modelSettings.preview} />}
           {tts && <PetSpeech config={tts} pet={draft} speech={speech} network={!!ttsApi}
             grouped={grouped} change={tts => change({ tts })} />}
           <details>
@@ -159,13 +167,13 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
               </select>
             </label>}
             {!tts && <p>{voices.length ? '只使用系统标记为本机的音色。' : '暂无本机音色，可继续使用文字。'}</p>}
-            <p>更改对话程序会更新会话标识。</p>
+            <p>仅官方聊天跟随此程序。直连模型另行设置。</p>
           </details>
         </fieldset>
         {message && <p className="error" role="alert">{message}</p>}
         <div className="editor-actions">
-          <small>{renaming ? '请先保存名称或取消重命名' : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
-          <button type="submit" disabled={busy || renaming || !draft.name.trim()}>{selecting ? '选择中…' : busy ? '保存中…' : '保存'}</button>
+          <small>{modelDirty ? '请先保存或放弃聊天模型修改' : renaming ? '请先保存名称或取消重命名' : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
+          <button type="submit" disabled={busy || renaming || modelDirty || !draft.name.trim()}>{selecting ? '选择中…' : busy ? '保存中…' : '保存'}</button>
         </div>
       </form>
     </dialog>

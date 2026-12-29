@@ -122,7 +122,16 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     edit(5, json!({"type":"delete","id":"b"})).unwrap();
     assert!(p.book_referenced(&second));
     let visual = serde_json::to_value(p.visual("pet-codex").unwrap()).unwrap();
-    for key in ["studio", "dialogue", "grant", "tts", "accountRef"] {
+    for key in [
+        "studio",
+        "dialogue",
+        "grant",
+        "tts",
+        "accountRef",
+        "chat",
+        "memory",
+        "persona",
+    ] {
         assert!(visual.get(key).is_none());
     }
     edit(
@@ -150,6 +159,10 @@ fn malformed_dangling_or_readonly_changes_never_publish() {
         ("shortcuts", json!(["head", "head"])),
         ("packId", json!(missing)),
         ("grant", json!({})),
+        ("chat", json!({"mode":"direct","authorized":true})),
+        ("persona", json!({"address":"private"})),
+        ("memory", json!({"enabled":true})),
+        ("credential", json!("synthetic")),
         ("dialogue", json!({"voice":"line","idleSeconds":3})),
         (
             "dialogue",

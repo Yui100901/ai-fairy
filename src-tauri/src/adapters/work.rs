@@ -186,6 +186,8 @@ pub(crate) fn open_work(
 ) -> Result<String> {
     main_only(&window)?;
     let target = Target {
+        session_id: None,
+        direct: None,
         pet_id,
         runtime,
         generation,
@@ -232,6 +234,8 @@ mod tests {
 
     fn target() -> Target {
         Target {
+            session_id: None,
+            direct: None,
             pet_id: "codex".into(),
             runtime: Runtime::Codex,
             generation: 1,

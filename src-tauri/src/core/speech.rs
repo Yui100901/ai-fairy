@@ -15,6 +15,28 @@ const CONFLICT: &str = "语音设置已更改，请重新打开设置后再试";
 const STALE: &str = "ttsStale";
 
 impl Profiles {
+    // IPC carries only presence. A handle can be restored for the same
+    // service revision only. Normal target-change checks still apply.
+    fn restore_handles(&self, config: &mut TtsConfig) -> Result<(), String> {
+        let current = self.speech_snapshot()?.config.tts;
+        if current.revision != config.revision {
+            return Err(CONFLICT.into());
+        }
+        for service in &mut config.services {
+            if let Some(key) = service.credential.as_deref() {
+                if key != "stored" {
+                    return Err(CONFLICT.into());
+                }
+                let old = current
+                    .service(&service.service_id)
+                    .filter(|s| s.kind == service.kind && s.revision == service.revision)
+                    .ok_or(CONFLICT)?;
+                service.credential = Some(old.credential.clone().ok_or(CONFLICT)?);
+            }
+        }
+        Ok(())
+    }
+
     fn speech_snapshot(&self) -> Result<Snapshot, String> {
         let store = self.store()?;
         if store.snapshot.status != Status::Ready {
@@ -138,11 +160,12 @@ impl Profiles {
 #[tauri::command]
 pub async fn save_tts(
     window: WebviewWindow,
-    config: TtsConfig,
+    mut config: TtsConfig,
     change: Option<Change>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let app = window.app_handle().clone();
+    app.state::<Profiles>().restore_handles(&mut config)?;
     let snapshot = tauri::async_runtime::spawn_blocking(move || {
         app.state::<Profiles>()
             .save_speech(&app.state::<Tts>(), config, change.as_ref())
@@ -198,6 +221,7 @@ struct LineRef {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
+    chat_versions: Option<[u64; 3]>,
     line: Option<LineRef>,
     request_id: String,
     service_id: String,
@@ -243,6 +267,16 @@ impl Request {
             let id = self.pet_id.ok_or(STALE)?;
             let pet = snapshot.config.pet(id);
             if (id == PetId::Dsh && !pet.dsh_enabled) || Some(pet.generation) != self.generation {
+                return Err(STALE.into());
+            }
+            if self.chat_versions.is_some_and(|versions| {
+                versions
+                    != [
+                        pet.chat.generation,
+                        pet.chat.persona_revision,
+                        pet.chat.memory_revision,
+                    ]
+            }) {
                 return Err(STALE.into());
             }
             if let Some(line) = &self.line {
@@ -344,9 +378,12 @@ pub async fn synthesize_tts(
     profiles: State<'_, Profiles>,
     packs: State<'_, Packs>,
     tts: State<'_, Tts>,
-    request: Request,
+    mut request: Request,
 ) -> Result<tauri::ipc::Response, String> {
     main_only(window.label())?;
+    if let Some(preview) = &mut request.preview {
+        profiles.restore_handles(&mut preview.config)?;
+    }
     let (audio, _) = request.synthesize(&profiles, &packs, &tts).await?;
     Ok(tauri::ipc::Response::new(audio))
 }

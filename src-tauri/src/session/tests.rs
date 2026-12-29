@@ -8,6 +8,8 @@ use tokio::sync::mpsc;
 fn request(id: &str) -> Request {
     Request {
         target: Target {
+            session_id: None,
+            direct: None,
             pet_id: "codex".into(),
             generation: 1,
             account_ref: Some("test".into()),
@@ -213,4 +215,221 @@ fn old_lease_cannot_finish_after_a_reset_or_a_new_request() {
     assert!(s.busy("codex"));
     s.invalidate("codex");
     assert!(!s.busy("codex"));
+}
+
+fn direct(id: &str) -> Request {
+    let mut r = request(id);
+    r.target.account_ref = None;
+    r.target.session_id = Some("current".into());
+    r.target.direct = Some(DirectTarget {
+        service_id: "local".into(),
+        revision: 1,
+        model: "same".into(),
+        persona_revision: 1,
+        memory_revision: 1,
+    });
+    r
+}
+
+#[tokio::test]
+async fn direct_history_is_bounded_independent_of_official_accounts_and_bound_to_revision() {
+    let s = Sessions::default();
+    for i in 0..13 {
+        let mut r = direct(&i.to_string());
+        let d = r.target.direct.as_mut().unwrap();
+        let expected = match i {
+            0..=7 => i.min(6),
+            8 => {
+                d.model = "override".into();
+                0
+            }
+            9 => {
+                d.service_id = "recreated".into();
+                0
+            }
+            10 => {
+                d.persona_revision += 1;
+                0
+            }
+            11 => {
+                d.memory_revision += 1;
+                0
+            }
+            _ => {
+                r.target.generation += 2;
+                0
+            }
+        };
+        let (mut driver, tx, trace) = fake();
+        driver.account = None;
+        tx.send(Event::Text("answer".into())).unwrap();
+        tx.send(Event::Done).unwrap();
+        s.run(r, "q".into(), driver, |_| true, |_| Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(trace.sent.lock().unwrap()[0].0, expected);
+        s.account_changed(Runtime::Codex, Some("other"));
+        s.account_changed(Runtime::Codex, None);
+    }
+}
+
+#[tokio::test]
+async fn stop_before_registration_or_while_waiting_for_credentials_cannot_submit() {
+    let s = Sessions::default();
+    let stopped = direct("before");
+    s.cancel(&stopped);
+    let (driver, _, trace) = fake();
+    let prepared = AtomicBool::new(false);
+    let result = s
+        .run_prepared(
+            stopped,
+            "question".into(),
+            async {
+                prepared.store(true, Ordering::SeqCst);
+                Ok(driver)
+            },
+            |_| true,
+            |_| Ok(()),
+        )
+        .await;
+    assert_eq!(result, Err(Fault::Cancelled));
+    assert!(!prepared.load(Ordering::SeqCst));
+    assert!(trace.sent.lock().unwrap().is_empty());
+
+    let waiting = direct("during");
+    let (mut driver, _, trace) = fake();
+    driver.account = None;
+    let (began, started) = oneshot::channel();
+    let (key, vault) = oneshot::channel();
+    let task = s.run_prepared(
+        waiting.clone(),
+        "question".into(),
+        async {
+            began.send(()).unwrap();
+            let _ = vault.await;
+            Ok(driver)
+        },
+        |_| true,
+        |_| Ok(()),
+    );
+    let (result, ()) = tokio::join!(task, async {
+        started.await.unwrap();
+        assert!(s.busy("codex"));
+        s.cancel(&waiting);
+        let _ = key.send(());
+    });
+    assert_eq!(result, Err(Fault::Cancelled));
+    assert!(trace.sent.lock().unwrap().is_empty());
+    assert!(!s.busy("codex"));
+}
+
+#[test]
+fn reset_tombstone_rejects_late_dispatch_without_touching_new_session() {
+    let sessions = Sessions::default();
+    let old = direct("late");
+    sessions.reset(&old.target);
+    assert!(matches!(sessions.reserve(&old), Err(Fault::Stale)));
+    let mut new = direct("next");
+    new.target.session_id = Some("other".into());
+    let (mut turn, _) = sessions.reserve(&new).unwrap();
+    sessions.cancel(&old);
+    sessions.reset(&old.target);
+    sessions.account_changed(Runtime::Codex, None);
+    assert!(turn.finish("q".into(), "a".into()).is_ok());
+    assert_eq!(sessions.lock()["codex"].history.len(), 1);
+}
+
+#[tokio::test]
+async fn direct_turns_interleave_and_stale_chunks_do_not_enter_the_next_context() {
+    let s = Sessions::default();
+    let mut b = direct("b");
+    b.target.pet_id = "antigravity".into();
+    let (mut first, tx, _) = fake();
+    let (mut second, ty, _) = fake();
+    first.account = None;
+    second.account = None;
+    let (output, mut stream) = mpsc::unbounded_channel();
+    let changed = AtomicBool::new(false);
+    let one = s.run(
+        direct("a"),
+        "a".into(),
+        first,
+        |_| !changed.load(Ordering::SeqCst),
+        |part| output.send(("a", part)).map_err(|_| Fault::Cancelled),
+    );
+    let two = s.run(
+        b,
+        "b".into(),
+        second,
+        |_| true,
+        |part| output.send(("b", part)).map_err(|_| Fault::Cancelled),
+    );
+    let (a, b, ()) = tokio::join!(one, two, async {
+        for i in 0..20 {
+            for (sender, owner) in [(&tx, "a"), (&ty, "b")] {
+                let part = format!("{owner}-{i}");
+                sender.send(Event::Text(part.clone())).unwrap();
+                assert_eq!(stream.recv().await, Some((owner, part)));
+            }
+        }
+        assert!(matches!(s.reserve(&direct("again")), Err(Fault::Busy)));
+        changed.store(true, Ordering::SeqCst);
+        tx.send(Event::Text("late".into())).unwrap();
+        ty.send(Event::Done).unwrap();
+    });
+    assert_eq!(a, Err(Fault::Stale));
+    assert_eq!(b, Ok(()));
+    assert!(stream.try_recv().is_err());
+    assert!(s.lock()["codex"].history.is_empty());
+    assert_eq!(s.lock()["antigravity"].history.len(), 1);
+}
+
+#[test]
+fn direct_ownership_requires_a_session_and_never_accepts_an_official_account_or_url() {
+    let s = Sessions::default();
+    let mut r = direct("invalid");
+    r.target.account_ref = Some("official".into());
+    assert!(matches!(s.reserve(&r), Err(Fault::Invalid)));
+    r.target.account_ref = None;
+    r.target.session_id = None;
+    assert!(matches!(s.reserve(&r), Err(Fault::Invalid)));
+    let mut invalid = serde_json::to_value(&r.target).unwrap();
+    invalid["direct"]["baseUrl"] = serde_json::json!("http://localhost:1234/");
+    assert!(serde_json::from_value::<Target>(invalid).is_err());
+    assert!(s.lock().is_empty());
+}
+
+#[tokio::test]
+async fn rebind_during_close_prevents_final_history_commit() {
+    let s = Sessions::default();
+    let (mut driver, tx, trace) = fake();
+    driver.account = None;
+    tx.send(Event::Text("sent before rebind".into())).unwrap();
+    tx.send(Event::Done).unwrap();
+    let result = s
+        .run(
+            direct("close"),
+            "question".into(),
+            driver,
+            |_| !trace.closed.load(Ordering::SeqCst),
+            |_| Ok(()),
+        )
+        .await;
+    assert_eq!(result, Err(Fault::Stale));
+    assert!(s.lock()["codex"].history.is_empty());
+}
+
+#[test]
+fn address_and_draft_reservations_cannot_send_and_reset_invalidates_old_microphone_session() {
+    let sessions = Sessions::default();
+    let mut pending = request("record");
+    for tag in ["voice-address", "voice-draft"] {
+        pending.target.session_id = Some(tag.into());
+        assert!(pending.target.recording_only());
+        assert!(matches!(sessions.reserve(&pending), Err(Fault::Invalid)));
+    }
+    let live = direct("record");
+    assert!(sessions.accepts_recording(&live.target));
+    sessions.reset(&live.target);
+    assert!(!sessions.accepts_recording(&live.target));
 }

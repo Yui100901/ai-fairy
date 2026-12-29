@@ -1,0 +1,19 @@
+.model-settings { color: #42546b; font-size: 13px; overflow-wrap: anywhere; }
+.model-settings fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+.model-settings .model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 12px; }
+.model-settings .model-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.model-settings .model-actions > * { min-width: 0; }
+.model-settings .model-item { border-top: 1px solid #e4e8ef; padding: 14px 0 4px; }
+.model-settings .model-review { padding: 10px 14px; background: #f3f6fa; border-radius: 12px; margin: 10px 0; }
+.model-settings p { margin: 6px 0; line-height: 1.6; font-size: 12px; }
+.model-settings [role=alert], .model-settings p.model-warning { color: #93401f; }
+.model-settings button { padding: 7px 10px; background: var(--tint, #e4f1ec); color: var(--accent, #216b5e); border-radius: 10px; }
+.model-settings button.model-primary { background: #216b5e; color: white; }
+.model-settings button:disabled { cursor: default; opacity: .5; }
+.model-settings label, .editor .model-settings label { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; margin: 10px 0; font-size: 13px; }
+.model-settings label.model-check { display: flex; align-items: center; gap: 7px; }
+.model-settings input:not([type=checkbox]), .model-settings select, .editor .model-settings select {
+  font: inherit; min-width: 0; width: 100%; color: inherit; border: 1px solid #d7dfeb;
+  border-radius: 10px; background: #f9fafc; padding: 8px 12px;
+}
+.model-settings input[type=checkbox] { accent-color: #216b5e; }

@@ -266,6 +266,7 @@ fn message_and_draft_check_ownership_capabilities_and_consent_before_transport()
     config.global.service_id = Some("a".into());
     let params = config.resolve(&Preferences::default()).unwrap().1;
     let mut request = Request {
+        chat_versions: None,
         line: None,
         request_id: "local".into(),
         service_id: "a".into(),
@@ -342,6 +343,7 @@ async fn studio_validates_auto_lines_and_generates_only_on_explicit_request() {
     let mut apply = json!({"type":"apply","petId":"codex","id":"star","revision":0});
     studio(2, apply.clone()).unwrap();
     let mut request = Request {
+        chat_versions: None,
         line: Some(LineRef {
             library_id: id.clone(),
             id: "hello".into(),
@@ -435,4 +437,24 @@ async fn studio_validates_auto_lines_and_generates_only_on_explicit_request() {
             .await
             .is_err()
     );
+}
+
+#[test]
+fn ordinary_snapshot_roundtrips_presence_without_exposing_key_handles() {
+    let dir = tempdir().unwrap();
+    let p = Profiles::open(dir.path().into());
+    let tts = Tts::default();
+    let mut config = TtsConfig::default();
+    config.services.push(remote("a"));
+    let mut change = edit("a");
+    change.secret = Some("synthetic-voice".into());
+    change.session_only = Some(true);
+    let saved = p.save_speech(&tts, config, Some(&change)).unwrap();
+    let data = serde_json::to_value(&saved).unwrap();
+    assert_eq!(data["tts"]["services"][1]["credential"], "stored");
+    let mut view: TtsConfig = serde_json::from_value(data["tts"].clone()).unwrap();
+    p.restore_handles(&mut view).unwrap();
+    assert_eq!(view, saved.config.tts);
+    view.services[1].credential = Some("invalid".into());
+    assert!(p.restore_handles(&mut view).is_err());
 }

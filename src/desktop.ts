@@ -56,7 +56,8 @@ export const desktop: Desktop | undefined = isTauri() ? {
   chat: {
     send: (request, text, onDelta) => {
       const stream = new Channel<string>(onDelta)
-      return invoke('send_chat', { request, text, stream })
+      const { previewId, omitMemory, ...owned } = request
+      return invoke('send_chat', { request: owned, text, stream, previewId, omitMemory })
     },
     cancel: request => invoke('cancel_chat', { request }),
     reset: target => invoke('reset_chat', { target }),
@@ -81,6 +82,9 @@ export const desktop: Desktop | undefined = isTauri() ? {
   },
   profiles: {
     list: () => invoke('get_profiles'),
+    saveChat: (revision, edit) => invoke('save_chat', { revision, edit }),
+    chatStatus: () => invoke('chat_status'),
+    testChat: (revision, test) => invoke('test_chat', { revision, ...test }),
     editStudio: (revision, edit) => invoke('edit_studio', { revision, edit }),
     saveTts: (config, change) => invoke('save_tts', { config, change }),
     visual: () => invoke('get_pet_visual'),

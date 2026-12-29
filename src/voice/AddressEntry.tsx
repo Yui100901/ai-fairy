@@ -34,7 +34,8 @@ export function useAddressing(
   // The whole address book is part of the decision. Even a different pet's
   // rename could turn a formerly unique name into an ambiguous one.
   const stamp = JSON.stringify([open, mic.available, connected, settings, pets.map(p => [
-    p.id, p.name, p.runtime, p.accountRef, p.generation, epochs?.[p.runtime], enabled?.[p.runtime],
+    p.id, p.name, p.chat?.generation, p.chat?.personaRevision, p.chat?.memoryRevision, p.chat?.authorized,
+    p.chat && p.chat.mode !== 'official' ? null : [p.runtime, p.accountRef, p.generation, epochs?.[p.runtime], enabled?.[p.runtime]],
   ])])
   const review = pending?.stamp === stamp ? pending : undefined
   const cancelAddress = mic.cancelAddress
@@ -55,7 +56,7 @@ export function useAddressing(
     // The selected tab is only the owner of the native microphone reservation.
     // Never use this request to send a chat message.
     const request = requestFor({
-      petId: pet.id, runtime: pet.runtime, generation: pet.generation, accountRef: pet.accountRef,
+      petId: pet.id, runtime: pet.runtime, generation: pet.generation, accountRef: null, sessionId: 'voice-address',
     })
     return {
       label: '全局点名', request, address: true,
@@ -118,7 +119,8 @@ export function AddressEntry({ pets, active, mic, address }: {
   </>
 }
 
-export function AddressDraft({ pet, review, thread, ready, cancel, sent }: {
+export function AddressDraft({ pet, review, thread, ready, cancel, sent, label }: {
+  label?: string
   pet: Profile; review: Review; thread: ReturnType<typeof useConversation>
   ready: boolean; cancel: () => void; sent: () => void
 }) {
@@ -126,8 +128,8 @@ export function AddressDraft({ pet, review, thread, ready, cancel, sent }: {
   const blocked = !ready || thread.pending || thread.resetting || !!thread.warning
   const valid = !blocked && !!body.trim() && !tooLong(body)
   return <section className="address-review" aria-label="点名草稿">
-    <strong>发给{pet.name} · {appNames[pet.runtime]}</strong>
-    <p>核对接收者和正文，点击发送后才会消耗订阅额度。可重新选择上方头像。</p>
+    <strong>发给{pet.name} · {label ?? appNames[pet.runtime]}</strong>
+    <p>核对接收者和正文，点击发送后可能计费。可重新选择上方头像。{thread.target.direct?.memoryRevision ? '点名发送不携带记忆和历史。' : ''}</p>
     <textarea rows={4} autoFocus autoComplete="off" spellCheck={false} aria-label="点名正文"
       value={body} onChange={e => write(e.currentTarget.value)} />
     {blocked && <p role="status">当前无法发送，请先完成对话检测或等待上一条回复。</p>}

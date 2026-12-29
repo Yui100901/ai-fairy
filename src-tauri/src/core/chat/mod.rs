@@ -124,6 +124,7 @@ impl Chat {
                 || !text(&s.name, 48)
                 || !text(&s.default_model, 160)
                 || !text(&s.base_url, 1024)
+                || normalize(&s.base_url, s.auth)? != s.base_url
                 || !valid_params(s.max_tokens, s.temperature)
                 || s.credential.as_deref().is_some_and(|k| {
                     s.auth != Auth::Bearer
@@ -273,6 +274,11 @@ pub(super) fn project<S: Serializer>(config: &Config, serializer: S) -> Result<S
             None => "none",
         });
     }
+    for row in json["tts"]["services"].as_array_mut().unwrap() {
+        if row.get("credential").is_some() {
+            row["credential"] = serde_json::json!("stored");
+        }
+    }
     json["chat"]["targets"] = serde_json::to_value(
         PetId::IDS
             .map(|id| (id, config.effective(id)))
@@ -285,3 +291,61 @@ pub(super) fn project<S: Serializer>(config: &Config, serializer: S) -> Result<S
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod context;
+mod keyring;
+pub(crate) use keyring::Keyring;
+mod manage;
+pub(crate) use manage::*;
+
+impl Service {
+    pub(crate) fn endpoint(&self) -> String {
+        format!("{}/chat/completions", self.base_url)
+    }
+}
+
+fn normalize(raw: &str, auth: Auth) -> Result<String, String> {
+    const INVALID: &str = "仅支持固定 HTTPS 地址或明确的回环地址，免密服务仅允许本机";
+    let raw = raw.trim();
+    let authority = raw
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .ok_or(INVALID)?;
+    if authority.is_empty()
+        || authority.contains('@')
+        || raw.len() > 1024
+        || raw.contains(['?', '#', '{', '}', '\\', '$'])
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+        || ["%7b", "%7d", "%24"]
+            .iter()
+            .any(|s| raw.to_ascii_lowercase().contains(s))
+    {
+        return Err(INVALID.into());
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| INVALID)?;
+    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        && authority.to_ascii_lowercase().split_once("]:").map_or_else(
+            || {
+                matches!(
+                    authority.to_ascii_lowercase().split(':').next(),
+                    Some("127.0.0.1" | "localhost")
+                ) || authority == "[::1]"
+            },
+            |(s, _)| s == "[::1",
+        );
+    if !url.has_host()
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !matches!(url.scheme(), "http" | "https")
+        || !local && (url.scheme() != "https" || auth == Auth::None)
+    {
+        return Err(INVALID.into());
+    }
+    let base = url
+        .as_str()
+        .trim_end_matches('/')
+        .trim_end_matches("/chat/completions")
+        .trim_end_matches('/');
+    Ok(base.to_owned())
+}

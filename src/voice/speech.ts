@@ -60,7 +60,9 @@ const newKey = () => crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Ar
 // Keep a draft independent of saved preferences, but invalidate it when its
 // saved basis changes. Ordinary replies depend only on their effective settings.
 function stamp(config: TtsConfig, pet?: Profile, previewService?: string) {
-  const owner = pet && [pet.id, pet.runtime, pet.generation, pet.accountRef]
+  const direct = pet?.chat?.mode === 'direct' || pet?.chat?.mode === 'inherit'
+  const owner = pet && [pet.id, direct ? null : [pet.runtime, pet.generation, pet.accountRef],
+    pet.chat?.generation, pet.chat?.personaRevision, pet.chat?.memoryRevision, pet.chat?.authorized]
   if (previewService) return JSON.stringify([owner, config.services.find(s => s.serviceId === previewService),
     config.global, pet?.tts ?? pet?.voice])
   const { service, params, error } = resolveSpeech(config, pet)
@@ -266,14 +268,16 @@ function playback(report: (view: View) => void) {
       requestId, serviceId: service.serviceId, revision: service.revision, text, params,
       ...(preview
         ? { preview: structuredClone({ config: preview.config, preferences: pet?.tts, change: preview.change }) }
-        : { petId: pet!.id, generation: pet!.generation }),
+        : { petId: pet!.id, generation: pet!.generation, ...(pet?.chat ? {
+          chatVersions: [pet.chat.generation, pet.chat.personaRevision, pet.chat.memoryRevision] as [number, number, number],
+        } : {}) }),
     }
     const saved = preview && context.pets ? context.pets.find(p => p.id === pet?.id) : pet
     const entry: Entry = {
       kind: preview ? 'preview' : 'chat', request, local, key: key ?? requestId, owner: pet?.id, name: pet?.name ?? service.name,
       standalone: context.pets ? undefined : pet,
       volume: capabilities.serverVolume ? 100 : params.volume,
-      stamp: stamp(context.config, saved, preview && service.serviceId),
+      stamp: stamp(context.config, preview ? saved : pet, preview && service.serviceId),
     }
     if (!valid(entry) || saved?.generation !== pet?.generation) return reject('精灵或服务已变更，请重新选择。')
     manual(entry)

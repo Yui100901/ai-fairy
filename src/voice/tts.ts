@@ -36,7 +36,7 @@ export interface Service {
   emotions?: Record<string, string>
   minSpeed?: number
   maxSpeed?: number // 显示名 => 实际值，params 存实际值
-  credential?: string // 原生生成的不透明引用，前端原样带回或删除，不能自己填写
+  credential?: string // 仅标记已配置，实际引用由原生端保管
 }
 export interface TtsConfig {
   revision: number
@@ -58,6 +58,7 @@ export interface PreviewRequest {
   change?: Change
 }
 export interface Request {
+  chatVersions?: [number, number, number]
   line?: { libraryId: string; id: string }
   params: Required<Params>
   requestId: string

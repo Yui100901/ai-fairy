@@ -9,7 +9,7 @@ mod worker;
 pub(crate) use worker::run_if_requested;
 
 use crate::core::Profiles;
-use ai_fairy::session::{Fault, Request};
+use ai_fairy::session::{Fault, Request, Sessions, Target};
 use serde::Serialize;
 use std::{
     path::PathBuf,
@@ -35,6 +35,17 @@ fn reason(fault: Fault) -> &'static str {
         Fault::Stale => "stale",
         Fault::Busy => "busy",
         _ => "failed",
+    }
+}
+
+// Address and offline draft recordings have no sending authority. A real
+// conversation uses exactly the same binding checks as keyboard input.
+fn matches_recording(window: &WebviewWindow, target: &Target) -> bool {
+    let profiles = window.state::<Profiles>();
+    if target.recording_only() {
+        target.direct.is_none() && profiles.matches_target(target)
+    } else {
+        window.state::<Sessions>().accepts_recording(target) && profiles.matches_chat_target(target)
     }
 }
 
@@ -281,7 +292,7 @@ pub(crate) fn begin_voice(
     if package::info().is_none() {
         return Err("unsupported");
     }
-    if !window.state::<Profiles>().matches_target(&request.target) {
+    if !matches_recording(&window, &request.target) {
         return Err("stale");
     }
     let mut state = voice.lock();
@@ -299,7 +310,7 @@ pub(crate) fn arm_voice(
     request: Request,
 ) -> Result<()> {
     main_only(&window)?;
-    if !window.state::<Profiles>().matches_target(&request.target) {
+    if !matches_recording(&window, &request.target) {
         voice.lock().stop(Some(&request));
         return Err("stale");
     }
@@ -333,8 +344,7 @@ pub(crate) async fn transcribe_voice(
     let (owner, cancel) = voice.lock().start(Some(id))?;
     let _finish = Finish(&voice);
     let target = owner.ok_or("stale")?.target;
-    let profiles = window.state::<Profiles>();
-    if !profiles.matches_target(&target) {
+    if !matches_recording(&window, &target) {
         return Err("stale");
     }
     let InvokeBody::Raw(bytes) = request.body() else {
@@ -343,7 +353,7 @@ pub(crate) async fn transcribe_voice(
     let text = worker::run(&storage::active(&voice.root), bytes, cancel)
         .await
         .map_err(reason)?;
-    if !profiles.matches_target(&target) {
+    if !matches_recording(&window, &target) {
         return Err("stale");
     }
     if voice.lock().job.as_ref().is_none_or(|j| j.cancel.is_none()) {
@@ -359,6 +369,8 @@ mod tests {
     fn pet(id: &str) -> Request {
         Request {
             target: Target {
+                session_id: None,
+                direct: None,
                 pet_id: id.into(),
                 runtime: if id == "codex" {
                     Runtime::Codex
