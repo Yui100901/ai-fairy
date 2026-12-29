@@ -1,8 +1,8 @@
 import type { ActionId, CompositeAction } from '../appearance/actionProtocol'
 import { type CatalogItem, type CatalogSnapshot, type SourceKind } from '../appearance/catalog'
-import { actionName, shortcutIds, type Shortcut } from '../pet/Play'
+import { shortcutCatalog, type Shortcut } from '../pet/shortcutCatalog'
 import type { Profile } from '../profiles/model'
-import { stories } from './duets'
+import { storyCatalog } from './duets'
 import type { Support } from './inspectDemo'
 import { starMail } from './score'
 
@@ -23,7 +23,7 @@ function host(id: string, label: string, slots: number, max: number, controller:
   return { key: 'host/' + id, label, slots, max, controller, tags, kind: 'controller', source: 'builtin' }
 }
 export const registered = [
-  ...shortcutIds.map(id => host('toy-' + id, actionName(id), 1, 3, { kind: 'toy', id }, ['基础', '快捷'])),
+  ...shortcutCatalog.map(row => host(row.id, row.name, row.slots, 3, { kind: 'toy', id: row.key }, ['基础', '快捷'])),
   host('quota', '模拟低额', 1, 3, { kind: 'quota' }, ['额度', '提醒', '恢复']),
   host('sling', '抛纸团', 1, 1, { kind: 'sling' }, ['投掷', '小游戏']),
   host('pass', '传纸团', 2, 2, { kind: 'pass' }, ['传球', '双宠']),
@@ -32,9 +32,16 @@ export const registered = [
   host('comfort', '安慰', 2, 2, { kind: 'comfort' }, ['鼓励', '双宠']),
   host('gather', '叫大家过来', 2, 3, { kind: 'gather' }, ['聚会', '多人']),
   host('work', '工作状态模拟', 1, 3, { kind: 'work' }, ['思考', '忙碌', '等待', '完成', '失败']),
-  ...stories.map(([title, a, b], story) =>
-    host('story-' + a + '-' + b, title, 2, 2, { kind: 'duet', story }, ['小剧场', '双宠', '短剧'])),
+  ...storyCatalog.map((row, story) =>
+    host(row.id, row.name, row.slots, row.slots, { kind: 'duet', story }, ['小剧场', '双宠', '短剧'])),
 ]
+// Translate only old, locally registered controller IDs. A published
+// library that happens to use the same text remains in its own namespace.
+const aliases = new Map<string, string>()
+for (const row of shortcutCatalog) aliases.set('host/toy-' + row.key, 'host/' + row.id)
+for (const { id, story: [, a, b] } of storyCatalog) aliases.set('host/story-' + a + '-' + b, 'host/' + id)
+export function favoriteKey(key: string) { return aliases.get(key) ?? key }
+
 export const mail = starMail.composites.filter(c => c.entries.includes('demo')).map((c): DemoEntry => ({
   key: 'starmail/' + c.id, label: c.name, slots: c.slots, max: c.slots,
   tags: ['星邮局', ...c.tags], mail: c, source: 'builtin', kind: 'composite',
@@ -93,7 +100,7 @@ export function demoQuery(snapshot: CatalogSnapshot, q: Query) {
   return [...entries.values()].flatMap(e => {
     if (f.kind && f.kind !== e.kind || f.count && !fits(e, Number(f.count)) || f.source && f.source !== e.source ||
       f.favorite && !q.favorites.has(e.key)) return []
-    const haystack = [e.label, ...e.tags, e.item?.actionId, e.item?.sourceId, sources[e.source], kinds[e.kind]]
+    const haystack = [e.label, e.key, ...e.tags, e.item?.actionId, e.item?.sourceId, sources[e.source], kinds[e.kind]]
     if (needle && !haystack.join(' ').toLocaleLowerCase().includes(needle)) return []
     const support = q.checked.get(e.key) ?? estimate(e, q)
     if (f.support && f.support !== support) return []

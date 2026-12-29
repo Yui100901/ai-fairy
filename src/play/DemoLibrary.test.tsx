@@ -44,6 +44,21 @@ const search = (value: string) => fireEvent.change(screen.getByRole('searchbox')
 const button = (name: string) => screen.getByRole('button', { name })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); stage.mockReset(); localStorage.clear() })
 
+it('recognizes old favorites after reload and stores each canonical controller only once', async () => {
+  mock()
+  const store = 'ai-fairy:favorite-demos:v1'
+  localStorage.setItem(store, JSON.stringify(['host/toy-ball', 'host/shortcut:ball', 'host/story-duet-give-duet-open',
+    'published/independent/shortcut:ball']))
+  render(<Library />)
+  await act(async () => {})
+  search('shortcut:ball')
+  expect(button('收藏抛球').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(button('收藏抛球'))
+  search('story:give-open')
+  expect(button('收藏包裹到了').getAttribute('aria-pressed')).toBe('true')
+  expect(JSON.parse(localStorage.getItem(store)!)).toEqual(['host/story:give-open', 'published/independent/shortcut:ball'])
+})
+
 it('lists published demo entries once, filters by metadata, remembers favorites and removes a rule-only update', async () => {
   const { query, read, change, release } = mock()
   const ui = render(<Library />)
@@ -62,6 +77,32 @@ it('lists published demo entries once, filters by metadata, remembers favorites 
   expect(screen.queryByRole('button', { name: ear.name })).toBeNull()
   ui.unmount()
   expect(release).toHaveBeenCalledOnce()
+})
+
+it('keeps a read-only snapshot until a retry reaches the notified revision', async () => {
+  const { query, read, change } = mock()
+  render(<Library />)
+  await act(async () => {})
+  search('摇耳朵')
+  expect((button('摇耳朵') as HTMLButtonElement).disabled).toBe(false)
+  query.mockRejectedValueOnce(new Error('private diagnostic'))
+  await act(async () => change())
+  expect(screen.getByRole('alert').textContent).toContain('仅供查看')
+  expect(screen.queryByText(/private diagnostic/)).toBeNull()
+  expect((button('摇耳朵') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(button('摇耳朵'))
+  expect(read).not.toHaveBeenCalled()
+  // A late but valid response to a manual retry still predates the change.
+  await act(async () => { fireEvent.click(button('刷新目录')) })
+  expect((button('摇耳朵') as HTMLButtonElement).disabled).toBe(true)
+  search('击掌')
+  expect((button('击掌') as HTMLButtonElement).disabled).toBe(false)
+  query.mockResolvedValue({ revision: 11, items: [] })
+  await act(async () => { fireEvent.click(button('刷新目录')) })
+  search('摇耳朵')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('button', { name: '摇耳朵' })).toBeNull()
+  expect(stage).not.toHaveBeenCalled()
 })
 
 it('retains search and keyboard focus on return and requires fresh authorization at start', async () => {
@@ -119,6 +160,8 @@ it('discards an old query after a wardrobe change and maps all registered games 
   query.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
   query.mockResolvedValue({ revision: 12, items: [] })
   const ui = render(<Library />)
+  await act(async () => {})
+  expect(query).toHaveBeenCalledOnce()
   ui.rerender(<Library pets={cast.map(p => ({ ...p, packId: 'new' }))} />)
   await act(async () => settle(snapshot))
   search('摇耳朵')

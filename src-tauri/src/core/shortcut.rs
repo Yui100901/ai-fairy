@@ -5,6 +5,15 @@ use crate::packs::{catalog::ActionItem, Packs};
 use serde::{Deserialize, Deserializer};
 use tauri::{State, WebviewWindow};
 
+pub(super) fn builtin<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let key = String::deserialize(d)?;
+    if ai_fairy::actions::is_shortcut(&key) {
+        Ok(key)
+    } else {
+        Err(serde::de::Error::custom("未知快捷动作"))
+    }
+}
+
 pub(super) fn reference<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let name = String::deserialize(d)?;
     crate::packs::catalog::action_reference(&name).map_err(serde::de::Error::custom)?;
@@ -60,6 +69,26 @@ mod tests {
     use crate::core::{Config, PetId};
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn registered_legacy_shortcuts_round_trip_without_library_permissions() {
+        let items = serde_json::json!([
+            "ball", "snack", "sleep", "head", "spin", "jump", "heart", "bubble", "star"
+        ]);
+        let stored: Vec<Shortcut> = serde_json::from_value(items.clone()).unwrap();
+        assert!(stored.iter().all(|s| matches!(s, Shortcut::Builtin(_))));
+        assert_eq!(serde_json::to_value(&stored).unwrap(), items);
+        assert_eq!(crate::core::default_shortcuts(), &stored[..3]);
+        for invalid in [
+            "shortcut:head",
+            "ball ",
+            "duet-open",
+            "__proto__",
+            "unknown",
+        ] {
+            assert!(serde_json::from_value::<Shortcut>(serde_json::json!(invalid)).is_err());
+        }
+    }
 
     #[test]
     fn custom_shortcut_survives_reopening_but_is_not_visible_to_other_owners() {

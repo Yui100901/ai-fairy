@@ -106,23 +106,16 @@ pub(crate) enum Mode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(untagged)]
 enum Shortcut {
-    Ball,
-    Snack,
-    Sleep,
-    Head,
-    Spin,
-    Jump,
-    Heart,
-    Bubble,
-    Star,
-    #[serde(untagged)]
+    Builtin(#[serde(deserialize_with = "shortcut::builtin")] String),
     Library(#[serde(deserialize_with = "shortcut::reference")] String),
 }
 
 fn default_shortcuts() -> Vec<Shortcut> {
-    vec![Shortcut::Ball, Shortcut::Snack, Shortcut::Sleep]
+    ai_fairy::actions::default_shortcuts()
+        .map(|key| Shortcut::Builtin(key.to_owned()))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
