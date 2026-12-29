@@ -458,6 +458,11 @@ impl Manifest {
 
 pub mod archive;
 pub mod content;
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
+pub mod platform;
 #[cfg(windows)]
 pub mod windows;
 

@@ -5,6 +5,7 @@ import { drawFairy } from '../appearance/drawFairy'
 import type { Work } from '../studio/model'
 import { ModelConsent, modelReady, type ModelTerms } from './ModelConsent'
 import type { IconChoice, Phase, Preview, Saved, Selection, SoloApi, Template } from './export'
+import { destination, signatureLabel } from './platform'
 import './export.css'
 
 type Source = Pick<Work, 'id' | 'name' | 'appearance' | 'packId'> & { modelSettings?: Work['modelSettings'] | null }
@@ -13,12 +14,14 @@ const stages = { preparing: '正在准备', writing: '正在写入', checking: '
 const options = { lines: '台词', audio: '原音', persona: '公开人设', behavior: '行为规则' } as const
 const bytes = (n: number) => n >= 1024 ** 2 ? (n / 1024 ** 2).toFixed(2) + ' MiB' : Math.ceil(n / 1024) + ' KiB'
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error)
-const dependency = 'Windows x64 · 需要 WebView2 运行时'
-function fields(input: Selection) {
+function fields(input: Selection, template?: Template) {
+  const target = destination(template)
+  if (template && !target) return '该模板的系统或处理器架构暂不支持导出。'
   const { program, nickname, edition } = input
   if (!program.trim() || !nickname.trim() || !edition.trim()) return '请填写程序名、昵称与版本。'
-  if (program.trim() !== program || program.endsWith('.') || /[\\/:*?"<>|]/.test(program) || /\.exe$/i.test(program)) {
-    return '请输入有效程序名，去掉路径、特殊符号和 .exe 后缀。'
+  if (program.trim() !== program || program.startsWith('.') || program.endsWith('.') || /[\\/:*?"<>|\u202d\u202e]/.test(program) ||
+      target && program.toLowerCase().endsWith(target.suffix.toLowerCase())) {
+    return '请输入有效程序名，去掉路径、特殊符号和文件后缀。'
   }
   if (nickname.trim() !== nickname || nickname.includes('://') || /[\\<>]/.test(nickname)) {
     return '昵称不能包含链接、尖括号或首尾空格。'
@@ -65,6 +68,7 @@ export function ExportProgram({ api, item, kind, dirty, disabled }: Entry) {
 }
 
 function Inspect({ preview, template }: { preview: Preview; template: Template }) {
+  const target = destination(template)
   const { report, manifest, modules } = preview
   const { pet, files, credits } = manifest
   const media = files.filter(f => f.kind !== 'json' && f.key !== manifest.icon)
@@ -84,7 +88,7 @@ function Inspect({ preview, template }: { preview: Preview; template: Template }
     </details>}
     <ul>{preview.excluded.map(line => <li key={line}>{line}</li>)}</ul>
     {report.missingOptional.includes('systemVoice') && <p className="solo-warning">此模板未接入语音合成。需要合成的台词仍可显示文字，按策略回退到原音。</p>}
-    <p>{dependency}。单个 EXE，未数字签名，系统可能提示未知发布者。</p>
+    <p>{target?.dependency}。{target?.review}</p>
   </section>
 }
 
@@ -110,7 +114,8 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
   const [useSaved, setUseSaved] = useState(!dirty)
   const [confirmed, setConfirmed] = useState(false)
   const reviewed = terms !== undefined && (!terms || modelReady(terms, input.model))
-  const invalid = fields(input)
+  const target = destination(template)
+  const invalid = fields(input, template)
   const busy = phase !== undefined && phase !== 'cancelled'
   const clear = () => { setPreview(undefined); setProblem(''); setConfirmed(false); setPhase(undefined) }
   const patch = (changes: Partial<Selection>) => { clear(); setInput(old => ({ ...old, ...changes })) }
@@ -186,15 +191,15 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
     <div className="solo-details">
       {saved ? <>
         <h3>已生成 {preview?.fileName}</h3><p>{saved.path}</p>
-        <p>{bytes(saved.bytes)} · {saved.signed ? '已签名' : '未签名'} · {dependency}</p>
-        <p>复制这一个文件即可。程序未自动启动。</p>
+        <p>{bytes(saved.bytes)} · {signatureLabel(saved)} · {target?.dependency}</p>
+        <p>{target?.share}程序未自动启动。</p>
         <button onClick={() => void api.reveal().catch(error => setProblem(reason(error)))}>打开所在目录</button>
       </> : <>
         {step === 1 && <>
           <div className="solo-origin">
             <Fairy target="solo-export" appearance={item.appearance} packId={item.packId} modelSettings={item.modelSettings ?? undefined} size={94} pose="idle" still />
             <div><strong>{kind === 'work' ? '已保存作品' : '当前精灵'} · {item.name}</strong><p>{item.id}</p>
-              <small>只包含一个永久身份。{dependency}</small></div>
+              <small>只包含一个永久身份。{target?.dependency}</small></div>
           </div>
           {dirty && <label><input type="checkbox" checked={useSaved} onChange={e => { clear(); setUseSaved(e.target.checked) }} />
             仅使用上次保存的版本，不含当前草稿</label>}
@@ -203,7 +208,7 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
             <label>精灵昵称<input value={input.nickname} required maxLength={12} onChange={e => patch({ nickname: e.target.value })} /></label>
             <label>版本<input value={input.edition} required placeholder="1.0.0" onChange={e => patch({ edition: e.target.value })} /></label>
           </div>
-          <p>文件名 · {input.program}.exe</p>
+          {target && <p>文件名 · {input.program}{target.suffix}</p>}
           {terms && <ModelConsent terms={terms} value={input.model} update={model => patch({ model })} />}
           <fieldset disabled={loading || !template}><legend>程序图标</legend>
             <div className="solo-choices">
@@ -237,7 +242,7 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
           <p>接收方看到的昵称为「{preview.manifest.pet.name}」。现有精灵和会话继续运行。</p>
           <p>选择输出目录，已有同名文件会保留。可另选目录或返回修改程序名。</p>
           <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />
-            我已核对公开内容、分发许可、未签名提示和功能降级。</label>
+            我已核对公开内容、分发许可、签名提示和功能降级。</label>
           {phase && <p role="status">{phase === 'choosing' ? '请选择保存位置' : phase === 'cancel' ? '正在取消' :
             phase === 'cancelled' ? '已取消导出' : stages[phase]}</p>}
         </>}
