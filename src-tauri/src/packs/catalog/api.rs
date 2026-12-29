@@ -2,7 +2,10 @@
 //! paths never cross the renderer boundary.
 use super::{
     compiler::{Use, View},
-    shelf::{AuthorData, Review, Shelf},
+    shelf::{
+        author::{Binding, Document},
+        AuthorData, Review, Shelf,
+    },
     CatalogFilter, Library,
 };
 use crate::packs::{main_only, Packs, BUSY, EXPIRED};
@@ -159,9 +162,17 @@ pub(crate) fn save_action_draft(
     window: WebviewWindow,
     packs: State<'_, Packs>,
     library: Library,
-) -> Result<(), String> {
+    bindings: Option<Vec<Binding>>,
+    expected: Option<String>,
+) -> Result<String, String> {
     main_only(window.label())?;
-    packs.shelf()?.draft(library)
+    packs.shelf()?.save_document(
+        Document {
+            library,
+            bindings: bindings.unwrap_or_default(),
+        },
+        expected.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -170,9 +181,12 @@ pub(crate) fn validate_action_library(
     packs: State<'_, Packs>,
     id: String,
     profiles: State<'_, crate::core::Profiles>,
+    expected: Option<String>,
 ) -> Result<Review, String> {
     main_only(window.label())?;
-    let mut review = packs.shelf()?.validate(&id)?;
+    let mut review = packs
+        .shelf()?
+        .validate_document(&id, &packs, expected.as_deref())?;
     review.affected.extend(profiles.action_users(&id)?);
     Ok(review)
 }

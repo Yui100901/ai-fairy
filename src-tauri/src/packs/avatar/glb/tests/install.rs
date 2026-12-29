@@ -7,6 +7,19 @@ use serde_json::{json, Value};
 use std::fs;
 use tempfile::tempdir;
 
+impl Packs {
+    pub(in crate::packs) fn fixture_action_model(&self) -> String {
+        let source = tempdir().unwrap();
+        let file = source.path().join("actor.glb");
+        let (mut doc, mut bin) = triangle();
+        add_motion(&mut doc, &mut bin);
+        fs::write(&file, encode(&doc.to_string(), &bin)).unwrap();
+        let id = self.stage(&file, Kind::Model).unwrap().info.pack_id;
+        self.finish(&id, true).unwrap();
+        id
+    }
+}
+
 #[test]
 fn standalone_app_owned_model_has_no_2d_assets_and_never_grants_sibling_access() {
     let home = tempdir().unwrap();

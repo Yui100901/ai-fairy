@@ -7,6 +7,7 @@ use crate::packs::actions::{Atom, Composite, Rule};
 pub(super) struct Source {
     pub kind: &'static str,
     pub library: Library,
+    pub bindings: Vec<shelf::author::Binding>,
 }
 pub(super) type Sources = BTreeMap<String, Source>;
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -143,6 +144,16 @@ fn include(
 fn link(id: &str, sources: &Sources, out: &mut Compiled) -> Result<(), String> {
     let source = &sources[id];
     let lib = &source.library;
+    for binding in &source.bindings {
+        out.reverse
+            .entry(format!("{}:{}", binding.appearance_id, binding.action_id))
+            .or_default()
+            .insert(Use {
+                kind: "work".into(),
+                owner: id.into(),
+                id: binding.action_id.clone(),
+            });
+    }
     let refs = references(lib);
     let mut disabled = BTreeMap::new();
     let mut origins = BTreeMap::new();

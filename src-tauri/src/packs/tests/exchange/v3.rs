@@ -63,6 +63,20 @@ fn standalone_2d_plan_pins_an_installed_custom_sheet_without_reopening_author_me
         .is_err());
 }
 
+impl Packs {
+    pub(in crate::packs) fn fixture_action_strip(&self) -> String {
+        let source = tempdir().unwrap();
+        custom(source.path());
+        let id = self
+            .stage(source.path(), Kind::Folder)
+            .unwrap()
+            .info
+            .pack_id;
+        self.finish(&id, true).unwrap();
+        id
+    }
+}
+
 #[test]
 fn roundtrip_keeps_custom_only_sheet_and_public_key() {
     let src = tempdir().unwrap();
