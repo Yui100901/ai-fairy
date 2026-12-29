@@ -17,6 +17,7 @@ use super::{
     spec::{PackSpec, Source},
     Kind, Region,
 };
+pub(super) use manifest::safe;
 use manifest::{info, text};
 pub(super) use manifest::{metadata, unique_json};
 use media::Media;

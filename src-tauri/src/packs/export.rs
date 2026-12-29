@@ -331,7 +331,7 @@ impl Packs {
         Ok(())
     }
 
-    fn publish(
+    pub(super) fn publish(
         &self,
         destination: &Path,
         label: &str,

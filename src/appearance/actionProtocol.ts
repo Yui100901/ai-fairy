@@ -50,7 +50,9 @@ export interface ActionRule {
   id: ActionId; name: string; entries: EntryPoint[]; event: string
   action: ActionId; priority?: number
 }
+export interface ActionDependency { sourceId: string; major: number; actions: ActionId[] }
 export interface ActionLibrary {
+  major?: number; dependencies?: ActionDependency[]; hidden?: ActionId[]
   format: typeof ACTION_LIBRARY_FORMAT; version: typeof ACTION_LIBRARY_VERSION
   id: string; revision: number; atoms: AtomicAction[]
   composites: CompositeAction[]; rules: ActionRule[]
@@ -104,7 +106,7 @@ function strings(value: unknown, path: string, out: ActionDiagnostic[], max: num
 export function validateActionLibrary(input: unknown): ActionValidation {
   const diagnostics: ActionDiagnostic[] = []
   if (!object(input)) return { ok: false, diagnostics: [{ code: 'not-object', path: '$', message: '动作库必须是对象' }] }
-  keys(input, ['format', 'version', 'id', 'revision', 'atoms', 'composites', 'rules'], '$', diagnostics)
+  keys(input, ['format', 'version', 'id', 'revision', 'atoms', 'composites', 'rules', 'major', 'dependencies', 'hidden'], '$', diagnostics)
   if (input.format !== ACTION_LIBRARY_FORMAT) issue(diagnostics, 'invalid-format', '$.format', '动作库格式不匹配')
   if (input.version !== ACTION_LIBRARY_VERSION) issue(diagnostics, 'unsupported-version', '$.version', '只支持动作库 v1')
   if (!string(input.id) || !/^[a-z][a-z0-9_-]{0,31}$/.test(input.id)) issue(diagnostics, 'invalid-library-id', '$.id', '动作库 ID 不合法')
@@ -116,6 +118,25 @@ export function validateActionLibrary(input: unknown): ActionValidation {
   if (!array(input.composites) || composites.length > LIMITS.composites) issue(diagnostics, 'limit', '$.composites', '组合动作数量超限')
   if (!array(input.rules) || rules.length > LIMITS.rules) issue(diagnostics, 'limit', '$.rules', '规则数量超限')
   const all = new Set<string>()
+  if (input.major !== undefined) boundedInt(input.major, 1, 0xffffffff, '$.major', diagnostics)
+  const sources = new Set<string>()
+  if (input.dependencies !== undefined) {
+    if (!array(input.dependencies) || input.dependencies.length > 32) issue(diagnostics, 'limit', '$.dependencies', '依赖超过 32 个来源')
+    else input.dependencies.forEach((dep, index) => {
+      const path = '$.dependencies[' + index + ']'
+      if (!object(dep)) { issue(diagnostics, 'invalid-dependency', path, '依赖必须是对象'); return }
+      keys(dep, ['sourceId', 'major', 'actions'], path, diagnostics)
+      if (!string(dep.sourceId) || !/^[a-z][a-z0-9_-]{0,31}$/.test(dep.sourceId) || sources.has(dep.sourceId) || dep.sourceId === input.id) {
+        issue(diagnostics, 'invalid-dependency', path, '依赖来源无效、重复或自引用')
+      } else sources.add(dep.sourceId)
+      boundedInt(dep.major, 1, 0xffffffff, path + '.major', diagnostics)
+      if (!array(dep.actions) || !dep.actions.length || dep.actions.length > 256) issue(diagnostics, 'invalid-dependency', path, '需声明所用动作')
+      else for (const action of dep.actions) if (id(action, path + '.actions', diagnostics)) {
+        if (all.has(action)) issue(diagnostics, 'invalid-dependency', path, '依赖动作重复')
+        all.add(action)
+      }
+    })
+  }
   const references = new Map<string, string[]>()
   for (const [index, raw] of atoms.entries()) {
     const path = `$.atoms[${index}]`
@@ -232,6 +253,10 @@ export function validateActionLibrary(input: unknown): ActionValidation {
     if (raw.priority !== undefined) boundedInt(raw.priority, -1000, 1000, path + '.priority', diagnostics)
     if (!id(raw.action, path + '.action', diagnostics)) continue
     const list = references.get(raw.id as string) ?? []; list.push(raw.action); references.set(raw.id as string, list)
+  }
+  if (input.hidden !== undefined && (!array(input.hidden) ||
+    input.hidden.some(key => !string(key) || !all.has(key)) || new Set(input.hidden).size !== input.hidden.length)) {
+    issue(diagnostics, 'invalid-hidden', '$.hidden', '隐藏的动作编号不存在或重复')
   }
   for (const [source, targets] of references) {
     for (const target of targets) if (!all.has(target)) issue(diagnostics, 'unknown-reference', `$.actions[${source}]`, `引用的动作不存在：${target}`)

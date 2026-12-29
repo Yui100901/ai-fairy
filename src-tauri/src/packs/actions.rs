@@ -31,9 +31,26 @@ pub struct Library {
     pub version: u32,
     pub id: String,
     pub revision: u64,
+    #[serde(default = "initial_major")]
+    pub major: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<Requirement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
     pub atoms: Vec<Atom>,
     pub composites: Vec<Composite>,
     pub rules: Vec<Rule>,
+}
+
+fn initial_major() -> u32 {
+    1
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Requirement {
+    pub source_id: String,
+    pub major: u32,
+    pub actions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -269,7 +286,43 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
         diagnostic(&mut diagnostics, "limit", "$.rules", "规则数量超限");
     }
 
+    if library.revision > 9_007_199_254_740_991 || library.major == 0 {
+        diagnostic(
+            &mut diagnostics,
+            "invalid-version",
+            "$.revision",
+            "版本号或修订号无效",
+        );
+    }
     let mut ids = BTreeSet::new();
+    let mut sources = BTreeSet::new();
+    if library.dependencies.len() > 32 {
+        diagnostic(
+            &mut diagnostics,
+            "limit",
+            "$.dependencies",
+            "依赖超过 32 个来源",
+        )
+    }
+    for (i, dep) in library.dependencies.iter().enumerate() {
+        if !valid_segment(&dep.source_id)
+            || dep.source_id == library.id
+            || dep.major == 0
+            || !sources.insert(&dep.source_id)
+            || !(1..=256).contains(&dep.actions.len())
+            || dep
+                .actions
+                .iter()
+                .any(|id| !valid_id(id) || !ids.insert(id.clone()))
+        {
+            diagnostic(
+                &mut diagnostics,
+                "invalid-dependency",
+                format!("$.dependencies[{i}]"),
+                "依赖来源或动作 ID 无效、重复或自引用",
+            )
+        }
+    }
     let mut references = BTreeMap::new();
     for (index, atom) in library.atoms.iter().enumerate() {
         let path = format!("$.atoms[{index}]");
@@ -675,6 +728,19 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
             );
         }
         add_reference(&mut references, &rule.id, Some(&rule.action));
+    }
+    let mut hidden = BTreeSet::new();
+    if library
+        .hidden
+        .iter()
+        .any(|id| !ids.contains(id) || !hidden.insert(id))
+    {
+        diagnostic(
+            &mut diagnostics,
+            "invalid-hidden",
+            "$.hidden",
+            "隐藏的动作编号不存在或重复",
+        );
     }
     for (source, targets) in &references {
         for target in targets {

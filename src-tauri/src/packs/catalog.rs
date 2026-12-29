@@ -13,6 +13,11 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub(crate) mod api;
+mod compiler;
+mod shelf;
+pub(super) use shelf::Shelf;
+
 const CATALOG_FILE: &str = "catalog.json";
 const SNAPSHOTS_DIR: &str = "snapshots";
 
@@ -42,9 +47,10 @@ pub(crate) struct CatalogEntry {
     pub kind: String,
     pub name: String,
     pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
     pub slots: u8,
     pub entries: Vec<String>,
-    pub dependencies: Vec<Dependency>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -56,8 +62,10 @@ struct CatalogSnapshot {
     dependency_fingerprint: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CatalogFilter {
+    pub event: Option<String>,
     pub source_id: Option<String>,
     pub action_id: Option<String>,
     pub entry: Option<String>,
@@ -75,11 +83,13 @@ pub(crate) struct CatalogQuery {
 #[derive(Debug, Default)]
 pub(crate) struct ActionCatalog {
     published: BTreeMap<String, CatalogSnapshot>,
+    #[cfg(test)]
     history: BTreeMap<String, BTreeMap<u64, CatalogSnapshot>>,
     compiled: BTreeMap<String, Vec<CatalogEntry>>,
 }
 
 impl ActionCatalog {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -116,13 +126,6 @@ impl ActionCatalog {
             }
         }
         let dependency_fingerprint = dependency_fingerprint(&dependencies)?;
-        let entries = entries(&source, &library, dependencies.clone());
-        let snapshot = CatalogSnapshot {
-            source: source.clone(),
-            revision: library.revision,
-            entries: entries.clone(),
-            dependency_fingerprint: dependency_fingerprint.clone(),
-        };
         let cache_key = format!(
             "{}:{}:{}:{}",
             actions::VERSION,
@@ -130,7 +133,18 @@ impl ActionCatalog {
             source.content_sha256,
             dependency_fingerprint
         );
-        self.compiled.insert(cache_key, entries);
+        let entries = self
+            .compiled
+            .entry(cache_key)
+            .or_insert_with(|| entries(&source, &library))
+            .clone();
+        let snapshot = CatalogSnapshot {
+            source: source.clone(),
+            revision: library.revision,
+            entries,
+            dependency_fingerprint,
+        };
+        #[cfg(test)]
         self.history
             .entry(source_id.to_owned())
             .or_default()
@@ -139,6 +153,7 @@ impl ActionCatalog {
         Ok(self.query(CatalogFilter::default()))
     }
 
+    #[cfg(test)]
     pub(crate) fn rollback(
         &mut self,
         source_id: &str,
@@ -158,7 +173,7 @@ impl ActionCatalog {
         let mut entries = self
             .published
             .values()
-            .flat_map(|snapshot| snapshot.entries.iter().cloned())
+            .flat_map(|snapshot| snapshot.entries.iter())
             .filter(|entry| {
                 filter
                     .source_id
@@ -183,7 +198,14 @@ impl ActionCatalog {
                     .as_deref()
                     .is_none_or(|value| entry.tags.iter().any(|item| item == value))
             })
+            .filter(|entry| {
+                filter
+                    .event
+                    .as_ref()
+                    .is_none_or(|event| entry.event.as_ref() == Some(event))
+            })
             .filter(|entry| filter.slots.is_none_or(|value| entry.slots == value))
+            .cloned()
             .collect::<Vec<_>>();
         entries.sort_by(|left, right| left.key.cmp(&right.key));
         CatalogQuery {
@@ -197,6 +219,7 @@ impl ActionCatalog {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn published_revision(&self, source_id: &str) -> Option<u64> {
         self.published.get(source_id).map(|item| item.revision)
     }
@@ -212,14 +235,9 @@ impl CatalogDisk {
     }
 
     pub(crate) fn read(&self, path: &Path) -> Result<Vec<u8>, String> {
-        let metadata = fs::symlink_metadata(path).map_err(|_| "无法读取动作库".to_owned())?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err("动作库路径必须是普通文件".into());
-        }
-        fs::read(path).map_err(|_| "无法读取动作库".into())
+        super::decode::bytes(path, super::MAX_JSON)
     }
-
-    pub(crate) fn publish(
+    fn write_snapshot(
         &self,
         source_id: &str,
         bytes: &[u8],
@@ -242,64 +260,58 @@ impl CatalogDisk {
         } else {
             atomic_write(&snapshot, bytes)?;
         }
-        let index = self.root.join(CATALOG_FILE);
-        let mut pointers = if index.exists() {
-            serde_json::from_slice::<BTreeMap<String, u64>>(&self.read(&index)?)
-                .map_err(|_| "目录索引损坏".to_owned())?
-        } else {
-            BTreeMap::new()
-        };
-        pointers.insert(source_id.to_owned(), revision);
-        let encoded =
-            serde_json::to_vec_pretty(&pointers).map_err(|_| "无法编码目录索引".to_owned())?;
-        atomic_write(&index, &encoded)?;
         Ok(snapshot)
     }
 }
 
-fn entries(
-    source: &SourceRef,
-    library: &Library,
-    dependencies: Vec<Dependency>,
-) -> Vec<CatalogEntry> {
+fn entries(source: &SourceRef, library: &Library) -> Vec<CatalogEntry> {
     let mut entries = Vec::new();
     for atom in &library.atoms {
+        if library.hidden.contains(&atom.id) {
+            continue;
+        }
         entries.push(CatalogEntry {
             key: format!("{}:{}", source.source_id, atom.id),
             source: source.clone(),
             action_id: atom.id.clone(),
             kind: "atom".into(),
+            event: None,
             name: atom.name.clone(),
             tags: atom.tags.clone(),
             slots: atom.required_slots.unwrap_or(1),
             entries: atom.entries.clone(),
-            dependencies: dependencies.clone(),
         });
     }
     for composite in &library.composites {
+        if library.hidden.contains(&composite.id) {
+            continue;
+        }
         entries.push(CatalogEntry {
             key: format!("{}:{}", source.source_id, composite.id),
             source: source.clone(),
             action_id: composite.id.clone(),
             kind: "composite".into(),
+            event: None,
             name: composite.name.clone(),
             tags: composite.tags.clone(),
             slots: composite.slots,
             entries: composite.entries.clone(),
-            dependencies: dependencies.clone(),
         });
     }
     for rule in &library.rules {
+        if library.hidden.contains(&rule.id) {
+            continue;
+        }
         entries.push(CatalogEntry {
             key: format!("{}:{}", source.source_id, rule.id),
             source: source.clone(),
             action_id: rule.id.clone(),
             kind: "rule".into(),
+            event: Some(rule.event.clone()),
             name: rule.name.clone(),
             tags: vec!["rule".into()],
             slots: 1,
             entries: rule.entries.clone(),
-            dependencies: dependencies.clone(),
         });
     }
     entries
@@ -344,7 +356,9 @@ fn valid_source_id(value: &str) -> Result<(), String> {
         || value.starts_with('.')
         || value.ends_with('.')
         || !value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
+            byte.is_ascii_alphabetic()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'-' | b'_' | b'.')
         })
     {
         return Err("动作来源 ID 不合法".into());
@@ -419,20 +433,13 @@ mod tests {
     }
 
     #[test]
-    fn writes_pointer_and_snapshot_atomically() {
+    fn writes_immutable_snapshot() {
         let dir = tempdir().unwrap();
         let disk = CatalogDisk::new(dir.path().to_owned());
         let bytes = include_bytes!("../../../schemas/ai-fairy-actions-v1.sample.json");
-        let pointer = disk.publish("builtin", bytes, 1).unwrap();
+        let pointer = disk.write_snapshot("builtin", bytes, 1).unwrap();
         assert_eq!(disk.read(&pointer).unwrap(), bytes);
         assert!(dir.path().join("snapshots/builtin/1.json").is_file());
-        assert_eq!(
-            serde_json::from_slice::<BTreeMap<String, u64>>(
-                &disk.read(&dir.path().join(CATALOG_FILE)).unwrap()
-            )
-            .unwrap()["builtin"],
-            1
-        );
     }
 
     #[test]
@@ -440,12 +447,12 @@ mod tests {
         let dir = tempdir().unwrap();
         let disk = CatalogDisk::new(dir.path().to_owned());
         for key in ["..", ".", "a.", "../b"] {
-            assert!(disk.publish(key, b"x", 1).is_err());
+            assert!(disk.write_snapshot(key, b"x", 1).is_err());
         }
-        let first = disk.publish("test", b"first", 1).unwrap();
-        assert!(disk.publish("test", b"second", 1).is_err());
+        let first = disk.write_snapshot("test", b"first", 1).unwrap();
+        assert!(disk.write_snapshot("test", b"second", 1).is_err());
         assert_eq!(disk.read(&first).unwrap(), b"first");
-        let second = disk.publish("test", b"second", 2).unwrap();
+        let second = disk.write_snapshot("test", b"second", 2).unwrap();
         assert_ne!(first, second);
         assert_eq!(disk.read(&first).unwrap(), b"first");
         assert_eq!(disk.read(&second).unwrap(), b"second");
