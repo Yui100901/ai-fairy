@@ -78,7 +78,12 @@ fn read_only_builtin_and_independent_entry_revisions() {
     let dir = tempdir().unwrap();
     let p = Packs::new(dir.path().into());
     let mut shelf = p.shelf().unwrap();
-    assert_eq!(demo(&shelf, "builtin").len(), 41);
+    let entries = demo(&shelf, "builtin");
+    assert_eq!(
+        entries.iter().filter(|s| s.starts_with("social:")).count(),
+        15
+    );
+    assert_eq!(entries.len(), 41 + 15);
     assert!(shelf.draft(single("builtin", 1)).is_err());
     assert!(shelf.draft(single("../escape", 1)).is_err());
     let base = shelf.revision();
@@ -93,7 +98,11 @@ fn read_only_builtin_and_independent_entry_revisions() {
     submit(&mut shelf, second);
     assert_eq!(shelf.revision(), base + 2);
     assert!(demo(&shelf, "food").is_empty());
-    assert_eq!(old.items.len(), 42);
+    assert_eq!(old.items.len(), entries.len() + 1);
+    assert!(old
+        .items
+        .iter()
+        .any(|item| item.entry.action_id == "picnic:bite"));
     let mut third = single("food", 3);
     third.atoms.clear();
     submit(&mut shelf, third);

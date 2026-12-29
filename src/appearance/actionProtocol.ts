@@ -1,20 +1,17 @@
+import builtin from './builtinActions.json' with { type: 'json' }
+
 export const ACTION_LIBRARY_FORMAT = 'ai-fairy-actions'
 export const ACTION_LIBRARY_VERSION = 1
 export const ACTION_ID = /^[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$/
-export const LEGACY_ACTION_ALIASES: Readonly<Record<string, ActionId>> = Object.freeze({
-  idle: 'core:idle', happy: 'core:happy', tired: 'core:tired', sleep: 'core:sleep', listening: 'core:listening',
-  thinking: 'core:thinking', talking: 'core:talking', touched: 'core:touched', moving: 'core:moving',
-  dragging: 'core:dragging', playing: 'core:playing', low: 'core:low', empty: 'core:empty', done: 'core:done', restored: 'core:restored',
-  'duet-give': 'duet:give', 'duet-open': 'duet:open', 'duet-photo': 'duet:photo', 'duet-wave': 'duet:wave',
-  'duet-rain': 'duet:rain', 'duet-umbrella': 'duet:umbrella', 'duet-snack': 'duet:snack',
-  'duet-startle': 'duet:startle', 'duet-fold': 'duet:fold', 'duet-launch': 'duet:launch',
-  'duet-grind': 'duet:grind', 'duet-smell': 'duet:smell', 'duet-light': 'duet:light',
-  'duet-yawn': 'duet:yawn', 'duet-doze': 'duet:doze', 'duet-bubbles': 'duet:bubbles',
-  'duet-cube': 'duet:cube', 'duet-violin': 'duet:violin', 'duet-beat': 'duet:beat',
-  'duet-dinner': 'duet:dinner', 'duet-flower': 'duet:flower', 'duet-shy': 'duet:shy',
-  'duet-work': 'duet:work', 'duet-stretch': 'duet:stretch', 'duet-party': 'duet:party',
-  'duet-lantern': 'duet:lantern',
-})
+// Legacy names remain valid only for registered built-in atoms. Neither a
+// new pack nor a property of Object.prototype can add an alias.
+export const LEGACY_ACTION_ALIASES: Readonly<Record<string, ActionId>> = Object.freeze(
+  Object.fromEntries(builtin.atoms.flatMap(({ id }) => {
+    if (id.startsWith('core:')) return [[id.slice(5), id as ActionId]]
+    if (id.startsWith('duet:')) return [[id.replace(':', '-'), id as ActionId]]
+    return []
+  })),
+)
 
 export const ACTION_OPERATIONS = ['catalog.query', 'action.inspect', 'session.start', 'session.ack', 'session.control', 'library.validate', 'library.publish', 'binding.patch', 'rule.patch'] as const
 export type ActionOperation = typeof ACTION_OPERATIONS[number]
@@ -68,7 +65,7 @@ export interface ActionProtocolRequest { operation: ActionOperation; libraryId: 
 export interface ActionDiagnostic { code: string; path: string; message: string }
 export function normalizeLegacyActionId(value: string): ActionId | undefined {
   if (ACTION_ID.test(value)) return value as ActionId
-  return LEGACY_ACTION_ALIASES[value]
+  return Object.hasOwn(LEGACY_ACTION_ALIASES, value) ? LEGACY_ACTION_ALIASES[value] : undefined
 }
 export type ActionValidation = { ok: true; value: ActionLibrary } | { ok: false; diagnostics: ActionDiagnostic[] }
 

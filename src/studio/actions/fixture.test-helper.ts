@@ -1,10 +1,11 @@
 import { vi } from 'vitest'
+import { builtinLibrary } from '../../appearance/builtinLibrary'
 import { readLibrary } from '../../appearance/catalog'
 import type { ActionDocument, AuthorApi, Authors, Header } from './api'
 
 export function mockAuthor() {
   const index: Authors = { revision: 7, active: {}, versions: {}, drafts: [], sources: [
-    { name: '基本动作', version: 1, sourceId: 'builtin', kind: 'builtin' },
+    { name: '基本动作', version: builtinLibrary.revision, sourceId: 'builtin', kind: 'builtin' },
   ] }
   let draft: ActionDocument | undefined
   const archive: ActionDocument[] = []
@@ -43,7 +44,7 @@ export function mockAuthor() {
     rehearse: vi.fn<AuthorApi['rehearse']>(async doc => ({ library: doc.library, plans: [], warnings: [] })),
     validate: vi.fn<AuthorApi['validate']>(async sourceId => ({
       sourceId, revision: index.revision, version: draft!.library.revision, token: 'approval', warnings: [], affected,
-      dependencies: [{ sourceId: 'builtin', major: 1, version: 1, contentSha256: 'snapshot' }],
+      dependencies: [{ sourceId: 'builtin', major: 1, version: builtinLibrary.revision, contentSha256: 'snapshot' }],
     })),
     publish: vi.fn<AuthorApi['publish']>(async () => {
       const { id, revision } = draft!.library

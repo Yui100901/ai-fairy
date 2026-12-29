@@ -88,6 +88,25 @@ it('uses declared dependencies and withholds playback on review failures or a st
   expect(expired.score).toBeUndefined()
 })
 
+it('rehearses the fifteen desktop encounters using default branches and no host commands', async () => {
+  const lib = await library()
+  const encounters = lib.composites.filter(item => item.id.startsWith('social:'))
+  expect(encounters).toHaveLength(15)
+  for (const item of encounters) {
+    const result = await inspectDemo(lib, item.id, pets, 'builtin')
+    expect(result.support, item.id).toBe(item.id === 'social:snack' ? 'substitute' : 'full')
+    const score = result.score!
+    expect(score.steps.every(step => ['body', 'dialogue'].includes(step.kind))).toBe(true)
+    expect(sample(score, 0).roles).toHaveLength(2)
+    if (item.id === 'social:snack') {
+      expect(sample(score, 0).roles[0]!.action).toBe('playing')
+      expect(sample(score, 2100).roles[0]!.message).toBe('分你一半！')
+      expect(score.steps.some(step => step.text === '有人来了！')).toBe(false)
+    }
+  }
+  expect(resolveAction).not.toHaveBeenCalled()
+})
+
 it('inspects every star mail rehearsal with two or three virtual actors and declared fallbacks', async () => {
   const cast = [...pets, { ...pets[0]!, id: 'dsh' }]
   for (const action of starMail.composites) {

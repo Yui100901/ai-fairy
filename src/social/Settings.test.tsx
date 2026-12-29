@@ -36,6 +36,25 @@ const click = (name: string) => fireEvent.click(screen.getByText(name))
 const submit = async () => { await act(async () => { click('保存互动设置') }) }
 const savePet = async () => { await act(async () => { click('保存互动偏好') }) }
 
+it('shows paired frame skew separately from partials and refreshes without saving a draft', async () => {
+  const save = vi.fn(), refreshTimings = vi.fn(async () => {})
+  const timings = { paired: 2, unpaired: 1, p50: 16, p95: 23, max: 23,
+    last: { planned: 5500, frames: [5540, 5517] as [number, number], skew: 23 } }
+  const props = { pets, save, pair: vi.fn(), refreshTimings }
+  const view = render(<DesktopLifeSettings {...props} value={{ ...settings(), timings }} />)
+  click('跨窗起播偏差 · 2 段')
+  expect(screen.getByText(/中位数 16 ms · P95 23 ms/)).toBeTruthy()
+  expect(screen.getByText(/5540 和 5517 ms/)).toBeTruthy()
+  expect(screen.getByText(/1 段只有单窗回报/)).toBeTruthy()
+  pick('社交频率', 'lively')
+  click('刷新起播统计')
+  expect(refreshTimings).toHaveBeenCalledOnce()
+  view.rerender(<DesktopLifeSettings {...props} value={{ ...settings(), timings: { ...timings, last: null, paired: 0 } }} />)
+  expect((screen.getByLabelText('社交频率') as HTMLSelectElement).value).toBe('lively')
+  expect(screen.getByText(/小屋预演不会产生记录/)).toBeTruthy()
+  expect(save).not.toHaveBeenCalled()
+})
+
 function setupPet() {
   const value = settings()
   const pet = pets[1]!

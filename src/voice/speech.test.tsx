@@ -509,3 +509,19 @@ it('routes a single utterance by instance across reorder, disabling and a stale 
   expect(cancel).toHaveBeenCalledTimes(2)
   expect(api.synthesize).not.toHaveBeenCalled()
 })
+
+it('does not upgrade missing original audio to a paid request in a recipient', async () => {
+  const { api } = audio()
+  const strict = { ...api, requireExplicitLineTts: true }
+  const pet = { ...remotePet, grant }
+  const { result } = renderHook(() => useSpeech(true, config, [pet], strict))
+  const load = vi.fn(async () => new ArrayBuffer(20))
+  await act(async () => {
+    result.current.line(pet, libraryId, { ...sentence, voice: 'preferAudio', audio: undefined }, load)
+  })
+  expect(result.current.phase).toBe('idle')
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(load).not.toHaveBeenCalled()
+  await act(async () => { result.current.line(pet, libraryId, sentence, load) })
+  expect(api.synthesize).toHaveBeenCalledOnce()
+})

@@ -3,6 +3,7 @@
 mod rhythm;
 pub(crate) mod runtime;
 mod settings;
+mod timing;
 pub(super) mod travel;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
@@ -35,6 +36,7 @@ struct State {
     config: Config,
     book: Option<Book>,
     engine: Engine,
+    timings: timing::Timings,
     origin: Instant,
     samples: BTreeMap<String, Member>,
     anchors: BTreeMap<String, travel::Anchor>,
@@ -124,6 +126,7 @@ pub(super) fn setup(app: &AppHandle) {
         book,
         origin: Instant::now(),
         engine: Engine::new(random()),
+        timings: timing::Timings::default(),
         samples: BTreeMap::new(),
         anchors: BTreeMap::new(),
         next_walk: BTreeMap::new(),
@@ -184,6 +187,7 @@ fn main_only(window: &WebviewWindow) -> Result<(), String> {
 pub(crate) struct Snapshot {
     config: Config,
     pairs: Vec<Pair>,
+    timings: timing::Summary,
     storage: bool,
     #[serde(rename = "desktopRhythm")]
     desktop_rhythm: bool,
@@ -218,6 +222,7 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
         .collect();
     Ok(Snapshot {
         config: state.config.clone(),
+        timings: state.timings.summary(),
         pairs,
         storage: state.book.is_some(),
         desktop_rhythm: cfg!(target_os = "windows"),

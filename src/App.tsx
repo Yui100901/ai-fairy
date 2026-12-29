@@ -371,7 +371,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <HousePanel id="play" active={tabs.active}>
         {travel.panel}
         <CoveredPreviews.Provider value={tabs.active !== 'play' || duetOpen || !!playPanel || !!access.focus || !!editing}>
-          {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} />}
+          {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} refreshTimings={life.refresh} />}
           {life.failed && <button type="button" onClick={() => void life.refresh()}>重试读取桌面互动</button>}
         </CoveredPreviews.Provider>
       </HousePanel>

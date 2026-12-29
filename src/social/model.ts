@@ -21,7 +21,15 @@ export interface Pair {
   a: string; b: string; paused: boolean; score: number; recent: string[]
   cards?: { event: string; day: number; reversed: boolean }[]
 }
-export interface Settings { desktopRhythm?: boolean; config: Config; pairs: Pair[]; storage: boolean }
+export interface FrameTimings {
+  paired: number
+  unpaired: number
+  p50: number | null
+  p95: number | null
+  max: number | null
+  last: { planned: number; frames: [number, number]; skew: number } | null
+}
+export interface Settings { timings?: FrameTimings; desktopRhythm?: boolean; config: Config; pairs: Pair[]; storage: boolean }
 export const standard: Preferences = {
   paused: false, fixed: false, initiate: true, respond: true, temperament: 'calm',
   move: false, wander: false, contact: false, lift: false, threat: false,

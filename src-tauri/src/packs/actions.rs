@@ -275,6 +275,26 @@ fn visit(
     visiting.remove(source);
 }
 
+/// Both the native scheduler and the detached catalog see the same immutable
+/// build data. Installed libraries never supply encounter timing or movement.
+pub fn builtin() -> &'static Library {
+    #[derive(Deserialize)]
+    struct Encounters {
+        composites: Vec<Composite>,
+    }
+    static LIBRARY: std::sync::LazyLock<Library> = std::sync::LazyLock::new(|| {
+        let mut base: Library =
+            serde_json::from_str(include_str!("../../../src/appearance/builtinActions.json"))
+                .expect("bundled action atoms");
+        let encounters: Encounters =
+            serde_json::from_str(include_str!("../../../src/social/library.json"))
+                .expect("bundled social scores");
+        base.composites.extend(encounters.composites);
+        validate(base).expect("invalid bundled actions")
+    });
+    &LIBRARY
+}
+
 pub fn validate_json(input: &str) -> Result<Library, Vec<Diagnostic>> {
     let library: Library = serde_json::from_str(input).map_err(|error| {
         vec![Diagnostic {

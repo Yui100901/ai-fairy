@@ -48,7 +48,21 @@ pub(crate) async fn private_profile(
     persona_only: Option<bool>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
-    let app = window.app_handle().clone();
+    run_private_profile(
+        window.app_handle().clone(),
+        pet_id,
+        session_only,
+        persona_only,
+    )
+    .await
+}
+
+pub(crate) async fn run_private_profile(
+    app: tauri::AppHandle,
+    pet_id: PetId,
+    session_only: bool,
+    persona_only: Option<bool>,
+) -> Result<Snapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let previews = app.state::<Previews>();
         let _guard = previews.edits.lock().map_err(|_| "私人资料暂不可用")?;
@@ -77,7 +91,29 @@ pub(crate) async fn edit_private(
     persona_only: Option<bool>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
-    let app = window.app_handle().clone();
+    let result = run_edit_private(
+        window.app_handle().clone(),
+        pet_id,
+        session_only,
+        revision,
+        space_id,
+        edit,
+        persona_only,
+    )
+    .await?;
+    let _ = window.emit_to("main", "profiles-changed", ());
+    Ok(result)
+}
+
+pub(crate) async fn run_edit_private(
+    app: tauri::AppHandle,
+    pet_id: PetId,
+    session_only: bool,
+    revision: u64,
+    space_id: String,
+    edit: Edit,
+    persona_only: Option<bool>,
+) -> Result<Snapshot, String> {
     let data = tauri::async_runtime::spawn_blocking(move || {
         let id = pet_id.as_str();
         let profiles = app.state::<Profiles>();
@@ -119,7 +155,6 @@ pub(crate) async fn edit_private(
     })
     .await
     .map_err(|_| "本机资料未保存")??;
-    let _ = window.emit_to("main", "profiles-changed", ());
     Ok(data)
 }
 
@@ -308,7 +343,14 @@ pub(crate) async fn preview_chat(
     text: String,
 ) -> Result<Preview, Fault> {
     main_only(window.label()).map_err(|_| Fault::Restricted)?;
-    let app = window.app_handle().clone();
+    run_preview_chat(window.app_handle().clone(), target, text).await
+}
+
+pub(crate) async fn run_preview_chat(
+    app: tauri::AppHandle,
+    target: Target,
+    text: String,
+) -> Result<Preview, Fault> {
     tauri::async_runtime::spawn_blocking(move || {
         let profiles = app.state::<Profiles>();
         let previews = app.state::<Previews>();

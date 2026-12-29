@@ -1,0 +1,10 @@
+{
+  "picnic:bite": [{
+    "asset": "cookie", "firstFrame": 0, "lastFrame": 11,
+    "mode": "hold", "weight": 1,
+    "markers": [
+      { "id": "release", "atMs": 333, "x": 0.8, "y": 0.5 },
+      { "id": "catch", "atMs": 667, "x": 0.5, "y": 0.6 }
+    ]
+  }]
+}

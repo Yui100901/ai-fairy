@@ -181,24 +181,10 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn valid_action(name: &str) -> bool {
-    matches!(
-        name,
-        "idle"
-            | "happy"
-            | "tired"
-            | "sleep"
-            | "listening"
-            | "thinking"
-            | "talking"
-            | "touched"
-            | "moving"
-            | "dragging"
-            | "playing"
-            | "low"
-            | "empty"
-            | "done"
-            | "restored"
-    )
+    actions::builtin()
+        .atoms
+        .iter()
+        .any(|a| a.id.strip_prefix("core:") == Some(name))
 }
 
 mod store;

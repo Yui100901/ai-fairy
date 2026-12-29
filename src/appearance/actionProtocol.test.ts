@@ -28,7 +28,9 @@ describe('action protocol v1', () => {
     expect(normalizeLegacyActionId('idle')).toBe('core:idle')
     expect(normalizeLegacyActionId('duet-give')).toBe('duet:give')
     expect(normalizeLegacyActionId('picnic:bite')).toBe('picnic:bite')
-    expect(normalizeLegacyActionId('未注册')).toBeUndefined()
+    for (const unknown of ['未注册', '__proto__', 'toString', 'constructor', 'duet-fake']) {
+      expect(normalizeLegacyActionId(unknown)).toBeUndefined()
+    }
   })
   it('accepts the single, duet and chained definitions used by the contract fixtures', () => {
     const result = validateActionLibrary(valid)

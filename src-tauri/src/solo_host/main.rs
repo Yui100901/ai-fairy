@@ -18,6 +18,7 @@ mod tray;
 mod windows;
 
 use ai_fairy::recipient::{Content, Summary};
+use ai_fairy::recipient_services::{self as services, View};
 use ai_fairy::solo::{
     content::Bundle,
     scope::{Instance, Launch, Scope},
@@ -36,6 +37,7 @@ const WINDOW_ERROR: &str = "无法操作精灵窗口，请重新打开程序";
 struct Host {
     manifest: Manifest,
     content: Summary,
+    services: bool,
     session: Mutex<Session>,
     changes: tauri::async_runtime::Mutex<()>,
     closing: AtomicBool,
@@ -56,6 +58,12 @@ fn owner(window: &WebviewWindow) -> Result<Role> {
 }
 
 fn notify(app: &AppHandle) {
+    let state = app.state::<Host>();
+    let session = state.session();
+    if session.prefs().muted || !session.shown {
+        services::mute(app)
+    }
+    drop(session);
     let _ = app.emit("solo-changed", ());
 }
 
@@ -64,6 +72,7 @@ struct Initial {
     #[serde(flatten)]
     info: Info,
     content: Summary,
+    services: bool,
 }
 
 #[tauri::command]
@@ -74,6 +83,7 @@ fn solo_info(window: WebviewWindow) -> Result<Initial> {
     Ok(Initial {
         info,
         content: host.content.clone(),
+        services: host.services,
     })
 }
 
@@ -130,12 +140,25 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
     )
     .map_err(|_| "内嵌形象、台词或行为校验失败，请向作者索取完整文件。")?;
     let content = media.summary.clone();
+    // Corrupt or newer service data only disables this optional capability.
+    let services = services::install(app, &instance, &bundle.manifest, &content, |window| {
+        let view = match owner(window).ok()? {
+            Role::Pet => View::Pet,
+            Role::Settings => View::Settings,
+        };
+        let state = window.state::<Host>();
+        let session = state.session();
+        let audible = !session.prefs().muted && (view == View::Settings || session.shown);
+        Some((view, audible))
+    })
+    .is_ok();
     app.manage(media::Media::new(media));
     app.manage(platform::Platform::startup());
     app.manage(input::Masks::default());
     app.manage(Host {
         manifest: bundle.manifest,
         content,
+        services,
         session: Mutex::new(Session::new(instance)),
         changes: tauri::async_runtime::Mutex::new(()),
         closing: AtomicBool::new(false),
@@ -200,7 +223,7 @@ fn embedded() -> Result<(Bundle, Scope)> {
 
 fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(services::handler(tauri::generate_handler![
             solo_info,
             solo_status,
             solo_action,
@@ -215,7 +238,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             media::read_pack_strip,
             media::read_pack_media,
             media::read_pack_model
-        ])
+        ]))
         .on_window_event(|w, event| {
             let app = w.app_handle();
             if !matches!(event, WindowEvent::Destroyed) {
@@ -224,6 +247,9 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             let Some(host) = app.try_state::<Host>() else {
                 return;
             };
+            if w.label() == PANEL {
+                services::close(app, false);
+            }
             if w.label() == MAIN {
                 host.closing.store(true, Ordering::Release);
                 input::clear(app, MAIN);
@@ -287,6 +313,7 @@ fn main() {
                 let _ = windows::action(app, Action::Show);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                services::close(app, true);
                 if let Some(host) = app.try_state::<Host>() {
                     host.closing.store(true, Ordering::Release);
                 }

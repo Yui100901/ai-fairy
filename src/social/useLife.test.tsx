@@ -95,6 +95,40 @@ it('confirms only this segment, retries completion through native landing and re
   expect(hook.result.current.reserved).toBe(false)
 })
 
+it('waits for a visible frame and reports each authorized segment once on the existing channel', async () => {
+  const playing = { ...empty, now: 600, cue: { ...waiting, start: 500 } }
+  const answer = vi.fn().mockReturnValueOnce({ ...empty, cue: waiting }).mockReturnValue(playing)
+  const hook = await mount(() => mine, answer)
+  answer.mockImplementationOnce(() => {
+    // The renderer invalidates an outgoing clip before decoding its replacement.
+    setFrame(hook.canvas, null)
+    return playing
+  })
+  await act(async () => { await vi.advanceTimersByTimeAsync(32) })
+  expect(hook.samples()[1].receipt).toEqual([9, 0, 'ready'])
+  await act(async () => { await vi.advanceTimersByTimeAsync(20) })
+  setFrame(hook.canvas, frame)
+  await act(async () => { await vi.advanceTimersByTimeAsync(20) })
+  setFrame(hook.canvas, frame)
+  await nextPoll()
+  expect(hook.samples()[2].firstFrame).toEqual({ interaction: 9, segment: 0, start: 500, at: 620 })
+  await nextPoll()
+  expect(hook.samples()[3].firstFrame).toBeUndefined()
+  expect(hook.samples().filter(s => s.firstFrame)).toHaveLength(1)
+})
+
+it('does not take a frame from a busy opening or a retired visual', async () => {
+  const hook = await mount(() => mine, () => ({ ...empty, now: 525, cue: { ...waiting, start: 500 } }))
+  hook.rerender({ ...hook.options, busy: true })
+  await nextPoll()
+  expect(hook.samples()[1].firstFrame).toBeUndefined()
+  expect(hook.samples()[1].receipt).toEqual([9, 0, 'refuse'])
+  hook.unmount()
+  setFrame(hook.canvas, frame)
+  await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  expect(hook.samples()).toHaveLength(2)
+})
+
 it('reports only local geometry, freezes the torso, refreshes the anchor and drops a lost frame', async () => {
   const settings = { ...mine, prefs: { ...standard, lift: true }, ability: abilityFor(visual) }
   const hook = await mount(() => settings, () => empty)

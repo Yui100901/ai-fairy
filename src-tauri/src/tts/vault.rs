@@ -11,7 +11,10 @@ const UNAVAILABLE: &str = "系统凭据存储不可用，请解锁或选择仅�
 const MISSING: &str = "ttsCredential";
 
 #[derive(Default)]
-pub(super) struct Vault(Mutex<HashMap<String, String>>);
+pub(super) struct Vault(
+    Mutex<HashMap<String, String>>,
+    crate::credentials::Partition,
+);
 
 pub(super) fn valid_secret(service: &Service, value: &str) -> bool {
     (1..=2048).contains(&value.len())
@@ -58,6 +61,14 @@ fn account(service: &Service, key: &str) -> Option<String> {
 }
 
 impl Vault {
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope) -> Self {
+        Self(
+            Mutex::default(),
+            crate::credentials::Partition::new(scope, ai_fairy::solo::scope::Domain::Tts),
+        )
+    }
+
     pub(super) fn put(
         &self,
         service: &Service,
@@ -71,7 +82,7 @@ impl Vault {
         getrandom::fill(&mut token).map_err(|_| UNAVAILABLE)?;
         let scope = if session { "session" } else { "system" };
         let key = format!("{scope}-{:032x}", u128::from_le_bytes(token));
-        let id = account(service, &key).ok_or(UNAVAILABLE)?;
+        let id = self.1.account(&account(service, &key).ok_or(UNAVAILABLE)?);
         if session {
             self.0
                 .lock()
@@ -87,7 +98,7 @@ impl Vault {
         let Some(key) = &service.credential else {
             return Ok(None);
         };
-        let id = account(service, key).ok_or(MISSING)?;
+        let id = self.1.account(&account(service, key).ok_or(MISSING)?);
         let value = if key.starts_with("session-") {
             self.0.lock().map_err(|_| MISSING)?.get(&id).cloned()
         } else {
@@ -103,7 +114,7 @@ impl Vault {
         let Some(key) = &service.credential else {
             return;
         };
-        let Some(id) = account(service, key) else {
+        let Some(id) = account(service, key).map(|id| self.1.account(&id)) else {
             return;
         };
         if key.starts_with("session-") {

@@ -128,6 +128,43 @@ pub(super) async fn prepare(
     Ok(())
 }
 
+pub(crate) async fn send_direct(
+    window: WebviewWindow,
+    request: Request,
+    text: String,
+    stream: Channel<String>,
+    preview_id: Option<String>,
+    omit_memory: Option<bool>,
+) -> Result<(), Fault> {
+    let profiles = window.state::<Profiles>();
+    let sessions = window.state::<Sessions>();
+    let current = |t: &Target| profiles.matches_chat_target(t);
+    let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
+
+    let service = profiles.direct_service(&request.target)?;
+    let app = window.app_handle().clone();
+    let target = request.target.clone();
+    let prompt = text.clone();
+    let prepare = async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            let key = app.state::<Keyring>().read(&service)?;
+            let context = app.state::<Previews>().context(
+                &app.state::<Memory>(),
+                &target,
+                &prompt,
+                preview_id,
+                omit_memory.unwrap_or(false),
+            )?;
+            Ok(Direct::new(service, key, context))
+        })
+        .await
+        .map_err(|_| Fault::Failed)?
+    };
+    sessions
+        .run_prepared(request, text, prepare, current, emit)
+        .await
+}
+
 #[tauri::command]
 pub(crate) async fn send_chat(
     window: WebviewWindow,
@@ -139,34 +176,14 @@ pub(crate) async fn send_chat(
     omit_memory: Option<bool>,
 ) -> Result<(), Fault> {
     main_only(window.label())?;
+    if request.target.direct.is_some() {
+        return send_direct(window, request, text, stream, preview_id, omit_memory).await;
+    }
     let profiles = window.state::<Profiles>();
     let sessions = window.state::<Sessions>();
     let current = |t: &Target| profiles.matches_chat_target(t);
     let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
-    if request.target.direct.is_some() {
-        let service = profiles.direct_service(&request.target)?;
-        let app = window.app_handle().clone();
-        let target = request.target.clone();
-        let prompt = text.clone();
-        let prepare = async move {
-            tauri::async_runtime::spawn_blocking(move || {
-                let key = app.state::<Keyring>().read(&service)?;
-                let context = app.state::<Previews>().context(
-                    &app.state::<Memory>(),
-                    &target,
-                    &prompt,
-                    preview_id,
-                    omit_memory.unwrap_or(false),
-                )?;
-                Ok(Direct::new(service, key, context))
-            })
-            .await
-            .map_err(|_| Fault::Failed)?
-        };
-        return sessions
-            .run_prepared(request, text, prepare, current, emit)
-            .await;
-    }
+
     let runtime = request.target.runtime.ok_or(Fault::Unsupported)?;
     // Register the cancellable lease before the first async CLI operation.
     let probe = super::locations::first(&window, runtime);

@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { defaults, type Snapshot } from '../profiles/model'
 import { useSpeech } from '../voice/speech'
 import { defaultTts, initialService } from '../voice/tts'
+import { builtinLibrary } from '../appearance/builtinLibrary'
 import type { ModelInfo } from '../appearance/model3d'
 import { FairyStudio } from './Workbench'
 import { mockAuthor } from './actions/fixture.test-helper'
@@ -111,7 +112,7 @@ async function authoring() {
     listPacks: async () => [first, { ...first, packId: 'pack-moon', displayName: '月兔' }] })
   await workspace.reopen()
   await submit('动作库')
-  await screen.findByText('只读内置 · v1', {}, { timeout: 10000 })
+  await screen.findByText('只读内置 · v' + builtinLibrary.revision, {}, { timeout: 10000 })
   await submit('新建动作库')
   await submit('咬一口')
   return { ...workspace, ...fixture }

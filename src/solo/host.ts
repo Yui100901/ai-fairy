@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { SoloCatalog } from './actions'
 import type { ModelInfo } from '../appearance/model3d'
 import type { Behavior } from '../studio/model'
+import type { Persona } from '../wardrobe/Preview'
 import { bindModel } from './model'
 import type { Desktop } from '../desktop'
 import type { Group, Profile } from '../profiles/model'
@@ -12,8 +13,10 @@ import { readSolo, type SoloManifest } from './manifest'
 
 export interface Info {
   manifest: SoloManifest
+  services?: boolean
   content?: {
     catalog?: SoloCatalog | null
+    persona?: Persona | null; autoLines?: number
     packId?: string | null; model?: ModelInfo; hasFlat: boolean; view?: unknown
     libraryId?: string | null; behavior?: Behavior | null
   }

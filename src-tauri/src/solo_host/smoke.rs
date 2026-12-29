@@ -39,9 +39,21 @@ fn exercise(app: &AppHandle) -> Result {
     until(
         || host.session().copies.extra == 2,
         || {
-            let _ = panel.eval(
-                r#"document.querySelector('[aria-label="分身数量"] button:last-child')?.click()"#,
-            );
+            let script = if host.manifest.preset == "offline" {
+                r#"if (document.querySelector('.solo-services') && !document.querySelector('.chat-panel') && !document.querySelector('.solo-services input:checked'))
+                    document.querySelector('[aria-label="分身数量"] button:last-child')?.click()"#
+            } else {
+                r#"(() => {
+                    const controls=document.querySelector('.solo-services')
+                    if(!controls || controls.querySelector('input:checked')) return
+                    const chat=document.querySelector('dialog.chat-panel')
+                    if(!chat?.open) {controls.querySelector('.solo-primary')?.click(); return}
+                    if(!chat.textContent.includes('聊天已关闭') && !chat.textContent.includes('演示'))return
+                    chat.querySelector('.chat-dismiss')?.click()
+                    document.querySelector('[aria-label="分身数量"] button:last-child')?.click()
+                })()"#
+            };
+            let _ = panel.eval(script);
         },
     )?;
     eprintln!("checking the three-member group menu and hiding without a tray");
@@ -74,7 +86,22 @@ fn exercise(app: &AppHandle) -> Result {
 #[ignore = "opens a temporary Windows WebView2 desktop pet"]
 fn windows_offline_webview() {
     let base = tempfile::tempdir().unwrap();
-    let (manifest, scope) = embedded().unwrap();
+    let (mut manifest, mut scope) = embedded().unwrap();
+    if let Some(edition) = std::env::var("FAIRY_SOLO_SMOKE_PRESET")
+        .ok()
+        .filter(|s| matches!(s.as_str(), "ai" | "full"))
+    {
+        manifest.manifest.preset = edition;
+        manifest
+            .manifest
+            .required
+            .extend(["chat".into(), "memory".into(), "networkVoice".into()]);
+        scope = Scope::verified(&manifest.manifest, &manifest.payload).unwrap();
+    }
+    eprintln!(
+        "testing {} with no accounts and no authorized services",
+        manifest.manifest.preset
+    );
     let mut context = tauri::generate_context!("solo/tauri.conf.json");
     context.config_mut().identifier = scope.identifier();
     let root = base.path().to_owned();

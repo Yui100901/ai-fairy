@@ -17,7 +17,7 @@ const STALE: &str = "ttsStale";
 impl Profiles {
     // IPC carries only presence. A handle can be restored for the same
     // service revision only. Normal target-change checks still apply.
-    fn restore_handles(&self, config: &mut TtsConfig) -> Result<(), String> {
+    pub(super) fn restore_handles(&self, config: &mut TtsConfig) -> Result<(), String> {
         let current = self.speech_snapshot()?.config.tts;
         if current.revision != config.revision {
             return Err(CONFLICT.into());
@@ -45,7 +45,7 @@ impl Profiles {
         Ok(store.snapshot.clone())
     }
 
-    fn save_speech(
+    pub(super) fn save_speech(
         &self,
         tts: &Tts,
         mut next: TtsConfig,
@@ -160,11 +160,20 @@ impl Profiles {
 #[tauri::command]
 pub async fn save_tts(
     window: WebviewWindow,
-    mut config: TtsConfig,
+    config: TtsConfig,
     change: Option<Change>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
-    let app = window.app_handle().clone();
+    let result = run_save_tts(window.app_handle().clone(), config, change).await?;
+    let _ = window.emit_to("main", "profiles-changed", ());
+    Ok(result)
+}
+
+pub(crate) async fn run_save_tts(
+    app: tauri::AppHandle,
+    mut config: TtsConfig,
+    change: Option<Change>,
+) -> Result<Snapshot, String> {
     app.state::<Profiles>().restore_handles(&mut config)?;
     let snapshot = tauri::async_runtime::spawn_blocking(move || {
         app.state::<Profiles>()
@@ -172,14 +181,18 @@ pub async fn save_tts(
     })
     .await
     .map_err(|_| "无法保存语音设置")??;
-    let _ = window.emit_to("main", "profiles-changed", ());
     Ok(snapshot)
 }
 
 #[tauri::command]
 pub async fn tts_status(window: WebviewWindow) -> Result<BTreeMap<String, bool>, String> {
     main_only(window.label())?;
-    let app = window.app_handle().clone();
+    run_tts_status(window.app_handle().clone()).await
+}
+
+pub(crate) async fn run_tts_status(
+    app: tauri::AppHandle,
+) -> Result<BTreeMap<String, bool>, String> {
     let current = app.state::<Profiles>().speech_snapshot()?;
     tauri::async_runtime::spawn_blocking(move || {
         let tts = app.state::<Tts>();
@@ -233,7 +246,28 @@ pub struct Request {
     preview: Option<Preview>,
 }
 
+pub(super) trait Lines {
+    fn matches(&self, library: &str, id: &str, text: &str, force: bool) -> bool;
+}
+impl Lines for Packs {
+    fn matches(&self, library: &str, id: &str, text: &str, force: bool) -> bool {
+        self.line_matches(library, id, text, force)
+    }
+}
+
 impl Request {
+    #[cfg(any(test, feature = "solo-host"))]
+    pub(super) fn check_role(&mut self, settings: bool, profiles: &Profiles) -> Result<(), String> {
+        if settings == self.line.is_some()
+            || (self.preview.is_none() && settings && self.chat_versions.is_none())
+        {
+            return Err("ttsUnconfirmed".into());
+        }
+        if let Some(preview) = &mut self.preview {
+            profiles.restore_handles(&mut preview.config)?;
+        }
+        Ok(())
+    }
     fn authorized(&self, snapshot: &Snapshot) -> Result<Service, String> {
         let current = &snapshot.config.tts;
         if snapshot.status != Status::Ready {
@@ -317,7 +351,7 @@ impl Request {
         Ok(service.clone())
     }
 
-    fn current(&self, profiles: &Profiles, packs: &Packs) -> Result<Service, String> {
+    fn current(&self, profiles: &Profiles, packs: &impl Lines) -> Result<Service, String> {
         let snapshot = profiles.speech_snapshot().map_err(|_| STALE)?;
         let service = self.authorized(&snapshot)?;
         if let Some(line) = &self.line {
@@ -325,7 +359,7 @@ impl Request {
                 .config
                 .find(self.pet_id.ok_or(STALE)?)
                 .ok_or(STALE)?;
-            if !packs.line_matches(
+            if !packs.matches(
                 &line.library_id,
                 &line.id,
                 &self.text,
@@ -337,10 +371,10 @@ impl Request {
         Ok(service)
     }
 
-    async fn synthesize(
+    pub(super) async fn synthesize(
         &self,
         profiles: &Profiles,
-        packs: &Packs,
+        packs: &impl Lines,
         tts: &Tts,
     ) -> Result<(Vec<u8>, Service), String> {
         let service = self.current(profiles, packs)?;
@@ -387,7 +421,7 @@ pub async fn synthesize_tts(
     if let Some(preview) = &mut request.preview {
         profiles.restore_handles(&mut preview.config)?;
     }
-    let (audio, _) = request.synthesize(&profiles, &packs, &tts).await?;
+    let (audio, _) = request.synthesize(&profiles, &*packs, &tts).await?;
     Ok(tauri::ipc::Response::new(audio))
 }
 
