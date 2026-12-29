@@ -110,3 +110,24 @@ it('shows reverse pair history, requires explicit clearing and handles unavailab
   expect(screen.queryByText('清除这对记录')).toBeNull()
   expect(screen.getByText(/关系列表暂不可用/)).toBeTruthy()
 })
+
+it('offers desktop rhythm only with Windows support, independently of in-app typing and other pets', async () => {
+  const { save, rerender } = setup()
+  const name = '在 Windows 桌面估算打字节奏'
+  expect(screen.queryByLabelText(name)).toBeNull()
+  rerender({ desktopRhythm: false })
+  expect(screen.queryByLabelText(name)).toBeNull()
+  rerender({ desktopRhythm: true })
+  expect(screen.getByLabelText<HTMLInputElement>(name).checked).toBe(false)
+  expect(screen.getByText(/滚动滚轮、点击鼠标也可能触发/)).toBeTruthy()
+  click(name)
+  expect(screen.getByLabelText<HTMLInputElement>('跟着敲键盘').checked).toBe(false)
+  pick('精灵偏好', pets[1]!.id)
+  expect(screen.getByLabelText<HTMLInputElement>(name).checked).toBe(false)
+  click('跟着敲键盘')
+  await submit()
+  expect(save.mock.calls[0]?.[0].pets).toEqual({
+    [pets[0]!.id]: { ...standard, desktopRhythm: true },
+    [pets[1]!.id]: { ...standard, typing: true },
+  })
+})

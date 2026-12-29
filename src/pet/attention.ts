@@ -10,6 +10,7 @@ export interface Attention {
   typing: boolean
   escape: boolean
   pointer?: { x: number; y: number } | null
+  desktopRhythm?: boolean
   typingPulse?: number
 }
 export interface AttentionHost {
@@ -152,7 +153,7 @@ export function useAttention(host: AttentionHost | undefined, member: Member, st
   const idle = motion && !state.blocked
   const gaze = useGaze(idle && !state.compatible && !!input?.gaze, gazeTarget(input?.pointer, member))
   useFlee(idle && !state.grouped && !state.compatible && !!input?.flee, host, member, state)
-  const typing = useTypingEcho(idle && !!input?.typing, input?.typingPulse)
+  const typing = useTypingEcho(idle && !!(input?.typing || input?.desktopRhythm), input?.typingPulse, !!input?.typing)
   const allowEscape = motion && (idle || !!state.dragging) && !state.grouped && !state.compatible && !!input?.escape
   const escape = useEscape(allowEscape, state.revision, host?.evade)
   return { gaze, typing, escape: allowEscape ? escape : undefined }

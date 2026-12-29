@@ -33,16 +33,14 @@ export function useTypingPulse(enabled: boolean) {
   }, [enabled])
 }
 
-export function useTypingEcho(enabled: boolean, pulse?: number) {
+export function useTypingEcho(enabled: boolean, pulse?: number, local = true) {
   const [active, set] = useState(false)
   const last = useRef(pulse)
   const tick = useRef<() => void>(undefined)
   useLayoutEffect(() => {
-    if (!enabled) {
-      set(false)
-      return
-    }
-    const bus = channel()
+    set(false)
+    if (!enabled) return
+    const bus = local ? channel() : undefined
     let timer: number | undefined
     const beat = () => {
       if (tick.current !== beat || document.hidden) return
@@ -57,7 +55,7 @@ export function useTypingEcho(enabled: boolean, pulse?: number) {
       window.clearTimeout(timer)
       bus?.close()
     }
-  }, [enabled])
+  }, [enabled, local])
   // A platform may provide its own anonymous activity counter. Never replay
   // the last value when a paused window starts accepting activity again.
   useLayoutEffect(() => {

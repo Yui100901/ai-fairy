@@ -1,5 +1,6 @@
 //! One coordinator for all registered openings. The workbench edits preferences,
 //! but closing or hiding it has no effect on the lifetime of an encounter.
+mod rhythm;
 pub(crate) mod runtime;
 mod settings;
 use super::{motion, pet_id, MAIN};
@@ -40,6 +41,7 @@ struct State {
     evaded: BTreeMap<String, u64>,
     moving: Option<String>,
     next_tick: u64,
+    rhythm: BTreeMap<String, rhythm::Rhythm>,
     hidden_by_user: bool,
     dock: Option<runtime::Dock>,
 }
@@ -55,6 +57,7 @@ impl State {
         self.samples.clear();
         self.anchors.clear();
         self.next_walk.clear();
+        self.rhythm.clear();
     }
     fn save(&mut self, app: &AppHandle, mut config: Config) -> Result<(), String> {
         if config.revision != self.config.revision {
@@ -96,6 +99,7 @@ pub(super) fn setup(app: &AppHandle) {
         evaded: BTreeMap::new(),
         moving: None,
         next_tick: 0,
+        rhythm: BTreeMap::new(),
         hidden_by_user: false,
         dock: None,
     }));
@@ -134,6 +138,7 @@ pub(super) fn remove(app: &AppHandle, label: &str) {
         state.anchors.remove(&id);
         state.next_walk.remove(&id);
         state.evaded.remove(&id);
+        state.rhythm.remove(&id);
         if state.engine.scene().is_none() {
             if let Some(owner) = state.moving.take() {
                 motion::cancel(app, &owner);
@@ -158,6 +163,8 @@ pub(crate) struct Snapshot {
     config: Config,
     pairs: Vec<Pair>,
     storage: bool,
+    #[serde(rename = "desktopRhythm")]
+    desktop_rhythm: bool,
 }
 #[derive(Serialize)]
 struct Pair {
@@ -189,6 +196,7 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
         config: state.config.clone(),
         pairs,
         storage: state.book.is_some(),
+        desktop_rhythm: cfg!(target_os = "windows"),
     })
 }
 
@@ -281,7 +289,10 @@ pub(crate) fn my_life(window: WebviewWindow) -> Result<Mine, String> {
     let state = state.lock().unwrap();
     let c = &state.config;
     Ok(Mine {
-        prefs: c.prefs(id),
+        prefs: Preferences {
+            desktop_rhythm: cfg!(target_os = "windows") && c.prefs(id).desktop_rhythm,
+            ..c.prefs(id)
+        },
         ability: c.abilities.get(id).filter(|a| a.look == look).cloned(),
         reduced: c.reduced,
         pause_until: c.pause_until,
@@ -319,6 +330,7 @@ pub(crate) async fn life_control(window: WebviewWindow, action: Control) -> Resu
             c.revision += 1;
             c.write(&state.path)?;
             state.config = c;
+            state.rhythm.remove(id);
             state.engine.cancel(id);
             state.samples.remove(id);
             motion::cancel(app, window.label());
@@ -369,7 +381,12 @@ pub(super) fn keep_pets(app: &AppHandle) -> bool {
     let c = &state.config;
     let enabled = app.state::<super::Registry>().all().iter().any(|pet| {
         let p = c.prefs(pet.id.as_str());
-        c.mode != Mode::Off || p.gaze || p.flee || p.typing || p.escape
+        c.mode != Mode::Off
+            || p.gaze
+            || p.flee
+            || p.typing
+            || p.escape
+            || (cfg!(target_os = "windows") && p.desktop_rhythm)
     });
     state.hidden_by_user = enabled;
     enabled
