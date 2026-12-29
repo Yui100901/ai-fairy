@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { animationClock, loading, released } from './diagnostics'
 import { canvasFrame } from './frame'
 import { decode, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
 import type { Adapter, Player, RenderContext } from './renderer'
@@ -46,6 +47,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
   const { notice, current, audioReady } = ctx
   const { assetId, hasAudio } = asset
   const paint = painter(ctx, plan)
+  let stopClock: (() => void) | undefined
   let stopMotion: (() => void) | undefined
   let stopAudio: (() => void) | undefined
   let ready = false
@@ -95,12 +97,16 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
   function beginAudio(video?: HTMLVideoElement) {
     if (ready || !current()) return
     ready = true
+    if (video || (asset.kind === 'strip' && asset.frameCount > 1 && !ctx.reduced)) {
+      stopClock = animationClock(ctx.canvas)
+    }
     sync = video
     changeAudio(listening)
   }
 
   async function fallback(reason: string, initial?: boolean) {
     ready = false
+    stopClock?.()
     stopAudio?.()
     stopAudio = undefined
     const shown = initial ?? await still()
@@ -140,6 +146,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
     listen: changeAudio,
     dispose() {
       stopMotion?.()
+      stopClock?.()
       stopAudio?.()
     },
   }
@@ -148,6 +155,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
 export const packAdapter: Adapter = {
   capabilities: { hit: true, share: true, motion: true, audition: true },
   start(ctx) {
+    loading(ctx.canvas)
     let player: Player | undefined
     let listening = false
     async function load() {
@@ -164,7 +172,10 @@ export const packAdapter: Adapter = {
         listening = value
         player?.listen?.(value)
       },
-      dispose() { player?.dispose() },
+      dispose() {
+        player?.dispose()
+        released(ctx.canvas)
+      },
     }
   },
 }

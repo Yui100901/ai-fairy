@@ -1,3 +1,4 @@
+import { frameSample } from './diagnostics'
 import type { Region } from './pack'
 
 // rect and alphaAt refer to the whole target (0..1), including letterboxing.
@@ -39,6 +40,7 @@ export function getFrame(canvas: HTMLCanvasElement) {
 
 // null explicitly invalidates a target while hidden, loading or retired.
 export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal = true) {
+  frameSample(canvas, frame !== null)
   const previous = frames.get(canvas)
   frames.set(canvas, frame)
   if (frame) {

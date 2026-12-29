@@ -27,7 +27,7 @@
 
 ## 复跑
 
-在仓库根目录用 Node.js 24 运行 `node --test scripts/performance-tests.mjs`。合成输入经真实 CLI 汇总，覆盖六种工况、计数器缺失、进程变化、资源增长、有界缓存、隐藏绘制、恢复多时钟和脱敏。没有 PowerShell 时跳过两项进程计数器替身测试。不需要安装模型或接入服务。
+在仓库根目录用 Node.js 24 运行 `node --test scripts/performance-tests.mjs`。合成输入经真实 CLI 汇总，覆盖六种工况、计数器缺失、进程变化、资源增长、有界缓存、隐藏绘制、恢复多时钟和脱敏。另用桌面实际导出函数生成三轮原件与分身样本，配对模拟进程计数器复查隐藏及恢复。没有 PowerShell 时跳过两项进程计数器替身测试。不需要安装模型或接入服务。
 
 使用 64 位 PowerShell 5.1 或 7。先在任务管理器中核实本次安装主进程的 PID、专用 WebView2 后代及 GPU 活动归属。下面是示例参数，需按实际设备填写。运行前核实安装所用提交。输出目录建在仓库外。
 
@@ -61,7 +61,7 @@ $run = @{
 
 修改 `$run.Trial` 为 2、3 分别重跑，切换工况时同时修改 `Case`、`Phase` 并从 1 开始。同名记录拒绝覆盖。另一策略更新 `Policy`、实际 PID 与候选提交。电源来源取 `ac` 或 `battery`，计划可选 `balanced`、`performance`、`saver`、`custom`，显卡类别可选 `integrated`、`discrete`、`hybrid`、`virtual`。
 
-**输入配对。** Windows 文件名为 `baseline.image.idle.1.windows.json`。有本地诊断面板的构建中展开“绘制计数”，在采样器提示开始时点击“开始本地渲染诊断”，提示结束时点击“结束诊断并查看结果”。只采开始时已召唤的小窗。等窗口回复后把匿名 JSON 按相同前缀另存为 `baseline.image.idle.1.frames.json`，使用 UTF-8。保存前核对目标数与时长。开始、结束的手动延迟会造成误差，偏差超过两秒时 `alignedDuration` 为 false，本次数据不参与增长比较，请重测。未接入面板或窗口无应答时，保留缺测。采样器和报告均可脱离面板单独运行。
+**输入配对。** Windows 文件名为 `baseline.image.idle.1.windows.json`。按[小窗诊断说明](gpu-diagnostics.md)展开“绘制计数”，在采样器提示开始时点击“开始本地渲染诊断”，提示结束时点击“结束诊断并查看结果”。只采开始时已召唤的小窗。等窗口回复后把匿名 JSON 按相同前缀另存为 `baseline.image.idle.1.frames.json`，使用 UTF-8。保存前核对目标数与时长。开始、结束的手动延迟会造成误差，偏差超过两秒时 `alignedDuration` 为 false，本次数据不参与增长比较，请重测。未接入面板或窗口无应答时，保留缺测。采样器和报告均可脱离面板单独运行。
 
 ```powershell
 node scripts/gpu-performance.mjs "$out"

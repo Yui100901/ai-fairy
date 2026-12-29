@@ -113,3 +113,56 @@ test('GPU CLI rejects invalid samples and mixed conditions without disclosing lo
   assert.equal(failure.status, 2)
   assert.ok(!(failure.stderr + failure.stdout).includes(dir))
 })
+
+test('desktop diagnostic exports pair with process samples for an original and its mirror', async t => {
+  const { animationClock, startDiagnostics, finishDiagnostics, readSamples, loading, frameSample, released } =
+    await import('../src/appearance/diagnostics.ts')
+  const { windows, save, cli } = fixture(t)
+  const source = { dataset: {} }
+  const mirror = { dataset: {} }
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  globalThis.document = { hidden: false, querySelectorAll: () => [source, mirror] }
+  t.after(() => { finishDiagnostics(); delete globalThis.document })
+  for (const trial of [1, 2, 3]) {
+    const stop = animationClock(source)
+    startDiagnostics()
+    loading(source)
+    now += 20
+    frameSample(source, true)
+    frameSample(mirror, true)
+    now += 9980
+    document.hidden = true
+    stop()
+    released(source)
+    frameSample(source, false)
+    frameSample(mirror, false)
+    now += 25_000
+    document.hidden = false
+    const end = animationClock(source)
+    for (let i = 0; i < 250; i++) {
+      frameSample(source, true)
+      frameSample(mirror, true)
+      now += 100
+    }
+    const targets = readSamples(finishDiagnostics()).map((row, i) => ({ target: i + 1, ...row }))
+    end()
+    const key = 'baseline.copies.resume.' + trial
+    save(key + '.windows', windows('copies', trial, 'baseline', 'resume'))
+    save(key + '.frames', { version: 1, missingWindows: 0, targets })
+  }
+  const result = cli()
+  assert.equal(result.status, 0, result.stderr)
+  const [row] = JSON.parse(result.stdout).rows
+  assert.equal(row.medians.sharedMiB, 4)
+  for (const { frames } of row.runs) {
+    assert.equal(frames.alignedDuration, true)
+    assert.deepEqual(frames.drawingWhileHidden, [])
+    assert.deepEqual(frames.overlappingClocks, [])
+    assert.deepEqual(frames.targets.map(s => s.frames), [251, 251])
+    assert.deepEqual(frames.targets.map(s => s.peakClocks), [1, 0])
+    assert.deepEqual(frames.targets.map(s => s.pauses), [1, 1])
+    assert.deepEqual(frames.targets.map(s => s.textures), [null, null])
+    assert.deepEqual(frames.targets.map(s => s.firstFrameMs), [20, null])
+  }
+})

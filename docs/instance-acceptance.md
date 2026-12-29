@@ -40,3 +40,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | Windows / Linux 真实桌面与本地替身 | 待 [#124](https://github.com/Yui100901/ai-fairy/issues/124) 留存选择器、托盘、跨屏与性能记录 |
 | 真实本机模型、授权云端 | 待 [#101](https://github.com/Yui100901/ai-fairy/issues/101)，沿用[运行时矩阵](runtime-matrix.md)的独立记录，不发送未授权请求 |
 | macOS | CI 暂缓，实机未测。平台与安装总体验收另见 [#20](https://github.com/Yui100901/ai-fairy/issues/20) |
+
+2D 渲染迁移的[同组输入对照与未测项](rendering-2d-acceptance.md)单独记录，避免混用模拟计数和真机结果。
