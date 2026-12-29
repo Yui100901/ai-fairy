@@ -40,21 +40,33 @@ function setupPet() {
   const value = settings()
   const pet = pets[1]!
   const save = vi.fn(async (_config: Config) => {})
-  const onDirty = vi.fn(), onBusy = vi.fn(), onSubmit = vi.fn()
+  const onPending = vi.fn(), onBusy = vi.fn(), onSubmit = vi.fn()
+  let area: 'user' | 'social' = 'user'
   type Options = { readOnly?: boolean; desktopRhythm?: boolean }
   const view = (config: Config, current = pet, { readOnly, desktopRhythm }: Options = {}) => <form onSubmit={e => { e.preventDefault(); onSubmit() }}>
     <fieldset>
       <PetLifeSettings pet={current} value={{ ...value, config, desktopRhythm }} readOnly={readOnly}
-        save={save} onDirty={onDirty} onBusy={onBusy} />
+        save={save} onPending={onPending} onBusy={onBusy}>
+        {(user, social) => area === 'user' ? user : social}
+      </PetLifeSettings>
     </fieldset>
   </form>
-  const ui = render(view(value.config))
-  return { pet, value, save, onDirty, onBusy, onSubmit, rerender: (config: Config, current = pet, options?: Options) =>
-    ui.rerender(view(config, current, options)) }
+  let args: Parameters<typeof view> = [value.config]
+  const ui = render(view(...args))
+  return { pet, value, save, onPending, onBusy, onSubmit,
+    switchTo(page: typeof area) {
+      area = page
+      ui.rerender(view(...args))
+    },
+    rerender(...next: Parameters<typeof view>) {
+      args = next
+      ui.rerender(view(...args))
+    },
+  }
 }
 
 it('saves only the selected pet’s preferences, without submitting the enclosing profile form', async () => {
-  const { pet, value, save, onDirty, onBusy, onSubmit, rerender } = setupPet()
+  const { pet, value, save, onPending, onBusy, onSubmit, rerender, switchTo } = setupPet()
   const other = pets[0]!
   const prefs = { ...standard, respond: false, caress: true }
   const config: Config = {
@@ -65,21 +77,23 @@ it('saves only the selected pet’s preferences, without submitting the enclosin
   expect(screen.queryByLabelText('社交频率')).toBeNull()
   expect(screen.queryByLabelText('精灵偏好')).toBeNull()
   expect(screen.queryByLabelText('在 Windows 桌面估算打字节奏')).toBeNull()
+  switchTo('social')
   pick('性格', 'shy')
   click('自主散步与短访')
+  switchTo('user')
   click('注视鼠标')
-  expect(onDirty.mock.calls).toEqual([[false], [true]])
+  expect(onPending.mock.calls).toEqual([[undefined], ['social'], ['user']])
   await savePet()
   expect(save).toHaveBeenCalledExactlyOnceWith({
     ...config, pets: { ...config.pets, [pet.id]: { ...prefs, temperament: 'shy', wander: true, gaze: true } },
   })
   expect(onSubmit).not.toHaveBeenCalled()
   expect(onBusy.mock.calls).toEqual([[true], [false]])
-  expect(onDirty).toHaveBeenLastCalledWith(false)
+  expect(onPending).toHaveBeenLastCalledWith(undefined)
 })
 
 it('keeps a failed draft, blocks stale writes and reloads updated preferences on discard', async () => {
-  const { pet, value, save, onDirty, onSubmit, rerender } = setupPet()
+  const { pet, value, save, onPending, onSubmit, rerender } = setupPet()
   click('跟着敲键盘')
   save.mockRejectedValueOnce(new Error('local'))
   await savePet()
@@ -92,21 +106,23 @@ it('keeps a failed draft, blocks stale writes and reloads updated preferences on
   click('放弃草稿并载入最新偏好')
   expect(screen.getByLabelText<HTMLInputElement>('注视鼠标').checked).toBe(true)
   expect(screen.getByLabelText<HTMLInputElement>('跟着敲键盘').checked).toBe(false)
-  expect(onDirty).toHaveBeenLastCalledWith(false)
+  expect(onPending).toHaveBeenLastCalledWith(undefined)
   expect(onSubmit).not.toHaveBeenCalled()
 })
 
 it('clears dirty state when edits are reversed and never carries drafts to another pet', () => {
-  const { value, save, onDirty, rerender } = setupPet()
+  const { value, save, onPending, rerender, switchTo } = setupPet()
+  switchTo('social')
   click('固定位置')
   click('固定位置')
-  expect(onDirty).toHaveBeenLastCalledWith(false)
+  expect(onPending).toHaveBeenLastCalledWith(undefined)
+  switchTo('user')
   click('长拖时偶尔挣脱')
   rerender(value.config, pets[0]!)
   expect(screen.getByLabelText<HTMLInputElement>('长拖时偶尔挣脱').checked).toBe(false)
   click('保存互动偏好')
   expect(save).not.toHaveBeenCalled()
-  expect(onDirty).toHaveBeenLastCalledWith(false)
+  expect(onPending).toHaveBeenLastCalledWith(undefined)
 })
 
 it('keeps global controls and partner management separate from per-pet preferences and anchors', async () => {
@@ -130,7 +146,8 @@ it('keeps global controls and partner management separate from per-pet preferenc
 })
 
 it('saves preferences and anchors together for one pet without granting other permissions', async () => {
-  const { pet, save, value, onSubmit, rerender } = setupPet()
+  const { pet, save, value, onSubmit, rerender, switchTo } = setupPet()
+  switchTo('social')
   const other = pets[0]!
   const config: Config = {
     ...value.config, mode: 'daily', experimental: true, exclusions: [[10, 10, 80, 90]],
@@ -146,6 +163,7 @@ it('saves preferences and anchors together for one pet without granting other pe
   pick('二维横向', '0.7')
   pick('承重等级', '2')
   click('收起形象能力与接点')
+  switchTo('user')
   click('鼠标靠近时偶尔躲开')
   click('长拖时偶尔挣脱')
   await savePet()
@@ -159,11 +177,12 @@ it('saves preferences and anchors together for one pet without granting other pe
 })
 
 it('validates anchor node bytes even when collapsed and retries without creating default preferences', async () => {
-  const { pet, save, value, onDirty, onSubmit, rerender } = setupPet()
+  const { pet, save, value, onPending, onSubmit, rerender, switchTo } = setupPet()
+  switchTo('social')
   click('编辑形象能力与接点')
   click('会飞')
   click('会飞')
-  expect(onDirty).toHaveBeenLastCalledWith(false)
+  expect(onPending).toHaveBeenLastCalledWith(undefined)
   pick('三维节点名', '点'.repeat(33))
   click('收起形象能力与接点')
   expect(screen.getByRole('alert').textContent).toContain('96 个 UTF-8 字节')
@@ -187,11 +206,12 @@ it('validates anchor node bytes even when collapsed and retries without creating
     ...value.config, abilities: { [pet.id]: { ...abilityFor(pet), node } },
   })
   expect(onSubmit).not.toHaveBeenCalled()
-  expect(onDirty).toHaveBeenLastCalledWith(false)
+  expect(onPending).toHaveBeenLastCalledWith(undefined)
 })
 
 it('blocks drafts for a changed look or a newer revision and restarts from the saved look', async () => {
-  const { pet, value, save, rerender } = setupPet()
+  const { pet, value, save, rerender, switchTo } = setupPet()
+  switchTo('social')
   const config = { ...value.config, abilities: { [pet.id]: { ...abilityFor(pet), flies: true, capacity: 3 } } }
   rerender(config)
   click('编辑形象能力与接点')
@@ -302,7 +322,8 @@ it('shows the first successful handoff with its original roles after changing th
 
 it.each([['轻抚与挠痒', 'caress'], ['围观时会争宠', 'affection']])(
   'opts into %s independently of gaze and movement on just one card', async (label, field) => {
-    const { pet, save, rerender } = setupPet()
+    const { pet, save, rerender, switchTo } = setupPet()
+    if (field === 'affection') switchTo('social')
     expect(screen.getByLabelText<HTMLInputElement>(label).checked).toBe(false)
     click(label)
     await savePet()

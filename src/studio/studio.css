@@ -179,18 +179,35 @@
 .fs-tabs button { padding-inline: 4px; }
 @media (max-width: 670px) { .fs-tabs { grid-template-columns: repeat(2, 1fr); } }
 
-.pet-editor .pet-rules > summary { color: #27364a; font-size: 15px; font-weight: 650; }
-.pet-editor .pet-rules > * + *, .pet-editor .pet-grant button { margin-top: 10px; }
-.pet-editor .pet-rules .fs-rule { padding: 10px; }
-.pet-editor .pet-rules .fs-fields { grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); align-items: end; }
-.pet-editor .pet-rules label { display: grid; gap: 4px; min-width: 0; margin: 0; font-size: 13px; }
+.pet-editor .pet-rules > * + *, .pet-editor .pet-grant button { margin-top: 9px; }
+.pet-editor .pet-rules-head { justify-content: space-between; }
+.pet-editor .pet-rules-head h3 { margin: 0; }
+.pet-editor .pet-rules-head small {
+  margin-left: 8px; padding: 3px 7px; font-size: 12px; color: var(--accent); background: var(--tint); border-radius: 7px;
+}
+.pet-editor .pet-rules > .fs-row:not(.pet-rules-head) { align-items: end; padding-block: 4px; }
+.pet-editor .pet-rules .fs-rule { padding: 10px 12px; }
+.pet-editor .pet-rules .fs-rule[open] { background: #f6f8fb; }
+.pet-editor .pet-rules .fs-rule summary { color: var(--accent); line-height: 1.5; }
+.pet-editor .pet-rules .fs-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; }
+@media (max-width: 640px) {
+  .pet-editor .pet-rules .fs-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  .pet-editor .pet-rules > .fs-row:not(.pet-rules-head) .fs-grow { flex-basis: 100%; }
+  .pet-editor .pet-rules .fs-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.pet-editor .pet-rules label {
+  display: grid; gap: 5px; min-width: 0; grid-template-columns: minmax(0, 1fr); margin: 0; font-size: 13px;
+}
 .pet-editor .pet-rules label.fs-check { display: flex; justify-content: flex-start; gap: 6px; margin: 6px 0; }
 .pet-editor .pet-rules input[type=checkbox] { flex: none; }
+.pet-editor .pet-rules .fs-rule :is(input[type=number], select) { background: #fff; }
 .pet-editor .pet-rules :is(select, input[type=number]) {
   width: 100%; border: 1px solid #d7dfeb; background: #f9fafc; padding: 7px 9px; border-radius: 9px;
 }
 .pet-editor :is(.pet-rules, .pet-grant) button {
   border-radius: 9px; font-size: 13px; color: var(--accent); background: var(--tint); padding: 7px 10px;
 }
-.pet-editor .pet-grant p { color: #59697d; font-size: 12px; line-height: 1.55; }
+.pet-editor :is(.pet-rules, .pet-grant) p { color: #59697d; font-size: 12px; line-height: 1.55; }
 .pet-editor :is(.pet-rules, .pet-grant) p[role=alert] { color: #93401f; }

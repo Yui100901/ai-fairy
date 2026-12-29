@@ -1,0 +1,46 @@
+/* Keep the subnavigation in view. Each page owns its scroll position. */
+.pet-editor .pet-interaction { padding: 0; overflow: hidden; }
+.pet-interaction > fieldset, .interaction-settings { height: 100%; min-height: 0; }
+.interaction-settings { display: flex; flex-direction: column; }
+.interaction-tabs {
+  display: flex; gap: 6px; flex: none; padding: 0 var(--inset);
+  color: #53677d; background: white; border-bottom: 1px solid #dfe7ef;
+}
+.interaction-tabs button {
+  min-width: 0; flex: 1 1 auto; padding: 11px 4px; font-size: 14px; font-weight: 550;
+  position: relative; white-space: nowrap; color: inherit;
+}
+.interaction-tabs button[aria-selected=true] { color: var(--accent); font-weight: 650; }
+.interaction-tabs button[aria-selected=true]::after {
+  content: ''; position: absolute; bottom: -1px; height: 3px; border-radius: 4px;
+  background: currentColor; left: 12%; right: 12%;
+}
+.interaction-tabs button:hover { color: var(--accent); background: var(--tint); }
+.interaction-tabs button:focus-visible, .interaction-panel:focus-visible { outline-offset: -2px; }
+.interaction-panel, .interaction-only {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px var(--inset); scroll-padding: 12px;
+}
+.interaction-panel[hidden] { display: none; }
+.pet-editor .interaction-panel > fieldset > * + * { margin-top: 12px; }
+.pet-editor .interaction-panel .pet-shortcuts:not([open]) > summary { margin: 0; }
+.pet-editor .pet-interaction .pet-life-settings { padding: 14px 16px; gap: 12px; border-color: #dce4ee; }
+.pet-interaction .pet-life-settings h3 { margin-bottom: 0; color: #27364a; }
+.pet-interaction .life-row > h3 { margin-right: auto; }
+.pet-interaction .pet-life-settings :is(.life-actions, fieldset) > button:not(.life-save) { color: var(--accent); background: var(--tint); }
+.pet-interaction .life-settings .life-actions { margin-top: 0; padding-top: 12px; border-top: 1px solid #e6ebf0; }
+.pet-interaction .life-actions span { font-size: 12px; }
+.pet-interaction .life-grid label:hover { border-color: var(--accent); }
+.pet-interaction .life-grid label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 540px) {
+  .interaction-tabs { gap: 2px; padding: 0 6px; }
+  .interaction-tabs button { padding: 10px 1px; font-size: 13px; }
+  .interaction-panel, .interaction-only { padding-block: 10px; }
+  .pet-editor .pet-interaction .pet-life-settings { padding: 12px; gap: 10px; }
+}
+@media (max-width: 360px) {
+  .interaction-tabs button { font-size: 12px; }
+}
+@media (max-height: 520px) {
+  .interaction-tabs button { padding-block: 7px; }
+}

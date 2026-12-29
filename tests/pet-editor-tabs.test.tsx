@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Editor } from '../src/profiles/Editor'
 import { defaults } from '../src/profiles/model'
 import { load, save } from '../src/panels/chat/memory/api'
-import { standard, type Settings } from '../src/social/model'
+import { defaultStudio } from '../src/studio/model'
+import { abilityFor, standard, type Settings } from '../src/social/model'
 
 vi.mock('../src/panels/chat/memory/api', () => ({ load: vi.fn(), save: vi.fn() }))
 vi.mock('../src/appearance/Fairy', async () => {
@@ -145,20 +146,25 @@ it('reads personal data only on request and protects both persona and fact draft
   expect(initial.onSave).not.toHaveBeenCalled()
 })
 
-it('retains interaction drafts across a failed refresh without writing stale data or shortcuts', async () => {
-  const initial = props()
+function interactionLife() {
   const value: Settings = { storage: true, pairs: [], config: {
     revision: 7, mode: 'daily', memory: false, reduced: false, experimental: false, pauseUntil: 0,
     pets: { antigravity: standard }, abilities: {}, exclusions: [],
   } }
-  const life = { value, failed: false, refresh: vi.fn(), save: vi.fn(async () => {}) }
+  return { value, failed: false, refresh: vi.fn(), save: vi.fn(async () => {}) }
+}
+
+it('retains interaction drafts across a failed refresh without writing stale data or shortcuts', async () => {
+  const initial = props()
+  const life = interactionLife()
+  const { value } = life
   const view = render(<Editor {...initial} life={life} />)
   edit('昵称', '小果')
   go('互动')
   fireEvent.click(screen.getByLabelText('注视鼠标'))
   go('基础设置')
   view.rerender(<Editor {...initial} life={{ ...life, value: undefined, failed: true }} />)
-  fireEvent.click(button('前往互动'))
+  fireEvent.click(button('前往用户互动'))
   expect(button('保存互动偏好').matches(':disabled')).toBe(true)
   fireEvent.click(button('重试读取桌面互动'))
   expect(life.refresh).toHaveBeenCalledOnce()
@@ -179,4 +185,69 @@ it('retains interaction drafts across a failed refresh without writing stale dat
   fireEvent.click(button('保存'))
   await waitFor(() => expect(initial.onSave).toHaveBeenCalledExactlyOnceWith(initial.original, { name: '小果' }))
   expect(life.save).toHaveBeenCalledOnce()
+})
+
+it('navigates the four interaction tabs independently and disables hidden fields', () => {
+  const studio = { studio: defaultStudio(), api: { loadBook: vi.fn() }, edit: vi.fn() }
+  render(<Editor {...props()} life={interactionLife()} studio={studio} workTarget={<p>当前工作状态</p>} />)
+  go('互动')
+  const list = within(screen.getByRole('tablist', { name: '互动设置分区' }))
+  const names = ['用户互动', '精灵间互动', '工作联动', '行为规则']
+  expect(list.getAllByRole('tab').map(t => t.textContent)).toEqual(names)
+  expect(screen.queryByText('当前工作状态')).toBeNull()
+  expect(screen.queryByText('编辑形象能力与接点')).toBeNull()
+  const gaze = screen.getByLabelText('注视鼠标')
+  expect(gaze.matches(':disabled')).toBe(false)
+  tab('用户互动').focus()
+  for (const [key, next] of [['ArrowLeft', '行为规则'], ['Home', '用户互动'], ['ArrowRight', '精灵间互动'],
+    ['ArrowRight', '工作联动'], ['End', '行为规则']] as const) {
+    fireEvent.keyDown(list.getByRole('tab', { selected: true }), { key })
+    const current = tab(next)
+    const panel = screen.getByRole('tabpanel', { name: next })
+    expect(document.activeElement).toBe(current)
+    expect(tab('互动').getAttribute('aria-selected')).toBe('true')
+    expect(current.getAttribute('aria-controls')).toBe(panel.id)
+    expect(panel.getAttribute('aria-labelledby')).toBe(current.id)
+    expect(list.getAllByRole('tab').filter(t => t.tabIndex === 0)).toEqual([current])
+    expect(gaze.matches(':disabled')).toBe(next !== '用户互动')
+    expect(!!screen.queryByText('当前工作状态')).toBe(next === '工作联动')
+  }
+  go('基础设置')
+  go('互动')
+  expect(list.getByRole('tab', { selected: true })).toBe(tab('行为规则'))
+})
+
+it('shares one draft, covers an inactive anchor and returns to its invalid field group', async () => {
+  const initial = props()
+  const life = interactionLife()
+  render(<Editor {...initial} life={life} />)
+  go('互动')
+  expect(screen.queryByRole('tab', { name: '工作联动' })).toBeNull()
+  expect(screen.queryByRole('tab', { name: '行为规则' })).toBeNull()
+  fireEvent.click(screen.getByLabelText('注视鼠标'))
+  go('精灵间互动')
+  edit('性格', 'shy')
+  fireEvent.click(button('编辑形象能力与接点'))
+  edit('三维节点名', '形'.repeat(33))
+  const preview = screen.getByTestId('preview')
+  expect(preview.dataset.covered).toBe('false')
+  go('用户互动')
+  expect(preview.dataset.covered).toBe('true')
+  expect(button('保存互动偏好').matches(':disabled')).toBe(true)
+  expect(screen.getByLabelText<HTMLInputElement>('注视鼠标').checked).toBe(true)
+  go('模型')
+  fireEvent.click(button('前往精灵间互动'))
+  expect(document.activeElement).toBe(tab('精灵间互动'))
+  expect(preview.dataset.covered).toBe('false')
+  expect(screen.getByLabelText<HTMLInputElement>('三维节点名').value).toHaveLength(33)
+  edit('三维节点名', 'top')
+  go('用户互动')
+  fireEvent.click(button('保存互动偏好'))
+  await waitFor(() => expect(button('保存').matches(':disabled')).toBe(false))
+  expect(life.save).toHaveBeenCalledExactlyOnceWith({
+    ...life.value.config,
+    pets: { antigravity: standard, codex: { ...standard, gaze: true, temperament: 'shy' } },
+    abilities: { codex: { ...abilityFor(initial.original), node: 'top' } },
+  })
+  expect(initial.onSave).not.toHaveBeenCalled()
 })

@@ -32,9 +32,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }))
 const edit = (name = '小白') => {
   fireEvent.click(screen.getByRole('button', { name: '设置' + name }))
-  fireEvent.click(screen.getByRole('tab', { name: '互动' }))
+  tab('互动')
+  expect(screen.getByRole('tab', { name: '用户互动', selected: true })).toBeTruthy()
+  expect(screen.queryByText('工作状态联动')).toBeNull()
+  tab('工作联动')
 }
 const close = () => fireEvent.click(screen.getByLabelText('关闭设置'))
 
@@ -99,10 +103,17 @@ it('distinguishes opt-in, waiting for source and receipt, with no approval or in
   expect(invoke).not.toHaveBeenCalled()
   await act(async () => { toggle() })
   expect(row().getByRole('status').textContent).toContain('等待事件')
-  fireEvent.click(screen.getByRole('tab', { name: '基础设置' }))
+  tab('用户互动')
+  expect(screen.queryByText('lease')).toBeNull()
+  expect(screen.queryByLabelText('小白 工作状态联动')).toBeNull()
   await tick(1000)
-  fireEvent.click(screen.getByRole('tab', { name: '互动' }))
+  tab('工作联动')
   expect(row().getByRole('status').textContent).toContain('已收到本地状态 · 等待')
+  tab('基础设置')
+  tab('互动')
+  expect(screen.getByRole('tab', { name: '工作联动', selected: true })).toBeTruthy()
+  expect(row().getByText('lease')).toBeTruthy()
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['open_work', 'poll_work', 'poll_work'])
   close()
   expect(screen.queryByText('lease')).toBeNull()
   expect(card().getByRole('status').textContent).toContain('请到原应用查看')
@@ -125,6 +136,24 @@ it('distinguishes opt-in, waiting for source and receipt, with no approval or in
   ])
   expect(invoke).toHaveBeenCalledWith('open_work', { petId: 'codex', generation: 1, runtime: 'codex' })
   expect(JSON.stringify([localStorage, errors.mock.calls, invoke.mock.calls])).not.toContain('RAW_CONTENT')
+})
+
+it('retires the active channel on a saved runtime change made outside the work subtab', async () => {
+  invoke.mockResolvedValueOnce('lease').mockResolvedValueOnce([]).mockResolvedValueOnce(undefined)
+  render(<Workbench />)
+  edit()
+  await act(async () => { toggle() })
+  tab('用户互动')
+  tab('模型')
+  fireEvent.change(screen.getByLabelText('对话程序'), { target: { value: 'antigravity' } })
+  expect(invoke).not.toHaveBeenCalledWith('close_work', { code: 'lease' })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
+  expect(invoke).toHaveBeenCalledWith('close_work', { code: 'lease' })
+  edit()
+  expect((screen.getByLabelText('小白 工作状态联动') as HTMLInputElement).checked).toBe(false)
+  expect(screen.queryByText('lease')).toBeNull()
+  await tick(3000)
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['open_work', 'poll_work', 'close_work'])
 })
 
 it('revokes a delayed open and clears a live task on rebind or account epoch change', async () => {
@@ -190,6 +219,7 @@ it('simulates a shared task only for an opted-in cast and revokes access on disa
     </>
   }
   const ui = render(<Harness />)
+  expect(screen.getByText(/设置 → 互动 → 工作联动/)).toBeTruthy()
   const task = screen.getByLabelText('模拟任务') as HTMLSelectElement
   const busy = screen.getByRole('button', { name: '忙碌' }) as HTMLButtonElement
   const other = () => within(screen.getByLabelText('星星 工作状态')).getByRole('status')

@@ -6,14 +6,15 @@ interface Props {
   onChange: (ids: string[]) => void
   disabled?: boolean
   expanded?: boolean
+  saveHint?: string
 }
 
-export function Shortcuts({ value, onChange, disabled, expanded }: Props) {
+export function Shortcuts({ value, onChange, disabled, expanded, saveHint }: Props) {
   const selected = shortcuts(value)
   return (
     <details className="pet-shortcuts" open={expanded}>
       <summary>右键快捷动作 · {selected.length} / {maxShortcuts}</summary>
-      <p>按勾选顺序显示，最多 {maxShortcuts} 项。取消勾选即可移除。</p>
+      <p>按勾选顺序显示，最多 {maxShortcuts} 项。取消勾选即可移除。{saveHint}</p>
       <div className="shortcut-list" role="group" aria-label="右键快捷动作">
         {shortcutIds.map(id => {
           const checked = selected.includes(id)

@@ -103,7 +103,14 @@ function Partners({ pets, source, value, run }: {
   </>
 }
 
-function PetPreferenceFields({ pref, update, desktopRhythm, children }: {
+export type LifePage = 'user' | 'social'
+
+const pointer = ['gaze', 'caress', 'flee', 'escape'] as const
+const keyboard = ['typing', 'desktopRhythm'] as const
+const personal = [...pointer, ...keyboard]
+
+function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
+  page: LifePage
   pref: Preferences
   update(patch: Partial<Preferences>): void
   desktopRhythm?: boolean
@@ -117,35 +124,41 @@ function PetPreferenceFields({ pref, update, desktopRhythm, children }: {
       </label>)}
     </div>
   }
+  if (page === 'user') return <>
+    <h3>鼠标与拖动</h3>
+    {toggles(...pointer)}
+    {pref.caress && <p>松开鼠标，在原件头顶或身体上来回轻划。仅在当前窗口内识别，不保存轨迹。</p>}
+    {pref.fixed && <p>「精灵间互动」已固定位置，躲开和挣脱暂时停用。</p>}
+    {pref.escape && !pref.fixed && <p>按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>}
+    <h3 className="life-divider">键盘响应</h3>
+    {desktopRhythm ? toggles(...keyboard) : toggles('typing')}
+    <p>「跟着敲键盘」只响应小屋内普通文本框和搜索框的匿名输入节奏。</p>
+    {desktopRhythm && <p>桌面估算默认关闭，仅在小屋失焦后根据系统活动时间和指针是否静止判断。
+      滚动滚轮、点击鼠标也可能触发。不读取按键、文本或窗口标题，不保存鼠标轨迹。</p>}
+  </>
   return <>
-    <div className="life-row life-divider">
-      <h4>自主活动与伙伴</h4>
-      <label>性格<select value={pref.temperament} onChange={e =>
+    <div className="life-row">
+      <h3>自主活动</h3>
+      <label>性格<select aria-label="性格" value={pref.temperament} onChange={e =>
         update({ temperament: e.target.value as Preferences['temperament'] })}>
         <option value="calm">沉稳</option><option value="playful">活泼好玩</option>
         <option value="shy">胆小</option><option value="brave">勇敢</option>
       </select></label>
     </div>
-    {toggles('paused', 'fixed', 'initiate', 'respond', 'move', 'wander', 'contact', 'lift', 'threat')}
-    {children}
-    <h4>与你互动</h4>
-    {toggles('gaze', 'flee', 'typing', 'escape', 'caress', 'affection')}
+    {toggles('paused', 'fixed', 'move', 'wander')}
+    <p>固定位置会停用自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
+    <h3 className="life-divider">伙伴互动</h3>
+    {toggles('initiate', 'respond', 'contact', 'lift', 'threat', 'affection')}
     {pref.affection && <p>社交开启时，看到伙伴被摸头可能会撒娇。摸摸它就能哄好，忙着没回应也会自己消气。</p>}
-    {pref.caress && <p>松开鼠标，在原件头顶或身体上来回轻划。仅在当前窗口内识别，不保存轨迹。</p>}
-    <p>「跟着敲键盘」仅响应小屋内普通文本框和搜索框的匿名节奏。按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>
-    {desktopRhythm === true && <>
-      {toggles('desktopRhythm')}
-      <p>桌面估算默认关闭，可独立开启。仅在小屋失去焦点后，根据系统最近活动时间的变化和鼠标指针是否静止粗略判断打字节奏。
-        滚动滚轮、点击鼠标也可能触发。不读取按键、文本或窗口标题，不保存鼠标轨迹。</p>
-    </>}
-    <p>固定位置会停用所有自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
+    {children}
   </>
 }
 
 interface PetLifeProps extends Pick<Props, 'value' | 'save'> {
   pet: Profile
   readOnly?: boolean
-  onDirty(dirty: boolean): void
+  onPending(page?: LifePage): void
+  children(user: ReactNode, social: ReactNode): ReactNode
   onBusy(busy: boolean): void
 }
 
@@ -157,7 +170,7 @@ function changed<T extends object>(original: T, next: T) {
   return (Object.keys(next) as (keyof T)[]).some(k => original[k] !== next[k]) ? next : undefined
 }
 
-function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeProps) {
+function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children }: PetLifeProps) {
   const [draft, setDraft] = useState<{ revision: number; pref?: Preferences; ability?: Ability }>()
   const [editing, edit] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -171,7 +184,10 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
   const changedLook = !!draft?.ability && draft.ability.look !== (pet.packId ?? pet.appearance)
   const conflict = dirty && (draft.revision !== config.revision || changedLook)
   const invalidNode = !!draft?.ability && new TextEncoder().encode(draft.ability.node).length > 96
-  useEffect(() => { onDirty(dirty) }, [onDirty, dirty])
+  // A bad anchor must be fixed on the social page even if both pages have changes.
+  const pending = draft?.ability ? 'social'
+    : draft?.pref && (personal.some(key => pref[key] !== original[key]) ? 'user' : 'social')
+  useEffect(() => { onPending(pending) }, [onPending, pending])
 
   function update(next: Preferences, point?: Ability) {
     if (busy || readOnly || conflict) return
@@ -203,35 +219,38 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
     }
   }
 
-  return <section className="life-settings pet-life-settings" aria-label="互动偏好">
-    <h3>互动偏好</h3>
-    <p>点击「保存互动偏好」，一并保存这只精灵的偏好、形象能力与接点。底部的「保存」只处理其他设置。</p>
-    {config.mode === 'off' && <p>小屋已关闭社交，伙伴互动和自主散步暂时停用，仍可开启与你的互动。</p>}
-    <fieldset disabled={busy || readOnly || conflict}>
-      <PetPreferenceFields pref={pref} update={patch => update({ ...pref, ...patch }, draft?.ability)}
-        desktopRhythm={value.desktopRhythm}>
-        <button type="button" aria-expanded={editing} onClick={() => edit(!editing)}>
-          {editing ? '收起形象能力与接点' : '编辑形象能力与接点'}
-        </button>
-        {editing && <>
-          <p>接点以已保存的形象为准。如需换装，请先保存新形象，再重新标注接点。</p>
-          <AnchorEditor pet={pet} value={ability} change={point => update(pref, point)} />
-        </>}
-      </PetPreferenceFields>
-    </fieldset>
-    {invalidNode && <p role="alert">三维节点名最多可用 96 个 UTF-8 字节，请展开「形象能力与接点」修改。</p>}
-    <div className="life-row life-actions">
-      <button type="button" className="life-save" disabled={!dirty || busy || readOnly || conflict || invalidNode}
-        onClick={() => void apply()}>保存互动偏好</button>
-      {dirty && <button type="button" disabled={busy}
-        onClick={() => { setDraft(undefined); setError('') }}>
-        {conflict ? '放弃草稿并载入最新偏好' : '放弃互动修改'}</button>}
-      {notice && <span role="status">{notice}</span>}
-    </div>
-    {conflict && !busy
-      ? <p role="alert">{changedLook ? '形象已切换，无法保存原接点。' : '互动设置已在别处更新。'}请核对草稿并载入最新偏好后再修改。</p>
-      : error && <p role="alert">{error}</p>}
-  </section>
+  // Both views edit one config revision. Never mount a separate draft per tab.
+  function view(page: LifePage) {
+    const social = page === 'social'
+    return <section className="life-settings pet-life-settings" aria-label={social ? '伙伴偏好' : '用户互动偏好'}>
+      {social && config.mode === 'off' && <p>小屋已关闭社交，伙伴互动和自主散步暂时停用，仍可开启与你的互动。</p>}
+      <fieldset disabled={busy || readOnly || conflict}>
+        <PetPreferenceFields page={page} pref={pref} update={patch => update({ ...pref, ...patch }, draft?.ability)}
+          desktopRhythm={value.desktopRhythm}>
+          <button type="button" aria-expanded={editing} onClick={() => edit(!editing)}>
+            {editing ? '收起形象能力与接点' : '编辑形象能力与接点'}
+          </button>
+          {editing && <>
+            <p>接点以已保存的形象为准。如需换装，请先保存新形象，再重新标注接点。</p>
+            <AnchorEditor pet={pet} value={ability} change={point => update(pref, point)} />
+          </>}
+        </PetPreferenceFields>
+      </fieldset>
+      {invalidNode && <p role="alert">三维节点名最多可用 96 个 UTF-8 字节，请在「精灵间互动」展开形象能力与接点修改。</p>}
+      <div className="life-row life-actions">
+        <button type="button" className="life-save" disabled={!dirty || busy || readOnly || conflict || invalidNode}
+          onClick={() => void apply()}>保存互动偏好</button>
+        {dirty && <button type="button" disabled={busy}
+          onClick={() => { setDraft(undefined); setError('') }}>
+          {conflict ? '放弃草稿并载入最新偏好' : '放弃互动修改'}</button>}
+        <span role="status">{notice || '同时保存两个互动子页的偏好'}</span>
+      </div>
+      {conflict && !busy
+        ? <p role="alert">{changedLook ? '形象已切换，无法保存原接点。' : '互动设置已在别处更新。'}请核对草稿并载入最新偏好后再修改。</p>
+        : error && <p role="alert">{error}</p>}
+    </section>
+  }
+  return children(view('user'), view('social'))
 }
 
 export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
@@ -296,7 +315,7 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
           低空搭乘实验</label>
       </div>
       <p>搭乘需要双方许可、匹配的接点和安全路线，默认仅伴飞。</p>
-      <p>要设置单只精灵的性格、互动权限或接点，请前往「我的精灵」，在该精灵卡片的设置中选择「互动」。</p>
+      <p>在精灵卡片「设置 → 互动」中，打开「用户互动」调整鼠标和键盘响应，打开「精灵间互动」调整性格、伙伴权限与接点。</p>
       <Exclusions areas={config.exclusions} change={exclusions => change({ exclusions })} />
       {invalidArea && <p role="alert">禁区各项须在 0 至 1,000,000 之间，宽高须大于 0。</p>}
       <div className="life-row life-actions">
