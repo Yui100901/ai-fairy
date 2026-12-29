@@ -35,6 +35,28 @@ describe('action protocol v1', () => {
     expect(result.ok).toBe(true)
   })
 
+  it('validates author options without dropping explicit zeros or allowing free-form conditions', () => {
+    const draft = structuredClone(valid)
+    draft.name = '森林点心'
+    const steps = draft.composites[0]!.segments[0]!.steps
+    Object.assign(steps[1]!, { prop: 'cookie', route: 'line' })
+    steps[3]!.text = '一起分享吧！'
+    Object.assign(draft.rules[0]!, { condition: 'near', weight: 0, afterMs: 90_000, cooldownMs: 0 })
+    expect(validateActionLibrary(draft)).toEqual({ ok: true, value: draft })
+    for (const [field, value] of Object.entries({ condition: 'x > y', weight: -1, afterMs: 86_400_001, cooldownMs: 0.5 })) {
+      const trial = structuredClone(draft)
+      Object.assign(trial.rules[0]!, { [field]: value })
+      const check = validateActionLibrary(trial)
+      expect(check.ok || check.diagnostics[0]?.path).toEqual('$.rules[0].' + field)
+    }
+    for (const change of [{ prop: 'unknown' }, { route: 'dynamic' }, { text: '错误轨道' }]) {
+      const trial = structuredClone(draft)
+      Object.assign(trial.composites[0]!.segments[0]!.steps[1]!, change)
+      const check = validateActionLibrary(trial)
+      expect(check.ok || check.diagnostics[0]?.path).toContain('$.composites[0].segments[0].steps[1].')
+    }
+  })
+
   it('rejects unknown fields, duplicate IDs and unknown references with paths', () => {
     const invalid = structuredClone(valid) as unknown as Record<string, unknown>
     ;(invalid.atoms as unknown as Record<string, unknown>[])[0]!.id = 'core:playing'

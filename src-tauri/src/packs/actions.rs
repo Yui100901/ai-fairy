@@ -30,6 +30,8 @@ pub struct Library {
     pub format: String,
     pub version: u32,
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub revision: u64,
     #[serde(default = "initial_major")]
     pub major: u32,
@@ -126,6 +128,12 @@ pub struct Step {
     pub slot: Option<u8>,
     #[serde(default)]
     pub optional: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -138,6 +146,14 @@ pub struct Rule {
     pub action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cooldown_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +261,12 @@ pub fn validate_json(input: &str) -> Result<Library, Vec<Diagnostic>> {
     validate(library)
 }
 
+fn label(value: &str, limit: usize) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= limit
+        && !value.chars().any(char::is_control)
+}
+
 pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     if library.format != FORMAT {
@@ -269,6 +291,14 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
             "invalid-library-id",
             "$.id",
             "动作库 ID 不合法",
+        );
+    }
+    if library.name.as_deref().is_some_and(|name| !label(name, 80)) {
+        diagnostic(
+            &mut diagnostics,
+            "invalid-name",
+            "$.name",
+            "请填写 1–80 字的库名",
         );
     }
     if library.atoms.len() > MAX_ATOMS {
@@ -342,7 +372,7 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
                 "动作 ID 已存在",
             );
         }
-        if atom.name.is_empty() || atom.name.chars().count() > 80 {
+        if !label(&atom.name, 80) {
             diagnostic(
                 &mut diagnostics,
                 "invalid-name",
@@ -434,7 +464,7 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
                 "动作 ID 已存在",
             );
         }
-        if composite.name.is_empty() || composite.name.chars().count() > 80 {
+        if !label(&composite.name, 80) {
             diagnostic(
                 &mut diagnostics,
                 "invalid-name",
@@ -566,6 +596,40 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
                         "步骤能力不支持",
                     );
                 }
+                if step
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| step.kind != "dialogue" || !label(text, 180))
+                {
+                    diagnostic(
+                        &mut diagnostics,
+                        "invalid-text",
+                        format!("{step_path}.text"),
+                        "仅对白轨道可填 1–180 字的文字",
+                    );
+                }
+                if step.prop.as_deref().is_some_and(|prop| {
+                    step.kind != "prop" || !matches!(prop, "star" | "plane" | "cookie")
+                }) {
+                    diagnostic(
+                        &mut diagnostics,
+                        "invalid-prop",
+                        format!("{step_path}.prop"),
+                        "仅道具轨道支持星星、纸飞机或饼干",
+                    );
+                }
+                if step
+                    .route
+                    .as_deref()
+                    .is_some_and(|route| step.kind != "prop" || !matches!(route, "arc" | "line"))
+                {
+                    diagnostic(
+                        &mut diagnostics,
+                        "invalid-route",
+                        format!("{step_path}.route"),
+                        "仅道具轨道支持弧线或直线",
+                    );
+                }
                 if step.slot.is_some_and(|slot| slot >= composite.slots) {
                     diagnostic(
                         &mut diagnostics,
@@ -687,7 +751,7 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
                 "动作 ID 已存在",
             );
         }
-        if rule.name.is_empty() || rule.name.chars().count() > 80 {
+        if !label(&rule.name, 80) {
             diagnostic(
                 &mut diagnostics,
                 "invalid-name",
@@ -725,6 +789,32 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
                 "invalid-number",
                 format!("{path}.priority"),
                 "优先级超出范围",
+            );
+        }
+        for (field, value, limit) in [
+            ("weight", rule.weight.map(u32::from), 1000),
+            ("cooldownMs", rule.cooldown_ms, 86_400_000),
+            ("afterMs", rule.after_ms, 86_400_000),
+        ] {
+            if value.is_some_and(|v| v > limit) {
+                diagnostic(
+                    &mut diagnostics,
+                    "invalid-number",
+                    format!("{path}.{field}"),
+                    format!("必须是 0–{limit} 的整数"),
+                );
+            }
+        }
+        if rule
+            .condition
+            .as_deref()
+            .is_some_and(|condition| !matches!(condition, "always" | "near" | "familiar" | "alone"))
+        {
+            diagnostic(
+                &mut diagnostics,
+                "invalid-condition",
+                format!("{path}.condition"),
+                "请选择已支持的触发条件",
             );
         }
         add_reference(&mut references, &rule.id, Some(&rule.action));
@@ -780,6 +870,51 @@ mod tests {
     fn accepts_contract_fixture() {
         let input = include_str!("../../../schemas/ai-fairy-actions-v1.sample.json");
         assert!(validate_json(input).is_ok());
+    }
+
+    #[test]
+    fn author_options_are_portable_and_limited_to_their_track() {
+        let input = include_str!("../../../schemas/ai-fairy-actions-v1.sample.json");
+        let mut library = validate_json(input).unwrap();
+        library.name = Some("森林点心".into());
+        let steps = &mut library.composites[0].segments[0].steps;
+        let prop = steps.iter_mut().find(|s| s.kind == "prop").unwrap();
+        prop.prop = Some("cookie".into());
+        prop.route = Some("arc".into());
+        steps
+            .iter_mut()
+            .find(|s| s.kind == "dialogue")
+            .unwrap()
+            .text = Some("一起分享吧！".into());
+        let rule = &mut library.rules[0];
+        rule.weight = Some(0);
+        rule.condition = Some("near".into());
+        rule.cooldown_ms = Some(0);
+        rule.after_ms = Some(90_000);
+        let mut roundtrip = validate_json(&serde_json::to_string(&library).unwrap()).unwrap();
+        assert_eq!(roundtrip.rules[0].weight, Some(0));
+        assert_eq!(roundtrip.rules[0].cooldown_ms, Some(0));
+        let step = &mut roundtrip.composites[0].segments[0].steps[0];
+        step.text = Some("错误轨道".into());
+        step.prop = Some("star".into());
+        step.route = Some("free".into());
+        let rule = &mut roundtrip.rules[0];
+        rule.condition = Some("x > y".into());
+        rule.weight = Some(1001);
+        rule.cooldown_ms = Some(86_400_001);
+        rule.after_ms = Some(86_400_001);
+        let errors = validate(roundtrip).unwrap_err();
+        for suffix in [
+            ".text",
+            ".prop",
+            ".route",
+            ".condition",
+            ".weight",
+            ".cooldownMs",
+            ".afterMs",
+        ] {
+            assert!(errors.iter().any(|d| d.path.ends_with(suffix)), "{suffix}");
+        }
     }
 
     #[test]
