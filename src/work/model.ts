@@ -29,11 +29,13 @@ function valid(value: unknown): value is Signal {
 // One board per opt-in and binding generation. Keep terminal records after
 // their animation expires, so an older in-flight start cannot resurrect one.
 export class WorkBoard {
+  private freshResults = new Set<Signal>()
   private tasks = new Map<number, Signal>()
   constructor(private readonly opened: number) {}
 
   accept(batch: unknown[], now: number) {
     this.prune(now)
+    this.freshResults.clear()
     let accepted = false
     const events = batch.slice(0, 64).filter(valid)
     events.sort((a, b) => a.at - b.at || ties[a.kind] - ties[b.kind])
@@ -45,9 +47,19 @@ export class WorkBoard {
         if (terminal(last.kind) && event.at > last.at && event.kind !== 'begin') continue
       } else if (this.tasks.size >= 64) continue
       this.tasks.set(event.task, event)
+      if (terminal(event.kind)) this.freshResults.add(event)
       accepted = true
     }
     return accepted
+  }
+
+  // A waiting or busy task can mask an unrelated result. Never invite a
+  // companion for that stale result when the higher-priority task clears.
+  takeResult(phase: Phase, now: number) {
+    const fresh = [...this.freshResults].some(event => event.kind === phase &&
+      this.tasks.get(event.task) === event && event.at + 4500 > now)
+    this.freshResults.clear()
+    return fresh
   }
 
   private prune(now: number) {

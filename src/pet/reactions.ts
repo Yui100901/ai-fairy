@@ -6,9 +6,10 @@ import type { PetId } from '../preview/model'
 import type { Visual } from '../profiles/model'
 import type { Pose } from '../appearance/actions'
 
-type Action = 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
+type Action = 'buddy-cheer' | 'buddy-comfort' | 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {
   action: Action
+  invite?: boolean
   percent?: number
   item?: QuotaItem
 }
@@ -16,6 +17,8 @@ export interface Reaction {
 type Feedback = { pose: Pose; action: string; message: string }
 const reactions: Record<Action, Feedback> = {
   ...workPoses,
+  'buddy-cheer': { pose: 'happy', action: 'happy', message: '做到了，击个掌！' },
+  'buddy-comfort': { pose: 'idle', action: 'listening', message: '我陪着你，歇一会儿吧。' },
   low: { pose: 'tired', action: 'low', message: '额度不多啦' },
   urgent: { pose: 'tired', action: 'low', message: '额度快用完了' },
   empty: { pose: 'sleep', action: 'empty', message: '这项额度已用尽' },
