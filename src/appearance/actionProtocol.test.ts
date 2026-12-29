@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import { LIMITS, validateActionLibrary, type ActionLibrary } from './actionProtocol'
+
+const valid: ActionLibrary = {
+  format: 'ai-fairy-actions', version: 1, id: 'demo', revision: 1,
+  atoms: [
+    { id: 'picnic:bite', name: '咬一口', tags: ['原子', '单宠'], entries: ['demo', 'shortcut', 'rule'],
+      broadcast: true, durationMs: 1200, markers: [{ id: 'handoff', atMs: 900 }], fallback: 'core:playing' },
+    { id: 'core:playing', name: '玩耍', tags: ['内置'], entries: ['demo'], durationMs: 800, markers: [] },
+  ],
+  composites: [{
+    id: 'picnic:snack', name: '午后小点心', tags: ['组合', '单宠'], entries: ['demo'],
+    slots: 1, segments: [{
+      id: 'snack', startMs: 0, durationMs: 2600,
+      steps: [
+        { id: 'bite', atMs: 0, durationMs: 1200, kind: 'body', action: 'picnic:bite', slot: 0 },
+        { id: 'cookie', atMs: 200, durationMs: 800, kind: 'prop', slot: 0 },
+        { id: 'wave', atMs: 1400, durationMs: 900, kind: 'body', action: 'core:playing', slot: 0 },
+        { id: 'line', atMs: 1400, durationMs: 1200, kind: 'dialogue', slot: 0 },
+      ],
+    }],
+  }],
+  rules: [{ id: 'picnic:on-arrive', name: '到达时点心', entries: ['rule'], event: 'pet.arrive', action: 'picnic:snack', priority: 10 }],
+}
+
+describe('action protocol v1', () => {
+  it('accepts the single, duet and chained definitions used by the contract fixtures', () => {
+    const result = validateActionLibrary(valid)
+    expect(result.ok).toBe(true)
+  })
+
+  it('rejects unknown fields, duplicate IDs and unknown references with paths', () => {
+    const invalid = structuredClone(valid) as Record<string, unknown>
+    ;(invalid.atoms as Record<string, unknown>[])[0].id = 'core:playing'
+    ;(invalid.atoms as Record<string, unknown>[])[0].extra = true
+    ;(invalid.composites as Record<string, unknown>[])[0].segments = [{
+      id: 'x', startMs: 0, durationMs: 100, steps: [{ id: 'x', atMs: 0, durationMs: 1, kind: 'body', action: 'missing:nope' }],
+    }]
+    const result = validateActionLibrary(invalid)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.diagnostics.some(item => item.code === 'unknown-field' && item.path.endsWith('.extra'))).toBe(true)
+      expect(result.diagnostics.some(item => item.code === 'duplicate-id')).toBe(true)
+      expect(result.diagnostics.some(item => item.code === 'unknown-reference')).toBe(true)
+    }
+  })
+
+  it('rejects cycles, reversed markers and limits before execution', () => {
+    const invalid = structuredClone(valid) as Record<string, unknown>
+    ;(invalid.atoms as Record<string, unknown>[])[0].markers = [{ id: 'late', atMs: 100 }, { id: 'early', atMs: 10 }]
+    ;(invalid.atoms as Record<string, unknown>[])[0].fallback = 'picnic:snack'
+    ;(invalid.composites as Record<string, unknown>[])[0].fallback = 'picnic:bite'
+    ;(invalid.composites as Record<string, unknown>[])[0].segments = Array.from({ length: LIMITS.segments + 1 }, (_, index) => ({
+      id: 'segment-' + index, startMs: 0, durationMs: 1, steps: [],
+    }))
+    const result = validateActionLibrary(invalid)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.diagnostics.some(item => item.code === 'marker-order')).toBe(true)
+      expect(result.diagnostics.some(item => item.code === 'cycle')).toBe(true)
+      expect(result.diagnostics.some(item => item.code === 'limit')).toBe(true)
+    }
+  })
+
+  it('rejects unsafe script-like and external fields', () => {
+    const invalid = structuredClone(valid) as Record<string, unknown>
+    ;(invalid.atoms as Record<string, unknown>[])[0].script = 'alert(1)'
+    ;(invalid.atoms as Record<string, unknown>[])[0].fallback = 'https://example.test/action'
+    const result = validateActionLibrary(invalid)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.diagnostics.filter(item => item.code === 'unknown-field').length).toBeGreaterThanOrEqual(1)
+  })
+})
