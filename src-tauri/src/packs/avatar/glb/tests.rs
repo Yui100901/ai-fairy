@@ -1,4 +1,5 @@
 mod install;
+mod picnic;
 use super::*;
 use serde_json::json;
 
