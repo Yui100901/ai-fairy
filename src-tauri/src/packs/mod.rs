@@ -5,8 +5,7 @@
 pub(crate) use ai_fairy::actions;
 mod avatar;
 pub(crate) mod bindings;
-#[allow(dead_code)]
-mod catalog;
+pub(crate) mod catalog;
 mod decode;
 mod duet;
 mod export;
@@ -166,6 +165,7 @@ struct Pending {
 
 pub struct Packs {
     dir: PathBuf,
+    actions: Mutex<catalog::Shelf>,
     pending: Mutex<Option<Arc<Pending>>>,
     drafts: Mutex<BTreeMap<String, lines::Clip>>,
     exiting: AtomicBool,
@@ -240,9 +240,14 @@ pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Pr
 #[tauri::command]
 pub async fn commit_pack(window: WebviewWindow, pack_id: String) -> Result<(), String> {
     main_only(window.label())?;
-    tauri::async_runtime::spawn_blocking(move || window.state::<Packs>().finish(&pack_id, true))
-        .await
-        .map_err(|_| WRITE_FAILED)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let packs = window.state::<Packs>();
+        packs.finish(&pack_id, true)?;
+        packs.notify_pack(&window, None);
+        Ok(())
+    })
+    .await
+    .map_err(|_| WRITE_FAILED)?
 }
 
 #[tauri::command]
@@ -321,7 +326,9 @@ pub async fn delete_pack(
     pack_id: String,
 ) -> Result<(), String> {
     main_only(window.label())?;
-    packs.remove_if_unused(&profiles, &pack_id)
+    packs.remove_if_unused(&profiles, &pack_id)?;
+    packs.notify_pack(&window, Some(pack_id));
+    Ok(())
 }
 
 // Floating windows can resolve and paint only their own current pack.

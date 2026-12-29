@@ -67,7 +67,7 @@ impl<'de> Visitor<'de> for Json {
     }
 }
 
-pub(super) fn safe(value: &Value, crosspet: bool) -> bool {
+pub(in crate::packs) fn safe(value: &Value, crosspet: bool) -> bool {
     match value {
         Value::Object(items) => items.iter().all(|(k, v)| {
             let key = k.trim().to_ascii_lowercase();

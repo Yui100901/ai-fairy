@@ -5,6 +5,7 @@ impl Packs {
     pub fn new(data: PathBuf) -> Self {
         Self {
             dir: data.join("packs-v2"),
+            actions: Mutex::new(catalog::Shelf::new(data.join("actions-v1"))),
             pending: Mutex::new(None),
             drafts: Mutex::default(),
             exiting: AtomicBool::new(false),

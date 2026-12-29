@@ -1,0 +1,218 @@
+//! Catalog and publication are main-window operations. Pickers and filesystem
+//! paths never cross the renderer boundary.
+use super::{
+    compiler::{Use, View},
+    shelf::{AuthorData, Review, Shelf},
+    CatalogFilter, Library,
+};
+use crate::packs::{main_only, Packs, BUSY, EXPIRED};
+use serde::Serialize;
+use std::sync::{atomic::Ordering, MutexGuard};
+use tauri::{Emitter, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+#[derive(Serialize, Clone)]
+struct Change {
+    revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed: Option<String>,
+}
+
+impl Packs {
+    pub(in crate::packs) fn shelf(&self) -> Result<MutexGuard<'_, Shelf>, String> {
+        if self.exiting.load(Ordering::Acquire) {
+            return Err(EXPIRED.into());
+        }
+        let mut shelf = self.actions.lock().map_err(|_| BUSY)?;
+        shelf.load(self)?;
+        Ok(shelf)
+    }
+
+    pub(crate) fn binding_layers(
+        &self,
+        pet_id: &str,
+        pack_id: &str,
+        action_id: &str,
+    ) -> Result<super::shelf::Layers, String> {
+        Ok(self.shelf()?.layers(pet_id, pack_id, action_id))
+    }
+
+    pub(crate) fn action_library(&self, source_id: &str) -> Result<Library, String> {
+        self.shelf()?.library(source_id).cloned()
+    }
+
+    pub(in crate::packs) fn notify_pack(&self, window: &WebviewWindow, removed: Option<String>) {
+        if let Ok(mut shelf) = self.actions.lock() {
+            if shelf.pack_changed(self).is_ok() {
+                notify(window, shelf.revision(), removed);
+            }
+        }
+    }
+}
+
+fn notify(window: &WebviewWindow, revision: u64, removed: Option<String>) {
+    let _ = window.emit("action-catalog-changed", Change { revision, removed });
+}
+
+#[tauri::command]
+pub(crate) fn query_action_catalog(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    filter: CatalogFilter,
+) -> Result<View, String> {
+    main_only(window.label())?;
+    let shelf = packs.shelf()?;
+    Ok(shelf.compiled.query(shelf.revision(), filter))
+}
+
+/// JSON null means inherit. The explicit skip has its own wire value.
+#[tauri::command]
+pub(crate) fn read_action_bindings(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    pet_id: String,
+    pack_id: String,
+    action_id: String,
+) -> Result<[serde_json::Value; 2], String> {
+    main_only(window.label())?;
+    Ok(packs
+        .binding_layers(&pet_id, &pack_id, &action_id)?
+        .map(|layer| match layer {
+            None => serde_json::Value::Null,
+            Some(None) => serde_json::json!("skip"),
+            Some(Some(candidates)) => serde_json::json!(candidates),
+        }))
+}
+
+#[tauri::command]
+pub(crate) fn read_action_library(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    source_id: String,
+) -> Result<Library, String> {
+    main_only(window.label())?;
+    packs.action_library(&source_id)
+}
+
+#[tauri::command]
+pub(crate) fn action_library_users(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    source_id: String,
+) -> Result<Vec<Use>, String> {
+    main_only(window.label())?;
+    Ok(packs.shelf()?.compiled.users(&source_id))
+}
+
+#[tauri::command]
+pub(crate) fn action_authors(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+) -> Result<AuthorData, String> {
+    main_only(window.label())?;
+    packs.shelf()?.authors()
+}
+
+#[tauri::command]
+pub(crate) fn save_action_draft(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    library: Library,
+) -> Result<(), String> {
+    main_only(window.label())?;
+    packs.shelf()?.draft(library)
+}
+
+#[tauri::command]
+pub(crate) fn validate_action_library(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    id: String,
+) -> Result<Review, String> {
+    main_only(window.label())?;
+    packs.shelf()?.validate(&id)
+}
+
+#[tauri::command]
+pub(crate) fn publish_action_library(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    token: String,
+) -> Result<u64, String> {
+    main_only(window.label())?;
+    let mut shelf = packs.shelf()?;
+    shelf.publish(&token)?;
+    notify(&window, shelf.revision(), None);
+    Ok(shelf.revision())
+}
+
+#[tauri::command]
+pub(crate) fn switch_action_library(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    id: String,
+    version: Option<u64>,
+    revision: u64,
+) -> Result<u64, String> {
+    main_only(window.label())?;
+    let mut shelf = packs.shelf()?;
+    shelf.switch(&id, version, revision)?;
+    notify(&window, shelf.revision(), version.is_none().then_some(id));
+    Ok(shelf.revision())
+}
+
+#[tauri::command]
+pub(crate) async fn import_action_library(window: WebviewWindow) -> Result<Option<Review>, String> {
+    main_only(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .add_filter("AI Fairy 动作库", &["json"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|_| "仅支持本地文件")?;
+        window.state::<Packs>().shelf()?.import(&path).map(Some)
+    })
+    .await
+    .map_err(|_| "无法读取所选动作库")?
+}
+
+#[tauri::command]
+pub(crate) async fn export_action_library(
+    window: WebviewWindow,
+    id: String,
+    revision: u64,
+) -> Result<Option<String>, String> {
+    main_only(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("选择导出目录，将新建独立动作库文件夹")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let path = folder.into_path().map_err(|_| "仅支持本地目录")?;
+        let packs = window.state::<Packs>();
+        let shelf = packs.shelf()?;
+        if shelf.revision() != revision {
+            return Err("目录已变化，请重新选择".into());
+        }
+        let source = shelf.sources.get(&id).ok_or("找不到此动作库")?;
+        let bytes = serde_json::to_vec(&source.library).map_err(|_| "无法编码动作库")?;
+        packs
+            .publish(&path, "Actions", |out| {
+                std::fs::write(out.join("actions.json"), &bytes)
+                    .map_err(|_| "无法写入动作库".to_string())
+            })
+            .map(Some)
+    })
+    .await
+    .map_err(|_| "无法导出动作库")?
+}
