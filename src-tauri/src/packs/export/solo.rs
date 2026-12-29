@@ -60,9 +60,6 @@ impl Packs {
         if options.model.is_some() && info.as_ref().is_none_or(|i| i.model.is_none()) {
             return Err("模型已移除，请重新预检。".into());
         }
-        if info.as_ref().is_some_and(|i| i.action_pack.is_some()) {
-            return Err("此形象含自定义动作，需先通过单宠动作依赖检查。".into());
-        }
         let mut excluded = vec!["账号、服务、授权、私人资料、录音草稿和分身不会导出".into()];
         let mut selected = if let Some(id) = look.library.as_deref() {
             self.book(id)?.map(|book| (id, book))
@@ -149,7 +146,10 @@ impl Packs {
             if model.is_none() && !i.actions.contains_key("idle") {
                 return Err("appearance.actions.idle 缺少待机动作".into());
             }
-            let keep: BTreeSet<_> = i.actions.values().flatten().copied().collect();
+            let mut keep: BTreeSet<_> = i.actions.values().flatten().copied().collect();
+            if let Some(custom) = &i.action_pack {
+                keep.extend(custom.assets.values().copied());
+            }
             i.assets.retain(|id, _| keep.contains(id));
             if !options.audio {
                 for asset in i.assets.values_mut() {
