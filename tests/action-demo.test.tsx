@@ -124,6 +124,67 @@ it('requires consent for the selected cast and clears desktop cues when a linked
   expect(host.show).not.toHaveBeenCalled()
 })
 
+it('releases an isolated three-pet relay if an actor opts out or changes appearance', async () => {
+  const snapshot = defaults()
+  snapshot.pets.push({ ...snapshot.pets[0]!, id: 'dsh', name: '小鲸', appearance: 'dsh' })
+  const sent = vi.fn()
+  const sound = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.stubGlobal('BroadcastChannel', class {
+    constructor(readonly name: string) {}
+    postMessage(data: unknown) { if (this.name === 'ai-fairy:paper:v1') sent(data) }
+    close() {}
+  })
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+  let refresh = () => {}
+  const host = {
+    list: async () => snapshot.pets.map(p => p.id), watch: async () => () => {}, drag: vi.fn(), show: vi.fn(),
+    profiles: {
+      list: async () => structuredClone(snapshot),
+      watch: async listener => { refresh = listener; return () => {} },
+      update: vi.fn(), recover: vi.fn(), visual: vi.fn(),
+    },
+  } satisfies Desktop
+  await act(async () => { render(<Workbench host={host} />) })
+  openDemo('星星', '小鲸')
+  await act(async () => {})
+  vi.useFakeTimers()
+  const stage = () => screen.queryByRole('dialog', { name: '星光接力' })
+  const relay = () => {
+    expect(order()).toEqual(['codex', 'antigravity', 'dsh'])
+    demoAction('星光接力')
+    act(() => vi.advanceTimersByTime(700))
+    expect(stage()?.querySelectorAll('.score-prop')).toHaveLength(1)
+  }
+  relay()
+  snapshot.pets[2]!.enabled = false
+  snapshot.rosterRevision++
+  await act(async () => refresh())
+  expect(stage()).toBeNull()
+  snapshot.pets[2]!.enabled = true
+  snapshot.rosterRevision++
+  await act(async () => refresh())
+  expect(order()).toEqual(['codex', 'antigravity'])
+  toggleDemoPet('小鲸')
+  await act(async () => {})
+
+  relay()
+  snapshot.pets[1]!.appearance = 'codex'
+  snapshot.rosterRevision++
+  await act(async () => refresh())
+  act(() => vi.advanceTimersByTime(10_000))
+  expect(stage()).toBeNull()
+  expect(document.querySelector('.score-prop')).toBeNull()
+  expect(disabled('星光接力')).toBe(false)
+  expect(sent).not.toHaveBeenCalled()
+  expect(sound).not.toHaveBeenCalled()
+  expect(host.profiles.update).not.toHaveBeenCalled()
+  expect(host.drag).not.toHaveBeenCalled()
+  expect(host.show).not.toHaveBeenCalled()
+})
+
 it('keeps an empty choice, cancels playback on tab exit and prevents replay while recording', () => {
   const ui = render(<Workbench />)
   openDemo()
