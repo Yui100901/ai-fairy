@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { demoAction, openDemo, toggleDemoPet } from '../../tests/demoHelpers'
 import { Workbench } from '../App'
 import { defaults, type Profile } from '../profiles/model'
 import { Gathering } from './Gathering'
@@ -26,27 +27,25 @@ function friends(): Profile[] {
   return [...pets, { ...pets[0]!, id: 'dsh', appearance: 'dsh', name: '小鲸' }]
 }
 
-it('opens an offline gathering from home, excludes busy guests, closes for recording and preserves paper', () => {
+it('opens an offline gathering from the action demo, excludes busy guests, closes for recording and preserves paper', () => {
   const network = vi.fn()
   vi.stubGlobal('fetch', network)
   const view = render(<Workbench />)
-  fireEvent.click(within(screen.getByRole('article', { name: '小白' })).getByText('打个盹'))
-  fireEvent.click(screen.getByRole('tab', { name: '互动与旅行' }))
-  click('叫大家过来')
-  expect(screen.getByText('围坐开饭').hasAttribute('disabled')).toBe(true)
-  fireEvent.click(screen.getByLabelText('关闭小屋聚会'))
-  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
-  click('叫醒')
-  fireEvent.click(screen.getByRole('tab', { name: '互动与旅行' }))
-  click('叫大家过来')
+  openDemo()
+  demoAction('打个盹')
+  toggleDemoPet('星星')
+  expect(screen.getByRole('button', { name: '叫大家过来' }).hasAttribute('disabled')).toBe(true)
+  toggleDemoPet('星星')
+  demoAction('叫醒')
+  toggleDemoPet('星星')
+  demoAction('叫大家过来')
   click('围坐开饭')
-  expect(screen.getByText('传纸团').hasAttribute('disabled')).toBe(true)
+  expect(screen.getByRole('button', { name: '传纸团' }).hasAttribute('disabled')).toBe(true)
   expect(screen.getByRole('group', { name: '围坐开饭' }).querySelectorAll('canvas')).toHaveLength(2)
   view.rerender(<Workbench recording />)
   expect(screen.queryByRole('dialog')).toBeNull()
   view.rerender(<Workbench />)
-  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
-  click('传纸团')
+  demoAction('传纸团')
   expect(screen.getByText('叫大家过来').hasAttribute('disabled')).toBe(true)
   expect(network).not.toHaveBeenCalled()
 })

@@ -11,7 +11,7 @@ import { useSpeech } from './voice/speech'
 import { HousePanel, SettingsNavigation, SystemInfo, useHouseTabs } from './profiles/Settings'
 import { DshPanel } from './diagnostics/DshPanel'
 import { useCompanion } from './work/companion'
-import { useWork, WorkPanel } from './work/WorkPanel'
+import { useWork, WorkDemo, WorkPanel } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isTauri, invoke } from '@tauri-apps/api/core'
@@ -30,7 +30,7 @@ import { useAccess } from './diagnostics/useAccess'
 import { describe, useReactionDisplay, useReactions, type Reaction } from './pet/reactions'
 import type { AttentionHost } from './pet/attention'
 import { useTypingPulse } from './pet/typing'
-import { zoneAt } from './pet/gesture'
+import { ActionDemo, useDemoCast } from './play/ActionDemo'
 import type { PetId } from './preview/model'
 import { Slingshot } from './play/Slingshot'
 import { Gathering } from './play/Gathering'
@@ -71,10 +71,9 @@ function usePackPresets(pets: Profile[], api?: StudioApi) {
   return { presets: saved?.key === key ? saved.presets : undefined, loading: !!api && !!key && saved?.key !== key }
 }
 
-function PetCard({ pet, label, showAlerts, cue, onHead, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+function PetCard({ pet, label, showAlerts, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
   cue?: { message: string; action: string }
   showAlerts: (target: HTMLElement | null) => void
-  onHead: () => void
   balance?: CardBalance
   count: number
   effect?: Reaction
@@ -83,7 +82,6 @@ function PetCard({ pet, label, showAlerts, cue, onHead, count, balance, listenin
   onChat: () => void
   preview: CardPreview
   label: string
-  paper: string
   pet: Profile
   onToggle?: () => void
   onEdit?: () => void
@@ -99,10 +97,9 @@ function PetCard({ pet, label, showAlerts, cue, onHead, count, balance, listenin
     const id = window.setTimeout(() => dispatch.current({ type: 'settle' }), 2200)
     return () => window.clearTimeout(id)
   }, [state])
-  const playing = paper || state.sleeping || state.reaction || listening
+  const playing = state.sleeping || state.reaction || listening
   useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
-  const response = effect && !paper && !state.sleeping && !state.reaction ? describe(effect) : undefined
-  const body = useRef(false)
+  const response = effect && !state.sleeping && !state.reaction ? describe(effect) : undefined
   const bubble = useRef<HTMLDivElement>(null)
 
   // The user may have scrolled all the way down to the quota controls.
@@ -137,10 +134,6 @@ function PetCard({ pet, label, showAlerts, cue, onHead, count, balance, listenin
     details.open = true
     showAlerts(details.querySelector('summary'))
   }
-  const petHead = () => {
-    send({ type: 'pet' })
-    if (!state.sleeping) onHead()
-  }
   const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
   const action = state.reaction === 'pet' ? 'touched' : muted ? undefined : state.reaction
   return (
@@ -153,20 +146,14 @@ function PetCard({ pet, label, showAlerts, cue, onHead, count, balance, listenin
           <button className="edit" onClick={onEdit} disabled={!onEdit} aria-label={'设置' + label}>设置</button>
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
-        <button className="touch" aria-label={'摸摸' + label + '的头'}
-          title="摸摸头，双击身体打开对话" onClick={event => {
-            const canvas = event.currentTarget.querySelector('canvas')
-            const zone = event.detail && canvas ? zoneAt(canvas, event.clientX, event.clientY) : 'head'
-            if (event.detail === 2 && body.current && zone === 'body') onChat()
-            body.current = event.detail === 1 && zone === 'body'
-            if (zone === 'head') petHead()
-          }}>
+        <button className="touch" aria-label={'打开' + label + '的对话'} title="双击打开对话"
+          onClick={event => { if (!event.detail || event.detail === 2) onChat() }}>
           <Fairy target="home" instanceId={pet.id} {...model.display} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
-            pose={listening ? 'listening' : paper ? 'happy' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
-            action={listening ? 'listening' : paper ? 'playing' : cue?.action ?? response?.action ?? action} size={186} />
+            pose={listening ? 'listening' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
+            action={listening ? 'listening' : cue?.action ?? response?.action ?? action} size={186} />
         </button>
         <div className="bubble" data-line={cue && true} title={cue?.message} ref={bubble} role="status" data-level={response && effect?.action}>
-          {listening ? '聆听中…' : paper || (cue ? cue.message : response?.message || (!muted && message))}
+          {listening ? '聆听中…' : (cue ? cue.message : response?.message || (!muted && message))}
         </div>
       </div>
       <div className="controls">
@@ -181,16 +168,9 @@ function PetCard({ pet, label, showAlerts, cue, onHead, count, balance, listenin
           <meter min="0" max="100" value={state.remaining} aria-label={pet.name + '模拟剩余额度'} />
           <strong>{state.remaining}%</strong>
         </div>}
-        <div className="actions">
-          <button onClick={petHead}>摸摸头</button>
-          <button onClick={() => send({ type: 'nap' })}>{state.sleeping ? '叫醒' : '打个盹'}</button>
-          {wallet && <button aria-controls={'dsh-options-' + pet.id} onClick={showWallet}>钱包设置</button>}
-          {!wallet && balance?.source && <CardQuotaButton show={showAlerts} runtime={balance.source} {...balance} />}
-          {!wallet && !balance && <button onClick={() => send({ type: 'sample', remaining: low ? 85 : 8 })}>
-            {low ? '恢复额度' : '模拟低额'}
-          </button>}
-        </div>
         <div className="pet-links">
+          {wallet && <button className="summon" aria-controls={'dsh-options-' + pet.id} onClick={showWallet}>钱包设置</button>}
+          {!wallet && balance?.source && <CardQuotaButton show={showAlerts} runtime={balance.source} {...balance} />}
           <button className="summon" onClick={onChat} aria-label={'和' + label + '聊天'}>聊天</button>
           {onToggle && <button className="summon" disabled={busy} onClick={onToggle} aria-pressed={visible}>
             {count > 1 ? (visible ? '收起' : '召唤') + ' ' + count + ' 只' : visible ? '从桌面收起' : '召唤到桌面'}
@@ -283,8 +263,15 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     const { state } = previews[id]!
     return state.sleeping || state.reaction || !!current[id] || speech.speaking === id
   }).map(p => p.id)
-  const paper = usePaper(pets, windows.open,
-    away || duetOpen || !!playPanel || studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
+  const demo = tabs.active === 'demo'
+  const selection = useDemoCast(pets, demo && canEdit)
+  const { cast } = selection
+  const lifeConfig = life.value?.config
+  const paused = !!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now()
+  const demoDisabled = !demo || muted || busy || paused || cast.some(p => lifeConfig?.pets[p.id]?.paused)
+  const unavailable = cast.some(p => occupied.includes(p.id) || work.effects[p.id])
+  const paper = usePaper(cast.length === 2 ? cast : [], windows.open,
+    demoDisabled || duetOpen || !!playPanel || unavailable, !!host)
   const studio = profiles.snapshot.studio ?? emptyStudio
   const companion = useCompanion({
     life: life.value, open: windows.open.filter(id => pets.some(p => p.id === id)), occupied,
@@ -294,16 +281,15 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     const { state } = previews[id]!
     return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || companion?.id === id || work.effects[id] || speech.speaking === id
   }).map(p => p.id)
-  const lifeConfig = life.value?.config
-  const playBlocked = muted || !!paper.ball || (!!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now())
+  const playBlocked = demoDisabled || !!paper.ball
   useEffect(() => { if (playBlocked) setPlayPanel(undefined) }, [playBlocked])
   const players = {
-    pets: pets.filter(p => !occupied.includes(p.id) && !work.effects[p.id] && !lifeConfig?.pets[p.id]?.paused),
+    pets: cast.filter(p => !occupied.includes(p.id) && !work.effects[p.id]),
     open: windows.open, reduced: lifeConfig?.reduced, close: () => setPlayPanel(undefined),
   }
   const duetBlocked = playBlocked || !!playPanel || busy
   useEffect(() => { if (duetBlocked) setDuetOpen(false) }, [duetBlocked])
-  const duetBusy = pets.filter(p => blocked.includes(p.id) || lifeConfig?.pets[p.id]?.paused).map(p => p.id)
+  const duetBusy = cast.filter(p => blocked.includes(p.id) || occupied.includes(p.id)).map(p => p.id)
   const packs = usePackPresets(pets, host?.studio)
   const lines = useLines({
     presets: packs.presets,
@@ -330,14 +316,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         <div className="intro">
           <h1>精灵小屋</h1>
           {!pets.length && canEdit && <p>{roster.length ? '精灵均已停用，可重新启用或创建。' : '还没有精灵，创建一只开始吧。'}</p>}
-          {!!pets.length && !profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
+          {!!pets.length && !profiles.saveGroup && <p>在「动作演示」中试试单宠和多宠动作。</p>}
           {profiles.editRoster && <button className="group-control" aria-expanded={!!rosterOpen}
             aria-controls="fairy-roster" disabled={!canEdit || busy || recording}
             onClick={() => setRosterOpen(open => open ? undefined : 'list')}>{rosterOpen ? '收起名单' : '新建与管理精灵'}</button>}
           {!pets.length && !rosterOpen && profiles.editRoster && host?.studio && isTauri() &&
             <button className="group-control" aria-haspopup="dialog" disabled={!canEdit || busy || recording}
               onClick={() => setRosterOpen('import')}>导入 GLB / VRM 或角色包</button>}
-          {paper.button}
           {host?.studio && host.profiles?.editStudio && <button className="group-control"
             aria-haspopup="dialog" disabled={!canEdit || busy || recording}
             onClick={() => setStudioOpen(true)}>精灵工作台</button>}
@@ -360,9 +345,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           <section className="room" aria-label="我的精灵">
             {pets.map(pet => (
               <PetCard showAlerts={tabs.showAlerts} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
-                cue={lines.cues[pet.id] ?? travel.cue(pet.id)} onHead={() => lines.trigger(pet.id, 'head')}
+                cue={lines.cues[pet.id] ?? travel.cue(pet.id)}
                 balance={balance(pet)}
-                listening={receiving === pet.id} preview={previews[pet.id]!} paper={paper.cue(pet.id)}
+                listening={receiving === pet.id} preview={previews[pet.id]!}
                 onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined :
                   work.effects[pet.id] ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
                 count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
@@ -370,7 +355,6 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                 onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}
                 onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined} />
             ))}
-            {paper.ball}
           </section>
           <footer>
             <span>{host ? '可用额度会自动显示，来源可在「提醒与状态」中调整。' : '精灵卡片上的额度为模拟数据。'}</span>
@@ -378,18 +362,18 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           </footer>
         </CoveredPreviews.Provider>
       </HousePanel>
+      <HousePanel id="demo" active={tabs.active}>
+        {demo && <CoveredPreviews.Provider value={duetOpen || !!playPanel || !!access.focus || !!editing}>
+          <ActionDemo pets={pets} selection={selection} previews={previews} paper={paper} cues={lines.cues}
+            effects={work.effects} onHead={id => lines.trigger(id, 'head')}
+            disabled={demoDisabled || duetOpen || !!playPanel} unavailable={unavailable || !!duetBusy.length}
+            reduced={lifeConfig?.reduced} preview={!host}
+            open={action => action === 'duet' ? setDuetOpen(true) : setPlayPanel(action)}>
+            <WorkDemo demo={work.demo} pets={cast} disabled={demoDisabled || duetOpen || !!playPanel || !!paper.ball} />
+          </ActionDemo>
+        </CoveredPreviews.Provider>}
+      </HousePanel>
       <HousePanel id="play" active={tabs.active}>
-        <div className="house-activities">
-          <h2>一起玩</h2>
-          {!pets.length && <p>先在「我的精灵」启用一只精灵。</p>}
-          {!!pets.length && <button className="group-control" aria-haspopup="dialog"
-            disabled={playBlocked || busy} onClick={() => setPlayPanel('sling')}>抛纸团</button>}
-          {!!pets.length && <button className="group-control" aria-haspopup="dialog"
-            disabled={playBlocked || busy} onClick={() => setPlayPanel('gather')}>叫大家过来</button>}
-          {pets.length >= 2 && <button className="group-control" aria-haspopup="dialog"
-            disabled={duetBlocked || pets.length - duetBusy.length < 2}
-            onClick={() => setDuetOpen(true)}>双宠小剧场</button>}
-        </div>
         {travel.panel}
         <CoveredPreviews.Provider value={tabs.active !== 'play' || duetOpen || !!playPanel || !!access.focus || !!editing}>
           {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} />}
@@ -423,7 +407,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             quota(id, level, item)
             return true
           }} />
-        {canEdit && <WorkPanel pets={pets} epochs={access.epochs} change={work.change} />}
+        {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} />}
         {host && canEdit && dsh.map(p => <DshPanel key={p.id + '/' + access.quotaEpochs.dsh}
           label={petLabel(p, pets)} profile={p} save={profiles.save} api={host.quota} />)}
       </HousePanel>
@@ -446,7 +430,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         </div>}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
-      {duetOpen && !duetBlocked && <DuetStage pets={pets} occupied={duetBusy}
+      {duetOpen && !duetBlocked && <DuetStage pets={cast} occupied={duetBusy}
         reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
       {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}

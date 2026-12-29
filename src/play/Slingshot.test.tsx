@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { demoAction, openDemo, toggleDemoPet } from '../../tests/demoHelpers'
 import { Workbench } from '../App'
 import { defaults } from '../profiles/model'
 import { Slingshot } from './Slingshot'
@@ -134,13 +135,13 @@ it('respects reduced motion without a flight clock and leaves automatic passes i
   vi.stubGlobal('fetch', network)
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   render(<Workbench />)
-  fireEvent.click(screen.getByRole('tab', { name: '互动与旅行' }))
-  fireEvent.click(screen.getByText('抛纸团'))
+  openDemo()
+  demoAction('抛纸团')
   fireEvent.click(screen.getByText('试投一次'))
   expect(screen.getByText('小白接到啦！')).toBeTruthy()
   fireEvent.click(screen.getByLabelText('关闭抛纸团'))
-  fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
-  fireEvent.click(screen.getByText('传纸团'))
+  toggleDemoPet('星星')
+  demoAction('传纸团')
   advance(320)
   expect(document.querySelector('.paper-ball.fly')).toBeTruthy()
   expect(network).not.toHaveBeenCalled()

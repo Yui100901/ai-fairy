@@ -13,12 +13,12 @@ export function Slingshot({ pets, open, reduced, close }: Players) {
   const key = target && JSON.stringify([target.id, target.generation, target.appearance,
     target.packId, open.includes(target.id)])
   return <Playroom title="抛纸团" close={close}>
-    <label>接球搭档
+    {pets.length === 1 && target ? <p>接球搭档 · <bdi>{target.name}</bdi></p> : <label>接球搭档
       <select value={target?.id ?? ''} onChange={event => choose(event.target.value)}>
         {!target && <option value="">请选择空闲精灵</option>}
         {pets.filter(p => p.enabled).map(p => <option key={p.id} value={p.id}>{petLabel(p, pets)}</option>)}
       </select>
-    </label>
+    </label>}
     {target
       ? <Field key={key} pet={target} still={still} />
       : <p role="status">搭档暂时不在，等它空闲或换一只试试。</p>}

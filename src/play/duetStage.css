@@ -1,5 +1,6 @@
 .editor.duet-stage { width: min(690px,94vw); }
 .duet-stage .duet-choices, .duet-parts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 20px; }
+.duet-choices > span { min-width: 0; overflow-wrap: anywhere; color: #596880; font-size: 13px; }
 .duet-choices label { margin: 4px 0; }
 .duet-choices label:last-child { grid-column: 1/-1; }
 .duet-choices select { flex: 1; }
