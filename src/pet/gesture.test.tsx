@@ -242,3 +242,111 @@ it('ignores right clicks through transparent pixels but still allows the keyboar
   fireEvent.keyDown(touch, { key: 'F10', shiftKey: true })
   expect(screen.getByLabelText('关闭快捷菜单')).toBeTruthy()
 })
+
+function draggingHost() {
+  let dropped!: () => void
+  const host = {
+    ...bridge(),
+    attention: { gaze: false, typing: false, flee: false, escape: true },
+    evade: vi.fn(async (_reason: string) => {}),
+  }
+  host.drag.mockImplementation(() => new Promise<void>(done => { dropped = done }))
+  const view = render(<FloatingPet pet={pets[0]} host={host} />)
+  const touch = screen.getByLabelText('摸摸小白的头')
+  pixels(touch.querySelector('canvas')!)
+  const pointer = { ...head, pointerId: 4, button: 0, buttons: 1, isPrimary: true }
+  function grab(force = false) {
+    // The mock player does not publish a fresh frame after landing.
+    const canvas = touch.querySelector('canvas')!
+    setFrame(canvas, canvasFrame(canvas, canvas.getContext('2d')!))
+    fireEvent.pointerDown(touch, { ...pointer, shiftKey: force })
+    fireEvent.pointerMove(touch, { ...pointer, clientX: 128 })
+  }
+  async function release() {
+    fireEvent.pointerUp(window, { pointerId: 4, button: 0, isPrimary: true })
+    await act(async () => dropped())
+    fireEvent.click(touch, { ...head, detail: 1 })
+  }
+  return { host, view, grab, release, drop: () => dropped() }
+}
+
+it('only wiggles during a successful long drag, then waits for an actual release and cools down', async () => {
+  vi.useFakeTimers()
+  const { host, grab, release } = draggingHost()
+  const roll = vi.spyOn(Math, 'random').mockReturnValue(0)
+  grab()
+  act(() => vi.advanceTimersByTime(1199))
+  expect(screen.getByText('飞起来啦！')).toBeTruthy()
+  act(() => vi.advanceTimersByTime(1800))
+  expect(screen.getByText('扭一扭，想溜走…')).toBeTruthy()
+  expect(host.evade).not.toHaveBeenCalled()
+  await release()
+  expect(host.evade).toHaveBeenCalledExactlyOnceWith('escape')
+  expect(screen.getByText('溜啦！')).toBeTruthy()
+  act(() => vi.advanceTimersByTime(950))
+  grab()
+  act(() => vi.advanceTimersByTime(2000))
+  await release()
+  expect(roll).toHaveBeenCalledOnce()
+  expect(host.evade).toHaveBeenCalledOnce()
+  expect(screen.getByText('安全着陆！')).toBeTruthy()
+})
+
+it('honors short, forced, missed and canceled drags without moving the cursor or pet', async () => {
+  vi.useFakeTimers()
+  const { host, grab, release, view } = draggingHost()
+  const roll = vi.spyOn(Math, 'random').mockReturnValue(.9)
+  grab()
+  await release()
+  act(() => vi.advanceTimersByTime(950))
+  grab(true)
+  act(() => vi.advanceTimersByTime(1800))
+  await release()
+  expect(roll).not.toHaveBeenCalled()
+  act(() => vi.advanceTimersByTime(950))
+  grab()
+  act(() => vi.advanceTimersByTime(1800))
+  await release()
+  expect(roll).toHaveBeenCalledOnce()
+  roll.mockReturnValue(0)
+  act(() => vi.advanceTimersByTime(950))
+  grab()
+  act(() => vi.advanceTimersByTime(1800))
+  view.unmount()
+  await release()
+  expect(host.evade).not.toHaveBeenCalled()
+})
+
+it('never treats a quiet position stream as permission to escape', async () => {
+  vi.useFakeTimers()
+  const { host, grab, drop } = draggingHost()
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  grab()
+  act(() => vi.advanceTimersByTime(1800))
+  await act(async () => drop())
+  act(() => vi.advanceTimersByTime(400))
+  expect(host.evade).not.toHaveBeenCalled()
+  expect(screen.getByText('安全着陆！')).toBeTruthy()
+})
+
+it('cancels a pending escape on revocation and when dragging by the menu', async () => {
+  vi.useFakeTimers()
+  const { host, grab, release, view } = draggingHost()
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  grab()
+  act(() => vi.advanceTimersByTime(1800))
+  expect(screen.getByText('扭一扭，想溜走…')).toBeTruthy()
+  host.attention.escape = false
+  view.rerender(<FloatingPet pet={pets[0]} host={host} />)
+  await release()
+  expect(host.evade).not.toHaveBeenCalled()
+  act(() => vi.advanceTimersByTime(31_000))
+  host.attention.escape = true
+  view.rerender(<FloatingPet pet={pets[0]} host={host} />)
+  fireEvent.contextMenu(screen.getByRole('main'))
+  fireEvent.mouseDown(screen.getByTitle('按住名牌拖动'), { button: 0 })
+  act(() => vi.advanceTimersByTime(1800))
+  await release()
+  expect(host.drag).toHaveBeenCalledTimes(2)
+  expect(host.evade).not.toHaveBeenCalled()
+})

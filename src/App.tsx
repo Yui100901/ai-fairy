@@ -25,6 +25,8 @@ import type { SourceId } from './quota/api'
 import type { View } from './quota/monitor'
 import { useAccess } from './diagnostics/useAccess'
 import { describe, useReactionDisplay, useReactions, type Reaction } from './pet/reactions'
+import type { AttentionHost } from './pet/attention'
+import { useTypingPulse } from './pet/typing'
 import { zoneAt } from './pet/gesture'
 import type { PetId } from './preview/model'
 import { Welcome } from './play/Welcome'
@@ -195,6 +197,7 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
 export function Workbench({ host, recording: externalRecording = false }: { host?: Desktop; recording?: boolean }) {
   const [receiving, setReceiving] = useState<PetId>()
   const recording = externalRecording || !!receiving
+  useTypingPulse(!recording && !!(host as AttentionHost | undefined)?.attention?.typing)
   useEffect(() => {
     if (!receiving || !window.BroadcastChannel) return
     try {
