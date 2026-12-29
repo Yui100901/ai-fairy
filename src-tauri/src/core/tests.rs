@@ -56,7 +56,7 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
     assert_eq!(reopened.position("antigravity"), None);
     assert_eq!(reopened.group_scales("codex"), [1.25]);
     let data = serde_json::to_value(&b).unwrap();
-    assert_eq!(data["schemaVersion"], 3);
+    assert_eq!(data["schemaVersion"], VERSION);
     assert_eq!(data["hasBackup"], true);
     assert_eq!(data["pets"][0]["accountRef"], Value::Null);
     assert_eq!(data["pets"][1]["id"], "antigravity");
@@ -173,6 +173,7 @@ fn v2_migration_preserves_modes_and_allows_empty_or_ordered_shortcuts_per_pet() 
     let path = root.join("profiles.json");
     let mut old = serde_json::to_value(Config::default()).unwrap();
     old["schemaVersion"] = json!(2);
+    old.as_object_mut().unwrap().remove("tts");
     old["pets"][0]["mode"] = json!("resident");
     old["pets"][1]["mode"] = json!("follow");
     old["pets"][1]["app"] = json!("codex");
@@ -402,6 +403,7 @@ fn a21_v1_pair_migration_opt_in_and_balance_are_independent() {
     let old_path = dir.path().join("profiles.json");
     let mut data = serde_json::to_value(Config::default()).unwrap();
     data["schemaVersion"] = json!(1);
+    data.as_object_mut().unwrap().remove("tts");
     let pets = data["pets"].as_array_mut().unwrap();
     pets.pop();
     pets[0]["name"] = json!("故人");

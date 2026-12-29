@@ -1,3 +1,4 @@
+import type { Change, TtsConfig } from '../voice/tts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Pet } from '../preview/model'
 import { defaults, type GroupEdit, type Patch, type Profile, type ProfileApi, type Recovery, type Snapshot, type Visual } from './model'
@@ -97,11 +98,24 @@ export function useProfiles(api?: ProfileApi) {
     }
   }
 
+  async function saveTts(config: TtsConfig, change?: Change) {
+    if (!api) {
+      if (config.services.some(s => s.kind !== 'system') || change?.secret) {
+        throw new Error('网络服务请在桌面版中管理')
+      }
+      accept({ ...value, tts: { ...config, revision: config.revision + 1 } })
+      return
+    }
+    if (!api.saveTts) throw new Error('请在桌面版中保存语音服务')
+    const commit = api.saveTts
+    await write(() => commit(config, change))
+  }
+
   async function recover(source: Recovery) {
     if (api) accept(await api.recover(source))
   }
 
-  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, recover }
+  return { snapshot: value, failed, loading, reload: read, saving, save, saveGroup, saveTts, recover }
 }
 
 export function useVisual(pet: Pet, api?: ProfileApi) {

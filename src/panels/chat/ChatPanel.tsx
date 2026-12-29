@@ -3,7 +3,7 @@ import type { PetId } from '../../preview/model'
 import { appNames, type Profile } from '../../profiles/model'
 import { PackFairy } from '../../appearance/PackFairy'
 import { createDemo, type ChatApi, type ChatTarget } from './api'
-import { tooLong, useConversation } from './useConversation'
+import { readable, tooLong, useConversation } from './useConversation'
 import { History } from './History'
 import type { VoiceApi } from '../../voice/api'
 import { useMicrophone, type Microphone } from '../../voice/useMicrophone'
@@ -29,6 +29,7 @@ interface AudioControls {
 }
 
 interface Props extends Controls {
+  speech?: Speech
   voice?: VoiceApi
   quiet?: boolean
   onRecording?: (id?: PetId) => void
@@ -40,17 +41,28 @@ interface Props extends Controls {
   epochs?: Partial<Record<PetId, number>>
 }
 
-export function ChatPanel({
-  pets, focus, onClose, api, enabled, epochs, voice, quiet, onRecording, ...controls
-}: Props) {
+export function ChatPanel(props: Props) {
+  return props.speech ? <Dialog {...props} speech={props.speech} /> : <Standalone {...props} />
+}
+
+function Standalone(props: Props) {
+  const speech = useSpeech(!!props.focus && !props.quiet, undefined, props.pets)
+  return <Dialog {...props} speech={speech} />
+}
+
+function Dialog({
+  pets, focus, onClose, api, enabled, epochs, voice, speech, onRecording, ...controls
+}: Props & { speech: Speech }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [selection, select] = useState<{ origin: Focus; id: PetId }>()
   const selected = selection && selection.origin.serial === focus?.serial &&
     selection.origin.petId === focus.petId ? selection.id : focus?.petId
-  const active = pets.find(pet => pet.id === selected)
+  // If a selected tab disappears, keep the original dialog open. A transient
+  // close would also cancel the other pets' queued replies.
+  const active = pets.find(pet => pet.id === selected) ?? pets.find(pet => pet.id === focus?.petId)
   const open = !!active
-  const speech = useSpeech(open && !quiet)
-  const mic = useMicrophone(voice, open, speech.stop, onRecording)
+  const mic = useMicrophone(voice, open, speech.interrupt, onRecording)
+  const { stopChat } = speech
   const address = useAddressing(pets, mic, open, !!api, epochs, enabled)
   const review = address.review
 
@@ -61,12 +73,16 @@ export function ChatPanel({
     }
     const element = dialog.current!
     element.showModal()
-    return () => element.close()
-  }, [open])
+    return () => {
+      stopChat()
+      element.close()
+    }
+  }, [open, stopChat])
 
   useLayoutEffect(() => {
+    if (active && active.id !== selected) select(undefined)
     if (open) dialog.current?.querySelector('textarea')?.focus()
-  }, [open, selected, focus?.serial])
+  }, [open, active?.id, selected, focus?.serial])
 
   return (
     <dialog ref={dialog} className={'chat-panel ' + (active?.appearance ?? '')} aria-label="精灵对话"
@@ -88,11 +104,13 @@ export function ChatPanel({
         </div>
         <button className="chat-dismiss" aria-label="关闭对话" onClick={onClose}>×</button>
       </div>}
-      {speech.name && <div role="status" className="chat-notice">
-        <span>{speech.name}正在朗读</span>
+      {open && speech.name && <div role="status" className="chat-notice">
+        <span><bdi>{speech.name}</bdi>{speech.phase === 'synthesizing' ? '正在合成语音' :
+          speech.phase === 'queued' ? '等待朗读' : '正在朗读'}
+          {speech.waiting > 0 && ' · ' + speech.waiting + ' 条排队中'}</span>
         <button onClick={() => speech.stop()}>停止朗读</button>
       </div>}
-      {speech.error && <div role="status" className="chat-notice">{speech.error}</div>}
+      {open && speech.chatError && <div role="status" className="chat-notice">{speech.chatError}</div>}
       <VoiceStatus mic={mic} />
       {active && mic.available && <AddressEntry active={active} mic={mic} address={address} pets={pets} />}
       {pets.map(pet => {
@@ -132,11 +150,14 @@ function Conversation({
     if (api) setDemo(false)
   }, [api])
   const { cancel } = mic
-  const { stop } = speech
+  const { stopChat } = speech
   useLayoutEffect(() => () => {
     cancel(pet.id)
-    stop(pet.id)
-  }, [api, practicing, cancel, stop, pet.id])
+    stopChat(pet.id)
+  }, [api, practicing, cancel, stopChat, pet.id])
+  useLayoutEffect(() => {
+    if (live.warning) stopChat(pet.id)
+  }, [live.warning, stopChat, pet.id])
 
   const thread = practicing ? rehearsal : live
   const last = thread.turns.at(-1)
@@ -184,10 +205,12 @@ function Thread({
   const { draft, write, turns, pending, resetting, warning, stop, send } = thread
   function reset(clear: boolean) {
     mic.cancel(pet.id)
-    speech.stop(pet.id)
+    speech.stopChat(pet.id)
     setAutomatic(false)
     return thread.reset(clear)
   }
+  const reading = !mic.view && !resetting && turns.some((turn, i) => readable(turn, pending && i === turns.length - 1))
+    ? speech.options(pet) : undefined
   const oversize = tooLong(draft)
   const disabled = !!toggle && !demo
   const canSend = !disabled && !pending && !resetting && !warning && !confirm
@@ -226,9 +249,11 @@ function Thread({
           </div>
         </div>
       ) : null}
+      {reading?.hint && (reading.available || !speech.chatError) &&
+        <div className="chat-notice"><span>{reading.hint}</span></div>}
       <History pet={pet} turns={turns} boundaries={thread.boundaries} pending={pending}
         disabled={disabled} retry={canSend ? send : undefined}
-        read={!mic.view && speech.available(pet) ? turn => speech.read(pet, turn) : undefined} />
+        read={reading?.available ? turn => speech.read(pet, turn) : undefined} />
       <div className="chat-composer">
         {warning && <p role="alert">{warning}</p>}
         {launch === 'failed' && <p role="alert">无法启动{appNames[pet.runtime]}，请手动打开官方程序。</p>}

@@ -34,6 +34,7 @@ interface Task extends Destination {
   wallStart: number
   timer: number
   finish?: () => Promise<Transcript>
+  allowPlayback?: () => void
 }
 
 // A sleeping WebView can pause both performance.now() and scheduled callbacks.
@@ -43,7 +44,7 @@ function expiredSince(task: Task, limit: number) {
 }
 
 export function useMicrophone(
-  api: VoiceApi | undefined, open: boolean, stopPlayback: () => void,
+  api: VoiceApi | undefined, open: boolean, stopPlayback: () => void | (() => void),
   onRecording?: (id?: PetId) => void,
 ) {
   const current = useRef<Task | undefined>(undefined)
@@ -56,6 +57,7 @@ export function useMicrophone(
     current.current = undefined
     window.clearTimeout(task.timer)
     task.controller.abort()
+    task.allowPlayback?.()
     update(undefined)
     const key = typeof reason === 'string' && Object.hasOwn(errors, reason)
       ? reason as keyof typeof errors : 'failed'
@@ -86,6 +88,7 @@ export function useMicrophone(
       if (!text) return cancel(undefined, 'empty')
       window.clearTimeout(task.timer)
       current.current = undefined
+      task.allowPlayback?.()
       update(undefined)
       if (task.address) {
         task.deliver(text, false, uncertain)
@@ -109,7 +112,9 @@ export function useMicrophone(
     }
     // Own the slot synchronously, before authorization or any other await.
     current.current = task
-    stopPlayback()
+    // Block both preview and reply playback through permission, capture and
+    // transcription, including global addressing (which has no pet listener).
+    task.allowPlayback = stopPlayback() || undefined
     notify('')
     update({ label: task.label, phase: task.phase, start: 0, address: task.address })
     try {

@@ -14,6 +14,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -301,4 +302,41 @@ it('A21 keeps the first two requests live when DSH wallet and then DSH are disab
   click(/星星/)
   expect(transcript()).toContain('from-antigravity')
   expect(transcript()).not.toContain('from-dsh')
+})
+
+it('reads only a whole successful reply and stops speech independently from chat generation', async () => {
+  const speak = vi.fn()
+  const cancel = vi.fn()
+  vi.stubGlobal('speechSynthesis', { speak, cancel, getVoices: () => [
+    { name: '本机', voiceURI: 'local', lang: 'zh', localService: true },
+  ] })
+  vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
+  const { requests, api } = mount()
+  for (const i of [0, 1, 2]) {
+    send('用户问题' + i)
+    const request = requests[i]!
+    act(() => request.delta('片段' + i))
+    expect(screen.queryByRole('button', { name: '朗读' })).toBeNull()
+    if (i === 0) click('停止回复')
+    else if (i === 1) await act(async () => request.fail('timeout'))
+    else await act(async () => {
+      request.delta('完整回复')
+      request.finish()
+    })
+  }
+  send('新问题')
+  write('新草稿')
+  expect(speak).not.toHaveBeenCalled()
+  click('朗读')
+  expect(speak).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: '片段2完整回复' }))
+  click('停止朗读')
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(api.cancel).toHaveBeenCalledOnce()
+  expect(screen.getByText('停止回复')).toBeTruthy()
+  await act(async () => requests[3]!.finish())
+  click('朗读')
+  click('清空本地历史')
+  await act(async () => { click('确认清空') })
+  expect(cancel).toHaveBeenCalledTimes(2)
+  expect(draft().value).toBe('新草稿')
 })

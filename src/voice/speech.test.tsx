@@ -1,0 +1,306 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { defaults, type Profile } from '../profiles/model'
+import { ChatPanel } from '../panels/chat/ChatPanel'
+import type { ChatApi } from '../panels/chat/api'
+import type { VoiceApi } from './api'
+import { useSpeech, type Speech } from './speech'
+import { TtsSettings } from './settings'
+import { defaultTts, initialService, type TtsApi } from './tts'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+const turn = { id: 'same-id', session: 0, prompt: '问题', reply: '这次的回复' }
+const remote = { ...initialService('http'), serviceId: 'server', revision: 3, enabled: true,
+  url: 'https://voice.example/speak' }
+const config = defaultTts()
+config.services.push(remote)
+const [localPet, remotePet] = defaults().pets.slice(0, 2) as [Profile, Profile]
+remotePet.tts = { serviceId: 'server', volume: 20 }
+remotePet.accountRef = 'private-ref'
+const pets = [localPet, remotePet]
+const preview = { text: '只用于试听', config, pet: remotePet, change: { confirmed: true, serviceId: 'server' } }
+
+function audio() {
+  const speak = vi.fn<(utterance: SpeechSynthesisUtterance) => void>()
+  const cancel = vi.fn()
+  vi.stubGlobal('speechSynthesis', { speak, cancel, getVoices: () => [
+    { name: '本机', voiceURI: 'local', lang: 'zh', localService: true },
+  ] })
+  vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
+  const decode = vi.fn(async (_data: ArrayBuffer) => ({ duration: 0.1 }))
+  const contexts: Player[] = []
+  class Player {
+    constructor() { contexts.push(this) }
+    state = 'running'
+    decodeAudioData = decode
+    source = { start: vi.fn(), stop: vi.fn(), disconnect: vi.fn(), connect: vi.fn(), onended: null as (() => void) | null }
+    gain = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }
+    createGain() { return this.gain }
+    createBufferSource() { return this.source }
+    close = vi.fn(async () => {})
+  }
+  vi.stubGlobal('AudioContext', Player)
+  const api = {
+    synthesize: vi.fn<TtsApi['synthesize']>(async () => new ArrayBuffer(32)),
+    cancel: vi.fn(async () => {}),
+    status: vi.fn(async () => ({})),
+  }
+  return { api, contexts, speak, cancel, decode }
+}
+
+it('runs local → HTTP → local in order, deduplicates only pending turns and releases each player', async () => {
+  const { api, contexts, speak } = audio()
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  act(() => {
+    result.current.read(localPet, turn)
+    result.current.read(remotePet, turn)
+    result.current.read(remotePet, turn)
+    result.current.read(localPet, { ...turn, session: 1 })
+  })
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(result.current.waiting).toBe(2)
+  await act(async () => speak.mock.calls[0]![0].onend!(new Event('end') as SpeechSynthesisEvent))
+  expect(api.synthesize).toHaveBeenCalledExactlyOnceWith({
+    text: turn.reply, params: expect.objectContaining({ volume: 20 }), requestId: expect.any(String),
+    serviceId: 'server', revision: 3, petId: 'antigravity', generation: 1,
+  })
+  const player = contexts[0]!
+  expect(player.gain.gain.value).toBe(0.2)
+  expect(player.source.start).toHaveBeenCalledOnce()
+  expect(result.current.name).toBe(remotePet.name)
+  const end = player.source.onended!
+  act(() => end())
+  expect(player.source.onended).toBeNull()
+  expect(player.source.disconnect).toHaveBeenCalledOnce()
+  expect(player.gain.disconnect).toHaveBeenCalledOnce()
+  expect(player.close).toHaveBeenCalledOnce()
+  expect(speak).toHaveBeenCalledTimes(2)
+  act(() => {
+    result.current.stop()
+    result.current.read(remotePet, turn)
+    end()
+  })
+  expect(result.current.phase).toBe('synthesizing')
+  await act(async () => {})
+  expect(api.synthesize).toHaveBeenCalledTimes(2)
+  expect(api.synthesize.mock.calls[0]![0].requestId).not.toBe(api.synthesize.mock.calls[1]![0].requestId)
+  expect(result.current.phase).toBe('playing')
+})
+
+it('requires preview confirmation, keeps drafts isolated, and applies server volume only once', async () => {
+  const { api, contexts, speak } = audio()
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  const draft = structuredClone(preview)
+  draft.config.services[1]!.template = '{"phrase":"{{text}}","loudness":"{{volume}}"}'
+  act(() => {
+    result.current.preview({ ...draft, change: undefined })
+    result.current.preview({ ...draft, text: '🌿'.repeat(201) })
+    result.current.read(remotePet, { ...turn, reply: '字'.repeat(8001) })
+  })
+  expect(api.synthesize).not.toHaveBeenCalled()
+  act(() => {
+    result.current.read(localPet, turn)
+    result.current.preview(draft)
+    result.current.read(remotePet, turn)
+    draft.config.services[1]!.url = 'https://other.example'
+  })
+  expect(result.current.previewPhase).toBe('queued')
+  await act(async () => speak.mock.calls[0]![0].onend!(new Event('end') as SpeechSynthesisEvent))
+  const first = api.synthesize.mock.calls[0]![0]
+  expect(first).toMatchObject({ text: preview.text, preview: { change: preview.change, preferences: remotePet.tts } })
+  expect(first.preview!.config.services[1]!.url).toBe(remote.url)
+  expect(JSON.stringify(first)).not.toMatch(/private-ref|这次的回复|问题/)
+  expect(contexts[0]!.gain.gain.value).toBe(1)
+  expect(result.current.previewPhase).toBe('playing')
+  await act(async () => result.current.stopPreview())
+  expect(contexts[0]!.source.stop).toHaveBeenCalledOnce()
+  expect(result.current.previewing).toBe(false)
+  expect(api.synthesize.mock.calls[1]![0].text).toBe(turn.reply)
+  expect(contexts[1]!.gain.gain.value).toBe(0.2)
+})
+
+it.each(['endpoint', 'binding', 'preference', 'service', 'mute'])('discards stale queued text on %s change', item => {
+  const { api, speak, cancel } = audio()
+  const props = { enabled: true, config, pets }
+  const { result, rerender } = renderHook(p => useSpeech(p.enabled, p.config, p.pets, api), { initialProps: props })
+  act(() => {
+    result.current.read(localPet, turn)
+    result.current.read(remotePet, turn)
+  })
+  const changed = structuredClone(props)
+  if (item === 'endpoint') changed.config.services[1]!.url = 'https://other.example'
+  if (item === 'binding') changed.pets[1]!.generation++
+  if (item === 'preference') changed.pets[1]!.tts!.volume = 50
+  if (item === 'service') changed.config.services[1]!.enabled = false
+  if (item === 'mute') changed.enabled = false
+  rerender(changed)
+  rerender(props)
+  act(() => speak.mock.calls[0]![0].onend!(new Event('end') as SpeechSynthesisEvent))
+  expect(cancel).toHaveBeenCalledTimes(item === 'mute' ? 1 : 0)
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(result.current.phase).toBe('idle')
+})
+
+it('cancels pending requests on owner change and skips stale decodes after a service edit', async () => {
+  const { api, contexts, decode, speak } = audio()
+  const props = { config, pets }
+  const { result, rerender } = renderHook(p => useSpeech(true, p.config, p.pets, api), { initialProps: props })
+  let late!: (value: ArrayBuffer) => void
+  api.synthesize.mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+  act(() => {
+    result.current.read(remotePet, turn)
+    result.current.read(localPet, turn)
+  })
+  rerender({ config, pets: [localPet] })
+  await act(async () => late(new ArrayBuffer(10)))
+  expect(speak).toHaveBeenCalledOnce()
+  expect(api.cancel).toHaveBeenCalledExactlyOnceWith(api.synthesize.mock.calls[0]![0].requestId)
+  expect(decode).not.toHaveBeenCalled()
+  rerender(props)
+  let decoded!: (audio: { duration: number }) => void
+  decode.mockImplementationOnce(() => new Promise(resolve => { decoded = resolve }))
+  await act(async () => {
+    result.current.stop()
+    result.current.read(remotePet, turn)
+  })
+  const changed = structuredClone(props)
+  changed.config.services[1]!.revision++
+  rerender(changed)
+  await act(async () => decoded({ duration: 0.1 }))
+  expect(contexts[1]!.source.start).not.toHaveBeenCalled()
+  expect(contexts[1]!.close).toHaveBeenCalledOnce()
+  expect(api.synthesize).toHaveBeenCalledTimes(2)
+})
+
+it.each(['ttsAuth', 'ttsRateLimit', 'not-safe-to-display', 'decode'])('keeps the next reply after %s', async reason => {
+  const { api, contexts, decode, speak } = audio()
+  if (reason === 'decode') decode.mockRejectedValueOnce(new Error('private'))
+  else api.synthesize.mockRejectedValueOnce(reason)
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  await act(async () => {
+    result.current.read(remotePet, turn)
+    result.current.read(localPet, turn)
+  })
+  expect(result.current.chatError).toMatch(/认证失败|已限流|合成失败|无法解码/)
+  expect(result.current.previewError).toBe('')
+  expect(result.current.error).not.toMatch(/private|not-safe-to-display/)
+  expect(contexts[0]!.close).toHaveBeenCalledOnce()
+  expect(api.cancel).not.toHaveBeenCalled()
+  expect(api.synthesize).toHaveBeenCalledOnce()
+  expect(speak).toHaveBeenCalledOnce()
+})
+
+it('times out a stuck synthesis and never retries it', async () => {
+  vi.useFakeTimers()
+  const { api, speak } = audio()
+  api.synthesize.mockImplementationOnce(() => new Promise(() => {}))
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  act(() => {
+    result.current.read(remotePet, turn)
+    result.current.read(localPet, turn)
+    vi.advanceTimersByTime(90_000)
+  })
+  expect(result.current.error).toContain('超时')
+  expect(api.cancel).toHaveBeenCalledOnce()
+  expect(api.synthesize).toHaveBeenCalledOnce()
+  expect(speak).toHaveBeenCalledOnce()
+})
+
+it.each(['queued', 'synthesizing', 'playing'])('interrupts %s speech before permission and recovers after denial', async phase => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+  const { api, cancel, decode, contexts } = audio()
+  let finishRequest: ((value: ArrayBuffer) => void) | undefined
+  if (phase === 'synthesizing') {
+    api.synthesize.mockImplementationOnce(() => new Promise(resolve => { finishRequest = resolve }))
+  }
+  const chat: ChatApi = {
+    async send(_, _text, delta) { delta(turn.reply) },
+    async reset() {}, async cancel() {},
+  }
+  let deny!: (reason: string) => void
+  const start = vi.fn<VoiceApi['start']>(async () => ({ finish: async () => '转写' }))
+    .mockImplementationOnce(() => new Promise((_, reject) => { deny = reject }))
+  const voice = { start }
+  let speech!: Speech
+  function Cabin({ open = true }) {
+    speech = useSpeech(true, config, pets, api)
+    return <ChatPanel api={chat} pets={pets} speech={speech} enabled={{ antigravity: true }}
+      voice={voice} onClose={vi.fn()} focus={open ? { petId: remotePet.id, serial: 1 } : undefined} />
+  }
+  const { rerender } = render(<Cabin />)
+  const button = (name: string) => screen.getByRole('button', { name })
+  const press = () => fireEvent.pointerDown(button('按住说话'), { pointerId: 1, button: 0 })
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: turn.prompt } })
+  await act(async () => { fireEvent.click(button('发送')) })
+  expect(screen.getByText(/voice\.example/)).toBeTruthy()
+  expect(api.synthesize).not.toHaveBeenCalled()
+  if (phase === 'queued') act(() => speech.preview({ config, text: '本地试听' }))
+  await act(async () => { fireEvent.click(button('朗读')) })
+  act(() => speech.preview(preview))
+  expect(speech.waiting).toBe(phase === 'queued' ? 2 : 1)
+  const late = contexts[0]?.source.onended
+  press()
+  expect(speech.phase).toBe('idle')
+  expect(speech.previewing).toBe(false)
+  if (phase === 'queued') expect(cancel).toHaveBeenCalledBefore(start)
+  if (phase === 'synthesizing') expect(api.cancel).toHaveBeenCalledBefore(start)
+  if (phase === 'playing') expect(contexts[0]!.source.stop).toHaveBeenCalledBefore(start)
+  expect(screen.queryByRole('button', { name: '朗读' })).toBeNull()
+  await act(async () => {
+    speech.preview(preview)
+    speech.read(remotePet, turn)
+    finishRequest?.(new ArrayBuffer(24))
+    deny('denied')
+  })
+  expect(screen.getByText(/权限被拒绝/)).toBeTruthy()
+  expect(api.synthesize).toHaveBeenCalledTimes(phase === 'queued' ? 0 : 1)
+  expect(decode).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
+  await act(async () => { press() })
+  await act(async () => { fireEvent.pointerUp(window, { pointerId: 1 }) })
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('转写')
+  await act(async () => { fireEvent.click(button('朗读')) })
+  act(() => late?.())
+  expect(speech.phase).toBe('playing')
+  rerender(<Cabin open={false} />)
+  expect(speech.phase).toBe('idle')
+  await act(async () => speech.preview(preview))
+  expect(speech.previewPhase).toBe('playing')
+  expect(contexts.at(-1)!.source.stop).not.toHaveBeenCalled()
+})
+
+it.each(['queued', 'playing'])('closing speech settings cancels only the %s audition', async phase => {
+  const { api, contexts, speak, cancel } = audio()
+  let speech!: Speech
+  function Cabin() {
+    speech = useSpeech(true, config, pets, api)
+    return <TtsSettings config={config} pets={pets} api={api} speech={speech} readOnly={false}
+      save={async () => {}} />
+  }
+  render(<Cabin />)
+  fireEvent.click(screen.getByText('语音服务'))
+  fireEvent.click(await screen.findByText('全局朗读'))
+  const read = async () => act(async () => speech.read(remotePet, turn))
+  if (phase === 'queued') await read()
+  fireEvent.click(screen.getByRole('button', { name: '试听' }))
+  expect(speech.previewPhase).toBe(phase)
+  if (phase === 'playing') await read()
+  fireEvent.click(screen.getByText('语音服务'))
+  await waitFor(() => expect(speech.previewPhase).toBe('idle'))
+  expect(cancel).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
+  expect(speech.phase).toBe('playing')
+  expect(speech.name).toBe(remotePet.name)
+  expect(api.synthesize).toHaveBeenCalledOnce()
+  expect(contexts[0]!.source.stop).not.toHaveBeenCalled()
+  act(() => contexts[0]!.source.onended!())
+  expect(speech.phase).toBe('idle')
+  expect(speak).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
+})

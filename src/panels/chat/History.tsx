@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import type { Profile } from '../../profiles/model'
-import type { Turn } from './useConversation'
+import { readable, type Turn } from './useConversation'
 
 interface Props {
   pet: Profile
@@ -37,7 +37,7 @@ export function History({ pet, turns, boundaries, pending, disabled, retry, read
         return <Fragment key={turn.id}>
           <p className="chat-question" dir="auto">{turn.prompt}</p>
           {turn.reply && <Reply text={turn.reply}
-            read={read && !streaming && !turn.stopped && !turn.error ? () => read(turn) : undefined} />}
+            read={read && readable(turn, streaming) ? () => read(turn) : undefined} />}
           {streaming && <p className="chat-progress">{turn.reply ? '正在回复…' : '正在思考…'}</p>}
           {turn.stopped && <p className="chat-progress">已停止回复</p>}
           {turn.error && <p className="chat-failure">

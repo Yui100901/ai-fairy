@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useLocalVoices, voiceKey } from '../voice/speech'
+import { useLocalVoices, voiceKey, type Speech } from '../voice/speech'
+import { PetSpeech } from '../voice/settings/PetSpeech'
+import type { TtsApi, TtsConfig } from '../voice/tts'
 import { Wardrobe } from '../wardrobe/Wardrobe'
 import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
@@ -10,15 +12,20 @@ import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from
 interface EditorProps {
   original: Profile
   persistent: boolean
+  tts?: TtsConfig
+  ttsApi?: TtsApi
+  speech?: Speech
+  grouped?: boolean
   custom?: Partial<Record<PetId, boolean>>
   onExecutable?: (appId: PetId, clear: boolean) => Promise<void>
   onSave: (pet: Profile, changes: Patch) => Promise<void>
   onClose: () => void
 }
 
-export function Editor({ original, persistent, custom, onExecutable, onSave, onClose }: EditorProps) {
+export function Editor({ original, persistent, custom, onExecutable, onSave, onClose,
+  tts, ttsApi, speech, grouped }: EditorProps) {
   const ref = useRef<HTMLDialogElement>(null)
-  const voices = useLocalVoices()
+  const voices = useLocalVoices(!tts)
   const [draft, setDraft] = useState(original)
   const unlinkedMode = useRef<Profile['mode']>('manual')
   const [saving, setBusy] = useState(false)
@@ -53,6 +60,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
     for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
       if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
     }
+    if (tts && draft.tts !== original.tts) patch.tts = draft.tts
     const previousShortcuts = original.shortcuts ?? defaultShortcuts
     if (draft.shortcuts && (draft.shortcuts.length !== previousShortcuts.length ||
       draft.shortcuts.some((id, index) => id !== previousShortcuts[index]))) {
@@ -133,23 +141,25 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
           {draft.id !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
             onChange={e => change({ alerts: e.target.checked })} /></label>}
           <Shortcuts value={draft.shortcuts} onChange={shortcuts => change({ shortcuts })} disabled={busy} />
+          {tts && <PetSpeech config={tts} pet={draft} speech={speech} network={!!ttsApi}
+            grouped={grouped} change={tts => change({ tts })} />}
           <details>
-            <summary>软件绑定与音色偏好</summary>
+            <summary>{tts ? '软件绑定' : '软件绑定与音色偏好'}</summary>
             <label>对话程序
               <select disabled={draft.id === 'dsh'} value={draft.runtime} onChange={e => change({ runtime: e.target.value as PetId })}>
                 {(draft.id === 'dsh' ? [dshPet] : pets).map(p => <option key={p.id} value={p.id}>{appNames[p.id]}</option>)}
               </select>
             </label>
-            <label>离线朗读音色
+            {!tts && <label>离线朗读音色
               <select value={draft.voice} onChange={e => change({ voice: e.target.value })}>
                 <option value="">自动选择本机音色</option>
                 {draft.voice && !voices.some(v => voiceKey(v) === draft.voice) &&
                   <option value={draft.voice}>原有偏好 · {draft.voice}</option>}
                 {voices.map(v => <option key={voiceKey(v)} value={voiceKey(v)}>{v.name} · {v.lang}</option>)}
               </select>
-            </label>
-            <p>{voices.length ? '只使用系统标记为本机的音色。' : '暂无本机音色，可继续使用文字。'}
-              更改对话程序会更新会话标识。</p>
+            </label>}
+            {!tts && <p>{voices.length ? '只使用系统标记为本机的音色。' : '暂无本机音色，可继续使用文字。'}</p>}
+            <p>更改对话程序会更新会话标识。</p>
           </details>
         </fieldset>
         {message && <p className="error" role="alert">{message}</p>}

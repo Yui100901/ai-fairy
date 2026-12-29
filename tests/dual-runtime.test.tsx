@@ -114,11 +114,14 @@ function emit(name: string, payload: unknown) {
   })
 }
 
-async function click(name: string, root: HTMLElement = document.querySelector('dialog[open]') ?? document.body) {
+// Scope repeated accessible queries to the active surface. A full-room role
+// scan for every keystroke also walks unrelated diagnostics and settings.
+const chat = () => document.querySelector<HTMLElement>('dialog[open]')
+async function click(name: string, root: HTMLElement = chat() ?? screen.getByLabelText('我的精灵')) {
   const button = within(root).getByRole('button', { name })
   await act(async () => { fireEvent.click(button) })
 }
-const region = (name: string) => screen.getByRole('region', { name })
+const region = (name: string) => screen.getByLabelText(name, { selector: 'section' })
 const balance = (id: PetId) => region(appNames[id] + ' 额度')
 async function diagnose(id: PetId) {
   const row = region(appNames[id] + ' 检测')
@@ -126,10 +129,10 @@ async function diagnose(id: PetId) {
   await click('检测登录与额度', row)
 }
 
-const draft = () => screen.getByRole('textbox') as HTMLTextAreaElement
+const draft = () => within(chat()!).getByRole('textbox') as HTMLTextAreaElement
 const write = (value: string) => fireEvent.change(draft(), { target: { value } })
 const send = async (text: string) => { write(text); await click('发送') }
-const history = () => screen.getByRole('log').textContent
+const history = () => within(chat()!).getByRole('log').textContent
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
 it('retires just the changed binding on quota account switch and logout during two streams', async () => {

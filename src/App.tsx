@@ -1,3 +1,6 @@
+import { TtsSettings } from './voice/settings'
+import { defaultTts } from './voice/tts'
+import { useSpeech } from './voice/speech'
 import { SettingsNavigation, SystemInfo } from './profiles/Settings'
 import { DshPanel } from './diagnostics/DshPanel'
 import { useWork, WorkPanel } from './work/WorkPanel'
@@ -183,6 +186,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   }
   const [localQuiet, setQuiet] = useState(false)
   const quiet = host?.follow?.setQuiet ? !!follow.quiet : localQuiet
+  const [localTts] = useState(defaultTts)
+  const tts = profiles.snapshot.tts ?? localTts
+  const speech = useSpeech(canEdit && !quiet && !follow.status?.fullscreen && !externalRecording,
+    tts, access.targets, host?.tts)
   const { current, chat, quota, clear } = useReactions()
   function clearAlert(runtime: SourceId) {
     for (const pet of pets) {
@@ -254,6 +261,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <div id="conversation" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>对话与语音</h2>}
         <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
+        <TtsSettings config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
+          save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />
         {host && isTauri() && <VoiceComponents />}
       </div>
       <div id="alerts" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
@@ -292,13 +301,14 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {host?.status && <SystemInfo host={host} />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </div>
-      <ChatPanel revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
+      <ChatPanel speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
         voice={host && canEdit && !externalRecording ? voiceApi : undefined}
         quiet={quiet || !!follow.status?.fullscreen || externalRecording}
         pets={access.targets} focus={access.focus} onClose={access.close}
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
-      {editing && <Editor original={editing} persistent={!!host?.profiles}
+      {editing && <Editor original={editing} tts={tts} speech={speech} ttsApi={host?.tts}
+        grouped={!!profiles.snapshot.groups?.[editing.id]?.copies.length} persistent={!!host?.profiles}
         custom={follow.status?.custom} onExecutable={host?.follow?.setExecutable ? follow.setExecutable : undefined}
         onClose={() => setEditing(undefined)} onSave={profiles.save} />}
     </main>
