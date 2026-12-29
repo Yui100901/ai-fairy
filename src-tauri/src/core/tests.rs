@@ -297,8 +297,10 @@ fn duplicate_ids_or_unknown_fields_require_explicit_recovery() {
     let mut store = Store::open(root.into());
     assert_eq!(store.snapshot.status, Status::Damaged);
     assert!(store.recover(Recovery::Backup).is_err());
-    let mut expected = Config::default();
-    expected.roster_revision = 1;
+    let mut expected = Config {
+        roster_revision: 1,
+        ..Config::default()
+    };
     expected.refresh_chat(&Config::default(), true);
     assert_eq!(store.recover(Recovery::Defaults).unwrap().config, expected);
     json["pets"][1]["id"] = json!("antigravity");
