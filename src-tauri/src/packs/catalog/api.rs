@@ -38,12 +38,7 @@ impl Packs {
     }
 
     pub(crate) fn action_library(&self, source_id: &str) -> Result<Library, String> {
-        self.shelf()?
-            .compiled
-            .linked
-            .get(source_id)
-            .cloned()
-            .ok_or_else(|| "找不到此动作来源".into())
+        self.shelf()?.library(source_id).cloned()
     }
 
     pub(in crate::packs) fn notify_pack(&self, window: &WebviewWindow, removed: Option<String>) {

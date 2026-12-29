@@ -186,10 +186,32 @@ impl Shelf {
         }
     }
 
-    pub(super) fn layers(&self, pet_id: &str, appearance_id: &str, action_id: &str) -> Layers {
+    pub(in crate::packs) fn library(&self, source_id: &str) -> Result<&Library, String> {
+        self.compiled
+            .linked
+            .get(source_id)
+            .ok_or_else(|| "找不到此动作来源".into())
+    }
+
+    pub(in crate::packs) fn layers(
+        &self,
+        pet_id: &str,
+        appearance_id: &str,
+        action_id: &str,
+    ) -> Layers {
+        self.layers_for(None, pet_id, appearance_id, action_id)
+    }
+    pub(in crate::packs) fn layers_for(
+        &self,
+        source_id: Option<&str>,
+        pet_id: &str,
+        appearance_id: &str,
+        action_id: &str,
+    ) -> Layers {
         let mut layers = [None, None];
         for layer in &self.index.layers {
-            if layer.pet_id == pet_id
+            if source_id.is_none_or(|id| id == layer.source_id)
+                && layer.pet_id == pet_id
                 && layer.appearance_id == appearance_id
                 && layer.action_id == action_id
                 && self
@@ -203,7 +225,7 @@ impl Shelf {
         layers
     }
 
-    pub(super) fn revision(&self) -> u64 {
+    pub(in crate::packs) fn revision(&self) -> u64 {
         self.index.revision
     }
     /// Listing an installed pack only parses its local manifest.
