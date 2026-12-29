@@ -36,10 +36,10 @@ describe('action protocol v1', () => {
   })
 
   it('rejects unknown fields, duplicate IDs and unknown references with paths', () => {
-    const invalid = structuredClone(valid) as Record<string, unknown>
-    ;(invalid.atoms as Record<string, unknown>[])[0].id = 'core:playing'
-    ;(invalid.atoms as Record<string, unknown>[])[0].extra = true
-    ;(invalid.composites as Record<string, unknown>[])[0].segments = [{
+    const invalid = structuredClone(valid) as unknown as Record<string, unknown>
+    ;(invalid.atoms as unknown as Record<string, unknown>[])[0]!.id = 'core:playing'
+    ;(invalid.atoms as unknown as Record<string, unknown>[])[0]!.extra = true
+    ;(invalid.composites as unknown as Record<string, unknown>[])[0]!.segments = [{
       id: 'x', startMs: 0, durationMs: 100, steps: [{ id: 'x', atMs: 0, durationMs: 1, kind: 'body', action: 'missing:nope' }],
     }]
     const result = validateActionLibrary(invalid)
@@ -52,11 +52,11 @@ describe('action protocol v1', () => {
   })
 
   it('rejects cycles, reversed markers and limits before execution', () => {
-    const invalid = structuredClone(valid) as Record<string, unknown>
-    ;(invalid.atoms as Record<string, unknown>[])[0].markers = [{ id: 'late', atMs: 100 }, { id: 'early', atMs: 10 }]
-    ;(invalid.atoms as Record<string, unknown>[])[0].fallback = 'picnic:snack'
-    ;(invalid.composites as Record<string, unknown>[])[0].fallback = 'picnic:bite'
-    ;(invalid.composites as Record<string, unknown>[])[0].segments = Array.from({ length: LIMITS.segments + 1 }, (_, index) => ({
+    const invalid = structuredClone(valid) as unknown as Record<string, unknown>
+    ;(invalid.atoms as unknown as Record<string, unknown>[])[0]!.markers = [{ id: 'late', atMs: 100 }, { id: 'early', atMs: 10 }]
+    ;(invalid.atoms as unknown as Record<string, unknown>[])[0]!.fallback = 'picnic:snack'
+    ;(invalid.composites as unknown as Record<string, unknown>[])[0]!.fallback = 'picnic:bite'
+    ;(invalid.composites as unknown as Record<string, unknown>[])[0]!.segments = Array.from({ length: LIMITS.segments + 1 }, (_, index) => ({
       id: 'segment-' + index, startMs: 0, durationMs: 1, steps: [],
     }))
     const result = validateActionLibrary(invalid)
@@ -69,8 +69,8 @@ describe('action protocol v1', () => {
   })
 
   it('rejects overlapping body tracks and unreachable segment branches', () => {
-    const invalid = structuredClone(valid) as Record<string, unknown>
-    const composite = (invalid.composites as Record<string, unknown>[])[0]
+    const invalid = structuredClone(valid) as unknown as Record<string, unknown>
+    const composite = (invalid.composites as unknown as Record<string, unknown>[])[0]!
     composite.segments = [
       { id: 'start', startMs: 0, durationMs: 800, steps: [
         { id: 'body-a', atMs: 0, durationMs: 500, kind: 'body', action: 'picnic:bite', slot: 0 },
@@ -88,9 +88,9 @@ describe('action protocol v1', () => {
   })
 
   it('rejects unsafe script-like and external fields', () => {
-    const invalid = structuredClone(valid) as Record<string, unknown>
-    ;(invalid.atoms as Record<string, unknown>[])[0].script = 'alert(1)'
-    ;(invalid.atoms as Record<string, unknown>[])[0].fallback = 'https://example.test/action'
+    const invalid = structuredClone(valid) as unknown as Record<string, unknown>
+    ;(invalid.atoms as unknown as Record<string, unknown>[])[0]!.script = 'alert(1)'
+    ;(invalid.atoms as unknown as Record<string, unknown>[])[0]!.fallback = 'https://example.test/action'
     const result = validateActionLibrary(invalid)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.diagnostics.filter(item => item.code === 'unknown-field').length).toBeGreaterThanOrEqual(1)
