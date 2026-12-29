@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { PetId } from '../../preview/model'
-import type { Profile } from '../../profiles/model'
+import { isPetId, type PetId } from '../../preview/model'
+import { appNames, petLabel, type Profile } from '../../profiles/model'
 import { isRuntime, sourceNames, type SourceId, type QuotaApi } from '../../quota/api'
 import { forget } from '../../quota/history'
 
-const key = 'fairy.quota.routing.v1'
+const key = 'fairy.quota.routing.v2'
 type Choice = SourceId | 'off'
 type Preferences = { selected: Partial<Record<PetId, Choice>>; disabled: SourceId[] }
 function known(value: unknown): value is SourceId {
@@ -14,8 +14,8 @@ function preferences(): Preferences {
   const selected: Preferences['selected'] = {}
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
-    for (const id of ['codex', 'antigravity', 'dsh'] as const) {
-      const value = saved?.selected?.[id]
+    for (const [id, value] of Object.entries(saved?.selected ?? {})) {
+      if (!isPetId(id)) continue
       if (value === 'off' || (known(value) && value !== 'dsh')) selected[id] = value
     }
     if (Array.isArray(saved?.disabled)) return { selected, disabled: saved.disabled.filter(known) }
@@ -24,12 +24,12 @@ function preferences(): Preferences {
 }
 
 export function useRouting(api: QuotaApi | undefined, pets: Profile[], ready: boolean, open: PetId[],
-  epochs: Partial<Record<PetId, number>>) {
+  epochs: Partial<Record<PetId, number>>, roster?: Profile[]) {
   const [pref, set] = useState(preferences)
   const [available, found] = useState<SourceId[]>([])
   const [epoch, retry] = useState(0)
   const [failed, warn] = useState(false)
-  const wallet = pets.some(p => p.id === 'dsh' && p.dshEnabled && p.dshBalance)
+  const wallet = pets.some(p => p.runtime === 'dsh' && p.dshEnabled && p.dshBalance)
   const visible = open.length > 0
   useEffect(() => {
     if (!api?.sources || !ready) return
@@ -59,6 +59,15 @@ export function useRouting(api: QuotaApi | undefined, pets: Profile[], ready: bo
     }
   }, [api, ready, epoch, epochs, visible, wallet])
 
+  useEffect(() => {
+    if (!ready || !roster || !api?.sources) return
+    const ids = new Set(roster.map(p => p.id))
+    const selected = Object.entries(pref.selected).filter(([id]) => ids.has(id))
+    if (selected.length !== Object.keys(pref.selected).length) {
+      save({ ...pref, selected: Object.fromEntries(selected) })
+    }
+  }, [ready, roster, api, pref])
+
   if (!api?.sources) return
   function save(next: Preferences) {
     set(next)
@@ -67,8 +76,8 @@ export function useRouting(api: QuotaApi | undefined, pets: Profile[], ready: bo
   const candidates = ready ? available.filter(id => id !== 'dsh' || wallet) : []
   function source(pet: Profile) {
     const selected = pref.selected[pet.id] ?? pet.runtime
-    if (selected === 'off' || !candidates.includes(selected) || pref.disabled.includes(selected)) return
-    if (selected === 'dsh' && pet.id !== 'dsh') return
+    if (selected === 'unbound' || selected === 'off' || !candidates.includes(selected) || pref.disabled.includes(selected)) return
+    if (selected === 'dsh' && (pet.runtime !== 'dsh' || !pet.dshEnabled || !pet.dshBalance)) return
     return selected
   }
   const active = candidates.filter(id => !pref.disabled.includes(id) &&
@@ -98,10 +107,11 @@ export function QuotaSettings({ routing, pets }: {routing: Routing; pets: Profil
       {pets.map(pet => {
         const value = pref.selected[pet.id] ?? ''
         const options: SourceId[] = candidates.filter(id => id !== 'dsh')
-        return <label key={pet.id}>{pet.name}
-          <select aria-label={pet.name + '的额度来源'} value={value}
+        const label = petLabel(pet, pets)
+        return <label key={pet.id}>{label}
+          <select aria-label={label + '的额度来源'} value={value}
             onChange={e => routing.select(pet.id, e.target.value)}>
-            <option value="">跟随聊天绑定 · {sourceNames[pet.runtime]}</option>
+            <option value="">跟随聊天绑定 · {appNames[pet.runtime]}</option>
             {value && value !== 'off' && !options.includes(value) &&
               <option value={value}>{sourceNames[value]}（等待可用）</option>}
             {options.map(id => <option key={id} value={id}>{sourceNames[id]}</option>)}

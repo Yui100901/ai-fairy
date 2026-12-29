@@ -17,18 +17,9 @@ pub(super) fn main_only(label: &str) -> Result<(), Fault> {
     (label == "main").then_some(()).ok_or(Fault::Restricted)
 }
 
-fn pet(label: &str) -> Result<&'static str, Fault> {
-    match label {
-        "pet-codex" => Ok("codex"),
-        "pet-antigravity" => Ok("antigravity"),
-        "pet-dsh" => Ok("dsh"),
-        _ => Err(Fault::Restricted),
-    }
-}
-
 #[tauri::command]
 pub(crate) fn open_pet_chat(window: WebviewWindow) -> Result<(), Fault> {
-    let id = pet(window.label())?;
+    let id = crate::desktop::pet_id(&window).map_err(|_| Fault::Restricted)?;
     crate::follow::activate(window.app_handle());
     window
         .emit_to("main", "open-chat", id)
@@ -176,7 +167,7 @@ pub(crate) async fn send_chat(
             .run_prepared(request, text, prepare, current, emit)
             .await;
     }
-    let runtime = request.target.runtime;
+    let runtime = request.target.runtime.ok_or(Fault::Unsupported)?;
     // Register the cancellable lease before the first async CLI operation.
     let probe = super::locations::first(&window, runtime);
     match runtime {
@@ -248,12 +239,10 @@ mod tests {
     fn main_only_and_per_pet_window_labels_are_separate() {
         for id in ["codex", "antigravity", "dsh"] {
             let label = format!("pet-{id}");
-            assert_eq!(pet(&label), Ok(id));
+
             assert_eq!(main_only(&label), Err(Fault::Restricted));
         }
         assert_eq!(main_only("main"), Ok(()));
-        for label in ["main", "other", "pet-codex-2", "pet-"] {
-            assert_eq!(pet(label), Err(Fault::Restricted));
-        }
+        assert_eq!(main_only("pet-unknown"), Err(Fault::Restricted));
     }
 }

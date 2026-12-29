@@ -2,7 +2,7 @@
 //! resolved Service enters this module. No cookies, redirects, proxies, or retry.
 mod decode;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::core::chat::{Auth, Service};
 use ai_fairy::session::{Access, Driver, Event, Exchange, Fault, SILENCE};

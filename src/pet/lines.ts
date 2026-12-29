@@ -46,8 +46,10 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   }, [cue])
 
   const gesture = useCallback((kind: Activity, member = 0) => {
-    setCue(undefined)
     const scene = kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
+    // If the event is cooling down, the workbench keeps the previous
+    // presentation. Only clear it when the scheduler actually interrupts.
+    if (!scene) setCue(undefined)
     bus.current?.postMessage(scene ? { type: 'gesture', scene, member } : { type: 'stop' })
   }, [])
   return { cue: blocked ? undefined : cue, gesture }

@@ -1,0 +1,118 @@
+import { useEffect, useState } from 'react'
+import { PackFairy } from '../appearance/PackFairy'
+import type { Builtin } from '../preview/model'
+import type { StudioApi } from '../studio/model'
+import type { Pack } from '../wardrobe/Preview'
+import { shortId, type Profile, type RosterEdit, type Snapshot } from './model'
+import './roster.css'
+
+const looks = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
+type Action = { type: 'create' } | { type: 'remove' | 'copy'; pet: Profile }
+interface Props {
+  pets: Profile[]
+  busy: boolean
+  edit: (edit: RosterEdit) => Promise<Snapshot>
+  studio?: StudioApi
+  settings: (pet: Profile) => void
+  preview: boolean
+}
+
+export function Roster({ pets, busy, edit, studio, settings, preview }: Props) {
+  const [action, set] = useState<Action | undefined>(() => pets.length ? undefined : { type: 'create' })
+  const [error, warn] = useState('')
+  const [notice, notify] = useState('')
+  const [packs, listed] = useState<Pack[]>([])
+  const [name, rename] = useState('')
+  const [look, select] = useState<string>('codex')
+  const target = action && 'pet' in action ? action.pet : undefined
+  const stale = target && !pets.some(p => p.id === target.id && p.revision === target.revision)
+  const installed = packs.find(p => 'pack:' + p.packId === look)
+  const appearance = target?.appearance ?? (installed ? 'codex' : look as Builtin)
+  const packId = target?.packId ?? installed?.packId ?? null
+
+  useEffect(() => {
+    if (!studio || action?.type !== 'create') return
+    let live = true
+    void studio.listPacks().then(items => { if (live) listed(items) })
+      .catch(() => { if (live) warn('无法读取已安装形象，仍可选用内置形象。') })
+    return () => { live = false }
+  }, [action, studio])
+
+  function begin(step?: Action) {
+    set(step)
+    warn('')
+    notify('')
+    rename(step?.type === 'copy' ? step.pet.name : '')
+    select('codex')
+    listed([])
+  }
+
+  async function commit(change: RosterEdit) {
+    if (busy || stale) return
+    warn('')
+    notify('')
+    try {
+      const next = await edit(change)
+      begin()
+      if (change.type === 'create' || change.type === 'copy') {
+        const pet = next.pets.find(item => !pets.some(p => p.id === item.id))
+        if (pet) notify('已创建 ' + pet.name + ' · ' + shortId(pet.id) + '，可在卡片中单独召唤。')
+      } else if (change.type === 'remove') notify('已删除 ' + target?.name + ' · ' + shortId(change.petId))
+    } catch (reason) {
+      warn(typeof reason === 'string' ? reason : '操作未完成，请核对最新名单，检查本机存储和私库后重试。')
+    }
+  }
+
+  return <section className="roster" id="fairy-roster" aria-label="独立精灵管理">
+    <div className="roster-head">
+      <strong>独立精灵 · {pets.length}</strong>
+      <button disabled={busy || !!action} onClick={() => begin({ type: 'create' })}>创建独立精灵</button>
+    </div>
+    <p>临时分身与原件共用会话和记忆。停用会保留档案，关闭该精灵的窗口、会话和互动。{preview && '浏览器演示仅在本页有效。'}</p>
+    {stale && <p role="alert">这只精灵已更改，取消后请重新选择。</p>}
+    {action?.type === 'remove' && <div role="group" aria-label="确认永久删除" className="roster-confirm">
+      <strong>永久删除 {action.pet.name} · {shortId(action.pet.id)}？</strong>
+      <p>将关闭本只及分身，终止请求、录音和朗读，移除其档案、授权、私人资料和记忆。共享模型、作品、形象和台词库会保留。删除后无法撤销。</p>
+      <button disabled={busy} onClick={() => begin()}>取消删除</button>
+      <button disabled={busy || stale} className="danger"
+        onClick={() => void commit({ type: 'remove', petId: action.pet.id })}>确认永久删除</button>
+    </div>}
+    {action && action.type !== 'remove' && <form className="roster-create" onSubmit={event => {
+      event.preventDefault()
+      if (!name.trim()) return
+      void commit(action.type === 'copy' ? { type: 'copy', petId: action.pet.id, name: name.trim() }
+        : { type: 'create', name: name.trim(), appearance, packId })
+    }}>
+      <div className={appearance}><PackFairy petId={appearance} packId={packId} pose="idle" size={92} /></div>
+      <fieldset disabled={busy}>
+        <strong>{target ? '独立复制 ' + target.name + ' · ' + shortId(target.id) : '新精灵预览'}</strong>
+        <div>
+          <label>新昵称<input required maxLength={12} value={name} onChange={e => rename(e.target.value)} /></label>
+          {!target && <label>初始形象<select value={look} onChange={e => select(e.target.value)}>
+            {Object.entries(looks).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {packs.map(p => <option key={p.packId} value={'pack:' + p.packId}>{p.displayName} · {p.packId}</option>)}
+          </select></label>}
+        </div>
+        {installed && <p>包内有 {installed.actions.length} 种动作、{installed.lineCount ?? 0} 条台词。此处使用形象及其默认行为，可到工作台组合其他内容。</p>}
+        <p>{target && '仅复制可复用的表现设置。'}新精灵有独立标识和空白私人空间，聊天默认关闭，不继承账号、记忆、密钥及联网授权。</p>
+        <button type="submit" disabled={stale || !name.trim()}>{target ? '确认独立复制' : '确认创建'}</button>
+        <button type="button" onClick={() => begin()}>取消</button>
+      </fieldset>
+    </form>}
+    {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <ol>
+      {pets.map((pet, index) => <li key={pet.id} aria-label={pet.name + ' · ' + shortId(pet.id)}>
+        <span><strong>{pet.name}</strong> <small title={pet.id}>{shortId(pet.id)} · {pet.enabled ? '已启用' : '已停用'}</small></span>
+        <fieldset disabled={busy || !!action}>
+          <button disabled={!index} onClick={() => void commit({ type: 'move', petId: pet.id, index: index - 1 })}>上移</button>
+          <button disabled={index === pets.length - 1} onClick={() => void commit({ type: 'move', petId: pet.id, index: index + 1 })}>下移</button>
+          {pet.enabled && <button onClick={() => settings(pet)}>重命名与换装</button>}
+          <button onClick={() => begin({ type: 'copy', pet })}>复制为独立精灵</button>
+          <button onClick={() => void commit({ type: 'enable', petId: pet.id, enabled: !pet.enabled })}>{pet.enabled ? '停用' : '启用'}</button>
+          <button className="danger" onClick={() => begin({ type: 'remove', pet })}>永久删除</button>
+        </fieldset>
+      </li>)}
+    </ol>
+  </section>
+}

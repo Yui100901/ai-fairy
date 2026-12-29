@@ -31,6 +31,8 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
   }}>
     <summary>聊天模型 · {pet.name}</summary>
     <p>单独保存聊天配置。跟随软件、查额和朗读设置保持不变。</p>
+    {pet.runtime === 'unbound' && <p>可直接选择模型服务。需要官方聊天时，请先在「软件绑定」中选择对话程序并保存。</p>}
+    {pet.runtime === 'dsh' && !pet.dshEnabled && <p>请在本只精灵的 DSH 设置中启用官方程序。直连服务仍可独立使用。</p>}
     {grouped && <p>临时副本共用原件的聊天、记忆和授权。</p>}
     {settings.preview && <p>浏览器仅模拟绑定，不能连接模型。</p>}
     <label>聊天方式
@@ -38,7 +40,7 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
         const mode = e.target.value as Choice['mode']
         change({ ...choiceOf(defaultBinding()), mode })
       }}>
-        <option value="official">官方运行时 · {appNames[pet.runtime]}</option>
+        <option value="official" disabled={pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled)}>官方运行时 · {appNames[pet.runtime]}</option>
         <option value="inherit">跟随默认直连</option>
         <option value="direct">指定直连服务</option>
         <option value="off">关闭聊天</option>

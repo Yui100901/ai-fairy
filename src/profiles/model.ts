@@ -2,7 +2,8 @@ import type { ChatStatus, ConnectionTest, SaveChat } from '../panels/chat/settin
 import { defaultBinding, defaultChat, type ChatBinding, type ChatConfig } from '../panels/chat/binding'
 import type { Dialogue, Grant, Studio, StudioEdit } from '../studio/model'
 import type { Preferences, TtsConfig, Change } from '../voice/tts'
-import { pets, type PetId } from '../preview/model'
+import type { Behavior } from '../wardrobe/Preview'
+import { pets, type Builtin, type PetId, type Provider } from '../preview/model'
 
 // Copies have no pet id, credentials or session of their own. Slot zero
 // always refers to the original. The snapshot stores only the extra scales.
@@ -19,16 +20,19 @@ export interface Visual {
   group?: Group
   id: PetId
   name: string
-  appearance: PetId
+  appearance: Builtin
   packId: string | null
   scale: number
-  app: PetId
-  runtime?: PetId
+  app: Provider
+  runtime?: Provider
   shortcuts?: string[]
   revision: number
 }
 
 export interface Profile extends Visual {
+  enabled: boolean
+  aliases?: string[]
+  behavior?: Behavior
   chat?: ChatBinding
   dialogue?: Dialogue
   grant?: Grant
@@ -39,13 +43,15 @@ export interface Profile extends Visual {
   voice: string
   alerts: boolean
   mode: 'manual' | 'follow' | 'resident'
-  runtime: PetId
+  runtime: Provider
   accountRef: string | null
   generation: number
   position: { monitor: string; x: number; y: number } | null
 }
 
 export interface Snapshot {
+  rosterRevision: number
+  legacyIsolated?: boolean
   chat?: ChatConfig
   studio?: Studio
   tts?: TtsConfig
@@ -57,10 +63,26 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
+  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
 export type Recovery = 'defaults' | 'backup'
 
+export interface CreatePet {
+  name: string
+  appearance: Builtin
+  packId?: string | null
+  workId?: string
+  studioRevision?: number
+}
+
+export type RosterEdit =
+  | ({ type: 'create' } & CreatePet)
+  | { type: 'copy'; petId: PetId; name: string }
+  | { type: 'enable'; petId: PetId; enabled: boolean }
+  | { type: 'move'; petId: PetId; index: number }
+  | { type: 'remove'; petId: PetId }
+
 export interface ProfileApi {
+  editRoster?(revision: number, edit: RosterEdit): Promise<Snapshot>
   saveChat?: SaveChat
   chatStatus?(): Promise<ChatStatus>
   testChat?(revision: number, test: ConnectionTest): Promise<void>
@@ -74,13 +96,22 @@ export interface ProfileApi {
   watch(notify: () => void): Promise<() => void>
 }
 
-export const appNames: Record<PetId, string> = { codex: 'Codex', antigravity: 'Antigravity', dsh: 'DSH' }
+export const officialNames = { codex: 'Codex', antigravity: 'Antigravity', dsh: 'DSH' }
+export const appNames: Record<Provider, string> = { ...officialNames, unbound: '未关联' }
+
+export function shortId(id: PetId) { return id.startsWith('pet-') ? id.slice(-8) : id }
+export function petLabel(pet: Pick<Profile, 'id' | 'name'>, pets: Pick<Profile, 'id' | 'name'>[]) {
+  const same = pets.filter(other => other.id !== pet.id && other.name === pet.name)
+  if (!same.length) return pet.name
+  const suffix = shortId(pet.id)
+  return pet.name + ' · ' + (same.some(other => shortId(other.id) === suffix) ? pet.id : suffix)
+}
 
 export function defaults(): Snapshot {
   return {
-    schemaVersion: 6, status: 'ready', hasBackup: false, chat: defaultChat(),
+    schemaVersion: 7, rosterRevision: 0, status: 'ready', hasBackup: false, chat: defaultChat(),
     pets: pets.map(({ id, name }) => ({
-      id, name, appearance: id, packId: null, previousLook: null, scale: 1, app: id, runtime: id,
+      id, name, enabled: true, appearance: id, packId: null, previousLook: null, scale: 1, app: id, runtime: id,
       mode: 'manual', voice: '', alerts: true, position: null, accountRef: null,
       generation: 1, revision: 0, chat: defaultBinding(),
     })),

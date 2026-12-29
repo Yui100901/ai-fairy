@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../panels/chat/ChatPanel'
 import type { ChatApi } from '../panels/chat/api'
-import { defaults } from '../profiles/model'
+import { defaults, petLabel } from '../profiles/model'
 import type { Transcript, VoiceApi } from './api'
+import { useAddressing } from './AddressEntry'
+import { useMicrophone } from './useMicrophone'
 
 beforeEach(() => {
   Object.assign(HTMLDialogElement.prototype, {
@@ -28,16 +30,16 @@ const press = async (name = '按住点名') => act(async () => {
 const release = async () => act(async () => { fireEvent.pointerUp(window, { pointerId: 8 }) })
 const record = async () => { await press(); await release() }
 
-function mount(transcript: Transcript) {
+function mount(transcript: Transcript, roster = defaults().pets) {
   const api = {
     send: vi.fn<ChatApi['send']>(async () => {}),
     cancel: vi.fn(async () => {}), reset: vi.fn(async () => {}),
   }
   const finish = vi.fn(async () => transcript)
   const start = vi.fn<VoiceApi['start']>(async () => ({ finish }))
-  const pets = defaults().pets.map(p => ({ ...p, accountRef: 'private-' + p.id }))
+  const pets = roster.map(p => ({ ...p, accountRef: 'private-' + p.id }))
   const props = {
-    pets, voice: { start }, api, focus: { petId: 'antigravity' as const, serial: 1 },
+    pets, voice: { start }, api, focus: { petId: pets[1]!.id, serial: 1 },
     enabled: { codex: true, antigravity: true }, onClose: vi.fn(),
   }
   return { ...render(<ChatPanel {...props} />), api, props, start, finish }
@@ -158,4 +160,46 @@ it('ignores a late transcript when a different pet becomes ambiguous during capt
   await act(async () => complete())
   expect(screen.queryByLabelText('点名正文')).toBeNull()
   expect(api.send).not.toHaveBeenCalled()
+})
+
+const twins = [4, 5].map(n => ({
+  ...defaults().pets[0]!, name: '星星', aliases: ['小星'], id: 'pet-' + String(n).repeat(32),
+}))
+
+it('requires a specific owner for a shared alias and keeps the chosen draft across a reorder', async () => {
+  const { api, props, rerender, start } = mount('小星，明天见', twins)
+  const recipient = twins[0]!
+  const label = petLabel(recipient, twins)
+  toggle()
+  await record()
+  expect(start.mock.calls[0]![0].petId).toBe(twins[1]!.id)
+  expect(screen.queryByLabelText('点名正文')).toBeNull()
+  expect(api.send).not.toHaveBeenCalled()
+  const choices = within(screen.getByRole('group', { name: '选择点名对象' }))
+  fireEvent.click(choices.getByText(label))
+  expect(input('点名正文').value).toBe('明天见')
+  write('点名正文', '明天再见')
+  rerender(<ChatPanel {...props} pets={[...props.pets].reverse()} />)
+  expect(input('点名正文').value).toBe('明天再见')
+  await act(async () => { click('发送给' + label) })
+  expect(api.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    petId: recipient.id, runtime: 'codex', accountRef: 'private-' + recipient.id,
+  }), '明天再见', expect.any(Function))
+})
+
+it('keeps disabled aliases but forgets deleted owners without changing the active pet aliases', () => {
+  const key = 'ai-fairy:voice-address:v2'
+  const [first, second] = twins.map(p => p.id) as [string, string]
+  const aliases = { [first]: '甲', [second]: '乙' }
+  localStorage.setItem(key, JSON.stringify({ enabled: true, aliases }))
+  const { result, rerender } = renderHook((roster: typeof twins | undefined) => {
+    const mic = useMicrophone(undefined, false, vi.fn())
+    return useAddressing(twins.slice(1), mic, false, false, undefined, undefined, roster)
+  }, { initialProps: undefined as typeof twins | undefined })
+  expect(result.current.settings.aliases).toEqual(aliases)
+  rerender([{ ...twins[0]!, enabled: false }, twins[1]!])
+  expect(result.current.settings.aliases).toEqual(aliases)
+  rerender(twins.slice(1))
+  expect(result.current.settings.aliases).toEqual({ [second]: '乙' })
+  expect(JSON.parse(localStorage.getItem(key)!).aliases).toEqual({ [second]: '乙' })
 })

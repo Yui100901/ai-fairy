@@ -80,7 +80,12 @@ fn native_precedes_crosspet_and_never_falls_through_invalid_json() {
     assert_eq!(load(Kind::Folder, root).unwrap().actions["idle"], ["idle"]);
     read(root, &base()).unwrap();
     assert_eq!(load(Kind::Folder, root).unwrap().actions["idle"], ["rest"]);
-    assert!(load(Kind::Native, &root.join("character.json")).is_err());
+    assert_eq!(
+        load(Kind::Native, &root.join("character.json"))
+            .unwrap()
+            .actions["idle"],
+        ["idle"]
+    );
     let path = root.join("fairy.json");
     for invalid in [
         r#"{"schemaVersion":1,"schemaVersion":1}"#,

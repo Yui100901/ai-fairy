@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { invoke } from '@tauri-apps/api/core'
 import { defaults, type Snapshot } from '../profiles/model'
 import { useSpeech } from '../voice/speech'
 import { defaultTts, initialService } from '../voice/tts'
 import { FairyStudio } from './Workbench'
 import { defaultDialogue, defaultStudio, type Library, type StudioApi, type StudioEdit, type Work } from './model'
 
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+}))
+
 beforeEach(() => {
+  vi.mocked(invoke).mockReset()
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true },
     close(this: HTMLDialogElement) { this.open = false },
@@ -60,6 +66,8 @@ async function mount(saved?: Work, initialBooks: Library[] = []) {
     exportBook: vi.fn(async () => 'book'),
   } satisfies StudioApi
   const ttsApi = { synthesize: vi.fn(), status: vi.fn(), cancel: vi.fn(async () => {}) }
+  const create = vi.fn(async () => ({ ...snapshot.pets[0]!, id: 'pet-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }))
+  const patch = vi.fn(async () => {})
   const close = vi.fn()
   const summon = vi.fn(async () => {})
   const preview = vi.fn()
@@ -80,7 +88,7 @@ async function mount(saved?: Work, initialBooks: Library[] = []) {
 
   function Main({ turn }: { turn: number }) {
     const speech = useSpeech(true, config, snapshot.pets, ttsApi)
-    return <FairyStudio key={turn} api={api} pets={snapshot.pets} studio={snapshot.studio!} edit={async change => {
+    return <FairyStudio key={turn} create={create} patch={patch} api={api} pets={snapshot.pets} studio={snapshot.studio!} edit={async change => {
       const result = await edit(change)
       view.rerender(<Main turn={turn} />)
       return result
@@ -90,7 +98,7 @@ async function mount(saved?: Work, initialBooks: Library[] = []) {
   await act(async () => {})
   const refresh = () => view.rerender(<Main turn={0} />)
   const reopen = async () => act(async () => { view.rerender(<Main turn={1} />) })
-  return { api, ttsApi, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
+  return { api, ttsApi, create, patch, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
 }
 
 it('creates a voiced line, saves a work separately, applies a snapshot with scoped consent and exports after reopening', async () => {
@@ -104,10 +112,10 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   set('优先级', '3')
   set('随机权重', '5')
   set('冷却秒数', '20')
-  set('运行位置', 'codex')
+  set('目标精灵', 'codex')
   expect(screen.queryByText('生成语音文件')).toBeNull()
   expect(screen.getByText(/系统语音仅可直接朗读/)).toBeTruthy()
-  set('运行位置', 'antigravity')
+  set('目标精灵', 'antigravity')
   click('试听 TTS')
   expect(preview).not.toHaveBeenCalled()
   click('确认发送试听')
@@ -144,14 +152,16 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   expect(first).toMatchObject({ name: '星月', packId: pack, dialogue: { libraryId: 'lib-0' } })
   expect(JSON.stringify(first)).not.toContain('demo')
   click('应用与导出')
-  fireEvent.click(field('允许此位置自动联网朗读该库'))
-  set('运行位置', 'codex')
-  set('运行位置', 'antigravity')
-  expect(field('允许此位置自动联网朗读该库').checked).toBe(false)
-  fireEvent.click(field('允许此位置自动联网朗读该库'))
+  fireEvent.click(screen.getByLabelText(/同时应用台词与语音/))
+  fireEvent.click(field('允许此精灵自动联网朗读该库'))
+  set('目标精灵', 'codex')
+  set('目标精灵', 'antigravity')
+  fireEvent.click(screen.getByLabelText(/同时应用台词与语音/))
+  expect(field('允许此精灵自动联网朗读该库').checked).toBe(false)
+  fireEvent.click(field('允许此精灵自动联网朗读该库'))
   await submit('仅应用')
   expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 0,
-    grant: { serviceId: 'demo', revision: 7, libraryId: 'lib-0' } })
+    dialogue: true, grant: { serviceId: 'demo', revision: 7, libraryId: 'lib-0' } })
   await submit('撤销当前授权')
   expect(edit).toHaveBeenLastCalledWith({ type: 'revoke', petId: 'antigravity', revision: 1 })
   expect(summon).not.toHaveBeenCalled()
@@ -159,10 +169,10 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   expect(field('作品名称').value).toBe('星月')
   click('应用与导出')
   await submit('导出作品形象包')
-  expect(api.exportPack).toHaveBeenCalledWith(pack, 'lib-0')
+  expect(api.exportPack).toHaveBeenCalledWith(pack, 'lib-0', {})
   await submit('导出台词库')
   expect(api.exportBook).toHaveBeenCalledWith('lib-0')
-  set('运行位置', 'antigravity')
+  set('目标精灵', 'antigravity')
   await submit('应用并召唤')
   expect(close).toHaveBeenCalledBefore(summon)
   expect(summon).toHaveBeenCalledWith('antigravity')
@@ -175,7 +185,7 @@ it('cancels a stale confirmation and pending synthesis, discards late audio and 
   const { api, ttsApi, close } = await mount()
   click('台词与语音')
   click('新建台词库')
-  set('运行位置', 'antigravity')
+  set('目标精灵', 'antigravity')
   set('台词正文', '第一句')
   click('生成语音文件')
   set('台词正文', '已更改')
@@ -185,12 +195,12 @@ it('cancels a stale confirmation and pending synthesis, discards late audio and 
   api.generate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   click('生成语音文件')
   click('确认生成并绑定')
-  set('运行位置', 'codex')
+  set('目标精灵', 'codex')
   expect(ttsApi.cancel).toHaveBeenCalledWith(api.generate.mock.calls[0]![0].requestId)
   await act(async () => finish('late'))
   expect(api.discardAudio).toHaveBeenCalledWith('late')
   expect(field('本句语音').value).toBe('silent')
-  set('运行位置', 'antigravity')
+  set('目标精灵', 'antigravity')
   api.generate.mockRejectedValueOnce('ttsAuth')
   click('生成语音文件')
   await submit('确认生成并绑定')
@@ -263,7 +273,7 @@ it('handles missing sources, stale writes, duplicate names, rename and deletion 
   await submit('保存作品')
   click('应用与导出')
   await submit('导出作品形象包')
-  expect(api.exportPack).toHaveBeenCalledWith(pack, 'none')
+  expect(api.exportPack).toHaveBeenCalledWith(pack, 'none', {})
   click('删除作品')
   await submit('确认删除')
   expect(state().studio!.works).toHaveLength(1)
@@ -291,7 +301,7 @@ it('stops generation on request, releases unused media and counts shared audio o
   click('台词与语音')
   await submit('导入台词库')
   expect(screen.getByText(/森林 · b-demo · 2 句 \/ 1 原音/)).toBeTruthy()
-  set('运行位置', 'antigravity')
+  set('目标精灵', 'antigravity')
   let finish!: (value: string) => void
   api.generate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   click('生成语音文件')
@@ -303,4 +313,66 @@ it('stops generation on request, releases unused media and counts shared audio o
   view.unmount()
   expect(api.discardAudio).toHaveBeenCalledWith('temporary')
   expect(api.discardAudio).not.toHaveBeenCalledWith('shared')
+})
+
+it('shares only the public template and copies chosen fields after a separate target-specific review', async () => {
+  const { api, create, edit, patch } = await mount(work, [original])
+  click('人设与行为')
+  click('添加公开人设')
+  expect(screen.getByText('保存作品').matches(':disabled')).toBe(true)
+  set('公开风格', '温和')
+  set('公开称呼', '朋友')
+  click('添加行为预设')
+  set('行为空闲间隔', '9')
+  expect(screen.getByText('保存作品').matches(':disabled')).toBe(true)
+  set('行为空闲间隔', '20')
+  set('摸头动作', 'happy')
+  await submit('保存作品')
+  click('应用与导出')
+  await submit('从作品新建独立精灵')
+  expect(create).toHaveBeenCalledWith({ workId: work.id, studioRevision: 1, name: work.name,
+    packId: pack, appearance: work.appearance })
+  set('目标精灵', 'codex')
+  expect(invoke).not.toHaveBeenCalled()
+  const persona = { address: '私下称呼', style: '安静', personality: '私下性格' }
+  vi.mocked(invoke).mockResolvedValue({ petId: 'codex', sessionOnly: false, revision: 17, spaceId: 'local', persona })
+  await submit('预览人设差异')
+  expect(invoke).toHaveBeenCalledWith('private_profile', { petId: 'codex', sessionOnly: false, personaOnly: true })
+  expect(screen.getByText('确认写入所选人设').matches(':disabled')).toBe(true)
+  click('取消预览')
+  await submit('预览人设差异')
+  set('目标精灵', 'antigravity')
+  expect(screen.queryByText(/私下称呼/)).toBeNull()
+  set('目标精灵', 'codex')
+  await submit('预览人设差异')
+  fireEvent.click(screen.getByLabelText(/风格 · 安静/))
+  await submit('确认写入所选人设')
+  expect(invoke).toHaveBeenLastCalledWith('edit_private', {
+    petId: 'codex', revision: 17, spaceId: 'local', personaOnly: true, sessionOnly: false,
+    edit: { type: 'persona', persona: { ...persona, style: '温和' } },
+  })
+  set('行为空闲间隔', '75')
+  await submit('保存单宠行为')
+  expect(patch).toHaveBeenCalledWith('codex', 0, { behavior: { idleSeconds: 75 } })
+  click('全部恢复继承')
+  await submit('保存单宠行为')
+  expect(patch).toHaveBeenLastCalledWith('codex', 0, { behavior: {} })
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenCalledWith(pack, pack, {
+    persona: { address: '朋友', style: '温和' }, behavior: { idleSeconds: 20, events: { head: { action: 'happy' } } },
+  })
+  expect(JSON.stringify([edit.mock.calls, api.exportPack.mock.calls])).not.toContain('私下')
+})
+
+it('locates stale line references and permits explicit repair before exporting', async () => {
+  const { api } = await mount({ ...work, behavior: { events: { head: { lineIds: ['a'] } } } }, [original])
+  click('应用与导出')
+  expect(screen.getByText('导出作品形象包').matches(':disabled')).toBe(true)
+  expect(screen.getByText(/摸头 \/ a/)).toBeTruthy()
+  click('人设与行为')
+  click('清除候选限制')
+  await submit('保存作品')
+  click('应用与导出')
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenCalledOnce()
 })

@@ -43,8 +43,6 @@ impl Packs {
         let dir = child(&self.dir, id)?;
         let path = child(&dir, info.manifest())?;
         let used = not_link(&path)?.modified().map_err(|_| BROKEN)?;
-        // Preserve v1's own schema instead of writing the in-memory v2
-        // playback projection over its action, clip and video tables.
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&bytes(&path, MAX_JSON)?).map_err(|_| BROKEN)?;
         if manifest["packId"] != id || manifest["displayName"] != info.display_name {
@@ -64,7 +62,7 @@ mod tests {
     use super::*;
     use crate::{
         core::Profiles,
-        packs::{Kind, LEGACY, MANIFEST},
+        packs::{Kind, MANIFEST},
     };
     use image::{Rgba, RgbaImage};
     use serde_json::{json, Value};
@@ -89,16 +87,22 @@ mod tests {
         let packs = Packs::new(root.into());
         let first = install(&packs, &file);
         let second = install(&packs, &file);
-        let profile = |id: &str| {
-            json!({
-                "id":id,"name":"昵称","appearance":"codex","scale":1.0,"voice":"",
-                "alerts":true,"mode":"manual","app":id,"runtime":id,"generation":1,"revision":0
-            })
-        };
-        let mut pet = profile("codex");
+        Profiles::open(root.into())
+            .save_position(
+                "codex",
+                Some(crate::core::Position {
+                    monitor: "test".into(),
+                    x: 0.5,
+                    y: 0.5,
+                }),
+            )
+            .unwrap();
+        let mut current: Value =
+            serde_json::from_slice(&fs::read(root.join("profiles.json")).unwrap()).unwrap();
+        let pet = &mut current["pets"][0];
         pet["packId"] = json!(first);
         pet["previousLook"] = json!({"appearance":"codex","packId":second});
-        let config = json!({"schemaVersion":1,"pets":[pet,profile("antigravity")]}).to_string();
+        let config = current.to_string();
         fs::write(root.join("profiles.json"), &config).unwrap();
         let profiles = Profiles::open(root.into());
         let manifest = packs.dir.join(&first).join(MANIFEST);
@@ -134,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_rename_preserves_schema_and_rejects_invalid_or_busy_edits() {
+    fn obsolete_installations_are_never_renamed_or_read_and_busy_edits_fail() {
         let home = tempdir().unwrap();
         let packs = Packs::new(home.path().into());
         let id = "pack-0123456789abcdefghijklmn";
@@ -143,8 +147,8 @@ mod tests {
         RgbaImage::from_pixel(2, 2, Rgba([8, 1, 2, 255]))
             .save(dir.join("idle.png"))
             .unwrap();
-        let path = dir.join(LEGACY);
-        let mut original = json!({
+        let path = dir.join("ai-fairy-v1.json");
+        let original = json!({
             "packId":id,"displayName":"旧形象","attribution":"作者","actions":["idle"],
             "warnings":[],"regions":[],"bytes":100,"clips":{"idle":{"frameCount":2,"fps":12.5}}
         });
@@ -157,13 +161,12 @@ mod tests {
         assert_eq!(packs.rename(id, "新形象").unwrap_err(), BUSY);
         drop(lock);
         assert_eq!(fs::read_to_string(&path).unwrap(), original.to_string());
-        packs.rename(id, "新形象").unwrap();
-        original["displayName"] = json!("新形象");
+        assert!(packs.rename(id, "新形象").is_err());
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
             original
         );
-        assert_eq!(packs.installed(id).unwrap().display_name, "新形象");
+        assert!(packs.installed(id).is_err());
         assert!(!dir.join(MANIFEST).exists());
         packs.shutdown();
         assert!(packs.rename(id, "已退出").is_err());

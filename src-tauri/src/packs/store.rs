@@ -4,7 +4,7 @@ use super::*;
 impl Packs {
     pub fn new(data: PathBuf) -> Self {
         Self {
-            dir: data.join("packs-v1"),
+            dir: data.join("packs-v2"),
             pending: Mutex::new(None),
             drafts: Mutex::default(),
             exiting: AtomicBool::new(false),
@@ -17,25 +17,8 @@ impl Packs {
         }
         not_link(&self.dir)?;
         let dir = child(&self.dir, id)?;
-        // Never mask a damaged or newer v2 manifest with stale v1 data.
-        let info = match dir.join(MANIFEST).symlink_metadata() {
-            Ok(_) => serde_json::from_slice::<Info>(&bytes(&child(&dir, MANIFEST)?, MAX_JSON)?)
-                .map_err(|_| BROKEN)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let legacy = legacy::adapt(&bytes(&child(&dir, LEGACY)?, MAX_JSON)?)?;
-                if (legacy.poster.is_some()
-                    || legacy
-                        .assets
-                        .values()
-                        .any(|a| !matches!(a, Asset::Video { .. })))
-                    && !not_link(&dir.join("idle.png"))?.is_file()
-                {
-                    return Err(BROKEN.into());
-                }
-                legacy
-            }
-            Err(_) => return Err(BROKEN.into()),
-        };
+        let info = serde_json::from_slice::<Info>(&bytes(&child(&dir, MANIFEST)?, MAX_JSON)?)
+            .map_err(|_| BROKEN)?;
         info.validate(id)?;
         Ok(info)
     }
@@ -95,10 +78,16 @@ impl Packs {
             .and_then(|s| s.to_str())
             .ok_or(WRITE_FAILED)?
             .to_owned();
-        let spec = importers::load(kind, source)?;
-        let info = normalize::normalize(spec, id.clone(), token.path())?;
+        let (info, inputs) = receipt::Inputs::collect(source, || {
+            let spec = importers::load(kind, source)?;
+            normalize::normalize(spec, id.clone(), token.path())
+        })?;
         info.validate(&id)?;
-        let pack = Pending { info, dir: token };
+        let pack = Pending {
+            info,
+            dir: token,
+            inputs,
+        };
         let duplicate = self
             .list()?
             .iter()
@@ -127,6 +116,7 @@ impl Packs {
             .filter(|p| p.info.pack_id == id)
             .ok_or(EXPIRED)?;
         if commit {
+            pack.inputs.verify()?;
             fs::create_dir_all(&self.dir).map_err(|_| WRITE_FAILED)?;
             not_link(&self.dir)?;
             let all = self.list()?;
@@ -199,6 +189,7 @@ impl Packs {
                     .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                     .and_then(|d| u64::try_from(d.as_millis()).ok());
                 Installed {
+                    default_library_id: profiles.default_book(&info.pack_id),
                     in_use: protection.is_some(),
                     can_remove: protection.is_none() && self.removable_files(&info).is_ok(),
                     protection,

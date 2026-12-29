@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { PetId } from '../../preview/model'
+import { isBuiltin, type PetId, type Builtin } from '../../preview/model'
 import type { Profile } from '../../profiles/model'
 import { isRuntime, sourceNames, type SourceId, type Level, type QuotaApi, type QuotaItem, type Snapshot } from '../../quota/api'
 import { identity, Ledger } from '../../quota/ledger'
@@ -14,7 +14,7 @@ interface Props {
   routing?: Routing
   loading?: boolean
   api?: QuotaApi
-  onAccount: (runtime: PetId, accountRef: string | null) => void
+  onAccount: (runtime: Builtin, accountRef: string | null) => void
   onView?: (runtime: SourceId, view?: View) => void
   onAlert: (petId: PetId, level: Level, item: QuotaItem) => boolean
   epochs?: Partial<Record<PetId, number>>
@@ -144,7 +144,8 @@ export function QuotaPanel({ pets, api, epochs, routing, loading, muted, quiet: 
   const quiet = controlled ?? localQuiet
   const assigned = (id: SourceId) => pets.filter(p => (routing ? routing.source(p) : p.runtime) === id)
   const binding = (runtime: SourceId) => JSON.stringify([runtime, isRuntime(runtime) && epochs?.[runtime],
-    isRuntime(runtime) && pets.filter(p => p.runtime === runtime).map(p => [p.id, p.generation, p.accountRef])])
+    isRuntime(runtime) && pets.filter(p => p.runtime === runtime &&
+      (runtime !== 'dsh' || (p.dshEnabled && p.dshBalance))).map(p => [p.id, p.generation, p.accountRef]).sort()])
   const codex = binding('codex')
   const previous = useRef<string>(undefined)
   useLayoutEffect(() => {
@@ -154,7 +155,7 @@ export function QuotaPanel({ pets, api, epochs, routing, loading, muted, quiet: 
     previous.current = codex
   }, [codex, api, loading])
   if (!api || !pets.length) return null
-  const runtimes = routing?.active ?? [...new Set(pets.map(p => p.runtime))]
+  const runtimes = routing?.active ?? [...new Set(pets.map(p => p.runtime).filter(isBuiltin))]
   return <section className={'balance-panel' + (routing ? ' automatic' : '')} aria-label="官方额度">
     {routing && <QuotaSettings routing={routing} pets={pets} />}
     <div className="balance-heading">

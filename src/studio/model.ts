@@ -1,5 +1,6 @@
-import type { PetId } from '../preview/model'
-import type { Pack } from '../wardrobe/Preview'
+import type { PetId, Builtin } from '../preview/model'
+export type { Rule, Behavior } from '../wardrobe/Preview'
+import type { Pack, PublicModules } from '../wardrobe/Preview'
 import type { Request } from '../voice/tts'
 
 export type Scene = 'summon' | 'head' | 'idle' | 'play' | 'land'
@@ -38,10 +39,10 @@ export interface Grant {
   serviceId: string
   revision: number
 }
-export interface Work {
+export interface Work extends PublicModules {
   id: string
   name: string
-  appearance: PetId
+  appearance: Builtin
   packId: string | null
   scale: number
   shortcuts: string[]
@@ -56,7 +57,7 @@ export type StudioEdit =
   | { type: 'save'; work: Work }
   | { type: 'delete'; id: string }
   | { type: 'default'; key: string; libraryId?: string }
-  | { type: 'apply'; id: string; petId: PetId; revision: number; grant?: Grant }
+  | { type: 'apply'; id: string; petId: PetId; revision: number; grant?: Grant; details?: boolean; dialogue?: boolean; behavior?: boolean }
   | { type: 'revoke'; petId: PetId; revision: number }
 export interface StudioApi {
   listPacks(): Promise<Pack[]>
@@ -71,7 +72,7 @@ export interface StudioApi {
   discardAudio(audio: string): Promise<void>
   generate(request: Request): Promise<string>
   exportBook(id: string): Promise<string | null>
-  exportPack(packId: string, libraryId?: string): Promise<string | null>
+  exportPack(packId: string, libraryId?: string, modules?: PublicModules): Promise<string | null>
 }
 
 export const scenes: Record<Scene, string> = {

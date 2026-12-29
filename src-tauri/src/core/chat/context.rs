@@ -15,15 +15,26 @@ use tauri::{Emitter, Manager, WebviewWindow};
 
 impl Profiles {
     pub(crate) fn sync_private(&self, memory: &Memory) {
-        for id in PetId::IDS {
-            if let Ok(pair) = memory.versions(id.as_str()) {
-                if let Ok(mut store) = self.store() {
-                    let b = &mut store.snapshot.config.pet_mut(id).chat;
-                    if (b.persona_revision, b.memory_revision) != pair {
-                        b.authorized = false;
-                        (b.persona_revision, b.memory_revision) = pair;
-                    }
+        let Ok(mut store) = self.store() else { return };
+        let Ok(retired) = memory.retired() else {
+            store.snapshot.status = Status::Unavailable;
+            return;
+        };
+        store
+            .snapshot
+            .groups
+            .retain(|id, _| !retired.contains(id.as_str()));
+        let config = &mut store.snapshot.config;
+        config.pets.retain(|p| !retired.contains(p.id.as_str()));
+        for p in &mut config.pets {
+            let b = &mut p.chat;
+            if let Ok(pair) = memory.versions(p.id.as_str()) {
+                if (b.persona_revision, b.memory_revision) != pair {
+                    b.authorized = false;
+                    (b.persona_revision, b.memory_revision) = pair;
                 }
+            } else {
+                b.authorized = false;
             }
         }
     }
@@ -34,10 +45,21 @@ pub(crate) async fn private_profile(
     window: WebviewWindow,
     pet_id: PetId,
     session_only: bool,
+    persona_only: Option<bool>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let previews = app.state::<Previews>();
+        let _guard = previews.edits.lock().map_err(|_| "私人资料暂不可用")?;
+        if !app.state::<Profiles>().active_instance(pet_id) {
+            return Err("实例已停用或删除".into());
+        }
+        if persona_only.unwrap_or_default() {
+            return app
+                .state::<Memory>()
+                .for_template(pet_id.as_str(), session_only);
+        }
         app.state::<Memory>().load(pet_id.as_str(), session_only)
     })
     .await
@@ -50,7 +72,9 @@ pub(crate) async fn edit_private(
     pet_id: PetId,
     session_only: bool,
     revision: u64,
+    space_id: String,
     edit: Edit,
+    persona_only: Option<bool>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let app = window.app_handle().clone();
@@ -63,14 +87,26 @@ pub(crate) async fn edit_private(
         // data into the profile backup, even temporarily. A crash between the
         // commit and projection is repaired by sync_private at next startup.
         let _guard = gate.edits.lock().map_err(|_| "私人资料暂不可用")?;
-        if profiles.store()?.snapshot.status != Status::Ready {
-            return Err("请先恢复精灵档案".to_string());
+        if !profiles.active_instance(pet_id) {
+            return Err("精灵已停用、删除或档案不可用".to_string());
+        }
+        let private = memory.for_template(id, session_only)?;
+        let template = persona_only.unwrap_or_default();
+        if private.space_id != space_id
+            || private.revision != revision
+            || private.session_only != session_only
+            || (template && !matches!(edit, Edit::Persona { .. }))
+        {
+            return Err("私人空间或修订已变化，请刷新后重新确认".to_string());
         }
         let sessions = app.state::<Sessions>();
         sessions.invalidate(id);
-        let updated = memory.edit(id, session_only, revision, edit)?;
+        let mut updated = memory.edit(id, session_only, revision, edit)?;
+        if template {
+            updated.facts.clear();
+        }
         let mut store = profiles.store()?;
-        let b = &mut store.snapshot.config.pet_mut(pet_id).chat;
+        let b = &mut store.snapshot.config.require_mut(pet_id)?.chat;
         b.persona_revision = updated.persona_revision;
         b.memory_revision = updated.memory_revision;
         drop(store);
@@ -151,7 +187,7 @@ struct Ticket {
 #[derive(Default)]
 pub(crate) struct Previews {
     pending: Mutex<BTreeMap<String, Ticket>>,
-    edits: Mutex<()>,
+    pub(crate) edits: Mutex<()>,
 }
 
 #[derive(Serialize)]
@@ -179,6 +215,12 @@ fn check(data: &Snapshot, t: &Target) -> Result<(), Fault> {
 }
 
 impl Previews {
+    pub(crate) fn discard(&self, id: PetId) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(id.as_str());
+        }
+    }
+
     pub(crate) fn issue(
         &self,
         data: &Snapshot,
@@ -269,6 +311,8 @@ pub(crate) async fn preview_chat(
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let profiles = app.state::<Profiles>();
+        let previews = app.state::<Previews>();
+        let _guard = previews.edits.lock().map_err(|_| Fault::Failed)?;
         profiles.direct_service(&target)?;
         let data = app
             .state::<Memory>()

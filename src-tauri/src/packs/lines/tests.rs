@@ -22,9 +22,12 @@ fn fixture() -> TempDir {
         .unwrap();
     fs::write(dir.join("action.webm"), track).unwrap();
     fs::write(
-        dir.join("fairy.json"),
+        dir.join("manifest.json"),
+        json!({"format":"ai-fairy","schemaVersion":2,"name":"朋友","appearance":"appearance.json","lines":"lines.json"}).to_string(),
+    ).unwrap();
+    fs::write(
+        dir.join("appearance.json"),
         json!({
-            "schemaVersion":1, "name":"朋友",
             "assets":{"a":{"type":"image","src":"image.png","audio":"action.webm"}},
             "actions":{"idle":["a"]}
         })
@@ -46,7 +49,7 @@ fn fixture() -> TempDir {
     second["voice"] = json!("audio");
     fs::write(
         dir.join(SIDECAR),
-        json!({"schemaVersion":1,"name":"见面","lines":[first,second]}).to_string(),
+        json!({"name":"见面","lines":[first,second]}).to_string(),
     )
     .unwrap();
     root
@@ -84,7 +87,7 @@ fn native_preview_cancel_and_reimport_keep_dialogue_separate_from_action_audio()
     let source = fixture();
     let packs = Packs::new(home.path().into());
     let preview = packs
-        .stage(&source.path().join("fairy.json"), Kind::Native)
+        .stage(&source.path().join("manifest.json"), Kind::Native)
         .unwrap();
     let summary = json!(&preview);
     assert_eq!(summary["lineCount"], 2);
@@ -105,9 +108,9 @@ fn native_preview_cancel_and_reimport_keep_dialogue_separate_from_action_audio()
     assert!(!pending.exists() && !packs.dir.exists());
 
     let preview = packs.stage(source.path(), Kind::Folder).unwrap();
-    drop(source);
     let id = preview.info.pack_id;
     packs.finish(&id, true).unwrap();
+    drop(source);
     let track = packs.media(&id, 0, true, true).unwrap();
     let reopened = Packs::new(home.path().into());
     let list = json!(reopened.summaries().unwrap());
@@ -121,7 +124,7 @@ fn native_preview_cancel_and_reimport_keep_dialogue_separate_from_action_audio()
     let out = tempdir().unwrap();
     let dir = out.path().join(reopened.export(&id, out.path()).unwrap());
     let raw = fs::read_to_string(dir.join(SIDECAR)).unwrap();
-    assert_eq!(dir.read_dir().unwrap().count(), 5);
+    assert_eq!(dir.read_dir().unwrap().count(), 6);
     for private in [
         &id,
         "personal",
@@ -134,7 +137,7 @@ fn native_preview_cancel_and_reimport_keep_dialogue_separate_from_action_audio()
         assert!(!raw.contains(private));
     }
     let public: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(public["schemaVersion"], 1);
+    assert!(public.get("schemaVersion").is_none());
     assert_eq!(public["lines"][0]["audio"], public["lines"][1]["audio"]);
     assert_eq!(public["lines"][0]["voice"], "preferAudio");
     assert!(reopened
@@ -206,7 +209,7 @@ fn standalone_export_studio_selection_and_default_references_survive_restart() {
         .path()
         .join(packs.export_with(&pack, out.path(), Some("none")).unwrap());
     assert!(!stripped.join(SIDECAR).exists());
-    assert_eq!(combo.read_dir().unwrap().count(), 4);
+    assert_eq!(combo.read_dir().unwrap().count(), 5);
     assert!(packs
         .export_with(&pack, out.path(), Some(&original))
         .is_err());

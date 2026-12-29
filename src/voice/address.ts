@@ -9,8 +9,9 @@ const normalize = (s: string) => s.normalize('NFKC').trim().replace(/\s+/gu, ' '
 export function addressBook(pets: Profile[], aliases: Aliases) {
   const names: Name[] = []
   const duplicates = new Set<string>()
-  for (const { name, id } of pets) {
-    const labels = [name, ...(aliases[id] ?? '').split(/[,，、;；\n]/u)]
+  for (const { name, id, enabled, aliases: saved } of pets) {
+    if (!enabled) continue
+    const labels = [name, ...(saved ?? []), ...(aliases[id] ?? '').split(/[,，、;；\n]/u)]
     for (const key of new Set(labels.map(normalize))) {
       if (!key) continue
       if (names.some(entry => entry.key === key)) duplicates.add(key)

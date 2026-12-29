@@ -1,5 +1,4 @@
-//! The fairy.json v1 schema is closed at every level. In particular, fields
-//! belonging to a different kind of asset must not be silently discarded.
+//! Legacy entry conversion and the appearance reader shared by both formats.
 use super::super::lines;
 use super::{info, metadata, text, Media, PackSpec, Region, Sheet, Source, LIMIT};
 use serde::{Deserialize, Deserializer};
@@ -46,8 +45,11 @@ impl Asset {
     fn resolve(self, media: &mut Media<'_>) -> Result<Source, String> {
         match self {
             Self::Image { src, audio } => Ok(Source::Image {
-                src: media.image(&src)?,
-                audio: audio.map(|s| media.webm(&s)).transpose()?,
+                src: media.image(&src).map_err(|e| format!("src · {e}"))?,
+                audio: audio
+                    .map(|s| media.webm(&s))
+                    .transpose()
+                    .map_err(|e| format!("audio · {e}"))?,
             }),
             Self::Spritesheet {
                 src,
@@ -69,20 +71,26 @@ impl Asset {
                 };
                 sheet.preflight()?;
                 Ok(Source::Sheet {
-                    src: media.image(&src)?,
+                    src: media.image(&src).map_err(|e| format!("src · {e}"))?,
                     sheet,
-                    audio: audio.map(|s| media.webm(&s)).transpose()?,
+                    audio: audio
+                        .map(|s| media.webm(&s))
+                        .transpose()
+                        .map_err(|e| format!("audio · {e}"))?,
                 })
             }
             Self::Video { src, poster } => Ok(Source::Video {
-                src: media.webm(&src)?,
-                poster: poster.map(|s| media.image(&s)).transpose()?,
+                src: media.webm(&src).map_err(|e| format!("src · {e}"))?,
+                poster: poster
+                    .map(|s| media.image(&s))
+                    .transpose()
+                    .map_err(|e| format!("poster · {e}"))?,
             }),
         }
     }
 }
 
-fn only(value: &Value, allowed: &[&str]) -> bool {
+pub(super) fn only(value: &Value, allowed: &[&str]) -> bool {
     value
         .as_object()
         .is_some_and(|obj| obj.keys().all(|k| allowed.contains(&k.as_str())))
@@ -151,30 +159,60 @@ pub(super) fn load(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
         }
     }
     info(pack, &data);
-    pack.regions = regions(&data)?;
+    pack.appearance_file = "fairy.json".into();
+    pack.lines_file = OLD_BOOK.into();
+    let used = appearance(root, &mut data, pack)?;
+    if super::optional(root, OLD_BOOK)? {
+        pack.lines = Some(old_book(root, used)?);
+    }
+    Ok(())
+}
+
+pub(super) const OLD_BOOK: &str = "fairy.lines.json";
+
+pub(super) fn old_book(root: &Path, used: u64) -> Result<lines::Source, String> {
+    let mut data = metadata(root, OLD_BOOK)?;
+    if data
+        .as_object_mut()
+        .and_then(|obj| obj.remove("schemaVersion"))
+        .and_then(|v| v.as_u64())
+        != Some(1)
+    {
+        return Err("仅支持 schemaVersion 为整数 1 的 fairy.lines.json。".into());
+    }
+    lines::Source::from_value(root, data, used)
+}
+
+pub(super) fn appearance(
+    root: &Path,
+    data: &mut Value,
+    pack: &mut PackSpec,
+) -> Result<u64, String> {
+    pack.regions = regions(data).map_err(|e| format!("regions · {e}"))?;
     let mut media = Media::new(root);
     if let Some(poster) = data.get("poster") {
-        pack.poster = Some(media.image(poster.as_str().ok_or("兜底图路径无效")?)?);
+        pack.poster = Some(
+            media
+                .image(poster.as_str().ok_or("poster 兜底图路径无效")?)
+                .map_err(|e| format!("poster · {e}"))?,
+        );
     }
     let assets = data["assets"]
         .as_object_mut()
         .filter(|items| (1..=LIMIT).contains(&items.len()))
-        .ok_or("角色包须声明 1 至 256 个资产。")?;
+        .ok_or("assets 角色包须声明 1 至 256 个资产。")?;
     for (id, asset) in assets {
         if !valid_id(id) {
             return Err("资产编号仅支持 1 至 64 个英文字母、数字、下划线或连字符。".into());
         }
         let item: Asset = serde_json::from_value(asset.take())
-            .map_err(|_| format!("{id} · 资产类型或字段无效"))?;
+            .map_err(|_| format!("assets.{id} · 资产类型或字段无效"))?;
         let source = item
             .resolve(&mut media)
-            .map_err(|e| format!("{id} · {e}"))?;
+            .map_err(|e| format!("assets.{id} · {e}"))?;
         pack.assets.insert(id.clone(), source);
-    }
-    if super::optional(root, lines::SIDECAR)? {
-        pack.lines = Some(lines::Source::open(root, media.total)?);
     }
     pack.actions = serde_json::from_value(data["actions"].take())
         .map_err(|_| "actions 必须将每个动作映射到资产编号数组。")?;
-    Ok(())
+    Ok(media.total)
 }

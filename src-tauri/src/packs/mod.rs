@@ -3,11 +3,13 @@
 mod decode;
 mod export;
 mod importers;
-mod legacy;
 pub mod lines;
 mod model;
 mod normalize;
 mod playback;
+mod public;
+mod receipt;
+pub(crate) use public::{Behavior, Persona, PublicModules};
 mod rename;
 mod spec;
 #[cfg(test)]
@@ -37,8 +39,7 @@ use tempfile::Builder;
 const FRAME_BYTES: u64 = 1024 * 1024;
 const STORAGE: u64 = 256 * 1024 * 1024;
 const MAX_PACKS: usize = 256;
-const MANIFEST: &str = "ai-fairy-v2.json";
-const LEGACY: &str = "ai-fairy-v1.json";
+const MANIFEST: &str = "installation.json";
 const MAX_MEDIA: u64 = 16 * 1024 * 1024;
 const PER_STRIP: u32 = 6;
 const BROKEN: &str = "角色包已丢失或损坏，请重新导入。";
@@ -83,6 +84,15 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
     map.serialize_entry("packId", &info.pack_id)?;
     map.serialize_entry("displayName", &info.display_name)?;
     map.serialize_entry("attribution", &info.attribution)?;
+    if let Some(value) = &info.description {
+        map.serialize_entry("description", value)?;
+    }
+    if let Some(value) = &info.persona {
+        map.serialize_entry("persona", value)?;
+    }
+    if let Some(value) = &info.behavior {
+        map.serialize_entry("behavior", value)?;
+    }
     map.serialize_entry("actions", &info.actions.keys().collect::<Vec<_>>())?;
     let counts: BTreeMap<_, _> = info
         .actions
@@ -127,11 +137,13 @@ pub struct Installed {
     protection: Option<&'static str>,
     can_remove: bool,
     last_used_at: Option<u64>,
+    default_library_id: Option<String>,
 }
 
 struct Pending {
     info: Info,
     dir: tempfile::TempDir,
+    inputs: receipt::Inputs,
 }
 
 pub struct Packs {
@@ -188,7 +200,7 @@ pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Pr
                 .blocking_pick_file(),
             Kind::Folder => picker.blocking_pick_folder(),
             Kind::Native => picker
-                .add_filter("AI Fairy · fairy.json", &["json"])
+                .add_filter("AI Fairy · manifest.json / fairy.json", &["json"])
                 .blocking_pick_file(),
             Kind::Dsh => picker
                 .add_filter("dsh-pet · *-config.json", &["json"])
@@ -205,13 +217,11 @@ pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Pr
 }
 
 #[tauri::command]
-pub async fn commit_pack(
-    window: WebviewWindow,
-    packs: State<'_, Packs>,
-    pack_id: String,
-) -> Result<(), String> {
+pub async fn commit_pack(window: WebviewWindow, pack_id: String) -> Result<(), String> {
     main_only(window.label())?;
-    packs.finish(&pack_id, true)
+    tauri::async_runtime::spawn_blocking(move || window.state::<Packs>().finish(&pack_id, true))
+        .await
+        .map_err(|_| WRITE_FAILED)?
 }
 
 #[tauri::command]
@@ -241,6 +251,7 @@ pub async fn export_pack(
     window: WebviewWindow,
     pack_id: String,
     library_id: Option<String>,
+    modules: Option<PublicModules>,
 ) -> Result<Option<String>, String> {
     main_only(window.label())?;
     if !window.state::<Packs>().contains(&pack_id) {
@@ -260,7 +271,7 @@ pub async fn export_pack(
         let library_id = library_id.or_else(|| window.state::<Profiles>().default_book(&pack_id));
         window
             .state::<Packs>()
-            .export_with(&pack_id, &path, library_id.as_deref())
+            .export_modules(&pack_id, &path, library_id.as_deref(), modules)
             .map(Some)
     })
     .await
@@ -297,7 +308,7 @@ fn access(window: &WebviewWindow, pack_id: &str) -> Result<bool, String> {
     if !main
         && !window
             .state::<Profiles>()
-            .window_uses_pack(window.label(), pack_id)
+            .window_uses_pack(crate::desktop::pet_id(window)?, pack_id)
     {
         return Err("该精灵未绑定此角色包".into());
     }

@@ -93,7 +93,7 @@ impl Pair {
                 session_id: None,
                 direct: None,
                 pet_id: pet.into(),
-                runtime,
+                runtime: Some(runtime),
                 generation: 1,
                 account_ref: (runtime != Runtime::Dsh).then(|| account.into()),
             },

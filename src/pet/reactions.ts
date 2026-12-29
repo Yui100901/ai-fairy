@@ -6,7 +6,7 @@ import type { PetId } from '../preview/model'
 import type { Visual } from '../profiles/model'
 import type { FairyProps } from '../appearance/drawFairy'
 
-type Action = WorkAction | Level | Exclude<ChatActivity, 'clear'>
+type Action = 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {
   action: Action
   percent?: number
@@ -20,6 +20,7 @@ const reactions: Record<Action, Feedback> = {
   urgent: { pose: 'tired', action: 'low', message: '额度快用完了' },
   empty: { pose: 'sleep', action: 'empty', message: '这项额度已用尽' },
   restored: { pose: 'happy', action: 'restored', message: '额度恢复啦！' },
+  talking: { pose: 'idle', action: 'talking', message: '正在朗读…' },
   thinking: { pose: 'idle', action: 'thinking', message: '正在思考…' },
   done: { pose: 'happy', action: 'done', message: '回复好啦！' },
   failed: { pose: 'tired', action: 'tired', message: '回复没成功' },
@@ -70,7 +71,7 @@ function readiness() {
   catch { return undefined }
 }
 
-const duration = (action: Action) => action === 'thinking' ? 120_000 :
+const duration = (action: Action) => action === 'thinking' || action === 'talking' ? 120_000 :
   action.startsWith('work-') ? 60_000 : 4500
 
 export function useReactionDisplay(
@@ -79,7 +80,7 @@ export function useReactionDisplay(
 ) {
   const { id, revision } = pet
   useEffect(() => {
-    if (!current || current.action === 'thinking' || current.action.startsWith('work-')) return
+    if (!current || current.action === 'thinking' || current.action === 'talking' || current.action.startsWith('work-')) return
     const timer = window.setTimeout(() => clear(id, current), duration(current.action))
     return () => window.clearTimeout(timer)
   }, [id, current, clear])

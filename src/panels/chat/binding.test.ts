@@ -17,7 +17,7 @@ const two: Profile = {
 
 it('keeps both first-run and legacy pets on their official runtime without configuring a service', () => {
   const snapshot = defaults()
-  expect(snapshot.schemaVersion).toBe(6)
+  expect(snapshot.schemaVersion).toBe(7)
   expect(snapshot.chat).toEqual(defaultChat())
   expect(snapshot.chat?.services).toEqual([])
   expect(resolveChat(config, snapshot.pets[0]!)).toMatchObject({ kind: 'official', runtime: 'codex' })
@@ -52,8 +52,9 @@ it('never silently retargets a missing, deleted, disabled or locked model servic
     .toContain('密钥')
   expect(resolveChat(config, { ...one, chat: { ...one.chat!, mode: 'off' } }).kind).toBe('off')
   const whale: Profile = { ...one, id: 'dsh', runtime: 'dsh' }
-  expect(resolveChat(config, whale).error).toContain('启用')
-  expect(resolveChat(config, { ...whale, dshEnabled: true }).error).toBeUndefined()
+  expect(resolveChat(config, { ...whale, enabled: false }).error).toContain('启用')
+  expect(resolveChat(config, whale).error).toBeUndefined()
+  expect(resolveChat(config, { ...whale, chat: defaultBinding() }).error).toContain('DSH')
 })
 
 it('excludes private fields and unrelated software, account, appearance and voice changes from direct summaries', () => {

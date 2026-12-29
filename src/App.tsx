@@ -1,5 +1,7 @@
 import { ChatSettings } from './panels/chat/settings'
 import { FairyStudio } from './studio/Workbench'
+import type { StudioApi } from './studio/model'
+import type { Behavior } from './wardrobe/Preview'
 import { defaultStudio } from './studio/model'
 import { actionPose, useLines } from './studio/runtime'
 import { TtsSettings } from './voice/settings'
@@ -30,19 +32,35 @@ import type { Desktop } from './desktop'
 import { Diagnostics } from './diagnostics/Diagnostics'
 import { PackFairy } from './appearance/PackFairy'
 import { useFollow } from './profiles/useFollow'
-import { usePreview } from './preview/usePreview'
+import { usePreviews, type CardPreview } from './preview/usePreview'
 import { useWindows } from './preview/useWindows'
 import { ConfigNotice, Editor } from './profiles/Editor'
 import { GroupPanel } from './profiles/GroupPanel'
-import { appNames, type Profile } from './profiles/model'
+import { Roster } from './profiles/Roster'
+import { appNames, petLabel, type Profile } from './profiles/model'
 import { useProfiles } from './profiles/useProfiles'
 import './profiles/editor.css'
 
 export { FloatingPet } from './pet/FloatingPet'
 
+const speaking: Reaction = { action: 'talking' }
 const emptyStudio = defaultStudio()
 
-function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
+function usePackPresets(pets: Profile[], api?: StudioApi) {
+  const key = [...new Set(pets.flatMap(pet => pet.packId ? [pet.packId] : []))].sort().join('/')
+  const [saved, set] = useState<{ key: string; presets: Record<string, Behavior | undefined> }>()
+  useEffect(() => {
+    if (!api || !key) return
+    let live = true
+    void api.listPacks().then(packs => {
+      if (live) set({ key, presets: Object.fromEntries(packs.map(p => [p.packId, p.behavior])) })
+    }).catch(() => { if (live) set({ key, presets: {} }) })
+    return () => { live = false }
+  }, [api, key])
+  return { presets: saved?.key === key ? saved.presets : undefined, loading: !!api && !!key && saved?.key !== key }
+}
+
+function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, paper, effect, clear }: {
   cue?: { message: string; action: string }
   onHead: () => void
   balance?: CardBalance
@@ -51,7 +69,8 @@ function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit
   listening: boolean
   clear: (id: PetId, effect: Reaction) => void
   onChat: () => void
-  preview: ReturnType<typeof usePreview>
+  preview: CardPreview
+  label: string
   paper: string
   pet: Profile
   onToggle?: () => void
@@ -60,6 +79,13 @@ function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit
   busy: boolean
 }) {
   const { state, send, pose, message } = preview
+  const dispatch = useRef(send)
+  dispatch.current = send
+  useEffect(() => {
+    if (!state.reaction || state.sleeping) return
+    const id = window.setTimeout(() => dispatch.current({ type: 'settle' }), 2200)
+    return () => window.clearTimeout(id)
+  }, [state])
   const playing = paper || state.sleeping || state.reaction || listening
   useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
   const response = effect && !paper && !state.sleeping && !state.reaction ? describe(effect) : undefined
@@ -93,7 +119,7 @@ function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit
   usePublishQuota(pet, !!balance?.automatic && !!visible, balance?.view)
   const wallet = pet.runtime === 'dsh' && !balance?.automatic
   const showWallet = () => {
-    const details = document.querySelector<HTMLDetailsElement>('details.dsh-options')
+    const details = document.getElementById('dsh-options-' + pet.id) as HTMLDetailsElement | null
     if (!details) return
     details.open = true
     details.querySelector('summary')?.focus()
@@ -106,15 +132,16 @@ function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit
   const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
   const action = state.reaction === 'pet' ? 'touched' : muted ? undefined : state.reaction
   return (
-    <article aria-label={pet.name} className={'card ' + pet.appearance}>
+    <article data-pet-id={pet.id} aria-label={label} className={'card ' + pet.appearance}>
       <div className="meadow">
         <div className="identity">
-          <h2 title={pet.name}>{pet.name}</h2>
+          <h2 title={label}>{pet.name}</h2>
+          {label !== pet.name && <small title={pet.id} className="owner-id">{label.slice(pet.name.length + 3)}</small>}
           <span className="app-name">{appNames[pet.runtime]}</span>
-          <button className="edit" onClick={onEdit} disabled={!onEdit} aria-label={'设置' + pet.name}>设置</button>
+          <button className="edit" onClick={onEdit} disabled={!onEdit} aria-label={'设置' + label}>设置</button>
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
-        <button className="touch" aria-label={'摸摸' + pet.name + '的头'}
+        <button className="touch" aria-label={'摸摸' + label + '的头'}
           title="摸摸头，双击身体打开对话" onClick={event => {
             const canvas = event.currentTarget.querySelector('canvas')
             const zone = event.detail && canvas ? zoneAt(canvas, event.clientX, event.clientY) : 'head'
@@ -127,7 +154,7 @@ function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit
             action={listening ? 'listening' : paper ? 'playing' : cue?.action ?? response?.action ?? action} size={186} />
         </button>
         <div className="bubble" data-line={cue && true} title={cue?.message} ref={bubble} role="status" data-level={response && effect?.action}>
-          {listening ? '聆听中…' : paper || cue?.message || response?.message || (!muted && message)}
+          {listening ? '聆听中…' : paper || (cue ? cue.message : response?.message || (!muted && message))}
         </div>
       </div>
       <div className="controls">
@@ -135,7 +162,7 @@ function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit
           <span>DeepSeek 钱包</span>
           <strong className="wallet-mode">{pet.dshBalance ? '手动查询' : '查询已关闭'}</strong>
         </div>}
-        {!wallet && balance && <CardQuota runtime={pet.runtime} {...balance} />}
+        {!wallet && balance?.source && <CardQuota runtime={balance.source} {...balance} />}
         {!wallet && !balance && <div className={'quota' + (low ? ' low' : '')}>
           <span>模拟额度</span>
           <meter min="0" max="100" value={state.remaining} aria-label={pet.name + '模拟剩余额度'} />
@@ -145,13 +172,13 @@ function PetCard({ pet, cue, onHead, count, balance, listening, onToggle, onEdit
           <button onClick={petHead}>摸摸头</button>
           <button onClick={() => send({ type: 'nap' })}>{state.sleeping ? '叫醒' : '打个盹'}</button>
           {wallet && <button onClick={showWallet}>钱包设置</button>}
-          {!wallet && balance && <CardQuotaButton runtime={pet.runtime} {...balance} />}
+          {!wallet && balance?.source && <CardQuotaButton runtime={balance.source} {...balance} />}
           {!wallet && !balance && <button onClick={() => send({ type: 'sample', remaining: low ? 85 : 8 })}>
             {low ? '恢复额度' : '模拟低额'}
           </button>}
         </div>
         <div className="pet-links">
-          <button className="summon" onClick={onChat} aria-label={'和' + pet.name + '聊天'}>聊天</button>
+          <button className="summon" onClick={onChat} aria-label={'和' + label + '聊天'}>聊天</button>
           {onToggle && <button className="summon" disabled={busy} onClick={onToggle} aria-pressed={visible}>
             {count > 1 ? (visible ? '收起' : '召唤') + ' ' + count + ' 只' : visible ? '从桌面收起' : '召唤到桌面'}
           </button>}
@@ -180,6 +207,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const profiles = useProfiles(host?.profiles)
   const [editing, setEditing] = useState<Profile>()
   const [studioOpen, setStudioOpen] = useState(false)
+  const [rosterOpen, setRosterOpen] = useState(false)
   const [groupsOpen, setGroupsOpen] = useState(false)
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
@@ -187,13 +215,17 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     snapshot: profiles.snapshot, save: profiles.saveChat, status: host?.profiles?.chatStatus,
     test: host?.profiles?.testChat, preview: !host, readOnly: !canEdit || (!!host && !host.profiles?.saveChat),
   }
-  const third = profiles.snapshot.pets.find(p => p.id === 'dsh')
-  const pets = profiles.snapshot.pets.filter(p => p.id !== 'dsh' || (p.dshEnabled && canEdit))
-  const pair = pets.slice(0, 2)
+  const roster = profiles.snapshot.pets
+  const pets = roster.filter(p => p.enabled)
+  const dsh = pets.filter(p => p.runtime === 'dsh')
+  useEffect(() => {
+    if (editing && !pets.some(p => p.id === editing.id)) setEditing(undefined)
+  }, [pets, editing])
   const access = useAccess(host, pets)
   const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
-  const routing = useRouting(host?.quota, pets, canEdit, windows.open, access.quotaEpochs)
-  const assigned = (pet: Profile) => routing ? routing.source(pet) : pet.runtime
+  const routing = useRouting(host?.quota, pets, canEdit, windows.open, access.quotaEpochs, roster)
+  const assigned = (pet: Profile) => routing ? routing.source(pet)
+    : pet.runtime === 'unbound' || pet.runtime === 'dsh' ? undefined : pet.runtime
   function balance(pet: Profile): CardBalance | undefined {
     if (!host) return
     const source = assigned(pet)
@@ -223,22 +255,23 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       if (effect?.item && (muted || !pet.alerts)) clear(pet.id, effect)
     }
   }, [muted, pets, current, clear])
-  const [first, second] = pets
-  const previews = { codex: usePreview(first?.generation), antigravity: usePreview(second?.generation), dsh: usePreview(third?.generation) }
-  const occupied = pair.some(({ id }) => {
-    const { state } = previews[id]
-    return state.sleeping || state.reaction || !!current[id]
-  })
-  const paper = usePaper(pair, windows.open.filter(id => id !== 'dsh'),
-    occupied || studioOpen || !!editing || busy || profiles.loading || !!access.focus || recording, !!host)
+  const previews = usePreviews(pets)
+  const occupied = pets.filter(({ id }) => {
+    const { state } = previews[id]!
+    return state.sleeping || state.reaction || !!current[id] || speech.speaking === id
+  }).map(p => p.id)
+  const paper = usePaper(pets, windows.open,
+    studioOpen || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
   const studio = profiles.snapshot.studio ?? emptyStudio
   const blocked = pets.filter(({ id }) => {
-    const { state } = previews[id]
-    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || work.effects[id]
+    const { state } = previews[id]!
+    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || work.effects[id] || speech.speaking === id
   }).map(p => p.id)
+  const packs = usePackPresets(pets, host?.studio)
   const lines = useLines({
+    presets: packs.presets,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
-    muted: muted || !!paper.ball, busy: busy || profiles.loading,
+    muted: muted || !!paper.ball, busy: busy || profiles.loading || packs.loading,
   })
   return (
     <main className="workbench">
@@ -251,32 +284,40 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </header>
       <div id="companions" tabIndex={-1} className="intro">
         <h1>精灵小屋</h1>
-        {!profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
+        {!pets.length && canEdit && <p>{roster.length ? '精灵均已停用，可重新启用或创建。' : '还没有精灵，创建一只开始吧。'}</p>}
+        {!!pets.length && !profiles.saveGroup && <p>摸摸头，或让两只精灵一起玩。</p>}
+        {profiles.editRoster && <button className="group-control" aria-expanded={rosterOpen}
+          aria-controls="fairy-roster" disabled={!canEdit || busy || recording}
+          onClick={() => setRosterOpen(open => !open)}>{rosterOpen ? '收起名单' : '新建与管理精灵'}</button>}
         {paper.button}
         {host?.studio && host.profiles?.editStudio && <button className="group-control"
           aria-haspopup="dialog" disabled={!canEdit || busy || recording}
           onClick={() => setStudioOpen(true)}>精灵工作台</button>}
-        {profiles.saveGroup && <button className="group-control" aria-expanded={groupsOpen}
+        {!!pets.length && profiles.saveGroup && <button className="group-control" aria-expanded={groupsOpen}
           aria-controls="fairy-groups" disabled={!canEdit || busy}
-          onClick={() => setGroupsOpen(open => !open)}>复制与大小</button>}
+          title="临时分身与大小" onClick={() => setGroupsOpen(open => !open)}><span>临时分身 · </span>复制与大小</button>}
+        {windows.showAll && <button className="group-control" disabled={!canEdit || busy || !pets.length}
+          onClick={windows.showAll}>召唤全部</button>}
         {windows.hideAll && <button className="group-control" disabled={busy || !windows.open.length}
           title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
       </div>
       <ConfigNotice {...profiles} />
+      {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
+        edit={profiles.editRoster} settings={setEditing} studio={host?.studio} preview={!host} />}
       {canEdit && profiles.saveGroup && groupsOpen && <GroupPanel pets={pets} groups={profiles.snapshot.groups}
         open={windows.open} busy={busy} save={profiles.saveGroup} summon={windows.summon} />}
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <section className="room" aria-label="我的精灵">
-        {pets.map((pet, index) => (
-          <PetCard key={pet.id + '/' + pet.generation} pet={pet}
+        {pets.map(pet => (
+          <PetCard label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
             cue={lines.cues[pet.id]} onHead={() => lines.trigger(pet.id, 'head')}
             balance={balance(pet)}
-            listening={receiving === pet.id} preview={previews[pet.id]} paper={index < 2 ? paper.cue(index) : ''}
-            onChat={() => access.open(pet.id)} effect={current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
+            listening={receiving === pet.id} preview={previews[pet.id]!} paper={paper.cue(pet.id)}
+            onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
             count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
             visible={windows.open.includes(pet.id)} busy={busy}
             onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}
-            onToggle={host ? () => void windows.toggle(pet.id) : undefined} />
+            onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined} />
         ))}
         {paper.ball}
       </section>
@@ -284,12 +325,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         <span>{host ? '可用额度会自动显示，来源可在「提醒与状态」中调整。' : '精灵卡片上的额度为模拟数据。'}</span>
         <span>{host ? '拖动精灵移动，悬停看额度，右键打开快捷菜单。' : '在桌面版中可以召唤独立小窗。'}</span>
       </footer>
-      {host && third && canEdit && <DshPanel key={access.quotaEpochs.dsh} profile={third} save={profiles.save} api={host.quota} />}
-      {host?.welcome && canEdit && <Welcome pets={pair}
+      {host && canEdit && dsh.map(p => <DshPanel key={p.id + '/' + access.quotaEpochs.dsh}
+        label={petLabel(p, pets)} profile={p} save={profiles.save} api={host.quota} />)}
+      {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}
       <div id="conversation" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>对话与语音</h2>}
-        <Diagnostics dsh={!!third?.dshEnabled && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
+        <Diagnostics dsh={dsh.some(p => p.dshEnabled) && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
         <ChatSettings settings={modelSettings} />
         <TtsSettings config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
           save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />
@@ -297,7 +339,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </div>
       <div id="alerts" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>提醒与状态</h2>}
-        <QuotaPanel routing={routing} loading={profiles.loading} pets={routing ? pets : pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
+        <QuotaPanel routing={routing} loading={profiles.loading} pets={routing ? pets : pets.filter(p => p.runtime !== 'dsh')} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
           onView={(runtime, view) => {
             setBalances(old => ({ ...old, [runtime]: view }))
@@ -308,8 +350,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             access.account(runtime, ref)
           }}
           onAlert={(id, level, item) => {
-            const preview = previews[id].state
-            if (muted || document.hidden || document.querySelector('dialog[open]') ||
+            const preview = previews[id]?.state
+            if (!preview || muted || document.hidden || document.querySelector('dialog[open]') ||
               paper.ball || preview.sleeping || preview.reaction) return false
             quota(id, level, item)
             return true
@@ -331,13 +373,16 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {host?.status && <SystemInfo host={host} />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </div>
-      <ChatPanel modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
+      <ChatPanel configure={canEdit ? id => {
+        const pet = pets.find(p => p.id === id)
+        if (pet) { access.close(); setEditing(pet) }
+      } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
         voice={host && canEdit && !externalRecording ? voiceApi : undefined}
         quiet={quiet || !!follow.status?.fullscreen || externalRecording}
-        pets={access.targets} focus={access.focus} onClose={access.close}
+        pets={access.targets} focus={access.focus} onClose={access.close} onSelect={access.open}
         api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
         diagnose={host?.openOfficial ? access.diagnose : undefined} openOfficial={host?.openOfficial} />
-      {studioOpen && <FairyStudio studio={studio} pets={pets} api={host?.studio}
+      {studioOpen && <FairyStudio create={profiles.create} patch={profiles.patch} studio={studio} pets={pets} api={host?.studio}
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}
       {editing && <Editor original={editing} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}

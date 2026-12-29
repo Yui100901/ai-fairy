@@ -20,16 +20,10 @@ fn work(id: &str) -> Value {
 }
 
 #[test]
-fn v4_retains_per_pet_tts_and_only_writes_on_explicit_edits() {
+fn reopening_retains_per_pet_tts_and_only_writes_on_explicit_edits() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("profiles.json");
     let mut doc = serde_json::to_value(Config::default()).unwrap();
-    doc["schemaVersion"] = json!(4);
-    doc.as_object_mut().unwrap().remove("chat");
-    doc.as_object_mut().unwrap().remove("studio");
-    for pet in doc["pets"].as_array_mut().unwrap() {
-        pet.as_object_mut().unwrap().remove("dialogue");
-    }
     doc["pets"][0]["tts"] = json!({"speed":1.3,"volume":32});
     doc["pets"][1]["tts"] = json!({"disabled":true});
     doc["tts"]["revision"] = json!(11);
@@ -75,7 +69,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     let mut store = p.store().unwrap();
     store
         .edit(id, Some(0), |pet| {
-            pet.bind(PetId::Antigravity, Some("acct-0123456789abcdef".into()));
+            pet.bind(Provider::Antigravity, Some("acct-0123456789abcdef".into()));
             pet.tts.speed = Some(1.25);
             pet.mode = super::super::Mode::Resident;
             Ok(())
@@ -100,7 +94,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     assert_eq!(saved.config.pets, old.config.pets);
     assert_eq!(saved.config.studio.works.len(), 2);
     assert!(p.book_referenced(&first) && p.book_referenced(&second));
-    let apply = json!({"type":"apply","id":"b","petId":"codex","revision":2});
+    let apply = json!({"type":"apply","details":true,"dialogue":true,"id":"b","petId":"codex","revision":2});
     assert!(edit(1, apply.clone()).is_err());
     let applied = edit(3, apply.clone()).unwrap();
     assert!(edit(4, apply).is_err());
@@ -112,7 +106,10 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     expected.dialogue = saved.config.studio.works[1].dialogue.clone();
     expected.revision += 1;
     assert_eq!(applied.config.pet(id), &expected);
-    assert_eq!(expected.previous_look.as_ref().unwrap().appearance, id);
+    assert_eq!(
+        expected.previous_look.as_ref().unwrap().appearance,
+        Provider::Codex
+    );
     assert_eq!(p.group_scales("codex"), [1.2, 1.]);
     w["name"] = json!("已改名");
     w["appearance"] = json!("codex");
@@ -121,7 +118,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     assert_eq!(shared.config.pet(id), &expected);
     edit(5, json!({"type":"delete","id":"b"})).unwrap();
     assert!(p.book_referenced(&second));
-    let visual = serde_json::to_value(p.visual("pet-codex").unwrap()).unwrap();
+    let visual = serde_json::to_value(p.visual(PetId::Codex).unwrap()).unwrap();
     for key in [
         "studio",
         "dialogue",
@@ -136,7 +133,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     }
     edit(
         6,
-        json!({"type":"apply","id":"a","petId":"codex","revision":3}),
+        json!({"type":"apply","details":true,"dialogue":true,"id":"a","petId":"codex","revision":3}),
     )
     .unwrap();
     assert!(!p.book_referenced(&second));
@@ -160,7 +157,12 @@ fn malformed_dangling_or_readonly_changes_never_publish() {
         ("packId", json!(missing)),
         ("grant", json!({})),
         ("chat", json!({"mode":"direct","authorized":true})),
-        ("persona", json!({"address":"private"})),
+        ("persona", json!({"address":"公开","facts":[]})),
+        ("persona", json!({})),
+        (
+            "behavior",
+            json!({"events":{"idle":{"lineIds":["missing"]}}}),
+        ),
         ("memory", json!({"enabled":true})),
         ("credential", json!("synthetic")),
         ("dialogue", json!({"voice":"line","idleSeconds":3})),
@@ -174,7 +176,10 @@ fn malformed_dangling_or_readonly_changes_never_publish() {
         assert!(edit(json!({"type":"save","work":w})).is_err(), "{key}");
     }
     assert!(edit(json!({"type":"default","key":"codex","libraryId":missing})).is_err());
-    assert!(edit(json!({"type":"apply","petId":"dsh","revision":0,"id":"a"})).is_err());
+    assert!(edit(
+        json!({"type":"apply","details":true,"dialogue":true,"petId":"dsh","revision":0,"id":"a"})
+    )
+    .is_err());
     assert!(!dir.path().join("profiles.json").exists());
     let mut config = Config::default();
     let w: Work = serde_json::from_value(work("a")).unwrap();
@@ -193,7 +198,7 @@ fn malformed_dangling_or_readonly_changes_never_publish() {
         &unavailable,
         &packs,
         0,
-        json!({"type":"apply","petId":"codex","revision":0,"id":"a"})
+        json!({"type":"apply","details":true,"dialogue":true,"petId":"codex","revision":0,"id":"a"})
     )
     .is_err());
     assert_eq!(unavailable.store().unwrap().snapshot.config, config);

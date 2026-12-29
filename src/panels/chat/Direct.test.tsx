@@ -28,7 +28,7 @@ function mount(authorized = true) {
   snapshot.chat = {
     revision: 7, services, defaultServiceId: null,
     targets: Object.fromEntries(pets.map((pet, i) => [pet.id, {
-      kind: 'direct', enabled: true, revision: 2, model: services[i]!.defaultModel, serviceId: pet.chat!.serviceId,
+      kind: 'direct', enabled: true, revision: 2, model: services[i]!.defaultModel, serviceId: pet.chat!.serviceId!,
     }])),
   }
   const requests: Array<{
@@ -158,4 +158,45 @@ it('never falls back to an available official login for a disabled, missing or m
   rerender(<ChatPanel {...props} pets={pets} enabled={{ codex: true }} />)
   send('请勿发送')
   expect(api.send).not.toHaveBeenCalled()
+})
+
+it('keeps same-name owners on one direct service unbound to official tools through reorder and deletion', async () => {
+  const { api, requests, props, rerender } = mount()
+  const pets = ['a', 'b'].map(hex => ({
+    ...props.pets[0]!, id: 'pet-' + hex.repeat(32), name: '月亮', runtime: 'unbound' as const,
+  }))
+  const [a, b] = pets
+  const settings = props.modelSettings
+  const chat = settings.snapshot.chat!
+  const targets = Object.fromEntries(pets.map(p => [p.id, chat.targets!.codex]))
+  const shared = { ...props, pets, focus: { petId: a!.id, serial: 2 },
+    modelSettings: { ...settings, snapshot: { ...settings.snapshot, pets, chat: { ...chat, targets } } } }
+  rerender(<ChatPanel {...shared} />)
+  expect(requests).toHaveLength(0)
+  send('甲')
+  write('甲草稿')
+  click(/bbbbbbbb/)
+  send('乙')
+  write('乙草稿')
+  const [first, second] = requests
+  expect(first!.request).toMatchObject({ petId: a!.id, runtime: 'unbound', accountRef: null })
+  expect(second!.request).toMatchObject({ petId: b!.id, runtime: 'unbound', accountRef: null })
+  expect(first!.request.direct).toEqual(second!.request.direct)
+  expect(first!.request.sessionId).not.toBe(second!.request.sessionId)
+  rerender(<ChatPanel {...shared} pets={[b!, a!]} />)
+  expect(input().value).toBe('乙草稿')
+  rerender(<ChatPanel {...shared} pets={[b!]} />)
+  expect(api.cancel).toHaveBeenCalledExactlyOnceWith(first!.request)
+  await act(async () => {
+    first!.delta('甲迟到')
+    second!.delta('乙自己的答复')
+    first!.resolve()
+    second!.resolve()
+  })
+  expect(transcript()).toContain('乙自己的答复')
+  expect(transcript()).not.toContain('甲迟到')
+  expect(input().value).toBe('乙草稿')
+  send('再来一次')
+  expect(requests[2]!.request.sessionId).toBe(second!.request.sessionId)
+  await act(async () => requests[2]!.resolve())
 })

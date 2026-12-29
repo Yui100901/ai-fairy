@@ -41,13 +41,16 @@ it('uses independent Tauri channels and keeps the floating-window command free o
   await desktop!.chat!.cancel(first)
   await desktop!.chat!.reset(target)
   await desktop!.quota!.read('codex')
+  const walletOwner = 'pet-' + 'a'.repeat(32)
+  await desktop!.quota!.read('dsh', walletOwner)
   await desktop!.openOfficial!('antigravity')
   expect(invoke.mock.calls).toEqual([
     ['open_pet_chat', {}],
     ['send_chat', { request: first, text: '一', stream: firstStream }],
     ['send_chat', { request: second, text: '二', stream: secondStream }],
     ['cancel_chat', { request: first }], ['reset_chat', { target }],
-    ['read_quota', { runtime: 'codex' }], ['open_official_app', { runtime: 'antigravity' }],
+    ['read_quota', { runtime: 'codex' }], ['read_quota', { runtime: 'dsh', petId: walletOwner }],
+    ['open_official_app', { runtime: 'antigravity' }],
   ])
   const receive = vi.fn()
   const off = await desktop!.quota!.watch!(receive)

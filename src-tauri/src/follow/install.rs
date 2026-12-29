@@ -1,6 +1,6 @@
 //! User-selected desktop installs are only a comparison filter. Retain a
 //! fingerprint, never the path, and don't start a process to inspect a file.
-use super::{PetId, Presence};
+use super::{Presence, Provider};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -12,7 +12,7 @@ use std::{
 const INVALID: &str =
     "请选择对应桌面应用的主程序（macOS 选 .app），不要选择 CLI、快捷方式或辅助程序。";
 const WRITE: &str = "无法保存跟随设置，请检查本机配置目录权限。";
-const FILE: &str = "follow-apps-v1.json";
+const FILE: &str = "follow-apps-v2.json";
 
 type Key = [u8; 32];
 
@@ -92,7 +92,7 @@ fn local(path: &Path) -> bool {
     path.is_absolute()
 }
 
-fn resolve(app: PetId, path: &Path) -> Result<PathBuf, String> {
+fn resolve(app: Provider, path: &Path) -> Result<PathBuf, String> {
     if !local(path) {
         return Err(INVALID.into());
     }
@@ -145,20 +145,18 @@ fn resolve(app: PetId, path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Installs {
-    fn slot(&mut self, app: PetId) -> &mut Option<Key> {
-        match app {
-            PetId::Codex => &mut self.codex,
-            PetId::Antigravity => &mut self.antigravity,
-            PetId::Dsh => &mut self.dsh,
-        }
-    }
-
-    pub(super) fn update(&mut self, app: PetId, path: Option<&Path>) -> Result<(), String> {
+    pub(super) fn update(&mut self, app: Provider, path: Option<&Path>) -> Result<(), String> {
+        let slot = match app {
+            Provider::Codex => &mut self.codex,
+            Provider::Antigravity => &mut self.antigravity,
+            Provider::Dsh => &mut self.dsh,
+            Provider::Unbound => return Err(INVALID.into()),
+        };
         let next = match path {
             None => None,
             Some(path) => Some(key(&resolve(app, path)?).ok_or(INVALID)?),
         };
-        *self.slot(app) = next;
+        *slot = next;
         Ok(())
     }
 
@@ -230,15 +228,15 @@ mod tests {
         let local = temp.path().join("portable-install");
         let file = fake(&local, "Codex").canonicalize().unwrap();
         let mut selected = Installs::default();
-        assert!(selected.update(PetId::Codex, Some(&file)).is_err());
+        assert!(selected.update(Provider::Codex, Some(&file)).is_err());
         fs::create_dir_all(local.join("resources")).unwrap();
         fs::write(local.join("resources/app.asar"), []).unwrap();
-        selected.update(PetId::Codex, Some(&file)).unwrap();
-        assert!(selected.update(PetId::Antigravity, Some(&file)).is_err());
-        assert!(selected.update(PetId::Dsh, Some(&file)).is_err());
+        selected.update(Provider::Codex, Some(&file)).unwrap();
+        assert!(selected.update(Provider::Antigravity, Some(&file)).is_err());
+        assert!(selected.update(Provider::Dsh, Some(&file)).is_err());
         for name in ["Codex Helper", "Updater", "codex-cli", "Electron"] {
             assert!(selected
-                .update(PetId::Codex, Some(&fake(&local, name)))
+                .update(Provider::Codex, Some(&fake(&local, name)))
                 .is_err());
         }
         selected.save(temp.path()).unwrap();
@@ -256,7 +254,7 @@ mod tests {
             serde_json::to_value(saved.flags()).unwrap(),
             serde_json::json!({"codex":true,"antigravity":false,"dsh":false})
         );
-        saved.update(PetId::Codex, None).unwrap();
+        saved.update(Provider::Codex, None).unwrap();
         saved.save(temp.path()).unwrap();
         assert_eq!(Installs::load(temp.path()).matches("codex", &file), None);
     }
@@ -270,12 +268,12 @@ mod tests {
         let file = fake(dir, "DeepSeek Harness").canonicalize().unwrap();
         let mut selected = Installs::default();
         assert!(selected
-            .update(PetId::Dsh, Some(&fake(dir, "dsh")))
+            .update(Provider::Dsh, Some(&fake(dir, "dsh")))
             .is_err());
-        selected.update(PetId::Dsh, Some(&file)).unwrap();
+        selected.update(Provider::Dsh, Some(&file)).unwrap();
         selected.save(dir).unwrap();
         assert_eq!(Installs::load(dir).matches("dsh", &file), Some(true));
-        selected.update(PetId::Dsh, None).unwrap();
+        selected.update(Provider::Dsh, None).unwrap();
         assert_eq!(selected.matches("dsh", &file), None);
     }
 
@@ -292,9 +290,11 @@ mod tests {
         fs::write(contents.join("Info.plist"), []).unwrap();
         fs::write(contents.join("Resources/app.asar"), []).unwrap();
         let mut installs = Installs::default();
-        installs.update(PetId::Antigravity, Some(&bundle)).unwrap();
+        installs
+            .update(Provider::Antigravity, Some(&bundle))
+            .unwrap();
         assert_eq!(installs.matches("antigravity", &exe), Some(true));
-        assert!(installs.update(PetId::Antigravity, Some(&cli)).is_err());
-        assert!(installs.update(PetId::Codex, Some(&bundle)).is_err());
+        assert!(installs.update(Provider::Antigravity, Some(&cli)).is_err());
+        assert!(installs.update(Provider::Codex, Some(&bundle)).is_err());
     }
 }

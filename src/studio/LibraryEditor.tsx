@@ -152,7 +152,7 @@ export function useLibrary(api: StudioApi | undefined, work: Work, studio: Studi
     }),
     deleteBook: () => {
       if (!api || !library) return
-      confirm('删除独立库“' + library.name + '”及其音频？被作品、运行位置或形象引用的库会保留。',
+      confirm('删除独立库“' + library.name + '”及其音频？被作品、精灵实例或形象引用的库会保留。',
         '删除台词库', () => run(async () => {
           await api.deleteBook(library.id)
           setCatalog({ packs, books: books.filter(book => book.id !== library.id) })
@@ -202,7 +202,7 @@ export function LibraryEditor({ shelf, confirm, ...audio }: AudioProps & { shelf
       {audio.api && <button onClick={shelf.importBook}>导入台词库</button>}
       {library?.id.startsWith('lib-') && <button className="fs-danger" onClick={shelf.deleteBook}>删除独立库</button>}
     </div>}
-    {!book ? <p>新建台词，或从本机导入 fairy.lines.json。未设置的场景继续使用原有互动提示。</p> : <>
+    {!book ? <p>新建台词，或从本机导入 lines.json。未设置的场景继续使用原有互动提示。</p> : <>
       <div className="fs-fields">
         <label>台词库名称<input value={book.name} onChange={event => shelf.rename(event.target.value)} /></label>
         <label>筛选场景<select aria-label="筛选场景" value={filter} onChange={event => {

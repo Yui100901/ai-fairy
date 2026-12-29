@@ -21,7 +21,8 @@ impl Drop for ConfigLock {
 const PRIMARY: &str = "profiles.json";
 const BACKUP: &str = "profiles.backup.json";
 const LOCK: &str = "profiles.lock";
-const MAX_BYTES: u64 = 128 * 1024;
+// Cap allocation by serialized size, independent of the number of profiles.
+const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const IO_ERROR: &str = "无法保存精灵设置，请检查目录权限和磁盘空间";
 
 #[derive(Deserialize)]
@@ -30,128 +31,19 @@ struct Header {
     schema_version: u64,
 }
 
-// v0 only specified identities, names and optional built-in appearances.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LegacyPet {
-    id: PetId,
-    name: String,
-    appearance: Option<PetId>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Legacy {
-    #[serde(rename = "schemaVersion")]
-    _version: u64,
-    pets: Vec<LegacyPet>,
-}
-
 fn decode(bytes: &[u8]) -> Result<Config, Status> {
     let header: Header = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
-    let mut config = match header.schema_version {
-        0 => {
-            let old: Legacy = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
-            let mut seen = [false; 2];
-            let mut next = Config::default();
-            for item in old.pets {
-                if item.id == PetId::Dsh || std::mem::replace(&mut seen[item.id as usize], true) {
-                    return Err(Status::Damaged);
-                }
-                let pet = next.pet_mut(item.id);
-                pet.name = item.name;
-                pet.appearance = item.appearance.unwrap_or(item.id);
-            }
-            next
-        }
-        1 => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Pair {
-                #[serde(rename = "schemaVersion")]
-                _version: u64,
-                pets: [Profile; 2],
-            }
-            let old: Pair = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
-            let [first, second] = old.pets;
-            Config {
-                schema_version: VERSION,
-                pets: [first, second, Profile::new(PetId::Dsh)],
-                ..Default::default()
-            }
-        }
-        // v2 profiles omitted shortcuts. Serde supplies the former menu, while
-        // an explicitly empty list in v3 keeps all shortcuts hidden.
-        2 | 3 => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Triple {
-                #[serde(rename = "schemaVersion")]
-                _version: u64,
-                pets: [Profile; 3],
-            }
-            let old: Triple = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
-            Config {
-                pets: old.pets,
-                ..Default::default()
-            }
-        }
-        4 => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct BeforeStudio {
-                #[serde(rename = "schemaVersion")]
-                _version: u64,
-                pets: [Profile; 3],
-                tts: super::TtsConfig,
-            }
-            let old: BeforeStudio = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
-            Config {
-                pets: old.pets,
-                tts: old.tts,
-                ..Default::default()
-            }
-        }
-        5 => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct BeforeChat {
-                #[serde(rename = "schemaVersion")]
-                _version: u64,
-                pets: [Profile; 3],
-                tts: super::TtsConfig,
-                studio: super::Studio,
-            }
-            let old: BeforeChat = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
-            Config {
-                pets: old.pets,
-                tts: old.tts,
-                studio: old.studio,
-                ..Default::default()
-            }
-        }
-        VERSION => serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?,
-        _ => return Err(Status::Future),
-    };
-    if header.schema_version < VERSION {
-        for pet in &mut config.pets {
-            if header.schema_version < 4 {
-                pet.tts = super::Preferences::migrate(&pet.voice);
-            }
-            if header.schema_version < 5 {
-                pet.dialogue = Default::default();
-                pet.grant = None;
-            }
-            pet.chat = super::chat::Binding {
-                generation: pet.generation,
-                ..Default::default()
-            };
-        }
+    if header.schema_version != VERSION {
+        return Err(Status::Future);
+    }
+    let config: Config = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+    if config.roster_revision > super::MAX_JS_INTEGER {
+        return Err(Status::Damaged);
     }
     config.tts.validate().map_err(|_| Status::Damaged)?;
-    config.pets.sort_by_key(|pet| pet.id as usize);
-    for (pet, expected) in config.pets.iter().zip(PetId::IDS) {
-        if pet.id != expected || pet.validate().is_err() || pet.tts.validate(&config.tts).is_err() {
+    let mut ids = std::collections::BTreeSet::new();
+    for p in &config.pets {
+        if !ids.insert(p.id) || p.validate().is_err() || p.tts.validate(&config.tts).is_err() {
             return Err(Status::Damaged);
         }
     }
@@ -217,12 +109,17 @@ impl Store {
             Ok(config) => (config, Status::Ready),
             Err(reason) => (Config::default(), reason),
         };
+        let legacy_isolated = dir.file_name().is_some_and(|n| n == "v7")
+            && dir
+                .parent()
+                .is_some_and(|p| p.join(PRIMARY).exists() || p.join(BACKUP).exists());
         Self {
             dir,
             original: original.unwrap_or_default(),
             snapshot: Snapshot {
+                groups: groups::defaults(&config),
+                legacy_isolated,
                 config,
-                groups: groups::defaults(),
                 status,
                 has_backup,
             },
@@ -233,7 +130,8 @@ impl Store {
         if self.snapshot.status != Status::Ready {
             return Err("配置处于只读状态，请先处理恢复提示".into());
         }
-        if revision.is_some_and(|expected| expected != self.snapshot.config.pet(id).revision) {
+        let profile = self.snapshot.config.require(id)?;
+        if revision.is_some_and(|expected| expected != profile.revision) {
             return Err("精灵设置已更改，请刷新后重试".into());
         }
         Ok(self.snapshot.clone())
@@ -246,9 +144,9 @@ impl Store {
         apply: impl FnOnce(&mut Profile) -> Result<(), String>,
     ) -> Result<Snapshot, String> {
         let mut next = self.candidate(id, revision)?;
-        let pet = next.config.pet_mut(id);
+        let pet = next.config.require_mut(id)?;
         apply(pet)?;
-        if pet == self.snapshot.config.pet(id) {
+        if pet == self.snapshot.config.require(id)? {
             return Ok(self.snapshot.clone());
         }
         // Native drag events are independent of workbench form revisions.
@@ -256,7 +154,7 @@ impl Store {
             pet.revision += 1;
         }
         pet.validate()?;
-        if id == PetId::Dsh && !pet.dsh_enabled {
+        if !pet.enabled {
             next.groups.insert(id, groups::Group::default());
         }
         self.commit(next, false)
@@ -273,7 +171,7 @@ impl Store {
         let mut changed = Vec::new();
         let mut persist = false;
         for pet in &mut next.config.pets {
-            let resized = self.snapshot.config.pet(pet.id).scale != pet.scale;
+            let resized = self.snapshot.config.require(pet.id)?.scale != pet.scale;
             if resized || self.snapshot.groups[&pet.id] != next.groups[&pet.id] {
                 pet.revision += 1;
                 pet.validate()?;
@@ -305,26 +203,34 @@ impl Store {
                 .ok_or("没有可用的备份")?,
         };
         let next = Snapshot {
+            groups: groups::defaults(&config),
+            legacy_isolated: self.snapshot.legacy_isolated,
             config,
-            groups: groups::defaults(),
             status: Status::Ready,
             has_backup: self.snapshot.has_backup,
         };
         self.commit(next, true)
     }
 
-    pub(super) fn commit(
+    pub(super) fn commit(&mut self, next: Snapshot, recovering: bool) -> Result<Snapshot, String> {
+        self.commit_checked(next, recovering, || Ok(()))
+    }
+    pub(super) fn commit_checked(
         &mut self,
         mut next: Snapshot,
         recovering: bool,
+        before_publish: impl FnOnce() -> Result<(), String>,
     ) -> Result<Snapshot, String> {
+        if recovering {
+            next.config.roster_revision += 1;
+        }
         next.config.refresh_chat(&self.snapshot.config, recovering);
         next.config.validate_chat()?;
         next.config.refresh_grants(recovering);
         next.config.validate_studio()?;
         let bytes = serde_json::to_vec_pretty(&next.config).map_err(|_| IO_ERROR)?;
         if bytes.len() as u64 > MAX_BYTES {
-            return Err("配置超过 128 KiB，请精简模板或减少服务、作品数量".into());
+            return Err("配置超过 16 MiB，请精简模板或减少服务、作品数量".into());
         }
         // Verify the bytes we are about to commit with the same reader that
         // handles startup and backup recovery. Never rotate in an unreadable file.
@@ -364,7 +270,11 @@ impl Store {
                 next.has_backup = true;
             }
         }
-        replace(&self.dir, PRIMARY, &bytes)?;
+        let staged = staged_file(&self.dir, ".profiles-pending-", &bytes).map_err(|_| IO_ERROR)?;
+        before_publish()?;
+        staged
+            .persist(self.dir.join(PRIMARY))
+            .map_err(|_| IO_ERROR)?;
         self.original = Some(bytes);
         self.snapshot = next;
         Ok(self.snapshot.clone())

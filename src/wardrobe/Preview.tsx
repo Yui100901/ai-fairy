@@ -1,13 +1,31 @@
-import { actions as names } from '../studio/model'
+import { actions as names, scenes, type Scene } from '../studio/model'
 import { useEffect, useRef, useState } from 'react'
 import { Fairy } from '../appearance/Fairy'
 import { PackFrame } from '../appearance/PackFairy'
 import { resolveAction, type Candidate, type Plan, type Region } from '../appearance/pack'
 
-export interface Pack {
+export type Persona = Partial<Record<'address' | 'relationship' | 'personality' | 'style' |
+  'boundaries' | 'instructions' | 'examples', string>>
+
+export interface Rule {
+  enabled?: boolean
+  action?: string
+  lineIds?: string[]
+  cooldown?: number
+}
+export interface Behavior {
+  idleSeconds?: number
+  events?: Partial<Record<Scene, Rule>>
+}
+export interface PublicModules {
+  persona?: Persona
+  behavior?: Behavior
+}
+export interface Pack extends PublicModules {
   packId: string
   displayName: string
   attribution: string
+  description?: string
   bytes: number
   actions: string[]
   counts: Record<string, number>
@@ -100,6 +118,34 @@ function ActionPreview({ pack, action, outlines }: {
   </div>
 }
 
+const personaLabels: Record<keyof Persona, string> = {
+  address: '称呼', relationship: '关系', personality: '性格', style: '风格',
+  boundaries: '边界', instructions: '指令', examples: '对话示例',
+}
+
+function TemplateDetails({ persona, behavior }: PublicModules) {
+  return <>
+    {persona ? <details>
+      <summary>公开人设模板 · {Object.keys(persona).length} 项</summary>
+      <p>换装不会改写私人人设。</p>
+      {Object.entries(persona).map(([key, text]) =>
+        <p key={key}><strong>{personaLabels[key as keyof Persona]}</strong>　{text}</p>)}
+    </details> : <p>无公开人设模板。</p>}
+    {behavior ? <details>
+      <summary>行为预设 · {Object.keys(behavior.events ?? {}).map(k => scenes[k as Scene]).join('、')}
+        {behavior.idleSeconds != null && (behavior.idleSeconds ? ' 空闲间隔 ' + behavior.idleSeconds + ' 秒' : ' 关闭空闲互动')}</summary>
+      {Object.entries(behavior.events ?? {}).map(([scene, rule]) => <p key={scene}>
+        <strong>{scenes[scene as Scene]}</strong>　{rule.enabled === false ? '关闭' : [
+          rule.action ? names[rule.action] : '沿用台词或场景动作',
+          rule.lineIds?.join('、') ?? '按场景选句',
+          '冷却 ' + (rule.cooldown ?? 0) + ' 秒',
+        ].join(' · ')}
+      </p>)}
+      <p>未设置的项目沿用默认行为，本机覆盖优先。</p>
+    </details> : <p>使用默认行为，台词按场景选取。</p>}
+  </>
+}
+
 export function Preview({ pack, size }: { pack: Pack; size: string }) {
   const [action, setAction] = useState('idle')
   const [outlines, setOutlines] = useState(false)
@@ -109,7 +155,10 @@ export function Preview({ pack, size }: { pack: Pack; size: string }) {
       <strong>{pack.displayName} · {size}</strong>
       <p>{pack.actions.length} / {Object.keys(names).length} 个动作 · {pack.kinds.map(kind => formats[kind]).join('、')}
         {pack.hasPoster && ' · 有封面'}{pack.hasAudio && ' · 预览默认静音'}</p>
-      {!!pack.lineCount && <p>{pack.lineCount} 句原配台词 · {pack.lineAudioCount ?? 0} 段语音</p>}
+      {pack.description && <p>{pack.description}</p>}
+      {pack.lineCount ? <p>{pack.lineCount} 句原配台词 · {pack.lineAudioCount ?? 0} 段语音</p>
+        : <p>未附台词库，保留内置互动。</p>}
+      <TemplateDetails persona={pack.persona} behavior={pack.behavior} />
       <div className="wardrobe-poses" role="group" aria-label="预览姿态">
         {poses.map(id => (
           <button type="button" key={id} aria-pressed={action === id}
@@ -128,7 +177,7 @@ export function Preview({ pack, size }: { pack: Pack; size: string }) {
       <input type="checkbox" checked={outlines} onChange={event => setOutlines(event.target.checked)} />
       显示热区 · {pack.regions.map(area => regionName[area.id]).join('、')}
     </label>}
-    <p>{pack.attribution || '未提供作者或授权说明'}</p>
+    {pack.attribution && <p>{pack.attribution}</p>}
     {pack.warnings.map((text, i) => <p key={i} className="warning">{text}</p>)}
   </>
 }

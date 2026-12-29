@@ -1,6 +1,19 @@
 .identity { gap: 9px; }
 .identity h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.identity .app-name { margin-right: auto; }
+.identity .app-name { margin-right: auto; flex-shrink: 0; }
+.identity .owner-id {
+  position: absolute;
+  left: 19px;
+  top: 48px;
+  font-size: 11px;
+  letter-spacing: .2px;
+  font-weight: 600;
+  background: #fffc;
+  border-radius: 6px;
+  padding: 2px 5px;
+  max-width: 80%;
+  overflow-wrap: anywhere;
+}
 .edit, .recall { font-weight: 550; font-size: 13px; border-radius: 10px; padding: 6px 9px; }
 .edit { flex-shrink: 0; }
 .edit:hover { background: #ffffffa6; }

@@ -192,3 +192,41 @@ it('keeps wallet values private to DSH and only queries after separate plugin pe
   await tick(300_000)
   expect(read).toHaveBeenCalledOnce()
 })
+
+it('isolates two DSH profiles sharing a look and persists an explicit source for an unbound owner', async () => {
+  const desktop = host(['codex', 'dsh'])
+  const { read } = desktop.quota
+  const profiles = defaults()
+  const [first, second, third] = ['a', 'b', 'c'].map((hex, index) => ({
+    ...profiles.pets[0]!, id: 'pet-' + hex.repeat(32), name: ['甲', '乙', '丙'][index]!,
+    runtime: index < 2 ? 'dsh' as const : 'unbound' as const,
+    dshEnabled: index < 2, dshBalance: index === 0,
+  }))
+  profiles.pets = [first!, second!, third!]
+  const api = { list: async () => structuredClone(profiles), visual: vi.fn(), update: vi.fn(), recover: vi.fn(),
+    watch: async () => vi.fn() }
+  read.mockImplementation(async id => id === 'dsh' ? { ...sample(id), items: [{
+    id: 'recharge', group: '充值钱包', unit: 'currency', currency: 'CNY', window: '', remaining: 30, resetAt: null,
+  }] } : sample(id))
+  function mount() { return render(<Workbench host={{ ...desktop, profiles: api }} />) }
+  const ui = mount()
+  await tick()
+  expect(read.mock.calls).toEqual([['dsh']])
+  expect(card('甲').getByText('30 CNY')).toBeTruthy()
+  expect(card('乙').queryByText('30 CNY')).toBeNull()
+  expect(card('丙').queryByText('62%')).toBeNull()
+  fireEvent.change(screen.getByLabelText('丙的额度来源'), { target: { value: 'codex' } })
+  await tick()
+  expect(card('丙').getByText('62%')).toBeTruthy()
+  ui.unmount()
+  profiles.pets.reverse()
+  const reopened = mount()
+  await tick()
+  expect(card('丙').getByText('62%')).toBeTruthy()
+  expect(card('乙').queryByText('30 CNY')).toBeNull()
+  reopened.unmount()
+  profiles.pets = [first!, second!]
+  mount()
+  await tick()
+  expect(JSON.stringify(localStorage)).not.toContain(third!.id)
+})

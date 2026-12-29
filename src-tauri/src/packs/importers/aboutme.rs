@@ -79,13 +79,13 @@ fn regions(data: &Value) -> Result<Vec<Region>, String> {
     Ok(output)
 }
 
-pub(super) fn load(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
-    let data = metadata(root, "manifest.json")?;
+pub(super) fn load(root: &Path, pack: &mut PackSpec, data: Value) -> Result<(), String> {
     info(pack, &data);
     pack.regions = regions(&data)?;
     let mut media = Media::new(root);
     let mut names = HashSet::new();
     let mut duplicate = false;
+    let mut skipped = 0;
     let mut extras = Vec::new();
     if optional(root, "actions.json")? {
         extras.push(metadata(root, "actions.json")?);
@@ -112,21 +112,26 @@ pub(super) fn load(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
                 continue;
             }
             let Some(name) = pose(&data, &entry) else {
+                skipped += 1;
                 continue;
             };
-            if pack.actions.contains_key(name) {
-                continue;
-            }
+            // Distinct animations may describe the same pose. Keep the source
+            // order and let normalization coalesce identical frames.
+            let asset = format!("pose-{}", pack.assets.len());
             pack.assets.insert(
-                name.into(),
+                asset.clone(),
                 Source::Sheet {
                     src: file,
                     sheet: entry.spritesheet,
                     audio: None,
                 },
             );
-            pack.actions.insert(name.into(), vec![name.into()]);
+            pack.actions.entry(name.into()).or_default().push(asset);
         }
+    }
+    if skipped > 0 {
+        pack.warnings
+            .push(format!("有 {skipped} 个动画无法匹配标准动作，已跳过。"));
     }
     if duplicate {
         pack.warnings

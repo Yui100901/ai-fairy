@@ -1,15 +1,23 @@
 import type { FairyProps } from '../appearance/drawFairy'
 
-export type PetId = FairyProps['petId']
+export type Builtin = FairyProps['petId']
+export type Provider = Builtin | 'unbound'
+export type PetId = string
+export function isBuiltin(id: unknown): id is Builtin {
+  return id === 'codex' || id === 'antigravity' || id === 'dsh'
+}
+export function isPetId(id: unknown): id is PetId {
+  return isBuiltin(id) || (typeof id === 'string' && /^pet-[0-9a-f]{32}$/.test(id))
+}
 export const pets = [
   { id: 'codex', name: '小白', app: 'Codex' },
   { id: 'antigravity', name: '星星', app: 'Antigravity' },
-] as const satisfies ReadonlyArray<{ id: PetId; name: string; app: string }>
-export type Pet = (typeof pets)[number] | typeof dshPet
+] as const satisfies ReadonlyArray<{ id: Builtin; name: string; app: string }>
+export interface Pet { id: PetId; name: string; app: string; appearance?: Builtin }
 
 export const dshPet = { id: 'dsh', name: '小鲸', app: 'DSH' } as const
 
-export function petFromSearch(search: string) {
+export function petFromSearch(search: string): Pet | undefined {
   const id = new URLSearchParams(search).get('pet')
   return id === 'dsh' ? dshPet : pets.find(pet => pet.id === id)
 }

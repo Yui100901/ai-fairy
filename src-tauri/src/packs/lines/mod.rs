@@ -54,7 +54,7 @@ pub async fn import_book(window: WebviewWindow) -> Result<Option<Library>, Strin
             .dialog()
             .file()
             .set_parent(window)
-            .add_filter("AI Fairy · fairy.lines.json", &["json"])
+            .add_filter("AI Fairy · lines.json / fairy.lines.json", &["json"])
             .blocking_pick_file()
         else {
             return Ok(None);

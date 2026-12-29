@@ -8,7 +8,7 @@ fn write(dir: &Path, data: &Value) {
 fn closed_schema_checks_identifiers_fields_ranges_links_and_duplicate_keys() {
     let root = tempdir().unwrap();
     let dir = root.path();
-    let good = json!({"schemaVersion":1,"name":"见面","lines":[line()]});
+    let good = json!({"name":"见面","lines":[line()]});
     write(dir, &good);
     assert!(Source::open(dir, 0).is_ok());
     for (key, value) in [
@@ -143,7 +143,7 @@ fn bounded_media_budget_includes_shared_clips_once_and_counts_pack_and_library_d
     let packs = Packs::new(home.path().into());
     let source = fixture();
     let dir = source.path();
-    let data = json!({"schemaVersion":1,"name":"共同","lines":[
+    let data = json!({"name":"共同","lines":[
         {"id":"a","text":"一","scene":"idle","priority":0,"weight":50,"cooldown":0,"voice":"audio","audio":"copy.wav"},
         {"id":"b","text":"二","scene":"land","priority":0,"weight":50,"cooldown":0,"voice":"silent","audio":"copy.wav"}
     ]});
@@ -167,7 +167,7 @@ fn bounded_media_budget_includes_shared_clips_once_and_counts_pack_and_library_d
         .unwrap();
     assert!(Source::open(dir, 0).is_err());
     let id = packs.test_book();
-    let path = packs.dir.join(&id).join("ai-fairy-lines-v1.json");
+    let path = packs.dir.join(&id).join("library.json");
     let mut info: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     info["bytes"] = json!(STORAGE);
     fs::write(path, info.to_string()).unwrap();

@@ -23,11 +23,11 @@ export const quota: QuotaApi = {
       if (watchId != null) void invoke('stop_quota_watch', { watchId }).catch(() => {})
     }
   },
-  async read(runtime) {
+  async read(runtime, petId) {
     const registration = runtime === 'codex' ? active : undefined
     const watchId = await registration
     if (registration && registration !== active) throw 'cancelled'
-    return invoke<Snapshot>('read_quota', { runtime, watchId })
+    return invoke<Snapshot>('read_quota', { runtime, watchId, petId })
   },
   watch: listener => listen<Snapshot>('quota-updated', ({ payload }) => listener(payload)),
 }

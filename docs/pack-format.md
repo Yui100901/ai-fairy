@@ -1,97 +1,80 @@
-# AI Fairy 原生角色包 v1
+# AI Fairy 角色包作者指南
 
-一个角色用一个普通文件夹分发。根目录放 `fairy.json`，其余文件按作者习惯命名。只做一张图时直接用“选择图片”即可。想把静图、精灵图和视频放到同一只精灵上，或让一次摸头有多种回应时，使用本规范。
+一个角色包是一个普通文件夹。根目录只用一份主清单 `manifest.json` 描述公开资源。安装后可以给多只独立精灵使用，角色包本身没有精灵身份、私人资料、模型或联网授权。
 
 ## 从一张图开始
 
-将下面的清单保存为 UTF-8 文本 `fairy.json`，把有权使用的透明背景图片 `idle.webp` 放在同一目录。
+准备一张自己有权使用的透明图 `portrait.png`。在同一目录保存以下两份 UTF-8 JSON。主清单 `manifest.json` 写成
 
 ```json
 {
-  "schemaVersion": 1,
-  "name": "云朵",
-  "assets": {
-    "rest": { "type": "image", "src": "idle.webp" }
-  },
+  "format": "ai-fairy",
+  "schemaVersion": 2,
+  "name": "泡泡",
+  "appearance": "appearance.json"
+}
+```
+
+形象文件 `appearance.json` 写成
+
+```json
+{
+  "assets": { "rest": { "type": "image", "src": "portrait.png" } },
   "actions": { "idle": ["rest"] }
 }
 ```
 
-1. 在精灵小屋打开目标精灵的设置，进入“本地形象”。选择 `fairy.json` 或整个角色文件夹。压缩包先在仓库外解压。
-2. 预览待机和想检查的动作。下拉列表标出原生候选数或“自动回退”。有多个候选时可逐项切换，可叠加已声明的热区。音轨默认静音。
-3. 选择“导入并选用”，再保存设置。新版和旧版可以同时保留。要更新某一只精灵，重新导入并只保存这只精灵的选择。
+在桌面版的“本地形象”点击“选择 manifest.json”或“选择文件夹”。预览待机和常用动作，检查名称、素材、热区、台词数量、模板和容量。动作音轨要主动勾选才试听。选择“仅安装”会保留本地副本，当前精灵不变。“导入并选用”还会选中副本，保存设置后才换装。预览后修改了引用文件，需要取消并重新预览。同名副本可并存，请用编号区分。
 
-在源码仓库根目录运行 `node scripts/generate-test-pack.mjs --fairy` 可直接试用自带示例。它在系统临时目录创建一个独立文件夹并打印路径，内含两种素材、三个动作和两个热区。也可在命令末尾指定已存在的仓库外输出目录。去掉 `--fairy` 仍生成 AboutMe 样本。
+无需自行准备媒体时，可在仓库根目录用 Node.js 24 运行以下命令。每次会在系统临时目录创建一个独立文件夹，输出路径。也可以在末尾指定已有的仓库外目录。示例使用本地合成图片和静音 PCM，无需账号或联网。
 
-## 重命名和导出本地形象
+```sh
+node scripts/generate-test-pack.mjs --minimal
+node scripts/generate-test-pack.mjs --full
+node scripts/generate-test-pack.mjs --behavior
+```
 
-1. 在桌面版精灵设置中展开“本地形象”，从“已导入”选择要管理的副本。内置的代码绘制形象不在这份列表中。
-2. 点击“重命名”，输入 1 至 96 个字符，按回车或点击“保存名称”。改名立即生效，所有使用这份副本的精灵都会看到新形象名。精灵昵称、账号、已选形象、撤销记录和原文件保持不变。允许同名，请用编号区分。
-3. 点击“导出角色包”，在系统目录选择器中选一个父目录。系统会新建带随机后缀的 `AI-Fairy-…` 文件夹，重复导出不覆盖已有文件。取消选择不会写入。复制或分享时请带上整个目录，并确认有权分发其中的媒体。
-4. 在目标设备上选择该目录或其中的 `fairy.json` 即可预览并重新导入。导出相同形象再导入会得到独立副本。
+不带选项会生成一个带静图、12 帧动画、热区和海报的当前版示例。`--lines`、`--persona`、`--behavior` 可独立组合，搭配 `--minimal` 使用单图，`--full` 在混合动作基础上添加全部模块。
 
-导出的数据来自已安装副本。支持单图、CrossPet、AboutMe、dsh-pet 和原生包。导出时将分片按播放顺序拼回精灵图，保留帧数、帧率和多个动作候选，将视频与对应音轨重新封装为 WebM，保留静图和精灵图的独立音轨、海报、热区和署名。不会附带账号、对话、语音偏好、绑定、原文件路径或其他目录内容。普通导出优先选择本机为此形象设置的默认库，未设置时附带原配库。在[精灵工作台](studio.md)中导出可改用其他库或关闭自定义台词。
+## 扩充为完整包
 
-图片保留导入后每帧最长边 384 像素以内的分辨率。早期副本中已被合并的署名会写到 `attribution`，无法从合并文本推断作者与许可证。旧署名超过 96 个字符时请用原始角色包重新导入。若本地媒体已损坏、缺失，或重新生成的文件超过下文的 v1 容量限制，导出会提示原因并清理临时文件夹。请保留原始素材用于高分辨率编辑。
-
-## 选择格式
-
-| 输入 | 适合的场景 | AI Fairy 的处理 |
-| --- | --- | --- |
-| 单个 PNG / WebP | 快速换装 | 把一张图绑定到待机。只读取所选文件 |
-| [CrossPet](https://github.com/lokicorvus/crosspet/blob/main/docs/自定义角色.md) | 已按姿态命名的图片集 | 读取 `character.json` 和最多 14 个固定 WebP 文件名。保留姿态，忽略软件绑定、脚本声明与复杂变体策略 |
-| [AboutMe](https://github.com/hunmer/aboutme-pets) | 已有分帧参数、分类和热区的精灵图 | 读取 `manifest.json`，合并可选 `actions.json`。优先匹配待机与移动字段，再按名称和分类映射。同一动作保留首次匹配 |
-| [dsh-pet](https://github.com/PC2005-cloud/dsh-pet/blob/main/CONFIG.md) | 透明视频，按状态或事件切换候选 | 导入同前缀的配置和动画目录，保留多个视频候选和可用海报。[事件映射表](video-packs.md)列出具体档位 |
-| AI Fairy v1 | 一个动作需要多个版本或不同媒体 | 动作用显式编号引用媒体，可跨动作复用，支持独立音轨、视频专属海报与统一热区 |
-
-[dsh-pet-indesktop](https://github.com/MerZlin/dsh-pet-indesktop) 的媒体库与调度方式可供参考。其程序配置没有单独的导入入口。[AI 娘设定图集](https://github.com/lmy414/ai-chan-sheets) 可用于准备造型。要播放连续动作，须先整理为等尺寸网格并补上帧数与帧率。
-
-**文件夹识别顺序**为 `fairy.json` → `character.json` → `manifest.json` → `pets.json` → 单一 `*-config.json`。命中的清单无效就显示错误，避免悄悄加载另一个角色。多角色 AboutMe 请选单个角色子目录。多个 dsh 配置并存时用“选择视频配置”指定角色。原来的包可以原样导入，无需另写清单。
-
-## 一次摸头有三种回应
-
-下面的例子将静图、精灵图与视频混在 `touched` 中。视频无法播放时先使用 `wink.png`。把例子中的路径换成自己的文件，并按实际尺寸填写精灵图参数。此处 `float.webp` 宽 1024、高 768 像素。
+沿用上面的单图和形象文件。主清单可改成
 
 ```json
 {
-  "schemaVersion": 1,
-  "name": "云朵",
-  "author": "示例作者",
-  "license": "个人使用",
-  "attribution": "原创示例",
-  "poster": "media/rest.png",
-  "regions": [
-    { "id": "head", "x": 0.22, "y": 0.08, "width": 0.56, "height": 0.42 },
-    { "id": "body", "x": 0.20, "y": 0.50, "width": 0.60, "height": 0.44 }
-  ],
-  "assets": {
-    "rest": { "type": "image", "src": "media/rest.png" },
-    "smile": { "type": "image", "src": "media/smile.webp", "audio": "media/chime.webm" },
-    "float": {
-      "type": "spritesheet", "src": "media/float.webp",
-      "frameWidth": 256, "frameHeight": 256,
-      "columns": 4, "rows": 3, "frameCount": 12, "fps": 12
-    },
-    "wink": { "type": "video", "src": "media/wink.webm", "poster": "media/wink.png" }
-  },
-  "actions": {
-    "idle": ["float", "rest"],
-    "touched": ["smile", "float", "wink"],
-    "done": ["wink"],
-    "low": ["rest"]
-  }
+  "format": "ai-fairy",
+  "schemaVersion": 2,
+  "name": "泡泡",
+  "author": "云朵",
+  "description": "一起看云的伙伴",
+  "appearance": "appearance.json",
+  "lines": "lines.json",
+  "persona": "persona.json",
+  "behavior": "behavior.json"
 }
 ```
 
-## 清单契约
+再将下文的三个示例分别保存为对应文件即可。可单独省略任何可选模块，只有行为指定 `lineIds` 时才必须提供台词。省略台词后若保留行为，请一并删除 `lineIds`。即使同一目录已有同名文件，未声明的模块也不会生效。
 
-在编辑器中将文件名 `fairy.json` 关联到 [JSON Schema](fairy.schema.json)。清单本身不写 `$schema`。编辑器可检查字段和类型，导入器还会检查重复键、资源引用、路径、媒体内容、几何和容量。
+### 主清单和路径
+
+| 字段 | 约束 |
+| --- | --- |
+| `format`、`schemaVersion` | 固定为字符串 `"ai-fairy"` 和整数 `2`。所有模块由这个版本统一解释，不再写版本号 |
+| `name` | 必填，1–96 个有效字符 |
+| `appearance` | 必填，指向形象 JSON |
+| `lines`、`persona`、`behavior` | 可选，分别指向台词库、公开人设、行为 JSON |
+| `author`、`license`、`attribution` | 作者、许可、补充署名，分别可省略，提供时为 1–96 个字符 |
+| `description` | 可选说明文字，1–500 个字符，可换行 |
+
+模块文件名由作者选择，使用 `.json` 后缀。每个路径以**声明它的文件所在目录**为起点。例如 `appearance` 写 `art/look.json`，其资产 `src` 写 `idle.webp`，实际文件是 `art/idle.webp`。台词库 `text/dialogue.json` 写 `audio` 为 `voices/hello.wav`，实际文件是 `text/voices/hello.wav`。禁止路径回退、重复引用同一模块、循环引用或在模块中包含其他模块。
+
+编辑器可分别关联 [主清单](manifest.schema.json)、[形象](appearance.schema.json)、[台词库](lines.schema.json)、[公开人设](persona.schema.json)、[行为](behavior.schema.json) 的 JSON Schema。文件本身不写 `$schema`。Schema 检查单文件结构、类型、枚举和范围。导入器还会核对重复键、整数写法、UTF-8 字节数、模块之间的引用、素材与帧几何、区域边界、文件内容和总容量。
+
+## 形象模块
 
 | 字段 | 必填 | 规则 |
 | --- | --- | --- |
-| `schemaVersion` | 是 | 仅整数写法 `1`。未知版本拒绝导入 |
-| `name` | 是 | 去除控制字符和两端空白后非空。每个文本字段最多 96 个非控制字符 |
-| `author`、`license`、`attribution` | 否 | 作者、许可、补充署名。预览时按此顺序显示纯文本 |
 | `poster` | 否 | 整包静态备选图的相对路径。视频为唯一待机时建议提供 |
 | `regions` | 否 | 最多两个矩形，`head`、`body` 各一次。以左上角为原点，用 0 至 1 的比例坐标。宽高为正，右边和底边不得越界。省略时使用默认交互区 |
 | `assets` | 是 | 1 至 256 个媒体定义。编号匹配 `^[A-Za-z0-9_-]{1,64}$`，区分大小写。保留字见 Schema 的 `assetId` |
@@ -101,7 +84,7 @@
 
 ### 媒体定义
 
-每项都要有 `type` 和 `src`。所有路径相对于 `fairy.json`，子目录用 `/` 分隔。
+每项都要有 `type` 和 `src`。所有路径相对于形象模块所在目录，子目录用 `/` 分隔。
 
 | type | 必填参数 | 可选参数 |
 | --- | --- | --- |
@@ -133,71 +116,28 @@
 - 动画只缓冲当前与下一分片。缺片或减少动态效果时回到首帧。图片本身损坏时还可尝试整包海报、待机图和内置形象。
 - 小屋主动勾选试听才加载音轨。音轨播放失败保留画面。浮窗只能读取本只精灵绑定的画面。离屏、隐藏或卸载时停止播放并释放解码资源。
 
-## 文件与容量边界
-
-- 清单采用严格 UTF-8 JSON，单文件不超过 1 MiB。拒绝注释、尾逗号、外链、可执行配置和远程资源。目录扫描上限为 16,384 个条目，包内不要放脚本、可执行文件或链接。
-- 媒体相对路径最多 1024 个 UTF-8 字节。逐级检查并拒绝空路径段、盘符、反斜杠、上级目录、设备名、控制字符、符号链接和 Windows 重解析点。
-- 图片核对扩展名与文件头，单文件最多 32 MiB，单边最多 16,384 像素，展开预算 384 MiB。
-- WebM 单文件及分轨后每轨最多 16 MiB，视频最长边 1920 像素，总像素不超过 1920 × 1080，时长上限 120 秒，每轨最多 7200 个数据块。详见[视频兼容说明](video-packs.md)。
-- 单包源媒体按路径合计最多 256 MiB。安装副本按处理后的媒体计费，所有副本合计最多 256 MiB、256 份。容量不足时保留预览，由用户决定清理哪一份。
-
-## 开发与升级
-
-1. [格式适配器](../src-tauri/src/packs/importers)将五种输入转换成 [PackSpec](../src-tauri/src/packs/spec.rs)。结构化媒体和动作映射共用后续流程。
-2. [归一化](../src-tauri/src/packs/normalize.rs)在临时目录写入图片、分片和分离的 WebM 轨道。同一包内按媒体内容、类型、帧参数和附加音轨或海报去重。不同帧率或不同海报仍是独立候选。同名包独立安装。
-3. [安装与清理](../src-tauri/src/packs/store.rs)只复制预览生成的文件，确认时原子发布。取消或退出丢弃预览。沿用应用数据目录下的 `packs-v1/pack-<随机编号>/`。新副本写入内部清单 `ai-fairy-v2.json`，包含数值资产表和动作索引。原始文件路径不进入清单。分发时可使用原始目录，或[从本地副本导出](../src-tauri/src/packs/export.rs)原生角色包。
-4. 仅在 v2 清单不存在时，[旧版读取器](../src-tauri/src/packs/legacy.rs)才把 `ai-fairy-v1.json` 的静图、分片或视频映射为同样的结构。沿用原编号和绑定，不批量改写旧文件。损坏的 v2 不会被旧数据掩盖。已安装的静态副本若想播放当初未保存的动画，需要重新导入原包。
-5. [播放接口](../src-tauri/src/packs/playback.rs)先用 `resolve_pack_action` 返回实际动作、候选、热区及备选图信息。[播放器](../src/appearance/PackFairy.tsx)再按编号调用 `read_pack_still`、`read_pack_strip` 或 `read_pack_media`。读音视频时核对 SHA-256。浮窗无法访问未确认的预览。
-6. [当前和上次形象](resources.md)继续受保护。仅选用并保存会更新上次使用时间，预览或读取帧不会影响清理顺序。
-
-本地复核可运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets packs::` 和 `pnpm exec vitest run src/appearance src/wardrobe`。原生文件选择器、系统 WebView 的透明 WebM 与音轨仍需在各平台用本机环境验证。
-
 ## 台词库格式
 
-保持 `fairy.json` v1 不变。要携带台词，在它的同一目录增加可选的 `fairy.lines.json`。没有该文件的旧包仍然可用。独立库也用相同格式，导入时选择 `fairy.lines.json`。以下示例需放置 `voices/welcome.wav`，也可删除 `audio` 字段并改为 `"voice": "silent"` 来试用纯文本。
+`lines.json` 可以随包分享，也可以从工作台单独导入和导出。共享文件里只有库名和台词数组。最小可用例子包含一句摸头台词。
 
 ```json
 {
-  "schemaVersion": 1,
   "name": "泡泡的问候",
-  "lines": [
-    {
-      "id": "welcome",
-      "scene": "summon",
-      "text": "我来啦，今天一起做什么？",
-      "action": "happy",
-      "priority": 50,
-      "weight": 1,
-      "cooldown": 0,
-      "voice": "preferAudio",
-      "audio": "voices/welcome.wav"
-    },
-    {
-      "id": "pat",
-      "scene": "head",
-      "text": "再摸一下！",
-      "action": "touched",
-      "priority": 20,
-      "weight": 3,
-      "cooldown": 15,
-      "voice": "tts"
-    },
-    {
-      "id": "rest",
-      "scene": "idle",
-      "text": "窗外的云很像棉花糖。",
-      "priority": 10,
-      "weight": 1,
-      "cooldown": 180,
-      "voice": "silent"
-    }
-  ]
+  "lines": [{
+    "id": "hello",
+    "scene": "head",
+    "text": "再摸一下！",
+    "priority": 10,
+    "weight": 1,
+    "cooldown": 15,
+    "voice": "silent"
+  }]
 }
 ```
 
 | 字段 | 约束 |
 | --- | --- |
-| `schemaVersion`、`name`、`lines` | 整数 1、1–48 字符的库名、1–256 句台词 |
+| `name`、`lines` | 1–48 字符的库名、1–256 句台词 |
 | `id` | 库内唯一，1–64 个 ASCII 字母、数字、下划线或连字符 |
 | `scene` | `summon` 召唤、`head` 摸头、`idle` 空闲、`play` 玩耍、`land` 落地 |
 | `text` | 1–200 字符的可见正文，支持换行 |
@@ -208,4 +148,85 @@
 
 仅允许表中字段。可选字段不用时直接省略，不填空值或 `null`。拒绝外部链接、路径越界、符号链接、脚本与未声明的配置。单份 JSON 上限 1 MiB。形象与台词素材合用角色包容量。独立库存储另限 256 个库、共 256 MiB，临时音频限 256 段、共 256 MiB。安装或另存时只复制被引用的媒体，同一库内重复内容只保存一次。
 
-导入预览显示原配台词数量与去重后的原音数量。库不携带服务地址、密钥、自动联网授权、账号或作品级设置。TTS 模式使用接收方配置，原音文件自身的媒体标签会保留。用 `node scripts/generate-test-pack.mjs --fairy --lines` 可生成一份含静音 WAV 的完整样例。
+要携带原音，给该句添加 `audio` 路径并选择 `audio` 或 `preferAudio` 等模式。语音文件中的媒体标签也可能被带出，分享前请自行核对。TTS 使用接收方的本机配置与授权，不会自动授予联网权限。
+
+## 公开人设
+
+`persona.json` 中至少填写一个有效文本字段。所有字段分别可选，空白、`null`、未知字段和超长值会阻止导入。
+
+```json
+{
+  "address": "朋友",
+  "relationship": "一起看云的伙伴",
+  "personality": "好奇",
+  "style": "简短自然",
+  "boundaries": "不用命令语气",
+  "instructions": "喜欢观察天气",
+  "examples": "窗外有朵云像棉花糖。"
+}
+```
+
+称呼 `address` 最长 64 字，关系 `relationship` 最长 128 字。性格 `personality`、表达风格 `style`、边界 `boundaries` 各 500 字。指令 `instructions`、示例 `examples` 各 1000 字。仅放适合公开分享的文字。导入和换装不会覆盖精灵已有的私人人设或记忆。
+
+## 声明式行为
+
+`behavior.json` 至少提供一项有效预设。这个例子只指定摸头响应和空闲间隔。最小形象没有专属触摸素材，按上表回退到待机。
+
+```json
+{
+  "idleSeconds": 90,
+  "events": {
+    "head": { "enabled": true, "action": "touched", "lineIds": ["hello"], "cooldown": 10 }
+  }
+}
+```
+
+| 字段 | 缺省与范围 |
+| --- | --- |
+| `idleSeconds` | 空闲间隔，默认 90 秒，整数 10–3600 秒，0 关闭 |
+| `events` | 场景规则表，键可选 `summon`、`head`、`idle`、`play`、`land`，至少一个非空规则 |
+| `enabled` | 布尔值，默认开启。关闭仅停止该场景的自定义响应 |
+| `action` | 15 个标准动作之一。指定后优先使用，否则依次取台词动作、场景默认动作 |
+| `cooldown` | 事件级冷却，默认 0，整数 0–3600 秒，和句子冷却分别计算 |
+| `lineIds` | 1–256 个不同的台词 ID，必须在同一包的台词库中存在且场景相同。省略时按场景选句，无可用库时可仅播放动作 |
+
+预设只描述响应，不执行脚本、授予权限或发起模型请求。实例设置逐项优先于包内预设，包内未设的项目沿用应用默认值。
+
+## 文件与容量边界
+
+- 清单采用严格 UTF-8 JSON，单文件不超过 1 MiB。拒绝注释、尾逗号、外链、可执行配置和远程资源。目录扫描上限为 16,384 个条目，包内不要放脚本、可执行文件或链接。
+- 媒体相对路径最多 1024 个 UTF-8 字节。逐级检查并拒绝空路径段、盘符、反斜杠、上级目录、设备名、控制字符、符号链接和 Windows 重解析点。
+- 图片核对扩展名与文件头，单文件最多 32 MiB，单边最多 16,384 像素，展开预算 384 MiB。
+- WebM 单文件及分轨后每轨最多 16 MiB，视频最长边 1920 像素，总像素不超过 1920 × 1080，时长上限 120 秒，每轨最多 7200 个数据块。详见[视频兼容说明](video-packs.md)。
+- 整包引用的主清单、模块、源媒体与语音按路径去重后合计最多 256 MiB。安装副本按处理后的媒体计费，所有副本合计最多 256 MiB、256 份。容量不足时保留预览，由用户决定清理哪一份。
+
+## 安装、重命名和导出
+
+- [导入器](../src-tauri/src/packs/importers)把输入转成统一的 [PackSpec](../src-tauri/src/packs/spec.rs)。[归一化](../src-tauri/src/packs/normalize.rs)在临时目录生成图片、动画分片、分离的 WebM 轨道与引用的语音。按内容、类型、帧参数、附加音轨和海报去重。确认时复核已读取的源文件并发布独立安装副本，取消不发布。
+- [安装库](../src-tauri/src/packs/store.rs)使用当前档案下的 `packs-v2/pack-<随机编号>/`。`installation.json` 是内部索引。编辑和播放只读取当前安装格式，不提供旧档案或旧安装缓存的迁移。安装成功后可以移走源目录。
+- “本地形象”中选择副本后可重命名。输入 1–96 字，保存后立即更新所有引用该副本的地方。精灵昵称和原始文件保持不变。当前、上次形象和作品、台词等引用会影响清理，详见[资源管理](resources.md)。
+- “导出角色包”前查看分享清单。可选择原配、另设的默认库或不含台词，也可分别去掉公开人设和行为。移除被引用的台词时请修改规则或取消分享行为。需要另选台词或制作模板，可在[精灵工作台](studio.md)组合。内置绘制形象没有可分发媒体，先导入自己的图片或角色包。
+- [导出器](../src-tauri/src/packs/export.rs)只取已安装的形象与选定的公开内容。图片保留安装后的分辨率，动画按播放顺序拼回精灵图，视频和对应音轨重新封装为 WebM。输出不读取私库，不附带本机路径、身份、模型、授权、凭据或记忆。先在临时目录复核，再发布为新目录 `AI-Fairy-…`。请将整个文件夹一起分发，保留原始高分辨率素材并核对分发权限。
+
+## 导入转换
+
+旧的 [fairy.json v1](fairy.schema.json) 和相邻可选 `fairy.lines.json` 只作为导入来源。旧台词库也可独立导入。其他输入进入同一安装流程，导出均使用本指南的主清单。源文件不会被改写。
+
+| 输入 | 适合的场景 | AI Fairy 的处理 |
+| --- | --- | --- |
+| 单个 PNG / WebP | 快速换装 | 把一张图绑定到待机。只读取所选文件 |
+| [CrossPet](https://github.com/lokicorvus/crosspet/blob/main/docs/自定义角色.md) | 已按姿态命名的图片集 | 读取 `character.json` 和最多 14 个固定 WebP 文件名。保留姿态，忽略软件绑定、脚本声明与复杂变体策略 |
+| [AboutMe](https://github.com/hunmer/aboutme-pets) | 已有分帧参数、分类和热区的精灵图 | 读取 `manifest.json`，合并可选 `actions.json`。优先匹配待机与移动字段，再按名称和分类映射。同一动作按清单顺序保留候选，重复动画编号取首次出现 |
+| [dsh-pet](https://github.com/PC2005-cloud/dsh-pet/blob/main/CONFIG.md) | 透明视频，按状态或事件切换候选 | 导入同前缀的配置和动画目录，保留多个视频候选和可用海报。[事件映射表](video-packs.md)列出具体档位 |
+
+目录优先检查 `manifest.json`。带原生标记时严格按当前格式读取，错误会阻止导入。没有原生标记、含 `animations` 的同名清单按 AboutMe 解析。目录没有主清单才依次尝试 `fairy.json`、`character.json`、`pets.json` 和单一 `*-config.json`。直接选取旧入口只转换所选内容。AboutMe 单角色索引自动定位子目录，多角色索引会提示选择具体子目录。多个视频配置共存时通过“选择视频配置”指定。运行 `node scripts/generate-test-pack.mjs --aboutme` 可生成 AboutMe 样本。
+
+## 常见错误与验证
+
+- `manifest.json · appearance` 通常表示漏写指针、模块不存在、路径越界或文件内容有误。逐级检查声明处和目标文件。
+- `appearance.actions.idle` 需要一个非空数组。`appearance.assets` 报错时检查资产编号、文件头和帧参数。
+- `behavior.events.head.lineIds[0]` 表示第一个摸头候选失效。检查拼写、场景与实际选择的台词库，或移除候选限制。
+- `persona`、`petId` 或服务字段报错时，请只保留表内的公开字段。未使用的可选模块直接省略，不写空字符串或空对象。
+- 提示源文件变化时取消并重新预览。目标目录不可写或空间不足时，选择可写目录或先清理无引用的副本。
+
+在仓库根目录可运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets packs::` 和 `pnpm exec vitest run src/appearance src/wardrobe`。自动化覆盖合成输入、可选模块组合和导出重导。真实文件选择器、系统 WebView 的透明视频及音轨仍需各平台桌面实测。

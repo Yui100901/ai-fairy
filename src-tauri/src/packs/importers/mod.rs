@@ -8,6 +8,7 @@ mod media;
 mod native;
 #[cfg(test)]
 mod tests;
+mod v2;
 
 use super::{
     decode::{child, not_link, Sheet},
@@ -34,6 +35,27 @@ fn optional(dir: &Path, file: &str) -> Result<bool, String> {
     }
 }
 
+pub(super) fn standalone(file: &Path) -> Result<super::lines::Source, String> {
+    let root = file.parent().ok_or("请选择台词文件。")?;
+    match file.file_name().and_then(|s| s.to_str()) {
+        Some(super::lines::SIDECAR) => super::lines::Source::open(root, 0),
+        Some(native::OLD_BOOK) => native::old_book(root, 0),
+        _ => Err("请选择 lines.json 或旧版 fairy.lines.json。".into()),
+    }
+}
+
+fn manifest_entry(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
+    let data = metadata(root, "manifest.json").map_err(|e| format!("manifest.json · {e}"))?;
+    // The native marker wins, even if the rest of the manifest is broken.
+    if data.get("format").is_some() || data.get("appearance").is_some() {
+        v2::load(root, data, pack)
+    } else if data.get("animations").is_some() {
+        aboutme::load(root, pack, data)
+    } else {
+        Err("manifest.json · format 缺少原生标记且不是 AboutMe 清单。".into())
+    }
+}
+
 fn indexed(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
     let data = metadata(root, "pets.json")?;
     let entries = data["pets"].as_array().ok_or("无效的角色索引")?;
@@ -44,12 +66,13 @@ fn indexed(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
     if file.file_name().and_then(|s| s.to_str()) != Some("manifest.json") {
         return Err("角色清单名称必须为 manifest.json".into());
     }
-    aboutme::load(file.parent().ok_or("角色目录无效")?, pack)
+    manifest_entry(file.parent().ok_or("角色目录无效")?, pack)
 }
 
 fn validate(mut pack: PackSpec) -> Result<PackSpec, String> {
+    let module = &pack.appearance_file;
     if !pack.actions.contains_key("idle") {
-        return Err("角色缺少待机姿态。".into());
+        return Err(format!("{module}.actions.idle · 角色缺少待机姿态。"));
     }
     if !(1..=LIMIT).contains(&pack.assets.len()) {
         return Err("角色包须包含 1 至 256 个资产。".into());
@@ -57,13 +80,17 @@ fn validate(mut pack: PackSpec) -> Result<PackSpec, String> {
     let mut used = BTreeSet::new();
     for (action, pool) in &mut pack.actions {
         if !valid_action(action) || !(1..=LIMIT).contains(&pool.len()) {
-            return Err("动作名称无效或动作池不在 1 至 256 项范围内。".into());
+            return Err(format!(
+                "{module}.actions.{action} · 动作名称无效或动作池不在 1 至 256 项范围内。"
+            ));
         }
         let mut unique = BTreeSet::new();
         pool.retain(|id| unique.insert(id.clone()));
         for id in pool {
             if !pack.assets.contains_key(id) {
-                return Err("动作引用了未声明的资产。".into());
+                return Err(format!(
+                    "{module}.actions.{action} · 动作引用了未声明的资产 {id}。"
+                ));
             }
             used.insert(id.clone());
         }
@@ -103,28 +130,28 @@ pub(super) fn load(kind: Kind, path: &Path) -> Result<PackSpec, String> {
             pack.actions.insert("idle".into(), vec!["idle".into()]);
         }
         Kind::Dsh => dsh::load(path, &mut pack)?,
-        Kind::Native => {
-            let root = if is_dir {
-                path
-            } else if path.file_name().is_some_and(|s| s == "fairy.json") {
-                parent()?
-            } else {
-                return Err("请选择角色包根目录中的 fairy.json。".into());
-            };
+        Kind::Native if !is_dir => {
+            let root = parent()?;
             media::scan(root)?;
-            native::load(root, &mut pack)?;
+            match path.file_name().and_then(|s| s.to_str()) {
+                Some("manifest.json") => manifest_entry(root, &mut pack)?,
+                Some("fairy.json") => native::load(root, &mut pack)?,
+                Some("character.json") => crosspet::load(root, &mut pack)?,
+                Some("pets.json") => indexed(root, &mut pack)?,
+                _ => return Err("请选择 manifest.json 或受支持的旧包入口。".into()),
+            }
         }
-        Kind::Folder => {
+        Kind::Native | Kind::Folder => {
             if !is_dir {
                 return Err("请选择角色目录".into());
             }
             media::scan(path)?;
-            if optional(path, "fairy.json")? {
+            if optional(path, "manifest.json")? {
+                manifest_entry(path, &mut pack)?;
+            } else if optional(path, "fairy.json")? {
                 native::load(path, &mut pack)?;
             } else if optional(path, "character.json")? {
                 crosspet::load(path, &mut pack)?;
-            } else if optional(path, "manifest.json")? {
-                aboutme::load(path, &mut pack)?;
             } else if optional(path, "pets.json")? {
                 indexed(path, &mut pack)?;
             } else {

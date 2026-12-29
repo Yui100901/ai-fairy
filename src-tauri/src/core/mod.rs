@@ -1,6 +1,8 @@
 //! Profile identity is independent of appearance. Only this module writes profiles.json.
 pub(crate) mod chat;
 mod groups;
+pub(crate) mod roster;
+pub(crate) use roster::{PetId, Provider};
 pub mod speech;
 mod storage;
 pub mod studio;
@@ -22,7 +24,7 @@ pub static PACK_WRITES: Mutex<()> = Mutex::new(());
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Look {
-    appearance: PetId,
+    appearance: Provider,
     pack_id: Option<String>,
 }
 
@@ -38,52 +40,8 @@ fn requested_pack<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(d).map(Some)
 }
 
-const VERSION: u64 = 6;
+const VERSION: u64 = 7;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum PetId {
-    Codex,
-    Antigravity,
-    Dsh,
-}
-
-impl PetId {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Codex => "codex",
-            Self::Antigravity => "antigravity",
-            Self::Dsh => "dsh",
-        }
-    }
-
-    const IDS: [Self; 3] = [Self::Codex, Self::Antigravity, Self::Dsh];
-
-    fn parse(id: &str) -> Result<Self, String> {
-        match id {
-            "codex" => Ok(Self::Codex),
-            "antigravity" => Ok(Self::Antigravity),
-            "dsh" => Ok(Self::Dsh),
-            _ => Err("未知精灵".into()),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Codex => "pet-codex",
-            Self::Antigravity => "pet-antigravity",
-            Self::Dsh => "pet-dsh",
-        }
-    }
-
-    fn from_window(label: &str) -> Result<Self, String> {
-        Self::IDS
-            .into_iter()
-            .find(|id| id.label() == label)
-            .ok_or_else(|| "仅精灵窗口可读取自身外观".into())
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -123,8 +81,12 @@ pub struct Position {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Profile {
     id: PetId,
+    enabled: bool,
+    aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    behavior: Option<crate::packs::Behavior>,
     name: String,
-    appearance: PetId,
+    appearance: Provider,
     #[serde(default)]
     pack_id: Option<String>,
     #[serde(default)]
@@ -147,8 +109,8 @@ struct Profile {
     #[serde(default)]
     dsh_balance: bool,
     mode: Mode,
-    app: PetId,
-    runtime: PetId,
+    app: Provider,
+    runtime: Provider,
     // Only a local opaque reference supplied by a native adapter may live here.
     account_ref: Option<String>,
     generation: u64,
@@ -161,7 +123,10 @@ struct Profile {
 #[serde(deny_unknown_fields)]
 pub struct ProfilePatch {
     name: Option<String>,
-    appearance: Option<PetId>,
+    aliases: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "requested_behavior")]
+    behavior: Option<Option<crate::packs::Behavior>>,
+    appearance: Option<Provider>,
     #[serde(default, rename = "packId", deserialize_with = "requested_pack")]
     pack_id: Option<Option<String>>,
     scale: Option<f64>,
@@ -174,36 +139,54 @@ pub struct ProfilePatch {
     #[serde(rename = "dshBalance")]
     dsh_balance: Option<bool>,
     mode: Option<Mode>,
-    app: Option<PetId>,
-    runtime: Option<PetId>,
+    app: Option<Provider>,
+    runtime: Option<Provider>,
 }
 
+fn requested_behavior<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<crate::packs::Behavior>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
 impl Profile {
     fn new(id: PetId) -> Self {
+        let template = Provider::template(id);
+        let mut chat = chat::Binding::default();
+        if template == Provider::Unbound {
+            chat.choice.mode = chat::Mode::Off;
+        }
         Self {
             id,
+            enabled: id != PetId::Dsh,
+            aliases: Vec::new(),
+            behavior: None,
             name: match id {
                 PetId::Codex => "小白",
                 PetId::Antigravity => "星星",
                 PetId::Dsh => "小鲸",
+                PetId::Instance(_) => "新精灵",
             }
             .into(),
-            appearance: id,
+            appearance: if template == Provider::Unbound {
+                Provider::Codex
+            } else {
+                template
+            },
             pack_id: None,
             previous_look: None,
             scale: 1.0,
             voice: String::new(),
             tts: Preferences::default(),
             dialogue: Dialogue::default(),
-            chat: chat::Binding::default(),
+            chat,
             grant: None,
             alerts: true,
             shortcuts: default_shortcuts(),
             dsh_enabled: false,
             dsh_balance: false,
             mode: Mode::Manual,
-            app: id,
-            runtime: id,
+            app: template,
+            runtime: template,
             account_ref: None,
             generation: 1,
             revision: 0,
@@ -233,13 +216,30 @@ impl Profile {
         {
             return Err("快捷菜单最多可选 4 个不同动作".into());
         }
-        // Watching a desktop application never grants chat or balance access.
-        if self.id == PetId::Dsh {
-            if self.runtime != PetId::Dsh || (self.dsh_balance && !self.dsh_enabled) {
-                return Err("DSH 对话与余额查询使用独立开关".into());
-            }
-        } else if self.runtime == PetId::Dsh || self.dsh_enabled || self.dsh_balance {
-            return Err("仅第三只精灵可使用 DSH".into());
+        if self.appearance == Provider::Unbound
+            || self
+                .previous_look
+                .as_ref()
+                .is_some_and(|l| l.appearance == Provider::Unbound)
+            || (self.mode == Mode::Follow && self.app == Provider::Unbound)
+        {
+            return Err("请选择有效的内置外观或跟随程序".into());
+        }
+        if self.aliases.len() > 8
+            || self
+                .aliases
+                .iter()
+                .any(|a| a.is_empty() || !valid_text(a, 12))
+        {
+            return Err("别名最多 8 项，每项 1–12 字".into());
+        }
+        if self.dsh_balance && !self.dsh_enabled
+            || self.dsh_enabled && self.runtime != Provider::Dsh
+        {
+            return Err("请先选择并启用 DSH".into());
+        }
+        if let Some(b) = &self.behavior {
+            b.validate()?;
         }
         if self.name.is_empty() || !valid_text(&self.name, 12) {
             return Err("昵称须为 1 至 12 个可见字符".into());
@@ -273,7 +273,7 @@ impl Profile {
         Ok(())
     }
 
-    fn bind(&mut self, runtime: PetId, account_ref: Option<String>) {
+    fn bind(&mut self, runtime: Provider, account_ref: Option<String>) {
         if self.runtime != runtime || self.account_ref != account_ref {
             self.runtime = runtime;
             self.account_ref = account_ref;
@@ -284,20 +284,24 @@ impl Profile {
 
     fn apply(&mut self, patch: ProfilePatch) -> Result<(), String> {
         if patch.dsh_enabled.is_some() || patch.dsh_balance.is_some() {
-            if self.id != PetId::Dsh {
-                return Err("仅第三只精灵可使用 DSH".into());
-            }
             if let Some(value) = patch.dsh_enabled {
                 if value != self.dsh_enabled {
                     self.generation += 1;
                     self.account_ref = None;
                     self.dsh_enabled = value;
+
                     self.dsh_balance = false;
                 }
             }
             if let Some(value) = patch.dsh_balance {
                 self.dsh_balance = value;
             }
+        }
+        if let Some(aliases) = patch.aliases {
+            self.aliases = aliases;
+        }
+        if let Some(behavior) = patch.behavior {
+            self.behavior = behavior
         }
         if let Some(name) = patch.name {
             self.name = name.trim().to_owned();
@@ -331,14 +335,15 @@ impl Profile {
             self.shortcuts = shortcuts;
         }
         if let Some(mode) = patch.mode {
-            if self.id == PetId::Dsh && !self.dsh_enabled && mode == Mode::Follow {
-                return Err("请先启用 DSH 精灵".into());
-            }
             self.mode = mode;
         }
         self.app = patch.app.unwrap_or(self.app);
         let runtime = patch.runtime.unwrap_or(self.runtime);
         if runtime != self.runtime {
+            if runtime != Provider::Dsh {
+                self.dsh_enabled = false;
+                self.dsh_balance = false;
+            }
             self.bind(runtime, None);
         }
         self.validate()
@@ -349,7 +354,8 @@ impl Profile {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Config {
     schema_version: u64,
-    pets: [Profile; 3],
+    pets: Vec<Profile>,
+    roster_revision: u64,
     tts: TtsConfig,
     studio: Studio,
     chat: chat::Chat,
@@ -359,7 +365,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             schema_version: VERSION,
-            pets: PetId::IDS.map(Profile::new),
+            pets: PetId::TEMPLATES.map(Profile::new).into(),
+            roster_revision: 0,
             tts: TtsConfig::default(),
             studio: Studio::default(),
             chat: chat::Chat::default(),
@@ -368,13 +375,21 @@ impl Default for Config {
 }
 
 impl Config {
-    // All reads pass through the same identity validation and canonical order.
-    fn pet_mut(&mut self, id: PetId) -> &mut Profile {
-        &mut self.pets[id as usize]
+    fn find(&self, id: PetId) -> Option<&Profile> {
+        self.pets.iter().find(|p| p.id == id)
     }
-
+    fn require(&self, id: PetId) -> Result<&Profile, String> {
+        self.find(id).ok_or_else(|| "精灵已删除或不存在".into())
+    }
+    fn require_mut(&mut self, id: PetId) -> Result<&mut Profile, String> {
+        self.pets
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "精灵已删除或不存在".into())
+    }
+    #[cfg(test)]
     fn pet(&self, id: PetId) -> &Profile {
-        &self.pets[id as usize]
+        self.require(id).unwrap()
     }
 }
 
@@ -396,6 +411,7 @@ pub struct Snapshot {
     groups: groups::Groups,
     status: Status,
     has_backup: bool,
+    legacy_isolated: bool,
 }
 
 #[derive(Deserialize)]
@@ -411,11 +427,11 @@ pub struct Visual {
     id: PetId,
     group: Group,
     name: String,
-    appearance: PetId,
+    appearance: Provider,
     pack_id: Option<String>,
     scale: f64,
-    app: PetId,
-    runtime: PetId,
+    app: Provider,
+    runtime: Provider,
     shortcuts: Vec<Shortcut>,
     revision: u64,
 }
@@ -433,52 +449,95 @@ impl Profiles {
 
     pub(crate) fn dsh_enabled(&self) -> bool {
         self.store().is_ok_and(|s| {
-            s.snapshot.status == Status::Ready && s.snapshot.config.pet(PetId::Dsh).dsh_enabled
+            s.snapshot.status == Status::Ready
+                && s.snapshot
+                    .config
+                    .pets
+                    .iter()
+                    .any(|p| p.enabled && p.dsh_enabled)
         })
     }
-
-    pub(crate) fn dsh_balance_enabled(&self) -> bool {
-        self.store().is_ok_and(|s| {
-            let profile = s.snapshot.config.pet(PetId::Dsh);
-            s.snapshot.status == Status::Ready && profile.dsh_enabled && profile.dsh_balance
-        })
-    }
-
-    pub(crate) fn matches_target(&self, target: &ai_fairy::session::Target) -> bool {
-        use ai_fairy::session::Runtime;
-        let Ok(id) = PetId::parse(&target.pet_id) else {
-            return false;
-        };
-        self.store().is_ok_and(|store| {
-            let pet = store.snapshot.config.pet(id);
-            let expected = match target.runtime {
-                Runtime::Codex => PetId::Codex,
-                Runtime::Antigravity => PetId::Antigravity,
-                Runtime::Dsh => PetId::Dsh,
-            };
-            store.snapshot.status == Status::Ready
-                && (id != PetId::Dsh || pet.dsh_enabled)
-                && pet.runtime == expected
-                && pet.generation == target.generation
-        })
-    }
-
-    pub fn bindings(&self) -> Vec<(PetId, Mode, PetId)> {
-        self.store()
+    pub(crate) fn dsh_balance_owners(&self) -> Vec<(PetId, u64)> {
+        let mut ids: Vec<_> = self
+            .store()
+            .ok()
+            .filter(|s| s.snapshot.status == Status::Ready)
             .map(|s| {
                 s.snapshot
                     .config
                     .pets
                     .iter()
-                    .filter(|p| p.id != PetId::Dsh || p.dsh_enabled)
+                    .filter(|p| p.enabled && p.dsh_enabled && p.dsh_balance)
+                    .map(|p| (p.id, p.revision))
+                    .collect()
+            })
+            .unwrap_or_default();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub(crate) fn dsh_balance_enabled(&self) -> bool {
+        self.store().is_ok_and(|s| {
+            s.snapshot.status == Status::Ready
+                && s.snapshot
+                    .config
+                    .pets
+                    .iter()
+                    .any(|p| p.enabled && p.dsh_enabled && p.dsh_balance)
+        })
+    }
+    pub(crate) fn matches_target(&self, target: &ai_fairy::session::Target) -> bool {
+        let Ok(id) = PetId::parse(&target.pet_id) else {
+            return false;
+        };
+        self.store().is_ok_and(|s| {
+            s.snapshot.status == Status::Ready
+                && s.snapshot.config.find(id).is_some_and(|p| {
+                    p.enabled
+                        && (target.recording_only() || p.runtime != Provider::Dsh || p.dsh_enabled)
+                        && p.runtime.matches(target.runtime)
+                        && p.generation == target.generation
+                })
+        })
+    }
+    pub fn bindings(&self) -> Vec<(PetId, Mode, Provider)> {
+        self.store()
+            .ok()
+            .filter(|s| s.snapshot.status == Status::Ready)
+            .map(|s| {
+                s.snapshot
+                    .config
+                    .pets
+                    .iter()
+                    .filter(|p| p.enabled)
                     .map(|p| (p.id, p.mode, p.app))
                     .collect()
             })
             .unwrap_or_default()
     }
-
-    pub fn window_uses_pack(&self, label: &str, pack_id: &str) -> bool {
-        self.visual(label)
+    pub fn active_instance(&self, id: PetId) -> bool {
+        self.store().is_ok_and(|s| {
+            s.snapshot.status == Status::Ready
+                && s.snapshot.config.find(id).is_some_and(|p| p.enabled)
+        })
+    }
+    pub fn desktop_pets(&self) -> Vec<(PetId, String)> {
+        self.store()
+            .ok()
+            .filter(|s| s.snapshot.status == Status::Ready)
+            .map(|s| {
+                s.snapshot
+                    .config
+                    .pets
+                    .iter()
+                    .filter(|p| p.enabled)
+                    .map(|p| (p.id, p.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    pub fn window_uses_pack(&self, id: PetId, pack_id: &str) -> bool {
+        self.visual(id)
             .is_ok_and(|v| v.pack_id.as_deref() == Some(pack_id))
     }
 
@@ -514,14 +573,23 @@ impl Profiles {
 
     pub fn position(&self, id: &str) -> Option<Position> {
         let id = PetId::parse(id).ok()?;
-        self.store().ok()?.snapshot.config.pet(id).position.clone()
+        self.store()
+            .ok()?
+            .snapshot
+            .config
+            .find(id)?
+            .position
+            .clone()
     }
 
     pub(crate) fn group_scales(&self, id: &str) -> Vec<f64> {
         let (Ok(store), Ok(id)) = (self.store(), PetId::parse(id)) else {
             return vec![1.0];
         };
-        let mut scales = vec![store.snapshot.config.pet(id).scale];
+        let Some(p) = store.snapshot.config.find(id) else {
+            return vec![];
+        };
+        let mut scales = vec![p.scale];
         scales.extend_from_slice(&store.snapshot.groups[&id].copies);
         scales
     }
@@ -535,10 +603,12 @@ impl Profiles {
         Ok(())
     }
 
-    fn visual(&self, label: &str) -> Result<Visual, String> {
-        let id = PetId::from_window(label)?;
+    fn visual(&self, id: PetId) -> Result<Visual, String> {
         let store = self.store()?;
-        let profile = store.snapshot.config.pet(id);
+        let profile = store.snapshot.config.require(id)?;
+        if !profile.enabled || store.snapshot.status != Status::Ready {
+            return Err("精灵已停用".into());
+        }
         Ok(Visual {
             id,
             group: store.snapshot.groups[&id].clone(),
@@ -576,7 +646,7 @@ pub fn get_pet_visual(
     window: WebviewWindow,
     profiles: State<'_, Profiles>,
 ) -> Result<Visual, String> {
-    profiles.visual(window.label())
+    profiles.visual(crate::desktop::pet_id(&window)?)
 }
 
 #[tauri::command]
@@ -592,7 +662,7 @@ pub async fn update_group(
     let (snapshot, changed) = profiles.store()?.edit_group(id, revision, edit)?;
     if !changed.is_empty() {
         for affected in changed {
-            let _ = window.emit_to(affected.label(), "profiles-changed", ());
+            crate::desktop::notify_profile(window.app_handle(), affected);
         }
         let _ = window.emit_to("main", "profiles-changed", ());
     }
@@ -611,11 +681,7 @@ pub async fn update_profile(
     main_only(window.label())?;
     let id = PetId::parse(&pet_id)?;
     let desktop_gate = window.state::<tauri::async_runtime::Mutex<()>>();
-    let _gate = if id == PetId::Dsh || patch.mode.is_some() || patch.app.is_some() {
-        Some(desktop_gate.lock().await)
-    } else {
-        None
-    };
+    let _gate = desktop_gate.lock().await;
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     let selection = patch.pack_id.clone().flatten();
     if let Some(key) = &selection {
@@ -624,13 +690,19 @@ pub async fn update_profile(
         }
     }
     let mut changed = false;
-    let snapshot = profiles.store()?.edit(id, Some(revision), |pet| {
+    let mut store = profiles.store()?;
+    let check = (patch.behavior.is_some() || patch.pack_id.is_some() || patch.appearance.is_some())
+        .then(|| store.snapshot.config.clone());
+    let snapshot = store.edit(id, Some(revision), |pet| {
         let before = pet.generation;
         pet.apply(patch)?;
-        changed = before != pet.generation
-            && (pet.chat.choice.mode == chat::Mode::Official || id == PetId::Dsh);
+        if let Some(config) = check {
+            config.validate_rules(pet, &packs)?;
+        }
+        changed = before != pet.generation && pet.chat.choice.mode == chat::Mode::Official;
         Ok(())
     })?;
+    drop(store);
     if let Some(key) = selection {
         packs.mark_used(&key);
     }
@@ -639,21 +711,9 @@ pub async fn update_profile(
             .state::<ai_fairy::session::Sessions>()
             .invalidate(id.as_str());
     }
-    if id == PetId::Dsh {
-        let enabled = profiles.dsh_enabled();
-        window
-            .state::<crate::adapters::Processes>()
-            .set_dsh_enabled(enabled);
-        window
-            .state::<crate::adapters::Processes>()
-            .set_dsh_balance_enabled(profiles.dsh_balance_enabled());
-        if !enabled && changed {
-            window.state::<crate::voice::Voice>().detach("dsh");
-            crate::desktop::apply_visibility(window.app_handle(), "dsh", false)?;
-            crate::follow::manual(window.app_handle(), "dsh", false);
-        }
-    }
-    let _ = window.emit_to(id.label(), "profiles-changed", ());
+    drop(_guard);
+    roster::reconcile(window.app_handle(), &profiles);
+    crate::desktop::notify_profile(window.app_handle(), id);
     let _ = window.emit_to("main", "profiles-changed", ());
     crate::follow::refresh(window.app_handle());
     Ok(snapshot)
@@ -666,8 +726,11 @@ pub async fn recover_profiles(
     source: Recovery,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _gate = gate.lock().await;
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     profiles.store()?.recover(source)?;
+    drop(_guard);
     profiles.sync_private(&window.state::<crate::private_memory::Memory>());
     let snapshot = profiles.store()?.snapshot.clone();
     window.state::<ai_fairy::session::Sessions>().shutdown();
@@ -677,8 +740,9 @@ pub async fn recover_profiles(
     window
         .state::<crate::adapters::Processes>()
         .set_dsh_balance_enabled(profiles.dsh_balance_enabled());
-    for id in PetId::IDS {
-        let _ = window.emit_to(id.label(), "profiles-changed", ());
+    roster::reconcile(window.app_handle(), &profiles);
+    for id in snapshot.config.pets.iter().map(|p| p.id) {
+        crate::desktop::notify_profile(window.app_handle(), id);
     }
     let _ = window.emit_to("main", "profiles-changed", ());
     crate::follow::refresh(window.app_handle());

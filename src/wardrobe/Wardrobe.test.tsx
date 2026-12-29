@@ -276,7 +276,7 @@ it('previews a native mixed action one candidate at a time and resets listening 
   })
   const { container } = render(<Wardrobe packId={null} choose={choose} />)
   await screen.findByLabelText('已导入')
-  fireEvent.click(screen.getByText('选择 fairy.json'))
+  fireEvent.click(screen.getByText('选择 manifest.json'))
   const action = await screen.findByLabelText('预览动作') as HTMLSelectElement
   expect(native.invoke).toHaveBeenCalledWith('preview_pack', { kind: 'native' })
   expect(screen.getByText(/静图、精灵图、透明视频/)).toBeTruthy()
@@ -310,7 +310,7 @@ it('previews a native mixed action one candidate at a time and resets listening 
   expect(native.invoke.mock.calls.filter(([cmd, args]) =>
     cmd === 'resolve_pack_action' && args?.action === 'playing')).toHaveLength(1)
   fireEvent.click(screen.getByText('取消导入'))
-  await screen.findByText('选择 fairy.json')
+  await screen.findByText('选择 manifest.json')
   expect(choose).not.toHaveBeenCalled()
 })
 
@@ -402,13 +402,13 @@ it('exports a protected previous copy, releases the picker lock on cancel or fai
   const list = await screen.findByLabelText('已导入') as HTMLSelectElement
   fireEvent.change(list, { target: { value: previous.packId } })
   await screen.findByRole('group', { name: '月亮预览' })
-  expect(screen.getByText(/子文件夹.*fairy.json.*本地副本/)).toBeTruthy()
+  expect(screen.getByText(/子文件夹.*manifest.json.*本地副本/)).toBeTruthy()
   const button = screen.getByText('导出角色包')
   fireEvent.click(button)
   expect(button.matches(':disabled')).toBe(true)
   expect(screen.getByText('重命名').matches(':disabled')).toBe(true)
   expect(list.matches(':disabled')).toBe(true)
-  expect(picker).toHaveBeenCalledExactlyOnceWith({ packId: 'prior' })
+  expect(picker).toHaveBeenCalledExactlyOnceWith({ packId: 'prior', libraryId: 'none', modules: {} })
   await act(async () => cancel())
   expect(screen.getByText('已取消导出。')).toBeTruthy()
   expect(native.invoke.mock.calls.map(([cmd]) => cmd).filter(cmd => ![
@@ -438,4 +438,38 @@ it('distinguishes namesakes with the same short id during cleanup and confirmati
   expect(screen.getByRole('button', { name: '清理 小雨 two-123456' })).toBeTruthy()
   fireEvent.click(first)
   expect(screen.getByText(/移除“小雨 · one-123456”/)).toBeTruthy()
+})
+
+it('installs without changing a binding and prevents sharing dangling behavior references', async () => {
+  const host = native.invoke.getMockImplementation()!
+  const pack = {
+    ...selected, duplicate: false, warnings: [], persona: { style: '轻声' },
+    behavior: { events: { head: { action: 'happy', lineIds: ['hello'] } } },
+  }
+  native.invoke.mockImplementation(async (command, args) => {
+    if (command === 'preview_pack') return pack
+    if (command === 'list_packs') return [item, pack]
+    if (command === 'export_pack') return 'AI-Fairy-3'
+    return host(command, args)
+  })
+  render(<Wardrobe packId="one" choose={choose} />)
+  await screen.findByLabelText('已导入')
+  fireEvent.click(screen.getByText('选择 manifest.json'))
+  await screen.findByText('仅安装')
+  expect(screen.getByText(/公开人设模板 · 1 项/)).toBeTruthy()
+  expect(screen.getByText(/轻声/)).toBeTruthy()
+  expect(screen.getByText(/hello · 冷却 0 秒/)).toBeTruthy()
+  fireEvent.click(screen.getByText('仅安装'))
+  await screen.findByLabelText('分享台词与语音')
+  expect(native.invoke).toHaveBeenCalledWith('commit_pack', { packId: 'two' })
+  expect(choose).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('分享台词与语音'), { target: { value: 'none' } })
+  expect(screen.getByText('导出角色包').matches(':disabled')).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('引用了台词')
+  fireEvent.click(screen.getByLabelText('作者行为'))
+  fireEvent.click(screen.getByText('导出角色包'))
+  await screen.findByText(/已导出到新文件夹/)
+  expect(native.invoke).toHaveBeenCalledWith('export_pack', {
+    packId: 'two', libraryId: 'none', modules: { persona: pack.persona },
+  })
 })

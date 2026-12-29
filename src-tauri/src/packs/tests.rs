@@ -240,8 +240,8 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
     assert!(plan.candidates[0].has_audio);
     assert!(store.media(id, index, false, false).is_err());
     let bytes = store.media(id, index, false, true).unwrap();
-    fs::write(animation.join("停留.webm"), b"changed").unwrap();
     store.finish(id, true).unwrap();
+    fs::write(animation.join("停留.webm"), b"changed").unwrap();
     let reopened = Packs::new(home.path().into());
     assert_eq!(reopened.media(id, index, false, false).unwrap(), bytes);
     assert!(reopened.media(id, index, true, true).is_ok());
@@ -338,6 +338,11 @@ fn preview_is_private_and_commit_uses_approved_bytes() {
     assert_eq!(image::load_from_memory(&png).unwrap().width(), 384);
     image(&original, 12, 120);
     let changed = fs::read(&original).unwrap();
+    assert!(store.finish(id, true).unwrap_err().contains("重新预览"));
+    assert!(!store.contains(id));
+    store.finish(id, false).unwrap();
+    let result = store.stage(&original, Kind::Image).unwrap();
+    let id = &result.info.pack_id;
     store.finish(id, true).unwrap();
     assert!(store.finish(id, true).is_err());
     assert!(store.contains(id));
@@ -807,4 +812,5 @@ fn namesakes_have_independent_usage_times_and_frame_reads_do_not_touch_them() {
     assert_eq!(read_time(new_id), untouched);
 }
 mod compatibility;
+mod exchange;
 mod export;

@@ -94,7 +94,7 @@ pub(super) fn scan(bindings: &[Binding], installs: &Installs) -> Option<Sample> 
     let mut result = Sample(
         bindings
             .iter()
-            .filter(|(_, mode, _)| *mode == Mode::Follow)
+            .filter(|(_, mode, app)| *mode == Mode::Follow && *app != super::Provider::Unbound)
             .map(|(_, _, app)| (app.as_str(), BTreeSet::new()))
             .collect(),
     );

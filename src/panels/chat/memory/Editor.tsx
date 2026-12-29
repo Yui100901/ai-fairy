@@ -215,8 +215,8 @@ function PrivateSection({ petId, preview }: { petId: PetId; preview: boolean }) 
     <summary>人设与长期记忆</summary>
     {open && (preview ? <div>
       <p>浏览器仅显示虚构示例，不能读取或修改本机资料。</p>
-      <strong>温柔伙伴 · 称呼你为{petId === 'codex' ? '队长' : '老师'}</strong>
-      <p>饮料偏好 · {petId === 'codex' ? '无糖茶' : '热可可'}</p>
+      {petId === 'codex' || petId === 'antigravity' ? <><strong>温柔伙伴 · 称呼你为{petId === 'codex' ? '队长' : '老师'}</strong>
+      <p>饮料偏好 · {petId === 'codex' ? '无糖茶' : '热可可'}</p></> : <p>尚未设置人设和记忆。</p>}
     </div> : <PersonalData petId={petId} />)}
   </details>
 }

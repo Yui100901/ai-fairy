@@ -10,8 +10,8 @@ use std::{
 };
 use tempfile::{tempdir, TempDir};
 
-const A: &str = "codex";
-const B: &str = "antigravity";
+const A: &str = "pet-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "pet-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 #[derive(Default, Clone)]
 struct FakeKeys {
@@ -320,4 +320,40 @@ fn first_explicit_confirmation_is_atomic_and_cannot_turn_memory_back_on_later() 
         .unwrap();
     assert!(m.edit(A, true, 2, confirm("user", "热可可")).is_err());
     assert!(!m.load(A, false).unwrap().enabled);
+}
+
+#[test]
+fn locked_and_failed_deletes_leave_both_owners_intact_then_retire_exactly_one() {
+    let root = tempdir().unwrap();
+    let keys = FakeKeys::default();
+    let m = open(&root, &keys);
+    let a = setup(&m, A, "队长", "无糖茶");
+    let b = setup(&m, B, "老师", "热可可");
+    let preview = m.for_template(A, false).unwrap();
+    assert!(preview.facts.is_empty());
+    assert_eq!(preview.space_id, a.space_id);
+    keys.locked.store(true, Ordering::Relaxed);
+    assert!(m.retire(A).is_err());
+    keys.locked.store(false, Ordering::Relaxed);
+    let db = sql(&root);
+    db.execute_batch(
+        "CREATE TRIGGER stop BEFORE INSERT ON retired BEGIN SELECT RAISE(ABORT, 'failed'); END;",
+    )
+    .unwrap();
+    assert!(m.retire(A).is_err());
+    assert!(open(&root, &keys).load(A, false).unwrap() == a);
+    db.execute_batch("DROP TRIGGER stop").unwrap();
+    m.retire(A).unwrap();
+    let m = open(&root, &keys);
+    assert!(m.load(A, false).is_err());
+    assert!(m.edit(A, true, 0, Edit::Clear {}).is_err());
+    assert!(m.edit(A, false, a.revision, Edit::Clear {}).is_err());
+    assert!(m.load(B, false).unwrap() == b);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM facts WHERE pet_id=?", [A], |row| {
+            row.get::<_, usize>(0)
+        })
+        .unwrap(),
+        0
+    );
 }

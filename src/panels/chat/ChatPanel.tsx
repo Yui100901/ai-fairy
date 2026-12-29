@@ -2,8 +2,8 @@ import { Review } from './memory/Review'
 import { destination, TargetNotice, type Destination } from './Target'
 import type { ModelSettings } from './settings/model'
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { PetId } from '../../preview/model'
-import { appNames, type Profile } from '../../profiles/model'
+import { isBuiltin, type Builtin, type PetId } from '../../preview/model'
+import { appNames, petLabel, type Profile } from '../../profiles/model'
 import { PackFairy } from '../../appearance/PackFairy'
 import { createDemo, type ChatApi, type ChatTarget } from './api'
 import { readable, tooLong, useConversation, type Turn } from './useConversation'
@@ -19,11 +19,12 @@ interface Focus { petId: PetId; serial: number }
 export type ChatActivity = 'thinking' | 'done' | 'failed' | 'clear'
 
 interface Controls {
+  configure?: (petId: PetId) => void
   modelSettings?: ModelSettings
-  revoked?: (runtime: PetId, reason: 'signedOut' | 'stale') => void
+  revoked?: (runtime: Builtin, reason: 'signedOut' | 'stale') => void
   notices?: Partial<Record<PetId, string>>
-  diagnose?: (runtime: PetId) => void
-  openOfficial?: (runtime: PetId) => Promise<void>
+  diagnose?: (runtime: Builtin) => void
+  openOfficial?: (runtime: Builtin) => Promise<void>
   onActivity?: (pet: PetId, action: ChatActivity) => void
 }
 
@@ -39,6 +40,7 @@ interface Props extends Controls {
   onRecording?: (id?: PetId) => void
   pets: Profile[]
   focus?: Focus
+  onSelect?: (id: PetId) => void
   onClose: () => void
   api?: ChatApi
   enabled?: Partial<Record<PetId, boolean>>
@@ -55,38 +57,53 @@ function Standalone(props: Props) {
 }
 
 function Dialog({
-  pets, focus, onClose, api, enabled, epochs, voice, speech, onRecording, ...controls
+  pets, focus, onClose, onSelect, api, enabled, epochs, voice, speech, onRecording, ...controls
 }: Props & { speech: Speech }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [selection, select] = useState<{ origin: Focus; id: PetId }>()
+  const selectPet = (id: PetId) => {
+    if (onSelect) onSelect(id)
+    else if (focus) select({ origin: focus, id })
+  }
   const selected = selection && selection.origin.serial === focus?.serial &&
     selection.origin.petId === focus.petId ? selection.id : focus?.petId
-  // If a selected tab disappears, keep the original dialog open. A transient
-  // close would also cancel the other pets' queued replies.
-  const active = pets.find(pet => pet.id === selected) ?? pets.find(pet => pet.id === focus?.petId)
+  // Never move a missing tab's draft or controls to another recipient.
+  const active = pets.find(pet => pet.id === selected)
+  const missing = !!selected && !active
+  const lost = useRef(false)
+  lost.current = missing
   const open = !!active
   const mic = useMicrophone(voice, open, speech.interrupt, onRecording)
   const { stopChat } = speech
-  const address = useAddressing(pets, mic, open, !!api, epochs, enabled)
+  const address = useAddressing(pets, mic, open, !!api, epochs, enabled,
+    controls.modelSettings?.readOnly ? undefined : controls.modelSettings?.snapshot.pets)
   const review = address.review
+  const labeled = pets.map(p => ({ ...p, name: petLabel(p, pets) }))
   const routes = pets.map(p => destination(p, controls.modelSettings?.snapshot.chat))
 
   useLayoutEffect(() => {
     if (!open) {
+      if (missing) return
       select(undefined)
       return
     }
     const element = dialog.current!
     element.showModal()
     return () => {
-      stopChat()
+      if (!lost.current) stopChat()
       element.close()
     }
-  }, [open, stopChat])
+  }, [open, stopChat, missing])
 
   useLayoutEffect(() => {
-    if (active && active.id !== selected) select(undefined)
-    if (open) dialog.current?.querySelector('textarea')?.focus()
+    if (missing && selection) onClose()
+  }, [missing, selection, onClose])
+  useLayoutEffect(() => {
+    if (open) {
+      dialog.current?.querySelector<HTMLElement>('.chat-choices [aria-pressed="true"]')
+        ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      dialog.current?.querySelector('textarea')?.focus()
+    }
   }, [open, active?.id, selected, focus?.serial])
 
   return (
@@ -99,9 +116,9 @@ function Dialog({
       }}>
       {active && focus && <div className="chat-bar">
         <div role="group" aria-label={review ? "选择点名对象" : "选择聊天对象"} className="chat-choices">
-          {pets.map((pet, index) => (
+          {labeled.map((pet, index) => (
             <button key={pet.id} className={pet.appearance} aria-pressed={(review ? review.selected : active.id) === pet.id}
-              onClick={() => review ? address.choose(pet.id) : select({ origin: focus, id: pet.id })}>
+              onClick={() => review ? address.choose(pet.id) : selectPet(pet.id)}>
               <PackFairy size={40} petId={pet.appearance} packId={pet.packId} pose="idle" />
               <span><bdi title={pet.name}>{pet.name}</bdi><small>{routes[index]!.label}</small></span>
             </button>
@@ -125,11 +142,11 @@ function Dialog({
           : kind === 'direct' && target.direct && pet.chat?.authorized && controls.modelSettings &&
             !controls.modelSettings.preview && !controls.modelSettings.readOnly)
         const key = JSON.stringify([kind, target, kind === 'official' ? epochs?.[pet.runtime] : null])
-        return <Conversation key={key} route={route} target={target} pet={pet} {...controls}
+        return <Conversation key={key} route={route} target={target} pet={labeled[index]!} {...controls}
           mic={mic} speech={speech} address={address} visible={!mic.view?.address && (review ? review.selected === pet.id : active?.id === pet.id)}
           onAddressSent={() => {
             address.dismiss()
-            if (focus) select({ origin: focus, id: pet.id })
+            selectPet(pet.id)
           }}
           api={available ? api : undefined} />
       })}
@@ -190,7 +207,7 @@ function Conversation({
 }
 
 function Thread({
-  pet, thread, demo, route, modelSettings, toggle, diagnose, openOfficial, notices, mic, speech,
+  pet, thread, demo, route, modelSettings, configure, toggle, diagnose, openOfficial, notices, mic, speech,
 }: Controls & AudioControls & {
   pet: Profile
   thread: ReturnType<typeof useConversation>
@@ -203,7 +220,7 @@ function Thread({
   const [automatic, setAutomatic] = useState(false)
   const [launch, setLaunch] = useState<'busy' | 'failed'>()
   async function open() {
-    if (launch === 'busy' || !openOfficial) return
+    if (launch === 'busy' || !openOfficial || !isBuiltin(pet.runtime)) return
     setLaunch('busy')
     try {
       await openOfficial(pet.runtime)
@@ -225,7 +242,8 @@ function Thread({
     ? speech.options(pet) : undefined
   const oversize = tooLong(draft)
   const disabled = !!toggle && !demo
-  const official = route.kind === 'official'
+  const runtime = pet.runtime
+  const official = route.kind === 'official' && isBuiltin(runtime) && (runtime !== 'dsh' || pet.dshEnabled)
   const canSend = !disabled && !pending && !resetting && !warning && !confirm && !review
   const direct = !demo && route.kind === 'direct' && route.target.direct
   const allowSend = canSend && !!(direct || pet.accountRef) && !demo && !draft
@@ -239,10 +257,11 @@ function Thread({
   return (
     <section className="chat-thread" aria-label={pet.name + '的对话'}>
       <div className="chat-tools">
-        <span>{demo ? '离线演示' : !official ? (route.kind === 'off' ? '聊天已关闭' : '模型直连')
+        <span>{demo ? '离线演示' : !official ? (route.kind === 'off' ? '聊天已关闭' : route.kind === 'direct' ? '模型直连' : '官方程序未关联')
           : pet.accountRef ? '已绑定账号' : '当前 CLI 登录'}
           {official && !demo && !disabled && <small>{pet.accountRef ? ' · 最多附带最近 6 轮' : ' · 每条独立发送'}</small>}
         </span>
+        {configure && !demo && <button disabled={!!mic.view} onClick={() => configure(pet.id)}>设置聊天模型</button>}
         <button disabled={disabled || resetting || confirm} onClick={() => void reset(false)}>
           新建会话
         </button>
@@ -260,9 +279,9 @@ function Thread({
       ) : toggle ? (
         <div className="chat-notice">
           <span>{demo ? '使用固定回复，不发送给官方程序，不消耗额度。'
-            : !official ? '可单独体验离线演示。' : notices?.[pet.runtime] ?? '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
+            : !official ? (route.kind === 'official' && route.error) || '可单独体验离线演示。' : notices?.[pet.runtime] ?? '当前版本仅支持陪伴或查额。通过隔离验证后才能发送。'}</span>
           <div className="chat-options">
-            {official && !demo && diagnose && <button onClick={() => diagnose(pet.runtime)}>重新检测</button>}
+            {official && !demo && diagnose && <button onClick={() => diagnose(runtime)}>重新检测</button>}
             {official && !demo && pet.runtime !== 'dsh' && openOfficial && <button disabled={launch === 'busy'} onClick={() => void open()}>打开原应用</button>}
             <button onClick={toggle}>{demo ? '退出演示' : '离线演示'}</button>
           </div>

@@ -20,8 +20,12 @@ pub(super) struct Group {
 
 pub(super) type Groups = BTreeMap<PetId, Group>;
 
-pub(super) fn defaults() -> Groups {
-    PetId::IDS.map(|id| (id, Group::default())).into()
+pub(super) fn defaults(config: &super::Config) -> Groups {
+    config
+        .pets
+        .iter()
+        .map(|p| (p.id, Group::default()))
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -61,21 +65,21 @@ pub(super) fn check_scale(scale: f64) -> Result<(), String> {
 
 impl GroupEdit {
     pub(super) fn apply(self, next: &mut Snapshot, id: PetId) -> Result<(), String> {
-        if id == PetId::Dsh && !next.config.pet(id).dsh_enabled {
-            return Err("请先启用 DSH 精灵".into());
+        if !next.config.require(id)?.enabled {
+            return Err("请先启用精灵".into());
         }
         match self {
             Self::Compose { count, mode } => {
                 let copies = copy_count(count)?;
                 let group = next.groups.entry(id).or_default();
                 group.mode = if copies == 0 { Activity::Sync } else { mode };
-                group.copies.resize(copies, next.config.pet(id).scale);
+                group.copies.resize(copies, next.config.require(id)?.scale);
             }
             Self::Scale { target, percent } => {
                 let scale = f64::from(percent) / 100.0;
                 check_scale(scale)?;
                 match target {
-                    Target::Member(0) => next.config.pet_mut(id).scale = scale,
+                    Target::Member(0) => next.config.require_mut(id)?.scale = scale,
                     Target::Member(index) => {
                         let copy = next
                             .groups
@@ -88,9 +92,7 @@ impl GroupEdit {
                     }
                     Target::Scope(scope) => {
                         for pet in &mut next.config.pets {
-                            if (pet.id == id || matches!(scope, Scope::All))
-                                && (pet.id != PetId::Dsh || pet.dsh_enabled)
-                            {
+                            if (pet.id == id || matches!(scope, Scope::All)) && pet.enabled {
                                 pet.scale = scale;
                                 next.groups.entry(pet.id).or_default().copies.fill(scale);
                             }

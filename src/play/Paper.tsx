@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useReducer, useRef } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { PetId } from '../preview/model'
-import type { Profile } from '../profiles/model'
+import { petLabel, type Profile } from '../profiles/model'
 import { paperChannel, type Cue } from './paperCue'
 import './play.css'
 
@@ -9,7 +9,8 @@ type Stage = keyof typeof duration
 const nextStage: Partial<Record<Stage, Stage>> = {
   throw: 'fly', fly: 'catch', catch: 'return', return: 'home',
 }
-type Round = { id: string; stage: Stage; pair: string; open: PetId[] }
+type Pair = [PetId, PetId]
+type Round = { id: string; stage: Stage; pair: string; open: PetId[]; participants: Pair }
 type Event = { type: 'start'; round: Round } | { type: 'tick' | 'drop'; id: string }
 
 export function playStep(round: Round | null, event: Event): Round | null {
@@ -22,13 +23,14 @@ export function playStep(round: Round | null, event: Event): Round | null {
 
 // The room can have two or three columns or stack vertically. Measure the
 // two participants, so the throw still lands on the receiver after a resize.
-function PaperBall({ phase }: { phase: Stage }) {
+function PaperBall({ phase, participants }: { phase: Stage; participants: Pair }) {
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const ball = ref.current
     const room = ball?.parentElement
     if (!room || !ball) return
-    const [from, to] = room.querySelectorAll<HTMLElement>(':scope > .card .touch')
+    const cards = Array.from(room.querySelectorAll<HTMLElement>(':scope > .card'))
+    const [from, to] = participants.map(id => cards.find(c => c.dataset.petId === id)?.querySelector('.touch'))
     if (!from || !to) return
     const position = () => {
       const bounds = room.getBoundingClientRect()
@@ -54,16 +56,20 @@ function PaperBall({ phase }: { phase: Stage }) {
       observer?.disconnect()
       window.removeEventListener('resize', position)
     }
-  }, [])
+  }, [participants])
   return <span ref={ref} className={'paper-ball ' + phase} aria-hidden="true" />
 }
 
-export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop: boolean) {
+export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop: boolean, occupied: PetId[] = []) {
   const [round, dispatch] = useReducer(playStep, null)
   const serial = useRef(0)
   const channel = useRef<BroadcastChannel | undefined>(undefined)
-  const pair = JSON.stringify(pets.map(p => [p.id, p.generation, p.appearance, p.packId]))
-  const ready = !busy && pets.length === 2
+  const [chosen, choose] = useState<Pair>()
+  const ids = pets.map(p => p.id)
+  const participants: Pair = chosen?.every(id => ids.includes(id)) ? chosen : [ids[0] ?? '', ids[1] ?? '']
+  const pair = JSON.stringify([ids, participants, pets.filter(p => participants.includes(p.id))
+    .map(p => [p.id, p.generation, p.appearance, p.packId])])
+  const ready = !busy && pets.length >= 2 && participants.every(id => !occupied.includes(id))
   const lost = !ready || (round && (round.pair !== pair || round.open.some(id => !open.includes(id))))
 
   useEffect(() => {
@@ -88,26 +94,27 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
     const notify = (pet: PetId, cue: Cue) => {
       if (round.open.includes(pet)) channel.current?.postMessage({ round: id, pet, cue })
     }
+    const [first, second] = round.participants
     switch (stage) {
       case 'throw':
-        notify('codex', 'check')
-        notify('antigravity', 'check')
-        notify('codex', 'throw')
+        notify(first, 'check')
+        notify(second, 'check')
+        notify(first, 'throw')
         break
-      case 'catch': notify('antigravity', 'catch'); break
-      case 'return': notify('antigravity', 'throw'); break
-      case 'home': notify('codex', 'catch'); break
+      case 'catch': notify(second, 'catch'); break
+      case 'return': notify(second, 'throw'); break
+      case 'home': notify(first, 'catch'); break
       case 'drop':
-        notify('codex', 'clear')
-        notify('antigravity', 'clear')
+        notify(first, 'clear')
+        notify(second, 'clear')
         break
     }
     const timeout = window.setTimeout(() => dispatch({ type: 'tick', id }), duration[stage])
     if (stage !== 'drop') document.addEventListener('visibilitychange', drop)
     return () => {
       if (stage === 'home') {
-        notify('codex', 'clear')
-        notify('antigravity', 'clear')
+        notify(first, 'clear')
+        notify(second, 'clear')
       }
       window.clearTimeout(timeout)
       document.removeEventListener('visibilitychange', drop)
@@ -117,23 +124,33 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
   function start() {
     if (!ready || round || document.hidden) return
     dispatch({ type: 'start', round: {
-      id: Date.now() + '-' + ++serial.current, stage: 'throw', open, pair,
+      id: Date.now() + '-' + ++serial.current, stage: 'throw', open: open.filter(id => participants.includes(id)), pair, participants,
     } })
   }
 
   const phase = round?.stage
   const message = phase === 'drop' ? '纸团落地啦' : phase === 'home' ? '来回一轮！'
     : round ? '取消传球' : '传纸团'
-  const cue = (index: number) => index === 0
+  const cue = (id: PetId) => !round?.participants.includes(id) || lost ? '' : round.participants[0] === id
     ? phase === 'throw' ? '接住！' : phase === 'home' ? '接到啦！' : ''
     : phase === 'catch' ? '接到啦！' : phase === 'return' ? '还给你！' : ''
   const playing = !!round && phase !== 'drop' && phase !== 'home'
-  const button = <button className="paper-control" aria-live="polite"
+  const button = <>
+    {pets.length > 2 && <span className="paper-pair">
+      {participants.map((id, index) => {
+        const other = participants[index ? 0 : 1]
+        return <select key={index} title={index ? '接纸团' : '扔纸团'} aria-label={index ? '接纸团' : '扔纸团'} value={id} disabled={!!round}
+          onChange={e => choose(index ? [other, e.target.value] : [e.target.value, other])}>
+          {pets.map(p => <option key={p.id} value={p.id} disabled={other === p.id}>{petLabel(p, pets)}</option>)}
+        </select>
+      })}
+    </span>}
+    <button className="paper-control" aria-live="polite"
     title={!ready && !round ? '等两只精灵都空闲时再玩' : '在小屋里来回传一次纸团'}
     disabled={round ? !playing : !ready}
     onClick={() => round ? dispatch({ type: 'drop', id: round.id }) : start()}>
     <i aria-hidden="true" />{message}
-  </button>
-  const ball = playing && phase && <PaperBall phase={phase} />
+  </button></>
+  const ball = playing && !lost && phase && round && <PaperBall phase={phase} participants={round.participants} />
   return { button, ball, cue }
 }

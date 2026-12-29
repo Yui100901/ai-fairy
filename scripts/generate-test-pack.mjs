@@ -1,5 +1,6 @@
-// Deterministic fixtures generated outside the repository. Default: A20 AboutMe.
-// node scripts/generate-test-pack.mjs [--fairy [--lines]] [existing-output-directory]
+// Deterministic fixtures generated outside the repository. Native v2 by default.
+// node scripts/generate-test-pack.mjs [--minimal | --full | --aboutme] [directory]
+// --lines, --persona and --behavior can be combined independently.
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,15 +9,22 @@ import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
 
 const { values, positionals } = parseArgs({
-  options: { fairy: { type: 'boolean' }, lines: { type: 'boolean' } }, allowPositionals: true,
+  options: Object.fromEntries(['minimal', 'full', 'fairy', 'aboutme', 'lines', 'persona', 'behavior']
+    .map(key => [key, { type: 'boolean' }])),
+  allowPositionals: true,
 })
-if (values.lines && !values.fairy) throw Error('台词示例需要同时指定 --fairy')
+const modules = ['lines', 'persona', 'behavior']
+if (values.full) for (const key of modules) values[key] = true
+if (values.aboutme && (values.minimal || values.fairy || modules.some(key => values[key]))) {
+  throw Error('AboutMe 示例不接受原生选项')
+}
+if (values.full && values.minimal) throw Error('最小与完整示例只能选一个')
 if (positionals.length > 1) throw Error('仅支持一个输出目录')
 const project = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'))
 const parent = realpathSync(positionals[0] ?? tmpdir())
 const rel = relative(project, parent)
 if (!isAbsolute(rel) && rel.split(sep)[0] !== '..') throw Error('请选择仓库外的临时目录')
-const folder = mkdtempSync(join(parent, values.fairy ? 'fairy-mixed-' : 'fairy-12fps-'))
+const folder = mkdtempSync(join(parent, values.aboutme ? 'fairy-12fps-' : 'fairy-v2-'))
 
 function uint(n) { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b }
 function chunk(name, payload) {
@@ -39,13 +47,17 @@ function png(file, width, height, pixel) {
 }
 
 const spritesheet = { frameWidth: 256, frameHeight: 256, rows: 3, columns: 4, frameCount: 12, fps: 12 }
-png('sheet.png', 1024, 768, (x, y) => {
+if (!values.minimal) png('sheet.png', 1024, 768, (x, y) => {
   const frame = (y >> 8) * 4 + (x >> 8)
   const dx = (x % 256) - 128, dy = (y % 256) - 128 - Math.round(18 * Math.sin(frame * Math.PI / 6))
   return dx * dx + dy * dy < 96 ** 2 ? 0x43bda1ff : 0
 })
 
-if (values.fairy) {
+function writeJSON(file, data) {
+  writeFileSync(join(folder, file), JSON.stringify(data, null, 2) + '\n')
+}
+
+if (!values.aboutme) {
   png('portrait.png', 256, 256, (x, y) => {
     const dx = Math.abs(x - 128), dy = y - 128
     if (dx * dx + dy * dy >= 96 ** 2) return 0
@@ -54,8 +66,16 @@ if (values.fairy) {
     if ((dx - 50) ** 2 + (dy - 8) ** 2 < 12 ** 2) return 0xff8d74ff
     return 0xffd479ff
   })
-  writeFileSync(join(folder, 'fairy.json'), JSON.stringify({
-    schemaVersion: 1, name: 'AI Fairy 混合动作示例', poster: 'portrait.png',
+  const manifest = { format: 'ai-fairy', schemaVersion: 2, name: '泡泡', appearance: 'appearance.json' }
+  if (values.full) Object.assign(manifest, {
+    author: 'AI Fairy', license: 'CC0', description: '可离线测试的混合动作示例',
+  })
+  for (const key of modules) if (values[key]) manifest[key] = key + '.json'
+  writeJSON('manifest.json', manifest)
+  writeJSON('appearance.json', values.minimal ? {
+    assets: { rest: { type: 'image', src: 'portrait.png' } }, actions: { idle: ['rest'] },
+  } : {
+    poster: 'portrait.png',
     regions: [
       { id: 'head', x: 0.23, y: 0.2, width: 0.54, height: 0.3 },
       { id: 'body', x: 0.23, y: 0.5, width: 0.54, height: 0.3 },
@@ -65,7 +85,7 @@ if (values.fairy) {
       portrait: { type: 'image', src: 'portrait.png' },
     },
     actions: { idle: ['bounce', 'portrait'], happy: ['portrait', 'bounce'], touched: ['portrait'] },
-  }, null, 2))
+  })
 } else {
   writeFileSync(join(folder, 'manifest.json'), JSON.stringify({
     name: 'AI Fairy 12 fps', idleAnimationId: 'rest',
@@ -91,8 +111,7 @@ if (values.lines) {
   const line = (id, scene, text, extra = {}) => ({
     id, scene, text, priority: 10, weight: 1, cooldown: 0, voice: 'silent', ...extra,
   })
-  writeFileSync(join(folder, 'fairy.lines.json'), JSON.stringify({
-    schemaVersion: 1,
+  writeJSON('lines.json', {
     name: '泡泡的问候',
     lines: [
       line('hello', 'summon', '我来啦，今天一起做什么？', { action: 'happy', voice: 'audio', audio: 'sample.wav' }),
@@ -103,6 +122,14 @@ if (values.lines) {
       line('game', 'play', '我接住了！'),
       line('home', 'land', '安全落地！'),
     ],
-  }, null, 2))
+  })
 }
+if (values.persona) writeJSON('persona.json', {
+  address: '朋友', relationship: '一起看云的伙伴', personality: '好奇、活泼',
+  style: '简短自然', boundaries: '不用命令语气', instructions: '喜欢观察天气',
+  examples: '窗外有朵云像棉花糖。',
+})
+if (values.behavior) writeJSON('behavior.json', {
+  events: { head: { action: 'touched', ...(values.lines && { lineIds: ['head-a', 'head-b'] }) } },
+})
 console.log(folder)

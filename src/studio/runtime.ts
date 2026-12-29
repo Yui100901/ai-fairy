@@ -3,14 +3,15 @@ import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import type { Speech } from '../voice/speech'
 import type { TtsConfig } from '../voice/tts'
-import { bookId, defaultDialogue, type Library, type Scene, type Studio, type StudioApi } from './model'
-import { lineChannel, linePicker, sceneAction, type Cue, type WindowCue } from './scenes'
+import { bookId, defaultDialogue, type Behavior, type Library, type Scene, type Studio, type StudioApi } from './model'
+import { lineChannel, resolveBehavior, sceneHistory, type Cue, type WindowCue } from './scenes'
 
 export { actionPose, sceneAction } from './scenes'
 
 interface Options {
   api?: StudioApi
   studio: Studio
+  presets?: Record<string, Behavior | undefined>
   pets: Profile[]
   open: PetId[]
   speech: Speech
@@ -24,11 +25,13 @@ type Cues = Partial<Record<PetId, Cue>>
 interface Slot {
   key: string
   pet: Profile
-  api: StudioApi
-  libraryId: string
+  api?: StudioApi
+  libraryId?: string
   book?: Promise<Library | null>
+  readFailed?: boolean
   idleMs: number
-  pick: ReturnType<typeof linePicker>
+  behavior: ReturnType<typeof resolveBehavior>
+  history: ReturnType<typeof sceneHistory>
   blocked: boolean
   bus?: BroadcastChannel
   turn: number
@@ -40,7 +43,7 @@ interface Slot {
 function scheduler(report: (cues: Cues) => void) {
   const slots = new Map<PetId, Slot>()
   const summoned = new Set<PetId>()
-  const histories = new Map<string, Slot['pick']>()
+  const histories = new Map<PetId, { key: string; history: Slot['history'] }>()
   let context: Options
 
   function publish() {
@@ -76,43 +79,51 @@ function scheduler(report: (cues: Cues) => void) {
     window.clearTimeout(slot.idle)
     if (slot.blocked || !slot.idleMs) return
     slot.idle = window.setTimeout(() => {
-      if (context.busy || slot.cue || context.speech.phase !== 'idle') schedule(slot)
+      if (context.busy || slot.cue || context.speech.phase !== 'idle' ||
+        !slot.history.ready('idle', slot.behavior.event('idle'))) schedule(slot)
       else void show(slot, 'idle')
     }, slot.idleMs)
   }
 
   async function show(slot: Slot, scene: Scene, member = 0) {
-    if (context.busy || document.hidden || slot.blocked) return
+    const rule = slot.behavior.event(scene)
+    if (context.busy || document.hidden || slot.blocked || !slot.history.ready(scene, rule)) return
+    if (scene === 'idle' && !slot.idleMs) return
     stop(slot)
     schedule(slot)
     const turn = slot.turn
     const started = Date.now()
     const { api, libraryId, pet } = slot
-    let book: Library | null
-    try {
-      slot.book ??= api.loadBook(libraryId)
-      book = await slot.book
-    } catch {
-      // A missing library leaves the built-in interaction intact. Let an
-      // explicit future gesture retry without repeatedly polling a bad file.
-      slot.book = undefined
-      if (slot.turn === turn) window.clearTimeout(slot.idle)
-      return
+    let book: Library | null = null
+    if (libraryId && api && !(scene === 'idle' && slot.readFailed)) {
+      try {
+        slot.book ??= api.loadBook(libraryId)
+        book = await slot.book
+        slot.readFailed = false
+      } catch {
+        // Explicit gestures can retry a failed read. Never poll a broken file
+        // on idle, and keep local action overrides available without a book.
+        slot.book = undefined
+        slot.readFailed = true
+      }
     }
     if (slot.turn !== turn || document.hidden || context.busy || Date.now() - started > 3000) return
-    if (book?.id !== libraryId || !book.lines.some(line => line.scene === 'idle')) {
+    const lines = book && book.id === libraryId ? book.lines : []
+    if (!lines.some(line => line.scene === 'idle') && !slot.behavior.event('idle').action) {
       window.clearTimeout(slot.idle)
       slot.idleMs = 0
     }
-    if (book?.id !== libraryId) return
-    const line = slot.pick(book.lines, scene)
-    if (!line) return
-    const duration = Math.min(12_000, Math.max(3500, [...line.text].length * 180))
-    slot.cue = { message: line.text, action: line.action ?? sceneAction[scene], member, expires: Date.now() + duration }
+    const chosen = slot.history.choose(lines, scene, rule)
+    if (!chosen) return
+    const { line, message, action } = chosen
+    const duration = Math.min(12_000, Math.max(3500, [...message].length * 180))
+    slot.cue = { message, action, member, expires: Date.now() + duration }
     slot.expiry = window.setTimeout(() => dismiss(slot), duration)
     publish()
     slot.bus?.postMessage({ type: 'show', ...slot.cue })
-    context.speech.line(pet, libraryId, line, token => api.readAudio(token), slot.cue.expires)
+    if (line && api && libraryId) {
+      context.speech.line(pet, libraryId, line, token => api.readAudio(token), slot.cue.expires)
+    }
   }
 
   function connect(slot: Slot) {
@@ -136,7 +147,10 @@ function scheduler(report: (cues: Cues) => void) {
       } else if (data?.type === 'gesture' && ['head', 'play', 'land'].includes(data.scene) &&
         Number.isSafeInteger(data.member) && data.member >= 0 && data.member < 64) {
         // Selecting a shortcut or landing ends the menu/drag lock.
-        slot.blocked = false
+        if (slot.blocked) {
+          slot.blocked = false
+          schedule(slot)
+        }
         void show(slot, data.scene, data.member)
       }
     }
@@ -146,30 +160,38 @@ function scheduler(report: (cues: Cues) => void) {
   function configure(next: Options) {
     context = next
     const { api, open, busy, studio, pets, tts, muted, blocked } = next
-    for (const id of summoned) if (!open.includes(id)) summoned.delete(id)
-    for (const [id, slot] of slots) if (!pets.some(p => p.id === id)) dispose(slot)
+    const active = new Set(pets.filter(p => p.enabled).map(p => p.id))
+    for (const id of summoned) if (!active.has(id) || !open.includes(id)) summoned.delete(id)
+    for (const id of histories.keys()) if (!active.has(id)) histories.delete(id)
+    for (const [id, slot] of slots) if (!active.has(id)) dispose(slot)
     for (const pet of pets) {
       const { id, revision } = pet
+      if (!active.has(id)) continue
       const visible = open.includes(id)
       const summon = visible && !busy && !summoned.has(id)
       if (summon) summoned.add(id)
       const dialogue = pet.dialogue ?? defaultDialogue()
       const libraryId = bookId({ ...pet, dialogue }, studio)
+      const preset = pet.packId ? next.presets?.[pet.packId] : undefined
       const key = JSON.stringify([visible, revision, pet.generation, pet.appearance, pet.packId,
-        dialogue, libraryId, pet.grant, tts.revision])
+        dialogue, libraryId, pet.grant, tts.revision, pet.behavior, preset])
       const old = slots.get(id)
-      if (!api || !libraryId || muted || blocked?.includes(id) || document.hidden) {
+      if ((!libraryId && !pet.behavior && !preset) || muted || blocked?.includes(id) || document.hidden) {
         if (old) dispose(old)
         continue
       }
       let slot = old
       if (!slot || key !== slot.key || api !== slot.api) {
         if (old) dispose(old)
-        const history = id + '/' + libraryId
-        const pick = histories.get(history) ?? linePicker()
-        histories.set(history, pick)
-        slot = { key, pet, api, libraryId, pick, idleMs: visible ? dialogue.idleSeconds * 1000 : 0,
-          turn: 0, blocked: false }
+        const source = JSON.stringify([pet.packId, libraryId])
+        const prior = histories.get(id)
+        const history = prior?.key === source ? prior.history : sceneHistory()
+        histories.set(id, { key: source, history })
+        const behavior = resolveBehavior(pet.behavior, preset, dialogue.idleSeconds)
+        const idle = behavior.event('idle')
+        const idleMs = visible && idle.enabled && ((api && libraryId) || idle.action)
+          ? behavior.idleSeconds * 1000 : 0
+        slot = { key, pet, api, libraryId, history, behavior, idleMs, turn: 0, blocked: false }
         slots.set(id, slot)
         if (visible) connect(slot)
         schedule(slot)

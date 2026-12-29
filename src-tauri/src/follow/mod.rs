@@ -5,7 +5,7 @@ mod presence;
 mod tests;
 
 use crate::{
-    core::{Mode, PetId, Profiles},
+    core::{Mode, PetId, Profiles, Provider},
     desktop,
 };
 use install::Installs;
@@ -21,7 +21,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Notify;
 
-type Binding = (PetId, Mode, PetId);
+type Binding = (PetId, Mode, Provider);
 type Presence = BTreeMap<&'static str, bool>;
 
 #[derive(Default)]
@@ -132,11 +132,14 @@ pub async fn set_follow_quiet(window: WebviewWindow, enabled: bool) -> Result<Sn
 #[tauri::command]
 pub(crate) async fn set_follow_executable(
     window: WebviewWindow,
-    app_id: PetId,
+    app_id: Provider,
     clear: bool,
 ) -> Result<Snapshot, String> {
     main_only(&window)?;
     let app = window.app_handle().clone();
+    if app_id == Provider::Unbound {
+        return Err("请先选择跟随程序".into());
+    }
     // A file dialog must not hold the window mutation gate or halt polling.
     let chosen = if clear {
         None
@@ -167,6 +170,7 @@ pub(crate) async fn set_follow_executable(
     let dir = app
         .path()
         .app_local_data_dir()
+        .map(|dir| dir.join("v7"))
         .map_err(|_| "配置目录不可用")?;
     let next = async_runtime::spawn_blocking(move || -> Result<Installs, String> {
         next.update(app_id, chosen.as_deref())?;
@@ -191,6 +195,16 @@ pub fn refresh(app: &AppHandle) {
     }
 }
 
+// Drop disabled pets immediately, even if they are re-enabled before the
+// background presence scan finishes.
+pub(crate) fn rebind(app: &AppHandle) {
+    if let Some(service) = app.try_state::<Service>() {
+        let bindings = app.state::<Profiles>().bindings();
+        service.lock().policy.bind(&bindings);
+        service.wake.notify_one();
+    }
+}
+
 pub fn manual(app: &AppHandle, id: &str, visible: bool) {
     if let Some(service) = app.try_state::<Service>() {
         // A newly enabled pet may be summoned before the first process sample.
@@ -202,14 +216,14 @@ pub fn manual(app: &AppHandle, id: &str, visible: bool) {
     }
 }
 
-pub fn tray_all(app: &AppHandle, visible: bool, failed: &[&str]) {
+pub fn tray_all(app: &AppHandle, visible: bool, failed: &[PetId]) {
     if let Some(service) = app.try_state::<Service>() {
         let bindings = app.state::<Profiles>().bindings();
         let mut state = service.lock();
         state.policy.bind(&bindings);
         state.policy.tray_all(visible);
         for id in failed {
-            state.policy.applied(id, !visible);
+            state.policy.applied(id.as_str(), !visible);
         }
         service.wake.notify_one();
     }
@@ -260,8 +274,8 @@ async fn poll(app: &AppHandle) -> Option<Instant> {
         (updates, changed, state.policy.next_departure(now))
     };
     for (id, visible) in updates {
-        if desktop::apply_visibility(app, id, visible).is_ok() {
-            service.lock().policy.applied(id, visible);
+        if desktop::apply_visibility(app, &id, visible).is_ok() {
+            service.lock().policy.applied(&id, visible);
         }
     }
     if changed {
@@ -273,7 +287,7 @@ async fn poll(app: &AppHandle) -> Option<Instant> {
 pub fn setup(app: &AppHandle) {
     let service = Service::default();
     if let Ok(dir) = app.path().app_local_data_dir() {
-        service.lock().installs = Installs::load(&dir);
+        service.lock().installs = Installs::load(&dir.join("v7"));
     }
     service
         .lock()

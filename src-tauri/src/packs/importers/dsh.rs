@@ -155,6 +155,15 @@ pub(super) fn load(source: &Path, pack: &mut PackSpec) -> Result<(), String> {
     pack.display_name = text(prefix);
     info(pack, &data);
     let groups = pools(&data["animations"])?;
+    if data["animations"]["sleep"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|item| item.get("start").is_some() || item.get("end").is_some())
+    {
+        pack.warnings
+            .push("睡眠动作只保留循环片段，已跳过入睡与唤醒过渡。".into());
+    }
     let dir = child(root, &format!("{prefix}-animation")).map_err(|e| format!("{CONFIG} {e}"))?;
     super::media::scan(&dir)?;
     let available = files(&dir)?;

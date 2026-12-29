@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { Snapshot } from '../../../profiles/model'
+import { petLabel, type Snapshot } from '../../../profiles/model'
 import { affected, chatFailure, type ChatEdit, type ChatStatus, type ModelSettings } from './model'
 
 export function Commit({ settings, edit, label, disabled, saved, lock }: {
@@ -42,7 +42,7 @@ export function Commit({ settings, edit, label, disabled, saved, lock }: {
     {confirming && <div className="model-review" role="status">
       {changes.length ? <>
         <strong>将中断会话并清除原授权</strong>
-        <p>{changes.map(p => p.name + (review.state?.busy.includes(p.id) ? '（正在回复）' : '')).join('、')}</p>
+        <p>{changes.map(p => petLabel(p, snapshot.pets) + (review.state?.busy.includes(p.id) ? '（正在回复）' : '')).join('、')}</p>
         <p>旧草稿与历史不会转交。直连目标需要重新授权。</p>
       </> : '本次操作不影响已有会话。'}
     </div>}

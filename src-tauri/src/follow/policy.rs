@@ -57,20 +57,20 @@ impl Pet {
 
 #[derive(Default)]
 pub(super) struct Policy {
-    pets: BTreeMap<&'static str, Pet>,
+    pets: BTreeMap<String, Pet>,
     hide_all: bool,
     previous: Sample,
 }
 
 impl Policy {
     pub(super) fn bind(&mut self, bindings: &[Binding]) {
-        self.pets
-            .retain(|id, _| bindings.iter().any(|(key, _, _)| key.as_str() == *id));
+        let mut remaining = std::mem::take(&mut self.pets);
         for &(id, mode, source) in bindings {
-            self.pets
-                .entry(id.as_str())
-                .or_default()
-                .bind(mode, source.as_str());
+            let (key, mut state) = remaining
+                .remove_entry(id.as_str())
+                .unwrap_or_else(|| (id.as_str().to_owned(), Pet::default()));
+            state.bind(mode, source.as_str());
+            self.pets.insert(key, state);
         }
     }
 
@@ -130,10 +130,10 @@ impl Policy {
         fullscreen: bool,
         now: Instant,
         busy: impl Fn(&str) -> bool,
-    ) -> (Presence, Vec<(&'static str, bool)>) {
+    ) -> (Presence, Vec<(String, bool)>) {
         let running = sample.as_ref().map(Sample::presence).unwrap_or_default();
         let mut changes = Vec::new();
-        for (&id, pet) in &mut self.pets {
+        for (id, pet) in &mut self.pets {
             if let Some((Mode::Follow, source)) = pet.source {
                 let restarted = sample
                     .as_ref()
@@ -142,7 +142,7 @@ impl Policy {
             }
             let show = pet.desired && !fullscreen && !self.hide_all;
             if show != pet.visible {
-                changes.push((id, show));
+                changes.push((id.clone(), show));
             }
         }
         // Failed scans carry no evidence of a stop or restart.

@@ -81,9 +81,7 @@ impl QuotaAdapter {
     async fn available(self, window: &WebviewWindow, profiles: &Profiles) -> Result<bool, Fault> {
         match self {
             Self::Runtime(runtime) => {
-                if runtime == Runtime::Dsh
-                    && !(profiles.dsh_enabled() && profiles.dsh_balance_enabled())
-                {
+                if runtime == Runtime::Dsh && profiles.dsh_balance_owners().is_empty() {
                     return Ok(false);
                 }
                 Ok(locations::options(locations::dir(window)?, runtime)
@@ -121,11 +119,15 @@ impl QuotaAdapter {
         window: &WebviewWindow,
         processes: &Processes,
         watch_id: Option<u32>,
+        pet_id: Option<&str>,
     ) -> Result<Snapshot, ReadError> {
+        if pet_id.is_some() && self != Self::Runtime(Runtime::Dsh) {
+            return Err(Fault::Restricted.into());
+        }
         let _guard = self.gate().try_lock().map_err(|_| Fault::Busy)?;
         let plan = match self {
             Self::Runtime(runtime) => {
-                return runtime::read(window, processes, runtime, watch_id).await
+                return runtime::read(window, processes, runtime, watch_id, pet_id).await
             }
             Self::Plan(plan) => plan,
         };
@@ -174,9 +176,12 @@ pub(crate) async fn read_quota(
     processes: State<'_, Processes>,
     runtime: QuotaAdapter,
     watch_id: Option<u32>,
+    pet_id: Option<String>,
 ) -> Result<Snapshot, ReadError> {
     main_only(window.label())?;
-    runtime.read(&window, &processes, watch_id).await
+    runtime
+        .read(&window, &processes, watch_id, pet_id.as_deref())
+        .await
 }
 
 #[cfg(test)]

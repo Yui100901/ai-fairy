@@ -58,7 +58,6 @@ fn candidates_share_files_across_actions_but_preserve_layout_timing_and_order() 
     };
     let info = normalize(spec, "id".into(), dir.path()).unwrap();
     assert_eq!(info.schema_version, 2);
-    assert!(!info.legacy);
     assert_eq!(info.actions["idle"], [0, 1]);
     assert_eq!(info.actions["happy"], [2, 1, 0]);
     assert_eq!(info.assets.len(), 3);

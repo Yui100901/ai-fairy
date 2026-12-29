@@ -1,11 +1,12 @@
-//! Rebuild the public fairy.json format exclusively from the installed copy.
+//! Rebuild the public manifest.json format exclusively from the installed copy.
 //! No source paths, profile data, private manifest or directory walk is needed.
 use super::{
     bytes, child, decode, importers,
     model::{Asset, Info},
     not_link,
     playback::checked_media,
-    webm, Kind, Packs, BROKEN, BUSY, EXPIRED, FRAME_BYTES, MAX_JSON, PER_STRIP, STORAGE,
+    webm, Kind, Packs, PublicModules, BROKEN, BUSY, EXPIRED, FRAME_BYTES, MAX_JSON, PER_STRIP,
+    STORAGE,
 };
 use image::{imageops, GenericImageView, RgbaImage};
 use serde_json::{json, Value};
@@ -142,42 +143,59 @@ impl Writer<'_> {
         Ok(item)
     }
 
-    fn write(&mut self, dir: &Path, info: &Info) -> Result<(), String> {
+    fn json(&mut self, file: &str, value: impl serde::Serialize) -> Result<Value, String> {
+        let data = serde_json::to_vec_pretty(&value).map_err(|_| WRITE)?;
+        if data.len() as u64 > MAX_JSON {
+            return Err(format!("{file} 导出清单超过 1 MiB。"));
+        }
+        self.put(file.into(), &data)
+    }
+
+    fn write(
+        &mut self,
+        dir: &Path,
+        info: &Info,
+        has_lines: bool,
+        modules: PublicModules,
+    ) -> Result<(), String> {
         let mut manifest = json!({
-            "schemaVersion": 1, "name": info.display_name, "regions": info.regions,
-            "assets": {}, "actions": {}
+            "format":"ai-fairy", "schemaVersion": 2, "name": info.display_name,
         });
+        if let Some(description) = &info.description {
+            manifest["description"] = json!(description);
+        }
         if let Some(fields) = &info.credits {
             for (key, value) in ["author", "license", "attribution"].into_iter().zip(fields) {
                 if !value.is_empty() {
                     manifest[key] = json!(value);
                 }
             }
-        } else if !info.attribution.is_empty() && info.attribution != "未提供授权说明" {
-            // Old imports have a single display label. Never guess a license
-            // or silently truncate it to meet the v1 field length limit.
-            if info.attribution.chars().count() > 96 {
-                return Err("旧副本的合并署名超过 96 个字符，请重新导入原包后再导出。".into());
-            }
-            manifest["attribution"] = json!(info.attribution);
+        }
+        let mut appearance = json!({"assets":{}, "actions":{}});
+        if !info.regions.is_empty() {
+            appearance["regions"] = json!(info.regions);
         }
         if let Some(file) = &info.poster {
-            manifest["poster"] = self.still(dir, file, "poster.png".into())?;
+            appearance["poster"] = self.still(dir, file, "poster.png".into())?;
         }
         let key = |id: &u16| format!("a{id}");
         for (id, asset) in &info.assets {
-            manifest["assets"][key(id)] = self.asset(dir, *id, asset)?;
+            appearance["assets"][key(id)] = self.asset(dir, *id, asset)?;
         }
         for (action, pool) in &info.actions {
-            manifest["actions"][action] = json!(pool.iter().map(key).collect::<Vec<_>>());
+            appearance["actions"][action] = json!(pool.iter().map(key).collect::<Vec<_>>());
         }
-        let data = serde_json::to_vec_pretty(&manifest).map_err(|_| WRITE)?;
-        if data.len() as u64 > MAX_JSON {
-            return Err("导出清单超过 1 MiB。".into());
+        manifest["appearance"] = self.json("appearance.json", appearance)?;
+        if has_lines {
+            manifest["lines"] = json!(super::lines::SIDECAR);
         }
-        fs::File::create_new(self.root.join("fairy.json"))
-            .and_then(|mut file| file.write_all(&data))
-            .map_err(|_| WRITE)?;
+        if let Some(persona) = modules.persona {
+            manifest["persona"] = self.json("persona.json", persona)?;
+        }
+        if let Some(behavior) = modules.behavior {
+            manifest["behavior"] = self.json("behavior.json", behavior)?;
+        }
+        self.json("manifest.json", manifest)?;
         Ok(())
     }
 }
@@ -188,11 +206,22 @@ impl Packs {
         self.export_with(id, destination, None)
     }
 
+    #[cfg(test)]
     pub(super) fn export_with(
         &self,
         id: &str,
         destination: &Path,
         library_id: Option<&str>,
+    ) -> Result<String, String> {
+        self.export_modules(id, destination, library_id, None)
+    }
+
+    pub(super) fn export_modules(
+        &self,
+        id: &str,
+        destination: &Path,
+        library_id: Option<&str>,
+        modules: Option<PublicModules>,
     ) -> Result<String, String> {
         // Never hold a lock while the user is choosing a directory. Pin the
         // installed files against removal or rename only during conversion.
@@ -204,18 +233,36 @@ impl Packs {
         let dir = child(&self.dir, id)?;
         self.publish(destination, &info.display_name, |root| {
             let mut writer = Writer { root, used: 0 };
-            writer.write(&dir, &info)?;
+            let modules = modules.unwrap_or_else(|| PublicModules {
+                persona: info.persona.clone(),
+                behavior: info.behavior.clone(),
+            });
             let selected = match library_id {
                 Some("none") => None,
                 None => info.lines.as_ref().map(|_| id),
                 Some(key) => Some(key),
             };
-            if let Some(key) = selected {
-                let book = self.book(key)?.ok_or("所选台词库不存在。")?;
+            // Reject invalid author fields and crossed library references before
+            // any user-provided text reaches the destination, even in staging.
+            let library = if let Some(key) = selected {
+                Some((key, self.book(key)?.ok_or("所选台词库不存在。")?))
+            } else {
+                None
+            };
+            if let Some(persona) = &modules.persona {
+                persona.validate()?;
+            }
+            if let Some(behavior) = &modules.behavior {
+                behavior.check_lines(library.as_ref().map(|(_, book)| book))?;
+            }
+            writer.write(&dir, &info, library.is_some(), modules)?;
+            if let Some((key, book)) = library {
                 self.write_library(key, book, root, &mut writer.used)?;
             }
             // Run the actual reader on the full package before publishing.
-            importers::load(Kind::Native, root)?;
+            let spec = importers::load(Kind::Native, root)?;
+            let scratch = tempfile::tempdir().map_err(|_| WRITE)?;
+            super::normalize::normalize(spec, id.into(), scratch.path())?.validate(id)?;
             Ok(())
         })
     }
@@ -266,20 +313,25 @@ impl Packs {
             format!("AI-Fairy-{label}-")
         };
         let folder = tempfile::Builder::new()
-            .prefix(&prefix)
+            .prefix(".fairy-stage-")
             .tempdir_in(destination)
             .map_err(|_| WRITE)?;
-        let name = folder
+        let suffix = folder
             .path()
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or(WRITE)?
-            .to_owned();
+            .and_then(|s| s.strip_prefix(".fairy-stage-"))
+            .ok_or(WRITE)?;
+        let name = format!("{prefix}{suffix}");
         write(folder.path())?;
         if self.exiting.load(Ordering::Acquire) {
             return Err(EXPIRED.into());
         }
-        let _ = folder.keep();
+        let target = destination.join(&name);
+        if target.try_exists().map_err(|_| WRITE)? {
+            return Err(WRITE.into());
+        }
+        fs::rename(folder.path(), target).map_err(|_| WRITE)?;
         Ok(name)
     }
 }

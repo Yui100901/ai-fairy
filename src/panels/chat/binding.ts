@@ -1,4 +1,4 @@
-import type { PetId } from '../../preview/model'
+import type { PetId, Provider } from '../../preview/model'
 import type { Profile } from '../../profiles/model'
 
 export interface ChatParams {
@@ -25,7 +25,7 @@ export interface ChatService extends ChatParams {
 // The official generation here tracks the runtime, not the per-chat generation.
 export type EffectiveChat =
   | { kind: 'off' }
-  | { kind: 'official'; runtime: PetId; generation: number }
+  | { kind: 'official'; runtime: Provider; generation: number }
   | { kind: 'missing'; serviceId: string | null }
   | { kind: 'direct'; serviceId: string; revision: number; model: string; enabled: boolean } & ChatParams
 
@@ -64,7 +64,7 @@ export type ResolvedChat = Pick<ChatBinding, 'generation' | 'personaRevision' | 
   error?: string
 } & (
   | { kind: 'off' }
-  | { kind: 'official'; runtime: PetId; accountRef: string | null }
+  | { kind: 'official'; runtime: Provider; accountRef: string | null }
   | {
       kind: 'direct'
       serviceId: string | null
@@ -85,10 +85,12 @@ export function resolveChat(config: ChatConfig | undefined, pet: Profile): Resol
   const binding = pet.chat ?? { ...defaultBinding(), generation: pet.generation }
   const { generation, personaRevision, memoryRevision } = binding
   const owner = { petId: pet.id, generation, personaRevision, memoryRevision }
-  const disabled = pet.id === 'dsh' && !pet.dshEnabled ? '请先启用小鲸' : undefined
+  const disabled = pet.enabled === false ? '请先启用这只精灵' : undefined
   if (binding.mode === 'off') return { ...owner, kind: 'off', error: '已关闭本只精灵的聊天' }
   if (binding.mode === 'official') {
-    return { ...owner, kind: 'official', runtime: pet.runtime, accountRef: pet.accountRef, error: disabled }
+    return { ...owner, kind: 'official', runtime: pet.runtime, accountRef: pet.accountRef,
+      error: disabled ?? (pet.runtime === 'unbound' ? '请先绑定官方程序或选择直连模型'
+        : pet.runtime === 'dsh' && !pet.dshEnabled ? '请先启用 DSH' : undefined) }
   }
 
   const inherit = binding.mode === 'inherit'

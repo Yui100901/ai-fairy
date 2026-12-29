@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
-import { Preview, type Pack } from './Preview'
+import { Preview, type Pack, type PublicModules } from './Preview'
 import './wardrobe.css'
 
 interface Installed extends Pack {
@@ -8,6 +8,7 @@ interface Installed extends Pack {
   protection: 'active' | 'previous' | 'studio' | 'unavailable' | null
   canRemove: boolean
   lastUsedAt: number | null
+  defaultLibraryId?: string | null
 }
 
 interface Draft extends Pack {
@@ -124,6 +125,46 @@ function Rename({ original, save, cancel }: {
       <button type="button" onClick={cancel}>取消重命名</button>
     </div>
   </>
+}
+
+function Sharing({ pack, save }: {
+  pack: Installed
+  save: (libraryId: string, modules: PublicModules) => void
+}) {
+  const original = pack.lineCount ? pack.packId : 'none'
+  const custom = pack.defaultLibraryId
+  const [libraryId, setLibrary] = useState(original)
+  const [persona, setPersona] = useState(!!pack.persona)
+  const [behavior, setBehavior] = useState(!!pack.behavior)
+  const conflict = behavior && libraryId === 'none' &&
+    Object.values(pack.behavior?.events ?? {}).some(rule => rule.lineIds?.length)
+  const modules: PublicModules = {}
+  if (persona && pack.persona) modules.persona = pack.persona
+  if (behavior && pack.behavior) modules.behavior = pack.behavior
+  return <div role="group" aria-label="分享内容">
+    {(pack.lineCount || (custom && custom !== 'none')) && <label className="wardrobe-list">分享台词与语音
+      <select value={libraryId} onChange={e => setLibrary(e.target.value)}>
+        <option value="none">不含台词</option>
+        {pack.lineCount && <option value={pack.packId}>原配库 · {pack.lineCount} 句</option>}
+        {custom && custom !== original && custom !== 'none' && <option value={custom}>本地指定的默认库</option>}
+      </select>
+    </label>}
+    <div className="wardrobe-actions">
+      {pack.persona && <label className="wardrobe-audio">
+        <input type="checkbox" checked={persona} onChange={e => setPersona(e.target.checked)} />公开人设
+      </label>}
+      {pack.behavior && <label className="wardrobe-audio">
+        <input type="checkbox" checked={behavior} onChange={e => setBehavior(e.target.checked)} />作者行为
+      </label>}
+    </div>
+    <p>新建子文件夹，写入 manifest.json、appearance.json 与本地副本的素材
+      {libraryId !== 'none' && '、lines.json 与引用的语音'}
+      {persona && '、persona.json'}{behavior && '、behavior.json'}。不含精灵私有设置、模型和记忆。</p>
+    {conflict && <p role="alert">作者行为引用了台词，请选择匹配的库或取消分享行为。</p>}
+    <div className="wardrobe-actions">
+      <button type="button" disabled={conflict} onClick={() => save(libraryId, modules)}>导出角色包</button>
+    </div>
+  </div>
 }
 
 export function Wardrobe(props: Props) {
@@ -265,9 +306,9 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
     })
   }
 
-  function exportPack(item: Installed) {
+  function exportPack(item: Installed, libraryId: string, modules: PublicModules) {
     void run(async () => {
-      const folder = await invoke<string | null>('export_pack', { packId: item.packId })
+      const folder = await invoke<string | null>('export_pack', { packId: item.packId, libraryId, modules })
       if (alive.current) setNotice(folder === null ? '已取消导出。' : '已导出到新文件夹“' + folder + '”。')
     })
   }
@@ -283,7 +324,7 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
           <strong>本地形象</strong>
           {!draft && (
             <div className="wardrobe-import">
-              <button type="button" onClick={() => pick('native')}>选择 fairy.json</button>
+              <button type="button" onClick={() => pick('native')}>选择 manifest.json</button>
               <button type="button" onClick={() => pick('folder')}>选择文件夹</button>
               <button type="button" onClick={() => pick('image')}>选择图片</button>
               <button type="button" onClick={() => pick('dsh')}>选择视频配置</button>
@@ -292,7 +333,7 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
         </div>
         {loaded && packs.length > 0 && <p>{packs.length} 个本地副本 · 已用 {displaySize(used)}</p>}
         {!draft && <>
-          <p>可选择 AI精灵原生包 fairy.json 或包所在目录。文件夹优先识别原生包，也支持 CrossPet、AboutMe 和 dsh-pet。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
+          <p>可选择 manifest.json 或包所在目录。也可转换旧包 fairy.json、CrossPet、AboutMe 和 dsh-pet。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
           {packs.length > 0 &&
             <label className="wardrobe-list">已导入
               <select value={current?.packId ?? ''} onChange={event => select(event.target.value || null)}>
@@ -306,8 +347,8 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
         {draft ? <>
           {blocked && <Cleanup key={draft.packId} items={removable} bytes={needed} full={full} remove={remove} />}
           <div className="wardrobe-actions">
-            {draft.duplicate && <button type="button" disabled={!loaded || blocked}
-              onClick={() => finish(draft, 'keep')}>保留两份</button>}
+            <button type="button" disabled={!loaded || blocked}
+              onClick={() => finish(draft, 'keep')}>{draft.duplicate ? '保留两份' : '仅安装'}</button>
             <button type="button" className="primary" disabled={!loaded || blocked}
               onClick={() => finish(draft, 'wear')}>{draft.duplicate ? '用新版换装' : '导入并选用'}</button>
             <button type="button" onClick={() => finish(draft, 'cancel')}>取消导入</button>
@@ -325,13 +366,11 @@ function LocalWardrobe({ packId, choose, onBusy, onRenaming, onListed, onRemoved
               {packId !== current.packId &&
                 <button type="button" className="primary" onClick={() => choose(current.packId)}>选用此形象</button>}
               <button type="button" onClick={() => select(current.packId, 'rename')}>重命名</button>
-              <button type="button" onClick={() => exportPack(current)}>导出角色包</button>
               {!current.inUse && current.canRemove && packId !== current.packId &&
                 <button type="button" className="remove" onClick={() => select(current.packId, 'remove')}>移除副本</button>}
             </>}
           </div>
-          {!confirm && <p>导出时选择目录，程序会新建子文件夹，写入 fairy.json 和本地副本的素材。如有默认台词库，也会带上该库及其语音。
-            导入时缩小的图片会保留当前分辨率，原文件不变。</p>}
+          {!confirm && <Sharing pack={current} key={current.packId} save={(library, modules) => exportPack(current, library, modules)} />}
           <Protection pack={current} />
         </>)}
         {packId && !draft && loaded && !busy && (chosen

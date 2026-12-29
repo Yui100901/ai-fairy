@@ -8,7 +8,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { ChatApi } from './panels/chat/api'
 import { quota } from './adapters/quota'
 import type { QuotaApi } from './quota/api'
-import type { PetId } from './preview/model'
+import { isPetId, type PetId, type Builtin } from './preview/model'
 import type { ProfileApi } from './profiles/model'
 import type { FollowApi } from './profiles/useFollow'
 
@@ -19,14 +19,14 @@ export interface Desktop {
     tray: boolean
     canPosition: boolean
   }>
-  petControl?: (action: 'settings' | 'recall' | 'quit') => Promise<void>
+  petControl?: (action: 'settings' | 'recall') => Promise<void>
   studio?: StudioApi
   tts?: TtsApi
   chat?: ChatApi
   quota?: QuotaApi
   openChat?: () => Promise<void>
   watchChat?: (focus: (id: PetId) => void) => Promise<() => void>
-  openOfficial?: (runtime: PetId) => Promise<void>
+  openOfficial?: (runtime: Builtin) => Promise<void>
   follow?: FollowApi
   list: () => Promise<PetId[]>
   watch: (changed: () => void) => Promise<() => void>
@@ -35,6 +35,7 @@ export interface Desktop {
   watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
   hideAll?: () => Promise<void>
+  showAll?: () => Promise<void>
   recall?: () => Promise<void>
   resize?: () => Promise<void>
   setMask?: (rows: number[][]) => Promise<void>
@@ -47,10 +48,10 @@ export const desktop: Desktop | undefined = isTauri() ? {
   tts: ttsApi,
   status: () => invoke('desktop_status'),
   petControl: action => invoke('pet_control', { action }),
-  // The native command derives the pet id from its own window label.
+  // Native commands resolve the calling window in the live registry.
   openChat: () => invoke('open_pet_chat'),
   watchChat: focus => listen<PetId>('open-chat', ({ payload }) => {
-    if (payload === 'codex' || payload === 'antigravity' || payload === 'dsh') focus(payload)
+    if (isPetId(payload)) focus(payload)
   }),
   openOfficial: runtime => invoke('open_official_app', { runtime }),
   chat: {
@@ -69,6 +70,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   drag: () => getCurrentWindow().startDragging(),
   watchMove: moved => getCurrentWindow().onMoved(moved),
   hideAll: () => invoke('hide_all_pets'),
+  showAll: () => invoke('show_all_pets'),
   recall: () => invoke('recall_pets'),
   resize: () => invoke('resize_pet'),
   setMask: rows => invoke('set_pet_hit_map', { rows }),
@@ -82,6 +84,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   },
   profiles: {
     list: () => invoke('get_profiles'),
+    editRoster: (revision, edit) => invoke('edit_roster', { revision, edit }),
     saveChat: (revision, edit) => invoke('save_chat', { revision, edit }),
     chatStatus: () => invoke('chat_status'),
     testChat: (revision, test) => invoke('test_chat', { revision, ...test }),

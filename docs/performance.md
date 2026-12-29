@@ -43,7 +43,7 @@ $run.Scenario = 'single'
 .\scripts\measure-windows.ps1 @run
 ```
 
-第五组开始前运行 `node scripts/generate-test-pack.mjs "$out"`，仅从临时目录导入生成的 AboutMe 包。测完后解除两只绑定，删除应用内的测试副本，手动清理本次产生的临时文件。测试图、目录、原始 JSON 和安装包留在仓库外。
+第五组开始前运行 `node scripts/generate-test-pack.mjs --aboutme "$out"`，仅从临时目录导入生成的 AboutMe 包。测完后解除两只绑定，删除应用内的测试副本，手动清理本次产生的临时文件。测试图、目录、原始 JSON 和安装包留在仓库外。
 
 五组完成后运行 `node scripts/performance.mjs "$out"`。程序会检查每组场景名、候选提交、随机批次号、系统版本、WebView2、逻辑核数、电源计划和预热时长。单个采样间隔允许 0.5 到 1.5 秒，合计 300 秒允许偏差 1 秒。设备、安装方式、外部组件和实际窗口状态需要测试者另行核实。
 

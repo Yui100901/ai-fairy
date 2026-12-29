@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Yui100901/ai-fairy/main/docs/fairy.schema.json",
-  "title": "AI Fairy 原生角色包 fairy.json v1",
+  "title": "AI Fairy 旧版 fairy.json v1（仅供导入转换）",
   "description": "清单须为不超过 1 MiB 的 UTF-8 严格 JSON。导入器还会拒绝重复键、可执行内容、外链、符号链接和重解析点，校验文件类型、媒体内容与容量。源媒体合计最多 256 MiB。请在编辑器中关联此 Schema，清单本身不接受额外字段。",
   "type": "object",
   "additionalProperties": false,

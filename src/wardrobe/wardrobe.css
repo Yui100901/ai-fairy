@@ -8,6 +8,9 @@
   overflow-wrap: anywhere;
 }
 .wardrobe p { color: #59697d; font-size: 12px; line-height: 1.6; margin: 5px 0 0; }
+.wardrobe-meta details { margin-top: 6px; font-size: 12px; }
+.wardrobe-meta summary { cursor: pointer; color: var(--accent); }
+.wardrobe-meta details p { white-space: pre-wrap; }
 .wardrobe .wardrobe-note { color: var(--accent); font-weight: 600; }
 .wardrobe .warning, .wardrobe [role="alert"] { color: #8b4316; }
 .wardrobe-row, .wardrobe-actions {

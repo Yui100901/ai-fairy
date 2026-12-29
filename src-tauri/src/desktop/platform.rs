@@ -26,7 +26,7 @@ pub struct Status {
 pub(super) struct Platform {
     mode: Mode,
     pub can_position: bool,
-    fallback: Mutex<HashSet<&'static str>>,
+    fallback: Mutex<HashSet<String>>,
 }
 
 impl Platform {
@@ -78,8 +78,12 @@ impl Platform {
         platform
     }
 
-    pub fn fallback(&self, label: &'static str) {
-        self.fallback.lock().unwrap().insert(label);
+    pub fn fallback(&self, label: &str) {
+        self.fallback.lock().unwrap().insert(label.to_owned());
+    }
+
+    pub fn remove(&self, label: &str) {
+        self.fallback.lock().unwrap().remove(label);
     }
 
     fn mode_for(&self, label: &str) -> Mode {
@@ -133,9 +137,9 @@ mod tests {
     #[test]
     fn a18_one_failed_overlay_does_not_disable_the_other_hit_map() {
         let platform = Platform::new(Mode::Desktop, true);
-        platform.fallback("pet-codex");
-        assert_eq!(platform.mode_for("pet-codex"), Mode::Compatibility);
-        assert_eq!(platform.mode_for("pet-antigravity"), Mode::Desktop);
+        platform.fallback("fairy-view-1");
+        assert_eq!(platform.mode_for("fairy-view-1"), Mode::Compatibility);
+        assert_eq!(platform.mode_for("fairy-view-2"), Mode::Desktop);
         let status = platform.status("main", false);
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -143,5 +147,7 @@ mod tests {
                 "mode": "compatibility", "tray": false, "canPosition": true
             })
         );
+        platform.remove("fairy-view-1");
+        assert_eq!(platform.mode_for("main"), Mode::Desktop);
     }
 }

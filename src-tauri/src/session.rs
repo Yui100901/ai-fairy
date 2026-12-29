@@ -64,7 +64,8 @@ pub struct Target {
     pub session_id: Option<String>,
     pub direct: Option<DirectTarget>,
     pub pet_id: String,
-    pub runtime: Runtime,
+    #[serde(with = "target_runtime")]
+    pub runtime: Option<Runtime>,
     pub generation: u64,
     pub account_ref: Option<String>,
 }
@@ -84,6 +85,42 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+// An unbound chat target never enters an official adapter. Leave Runtime
+// closed to the three supported vendors at every other IPC boundary.
+mod target_runtime {
+    use super::Runtime;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub(super) fn serialize<S: Serializer>(
+        value: &Option<Runtime>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(r) => r.serialize(s),
+            None => s.serialize_str("unbound"),
+        }
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Runtime>, D::Error> {
+        match String::deserialize(d)?.as_str() {
+            "unbound" => Ok(None),
+            "codex" => Ok(Some(Runtime::Codex)),
+            "antigravity" => Ok(Some(Runtime::Antigravity)),
+            "dsh" => Ok(Some(Runtime::Dsh)),
+            _ => Err(serde::de::Error::custom("未知厂商")),
+        }
+    }
+}
+
+pub fn valid_pet_id(id: &str) -> bool {
+    matches!(id, "codex" | "antigravity" | "dsh")
+        || id.strip_prefix("pet-").is_some_and(|s| {
+            s.len() == 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        })
+}
+
 impl Target {
     fn reusable(&self) -> bool {
         self.direct.is_some() || self.account_ref.is_some()
@@ -97,7 +134,8 @@ impl Target {
     }
 
     fn valid(&self) -> bool {
-        matches!(self.pet_id.as_str(), "codex" | "antigravity" | "dsh")
+        valid_pet_id(&self.pet_id)
+            && (self.direct.is_some() || self.runtime.is_some())
             && !self.recording_only()
             && self.session_id.as_deref().is_none_or(valid_id)
             && self.account_ref.as_ref().is_none_or(|id| id.len() <= 128)
@@ -349,7 +387,7 @@ impl Sessions {
         for slot in self.lock().values_mut() {
             if slot.owner.as_ref().is_some_and(|owner| {
                 owner.direct.is_none()
-                    && owner.runtime == runtime
+                    && owner.runtime == Some(runtime)
                     && (current.is_none() || owner.account_ref.as_deref() != current)
             }) {
                 slot.clear();

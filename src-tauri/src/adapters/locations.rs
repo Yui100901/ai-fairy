@@ -68,6 +68,7 @@ pub(super) fn dir(window: &WebviewWindow) -> Result<PathBuf> {
         .app_handle()
         .path()
         .app_local_data_dir()
+        .map(|dir| dir.join("v7"))
         .map_err(|_| Fault::Restricted)
 }
 

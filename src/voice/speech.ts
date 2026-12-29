@@ -42,6 +42,7 @@ interface Task extends Events {
 }
 type Phase = Task['phase'] | 'idle' | 'queued'
 interface View {
+  speaking?: PetId
   name: string
   phase: Phase
   waiting: number
@@ -82,6 +83,7 @@ function playback(report: (view: View) => void) {
 
   function publish() {
     report({
+      speaking: active?.phase === 'playing' && active.entry.kind === 'chat' ? active.entry.owner : undefined,
       name: active?.entry.name ?? waiting[0]?.name ?? '',
       phase: active?.phase ?? (waiting.length ? 'queued' : 'idle'),
       waiting: waiting.length,
@@ -101,7 +103,7 @@ function playback(report: (view: View) => void) {
       if (entry.kind === 'preview') return true
     } else if (!entry.local && !context.api) return false
     const pet = context.pets ? context.pets.find(p => p.id === entry.owner) : entry.standalone
-    if (entry.owner && !pet) return false
+    if (entry.owner && !pet?.enabled) return false
     if (entry.kind === 'line') return !!pet && lineStamp(context.config, pet) === entry.stamp
     const preview = 'request' in entry && entry.request.preview ? entry.request.serviceId : undefined
     return stamp(context.config, pet, preview) === entry.stamp
@@ -177,7 +179,8 @@ function playback(report: (view: View) => void) {
   function configure(updated: Context) {
     const muting = context.enabled && !updated.enabled
     context = updated
-    remove(entry => !valid(entry), muting)
+    const owner = failure?.owner
+    remove(entry => !valid(entry), muting || !!(owner && updated.pets && !updated.pets.some(p => p.id === owner && p.enabled)))
   }
 
   function stop(id?: PetId) {
@@ -215,7 +218,7 @@ function playback(report: (view: View) => void) {
     if (waiting.length || recording || !context.enabled || document.hidden || expires <= Date.now()) return
     if (active && (active.entry.kind !== 'line' || !active.entry.idle || item.scene === 'idle')) return
     const saved = context.pets ? context.pets.find(p => p.id === pet.id) : pet
-    if (!saved || saved.revision !== pet.revision || saved.generation !== pet.generation) return
+    if (!saved?.enabled || saved.revision !== pet.revision || saved.generation !== pet.generation) return
     const override = saved.dialogue?.voice
     const mode = override && override !== 'line' ? override : item.voice
     if (mode === 'silent') return

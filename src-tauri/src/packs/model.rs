@@ -49,10 +49,14 @@ pub(super) struct Info {
     pub pack_id: String,
     pub display_name: String,
     pub attribution: String,
-    // Earlier installed manifests only kept a joined display label. Preserve
-    // the three individual fields (author, license, attribution) for export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits: Option<[String; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<super::Persona>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behavior: Option<super::Behavior>,
     pub bytes: u64,
     pub warnings: Vec<String>,
     pub regions: Vec<Region>,
@@ -61,11 +65,9 @@ pub(super) struct Info {
     pub actions: BTreeMap<String, Vec<u16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<super::lines::Index>,
-    #[serde(skip)]
-    pub legacy: bool,
 }
 
-use super::{valid_action, BROKEN, LEGACY, MANIFEST, PER_STRIP, STORAGE};
+use super::{valid_action, BROKEN, MANIFEST, PER_STRIP, STORAGE};
 use std::collections::BTreeSet;
 
 impl Asset {
@@ -94,7 +96,7 @@ impl Asset {
     }
 
     // No manifest-controlled path is used to construct a strip. Only the
-    // normalized, checked name of a still (or a known legacy action) is valid.
+    // normalized, checked name of a still is valid.
     pub fn strip(&self, index: u32) -> Result<(String, u32), String> {
         let Self::Strip {
             still, frame_count, ..
@@ -113,7 +115,7 @@ impl Asset {
         ))
     }
 
-    fn valid(&self, id: u16, legacy: bool) -> bool {
+    fn valid(&self, id: u16) -> bool {
         if id >= 256
             || self
                 .audio()
@@ -121,13 +123,7 @@ impl Asset {
         {
             return false;
         }
-        let named = |name: &str| {
-            if legacy {
-                name.strip_suffix(".png").is_some_and(valid_action)
-            } else {
-                name == format!("asset-{id}.png")
-            }
-        };
+        let named = |name: &str| name == format!("asset-{id}.png");
         match self {
             Self::Still { file, .. } => named(file),
             Self::Strip {
@@ -148,7 +144,7 @@ impl Asset {
                 *picture == format!("movie-{id}.webm")
                     && poster
                         .as_ref()
-                        .is_none_or(|name| !legacy && *name == format!("poster-{id}.png"))
+                        .is_none_or(|name| *name == format!("poster-{id}.png"))
             }
         }
     }
@@ -156,11 +152,7 @@ impl Asset {
 
 impl Info {
     pub fn manifest(&self) -> &'static str {
-        if self.legacy {
-            LEGACY
-        } else {
-            MANIFEST
-        }
+        MANIFEST
     }
 
     pub fn validate(&self, id: &str) -> Result<(), String> {
@@ -175,18 +167,17 @@ impl Info {
             || self.assets.len() > 256
             || self.regions.len() > 2
             || !self.regions.iter().all(Region::valid)
-            || (!self.legacy && self.regions.len() == 2 && self.regions[0].id == self.regions[1].id)
-            || self.poster.as_deref().is_some_and(|file| {
-                file != if self.legacy {
-                    "idle.png"
-                } else {
-                    "poster.png"
-                }
-            })
-            || !self
-                .assets
-                .iter()
-                .all(|(&id, asset)| asset.valid(id, self.legacy))
+            || (self.regions.len() == 2 && self.regions[0].id == self.regions[1].id)
+            || self
+                .poster
+                .as_deref()
+                .is_some_and(|file| file != "poster.png")
+            || self.persona.as_ref().is_some_and(|v| v.validate().is_err())
+            || self
+                .behavior
+                .as_ref()
+                .is_some_and(|v| v.validate().is_err())
+            || !self.assets.iter().all(|(&id, asset)| asset.valid(id))
         {
             return Err(BROKEN.into());
         }

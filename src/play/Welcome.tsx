@@ -3,7 +3,7 @@ import { Fairy } from '../appearance/Fairy'
 import { appNames, type Patch, type Profile } from '../profiles/model'
 import type { useFollow } from '../profiles/useFollow'
 
-const key = 'ai-fairy:welcome:v1'
+const key = 'ai-fairy:welcome:v7'
 
 function finished() {
   try { return localStorage.getItem(key) === 'yes' }
