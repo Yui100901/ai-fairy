@@ -1,0 +1,18 @@
+[
+  {"id":"story:give-open","slots":2,"name":"包裹到了","left":"duet:give","right":"duet:open","lead":"有你的包裹！","reply":"我来拆开看看"},
+  {"id":"story:photo-wave","slots":2,"name":"快看镜头","left":"duet:photo","right":"duet:wave","lead":"三、二、一…","reply":"茄子！"},
+  {"id":"story:rain-umbrella","slots":2,"name":"挤一把小伞","left":"duet:rain","right":"duet:umbrella","lead":"下雨了！","reply":"快到伞下来"},
+  {"id":"story:snack-startle","slots":2,"name":"偷吃被发现","left":"duet:snack","right":"duet:startle","lead":"就吃一小口…","reply":"被我看见啦！"},
+  {"id":"story:fold-launch","slots":2,"name":"你折，我来飞","left":"duet:fold","right":"duet:launch","lead":"折好啦","reply":"飞得真远！"},
+  {"id":"story:grind-smell","slots":2,"name":"闻香而来","left":"duet:grind","right":"duet:smell","lead":"刚磨的咖啡豆","reply":"好香呀！"},
+  {"id":"story:light-photo","slots":2,"name":"搭个小影棚","left":"duet:light","right":"duet:photo","lead":"灯光就位","reply":"准备开拍！"},
+  {"id":"story:yawn-doze","slots":2,"name":"哈欠传过去了","left":"duet:yawn","right":"duet:doze","lead":"困了吗？","reply":"就眯一会儿…"},
+  {"id":"story:bubbles-bubbles","slots":2,"name":"谁的泡泡更大","left":"duet:bubbles","right":"duet:bubbles","lead":"看我的泡泡","reply":"我也来！"},
+  {"id":"story:cube-cube","slots":2,"name":"魔方竞速","left":"duet:cube","right":"duet:cube","lead":"开始！","reply":"还差一面"},
+  {"id":"story:violin-beat","slots":2,"name":"桌边搭档","left":"duet:violin","right":"duet:beat","lead":"跟上节奏","reply":"咚咚，哒！"},
+  {"id":"story:dinner-dinner","slots":2,"name":"一起吃火锅","left":"duet:dinner","right":"duet:dinner","lead":"菜熟啦","reply":"开动！"},
+  {"id":"story:flower-shy","slots":2,"name":"藏着一朵花","left":"duet:flower","right":"duet:shy","lead":"送给你","reply":"谢谢…"},
+  {"id":"story:work-stretch","slots":2,"name":"忙完伸个懒腰","left":"duet:work","right":"duet:stretch","lead":"终于忙完了","reply":"来休息一下"},
+  {"id":"story:party-open","slots":2,"name":"开箱礼花","left":"duet:party","right":"duet:open","lead":"惊喜！","reply":"礼物收到啦"},
+  {"id":"story:lantern-doze","slots":2,"name":"提灯照路","left":"duet:lantern","right":"duet:doze","lead":"我来照路","reply":"晚安啦"}
+]

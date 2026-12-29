@@ -1,3 +1,4 @@
+import { shortcutIds } from '../pet/shortcutCatalog'
 import type { Builtin } from '../preview/model'
 import type { Dialogue } from '../studio/model'
 
@@ -135,7 +136,7 @@ export function readSolo(json: string): SoloManifest {
     && integer(p.idleSeconds) && (p.idleSeconds === 0 || (p.idleSeconds >= 10 && p.idleSeconds <= 3600))
     && member(p.voice, ['line', 'silent', 'audio', 'tts', 'preferAudio', 'preferTts'])
     && Array.isArray(p.shortcuts) && p.shortcuts.length <= 4 && p.shortcuts.length === new Set(p.shortcuts).size
-    && p.shortcuts.every(s => member(s, ['ball', 'snack', 'sleep', 'head', 'spin', 'jump', 'heart', 'bubble', 'star'])),
+    && p.shortcuts.every(s => member(s, shortcutIds)),
     'invalid', '$.pet')
   check(Array.isArray(value.credits) && value.credits.length <= 128 && value.credits.every(s => text(s, 2048)),
     'invalid', '$.credits')

@@ -299,21 +299,10 @@ impl Manifest {
                 "silent" | "line" | "audio" | "tts" | "preferTts" | "preferAudio"
             )
             || p.shortcuts.len() > 4
-            || p.shortcuts.iter().enumerate().any(|(i, s)| {
-                p.shortcuts[..i].contains(s)
-                    || !matches!(
-                        s.as_str(),
-                        "ball"
-                            | "snack"
-                            | "sleep"
-                            | "head"
-                            | "spin"
-                            | "jump"
-                            | "heart"
-                            | "bubble"
-                            | "star"
-                    )
-            })
+            || p.shortcuts
+                .iter()
+                .enumerate()
+                .any(|(i, s)| p.shortcuts[..i].contains(s) || !crate::actions::is_shortcut(s))
         {
             return Err(problem("invalid", "$.pet"));
         }
