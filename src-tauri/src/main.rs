@@ -87,6 +87,7 @@ fn main() {
             packs::catalog::shelf::patch::patch_action_binding,
             packs::catalog::shelf::patch::list_action_rules,
             packs::catalog::api::query_action_catalog,
+            packs::catalog::api::inspect_action,
             packs::catalog::api::read_action_bindings,
             packs::catalog::api::read_action_library,
             packs::catalog::api::action_library_users,

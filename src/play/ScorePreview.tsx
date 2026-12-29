@@ -52,7 +52,7 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
   }
   const frame = sample(score, ms)
   const { prop } = frame
-  const stops = score.steps.filter(s => s.kind === 'prop' && s.slot === undefined)
+  const stops = score.seekable === false ? [] : score.steps.filter(s => s.kind === 'prop' && s.slot === undefined)
   return <dialog className="editor codex score-preview" ref={modal} aria-labelledby="score-title"
     onCancel={event => { event.preventDefault(); close() }}>
     <div className="editor-heading">
@@ -64,7 +64,8 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
         const role = frame.roles[i]!
         return <div className="score-role" key={pet.id}>
           <div className="score-text">{role.message}</div>
-          <Fairy key={round} instanceId={pet.id} target="home" size={156} revision={pet.generation}
+          <Fairy key={round} instanceId={pet.id} round={round}
+            sourceId={role.body?.action && score.sources?.get(role.body.action) || score.sourceId} target="home" size={156} revision={pet.generation}
             packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
             still={still || !playing} appearance={pet.appearance} pose={actionPose(role.action)} action={role.action} />
           <bdi>{petLabel(pet, cast)}</bdi>
@@ -75,8 +76,8 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true }: Pro
       }}>{prop.id === 'plane' ? '➤' : prop.id === 'cookie' ? '🍪' : '★'}</span>}
     </div>
     <div className="score-time">
-      <input aria-label="预演进度" type="range" min={0} max={score.duration} value={ms}
-        onChange={event => jump(event.currentTarget.valueAsNumber)} />
+      {score.seekable !== false && <input aria-label="预演进度" type="range" min={0} max={score.duration} value={ms}
+        onChange={event => jump(event.currentTarget.valueAsNumber)} />}
       <span>{(ms / 1000).toFixed(1)} / {(score.duration / 1000).toFixed(1)} 秒</span>
     </div>
     <div className="score-tools">

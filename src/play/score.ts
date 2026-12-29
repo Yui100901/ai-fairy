@@ -1,7 +1,8 @@
 import {
   LEGACY_ACTION_ALIASES, validateActionLibrary,
-  type ActionId, type CompositeAction, type Step,
+  type ActionId, type AtomicAction, type CompositeAction, type Step,
 } from '../appearance/actionProtocol'
+import type { Plan } from '../appearance/pack'
 import library from './starMail.json'
 import captions from './starMailLines.json'
 
@@ -13,6 +14,12 @@ export interface Score {
   /** Render keys in cast order, keyed by the originally requested atom. */
   actions: ReadonlyMap<ActionId, string>[]
   sourceId?: string
+  sources?: ReadonlyMap<ActionId, string>
+  plans?: ReadonlyMap<ActionId, Plan>[]
+  atoms?: ReadonlyMap<ActionId, AtomicAction>
+  /** Original cast index for each role when inspection swaps actors. */
+  order?: number[]
+  seekable?: boolean
 }
 
 const checked = validateActionLibrary(library)
