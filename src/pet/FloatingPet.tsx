@@ -418,13 +418,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       </div>
       {host && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
+        back={panel === 'desktop' ? () => setPanel('play') : undefined}
         close={() => setPanel(undefined)}>
         {panel === 'play' ? <>
           <div className="fairy-menu-title">
             <strong title={host ? '按住名牌拖动' : undefined} onMouseDown={event => {
               if (event.button === 0) { event.preventDefault(); drag(true) }
             }}>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name} · {appNames[visual.runtime ?? app]}</strong>
-            <button type="button" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
+            <button type="button" className="menu-close" title="关闭快捷菜单 (Esc)" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
           </div>
           {modelReason && <>
             <strong className="fairy-model-reason">{modelReason}</strong>
@@ -433,15 +434,19 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               for (const retry of failures.keys()) retry()
             }}>重试三维形象</button>
           </>}
-          {actions.map(id => {
+          {actions.length > 0 && <div className="fairy-pins" role="group" aria-label="快捷动作">
+          {actions.map((id, index) => {
             const wake = id === 'sleep' && selectedKind === 'sleep'
             return <button key={id} type="button" className="fairy-action"
+              aria-keyshortcuts={String(index + 1)} aria-label={wake ? '叫醒' : actionName(id)}
+              title={`${wake ? '叫醒' : actionName(id)} (${index + 1})`}
               onClick={() => play(wake ? 'idle' : id, selected)}>{wake ? '叫醒' : actionName(id)}</button>
           })}
-          {selectedKind !== 'idle' && <button type="button" onClick={() => play('idle', selected)}>取消动作</button>}
+          </div>}
+          {selectedKind !== 'idle' && <button className="fairy-stop" type="button" onClick={() => play('idle', selected)}>取消动作</button>}
           {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
-          {host?.petControl && <button type="button" onClick={() => setPanel('desktop')}>桌面管理</button>}
-          {host && <button type="button" aria-label={'收起' + name} onClick={() => {
+          {host?.petControl && <button type="button" data-manage onClick={() => setPanel('desktop')}>桌面管理</button>}
+          {host && <button type="button" className="fairy-hide" aria-label={grouped ? '收起整组 · ' + name : '收起' + name} onClick={() => {
             setPanel(undefined)
             void host.show(pet.id, false).catch(fail)
           }}>{grouped ? '收起整组' : '收起'}</button>}
@@ -457,7 +462,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               void life.control(action).catch(fail)
             }}>{{ pause: life.prefs?.paused ? '恢复互动' : '暂停本只', fix: life.prefs?.fixed ? '允许移动' : '固定位置',
               stop: '结束互动', home: '回放置点' }[action]}</button>)}
-          <button type="button" onClick={() => setPanel('play')}>返回</button>
+          <button type="button" className="fairy-back" title="返回快捷菜单 (Backspace)" onClick={() => setPanel('play')}>返回</button>
         </>}
       </Menu>}
     </main>

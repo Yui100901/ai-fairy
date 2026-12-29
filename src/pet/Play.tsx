@@ -43,22 +43,75 @@ export const feedback: Record<Activity, Feedback> = {
 }
 
 // Move focus into each level, including when opened with Shift+F10.
-export function Menu({ label, close, children }: {
+export function Menu({ label, close, back, children }: {
+  back?: () => void
   label: string
   close: () => void
   children: React.ReactNode
 }) {
   const group = useRef<HTMLDivElement>(null)
+  const previous = useRef(label)
   useLayoutEffect(() => {
-    const first = group.current?.querySelector<HTMLButtonElement>(':scope > button') ??
-      group.current?.querySelector('button')
-    first?.focus()
-  }, [label])
+    const panel = group.current!
+    const returning = previous.current !== label && !back
+    previous.current = label
+    const target = (returning && panel.querySelector<HTMLButtonElement>('[data-manage]')) ||
+      panel.querySelector<HTMLButtonElement>('button:not([disabled], .menu-close)') ||
+      panel.querySelector('button')
+    panel.scrollTop = 0
+    target?.focus()
+  }, [label, !!back])
+
+  function navigate(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
+    const panel = event.currentTarget
+    if (back && event.key === 'Backspace') {
+      event.preventDefault()
+      back()
+      return
+    }
+    if (/^[1-4]$/.test(event.key)) {
+      const button = panel.querySelector<HTMLButtonElement>(`[aria-keyshortcuts="${event.key}"]:enabled`)
+      if (button) {
+        event.preventDefault()
+        if (!event.repeat) button.click()
+      }
+      return
+    }
+    const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('button:enabled'))
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    if (i === -1) return
+    const wrap = (n: number) => (n + buttons.length) % buttons.length
+    let next: number
+    switch (event.key) {
+      case 'Home': next = buttons.findIndex(b => !b.classList.contains('menu-close')); break
+      case 'End': next = buttons.length - 1; break
+      case 'ArrowRight': next = wrap(i + 1); break
+      case 'ArrowLeft': next = wrap(i - 1); break
+      case 'Tab': next = wrap(i + (event.shiftKey ? -1 : 1)); break
+      case 'ArrowDown':
+      case 'ArrowUp': {
+        // Use actual layout. Odd rows, diagnostics and narrow windows can
+        // contain full-width buttons, so a fixed two-column stride fails.
+        const dy = event.key === 'ArrowDown' ? 1 : -1
+        const here = buttons[i]!.getBoundingClientRect()
+        const rows = buttons.map((b, index) => {
+          const r = b.getBoundingClientRect()
+          return { index, y: dy * (r.top - here.top), x: Math.abs(r.left + r.width / 2 - here.left - here.width / 2) }
+        }).filter(r => r.y > 1).sort((a, b) => a.y - b.y || a.x - b.x)
+        next = rows[0]?.index ?? (dy > 0 ? 0 : buttons.length - 1)
+        break
+      }
+      default: return
+    }
+    event.preventDefault()
+    buttons[Math.max(0, next)]?.focus()
+  }
   return (
     <div className="fairy-play-backdrop" onClick={event => {
       if (event.target === event.currentTarget) close()
     }}>
-      <div className="fairy-play-options" role="group" aria-label={label} ref={group}>
+      <div className="fairy-play-options" role="group" aria-label={label} ref={group} onKeyDown={navigate}>
         {children}
       </div>
     </div>
