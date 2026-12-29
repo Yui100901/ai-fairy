@@ -12,6 +12,7 @@ const fallback = builtinSnapshot({ entry: 'demo' })
 
 export function useDemoDirectory(identity: string) {
   const [snapshot, set] = useState<CatalogSnapshot>(fallback)
+  const minimum = useRef(0)
   const [epoch, refresh] = useState(0)
   const [failed, fail] = useState(false)
   const [loading, load] = useState(true)
@@ -21,22 +22,28 @@ export function useDemoDirectory(identity: string) {
     let release: (() => void) | undefined
     async function update(minRevision = 0) {
       const run = ++request
+      minimum.current = Math.max(minimum.current, minRevision)
       load(true)
       try {
         const value = await queryCatalog({ entry: 'demo' })
         if (!live || run !== request) return
-        if (value.revision < minRevision) throw new Error('目录正在更新')
+        if (!Number.isSafeInteger(value.revision) || value.revision < minimum.current) throw new Error('目录正在更新')
+        minimum.current = value.revision
         set(value)
         fail(false)
       } catch {
-        if (live && run === request) { set(fallback); fail(true) }
+        // Preserve the last good directory for browsing only. A failed
+        // refresh never authorizes a previously selected package.
+        if (live && run === request) fail(true)
       } finally {
         if (live && run === request) load(false)
       }
     }
-    void onCatalogChanged(event => { if (live) void update(event.revision) })
+    void onCatalogChanged(event => {
+      if (live && Number.isSafeInteger(event.revision)) void update(event.revision)
+    })
       .then(off => { if (live) release = off; else off() }).catch(() => {})
-    void update()
+      .finally(() => { if (live && !request) void update() })
     return () => { live = false; release?.() }
   }, [identity, epoch])
   return { snapshot, loading, failed, retry: () => refresh(n => n + 1) }
@@ -170,7 +177,7 @@ export function DemoLibrary({ directory, cast, identity, ready, linked, control,
   const list = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const scope = JSON.stringify([identity, snapshot.revision, linked])
-  useLayoutEffect(() => { choose(undefined); remember(new Map()) }, [scope, snapshot])
+  useLayoutEffect(() => { choose(undefined); remember(new Map()) }, [scope, snapshot, failed, loading])
   useLayoutEffect(() => {
     if (!selected && focus.current) {
       const row = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[data-entry]') ?? [])
@@ -208,8 +215,8 @@ export function DemoLibrary({ directory, cast, identity, ready, linked, control,
       <button type="button" aria-expanded={open} onClick={() => { expand(!open); choose(undefined) }}>
         {open ? '常用动作' : '全部动作'}</button>
     </div>
-    {failed && <p role="alert">本次未能读取已发布动作，仍可使用内置玩法。<button type="button" onClick={retry}>刷新目录</button></p>}
-    {!open ? children : selected && !loading ? <Detail key={scope + selected.key} entry={selected} cast={cast}
+    {failed && <p role="alert">目录更新失败，已发布动作仅供查看。仍可使用内置玩法。<button type="button" onClick={retry}>刷新目录</button></p>}
+    {!open ? children : selected && !loading && !(failed && selected.item) ? <Detail key={scope + selected.key} entry={selected} cast={cast}
       ready={ready} control={control} stage={stage} revision={snapshot.revision}
       onCheck={support => remember(old => new Map(old).set(selected.key, support))}
       back={() => { focus.current = selected.key; choose(undefined) }} /> :
@@ -225,10 +232,10 @@ export function DemoLibrary({ directory, cast, identity, ready, linked, control,
       <p role="status">{loading ? '正在更新动作库…' : '共 ' + results.length + ' 项 · 选择动作查看分工与实际素材'}</p>
       <div className="demo-grid">
         {results.slice(0, limit).map(e => <div key={e.key} className="demo-entry">
-          <button type="button" aria-label={e.label} data-entry={e.key} disabled={loading && !e.controller}
+          <button type="button" aria-label={e.label} data-entry={e.key} disabled={(loading && !e.controller) || (failed && !!e.item)}
             onClick={() => choose(e)}>
             <strong>{e.label}</strong>
-            <small>{sources[e.source]} · {actorsNeeded(e)} · {supportNames[e.support]}</small>
+            <small>{sources[e.source]} · {actorsNeeded(e)} · {failed && e.item ? '等待刷新' : supportNames[e.support]}</small>
           </button>
           <button type="button" aria-label={'收藏' + e.label} aria-pressed={favorites.has(e.key)}
             onClick={() => favorite(e.key)}>{favorites.has(e.key) ? '★' : '☆'}</button>
