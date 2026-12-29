@@ -239,6 +239,7 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
   const [error, fail] = useState('')
   const [notice, tell] = useState('')
   const config = draft ?? value.config
+  const source = pets[0]
   const conflict = config.revision !== value.config.revision
   const invalidArea = config.exclusions.some(area => area.length !== 4 ||
     area.some((n, i) => !Number.isFinite(n) || n < 0 || n > 1_000_000 || (i >= 2 && !n)))
