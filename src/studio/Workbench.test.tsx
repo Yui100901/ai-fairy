@@ -7,6 +7,7 @@ import { useSpeech } from '../voice/speech'
 import { defaultTts, initialService } from '../voice/tts'
 import type { ModelInfo } from '../appearance/model3d'
 import { FairyStudio } from './Workbench'
+import { mockAuthor } from './actions/fixture.test-helper'
 import { defaultDialogue, defaultStudio, type Library, type StudioApi, type StudioEdit, type Work } from './model'
 
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
@@ -101,6 +102,236 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
   const reopen = async () => act(async () => { view.rerender(<Main turn={++turn} />) })
   return { api, ttsApi, create, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
 }
+
+async function authoring() {
+  const workspace = await mount(work)
+  const fixture = mockAuthor()
+  const [first] = await workspace.api.listPacks()
+  Object.assign(workspace.api, { author: fixture.api,
+    listPacks: async () => [first, { ...first, packId: 'pack-moon', displayName: '月兔' }] })
+  await workspace.reopen()
+  await submit('动作库')
+  await screen.findByText('只读内置 · v1', {}, { timeout: 10000 })
+  await submit('新建动作库')
+  await submit('咬一口')
+  return { ...workspace, ...fixture }
+}
+
+it('creates a strip and a clip-zero binding, rehearses both branches and publishes a reopened draft', async () => {
+  const { api, draft, edit, reopen, summon, close, archive, preview } = await authoring()
+  set('动作库名称', '茶话会')
+  expect(field('映射形象').value).toBe('pack-fox')
+  set('映射方式', 'replace')
+  expect(field('候选素材 1').value).toBe('asset/cookie')
+  set('首帧', '1')
+  set('末帧', '20')
+  await act(async () => { set('映射形象', 'pack-moon') })
+  set('映射方式', 'replace')
+  expect(field('候选素材 1').value).toBe('clip/0')
+  set('入点（毫秒）', '100')
+  click('单宠点心')
+  click('双宠偷吃')
+  await submit('形象搭配')
+  click('关闭工作台')
+  click('取消')
+  expect(close).not.toHaveBeenCalled()
+  await submit('动作库')
+  await submit('保存草稿')
+  const id = draft().library.id
+  expect(draft().bindings).toMatchObject([
+    { actionId: id + ':bite', appearanceId: 'pack-fox', candidates: [{ asset: 'cookie', firstFrame: 1, lastFrame: 20 }] },
+    { actionId: id + ':bite', appearanceId: 'pack-moon', candidates: [{ clip: 0, inMs: 100, outMs: 900 }] },
+  ])
+  expect(draft().library.composites.map(c => c.name)).toEqual(['单宠点心', '双宠偷吃'])
+  await reopen()
+  await submit('动作库')
+  expect(field('动作库名称').value).toBe('茶话会')
+  fireEvent.click(screen.getByText(id + ':duet'))
+  for (const line of ['一人一半！', '被发现啦！']) {
+    if (line === '被发现啦！') click('模拟指针靠近')
+    await submit('试演草稿')
+    await submit('使用替代试演')
+    set('预演进度', '1500')
+    expect(screen.getByText(line)).toBeTruthy()
+    click('关闭预演')
+  }
+  expect(api.rehearse).toHaveBeenCalledTimes(2)
+  expect(api.publish).not.toHaveBeenCalled()
+  expect(preview).not.toHaveBeenCalled()
+  expect(edit).not.toHaveBeenCalled()
+  expect(summon).not.toHaveBeenCalled()
+  await submit('检查并发布')
+  expect(screen.getByText(/精灵 · pet-codex/)).toBeTruthy()
+  expect(api.validate).toHaveBeenCalledWith(id, 'saved')
+  await submit('确认发布')
+  expect(api.publish).toHaveBeenCalledWith('approval')
+  expect(archive[0]).toEqual(draft())
+  expect(screen.getByText('已发布 · v1')).toBeTruthy()
+  await submit('继续编辑')
+  set('动作名称', '咬两口')
+  await submit('检查并发布')
+  await submit('确认发布')
+  expect(archive[1]!.library.atoms[0]!.name).toBe('咬两口')
+  await submit('切换到 v1')
+  expect(api.users).toHaveBeenCalledWith(id)
+  await submit('确认切换版本')
+  expect(api.switch).toHaveBeenCalledWith(id, 1, 9)
+  expect(screen.getByText('已发布 · v1')).toBeTruthy()
+  await submit('导出独立动作库')
+  expect(api.export).toHaveBeenCalledWith(id, 10)
+  await submit('下架')
+  expect(screen.getByText(/精灵 · pet-codex/)).toBeTruthy()
+  await submit('确认下架')
+  expect(api.switch).toHaveBeenCalledWith(id, null, 10)
+})
+
+it('keeps unfinished drafts, locates an invalid marker and requires new approval after a conflict', async () => {
+  const { api, draft } = await authoring()
+  click('添加动作标记')
+  set('标记时间 1（毫秒）', '1201')
+  await submit('保存草稿')
+  expect(draft().library.atoms[0]!.markers[0]!.atMs).toBe(1201)
+  await submit('检查并发布')
+  expect(screen.getByRole('alert').textContent).toContain('markers[0]')
+  expect(api.validate).not.toHaveBeenCalled()
+  set('标记时间 1（毫秒）', '600')
+  await submit('检查并发布')
+  api.publish.mockRejectedValueOnce(new Error('草稿已变更，请重新检查'))
+  await submit('确认发布')
+  expect(screen.getByRole('alert').textContent).toContain('草稿已变更')
+  expect(field('标记时间 1（毫秒）').value).toBe('600')
+  expect(screen.queryByText('确认发布')).toBeNull()
+  expect(api.validate).toHaveBeenCalledOnce()
+})
+
+it('invalidates open consent on a directory event and refreshes a missed revision before a new review', async () => {
+  const { api, index } = await authoring()
+  await submit('检查并发布')
+  const changed = api.changes.mock.calls.at(-1)![0]
+  index.revision++
+  await act(async () => changed({ revision: index.revision }))
+  expect((screen.getByText('确认发布') as HTMLButtonElement).disabled).toBe(true)
+  click('返回编辑')
+  index.revision++
+  await submit('检查并发布')
+  expect((screen.getByText('确认发布') as HTMLButtonElement).disabled).toBe(false)
+  expect(api.validate).toHaveBeenCalledTimes(2)
+  expect(api.publish).not.toHaveBeenCalled()
+})
+
+it('keeps the browser catalog read-only and never displays desktop import controls', async () => {
+  await mount()
+  await submit('动作库')
+  expect(await screen.findByText(/浏览器仅预览内置动作/, {}, { timeout: 10000 })).toBeTruthy()
+  expect(screen.queryByText('新建动作库')).toBeNull()
+  expect(screen.queryByText('导入动作库')).toBeNull()
+  expect(vi.mocked(invoke)).not.toHaveBeenCalled()
+})
+
+it('does not overwrite new work with a slow initial catalog response', async () => {
+  const workspace = await mount(work)
+  const fixture = mockAuthor()
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  fixture.api.list.mockImplementationOnce(async () => { await hold; return fixture.index })
+  Object.assign(workspace.api, { author: fixture.api })
+  await workspace.reopen()
+  await submit('动作库')
+  await screen.findByText('新建动作库', {}, { timeout: 10000 })
+  await submit('新建动作库')
+  set('动作库名称', '下午茶')
+  await act(async () => { release() })
+  expect(field('动作库名称').value).toBe('下午茶')
+})
+
+it('saves a private copy with fresh keys and preserves the original when writing fails', async () => {
+  const { api, draft } = await authoring()
+  click('单宠点心')
+  await submit('保存草稿')
+  const original = draft()
+  set('动作库名称', '晚间点心')
+  api.save.mockRejectedValueOnce('写入失败')
+  await submit('另存为新库')
+  expect(field('动作库名称').value).toBe('晚间点心')
+  expect(draft()).toBe(original)
+  await submit('另存为新库')
+  const { library } = draft()
+  expect(library.id).not.toBe(original.library.id)
+  expect(library.name).toBe('晚间点心 副本')
+  expect(library.composites[0]!.segments[0]!.steps[0]!.action).toBe(library.atoms[0]!.id)
+  expect(api.save.mock.calls.at(-1)).toHaveLength(1)
+  expect(api.publish).not.toHaveBeenCalled()
+})
+
+it('navigates native diagnostics to the cue or appearance and exposes out-of-range roles for repair', async () => {
+  const { api } = await authoring()
+  await act(async () => { set('映射形象', 'pack-moon') })
+  set('映射方式', 'replace')
+  await act(async () => { set('映射形象', 'pack-fox') })
+  set('映射方式', 'replace')
+  click('双宠偷吃')
+  api.validate.mockRejectedValueOnce('$.composites[0].segments[2].steps[1] · 检查对白')
+  await submit('检查并发布')
+  expect(screen.getByRole('alert').textContent).toMatch(/双宠偷吃.*第 3 段.*caught.*检查对白/)
+  expect(field('对白文字').value).toBe('被发现啦！')
+  set('角色人数', '1')
+  const owner = screen.getByLabelText('出场角色') as HTMLSelectElement
+  expect(owner.selectedOptions[0]!.text).toMatch(/请重新选择/)
+  set('出场角色', '0')
+  expect(owner.value).toBe('0')
+  set('角色人数', '2')
+  api.validate.mockRejectedValueOnce('$.bindings[0].candidates[0] · 片段已变化')
+  await submit('检查并发布')
+  expect(field('映射形象').value).toBe('pack-moon')
+  expect(screen.getByRole('alert').textContent).toMatch(/咬一口.*pack-moon.*片段已变化/)
+})
+
+it('uses focusable controls to build tracks, flag overlaps and cycles, and try a disabled rule', async () => {
+  const { api, draft } = await authoring()
+  function activate(label: string) {
+    const button = screen.getByText(label, { selector: 'button' }) as HTMLButtonElement
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    act(() => button.click())
+  }
+  activate('新建组合')
+  set('角色人数', '2')
+  set('插入到', '1')
+  activate('＋咬一口')
+  set('起点（毫秒）', '100')
+  set('持续（毫秒）', '1100')
+  activate('＋对白')
+  set('对白文字', '来一块？')
+  activate('＋道具')
+  set('飞行路线', 'line')
+  set('道具样式', 'cookie')
+  activate('＋咬一口')
+  set('起点（毫秒）', '800')
+  await submit('检查并发布')
+  expect(screen.getByRole('alert').textContent).toMatch(/steps.*重叠/)
+  expect(api.save).not.toHaveBeenCalled()
+  activate('删除步骤')
+  activate('添加分段')
+  activate('＋咬一口')
+  set('默认下一段', 'start')
+  await submit('检查并发布')
+  expect(screen.getByRole('alert').textContent).toMatch(/segments.*循环/)
+  expect(api.validate).not.toHaveBeenCalled()
+  set('默认下一段', '')
+  activate('新建规则')
+  set('触发事件', 'pet.head')
+  set('附加条件', 'near')
+  expect(screen.getByText(/条件未满足/)).toBeTruthy()
+  click('靠近')
+  set('规则权重', '0')
+  expect(screen.getByText(/权重为零/)).toBeTruthy()
+  await submit('检查并发布')
+  expect(api.validate).toHaveBeenCalledOnce()
+  expect(draft().library.rules[0]).toMatchObject({ event: 'pet.head', condition: 'near', weight: 0 })
+  expect(draft().library.composites[0]!.segments[0]!.steps).toMatchObject([
+    { slot: 0 }, { slot: 1, atMs: 100 }, { text: '来一块？' }, { prop: 'cookie', route: 'line' },
+  ])
+})
 
 it('keeps camera edits local to a work until save and clears them on replacement', async () => {
   const { api, edit, reopen, state, summon, sample, preview } = await mount(work)
