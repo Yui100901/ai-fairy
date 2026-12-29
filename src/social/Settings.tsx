@@ -310,10 +310,10 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
       {error && <p role="alert">{error}</p>}
     </fieldset>
     <fieldset className="life-divider" disabled={busy || !!draft}>
-      <h4>伙伴关系{pet && ' · ' + petLabel(pet, pets)}</h4>
-      {!value.storage ? <p>本机关系列表暂不可用，仍可进行基础互动。</p> : pet &&
-        <Partners key={pet.id} pets={pets} source={pet} value={value} run={(other, action) =>
-          void apply(() => pair(pet.id, other, action), '已更新伙伴关系')} />}
+      <h4>伙伴关系</h4>
+      {!value.storage ? <p>本机关系列表暂不可用，仍可进行基础互动。</p> : source &&
+        <Partners key={source.id} pets={pets} source={source} value={value} run={(other, action) =>
+          void apply(() => pair(source.id, other, action), '已更新伙伴关系')} />}
     </fieldset>
   </section>
 }
