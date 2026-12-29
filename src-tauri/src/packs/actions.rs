@@ -12,6 +12,7 @@ pub(crate) const MAX_SEGMENTS: usize = 16;
 pub(crate) const MAX_STEPS: usize = 64;
 pub(crate) const MAX_SLOTS: u8 = 3;
 pub(crate) const MAX_PATH_MS: u32 = 60_000;
+pub(crate) const ACTION_OPERATIONS: &[&str] = &["catalog.query", "action.inspect", "session.start", "session.ack", "session.control", "library.validate", "library.publish", "binding.patch", "rule.patch"];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -206,12 +207,20 @@ pub(crate) fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
         if !(1..=MAX_SLOTS).contains(&composite.slots) { diagnostic(&mut diagnostics, "invalid-number", format!("{path}.slots"), "角色数量超出范围"); }
         if composite.segments.is_empty() || composite.segments.len() > MAX_SEGMENTS { diagnostic(&mut diagnostics, "limit", format!("{path}.segments"), "分段数量超限"); }
         let mut end = 0u32;
+        let segment_ids: BTreeSet<String> = composite.segments.iter().map(|segment| segment.id.clone()).collect();
+        if segment_ids.len() != composite.segments.len() { diagnostic(&mut diagnostics, "duplicate-id", format!("{path}.segments"), "分段 ID 已存在"); }
+        let mut transitions: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (segment_index, segment) in composite.segments.iter().enumerate() {
             let segment_path = format!("{path}.segments[{segment_index}]");
             if !valid_local(&segment.id) { diagnostic(&mut diagnostics, "invalid-segment", format!("{segment_path}.id"), "分段 ID 不合法"); }
             if segment.duration_ms == 0 { diagnostic(&mut diagnostics, "invalid-number", format!("{segment_path}.durationMs"), "分段时长必须大于零"); }
             end = end.max(segment.start_ms.saturating_add(segment.duration_ms));
+            transitions.insert(segment.id.clone(), segment.next.iter().map(|transition| transition.id.clone()).collect());
+            for transition in &segment.next {
+                if !segment_ids.contains(&transition.id) { diagnostic(&mut diagnostics, "unknown-reference", format!("{segment_path}.next"), format!("分支目标不存在：{}", transition.id)); }
+            }
             if segment.steps.len() > MAX_STEPS { diagnostic(&mut diagnostics, "limit", format!("{segment_path}.steps"), "步骤数量超限"); }
+            let mut tracks: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
             for (step_index, step) in segment.steps.iter().enumerate() {
                 let step_path = format!("{segment_path}.steps[{step_index}]");
                 if !valid_local(&step.id) { diagnostic(&mut diagnostics, "invalid-step", format!("{step_path}.id"), "步骤 ID 不合法"); }
@@ -223,8 +232,38 @@ pub(crate) fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
                 }
                 if step.slot.is_some_and(|slot| slot >= composite.slots) { diagnostic(&mut diagnostics, "invalid-number", format!("{step_path}.slot"), "步骤角色槽超出范围"); }
                 if step.marker.as_ref().is_some_and(|marker| !valid_local(marker)) { diagnostic(&mut diagnostics, "invalid-marker", format!("{step_path}.marker"), "步骤标记不合法"); }
+                if matches!(step.kind.as_str(), "body" | "motion") {
+                    if let Some(slot) = step.slot {
+                        let key = format!("{slot}:{}", step.kind);
+                        let ranges = tracks.entry(key).or_default();
+                        let range = (step.at_ms, step.at_ms.saturating_add(step.duration_ms));
+                        if ranges.iter().any(|(start, finish)| range.0 < *finish && *start < range.1) {
+                            diagnostic(&mut diagnostics, "track-overlap", format!("{segment_path}.steps"), "同一角色的身体轨道不能重叠");
+                        }
+                        ranges.push(range);
+                    }
+                }
                 if let Some(action) = &step.action { add_reference(&mut references, &composite.id, Some(action)); }
             }
+        }
+        if let Some(first) = composite.segments.first() {
+            let mut reachable = BTreeSet::new();
+            let mut queue = vec![first.id.clone()];
+            while let Some(current) = queue.pop() {
+                if !reachable.insert(current.clone()) { continue; }
+                queue.extend(transitions.get(&current).into_iter().flatten().cloned());
+            }
+            for segment_id in &segment_ids {
+                if !reachable.contains(segment_id) { diagnostic(&mut diagnostics, "unreachable-segment", format!("{path}.segments"), format!("存在不可达分段：{segment_id}")); }
+            }
+            fn visit_segment(current: &str, transitions: &BTreeMap<String, Vec<String>>, visiting: &mut BTreeSet<String>, visited: &mut BTreeSet<String>, diagnostics: &mut Vec<Diagnostic>, path: &str) {
+                if visiting.contains(current) { diagnostic(diagnostics, "cycle", path, "分段分支不能形成循环"); return; }
+                if !visited.insert(current.to_owned()) { return; }
+                visiting.insert(current.to_owned());
+                for target in transitions.get(current).into_iter().flatten() { visit_segment(target, transitions, visiting, visited, diagnostics, path); }
+                visiting.remove(current);
+            }
+            visit_segment(&first.id, &transitions, &mut BTreeSet::new(), &mut BTreeSet::new(), &mut diagnostics, &format!("{path}.segments"));
         }
         if end > MAX_PATH_MS { diagnostic(&mut diagnostics, "limit", format!("{path}.segments"), "组合最长路径不得超过 60 秒"); }
         add_reference(&mut references, &composite.id, composite.fallback.as_ref());
