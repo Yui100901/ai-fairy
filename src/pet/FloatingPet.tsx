@@ -1,3 +1,4 @@
+import { useLife } from '../social/useLife'
 import { useFrameMeter } from '../appearance/frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Desktop } from '../desktop'
@@ -131,18 +132,22 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (kind !== 'idle' && kind !== 'chat'))
   const { cue: line, gesture } = useWindowLines(visual, !!host, occupied || menu || !!cue || !!live ||
     kind === 'chat' || kind === 'body' || kind === 'sleep')
-  useRandomActivity(members.length, free, occupied || menu || !!cue || !!live || !!line, activity.play)
+  const life = useLife({ enabled: !!host?.life, root, visual, hidden, compatible, original: members[0]!,
+    busy: menu || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
+  const scene = life.scene
+  useRandomActivity(members.length, free, occupied || menu || !!cue || !!live || !!line || life.reserved, activity.play)
   const { message } = feedback[kind]
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
-  const attention = useAttention(host as AttentionHost | undefined, members[0]!, {
-    blocked: occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
+  const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
+    blocked: life.reserved || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
   const frames = members.map(({ size }, index) => {
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action }
     }
+    if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: scene.action }
     const play = plays[index]!
     const { pose, action } = feedback[recording ? 'record' : play.kind]
     // The same clip started independently on two free members is at two
@@ -170,10 +175,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index) => {
+    if (next === 'head' && !member) life.head()
     gesture(next, member)
     activity.play(next, index)
     setPanel(undefined)
-  }, [activity.play, gesture])
+  }, [activity.play, gesture, life.head])
 
   useLayoutEffect(() => {
     if (!menu && keyboard.current) {
@@ -376,7 +382,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>
         ))}
-        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || (line ? line.message :
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || scene?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             attention.escape?.struggling ? '扭一扭，想溜走…' : message || (failed || error ? '请回主窗口' : idleHint))))}</div>
       </div>
@@ -415,6 +421,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           <button type="button" onClick={() => manage('recall')}>
             {status?.canPosition === false ? '唤起本只' : '找回本只'}
           </button>
+          {life.prefs && (['pause', 'fix', 'stop', 'home'] as const).map(action =>
+            <button key={action} type="button" onClick={() => {
+              setPanel(undefined)
+              void life.control(action).catch(fail)
+            }}>{{ pause: life.prefs?.paused ? '恢复互动' : '暂停本只', fix: life.prefs?.fixed ? '允许移动' : '固定位置',
+              stop: '结束互动', home: '回放置点' }[action]}</button>)}
           <button type="button" onClick={() => setPanel('play')}>返回</button>
         </>}
       </Menu>}

@@ -13,6 +13,7 @@ import type { ProfileApi } from './profiles/model'
 import type { FollowApi } from './profiles/useFollow'
 
 export interface Desktop {
+  life?: boolean
   welcome?: boolean
   status?: () => Promise<{
     mode: 'desktop' | 'wayland' | 'uncomposited' | 'compatibility'
@@ -44,6 +45,7 @@ export interface Desktop {
 
 export const desktop: Desktop | undefined = isTauri() ? {
   welcome: true,
+  life: true,
   studio: studioApi,
   tts: ttsApi,
   status: () => invoke('desktop_status'),
