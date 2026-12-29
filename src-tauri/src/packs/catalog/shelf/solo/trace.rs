@@ -103,10 +103,7 @@ impl Trace<'_> {
         for composite in &mut subset.composites {
             for segment in &mut composite.segments {
                 segment.steps.retain(|step| {
-                    if step.optional
-                        && step.slot.is_none_or(|s| s == 0)
-                        && !supported(step)
-                    {
+                    if step.optional && step.slot.is_none_or(|s| s == 0) && !supported(step) {
                         omitted.push(format!(
                             "已移除 {} 中可选的 {} 舞台步骤 {}",
                             composite.id, step.kind, step.id

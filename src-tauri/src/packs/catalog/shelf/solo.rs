@@ -34,8 +34,8 @@ fn independent(rule: &RuleOverride) -> bool {
         && !matches!(rule.condition.as_deref(), Some("near" | "familiar"))
         && rule.event != "pet.arrive"
 }
-fn supported(step:&actions::Step)->bool{
-    step.slot==Some(0) && matches!(step.kind.as_str(),"body"|"dialogue")
+fn supported(step: &actions::Step) -> bool {
+    step.slot == Some(0) && matches!(step.kind.as_str(), "body" | "dialogue")
 }
 fn single(l: &Library) -> Result<(), String> {
     if !l.dependencies.is_empty() || !l.rules.is_empty() || !l.hidden.is_empty() {

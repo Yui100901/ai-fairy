@@ -134,7 +134,10 @@ fn solo_replaces_a_declared_fallback_once_without_implicit_idle() {
     input.extras = vec![format!("{id}/picnic:missing"), format!("{id}/picnic:bite")];
     let (_, review) = p.prepare_solo(&packs, &input, release()).unwrap();
     let key = format!("pack-{}/picnic:bite", &release()[..24]);
-    assert_eq!(review.manifest.pet.shortcuts.as_slice(), std::slice::from_ref(&key));
+    assert_eq!(
+        review.manifest.pet.shortcuts.as_slice(),
+        std::slice::from_ref(&key)
+    );
     assert_eq!(review.modules["actions.json"]["roots"], json!([key]));
     assert_eq!(
         review
