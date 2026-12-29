@@ -54,6 +54,19 @@ pub(super) fn notify(window: &WebviewWindow, revision: u64, removed: Option<Stri
     let _ = window.emit("action-catalog-changed", Change { revision, removed });
 }
 
+/// An advisory, side-effect-free preview. No desktop session can be started
+/// from the returned data. The editor can also inspect unpublished drafts.
+#[tauri::command]
+pub(crate) fn inspect_action(
+    window: WebviewWindow,
+    library: ai_fairy::actions::Library,
+    action: String,
+    materials: Vec<ai_fairy::timeline::preview::Material>,
+) -> Result<ai_fairy::timeline::preview::Projection, String> {
+    main_only(window.label())?;
+    ai_fairy::timeline::preview::project(&library, &action, materials)
+}
+
 #[tauri::command]
 pub(crate) fn query_action_catalog(
     window: WebviewWindow,
