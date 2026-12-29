@@ -128,7 +128,10 @@ mod tests {
         assert!(bundle.append("persona.json", b"{}").is_err());
         assert!(bundle.append("other.json", b"{}").is_err());
         bundle.append("bindings.json", b"{}").unwrap();
-        assert_eq!(bundle.manifest.pet.bindings.as_deref(), Some("bindings.json"));
+        assert_eq!(
+            bundle.manifest.pet.bindings.as_deref(),
+            Some("bindings.json")
+        );
         assert!(bundle.append("../persona.json", b"{}").is_err());
         assert!(bundle.append("icon.png", &[]).is_err());
         bundle.payload.pop();
