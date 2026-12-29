@@ -44,6 +44,7 @@ export interface SingleSequence {
 
 function track(item: CatalogItem) {
   const steps: Step[] = []
+  const props: Step[] = []
   let duration = 0
   if (item.atom) {
     duration = item.atom.durationMs
@@ -64,14 +65,24 @@ function track(item: CatalogItem) {
           throw new Error('需要多人或舞台能力')
         }
         const length = Math.min(s.durationMs, segment.durationMs - s.atMs)
-        if (length > 0) steps.push({ ...s, atMs: segment.startMs + s.atMs, durationMs: length })
+        if (length > 0) (prop ? props : steps).push({ ...s, atMs: segment.startMs + s.atMs, durationMs: length })
       }
       const target = segment.next?.find(t => !t.when)?.id
       segment = segments.find(s => s.id === target)
     }
   }
   if (!duration || duration > 60_000 || !steps.some(s => s.kind === 'body' && s.action)) throw new Error('没有单宠动作')
-  return { duration, steps }
+  // A single surface can hold one object. Never let an optional ornament
+  // hide a required one or make the original actor lose its body track.
+  const accepted: Step[] = []
+  for (const prop of props.sort((a, b) => Number(!!a.optional) - Number(!!b.optional))) {
+    if (accepted.some(s => s.atMs < prop.atMs + prop.durationMs && prop.atMs < s.atMs + s.durationMs)) {
+      if (prop.optional) continue
+      throw new Error('单宠道具时间重叠')
+    }
+    accepted.push(prop)
+  }
+  return { duration, steps: steps.concat(accepted) }
 }
 
 export type SingleResolver = (pet: Visual, sourceId: string, id: ActionId) => Promise<ActionId | undefined>
@@ -88,7 +99,7 @@ export const resolveSingle: SingleResolver = async (pet, sourceId, id) => {
     ? plan.resolvedAction as ActionId : undefined
 }
 
-// Only direct single-role body tracks and text reach a floating surface.
+// Only one actor's body, text and held prop reach a floating surface.
 // Resolve each distinct atom once before entering the first beat.
 export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule' | 'shortcut',
   allowFallback = false, resolve: SingleResolver = resolveSingle): Promise<SingleSequence> {

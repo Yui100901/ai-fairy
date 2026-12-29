@@ -92,6 +92,13 @@ it('resolves the author kit on each display mode with the same action and both c
     expect(part.cues[0]?.action).toBe(bite.id)
     expect(sample(score, 400)).toMatchObject({ prop: { id: 'cookie' },
       roles: [{ action: bite.id, message: '好香呀！' }] })
+    vi.mocked(resolveAction).mockImplementation(async (pack, action) => material(pack, action))
+    const shortcut = await prepareSingle(card, cast[0]!, 'shortcut')
+    expect(shortcut).toEqual(await prepareSingle(card, cast[0]!, 'rule'))
+    expect(shortcut).toMatchObject({ duration: score.duration, substitute: false, beats: [{
+      action: bite.id, at: 0, message: '好香呀！', prop: { kind: 'cookie', at: 0, duration: 1200 },
+    }] })
+    expect(resolveAction).toHaveBeenCalledWith(packId, bite.id, { petId: pet.id, sourceId: library.id })
     const times = bite.markers.map(marker => cueAt(part, marker.atMs))
     if (packId === '2d') expect(times.map(t => t.frame)).toEqual([3, 8])
     else expect(times.map(t => t.sourceMs)).toEqual([500, 900])
@@ -131,6 +138,8 @@ it('keeps rehearsal isolated, draws a single ticket and scopes the rule to its o
   expect(result?.commit(100)).toBe(false)
   expect(mailbox.receive({ ...event, member: 1 }, 101, true)).toBe(false)
   expect(history.candidates([saved], { ...event, eventId: 'during-cooldown' }, {}, 101)).toEqual([])
+  const ready = opportunity('window', 'pet.head', pet.id, 0, 'after-cooldown', 3100)
+  expect(history.candidates([saved], ready, {}, 3100)).toEqual([saved])
   expect(random).toHaveBeenCalledOnce()
   expect(resolveAction).toHaveBeenCalledWith(pet.packId, bite.id, { petId: pet.id, sourceId: library.id })
   expect((await readRuntimeRules([{ ...pet, packId: 'vrm' }], async () => [saved])).size).toBe(0)

@@ -426,7 +426,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               <i key={String(toy.round) + '/' + toy.prop.at} aria-hidden="true"
                 style={{ animationDuration: toy.prop.duration + 'ms', animationIterationCount: 1 }}
                 className={'fairy-toy fairy-' + (toy.prop.kind === 'cookie' ? 'snack' : toy.prop.kind)} />}
-            {!menu && !toy && !cue && !live && feedback[plays[index]!.kind].toy &&
+            {!menu && (!toy || free && toy.member !== index) && !cue && !live && feedback[plays[index]!.kind].toy &&
               <i key={plays[index]!.turn} aria-hidden="true" className={'fairy-toy fairy-' + plays[index]!.kind} />}
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>

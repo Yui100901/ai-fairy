@@ -73,6 +73,13 @@ it('keeps a held cookie on its own interval and safely skips unsupported optiona
   expect(beatAt(sequence, 100)?.prop).toBeUndefined()
   expect(beatAt(sequence, 550)?.prop).toEqual({ kind: 'cookie', at: 550, duration: 300 })
   expect(beatAt(sequence, 850)?.prop).toBeUndefined()
+  const steps = item.composite!.segments[0]!.steps
+  steps.unshift({ id: 'paper', kind: 'prop', prop: 'plane', slot: 0, optional: true, atMs: 0, durationMs: 800 })
+  const priority = await prepareSingle(item, pet, 'shortcut')
+  expect(beatAt(priority, 100)?.prop).toBeUndefined()
+  expect(beatAt(priority, 650)?.prop?.kind).toBe('cookie')
+  steps[0]!.optional = false
+  await expect(prepareSingle(item, pet, 'shortcut')).rejects.toThrow('道具时间重叠')
   expect(validProp({ kind: 'unknown', at: 0, duration: 200 })).toBe(false)
   expect(validProp({ kind: 'star', at: 0, duration: 61000 })).toBe(false)
 })
