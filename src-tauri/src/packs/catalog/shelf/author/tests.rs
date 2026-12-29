@@ -49,15 +49,26 @@ fn a_draft_can_rehearse_without_altering_live_media_and_versions_keep_their_bind
         .rehearsal(
             &packs,
             doc.clone(),
-            vec![PreviewRequest {
-                appearance_id: strip.clone(),
-                action_id: action.into(),
-            }],
+            vec![
+                PreviewRequest {
+                    appearance_id: strip.clone(),
+                    action_id: action.into(),
+                },
+                PreviewRequest {
+                    appearance_id: model.clone(),
+                    action_id: action.into(),
+                },
+            ],
         )
         .unwrap();
     assert!(rehearsal.warnings.iter().any(|w| w.contains("分段结束")));
     assert_eq!(rehearsal.library.id, id);
     assert_eq!(rehearsal.plans[0].resolved_action, action);
+    let clip = json!(rehearsal.plans[1]);
+    let selected = &clip["modelBinding"]["slots"][0]["clips"][0];
+    assert_eq!(selected["index"], 0);
+    assert_eq!(selected["cut"]["outMs"], 1600);
+    assert_eq!(selected["cut"]["markers"][0]["atMs"], 700);
     assert_eq!(
         json!(rehearsal.plans[0])["candidates"][0]["cut"]["firstFrame"],
         2

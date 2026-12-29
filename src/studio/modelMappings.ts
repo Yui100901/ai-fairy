@@ -1,5 +1,12 @@
 import { actionNames, type Action } from '../appearance/actions'
 import type { ClipOverrides, ModelInfo, ModelSettings } from '../appearance/model3d'
+import { clipLabel } from '../appearance/ClipAudition'
+
+export function clipOptions(model: ModelInfo) {
+  return model.animations.map((clip, index) => ({
+    index, label: clipLabel(model, index), durationMs: Math.round(clip.duration * 1000),
+  }))
+}
 
 export function mappingError(packId: string, model: ModelInfo | undefined, settings?: ModelSettings) {
   if (!settings?.clips) return

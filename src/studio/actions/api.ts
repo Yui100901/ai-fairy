@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { ActionId, ActionLibrary } from '../../appearance/actionProtocol'
 import { onCatalogChanged, type BindingCandidate, type SourceKind } from '../../appearance/catalog'
 import type { Plan } from '../../appearance/pack'
+import type { ModelInfo } from '../../appearance/model3d'
 
 export interface AuthorBinding {
   appearanceId: string
@@ -46,6 +47,7 @@ export interface Media {
   fps: number
   aliases: string[]
 }
+export interface MediaList { assets: Media[]; model?: ModelInfo; nodes: string[]; bones: string[] }
 export interface PreviewRequest { appearanceId: string; actionId: ActionId }
 export interface Rehearsal {
   library: ActionLibrary
@@ -65,7 +67,7 @@ export interface AuthorApi {
   users(sourceId: string): Promise<ActionUse[]>
   switch(id: string, version: number | null, revision: number): Promise<number>
   export(id: string, revision: number): Promise<string | null>
-  media(packId: string): Promise<Media[]>
+  media(packId: string): Promise<MediaList>
   rehearse(document: ActionDocument, requests: PreviewRequest[]): Promise<Rehearsal>
 }
 

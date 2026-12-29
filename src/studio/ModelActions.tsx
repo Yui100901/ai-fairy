@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ClipAudition, clipLabel } from '../appearance/ClipAudition'
 import { actionNames, type Action } from '../appearance/actions'
 import { modelClip, type ModelInfo, type ModelSettings } from '../appearance/model3d'
-import { mappingError, setMapping } from './modelMappings'
+import { clipOptions, mappingError, setMapping } from './modelMappings'
 
 export interface ActionPreview {
   action: Action
@@ -44,7 +44,7 @@ export function ModelActions({ model, packId, settings, change, preview, play }:
           <option value="inherit">跟随形象</option>
           <option value="clear">清除此动作的直接映射</option>
           {value != null && !model.animations[value] && <option value={value} disabled>原片段已失效</option>}
-          {model.animations.map((_, i) => <option key={i} value={i}>{clipLabel(model, i)}</option>)}
+          {clipOptions(model).map(clip => <option key={clip.index} value={clip.index}>{clip.label}</option>)}
         </select></label>
       </div>
       <p>{actionNames[action]} · {resolved === undefined ? '基础姿态' : clipLabel(model, resolved)}</p>

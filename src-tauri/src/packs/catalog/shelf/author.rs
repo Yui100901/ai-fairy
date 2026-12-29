@@ -124,6 +124,23 @@ impl Document {
                     candidate
                         .check(keys, &info.assets, info.model.as_ref())
                         .map_err(|reason| format!("{path} · {reason}"))?;
+                    if let Some(model) = &info.model {
+                        for (m, marker) in candidate.markers.iter().enumerate() {
+                            if marker
+                                .node
+                                .as_ref()
+                                .is_some_and(|node| !model.joints.nodes.contains(node))
+                                || marker
+                                    .bone
+                                    .as_ref()
+                                    .is_some_and(|bone| !model.joints.bones.contains(bone))
+                            {
+                                return Err(format!(
+                                    "{path}.markers[{m}] · 此形象没有可定位的节点或人形骨骼"
+                                ));
+                            }
+                        }
+                    }
                     let mut previous = None;
                     for marker in &atom.markers {
                         let source = candidate
@@ -351,15 +368,24 @@ pub(crate) struct Media {
     pub aliases: Vec<String>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct MediaList {
+    assets: Vec<Media>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<crate::packs::avatar::glb::Details>,
+    nodes: BTreeSet<String>,
+    bones: BTreeSet<String>,
+}
+
 #[tauri::command]
 pub(crate) fn action_media(
     window: WebviewWindow,
     packs: State<'_, Packs>,
     pack_id: String,
-) -> Result<Vec<Media>, String> {
+) -> Result<MediaList, String> {
     main_only(window.label())?;
     let info = packs.installed(&pack_id)?;
-    Ok(info
+    let assets = info
         .asset_keys()
         .into_iter()
         .map(|(key, id)| {
@@ -384,5 +410,15 @@ pub(crate) fn action_media(
                 aliases,
             }
         })
-        .collect())
+        .collect();
+    let (model, joints) = info.model.map_or_else(
+        || (None, Default::default()),
+        |m| (Some(m.details), m.joints),
+    );
+    Ok(MediaList {
+        assets,
+        model,
+        nodes: joints.nodes,
+        bones: joints.bones,
+    })
 }
