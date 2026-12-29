@@ -232,6 +232,16 @@
             }
           ]
         },
+        "bindings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "persona": {
           "anyOf": [
             {
@@ -279,16 +289,6 @@
           },
           "maxItems": 1024,
           "uniqueItems": true
-        },
-        "bindings": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/key"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       }
     },
