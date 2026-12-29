@@ -41,6 +41,7 @@
 .demo-pass { display: contents; }
 .demo-controls .paper-control { margin-left: 0; border: none; }
 .demo-controls .paper-control i { display: none; }
+.demo-controls .demo-stop { margin-top: 12px; background: #fff2e9; color: #904422; }
 .demo-row + .demo-row { margin-top: 12px; }
 .demo-scenes, .demo-controls .work-demo { border-top: 1px solid #e4ebf1; padding-top: 12px; }
 .demo-scenes button { color: #584990; background: #f0edfc; }

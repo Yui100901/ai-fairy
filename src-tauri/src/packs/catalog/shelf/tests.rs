@@ -184,6 +184,50 @@ fn changed_draft_or_import_and_failed_write_never_switch_snapshot() {
     assert_eq!(s.disk.index().unwrap(), s.index);
 }
 #[test]
+fn standalone_exchange_preserves_declared_dependencies_not_local_state() {
+    let dir = tempdir().unwrap();
+    let store = Packs::new(dir.path().into());
+    let revision = {
+        let mut shelf = store.shelf().unwrap();
+        submit(&mut shelf, single("food", 1));
+        submit(&mut shelf, dependent());
+        shelf.revision()
+    };
+    let transfer = tempdir().unwrap();
+    assert!(store
+        .write_public_actions(transfer.path(), "tea", revision - 1)
+        .is_err());
+    assert!(store
+        .write_public_actions(transfer.path(), "builtin", revision)
+        .is_err());
+    assert!(fs::read_dir(transfer.path()).unwrap().next().is_none());
+    let name = store
+        .write_public_actions(transfer.path(), "tea", revision)
+        .unwrap();
+    let folder = transfer.path().join(name);
+    let file = folder.join("actions.json");
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    // This comparison checks every field against the original public definition.
+    // No extra links, contextual overrides or private metadata may be attached.
+    assert_eq!(fs::read(&file).unwrap(), encoded(&dependent()).unwrap());
+    let recipient = tempdir().unwrap();
+    let other = Packs::new(recipient.path().into());
+    let mut shelf = other.shelf().unwrap();
+    let review = shelf.import(&file).unwrap();
+    assert!(!review.warnings.is_empty());
+    shelf.publish(&review.token).unwrap();
+    let key = "tea:picnic:snack";
+    assert!(shelf.compiled.items[key].reason.is_some());
+    submit(&mut shelf, single("food", 1));
+    assert!(shelf.compiled.items[key].reason.is_none());
+    assert_eq!(shelf.compiled.locks["tea"][0].source_id, "food");
+    assert_eq!(
+        encoded(&shelf.sources["tea"].library).unwrap(),
+        encoded(&dependent()).unwrap()
+    );
+}
+
+#[test]
 fn another_commit_or_modified_dependency_invalidates_review() {
     let dir = tempdir().unwrap();
     let p = Packs::new(dir.path().into());

@@ -7,12 +7,12 @@ import { petLabel, type Profile } from '../profiles/model'
 import { casting, placement, standardTake, stories, type Pair, type Plans, type Story, type Take } from './duets'
 import './duetStage.css'
 
-type Cast = { pets: Profile[]; occupied: string[]; reduced: boolean; close: () => void }
+type Cast = { initial?: number; pets: Profile[]; occupied: string[]; reduced: boolean; close: () => void }
 
-export function DuetStage({ pets, occupied, reduced, close }: Cast) {
+export function DuetStage({ pets, occupied, reduced, close, initial = 0 }: Cast) {
   const modal = useRef<HTMLDialogElement>(null)
   const [actors] = useState(() => pets.filter(p => !occupied.includes(p.id)).slice(0, 2).map(p => p.id))
-  const [index, select] = useState(0)
+  const [index, select] = useState(stories[initial] ? initial : 0)
   const [a, b] = actors.map(id => pets.find(p => p.id === id))
   const motion = useMemo(() => window.matchMedia?.('(prefers-reduced-motion: reduce)'), [])
   const [quiet, setQuiet] = useState(!!motion?.matches)

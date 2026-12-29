@@ -1,3 +1,4 @@
+mod model;
 use super::*;
 use ai_fairy::solo::Approval;
 use serde_json::json;
@@ -14,6 +15,7 @@ fn options() -> Selection {
         lines: true,
         audio: true,
         behavior: true,
+        model: None,
     }
 }
 fn release() -> String {

@@ -161,6 +161,7 @@ impl Writer<'_> {
         info: &Info,
         has_lines: bool,
         modules: PublicModules,
+        solo_model: Option<Value>,
     ) -> Result<(), String> {
         let mut manifest = json!({
             "format":"ai-fairy", "schemaVersion": 2, "name": info.display_name,
@@ -176,6 +177,15 @@ impl Writer<'_> {
             }
         }
         let mut appearance = json!({"assets":{}, "actions":{}});
+        if let Some(model) = solo_model {
+            if info.actions.is_empty() {
+                appearance = json!({});
+            }
+            appearance["model"] = model;
+            if let Some(preferred) = info.preferred {
+                appearance["preferred"] = json!(preferred);
+            }
+        }
         if !info.regions.is_empty() {
             appearance["regions"] = json!(info.regions);
         }
@@ -304,7 +314,7 @@ impl Packs {
             if let Some(behavior) = &modules.behavior {
                 behavior.check_lines(library.as_ref().map(|(_, book)| book))?;
             }
-            writer.write(&dir, &info, library.is_some(), modules)?;
+            writer.write(&dir, &info, library.is_some(), modules, None)?;
             if let Some((key, book)) = library {
                 self.write_library(key, book, root, &mut writer.used)?;
             }

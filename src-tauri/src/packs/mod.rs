@@ -16,6 +16,7 @@ mod normalize;
 mod playback;
 mod public;
 mod receipt;
+pub(crate) use avatar::glb::rights::{Decision as ModelDecision, Terms as SoloTerms};
 pub(crate) use avatar::{
     validate_clip_keys, ClipOverrides, Preferred as DisplayMode, View as ModelView,
 };

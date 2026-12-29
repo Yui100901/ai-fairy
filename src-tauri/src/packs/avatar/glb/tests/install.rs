@@ -94,6 +94,55 @@ fn write_mixed(root: &std::path::Path) -> (Vec<u8>, Value) {
     (data, appearance)
 }
 
+impl Packs {
+    pub(crate) fn solo_model_fixture(
+        &self,
+        kind: &str,
+        permission: Option<bool>,
+    ) -> (String, Vec<u8>) {
+        let source = tempdir().unwrap();
+        let root = source.path();
+        let (mut doc, mut bin) = if kind == "vrm" {
+            let (doc, bin, _) = humanoid();
+            (doc, bin)
+        } else {
+            triangle()
+        };
+        let file = match kind {
+            "mixed" => {
+                let (_, mut appearance) = write_mixed(root);
+                appearance["poster"] = json!("still.png");
+                fs::write(root.join("art/appearance.json"), appearance.to_string()).unwrap();
+                add_motion(&mut doc, &mut bin);
+                let animation = doc["animations"][0].clone();
+                doc["animations"] = json!([animation, animation]);
+                root.join("art/figure.glb")
+            }
+            "vrm" => root.join("subject.vrm"),
+            _ => root.join("subject.glb"),
+        };
+        if let Some(allowed) = permission {
+            if kind == "vrm" {
+                doc["extensions"]["VRMC_vrm"]["meta"]["allowRedistribution"] = json!(allowed);
+            } else {
+                doc["asset"]["extras"] = json!({"author":"Creator","allowRedistribution":allowed});
+            }
+        }
+        let data = encode(&doc.to_string(), &bin);
+        fs::write(&file, &data).unwrap();
+        let preview = if kind == "mixed" {
+            self.stage(root, Kind::Folder)
+        } else {
+            self.stage(&file, Kind::Model)
+        }
+        .unwrap();
+        let id = preview.info.pack_id;
+        self.finish(&id, true).unwrap();
+        assert!(self.export(&id, root).is_err());
+        (id, data)
+    }
+}
+
 #[test]
 fn v3_binds_clip_zero_and_rejects_a_stale_model_handle_after_reinstallation() {
     let home = tempdir().unwrap();

@@ -62,7 +62,7 @@ export function sample(score: Score, ms: number) {
     const line = active.find(s => s.slot === slot && s.kind === 'dialogue')
     return {
       action: body?.action && bindings.get(body.action) || 'idle',
-      message: line && score.lines[line.id] || '',
+      message: line && (line.text ?? score.lines[line.id]) || '',
       body,
     }
   })
@@ -73,5 +73,5 @@ export function sample(score: Score, ms: number) {
   const from = prop.slot ?? owners.find(s => s.atMs + s.durationMs === prop.atMs)?.slot ?? 0
   const to = prop.slot ?? owners.find(s => s.atMs === prop.atMs + prop.durationMs)?.slot ?? roles.length - 1
   const x = (from + .5 + (to - from) * t) / roles.length
-  return { roles, prop: { id: prop.id, x, lift: from === to ? 0 : 4 * t * (1 - t) } }
+  return { roles, prop: { id: prop.prop ?? prop.id, x, lift: from === to || prop.route === 'line' ? 0 : 4 * t * (1 - t) } }
 }
