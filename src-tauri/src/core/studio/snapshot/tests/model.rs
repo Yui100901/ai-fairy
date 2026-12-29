@@ -158,3 +158,42 @@ fn solo_static_glb_requires_verifiable_written_grant_and_confirmation() {
     assert_eq!(review.modules["view.json"], json!({}));
     assert!(review.manifest.credits.join(" ").contains(grant));
 }
+
+#[test]
+fn solo_custom_model_bite_uses_clip_zero_in_glb_vrm_and_flat_when_author_omits_model() {
+    for kind in ["glb", "vrm", "mixed"] {
+        let home = tempdir().unwrap();
+        let p = Profiles::open(home.path().into());
+        let packs = Packs::new(home.path().into());
+        let (id, data) = packs.solo_animated_fixture(kind);
+        bind(&p, &id);
+        p.store().unwrap().snapshot.config.pets[0].shortcuts.clear();
+        let mut input = options();
+        input.extras = vec![format!("{id}/picnic:bite")];
+        input.model = Some(include(&data));
+        let (bundle, _) = p.prepare_solo(&packs, &input, release()).unwrap();
+        let cache = tempdir().unwrap();
+        let plan = |bundle: &Bundle| {
+            let content = crate::packs::recipient::Content::open(bundle, cache.path()).unwrap();
+            let summary = serde_json::to_value(&content.summary).unwrap();
+            let pack = summary["packId"].as_str().unwrap();
+            content.plan(pack, "picnic:bite", Some(pack)).unwrap()
+        };
+        let full = plan(&bundle);
+        assert_eq!(full["modelBinding"]["slots"][0]["clips"][0]["index"], 0);
+        assert_eq!(
+            full["candidates"].as_array().unwrap().is_empty(),
+            kind != "mixed"
+        );
+        if kind == "mixed" {
+            input.model = Some(ModelDecision::Flat {
+                digest: digest(&data),
+            });
+            let (bundle, review) = p.prepare_solo(&packs, &input, release()).unwrap();
+            let flat = plan(&bundle);
+            assert!(flat["modelBinding"].is_null());
+            assert_eq!(flat["resolvedAction"], "picnic:bite");
+            assert!(!review.modules["bindings.json"].to_string().contains("clip"));
+        }
+    }
+}

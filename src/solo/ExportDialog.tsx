@@ -3,11 +3,12 @@ import { decode } from '../appearance/pack'
 import { Fairy } from '../appearance/Fairy'
 import { drawFairy } from '../appearance/drawFairy'
 import type { Work } from '../studio/model'
+import { ActionPicker } from './ActionPicker'
 import { ModelConsent, modelReady, type ModelTerms } from './ModelConsent'
 import type { IconChoice, Phase, Preview, Saved, Selection, SoloApi, Template } from './export'
 import './export.css'
 
-type Source = Pick<Work, 'id' | 'name' | 'appearance' | 'packId'> & { modelSettings?: Work['modelSettings'] | null }
+type Source = Pick<Work, 'id' | 'name' | 'appearance' | 'packId'> & { shortcuts?: string[]; modelSettings?: Work['modelSettings'] | null }
 type Entry = { api?: SoloApi; item?: Source; kind: 'work' | 'pet'; dirty?: boolean; disabled?: boolean }
 const stages = { preparing: '正在准备', writing: '正在写入', checking: '正在复核' }
 const options = { lines: '台词', audio: '原音', persona: '公开人设', behavior: '行为规则' } as const
@@ -227,6 +228,7 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
           </fieldset>
           <div className="solo-choices">{(Object.keys(options) as (keyof typeof options)[]).map(key =>
             <label key={key}><input type="checkbox" checked={input[key]} onChange={e => patch({ [key]: e.target.checked })} />{options[key]}</label>)}</div>
+          {api.actions && <ActionPicker read={api.actions} saved={item.shortcuts ?? []} input={input} patch={patch} />}
           {preview && template && <Inspect preview={preview} template={template} />}
         </>}
         {step === 3 && preview && <>

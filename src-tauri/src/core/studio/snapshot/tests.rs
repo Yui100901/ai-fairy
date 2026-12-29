@@ -1,3 +1,4 @@
+mod actions;
 mod model;
 use super::*;
 use ai_fairy::solo::Approval;

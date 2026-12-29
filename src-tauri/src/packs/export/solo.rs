@@ -2,7 +2,7 @@
 //! assets. Only writer receipts, never an installed directory, become payload.
 use super::*;
 use crate::core::studio::snapshot::{PublicLook, Selection};
-use crate::packs::{lines, Behavior};
+use crate::packs::{catalog::shelf::solo::Program, lines, Behavior};
 use ai_fairy::solo::content::Bundle;
 use std::collections::BTreeSet;
 
@@ -60,9 +60,6 @@ impl Packs {
         if options.model.is_some() && info.as_ref().is_none_or(|i| i.model.is_none()) {
             return Err("模型已移除，请重新预检。".into());
         }
-        if info.as_ref().is_some_and(|i| i.action_pack.is_some()) {
-            return Err("此形象含自定义动作，需先通过单宠动作依赖检查。".into());
-        }
         let mut excluded = vec!["账号、服务、授权、私人资料、录音草稿和分身不会导出".into()];
         let mut selected = if let Some(id) = look.library.as_deref() {
             self.book(id)?.map(|book| (id, book))
@@ -105,9 +102,9 @@ impl Packs {
             used: 0,
             keys: BTreeSet::new(),
         };
+        let mut model = None;
         if let Some(i) = &mut info {
             let dir = child(&self.dir, &i.pack_id)?;
-            let mut model = None;
             if let Some(installed) = i.model.as_ref() {
                 let verified = installed.review(&dir, i.actions.contains_key("idle"))?;
                 match verified.terms.authorize(options.model.as_ref())? {
@@ -130,6 +127,22 @@ impl Packs {
                     }
                 }
             }
+        }
+        let view = serde_json::to_value(&look.model_overrides).map_err(|_| WRITE)?;
+        let program = self.shelf()?.freeze(
+            &mut bundle.manifest,
+            options,
+            info.as_ref(),
+            &view,
+            selected.as_mut().map(|(_, b)| b),
+            &mut excluded,
+        )?;
+        if let Some(snapshot) = &program {
+            writer.json("actions.json", snapshot)?;
+        }
+        let program: Program = program.unwrap_or_default();
+        if let Some(i) = &mut info {
+            let dir = child(&self.dir, &i.pack_id)?;
             i.description = None;
             i.display_name = look.pet.name.clone();
             if let Some(credits) = &i.credits {
@@ -149,7 +162,8 @@ impl Packs {
             if model.is_none() && !i.actions.contains_key("idle") {
                 return Err("appearance.actions.idle 缺少待机动作".into());
             }
-            let keep: BTreeSet<_> = i.actions.values().flatten().copied().collect();
+            let mut keep: BTreeSet<_> = i.actions.values().flatten().copied().collect();
+            keep.extend(program.retain_bindings(i)?);
             i.assets.retain(|id, _| keep.contains(id));
             if !options.audio {
                 for asset in i.assets.values_mut() {
@@ -174,6 +188,13 @@ impl Packs {
                 writer.json("behavior.json", behavior)?;
             }
         }
+        program.install(
+            &bundle.manifest,
+            info.as_ref(),
+            None,
+            &view,
+            selected.as_mut().map(|(_, b)| b),
+        )?;
         if let Some((id, book)) = selected {
             self.write_library(id, book, root, &mut writer.used)?;
             let exported = lines::Source::open(root, 0)?;

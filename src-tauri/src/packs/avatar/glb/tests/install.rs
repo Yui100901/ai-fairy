@@ -523,3 +523,53 @@ pub(super) fn round_trip_matrix(source: tempfile::TempDir, folder: &std::path::P
         }
     }
 }
+
+impl Packs {
+    pub(crate) fn solo_animated_fixture(&self, kind: &str) -> (String, Vec<u8>) {
+        let source = tempdir().unwrap();
+        let root = source.path();
+        let (_, mut appearance) = write_mixed(root);
+        let (mut doc, mut bin) = triangle();
+        add_motion(&mut doc, &mut bin);
+        let mut pool = vec![json!({"clip":0,"inMs":100,"outMs":1200})];
+        if kind == "mixed" {
+            pool.push(json!({"asset":"a"}));
+        } else {
+            appearance.as_object_mut().unwrap().remove("assets");
+            appearance.as_object_mut().unwrap().remove("actions");
+        }
+        let path = if kind == "vrm" {
+            let (vrm, _, _) = humanoid();
+            for field in ["nodes", "scenes", "extensions"] {
+                doc[field] = vrm[field].clone();
+            }
+            let meta = &mut doc["extensions"]["VRMC_vrm"]["meta"];
+            meta.as_object_mut().unwrap().remove("thumbnailImage");
+            meta["allowRedistribution"] = true.into();
+            appearance["model"]["type"] = json!("vrm");
+            appearance["model"]["src"] = json!("figure.vrm");
+            root.join("art/figure.vrm")
+        } else {
+            doc["asset"]["extras"] = json!({"author":"Fixture","allowRedistribution":true});
+            root.join("art/figure.glb")
+        };
+        let bytes = encode(&doc.to_string(), &bin);
+        fs::write(path, &bytes).unwrap();
+        fs::write(root.join("manifest.json"),json!({"format":"ai-fairy","schemaVersion":3,"name":"Solo","appearance":"art/appearance.json",
+        "actionLibrary":"library.json","actionBindings":"bindings.json"}).to_string()).unwrap();
+        fs::write(root.join("art/appearance.json"), appearance.to_string()).unwrap();
+        fs::write(
+            root.join("library.json"),
+            include_bytes!("../../../../../../schemas/ai-fairy-actions-v1.sample.json"),
+        )
+        .unwrap();
+        fs::write(
+            root.join("bindings.json"),
+            json!({"picnic:bite":pool}).to_string(),
+        )
+        .unwrap();
+        let id = self.stage(root, Kind::Folder).unwrap().info.pack_id;
+        self.finish(&id, true).unwrap();
+        (id, bytes)
+    }
+}

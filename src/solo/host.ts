@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { SoloCatalog } from './actions'
 import type { ModelInfo } from '../appearance/model3d'
 import type { Behavior } from '../studio/model'
 import { bindModel } from './model'
@@ -12,6 +13,7 @@ import { readSolo, type SoloManifest } from './manifest'
 export interface Info {
   manifest: SoloManifest
   content?: {
+    catalog?: SoloCatalog | null
     packId?: string | null; model?: ModelInfo; hasFlat: boolean; view?: unknown
     libraryId?: string | null; behavior?: Behavior | null
   }
@@ -54,8 +56,9 @@ export function profile({ manifest, preferences, copies, content }: Info): Profi
   }
 }
 
-export function soloHost(pet: Profile): Desktop {
+export function soloHost(pet: Profile, shortcut?: Desktop['shortcut']): Desktop {
   return {
+    shortcut,
     solo: { visual: pet, exit: () => action('quit') },
     status: () => invoke('solo_status'),
     list: async () => (await info()).shown ? [pet.id] : [],

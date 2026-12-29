@@ -1,3 +1,4 @@
+import type { CatalogSnapshot } from '../appearance/catalog'
 import type { ModelDecision, ModelTerms } from './ModelConsent'
 import type { Approval, Feature, Preflight, Receipt, SoloManifest } from './manifest'
 
@@ -34,6 +35,7 @@ export interface Preview {
 export type Phase = 'preparing' | 'writing' | 'checking'
 export interface Saved { path: string; bytes: number; signed: boolean; receipt: Receipt }
 export interface SoloApi {
+  actions?(): Promise<CatalogSnapshot>
   template(): Promise<Template>
   icon(): Promise<Icon | null>
   terms(input: Selection): Promise<ModelTerms | null>
