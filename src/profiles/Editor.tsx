@@ -4,6 +4,7 @@ import { PetQuotaSource, type Routing } from '../panels/quota/routing'
 import type { QuotaApi } from '../quota/api'
 import { DshPanel } from '../diagnostics/DshPanel'
 import { LocalRules, PetGrant, type PetStudio } from '../studio/Modules'
+import { PublishedRules } from './PublishedRules'
 import type { AddressPreferences } from '../voice/AddressEntry'
 import { TabList, TabPanel } from './Tabs'
 import { CoveredPreviews } from '../appearance/previewVisibility'
@@ -72,6 +73,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const current = modelSettings?.snapshot.pets.find(pet => pet.id === original.id) ?? base
   const [draft, setDraft] = useState(original)
   const [ruleError, setRuleError] = useState('')
+  const [ruleDraft, setRuleDraft] = useState(false)
   const [source, selectSource] = useState<string>(routing?.pref.selected[original.id] ?? '')
   const legacy = addressPrefs?.settings.aliases[original.id]
   const [initialAliases] = useState(() => [...new Set([...(original.aliases ?? []),
@@ -87,6 +89,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
     : modelDirty ? ['model', '请先保存或放弃聊天模型修改']
     : lifePending ? ['interaction', '请先保存或放弃互动修改', lifePending]
     : ruleError ? ['interaction', ruleError, 'rules']
+    : ruleDraft ? ['interaction', '请先保存或放弃动作库规则草稿', 'rules']
     : memoryDirty ? ['memory', '请先保存或放弃人设与记忆草稿'] : undefined
   const destination = blocked?.[2]
   const [previous, setPrevious] = useState(original.previousLook)
@@ -322,8 +325,11 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
             shortcuts={<Shortcuts expanded={!life} saveHint="点击底部「保存」生效。" value={draft.shortcuts} disabled={busy}
               onChange={shortcuts => change({ shortcuts })} />}
             work={workTarget}
-            rules={studio && <LocalRules pet={draft} original={original} {...studio}
-              change={behavior => change({ behavior })} onError={setRuleError} />} />)}
+            rules={studio && <>
+              <PublishedRules pet={current} draft={draft} onBusy={lock} onDirty={setRuleDraft} />
+              <LocalRules pet={draft} original={original} {...studio}
+                change={behavior => change({ behavior })} onError={setRuleError} />
+            </>} />)}
 
           {modelSettings && panel('memory', <PrivateEditor embedded petId={base.id} preview={modelSettings.preview}
             onDirty={setMemoryDirty} onBusy={lock} />)}
