@@ -59,6 +59,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     icns.extend_from_slice(&(len + 8).to_be_bytes());
     icns.extend_from_slice(&png);
     write_icon("icon.icns", &icns)?;
-    tauri_build::build();
+    // Tauri normally canonicalizes the configured icon path before handing it to
+    // windres. A canonical path can contain non-ASCII checkout directories,
+    // which the Windows GNU resource compiler cannot read reliably. Keep the
+    // generated icon and pass a project-relative path instead.
+    let attributes = tauri_build::Attributes::new().windows_attributes(
+        tauri_build::WindowsAttributes::new().window_icon_path("gen/icons/icon.ico"),
+    );
+    tauri_build::try_build(attributes)?;
     Ok(())
 }
