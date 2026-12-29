@@ -1,0 +1,170 @@
+import { invoke } from '@tauri-apps/api/core'
+import { canvasFrame } from './frame'
+import { decode, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
+import type { Adapter, Player, RenderContext } from './renderer'
+import { playStrips } from './strips'
+import { playSound, playVideo } from './video'
+
+// Only a native playback plan can supply an asset. Reuse the chosen ID across
+// resizes, but get its metadata from the current plan, never a retired player.
+function choose(ctx: RenderContext, plan: Plan) {
+  const { candidate, selection } = ctx
+  const asset = candidate === undefined
+    ? plan.candidates.find(item => item.assetId === selection.selected?.assetId)
+      ?? selectAsset(plan, selection.history)
+    : plan.candidates[candidate]
+  if (!asset || !['still', 'strip', 'video'].includes(asset.kind)
+    || !Number.isInteger(asset.assetId) || asset.assetId < 0) throw new Error('素材不可用')
+  selection.selected = asset
+  return asset
+}
+
+function painter(ctx: RenderContext, plan: Plan) {
+  const { canvas, size, dpr } = ctx
+  const edge = Math.max(1, Math.round(size * dpr))
+  return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false) => {
+    const w = bitmap.width / frames
+    if (!w || !bitmap.height || !Number.isInteger(w)) throw new Error('无法绘制形象')
+    ctx.publish(() => {
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('无法绘制形象')
+      if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
+      else context.clearRect(0, 0, edge, edge)
+      const scale = edge / Math.max(w, bitmap.height)
+      const width = w * scale
+      const height = bitmap.height * scale
+      const x = (edge - width) / 2
+      const y = (edge - height) / 2
+      if (frames === 1) context.drawImage(bitmap, x, y, width, height)
+      else context.drawImage(bitmap, frame * w, 0, w, bitmap.height, x, y, width, height)
+      return canvasFrame(canvas, context, w / bitmap.height, plan.regions)
+    }, force)
+  }
+}
+
+function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate): Player {
+  const { notice, current, audioReady } = ctx
+  const { assetId, hasAudio } = asset
+  const paint = painter(ctx, plan)
+  let stopMotion: (() => void) | undefined
+  let stopAudio: (() => void) | undefined
+  let ready = false
+  let listening = false
+  let sync: HTMLVideoElement | undefined
+
+  // A video's asset still is its own poster. Other candidates expose a
+  // normalized picture or first sprite frame through the same command.
+  const stillIds = new Set<number | null>()
+  if (asset.kind !== 'video' || asset.hasPoster) stillIds.add(assetId)
+  if (plan.posterAvailable) stillIds.add(null)
+  if (plan.idleStillId != null) stillIds.add(plan.idleStillId)
+
+  async function still() {
+    for (const id of stillIds) {
+      if (!current()) break
+      try {
+        const png = await invoke<string>('read_pack_still', { packId, assetId: id })
+        if (!current()) break
+        const bitmap = await decode(png)
+        try {
+          if (current()) paint(bitmap, 1, 0, true)
+          return true
+        } finally {
+          bitmap.close()
+        }
+      } catch { /* Try the next approved static source. */ }
+    }
+    return false
+  }
+
+  function changeAudio(enabled: boolean) {
+    listening = enabled
+    if (!current() || !ready) return
+    stopAudio?.()
+    stopAudio = undefined
+    if (listening && hasAudio) {
+      notice('正在加载音轨…')
+      stopAudio = playSound({ packId, assetId, notice, audioReady }, sync)
+    } else if (sync) {
+      notice(hasAudio ? '透明视频正常，默认静音。' : '透明视频正常，此动作无音轨。')
+    } else {
+      notice('')
+    }
+  }
+
+  function beginAudio(video?: HTMLVideoElement) {
+    if (ready || !current()) return
+    ready = true
+    sync = video
+    changeAudio(listening)
+  }
+
+  async function fallback(reason: string, initial?: boolean) {
+    ready = false
+    stopAudio?.()
+    stopAudio = undefined
+    const shown = initial ?? await still()
+    if (!current()) return
+    if (shown) notice(reason + '已显示静态图。')
+    else ctx.fail(reason + '已显示内置形象。')
+  }
+
+  async function start() {
+    if (asset.kind === 'video') {
+      const poster = await still()
+      if (!current()) return
+      if (ctx.reduced) return fallback('已开启减少动态效果。', poster)
+      let started = false
+      notice('正在检查视频首帧和透明背景…')
+      stopMotion = playVideo({
+        packId, assetId, ready: beginAudio,
+        fallback: reason => void fallback(reason, started ? undefined : poster),
+        paint: frame => {
+          paint(frame, 1, 0, !started)
+          started = true
+        },
+      })
+    } else if (asset.kind === 'strip' && asset.frameCount > 1 && !ctx.reduced) {
+      stopMotion = playStrips(packId, asset, (bitmap, frames, frame) => {
+        paint(bitmap, frames, frame)
+        beginAudio()
+      }, () => void fallback('精灵图分片不可用。'))
+    } else if (await still()) {
+      beginAudio()
+    } else {
+      ctx.fail('无法读取静态图，已显示内置形象。')
+    }
+  }
+  void start().catch(() => ctx.fail('无法播放形象。'))
+  return {
+    listen: changeAudio,
+    dispose() {
+      stopMotion?.()
+      stopAudio?.()
+    },
+  }
+}
+
+export const packAdapter: Adapter = {
+  capabilities: { hit: true, share: true, motion: true, audition: true },
+  start(ctx) {
+    let player: Player | undefined
+    let listening = false
+    async function load() {
+      const { packId, action } = ctx
+      if (!packId) throw new Error('未选择形象')
+      const plan = ctx.plan ?? await resolveAction(packId, action)
+      if (!ctx.current()) return
+      player = play(ctx, packId, plan, choose(ctx, plan))
+      player.listen?.(listening)
+    }
+    void load().catch(() => ctx.fail('本地形象无法显示，可重新导入或选择其他图片。'))
+    return {
+      listen(value) {
+        listening = value
+        player?.listen?.(value)
+      },
+      dispose() { player?.dispose() },
+    }
+  },
+}

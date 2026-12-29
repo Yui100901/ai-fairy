@@ -4,6 +4,7 @@ interface Track {
   packId: string
   assetId: number
   notice: (message: string) => void
+  audioReady: () => void
 }
 
 interface Options {
@@ -52,7 +53,7 @@ function transparency(pixels: Uint8ClampedArray) {
 
 // Only the wardrobe opts in. Each audio track has its own lifetime, including
 // optional tracks on still images and sprite sheets.
-export function playSound({ packId, assetId, notice }: Track, sync?: HTMLVideoElement) {
+export function playSound({ packId, assetId, notice, audioReady }: Track, sync?: HTMLVideoElement) {
   let sound: HTMLAudioElement | undefined
   let disposed = false
   const timer = window.setTimeout(silence, 5000)
@@ -75,11 +76,13 @@ export function playSound({ packId, assetId, notice }: Track, sync?: HTMLVideoEl
     sound.loop = true
     sound.onerror = sound.onstalled = silence
     sound.onplaying = () => {
+      if (disposed) return
       window.clearTimeout(timer)
+      audioReady()
       notice('已开启预览音轨。')
     }
     sound.onloadeddata = () => {
-      if (sync && sound && Number.isFinite(sound.duration) && sound.duration > 0) {
+      if (!disposed && sync && sound && Number.isFinite(sound.duration) && sound.duration > 0) {
         sound.currentTime = sync.currentTime % sound.duration
       }
     }
@@ -149,6 +152,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback }: Options) 
         return false
       }
       paint(frame)
+      if (disposed) return false
       if (!shown) remember(key)
       shown = true
       updated = performance.now()
@@ -192,6 +196,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback }: Options) 
       }).catch(() => fail('系统未允许视频播放。'))
     }
     video.onloadeddata = () => {
+      if (disposed) return
       video.onloadeddata = null
       if (typeof video.requestVideoFrameCallback === 'function') {
         firstFrame = window.requestAnimationFrame(checkFirst)
