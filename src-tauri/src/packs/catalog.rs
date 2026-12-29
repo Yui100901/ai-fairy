@@ -14,14 +14,13 @@ use std::{
 use tempfile::NamedTempFile;
 
 const CATALOG_FILE: &str = "catalog.json";
-const PUBLISHED_DIR: &str = "published";
 const SNAPSHOTS_DIR: &str = "snapshots";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SourceRef {
     pub source_id: String,
-    pub version: u32,
+    pub version: u64,
     pub content_sha256: String,
 }
 
@@ -30,7 +29,7 @@ pub(crate) struct SourceRef {
 pub(crate) struct Dependency {
     pub source_id: String,
     pub major: u32,
-    pub version: u32,
+    pub version: u64,
     pub content_sha256: String,
 }
 
@@ -125,8 +124,9 @@ impl ActionCatalog {
             dependency_fingerprint: dependency_fingerprint.clone(),
         };
         let cache_key = format!(
-            "{}:{}:{}",
+            "{}:{}:{}:{}",
             actions::VERSION,
+            source.source_id,
             source.content_sha256,
             dependency_fingerprint
         );
@@ -226,7 +226,6 @@ impl CatalogDisk {
         revision: u64,
     ) -> Result<PathBuf, String> {
         valid_source_id(source_id)?;
-        fs::create_dir_all(self.root.join(PUBLISHED_DIR)).map_err(|_| "无法创建目录".to_owned())?;
         fs::create_dir_all(self.root.join(SNAPSHOTS_DIR).join(source_id))
             .map_err(|_| "无法创建快照目录".to_owned())?;
         let snapshot = self
@@ -234,12 +233,15 @@ impl CatalogDisk {
             .join(SNAPSHOTS_DIR)
             .join(source_id)
             .join(format!("{revision}.json"));
-        atomic_write(&snapshot, bytes)?;
-        let pointer = self
-            .root
-            .join(PUBLISHED_DIR)
-            .join(format!("{source_id}.json"));
-        atomic_write(&pointer, bytes)?;
+        // The index is the only commit point. A failed index update may
+        // leave an unreferenced file but never replace the published bytes.
+        if snapshot.try_exists().map_err(|_| "无法检查已有快照")? {
+            if self.read(&snapshot)? != bytes {
+                return Err("已发布的修订不能被覆盖".into());
+            }
+        } else {
+            atomic_write(&snapshot, bytes)?;
+        }
         let index = self.root.join(CATALOG_FILE);
         let mut pointers = if index.exists() {
             serde_json::from_slice::<BTreeMap<String, u64>>(&self.read(&index)?)
@@ -251,7 +253,7 @@ impl CatalogDisk {
         let encoded =
             serde_json::to_vec_pretty(&pointers).map_err(|_| "无法编码目录索引".to_owned())?;
         atomic_write(&index, &encoded)?;
-        Ok(pointer)
+        Ok(snapshot)
     }
 }
 
@@ -270,7 +272,7 @@ fn entries(
             name: atom.name.clone(),
             tags: atom.tags.clone(),
             slots: atom.required_slots.unwrap_or(1),
-            entries: atom.entries.iter().map(|item| item.to_string()).collect(),
+            entries: atom.entries.clone(),
             dependencies: dependencies.clone(),
         });
     }
@@ -283,11 +285,7 @@ fn entries(
             name: composite.name.clone(),
             tags: composite.tags.clone(),
             slots: composite.slots,
-            entries: composite
-                .entries
-                .iter()
-                .map(|item| item.to_string())
-                .collect(),
+            entries: composite.entries.clone(),
             dependencies: dependencies.clone(),
         });
     }
@@ -300,7 +298,7 @@ fn entries(
             name: rule.name.clone(),
             tags: vec!["rule".into()],
             slots: 1,
-            entries: rule.entries.iter().map(|item| item.to_string()).collect(),
+            entries: rule.entries.clone(),
             dependencies: dependencies.clone(),
         });
     }
@@ -310,7 +308,7 @@ fn entries(
 fn source_ref(source_id: &str, library: &Library, bytes: &[u8]) -> SourceRef {
     SourceRef {
         source_id: source_id.to_owned(),
-        version: library.revision as u32,
+        version: library.revision,
         content_sha256: digest(bytes),
     }
 }
@@ -332,17 +330,19 @@ fn dependency_fingerprint(dependencies: &[Dependency]) -> Result<String, String>
 }
 
 fn digest(bytes: &[u8]) -> String {
-    let mut hash = Sha256::new();
-    hash.update(bytes);
-    hash.finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    use std::fmt::Write;
+    let mut hash = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(&mut hash, "{byte:02x}").expect("string");
+    }
+    hash
 }
 
 fn valid_source_id(value: &str) -> Result<(), String> {
     if value.is_empty()
         || value.len() > 64
+        || value.starts_with('.')
+        || value.ends_with('.')
         || !value.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
         })
@@ -361,11 +361,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     temp.as_file()
         .sync_all()
         .map_err(|_| "无法同步临时文件".to_owned())?;
-    let temporary = temp.into_temp_path();
-    if path.exists() {
-        fs::remove_file(path).map_err(|_| "无法替换目录指针".to_owned())?;
-    }
-    fs::rename(&temporary, path).map_err(|_| "无法切换目录指针".to_owned())?;
+    temp.persist(path)
+        .map_err(|_| "无法切换目录指针".to_owned())?;
     Ok(())
 }
 
@@ -391,12 +388,12 @@ mod tests {
         assert_eq!(
             catalog
                 .query(CatalogFilter {
-                    tag: Some("组合".into()),
+                    tag: Some("双宠".into()),
                     ..Default::default()
                 })
                 .entries
                 .len(),
-            3
+            2
         );
         let second = catalog.publish("builtin", bytes, vec![], Some(1)).unwrap();
         assert_eq!(second.revision, 1);
@@ -436,6 +433,22 @@ mod tests {
             .unwrap()["builtin"],
             1
         );
+    }
+
+    #[test]
+    fn immutable_snapshots_and_single_commit_point() {
+        let dir = tempdir().unwrap();
+        let disk = CatalogDisk::new(dir.path().to_owned());
+        for key in ["..", ".", "a.", "../b"] {
+            assert!(disk.publish(key, b"x", 1).is_err());
+        }
+        let first = disk.publish("test", b"first", 1).unwrap();
+        assert!(disk.publish("test", b"second", 1).is_err());
+        assert_eq!(disk.read(&first).unwrap(), b"first");
+        let second = disk.publish("test", b"second", 2).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(disk.read(&first).unwrap(), b"first");
+        assert_eq!(disk.read(&second).unwrap(), b"second");
     }
 
     #[test]
