@@ -130,6 +130,13 @@ export function useAuthor(api: AuthorApi | undefined, confirm: Confirm) {
 
   function create(copy = false) {
     if (!api) return
+    if (copy && file?.kind === 'draft') return run(async () => {
+      const document = copyDocument(file.document)
+      const hash = await api.save(document)
+      accept({ source: document.library.id, kind: 'draft', document, hash, dirty: false })
+      await refresh()
+      return '已另存为本机新草稿。原库及引用保持不变。'
+    })
     const make = () => {
       const document = copy && file ? copyDocument(file.document) : blankDocument()
       generation.current++
