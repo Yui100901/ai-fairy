@@ -10,6 +10,7 @@ import { defaultTts } from './voice/tts'
 import { useSpeech } from './voice/speech'
 import { SettingsNavigation, SystemInfo } from './profiles/Settings'
 import { DshPanel } from './diagnostics/DshPanel'
+import { useCompanion } from './work/companion'
 import { useWork, WorkPanel } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -277,9 +278,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const paper = usePaper(pets, windows.open,
     !!playPanel || studioOpen || rosterWizard || !!editing || busy || profiles.loading || !!access.focus || recording, !!host, occupied)
   const studio = profiles.snapshot.studio ?? emptyStudio
+  const companion = useCompanion({
+    life: life.value, open: windows.open.filter(id => pets.some(p => p.id === id)), occupied,
+    muted: muted || busy || !!paper.ball, effects: work.effects,
+  })
   const blocked = pets.filter(({ id }) => {
     const { state } = previews[id]!
-    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || work.effects[id] || speech.speaking === id
+    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || companion?.id === id || work.effects[id] || speech.speaking === id
   }).map(p => p.id)
   const lifeConfig = life.value?.config
   const playBlocked = muted || !!paper.ball || (!!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now())
@@ -345,7 +350,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             cue={lines.cues[pet.id]} onHead={() => lines.trigger(pet.id, 'head')}
             balance={balance(pet)}
             listening={receiving === pet.id} preview={previews[pet.id]!} paper={paper.cue(pet.id)}
-            onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
+            onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined :
+              work.effects[pet.id] ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
             count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
             visible={windows.open.includes(pet.id)} busy={busy}
             onEdit={canEdit && !profiles.saving ? () => setEditing(pet) : undefined}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type RefObject } from 'react'
 import { workPoses, type WorkAction } from '../work/model'
 import type { ChatActivity } from '../panels/chat/ChatPanel'
 import type { Level, QuotaItem } from '../quota/api'
@@ -6,9 +6,10 @@ import type { PetId } from '../preview/model'
 import type { Visual } from '../profiles/model'
 import type { Pose } from '../appearance/actions'
 
-type Action = 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
+type Action = 'buddy-cheer' | 'buddy-comfort' | 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {
   action: Action
+  invite?: boolean
   percent?: number
   item?: QuotaItem
 }
@@ -16,6 +17,8 @@ export interface Reaction {
 type Feedback = { pose: Pose; action: string; message: string }
 const reactions: Record<Action, Feedback> = {
   ...workPoses,
+  'buddy-cheer': { pose: 'happy', action: 'happy', message: '做到了，击个掌！' },
+  'buddy-comfort': { pose: 'idle', action: 'listening', message: '我陪着你，歇一会儿吧。' },
   low: { pose: 'tired', action: 'low', message: '额度不多啦' },
   urgent: { pose: 'tired', action: 'low', message: '额度快用完了' },
   empty: { pose: 'sleep', action: 'empty', message: '这项额度已用尽' },
@@ -110,7 +113,7 @@ export function useReactionDisplay(
   }, [id, revision, current, visible])
 }
 
-export function useWindowReaction(pet: Visual, blocked: boolean) {
+export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?: RefObject<boolean>) {
   const [current, setCurrent] = useState<Reaction>()
   const { id, revision } = pet
   useEffect(() => {
@@ -123,6 +126,9 @@ export function useWindowReaction(pet: Visual, blocked: boolean) {
       if (!active || document.hidden || data?.id !== id || data.revision !== revision) return
       if (data.action === 'clear') setCurrent(undefined)
       else if (typeof data.action === 'string' && Object.hasOwn(reactions, data.action)) {
+        // A companion's optional reply must never displace a live desktop
+        // reservation, even when the main workbench still sees an idle card.
+        if (data.action.startsWith('buddy-') && companionBusy?.current) return
         const percent = Number.isFinite(data.percent) && data.percent >= 0 && data.percent <= 100
           ? data.percent : undefined
         setCurrent({ action: data.action, percent })
@@ -135,7 +141,7 @@ export function useWindowReaction(pet: Visual, blocked: boolean) {
       active = false
       bus.close()
     }
-  }, [id, revision, blocked])
+  }, [id, revision, blocked, companionBusy])
 
   useEffect(() => {
     if (!current) return

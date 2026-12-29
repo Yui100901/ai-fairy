@@ -18,14 +18,14 @@ const native: WorkApi | undefined = isTauri() ? {
   close: code => invoke('close_work', { code }),
 } : undefined
 
-type Change = (id: PetId, phase?: Phase) => void
+type Change = (id: PetId, phase?: Phase, invite?: boolean) => void
 type Effects = Partial<Record<PetId, Reaction>>
 export function useWork() {
   const [effects, set] = useState<Effects>({})
-  const change = useCallback<Change>((id, phase) => {
+  const change = useCallback<Change>((id, phase, invite) => {
     set(old => {
-      const next: Reaction | undefined = phase ? { action: `work-${phase}` } : undefined
-      return old[id]?.action === next?.action ? old : { ...old, [id]: next }
+      const next: Reaction | undefined = phase ? { action: `work-${phase}`, invite } : undefined
+      return !invite && old[id]?.action === next?.action ? old : { ...old, [id]: next }
     })
   }, [])
   return { effects, change }
@@ -53,7 +53,9 @@ function Subscription({ pet, api, change, failed }: RowProps & { failed: () => v
       const now = Date.now()
       const next = board.current(now)
       show(next.phase)
-      change(id, next.phase)
+      if ((next.phase === 'done' || next.phase === 'failed') && board.takeResult(next.phase, now))
+        change(id, next.phase, true)
+      else change(id, next.phase)
       window.clearTimeout(expiry)
       due = next.expires
       if (Number.isFinite(due)) expiry = window.setTimeout(publish, due - now)

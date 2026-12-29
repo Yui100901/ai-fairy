@@ -132,7 +132,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const stroking = kind === 'pat' || kind === 'tickle'
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const cue = usePaperCue(pet.id, menu || hidden || (!stroking && kind !== 'idle'))
-  const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'))
+  const companionBusy = useRef(true)
+  const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
   const { cue: line, gesture } = useWindowLines(visual, !!host, occupied || menu || !!cue || !!live ||
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, compatible, original: members[0]!,
@@ -159,6 +160,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (stroking && (!attention.caress || !handFree)) activity.play('idle', 0)
   }, [stroking, attention.caress, handFree, activity.play])
 
+  useLayoutEffect(() => {
+    companionBusy.current = life.reserved || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
+  })
   const frames = members.map(({ size }, index) => {
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action }
