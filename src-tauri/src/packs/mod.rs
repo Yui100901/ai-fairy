@@ -1,5 +1,6 @@
 //! Import only through a native picker. After preview the app owns normalized
 //! frames, isolated WebM tracks and inspected models. Confirmation commits exactly what was shown.
+#[allow(dead_code)]
 mod actions;
 mod avatar;
 mod decode;
