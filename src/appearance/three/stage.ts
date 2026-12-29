@@ -119,7 +119,7 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
     gltf.scene.traverse(node => {
       const source = gltf.parser?.associations?.get(node)?.nodes
       const label = source === undefined ? undefined : gltf.parser.json.nodes?.[source]?.name
-      if ((label ?? node.name) === name) {
+      if (label === name || node.name === name) {
         found = node
         matches++
       }
