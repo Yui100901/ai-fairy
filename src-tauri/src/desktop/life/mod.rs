@@ -3,6 +3,7 @@
 mod rhythm;
 pub(crate) mod runtime;
 mod settings;
+pub(super) mod travel;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
 use ai_fairy::{
@@ -36,10 +37,10 @@ struct State {
     engine: Engine,
     origin: Instant,
     samples: BTreeMap<String, Member>,
-    anchors: BTreeMap<String, (f64, f64)>,
+    anchors: BTreeMap<String, travel::Anchor>,
     next_walk: BTreeMap<String, u64>,
     evaded: BTreeMap<String, u64>,
-    moving: Option<String>,
+    moving: Option<motion::Receipt>,
     next_tick: u64,
     rhythm: BTreeMap<String, rhythm::Rhythm>,
     hidden_by_user: bool,
@@ -49,7 +50,9 @@ type Life = Mutex<State>;
 impl State {
     fn clear(&mut self, app: &AppHandle) {
         self.engine.clear();
-        self.moving = None;
+        if let Some(ticket) = self.moving.take() {
+            ticket.cancel();
+        }
         self.dock = None;
         for m in self.samples.values() {
             motion::cancel(app, &m.label);
@@ -69,8 +72,8 @@ impl State {
         self.rhythm.remove(id);
         if self.engine.scene().is_none() {
             self.dock = None;
-            if let Some(owner) = self.moving.take() {
-                motion::cancel(app, &owner);
+            if let Some(ticket) = self.moving.take() {
+                ticket.cancel();
             }
         }
     }
@@ -280,8 +283,9 @@ pub(crate) async fn manage_pair(
         .is_some_and(|s| s.ids.contains(&a) && s.ids.contains(&b))
     {
         state.engine.cancel(&a);
-        if let Some(owner) = state.moving.take() {
-            motion::cancel(window.app_handle(), &owner);
+        state.dock = None;
+        if let Some(ticket) = state.moving.take() {
+            ticket.cancel();
         }
     }
     drop(state);

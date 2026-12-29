@@ -1,10 +1,11 @@
 use super::super::{platform, Registry};
+use super::travel::{fresh, Anchor, Travel};
 use super::{motion, pet_id, random, unix, Life, Profiles, State, MAIN};
 use ai_fairy::{
     bonds::{Book, Clock, Event},
-    social::{Ack, Action, Affinity, Cue, Member, Mode, Rect, Scene, Settlement},
+    social::{Ack, Action, Affinity, Cue, Member, Mode, Rect, Settlement},
 };
-use motion::{Kind, Outcome};
+use motion::{Kind, Outcome, Rejection};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
@@ -98,7 +99,13 @@ impl Geometry {
     }
 }
 
-fn affinity(book: Option<&Book>, clock: Option<Clock>, memory: bool, a: &str, b: &str) -> Affinity {
+pub(super) fn affinity(
+    book: Option<&Book>,
+    clock: Option<Clock>,
+    memory: bool,
+    a: &str,
+    b: &str,
+) -> Affinity {
     let Some(pair) = book.and_then(|book| book.get(a, b)) else {
         return Affinity::default();
     };
@@ -156,12 +163,6 @@ struct Encounter {
     book_changed: bool,
 }
 
-struct Travel {
-    labels: Vec<String>,
-    kind: Kind,
-    ms: u64,
-}
-
 impl State {
     fn settle(&mut self, s: Settlement, clock: Option<Clock>) -> bool {
         let (Some(event), Some(clock), Some(book)) = (event(s.action), clock, self.book.as_mut())
@@ -174,34 +175,6 @@ impl State {
         let [a, b] = s.ids;
         book.complete(clock, [&a, &b], s.interaction, s.segment, event)
             .unwrap_or(false)
-    }
-
-    fn plan(&self, scene: &Scene) -> Option<Travel> {
-        let [a, b] = &scene.ids;
-        let mut labels = vec![
-            self.samples.get(a)?.label.clone(),
-            self.samples.get(b)?.label.clone(),
-        ];
-        let kind = match scene.action {
-            Action::Counter => {
-                labels.reverse();
-                Kind::Retreat
-            }
-            Action::Retreat => Kind::Retreat,
-            Action::Snuggle => Kind::Nuzzle,
-            Action::Chase => Kind::Chase,
-            Action::Fly => Kind::Fly,
-            Action::Carry => Kind::Lift {
-                from: *self.anchors.get(a)?,
-                to: *self.anchors.get(b)?,
-            },
-            _ => return None,
-        };
-        Some(Travel {
-            labels,
-            kind,
-            ms: scene.duration,
-        })
     }
 
     fn walk(&mut self, member: &Member, now: u64) -> Option<Travel> {
@@ -255,11 +228,7 @@ impl State {
         for t in self.next_walk.values_mut() {
             *t = (*t).max(now + 10_000);
         }
-        Some(Travel {
-            labels: vec![member.label.clone()],
-            kind: Kind::Wander { visit },
-            ms: 1800,
-        })
+        Some(Travel::single(member, Kind::Wander { visit }))
     }
 
     fn advance(
@@ -272,24 +241,24 @@ impl State {
         let id = &member.id;
         self.samples.insert(id.clone(), member.clone());
         let was = self.engine.scene().and_then(|s| s.start);
-        if let (Some(dock), Some(scene)) = (&mut self.dock, self.engine.scene()) {
-            if let (Some(start), [Some(a), Some(b)]) = (
+        if let (Some(dock), Some(scene), Some(ticket)) =
+            (&mut self.dock, self.engine.scene(), &self.moving)
+        {
+            let attached = match (
                 scene.start,
                 scene.ids.each_ref().map(|id| self.anchors.get(id)),
             ) {
-                if !dock.observe(now.saturating_sub(start), *a, *b) {
-                    if let Some(label) = self.moving.as_ref() {
-                        motion::cancel(app, label);
-                    }
+                (Some(start), [Some(a), Some(b)]) => {
+                    dock.observe(now.saturating_sub(start), a.point, b.point)
                 }
+                _ => false,
+            };
+            if !attached {
+                ticket.cancel();
             }
         }
-        let outcome = self
-            .moving
-            .as_ref()
-            .and_then(|label| motion::outcome(app, label));
-        let interrupted =
-            self.moving.is_some() && matches!(outcome, None | Some(Outcome::Cancelled));
+        let outcome = self.moving.as_ref().map(|ticket| ticket.status(app));
+        let interrupted = outcome == Some(Outcome::Cancelled);
         // A menu can cancel the shared motion ticket just before its owner's
         // refusal arrives. Preserve that refusal, but never confirm a lost trip.
         if let Some((scene, segment, ack)) = sample.receipt {
@@ -301,7 +270,10 @@ impl State {
         }
         if interrupted {
             self.engine.clear();
-            self.moving = None;
+            self.dock = None;
+            if let Some(ticket) = self.moving.take() {
+                ticket.cancel();
+            }
         }
         let mut changed = None;
         if self.config.mode != Mode::Off
@@ -340,12 +312,20 @@ impl State {
         let scene = self.engine.scene();
         if scene.is_none() {
             self.dock = None;
-            if let Some(label) = self.moving.take() {
-                motion::cancel(app, &label);
+            if let Some(ticket) = self
+                .moving
+                .take()
+                .filter(|_| outcome != Some(Outcome::Completed))
+            {
+                ticket.cancel();
             }
         } else if was.is_none() {
             if let Some(s) = scene.filter(|s| s.start.is_some()) {
-                return (self.plan(s), changed);
+                let travel = self.plan(s);
+                if s.action == Action::Carry && travel.is_none() {
+                    self.engine.clear();
+                }
+                return (travel, changed);
             }
         }
         (self.walk(member, now), changed)
@@ -399,22 +379,34 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         let now = s.origin.elapsed().as_millis() as u64;
         let mobile = single && !prefs.fixed && prefs.move_allowed && !reduce;
         let contact = mobile && prefs.contact;
-        let capability = s.config.abilities.get(id).filter(|a| a.look == look);
-        let flies = capability.is_some_and(|a| a.flies);
+        let capability = s
+            .config
+            .abilities
+            .get(id)
+            .filter(|a| a.look == look)
+            .map(|a| (a.flies, a.capacity, a.mass));
+        let flies = capability.is_some_and(|a| a.0);
         let lift = contact && prefs.lift && s.config.experimental && s.config.memory;
-        let anchor = sample.anchor.filter(|p| lift && g.valid(*p));
-        let (capacity, mass) = capability
-            .filter(|_| anchor.is_some())
-            .map_or((0, 0), |a| (a.capacity, a.mass));
-        if let Some([x, y]) = anchor {
-            s.anchors.insert(id.into(), (x, y));
+        let in_pair = s.engaged(id);
+        let stable = if let Some([x, y]) = sample.anchor.filter(|p| lift && g.valid(*p)) {
+            let previous = s.anchors.get(id).copied().filter(|_| {
+                s.samples.get(id).is_some_and(|m| {
+                    m.label == label
+                        && m.revision == revision
+                        && m.scale == g.scale
+                        && m.screen == g.screen
+                })
+            });
+            let point = Anchor::observe(previous, (x, y), now, in_pair && s.dock.is_some());
+            s.anchors.insert(id.into(), point);
+            point.stable()
         } else {
             s.anchors.remove(id);
-        }
-        let in_pair = s
-            .engine
-            .scene()
-            .is_some_and(|p| p.ids.iter().any(|m| m == id));
+            false
+        };
+        let (capacity, mass) = capability
+            .filter(|_| stable)
+            .map_or((0, 0), |(_, capacity, mass)| (capacity, mass));
         let member = Member {
             id: id.into(),
             label: label.into(),
@@ -456,7 +448,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         (member, now, travel, changed)
     };
     if let Some(travel) = travel {
-        let labels: Vec<_> = travel.labels.iter().map(String::as_str).collect();
+        let paired = travel.paired();
         let mut dock = match &travel.kind {
             Kind::Lift { from, to } => Some(Dock {
                 offset: (from.0 - to.0, from.1 - to.1),
@@ -465,26 +457,35 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             }),
             _ => None,
         };
-        let mut started = motion::start(app, &labels, travel.kind, travel.ms);
-        if !started && dock.take().is_some() {
-            let can_fly = {
+        let mut started = motion::start(app, travel);
+        // Only physical path rejection can downgrade a carry before launch.
+        // A preemption, missing opening or revoked permission cancels it.
+        if matches!(started, Err(Rejection::Blocked)) && dock.take().is_some() {
+            let retry = {
                 let mut state = life.lock().unwrap();
                 let mode = state.config.mode;
-                state.engine.companion_flight(mode)
+                if state.engine.companion_flight(mode) {
+                    state.engine.scene().and_then(|scene| state.plan(scene))
+                } else {
+                    None
+                }
             };
-            if can_fly {
-                started = motion::start(app, &labels, Kind::Fly, Action::Fly.duration());
+            if let Some(flight) = retry {
+                started = motion::start(app, flight);
             }
         }
-        if labels.len() == 2 {
+        if paired {
             let mut s = life.lock().unwrap();
-            if started && s.engine.scene().is_some() {
-                s.moving = Some(labels[0].into());
-                s.dock = dock;
-            } else if started {
-                motion::cancel(app, labels[0]);
-            } else if !s.engine.fallback() {
-                s.engine.cancel(id);
+            match started {
+                Ok(ticket) if s.engine.scene().is_some() => {
+                    s.moving = Some(ticket);
+                    s.dock = dock;
+                }
+                Ok(ticket) => ticket.cancel(),
+                Err(Rejection::Blocked) if s.engine.fallback() => {}
+                Err(_) => {
+                    s.engine.clear();
+                }
             }
         }
     }
@@ -543,7 +544,7 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
     let app = window.app_handle();
     let g = geometry(&window, matches!(reason, Evade::Flee)).ok_or("当前桌面无法移动")?;
     let state = window.state::<Life>();
-    let kind = {
+    let travel = {
         let mut s = state.lock().unwrap();
         let c = &s.config;
         let p = c.prefs(id);
@@ -552,12 +553,15 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
         if p.fixed
             || p.paused
             || c.reduced
+            || m.reduced
             || c.pause_until > unix()
             || !single
             || m.label != window.label()
             || revision != m.revision
-            || now.saturating_sub(m.sampled_at) > 1200
-            || s.engine.cue(m).is_some()
+            || !fresh(now, m.sampled_at)
+            || m.screen != g.screen
+            || m.scale != g.scale
+            || s.engaged(id)
             || s.evaded.get(id).is_some_and(|until| *until > now)
         {
             return Err("当前不可移动".into());
@@ -570,16 +574,22 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
             Evade::Escape if p.escape => Kind::Escape,
             _ => return Err("未允许此动作".into()),
         };
-        s.evaded.insert(id.into(), now + 25_000);
-        kind
+        let cooldown = if matches!(kind, Kind::Escape) {
+            30_000
+        } else {
+            25_000
+        };
+        let travel = Travel::single(m, kind);
+        s.evaded.insert(id.into(), now + cooldown);
+        travel
     };
-    if matches!(kind, Kind::Escape) {
+    if matches!(travel.kind, Kind::Escape) {
         // A real drag may finish before the normal 350 ms placement debounce.
         super::super::layout::remember(&window, &super::super::pet_window(&window)?);
     }
-    motion::start(app, &[window.label()], kind, 800)
-        .then_some(())
-        .ok_or("附近没有安全位置".into())
+    motion::start(app, travel)
+        .map(|_| ())
+        .map_err(|_| "附近没有安全位置".into())
 }
 
 #[cfg(test)]

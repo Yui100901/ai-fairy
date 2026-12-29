@@ -16,6 +16,15 @@ pub(super) struct Rect {
 }
 
 impl Rect {
+    fn valid(self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.w > 0.
+            && self.h > 0.
+            && (self.x + self.w).is_finite()
+            && (self.y + self.h).is_finite()
+    }
+
     pub fn at(self, offset: XY) -> Self {
         Self {
             x: self.x + offset.0,
@@ -99,12 +108,40 @@ pub(super) struct Stage {
 }
 
 impl Stage {
+    pub fn bystander(&mut self, window: Rect, same_screen: bool, visit: bool) {
+        if visit && same_screen {
+            self.visit = Some(window);
+        }
+        // A window assigned to an adjacent monitor can straddle this work
+        // area. Its entire physical rectangle remains an obstacle.
+        self.obstacles.push(window);
+    }
+
     pub fn clear(&self, from: Rect, to: Rect) -> bool {
+        // Floating-point min/max can discard a NaN. Reject unknown geometry
+        // before constructing a swept box or rounding a native position.
+        if !self.scale.is_finite()
+            || self.scale <= 0.
+            || !self.work.valid()
+            || !from.valid()
+            || !to.valid()
+            || from.w != to.w
+            || from.h != to.h
+        {
+            return false;
+        }
         let swept = from.sweep(to);
-        self.work.contains(swept) && !self.obstacles.iter().any(|r| r.intersects(swept))
+        self.work.contains(swept)
+            && self
+                .obstacles
+                .iter()
+                .all(|r| r.valid() && !r.intersects(swept))
     }
 
     pub fn plan(&self, actors: &[Rect], kind: &Kind, home: XY, seed: u8) -> Option<Route> {
+        if !home.0.is_finite() || !home.1.is_finite() || self.visit.is_some_and(|r| !r.valid()) {
+            return None;
+        }
         let side = if seed & 1 == 0 { 1. } else { -1. };
         let options = match (actors, kind) {
             ([a], Kind::Wander { .. } | Kind::Flee { .. } | Kind::Escape) => {
@@ -285,6 +322,62 @@ mod tests {
             w: 180.,
             h: 190.,
         }
+    }
+
+    #[test]
+    fn unknown_or_changing_geometry_fails_before_native_rounding() {
+        let a = pet(-800.);
+        let mut area = stage();
+        assert!(area.clear(a, a));
+        for bad in [
+            Rect { x: f64::NAN, ..a },
+            Rect {
+                y: f64::INFINITY,
+                ..a
+            },
+            Rect { w: 0., ..a },
+            Rect { h: -1., ..a },
+        ] {
+            assert!(!area.clear(a, bad));
+            assert!(!area.clear(bad, a));
+            area.obstacles.push(bad);
+            assert!(!area.clear(a, a));
+            area.obstacles.clear();
+        }
+        assert!(!area.clear(a, Rect { h: a.h + 1., ..a }));
+        assert!(area.plan(&[a], &Kind::Escape, (f64::NAN, a.y), 1).is_none());
+        for scale in [0., f64::NAN, -1., f64::INFINITY] {
+            area.scale = scale;
+            assert!(area.plan(&[a], &Kind::Escape, (a.x, a.y), 1).is_none());
+        }
+    }
+
+    #[test]
+    fn adjacent_monitor_window_is_an_obstacle_but_never_a_visit_target() {
+        let mut area = stage();
+        let actor = pet(-310.);
+        let target = pet(-180.);
+        assert!(area.clear(actor, target));
+        area.bystander(pet(-30.), false, true);
+        assert!(area.visit.is_none());
+        assert!(area.clear(actor, actor));
+        assert!(!area.clear(actor, target));
+    }
+
+    #[test]
+    fn full_window_sweep_rejects_a_subpixel_bystander_between_clear_endpoints() {
+        let a = pet(-1000.);
+        let b = pet(-500.);
+        let mut area = stage();
+        area.obstacles.push(Rect {
+            x: -780.2,
+            y: a.y + a.h - 0.01,
+            w: 0.1,
+            h: 1.,
+        });
+        assert!(area.clear(a, a) && area.clear(b, b));
+        assert!(!area.clear(a, b));
+        assert!(!area.clear(b, a));
     }
 
     #[test]

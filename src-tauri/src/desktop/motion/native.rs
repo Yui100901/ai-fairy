@@ -1,7 +1,10 @@
 //! Each performance owns one native clock, including both windows of a lift.
 //! Only one frame may be queued. A late frame must recheck its opening token.
 use super::path::{Rect, Route, Stage};
-use super::{layout, platform, Kind, Outcome, Profiles, Registry, State, Ticket, Track};
+use super::{
+    layout, platform, Kind, Outcome, Profiles, Receipt, Registry, Rejection, State, Ticket, Track,
+};
+use crate::desktop::life::travel::{Opening, Travel};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -10,7 +13,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Screen {
-    name: Option<String>,
+    key: String,
     work: Rect,
     scale: f64,
 }
@@ -24,7 +27,7 @@ impl Screen {
             return None;
         }
         Some(Self {
-            name: m.name().cloned(),
+            key: format!("{:?}:{:?}:{:?}", m.name(), work.position, work.size),
             work: Rect {
                 x: work.position.x.into(),
                 y: work.position.y.into(),
@@ -105,27 +108,27 @@ fn stage(
         if !view.is_visible().ok()? || view.is_minimized().ok()? {
             continue;
         }
-        if &Screen::at(&view)? != screen {
-            continue;
-        }
-        let obstacle = bounds(&view)?;
-        if visit == Some(pet.label.as_str()) {
-            stage.visit = Some(obstacle)
-        }
-        stage.obstacles.push(obstacle);
+        stage.bystander(
+            bounds(&view)?,
+            &Screen::at(&view)? == screen,
+            visit == Some(pet.label.as_str()),
+        );
     }
     Some(stage)
 }
 
-pub(crate) fn start(app: &AppHandle, labels: &[&str], kind: Kind, duration_ms: u64) -> bool {
-    if !(600..=10_000).contains(&duration_ms)
+pub(in crate::desktop) fn start(app: &AppHandle, travel: Travel) -> Result<Receipt, Rejection> {
+    let labels = travel.labels();
+    if !(600..=10_000).contains(&travel.ms)
         || !(1..=2).contains(&labels.len())
         || labels.first() == labels.get(1)
     {
-        return false;
+        return Err(Rejection::Revoked);
     }
-    let Some(mut run) = Performance::prepare(app, labels, &kind, duration_ms) else {
-        return false;
+    let mut run = Performance::prepare(app, travel)?;
+    let receipt = Receipt {
+        ticket: run.ticket.clone(),
+        labels: run.labels.clone(),
     };
     let token = run.ticket.clone();
     let host = app.clone();
@@ -154,10 +157,11 @@ pub(crate) fn start(app: &AppHandle, labels: &[&str], kind: Kind, duration_ms: u
             tokio::time::sleep(Duration::from_millis(33)).await;
         }
     });
-    true
+    Ok(receipt)
 }
 
 struct Performance {
+    travel: Travel,
     ticket: Arc<Ticket>,
     labels: Vec<String>,
     screen: Screen,
@@ -172,8 +176,15 @@ struct Performance {
 }
 
 impl Performance {
-    fn prepare(app: &AppHandle, labels: &[&str], kind: &Kind, ms: u64) -> Option<Self> {
-        let screen = Screen::at(&app.get_webview_window(labels[0])?)?;
+    fn prepare(app: &AppHandle, travel: Travel) -> Result<Self, Rejection> {
+        let denied = Rejection::Revoked;
+        let labels = travel.labels();
+        let kind = &travel.kind;
+        let ms = travel.ms;
+        let screen = Screen::at(&app.get_webview_window(labels[0]).ok_or(denied)?).ok_or(denied)?;
+        if !travel.authorized(app, &screen.key, screen.scale, true) {
+            return Err(denied);
+        }
         let state = app.state::<State>();
         let zones = state.1.lock().unwrap().clone();
         let visit = if let Kind::Wander { visit } = kind {
@@ -181,21 +192,34 @@ impl Performance {
         } else {
             None
         };
-        let stage = stage(app, &screen, labels, visit, &zones)?;
+        let stage = stage(app, &screen, &labels, visit, &zones).ok_or(denied)?;
+        {
+            let tracks = state.0.lock().unwrap();
+            if labels.iter().any(|&label| {
+                tracks
+                    .get(label)
+                    .is_some_and(|t| t.control.is_some() || t.running())
+            }) {
+                return Err(denied);
+            }
+        }
         let mut actors = Vec::new();
         let mut home = (0., 0.);
         for (i, &label) in labels.iter().enumerate() {
-            let (view, rect) = read(app, label, &screen)?;
+            let (view, rect) = read(app, label, &screen).ok_or(denied)?;
             let registry = app.state::<Registry>();
-            let id = registry.owner(label)?;
-            let pet = registry.lookup(id)?;
+            let id = registry.owner(label).ok_or(denied)?;
+            let pet = registry.lookup(id).ok_or(denied)?;
             if pet.label != label {
-                return None;
+                return Err(denied);
             }
             // Flush a recent drag before arming suppression. This is a no-op
             // when the window is already at a temporary activity point.
             layout::remember(&view, &pet);
-            let saved = app.state::<Profiles>().position(id.as_str())?;
+            let saved = app
+                .state::<Profiles>()
+                .position(id.as_str())
+                .ok_or(denied)?;
             if i == 0 {
                 home = (
                     screen.work.x + saved.x * screen.scale,
@@ -204,7 +228,9 @@ impl Performance {
             }
             actors.push(rect);
         }
-        let route = stage.plan(&actors, kind, home, getrandom::u32().unwrap_or(0) as u8)?;
+        let route = stage
+            .plan(&actors, kind, home, getrandom::u32().unwrap_or(0) as u8)
+            .ok_or(Rejection::Blocked)?;
         let ticket = Arc::new(Ticket::default());
         {
             let current = state.1.lock().unwrap();
@@ -217,9 +243,9 @@ impl Performance {
                             .is_some_and(|t| t.control.is_some() || t.running())
                 })
             {
-                return None;
+                return Err(denied);
             }
-            for &label in labels {
+            for &label in &labels {
                 let track = tracks.entry(label.to_owned()).or_default();
                 track.temporary = true;
                 track.issued = None;
@@ -227,9 +253,10 @@ impl Performance {
             }
         }
         let now = Instant::now();
-        Some(Self {
+        Ok(Self {
             ticket,
             labels: labels.iter().map(|s| (*s).to_owned()).collect(),
+            travel,
             screen,
             route,
             actors,
@@ -248,6 +275,10 @@ impl Performance {
         let now = Instant::now();
         if self.ticket.status() != Outcome::Running
             || now.duration_since(self.last) > Duration::from_millis(150)
+            || !self
+                .travel
+                .authorized(app, &self.screen.key, self.screen.scale, false)
+            || *app.state::<State>().1.lock().unwrap() != self.zones
         {
             return None;
         }
@@ -295,7 +326,10 @@ impl Performance {
                 let state = app.state::<State>();
                 let mut tracks = state.0.lock().unwrap();
                 let track = tracks.get_mut(view.label())?;
-                if self.ticket.status() != Outcome::Running {
+                if self.ticket.status() != Outcome::Running
+                    || !track.owns(&self.ticket)
+                    || track.control.is_some()
+                {
                     return None;
                 }
                 track.issued = Some(rect.point());
@@ -311,7 +345,11 @@ impl Performance {
     fn abort(&self, app: &AppHandle) {
         self.ticket.finish(Outcome::Cancelled);
         for (label, &target) in self.labels.iter().zip(&self.actors) {
+            let Some(opening) = self.travel.opening(label) else {
+                continue;
+            };
             Rollback {
+                opening,
                 ticket: self.ticket.clone(),
                 screen: self.screen.clone(),
                 target,
@@ -325,6 +363,7 @@ impl Performance {
 /// An interrupted menu or recording owns the window until release. A genuine
 /// drag, explicit home, or newer performance invalidates the rollback ticket.
 pub(super) struct Rollback {
+    opening: Opening,
     ticket: Arc<Ticket>,
     screen: Screen,
     target: Rect,
@@ -333,10 +372,11 @@ pub(super) struct Rollback {
 
 impl Rollback {
     fn owns(&self, track: &Track) -> bool {
-        track
-            .ticket
-            .as_ref()
-            .is_some_and(|t| Arc::ptr_eq(t, &self.ticket))
+        track.owns(&self.ticket)
+    }
+
+    fn original_partner(&self, track: &Track) -> bool {
+        track.control.is_none() && self.owns(track)
     }
 
     fn ready(self, track: &mut Track) -> Option<Self> {
@@ -357,6 +397,10 @@ impl Rollback {
     }
 
     pub(super) fn restore(self, app: &AppHandle, label: &str) {
+        // A deferred menu release can arrive after a recall or wardrobe change.
+        if !self.opening.current(app, label) {
+            return;
+        }
         let state = app.state::<State>();
         let Some(rollback) = state
             .0
@@ -376,7 +420,7 @@ impl Rollback {
                 .lock()
                 .unwrap()
                 .get(other)
-                .is_some_and(|track| rollback.owns(track))
+                .is_some_and(|track| rollback.original_partner(track))
             {
                 labels.push(other);
             }
@@ -449,7 +493,7 @@ mod tests {
             h: 140.,
         };
         let screen = Screen {
-            name: None,
+            key: "primary".into(),
             work: Rect {
                 x: 0.,
                 y: 0.,
@@ -461,12 +505,26 @@ mod tests {
         (
             track,
             Rollback {
+                opening: (&ai_fairy::social::Member::default()).into(),
                 ticket,
                 screen,
                 target,
                 partner: None,
             },
         )
+    }
+
+    #[test]
+    fn a_controlled_partner_cannot_be_ignored_during_return() {
+        let (mut track, rollback) = interrupted();
+        assert!(rollback.original_partner(&track));
+        let point = rollback.target.point();
+        track.interact(true, point);
+        assert!(!rollback.original_partner(&track));
+        track.interact(false, rollback.target.at((20., 0.)).point());
+        assert!(!rollback.original_partner(&track));
+        track.ticket = Some(Arc::new(Ticket::default()));
+        assert!(!rollback.original_partner(&track));
     }
 
     #[test]

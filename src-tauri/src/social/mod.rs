@@ -82,7 +82,8 @@ impl Action {
         )
     }
 
-    fn allowed(self, a: &Member, b: &Member, bond: Affinity) -> bool {
+    /// Shared action requirements used both by selection and by live native motion.
+    pub fn allowed(self, a: &Member, b: &Member, bond: Affinity) -> bool {
         // A reduced-motion participant only presents a brief stationary
         // response. Never award cooperation for an animation it did not play.
         if (a.reduced || b.reduced) && !matches!(self, Self::Greet | Self::Welcome | Self::Watch) {
