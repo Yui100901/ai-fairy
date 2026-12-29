@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { DiagnosticPanel, diagnosticTarget } from './DiagnosticPanel'
 import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 
@@ -12,12 +13,13 @@ export function useFrameMeter(id?: PetId) {
     if (!id) return
     let bus: BroadcastChannel
     try { bus = new window.BroadcastChannel(channel) } catch { return }
+    const target = diagnosticTarget(bus, id)
     bus.onmessage = ({ data }) => {
       if (Number.isSafeInteger(data?.query)) {
         bus.postMessage({ ticket: data.query, id, count, hidden: document.hidden })
-      }
+      } else if (data) target.receive(data)
     }
-    return () => bus.close()
+    return () => { target.cancel(); bus.close() }
   }, [id])
 }
 
@@ -26,6 +28,7 @@ export function FrameMeter({ pets, open }: { pets: Profile[]; open: PetId[] }) {
   const bus = useRef<BroadcastChannel | undefined>(undefined)
   const ticket = useRef(0)
   const [readings, set] = useState<Partial<Record<PetId, Reading>>>({})
+  const [expanded, expand] = useState(false)
   const [available, mark] = useState(true)
   function close() {
     ticket.current++
@@ -51,6 +54,7 @@ export function FrameMeter({ pets, open }: { pets: Profile[]; open: PetId[] }) {
   }
 
   return <details className="voice-components" onToggle={e => {
+    expand(e.currentTarget.open)
     if (e.currentTarget.open) sample()
     else close()
   }}>
@@ -65,5 +69,6 @@ export function FrameMeter({ pets, open }: { pets: Profile[]; open: PetId[] }) {
       {!available && <p>当前环境不支持窗口通信。</p>}
       <button onClick={sample}>刷新计数</button>
     </section>
+    {expanded && available && <DiagnosticPanel open={open} channel={channel} />}
   </details>
 }
