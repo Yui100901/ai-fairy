@@ -56,6 +56,8 @@ pub struct Member {
     pub body: Rect,
     pub sampled_at: u64,
     pub busy: bool,
+    /// Effective desktop and system reduced-motion preference.
+    pub reduced: bool,
     /// Monotonic gesture counter within this opening, not a continuous flag.
     pub touch: u64,
     pub initiate: bool,

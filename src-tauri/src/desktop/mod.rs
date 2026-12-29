@@ -1,5 +1,6 @@
 mod input;
 mod layout;
+pub(crate) mod life;
 pub(crate) mod motion;
 mod platform;
 mod registry;
@@ -45,7 +46,9 @@ fn unregister(app: &AppHandle, label: &str) {
     app.state::<Registry>().remove(label);
     app.state::<Platform>().remove(label);
     input::clear(app, label);
+    life::remove(app, label);
     motion::forget(app, label);
+    life::restore_last(app);
 }
 
 // Called under the desktop gate after a successful profile commit. Disable
@@ -68,6 +71,7 @@ pub(crate) fn reconcile(app: &AppHandle) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = tray::refresh(app, &pets);
+    life::prune(app);
     crate::follow::rebind(app);
     notify_main(app);
 }
@@ -81,6 +85,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(Platform::startup());
     app.manage(input::Masks::default());
     app.manage(motion::State::default());
+    life::setup(app);
     // Tray availability must never determine whether the app can start or quit.
     #[cfg(not(target_os = "linux"))]
     if tray::install(app).is_err() {
@@ -132,7 +137,11 @@ pub async fn pet_control(
     let app = window.app_handle();
     match action {
         PetControl::Settings => crate::follow::activate(app),
-        PetControl::Home => motion::home(app, &pet.label),
+        PetControl::Home => {
+            motion::interaction(&window, false);
+            input::interact(&window, false)?;
+            motion::home(app, &pet.label);
+        }
         PetControl::Recall => {
             motion::forget(app, &pet.label);
             input::interact(&window, false)?;
@@ -161,6 +170,7 @@ pub fn set_pet_interaction(window: WebviewWindow, active: bool) -> Result<(), St
 #[tauri::command]
 pub async fn resize_pet(window: WebviewWindow) -> Result<(), String> {
     let pet = pet_window(&window)?;
+    motion::cancel(window.app_handle(), &pet.label);
     window
         .set_size(layout::size(window.app_handle(), &pet))
         .map_err(|e| e.to_string())
@@ -353,6 +363,15 @@ fn recall(app: &AppHandle) -> tauri::Result<()> {
     result
 }
 
+#[tauri::command]
+pub(crate) async fn quit_fairy(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != MAIN {
+        return Err("请从小屋完全退出".into());
+    }
+    quit(window.app_handle());
+    Ok(())
+}
+
 // Flush the final drag/recall even if the user quits before the debounce fires.
 fn quit(app: &AppHandle) {
     for pet in app.state::<Registry>().all() {
@@ -435,7 +454,11 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let Some(registry) = app.try_state::<Registry>() else {
         return;
     };
-    if matches!(event, WindowEvent::CloseRequested { .. }) {
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        if window.label() == MAIN && life::keep_pets(app) && window.hide().is_ok() {
+            api.prevent_close();
+            return;
+        }
         if let Some(id) = registry.owner(window.label()) {
             // Title-bar close bypasses show_pet. Flush the last drag first.
             if let Some(view) = app.get_webview_window(window.label()) {

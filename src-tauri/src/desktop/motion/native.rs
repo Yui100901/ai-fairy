@@ -1,0 +1,382 @@
+//! Each performance owns one native clock, including both windows of a lift.
+//! Only one frame may be queued. A late frame must recheck its opening token.
+use super::path::{Rect, Route, Stage};
+use super::{layout, platform, Kind, Outcome, Profiles, Registry, State, Ticket};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+#[derive(Clone, Debug, PartialEq)]
+struct Screen {
+    name: Option<String>,
+    work: Rect,
+    scale: f64,
+}
+
+impl Screen {
+    fn at(view: &WebviewWindow) -> Option<Self> {
+        let m = view.current_monitor().ok()??;
+        let scale = m.scale_factor();
+        let work = m.work_area();
+        if !scale.is_finite() || scale <= 0. || view.scale_factor().ok()? != scale {
+            return None;
+        }
+        Some(Self {
+            name: m.name().cloned(),
+            work: Rect {
+                x: work.position.x.into(),
+                y: work.position.y.into(),
+                w: work.size.width.into(),
+                h: work.size.height.into(),
+            },
+            scale,
+        })
+    }
+
+    fn place(&self, view: &WebviewWindow, area: Rect) -> bool {
+        let point = area.point();
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            view.set_position(point.to_logical::<f64>(self.scale))
+                .is_ok()
+        } else {
+            view.set_position(point).is_ok()
+        }
+    }
+}
+
+fn bounds(view: &WebviewWindow) -> Option<Rect> {
+    let p = view.outer_position().ok()?;
+    let s = view.outer_size().ok()?;
+    (s.width > 0 && s.height > 0).then_some(Rect {
+        x: p.x.into(),
+        y: p.y.into(),
+        w: s.width.into(),
+        h: s.height.into(),
+    })
+}
+
+fn read(app: &AppHandle, label: &str, screen: &Screen) -> Option<(WebviewWindow, Rect)> {
+    let id = app.state::<Registry>().owner(label)?;
+    let view = app.get_webview_window(label)?;
+    let profiles = app.state::<Profiles>();
+    if platform::compatible(app, label)
+        || !view.is_visible().ok()?
+        || view.is_minimized().ok()?
+        || !profiles.active_instance(id)
+        || profiles.group_scales(id.as_str()).len() != 1
+        || &Screen::at(&view)? != screen
+    {
+        return None;
+    }
+    let area = bounds(&view)?;
+    Some((view, area))
+}
+
+fn stage(
+    app: &AppHandle,
+    screen: &Screen,
+    labels: &[&str],
+    visit: Option<&str>,
+    zones: &[[f64; 4]],
+) -> Option<Stage> {
+    let work = screen.work;
+    let scale = screen.scale;
+    let mut stage = Stage {
+        work,
+        scale,
+        visit: None,
+        obstacles: zones
+            .iter()
+            .map(|[x, y, w, h]| Rect {
+                x: work.x + x * scale,
+                y: work.y + y * scale,
+                w: w * scale,
+                h: h * scale,
+            })
+            .collect(),
+    };
+    for pet in app.state::<Registry>().all() {
+        if labels.contains(&pet.label.as_str()) {
+            continue;
+        }
+        let view = app.get_webview_window(&pet.label)?;
+        if !view.is_visible().ok()? || view.is_minimized().ok()? {
+            continue;
+        }
+        if &Screen::at(&view)? != screen {
+            continue;
+        }
+        let obstacle = bounds(&view)?;
+        if visit == Some(pet.label.as_str()) {
+            stage.visit = Some(obstacle)
+        }
+        stage.obstacles.push(obstacle);
+    }
+    Some(stage)
+}
+
+pub(crate) fn start(app: &AppHandle, labels: &[&str], kind: Kind, duration_ms: u64) -> bool {
+    if !(600..=10_000).contains(&duration_ms)
+        || !(1..=2).contains(&labels.len())
+        || labels.first() == labels.get(1)
+    {
+        return false;
+    }
+    let Some(mut run) = Performance::prepare(app, labels, &kind, duration_ms) else {
+        return false;
+    };
+    let token = run.ticket.clone();
+    let host = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let handle = host.clone();
+            if host
+                .run_on_main_thread(move || match run.tick(&handle) {
+                    Some(true) => {
+                        let _ = tx.send(run);
+                    }
+                    Some(false) => run.ticket.finish(Outcome::Completed),
+                    None => run.abort(&handle),
+                })
+                .is_err()
+            {
+                token.finish(Outcome::Cancelled);
+                break;
+            }
+            let Ok(next) = rx.await else {
+                token.finish(Outcome::Cancelled);
+                break;
+            };
+            run = next;
+            tokio::time::sleep(Duration::from_millis(33)).await;
+        }
+    });
+    true
+}
+
+struct Performance {
+    ticket: Arc<Ticket>,
+    labels: Vec<String>,
+    screen: Screen,
+    route: Route,
+    actors: Vec<Rect>,
+    zones: Vec<[f64; 4]>,
+    duration: Duration,
+    start: Instant,
+    last: Instant,
+    sent: f64,
+    retry: bool,
+}
+
+impl Performance {
+    fn prepare(app: &AppHandle, labels: &[&str], kind: &Kind, ms: u64) -> Option<Self> {
+        let screen = Screen::at(&app.get_webview_window(labels[0])?)?;
+        let state = app.state::<State>();
+        let zones = state.1.lock().unwrap().clone();
+        let visit = if let Kind::Wander { visit } = kind {
+            visit.as_deref()
+        } else {
+            None
+        };
+        let stage = stage(app, &screen, labels, visit, &zones)?;
+        let mut actors = Vec::new();
+        let mut home = (0., 0.);
+        for (i, &label) in labels.iter().enumerate() {
+            let (view, rect) = read(app, label, &screen)?;
+            let registry = app.state::<Registry>();
+            let id = registry.owner(label)?;
+            let pet = registry.lookup(id)?;
+            if pet.label != label {
+                return None;
+            }
+            // Flush a recent drag before arming suppression. This is a no-op
+            // when the window is already at a temporary activity point.
+            layout::remember(&view, &pet);
+            let saved = app.state::<Profiles>().position(id.as_str())?;
+            if i == 0 {
+                home = (
+                    screen.work.x + saved.x * screen.scale,
+                    screen.work.y + saved.y * screen.scale,
+                );
+            }
+            actors.push(rect);
+        }
+        let route = stage.plan(&actors, kind, home, getrandom::u32().unwrap_or(0) as u8)?;
+        let ticket = Arc::new(Ticket::default());
+        {
+            let current = state.1.lock().unwrap();
+            let mut tracks = state.0.lock().unwrap();
+            if *current != zones
+                || labels.iter().any(|&label| {
+                    app.state::<Registry>().owner(label).is_none()
+                        || tracks
+                            .get(label)
+                            .is_some_and(|t| t.control.is_some() || t.running())
+                })
+            {
+                return None;
+            }
+            for &label in labels {
+                let track = tracks.entry(label.to_owned()).or_default();
+                track.temporary = true;
+                track.ticket = Some(ticket.clone());
+            }
+        }
+        let now = Instant::now();
+        Some(Self {
+            ticket,
+            labels: labels.iter().map(|s| (*s).to_owned()).collect(),
+            screen,
+            route,
+            actors,
+            zones,
+            duration: Duration::from_millis(ms),
+            start: now,
+            last: now,
+            sent: 0.,
+            retry: false,
+        })
+    }
+
+    // Some(true) schedules one more frame, Some(false) confirms both endpoints,
+    // None cancels. A stalled compositor cannot trigger a catch-up flight.
+    fn tick(&mut self, app: &AppHandle) -> Option<bool> {
+        let now = Instant::now();
+        if self.ticket.status() != Outcome::Running
+            || now.duration_since(self.last) > Duration::from_millis(150)
+        {
+            return None;
+        }
+        self.last = now;
+        let labels: Vec<_> = self.labels.iter().map(String::as_str).collect();
+        let stage = stage(app, &self.screen, &labels, None, &self.zones)?;
+        let previous = self.route.sample(self.sent);
+        let next = next_fraction(
+            self.sent,
+            now.duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64(),
+            self.route.lift,
+        );
+        let positions = self.route.sample(next);
+        let mut writes = Vec::new();
+        let mut errors = [(0., 0.); 2];
+        for (i, &label) in labels.iter().enumerate() {
+            let (view, current) = read(app, label, &self.screen)?;
+            let initial = self.actors[i];
+            if initial.w != current.w || initial.h != current.h {
+                return None;
+            }
+            let expected = initial.at(previous[i]);
+            errors[i] = (current.x - expected.x, current.y - expected.y);
+            let target = initial.at(positions[i]);
+            if !stage.clear(current, target) {
+                return None;
+            }
+            if target.point() != current.point() {
+                writes.push((view, target));
+            }
+        }
+        if !confirmed(errors, self.screen.scale, self.sent, self.route.lift) {
+            if self.retry {
+                return None;
+            }
+            self.retry = true;
+            return Some(true);
+        }
+        self.retry = false;
+        if self.sent >= 1. {
+            return Some(false);
+        }
+        for (view, rect) in writes {
+            {
+                let state = app.state::<State>();
+                let mut tracks = state.0.lock().unwrap();
+                let track = tracks.get_mut(view.label())?;
+                if self.ticket.status() != Outcome::Running {
+                    return None;
+                }
+                track.issued = Some(rect.point());
+            }
+            if !self.screen.place(&view, rect) {
+                return None;
+            }
+        }
+        self.sent = next;
+        Some(true)
+    }
+
+    fn abort(&self, app: &AppHandle) {
+        self.ticket.finish(Outcome::Cancelled);
+        let labels: Vec<_> = self.labels.iter().map(String::as_str).collect();
+        let zones = app.state::<State>().1.lock().unwrap().clone();
+        let Some(stage) = stage(app, &self.screen, &labels, None, &zones) else {
+            return;
+        };
+        for (i, &label) in labels.iter().enumerate() {
+            let Some((view, current)) = read(app, label, &self.screen) else {
+                continue;
+            };
+            let target = self.actors[i];
+            let owns = app
+                .state::<State>()
+                .0
+                .lock()
+                .unwrap()
+                .get(label)
+                .is_some_and(|t| {
+                    t.control.is_none()
+                        && t.ticket
+                            .as_ref()
+                            .is_some_and(|r| Arc::ptr_eq(r, &self.ticket))
+                });
+            if owns
+                && current.w == target.w
+                && current.h == target.h
+                && stage.clear(current, target)
+            {
+                self.screen.place(&view, target);
+            }
+        }
+    }
+}
+
+// During attachment the anchor error is relative. Two windows off by seven
+// pixels in opposite directions must never be judged aligned.
+fn confirmed(errors: [(f64, f64); 2], scale: f64, sent: f64, lift: bool) -> bool {
+    let [a, b] = errors;
+    let tolerance = if sent >= 1. { 1.5 } else { 8. };
+    errors.iter().all(|(x, y)| x.hypot(*y) <= tolerance * scale)
+        && (!lift || !(0.33..=0.79).contains(&sent) || (a.0 - b.0).hypot(a.1 - b.1) <= 8. * scale)
+}
+
+fn next_fraction(sent: f64, elapsed: f64, lift: bool) -> f64 {
+    let target = elapsed.min(1.);
+    if lift {
+        for barrier in [0.33, 0.72] {
+            if sent < barrier && target >= barrier {
+                return barrier;
+            }
+        }
+    }
+    target
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_frames_cannot_skip_alignment_landing_or_endpoint_confirmation() {
+        assert_eq!(next_fraction(0.28, 0.52, true), 0.33);
+        assert_eq!(next_fraction(0.33, 0.52, true), 0.52);
+        assert_eq!(next_fraction(0.65, 0.86, true), 0.72);
+        assert_eq!(next_fraction(0.72, 0.86, true), 0.86);
+        assert_eq!(next_fraction(0.28, 0.52, false), 0.52);
+        assert!(!confirmed([(7., 0.), (-7., 0.)], 1., 0.33, true));
+        assert!(confirmed([(7., 0.), (-7., 0.)], 2., 0.33, true));
+        assert!(!confirmed([(2., 0.), (0., 0.)], 1., 1., false));
+        assert!(confirmed([(1., 0.), (0., 0.)], 1., 1., false));
+    }
+}

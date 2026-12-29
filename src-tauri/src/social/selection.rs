@@ -154,6 +154,7 @@ impl History {
                     || c.label == a.label
                     || c.label == b.label
                     || c.busy
+                    || c.reduced
                     || !c.respond
                     || !c.fresh(now)
                     || b.screen != c.screen
