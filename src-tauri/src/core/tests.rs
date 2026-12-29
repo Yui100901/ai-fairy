@@ -56,7 +56,7 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
     assert_eq!(reopened.position("antigravity"), None);
     assert_eq!(reopened.scale("codex"), 1.25);
     let data = serde_json::to_value(&b).unwrap();
-    assert_eq!(data["schemaVersion"], 2);
+    assert_eq!(data["schemaVersion"], 3);
     assert_eq!(data["hasBackup"], true);
     assert_eq!(data["pets"][0]["accountRef"], Value::Null);
     assert_eq!(data["pets"][1]["id"], "antigravity");
@@ -72,12 +72,18 @@ fn account_switches_and_rebinds_invalidate_old_generations() {
     let alias = "acct-1234567890abcdef";
     let p = store
         .edit(id, None, |pet| {
-            pet.bind(id, id, Some(alias.into()));
+            pet.bind(id, Some(alias.into()));
             pet.validate()
         })
         .unwrap();
     assert_eq!(p.config.pet(id).generation, 2);
-    let renamed = change(&mut store, id, 0, json!({"name":"小龙","app":"codex"})).unwrap();
+    let renamed = change(
+        &mut store,
+        id,
+        0,
+        json!({"name":"小龙","app":"antigravity","mode":"follow"}),
+    )
+    .unwrap();
     assert_eq!(renamed.config.pet(id).generation, 2);
     assert_eq!(renamed.config.pet(id).account_ref.as_deref(), Some(alias));
     let changed = change(&mut store, id, 1, json!({"runtime":"antigravity"})).unwrap();
@@ -87,7 +93,7 @@ fn account_switches_and_rebinds_invalidate_old_generations() {
 }
 
 #[test]
-fn visual_projection_and_access_checks_exclude_binding_data() {
+fn visual_projection_exposes_runtime_and_shortcuts_but_no_account_data() {
     let dir = tempdir().unwrap();
     let profiles = Profiles::open(dir.path().into());
     assert!(main_only("main").is_ok());
@@ -102,7 +108,8 @@ fn visual_projection_and_access_checks_exclude_binding_data() {
         serde_json::to_value(visual).unwrap(),
         json!({
             "name":"星星", "id":"antigravity", "appearance":"antigravity",
-            "scale":1.0,"app":"antigravity","revision":0,"packId":null
+            "scale":1.0,"app":"antigravity","revision":0,"packId":null,
+            "runtime":"antigravity","shortcuts":["ball","snack","sleep"]
         })
     );
     assert!(profiles.save_position("unknown", None).is_err());
@@ -123,6 +130,9 @@ fn unsupported_fields_or_invalid_values_never_change_a_valid_config() {
         json!({"id":"antigravity"}),
         json!({"revision":4}),
         json!({"mode":"unknown"}),
+        json!({"shortcuts":["ball","ball"]}),
+        json!({"shortcuts":["unknown"]}),
+        json!({"shortcuts":["ball","snack","sleep","spin","head"]}),
         json!({"accountRef":"forbidden"}),
         json!({"position":null}),
         json!({"runtime":"untrusted"}),
@@ -152,6 +162,95 @@ fn migrates_v0_without_overwriting_until_explicit_edit() {
     change(&mut store, PetId::Codex, 0, json!({"name":"Coco"})).unwrap();
     assert_eq!(fs::read(root.join("profiles.backup.json")).unwrap(), bytes);
     assert_eq!(Store::open(root.into()).snapshot, store.snapshot);
+}
+
+#[test]
+fn v2_migration_preserves_modes_and_allows_empty_or_ordered_shortcuts_per_pet() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("profiles.json");
+    let mut old = serde_json::to_value(Config::default()).unwrap();
+    old["schemaVersion"] = json!(2);
+    old["pets"][0]["mode"] = json!("resident");
+    old["pets"][1]["mode"] = json!("follow");
+    old["pets"][1]["app"] = json!("codex");
+    for pet in old["pets"].as_array_mut().unwrap() {
+        pet.as_object_mut().unwrap().remove("shortcuts");
+    }
+    let bytes = serde_json::to_vec(&old).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let mut store = Store::open(root.into());
+    assert_eq!(store.snapshot.status, Status::Ready);
+    assert_eq!(
+        store.snapshot.config.pet(PetId::Codex).shortcuts,
+        default_shortcuts()
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    change(&mut store, PetId::Codex, 0, json!({"shortcuts":[]})).unwrap();
+    assert_eq!(fs::read(root.join("profiles.backup.json")).unwrap(), bytes);
+    change(
+        &mut store,
+        PetId::Antigravity,
+        0,
+        json!({"shortcuts":["heart","spin","head","jump"]}),
+    )
+    .unwrap();
+    let profiles = Profiles::open(root.into());
+    let first = profiles.visual("pet-codex").unwrap();
+    assert!(first.shortcuts.is_empty());
+    let second = profiles.visual("pet-antigravity").unwrap();
+    assert_eq!(second.runtime, PetId::Antigravity);
+    assert_eq!(
+        second.shortcuts,
+        [
+            Shortcut::Heart,
+            Shortcut::Spin,
+            Shortcut::Head,
+            Shortcut::Jump
+        ]
+    );
+    assert_eq!(
+        profiles.bindings(),
+        [
+            (PetId::Codex, Mode::Resident, PetId::Codex),
+            (PetId::Antigravity, Mode::Follow, PetId::Codex),
+        ]
+    );
+    assert_eq!(
+        profiles
+            .store()
+            .unwrap()
+            .snapshot
+            .config
+            .pet(PetId::Antigravity)
+            .generation,
+        1
+    );
+}
+
+#[test]
+fn desktop_triggers_are_independent_of_dsh_chat_and_balance_opt_in() {
+    use PetId::{Codex, Dsh};
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let edit = |id, rev, patch| change(&mut profiles.store().unwrap(), id, rev, patch).unwrap();
+    edit(Codex, 0, json!({"app":"dsh","mode":"follow"}));
+    assert_eq!(profiles.bindings()[0], (Codex, Mode::Follow, Dsh));
+    assert_eq!(profiles.visual("pet-codex").unwrap().runtime, Codex);
+    assert!(!profiles.dsh_enabled());
+    edit(
+        Dsh,
+        0,
+        json!({"dshEnabled":true,"app":"codex","mode":"follow"}),
+    );
+    assert_eq!(profiles.bindings()[2], (Dsh, Mode::Follow, Codex));
+    assert_eq!(profiles.visual("pet-dsh").unwrap().runtime, Dsh);
+    assert!(!profiles.dsh_balance_enabled());
+    edit(Dsh, 1, json!({"dshEnabled":false}));
+    assert_eq!(profiles.bindings().len(), 2);
+    edit(Dsh, 2, json!({"dshEnabled":true}));
+    assert_eq!(profiles.bindings()[2], (Dsh, Mode::Follow, Codex));
+    assert!(!profiles.dsh_balance_enabled());
 }
 
 #[test]

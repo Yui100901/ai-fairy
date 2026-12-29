@@ -47,7 +47,9 @@ fn command(probe: &Probe, args: &[&str], interactive: bool) -> Result<Command, F
         cmd.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
     }
     // Do not inherit an opt-in balance request from the parent environment.
-    cmd.env_remove("AI_FAIRY_DSH_BALANCE")
+    cmd.env_remove("AI_FAIRY_GLM_API_KEY")
+        .env_remove("AI_FAIRY_ZAI_API_KEY")
+        .env_remove("AI_FAIRY_DSH_BALANCE")
         .env_remove("AI_FAIRY_DSH_CLIENT_VERSION")
         .args(args)
         .current_dir(probe.cwd.path())
@@ -378,7 +380,7 @@ impl Processes {
         self.collect(cmd, probe.cwd.clone(), HANDSHAKE).await
     }
 
-    async fn collect(
+    pub(super) async fn collect(
         &self,
         cmd: Command,
         cwd: Arc<TempDir>,

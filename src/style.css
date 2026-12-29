@@ -15,12 +15,13 @@ button {
   padding: 0;
   background: transparent;
   touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
 }
 button:disabled { cursor: wait; opacity: .65; }
 button:focus-visible { outline: 3px solid #4b77d4; outline-offset: 2px; }
-button, .badge { user-select: none; -webkit-user-select: none; }
 .workbench { width: min(100% - 64px, 820px); margin: 0 auto; padding: 22px 0 18px; }
-header, .intro, .identity, footer, .quota, .brand, .mode, .badge {
+header, .intro, .identity, footer, .quota, .brand, .mode {
   display: flex;
   align-items: center;
 }
@@ -154,19 +155,6 @@ footer { margin: 17px 0 0; color: #687488; font-size: 12px; gap: 6px; flex-wrap:
 .error { margin-top: 12px; color: #a23421; font-size: 14px; }
 .floating { background: transparent; overflow: hidden; }
 .companion { width: 176px; height: 200px; }
-.badge {
-  width: fit-content;
-  margin: 0 auto;
-  background: #fff;
-  color: var(--accent);
-  box-shadow: 0 1px 5px #12283726;
-  border-radius: 20px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.badge span { font-size: 12px; line-height: 28px; padding: 0 10px; cursor: grab; }
-.badge button { background: var(--tint); width: 28px; height: 28px; font-size: 18px; }
-.badge button:focus-visible { outline-offset: -3px; }
 @media (max-width: 720px) {
   .workbench { width: calc(100% - 32px); }
   .room { gap: 12px; }

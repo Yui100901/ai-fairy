@@ -2,7 +2,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { ChatApi } from './panels/chat/api'
-import type { QuotaApi, Snapshot } from './panels/quota/api'
+import { isRuntime, type QuotaApi, type Snapshot, type SourceId } from './panels/quota/api'
 import type { PetId } from './preview/model'
 import type { ProfileApi } from './profiles/model'
 import type { FollowApi } from './profiles/useFollow'
@@ -39,6 +39,7 @@ export interface Desktop {
 type Signal = 'account' | 'limits' | 'disconnected'
 let active: Promise<number | undefined> | undefined
 const quota: QuotaApi = {
+  sources: () => invoke<SourceId[]>('quota_sources'),
   async observe(listener) {
     const previous = active
     const events = new Channel<Signal>(kind => {
@@ -54,6 +55,7 @@ const quota: QuotaApi = {
     }
   },
   async read(runtime) {
+    if (!isRuntime(runtime)) return invoke<Snapshot>('read_plan', { source: runtime })
     const registration = runtime === 'codex' ? active : undefined
     const watchId = await registration
     if (registration && registration !== active) throw 'cancelled'

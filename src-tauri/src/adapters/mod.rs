@@ -2,10 +2,14 @@
 //! check, never an executable, working directory, protocol message or prompt.
 mod antigravity;
 pub(crate) mod bridge;
+pub(crate) mod claude_plan;
 mod codex;
 mod discovery;
 mod dsh;
+mod extra_plans;
 pub(crate) mod locations;
+mod plan_cli;
+pub(crate) mod plans;
 mod protocol;
 mod providers;
 mod transport;

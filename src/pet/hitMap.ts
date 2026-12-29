@@ -5,7 +5,7 @@ interface Box { left: number; top: number; width: number; height: number }
 
 // A row is a list of [start, end) spans in CSS pixels. Do not send an RGBA
 // bitmap over IPC or mistake device pixels for logical window coordinates.
-export function maskRows(width: number, height: number, image: ImageData, canvas: Box, badge: Box) {
+export function maskRows(width: number, height: number, image: ImageData, canvas: Box) {
   const rows: number[][] = []
   for (let y = 0; y < height; y++) {
     const row: number[] = []
@@ -13,10 +13,9 @@ export function maskRows(width: number, height: number, image: ImageData, canvas
     let inSpan = false
     for (let x = 0; x < width; x++) {
       const cx = Math.floor((x + 0.5 - canvas.left) * image.width / canvas.width)
-      const hit = x + 0.5 >= badge.left && x + 0.5 < badge.left + badge.width &&
-        y + 0.5 >= badge.top && y + 0.5 < badge.top + badge.height ||
-        cy >= 0 && cy < image.height && cx >= 0 && cx < image.width &&
-          image.data[(cy * image.width + cx) * 4 + 3]! >= 24
+      // Text, effects and the hover-only quota strip are never input surfaces.
+      const hit = cy >= 0 && cy < image.height && cx >= 0 && cx < image.width &&
+        image.data[(cy * image.width + cx) * 4 + 3]! >= 24
       if (hit !== inSpan) {
         row.push(x)
         inSpan = hit
@@ -31,11 +30,10 @@ export function maskRows(width: number, height: number, image: ImageData, canvas
 function readMask(element: HTMLElement) {
   const canvas = element.querySelector('canvas')
   const context = canvas?.getContext('2d')
-  const badge = element.querySelector('.badge')
-  if (!canvas || !context || !badge || !canvas.width || !canvas.height) return []
+  if (!canvas || !context || !canvas.width || !canvas.height) return []
   return maskRows(element.clientWidth, element.clientHeight,
     context.getImageData(0, 0, canvas.width, canvas.height),
-    canvas.getBoundingClientRect(), badge.getBoundingClientRect())
+    canvas.getBoundingClientRect())
 }
 
 export function useHitMap(

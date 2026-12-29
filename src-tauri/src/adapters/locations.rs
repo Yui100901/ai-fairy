@@ -153,7 +153,7 @@ pub(crate) async fn choose_runtime(
     Ok(true)
 }
 
-async fn options(dir: PathBuf, runtime: Runtime) -> Result<Vec<(PathBuf, Source)>> {
+pub(super) async fn options(dir: PathBuf, runtime: Runtime) -> Result<Vec<(PathBuf, Source)>> {
     async_runtime::spawn_blocking(move || {
         if let Some(path) = load(&dir, runtime)? {
             // Never silently choose a different account if a pinned path is gone.

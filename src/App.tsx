@@ -9,6 +9,9 @@ import { VoiceComponents } from './voice/components'
 import { ChatPanel } from './panels/chat/ChatPanel'
 import { QuotaPanel } from './panels/quota/QuotaPanel'
 import { CardQuota, CardQuotaButton, type CardBalance } from './panels/quota/CardQuota'
+import { useRouting } from './panels/quota/routing'
+import { usePublishQuota } from './panels/quota/petQuota'
+import type { SourceId } from './panels/quota/api'
 import type { View } from './panels/quota/monitor'
 import { useAccess } from './diagnostics/useAccess'
 import { describe, useReactionDisplay, useReactions, type Reaction } from './pet/reactions'
@@ -74,7 +77,8 @@ function PetCard({ pet, balance, listening, onToggle, onEdit, onChat, visible, b
     }
   }, [effect?.item, response?.message])
   const low = state.remaining <= 10
-  const wallet = pet.runtime === 'dsh'
+  usePublishQuota(pet, !!balance?.automatic && !!visible, balance?.view)
+  const wallet = pet.runtime === 'dsh' && !balance?.automatic
   const showWallet = () => {
     const details = document.querySelector<HTMLDetailsElement>('details.dsh-options')
     if (!details) return
@@ -90,7 +94,7 @@ function PetCard({ pet, balance, listening, onToggle, onEdit, onChat, visible, b
       <div className="meadow">
         <div className="identity">
           <h2 title={pet.name}>{pet.name}</h2>
-          <span className="app-name">{appNames[pet.app]}</span>
+          <span className="app-name">{appNames[pet.runtime]}</span>
           <button className="edit" onClick={onEdit} disabled={!onEdit} aria-label={'设置' + pet.name}>设置</button>
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
@@ -164,14 +168,22 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const pets = profiles.snapshot.pets.filter(p => p.id !== 'dsh' || (p.dshEnabled && canEdit))
   const pair = pets.slice(0, 2)
   const access = useAccess(host, pets)
-  const [balances, setBalances] = useState<Partial<Record<PetId, View>>>({})
+  const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
+  const routing = useRouting(host?.quota, pets, canEdit, windows.open, access.quotaEpochs)
+  const assigned = (pet: Profile) => routing ? routing.source(pet) : pet.runtime
+  function balance(pet: Profile): CardBalance | undefined {
+    if (!host) return
+    const source = assigned(pet)
+    return { automatic: !!routing || !host.quota, available: !!source && !!host.quota,
+      source, view: source && balances[source] }
+  }
   const [localQuiet, setQuiet] = useState(false)
   const quiet = host?.follow?.setQuiet ? !!follow.quiet : localQuiet
   const { current, chat, quota, clear } = useReactions()
-  function clearAlert(runtime: PetId) {
+  function clearAlert(runtime: SourceId) {
     for (const pet of pets) {
       const effect = current[pet.id]
-      if (pet.runtime === runtime && effect?.item) clear(pet.id, effect)
+      if (assigned(pet) === runtime && effect?.item) clear(pet.id, effect)
     }
   }
   const work = useWork()
@@ -208,7 +220,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       <section className="room" aria-label="我的精灵">
         {pets.map((pet, index) => (
           <PetCard key={pet.id + '/' + pet.generation} pet={pet}
-            balance={host && { available: !!host.quota, view: balances[pet.runtime] }}
+            balance={balance(pet)}
             listening={receiving === pet.id} preview={previews[pet.id]} paper={index < 2 ? paper.cue(index) : ''}
             onChat={() => access.open(pet.id)} effect={current[pet.id] ?? (muted ? undefined : work.effects[pet.id])} clear={clear}
             visible={windows.open.includes(pet.id)} busy={windows.busy}
@@ -219,8 +231,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </section>
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       <footer>
-        <span>{host ? '在额度设置中启用查询，查看本机运行时账号的剩余额度。' : '精灵卡片上的额度为模拟数据。'}</span>
-        <span>{host ? '拖动精灵或名牌可移动，关闭主窗口退出。' : '在桌面版中可以召唤独立小窗。'}</span>
+        <span>{host ? '可用额度会自动显示，来源可在「提醒与状态」中调整。' : '精灵卡片上的额度为模拟数据。'}</span>
+        <span>{host ? '拖动精灵移动，悬停看额度，右键打开快捷菜单。' : '在桌面版中可以召唤独立小窗。'}</span>
       </footer>
       {host && third && canEdit && <DshPanel key={access.quotaEpochs.dsh} profile={third} save={profiles.save} api={host.quota} />}
       {host?.welcome && canEdit && <Welcome pets={pair}
@@ -232,7 +244,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </div>
       <div id="alerts" tabIndex={-1} className={host?.status ? 'settings-group' : undefined}>
         {host?.status && <h2>提醒与状态</h2>}
-        <QuotaPanel loading={profiles.loading} pets={pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
+        <QuotaPanel routing={routing} loading={profiles.loading} pets={routing ? pets : pair} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
           onView={(runtime, view) => {
             setBalances(old => ({ ...old, [runtime]: view }))
@@ -259,7 +271,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
               disabled={follow.busy || follow.status?.autostart == null}
               onChange={e => void follow.setAutostart(e.target.checked)} />登录系统时启动 AI精灵</label>
             <span>{follow.status?.autostart == null ? '暂时无法读取登录启动设置'
-              : follow.status.fullscreen ? '全屏期间暂时收起' : '在单只精灵的设置中选择出场方式'}</span>
+              : follow.status.fullscreen ? '全屏期间暂时收起' : '在每只精灵的设置中单独开启关联启动'}</span>
             {follow.error && <p role="alert" className="error">{follow.error}</p>}
           </div>
         )}

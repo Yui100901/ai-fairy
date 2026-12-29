@@ -66,8 +66,7 @@ export function useProfiles(api?: ProfileApi) {
       }
     } else {
       // Browser preview keeps edits local to this page and never stores account data.
-      const rebound = patch.runtime !== undefined && patch.runtime !== original.runtime ||
-        patch.app !== undefined && patch.app !== original.app
+      const rebound = patch.runtime !== undefined && patch.runtime !== original.runtime
       accept({
         ...value,
         pets: value.pets.map(p => p.id !== original.id ? p : {

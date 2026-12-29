@@ -1,19 +1,21 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { PetId } from '../../preview/model'
-import { appNames, type Profile } from '../../profiles/model'
-import type { Level, QuotaApi, QuotaItem, Snapshot } from './api'
+import type { Profile } from '../../profiles/model'
+import { isRuntime, sourceNames, type SourceId, type Level, type QuotaApi, type QuotaItem, type Snapshot } from './api'
 import { identity, Ledger } from './ledger'
-import { monitor, type View } from './monitor'
+import { fresh, monitor, type View } from './monitor'
 import { amount } from './format'
 import { forget, historyFor } from './history'
+import { QuotaSettings, type Routing } from './routing'
 import './quota.css'
 
 interface Props {
   pets: Profile[]
+  routing?: Routing
   loading?: boolean
   api?: QuotaApi
   onAccount: (runtime: PetId, accountRef: string | null) => void
-  onView?: (runtime: PetId, view?: View) => void
+  onView?: (runtime: SourceId, view?: View) => void
   onAlert: (petId: PetId, level: Level, item: QuotaItem) => boolean
   epochs?: Partial<Record<PetId, number>>
   muted?: boolean
@@ -63,21 +65,23 @@ function Items({ snapshot, ledger }: { snapshot: Snapshot; ledger: Ledger }) {
           className={item.remaining <= 20 ? 'low' : ''} />}
       <small>{item.resetAt === null ? '重置时间未知'
         : (item.resetAt <= Date.now() ? '重置时间已过，等待确认 · ' : '预计重置 · ') + local(item.resetAt)}</small>
-      {item.unit !== 'percent' && <Limit ledger={ledger} snapshot={snapshot} item={item} />}
+      {snapshot.runtime !== 'dsh' && item.unit !== 'percent' && <Limit ledger={ledger} snapshot={snapshot} item={item} />}
     </li>
   })}</ul>
 }
 
-function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
-  const { runtime, api, pets } = props
-  const [enabled, setEnabled] = useState(false)
+function Source(props: Props & { runtime: SourceId; api: QuotaApi }) {
+  const { runtime, api, pets, routing } = props
+  const background = pets.some(p => routing?.open.includes(p.id))
+  const [enabled, setEnabled] = useState(!!routing)
   const [view, update] = useState<View>({ busy: false })
   const active = useRef<ReturnType<typeof monitor> | undefined>(undefined)
   const latest = useRef(props)
   latest.current = props
   const [ledger] = useState(() => new Ledger())
-  const name = appNames[runtime]
-  const { snapshot, error, busy } = view
+  const name = sourceNames[runtime]
+  const { error, busy } = view
+  const snapshot = routing ? fresh(view) : view.snapshot
 
   // Revoke the card's copy before painting a new binding or disabled source.
   useLayoutEffect(() => {
@@ -85,18 +89,19 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
     const source = monitor(runtime, api, {
       account(accountRef) {
         ledger.clear()
-        latest.current.onAccount(runtime, accountRef)
+        if (runtime === 'codex' || runtime === 'antigravity') latest.current.onAccount(runtime, accountRef)
       },
       show(data) {
         const { pets, muted, onAlert } = latest.current
-        const pet = pets.find(p => p.alerts && p.runtime === runtime)
+        if (runtime === 'dsh') return
+        const pet = pets.find(p => p.alerts)
         if (!muted && pet) ledger.observe(data, (level, item) => onAlert(pet.id, level, item), Date.now())
       },
       update(next) {
         update(next)
         latest.current.onView?.(runtime, next)
       },
-    })
+    }, background)
     active.current = source
     return () => {
       active.current = undefined
@@ -106,11 +111,14 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
     }
   }, [api, enabled, ledger, runtime])
 
+  useLayoutEffect(() => { active.current?.setBackground(background) }, [background])
+  if (routing && !snapshot) return null
   return <section id={'balance-' + runtime} tabIndex={-1}
     className={'balance-source ' + runtime} aria-label={name + ' 额度'}>
     <div className="balance-line">
       <div><h3>{name}</h3><small>{pets.map(p => p.name).join('、')}</small></div>
       <button className="balance-toggle" aria-pressed={enabled} onClick={() => {
+        if (routing) return routing.toggle(runtime)
         if (enabled && runtime === 'codex') forget()
         update({ busy: false })
         setEnabled(!enabled)
@@ -131,11 +139,12 @@ function Source(props: Props & { runtime: PetId; api: QuotaApi }) {
   </section>
 }
 
-export function QuotaPanel({ pets, api, epochs, loading, muted, quiet: controlled, onQuiet, ...callbacks }: Props) {
+export function QuotaPanel({ pets, api, epochs, routing, loading, muted, quiet: controlled, onQuiet, ...callbacks }: Props) {
   const [localQuiet, setQuiet] = useState(false)
   const quiet = controlled ?? localQuiet
-  const binding = (runtime: PetId) => JSON.stringify([runtime, epochs?.[runtime],
-    pets.filter(p => p.runtime === runtime).map(p => [p.id, p.generation, p.accountRef])])
+  const assigned = (id: SourceId) => pets.filter(p => (routing ? routing.source(p) : p.runtime) === id)
+  const binding = (runtime: SourceId) => JSON.stringify([runtime, isRuntime(runtime) && epochs?.[runtime],
+    isRuntime(runtime) && pets.filter(p => p.runtime === runtime).map(p => [p.id, p.generation, p.accountRef])])
   const codex = binding('codex')
   const previous = useRef<string>(undefined)
   useLayoutEffect(() => {
@@ -145,8 +154,10 @@ export function QuotaPanel({ pets, api, epochs, loading, muted, quiet: controlle
     previous.current = codex
   }, [codex, api, loading])
   if (!api || !pets.length) return null
-  const runtimes = [...new Set(pets.map(p => p.runtime))]
-  return <section className="balance-panel" aria-label="官方额度">
+  const runtimes = routing?.active ?? [...new Set(pets.map(p => p.runtime))]
+  return <section className={'balance-panel' + (routing ? ' automatic' : '')} aria-label="官方额度">
+    {routing && <QuotaSettings routing={routing} pets={pets} />}
+    <div className="balance-heading">
     <div className="balance-line">
       <h2>官方额度</h2>
       <label><input type="checkbox" checked={quiet} onChange={e => {
@@ -154,12 +165,13 @@ export function QuotaPanel({ pets, api, epochs, loading, muted, quiet: controlle
         onQuiet?.(e.target.checked)
       }} />本次勿扰</label>
     </div>
-    <p>启用后通过本机官方运行时联网查询，窗口可见时每 5 分钟刷新。剩余 20%、10% 和用尽时提醒。</p>
+    <p>{routing ? '可见时每 5 分钟刷新，Claude Code 每 30 秒检查本地状态。' : '启用后通过本机官方运行时联网查询，窗口可见时每 5 分钟刷新。'}剩余 20%、10% 和用尽时提醒。</p>
     {runtimes.includes('codex') && <p>Codex 的最近一次通用额度会在本机保留 24 小时，仅在确认同一账号后显示。停用即清除。</p>}
+    </div>
     <div className="balance-grid">
       {runtimes.map(runtime => {
-        const bound = pets.filter(p => p.runtime === runtime)
-        return <Source key={binding(runtime)} runtime={runtime} pets={bound} api={api}
+        const bound = assigned(runtime)
+        return <Source key={binding(runtime) + '/' + routing?.epoch} routing={routing} runtime={runtime} pets={bound} api={api}
           {...callbacks} muted={muted || quiet} />
       })}
     </div>

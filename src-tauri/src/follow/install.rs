@@ -21,6 +21,19 @@ type Key = [u8; 32];
 pub(super) struct Installs {
     codex: Option<Key>,
     antigravity: Option<Key>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dsh: Option<Key>,
+}
+
+// Names for actual desktop programs. CLI launchers such as dsh and agy are
+// deliberately absent. The same list applies to automatic and manual installs.
+pub(super) fn desktop_names(app: &str) -> &'static [&'static str] {
+    match app {
+        "codex" => &["Codex"],
+        "antigravity" => &["Antigravity", "Antigravity IDE", "antigravity-ide"],
+        "dsh" => &["DeepSeek Harness", "deepseek-harness"],
+        _ => &[],
+    }
 }
 
 fn key(path: &Path) -> Option<Key> {
@@ -50,16 +63,21 @@ fn desktop_name(app: &str, exe: &Path) -> bool {
     }) {
         return false;
     }
-    #[cfg(windows)]
-    {
-        file.eq_ignore_ascii_case(&format!("{app}.exe"))
-    }
-    #[cfg(not(windows))]
-    {
-        file.eq_ignore_ascii_case(app)
-            || (file.eq_ignore_ascii_case("electron")
-                && normalized.ends_with(&format!("/{app}.app/contents/macos/electron")))
-    }
+    desktop_names(app).iter().any(|name| {
+        #[cfg(windows)]
+        {
+            file.eq_ignore_ascii_case(&format!("{name}.exe"))
+        }
+        #[cfg(not(windows))]
+        {
+            file.eq_ignore_ascii_case(name)
+                || (file.eq_ignore_ascii_case("electron")
+                    && normalized.ends_with(&format!(
+                        "/{}.app/contents/macos/electron",
+                        name.to_ascii_lowercase()
+                    )))
+        }
+    })
 }
 
 #[cfg(windows)]
@@ -75,7 +93,7 @@ fn local(path: &Path) -> bool {
 }
 
 fn resolve(app: PetId, path: &Path) -> Result<PathBuf, String> {
-    if app == PetId::Dsh || !local(path) {
+    if !local(path) {
         return Err(INVALID.into());
     }
     let path = path.canonicalize().map_err(|_| INVALID)?;
@@ -83,14 +101,11 @@ fn resolve(app: PetId, path: &Path) -> Result<PathBuf, String> {
         return Err(INVALID.into());
     }
     let exe = if path.is_dir() && path.extension().is_some_and(|ext| ext == "app") {
-        let name = if app == PetId::Codex {
-            "Codex"
-        } else {
-            "Antigravity"
-        };
         let bin = path.join("Contents/MacOS");
-        [name, "Electron"]
+        desktop_names(app.as_str())
             .iter()
+            .copied()
+            .chain(["Electron"])
             .map(|name| bin.join(name))
             .find(|file| file.is_file())
             .ok_or(INVALID)?
@@ -111,7 +126,7 @@ fn resolve(app: PetId, path: &Path) -> Result<PathBuf, String> {
             return Err(INVALID.into());
         }
     }
-    // Both supported desktop applications ship an Electron package. Ordinary
+    // Supported desktop applications ship an Electron package. Ordinary
     // standalone CLI binaries of the same name have no such sibling.
     let parent = exe.parent().ok_or(INVALID)?;
     let assets = if parent.ends_with("Contents/MacOS") {
@@ -130,11 +145,11 @@ fn resolve(app: PetId, path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Installs {
-    fn slot(&mut self, app: PetId) -> Result<&mut Option<Key>, String> {
+    fn slot(&mut self, app: PetId) -> &mut Option<Key> {
         match app {
-            PetId::Codex => Ok(&mut self.codex),
-            PetId::Antigravity => Ok(&mut self.antigravity),
-            PetId::Dsh => Err(INVALID.into()),
+            PetId::Codex => &mut self.codex,
+            PetId::Antigravity => &mut self.antigravity,
+            PetId::Dsh => &mut self.dsh,
         }
     }
 
@@ -143,7 +158,7 @@ impl Installs {
             None => None,
             Some(path) => Some(key(&resolve(app, path)?).ok_or(INVALID)?),
         };
-        *self.slot(app)? = next;
+        *self.slot(app) = next;
         Ok(())
     }
 
@@ -151,6 +166,7 @@ impl Installs {
         Presence::from([
             ("codex", self.codex.is_some()),
             ("antigravity", self.antigravity.is_some()),
+            ("dsh", self.dsh.is_some()),
         ])
     }
 
@@ -160,6 +176,7 @@ impl Installs {
         let expected = match app {
             "codex" => self.codex?,
             "antigravity" => self.antigravity?,
+            "dsh" => self.dsh?,
             _ => return None,
         };
         Some(desktop_name(app, exe) && key(exe) == Some(expected))
@@ -237,11 +254,29 @@ mod tests {
         assert_eq!(saved.matches("antigravity", &file), None);
         assert_eq!(
             serde_json::to_value(saved.flags()).unwrap(),
-            serde_json::json!({"codex":true,"antigravity":false})
+            serde_json::json!({"codex":true,"antigravity":false,"dsh":false})
         );
         saved.update(PetId::Codex, None).unwrap();
         saved.save(temp.path()).unwrap();
         assert_eq!(Installs::load(temp.path()).matches("codex", &file), None);
+    }
+
+    #[test]
+    fn dsh_accepts_the_desktop_binary_and_excludes_cli_launchers() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir(dir.join("resources")).unwrap();
+        fs::write(dir.join("resources/app.asar"), []).unwrap();
+        let file = fake(dir, "DeepSeek Harness").canonicalize().unwrap();
+        let mut selected = Installs::default();
+        assert!(selected
+            .update(PetId::Dsh, Some(&fake(dir, "dsh")))
+            .is_err());
+        selected.update(PetId::Dsh, Some(&file)).unwrap();
+        selected.save(dir).unwrap();
+        assert_eq!(Installs::load(dir).matches("dsh", &file), Some(true));
+        selected.update(PetId::Dsh, None).unwrap();
+        assert_eq!(selected.matches("dsh", &file), None);
     }
 
     #[cfg(not(windows))]

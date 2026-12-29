@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { Desktop } from '../desktop'
+import { usePetQuota } from '../panels/quota/petQuota'
+import { pets } from '../preview/model'
+import { defaults } from '../profiles/model'
+import { FloatingPet } from './FloatingPet'
+import { actionName, feedback, shortcuts } from './Play'
+
+vi.mock('../panels/quota/petQuota', () => ({ usePetQuota: vi.fn(() => []) }))
+
+afterEach(() => {
+  cleanup()
+  vi.resetAllMocks()
+  vi.useRealTimers()
+})
+
+function desktop() {
+  return {
+    list: async () => [],
+    watch: async () => () => {},
+    drag: vi.fn(async () => {}),
+    show: vi.fn(async () => {}),
+    openChat: vi.fn(async () => {}),
+    petControl: vi.fn(async () => {}),
+  } satisfies Desktop
+}
+
+it('only displays available quota on hover, hiding it on leave, menu, blur or recording', () => {
+  const host = desktop()
+  const view = render(<FloatingPet host={host} pet={pets[0]} />)
+  const quota = () => screen.queryByRole('group', { name: '小白的剩余额度' })
+  const touch = screen.getByLabelText('摸摸小白的头')
+  fireEvent.mouseEnter(touch)
+  expect(quota()).toBeNull()
+  fireEvent.mouseLeave(touch)
+  vi.mocked(usePetQuota).mockReturnValue([
+    { label: '5 小时', value: '86%', low: false },
+    { label: '7 天', value: '9%', low: true },
+  ])
+  view.rerender(<FloatingPet host={host} pet={pets[0]} />)
+  expect(quota()).toBeNull()
+  fireEvent.mouseEnter(touch)
+  expect(quota()?.textContent).toContain('余 86%')
+  expect(quota()?.querySelector('[data-low]')?.textContent).toContain('余 9%')
+  fireEvent.mouseLeave(touch)
+  expect(quota()).toBeNull()
+  fireEvent.mouseEnter(touch)
+  fireEvent.contextMenu(touch)
+  expect(quota()).toBeNull()
+  fireEvent.click(screen.getByLabelText('关闭快捷菜单'))
+  fireEvent.mouseEnter(touch)
+  fireEvent.blur(window)
+  expect(quota()).toBeNull()
+  fireEvent.mouseEnter(touch)
+  view.rerender(<FloatingPet host={host} pet={pets[0]} recording />)
+  expect(quota()).toBeNull()
+})
+
+it('keeps the selected order, omits invalid and duplicate actions, and respects an empty selection', () => {
+  expect(shortcuts()).toEqual(['ball', 'snack', 'sleep'])
+  expect(shortcuts([])).toEqual([])
+  expect(shortcuts(['star', 'star', 'bogus', 'toString', 'head', 'spin', 'bubble', 'jump']))
+    .toEqual(['star', 'head', 'spin', 'bubble'])
+})
+
+async function withShortcuts(ids: string[]) {
+  const host = {
+    ...desktop(),
+    profiles: {
+      list: async () => defaults(),
+      watch: async () => () => {},
+      update: async () => defaults(),
+      recover: async () => defaults(),
+      visual: async () => ({
+        ...defaults().pets[0]!, app: 'antigravity' as const, revision: 2, shortcuts: ids,
+      }),
+    },
+  }
+  render(<FloatingPet host={host} pet={pets[0]} />)
+  await act(async () => {})
+  return { host, touch: screen.getByLabelText('摸摸小白的头') }
+}
+
+it('supports the keyboard and keeps chat and window controls even without pinned actions', async () => {
+  const { host, touch } = await withShortcuts([])
+  fireEvent.keyDown(touch, { key: 'F10', shiftKey: true })
+  expect(screen.getByTitle('按住名牌拖动').textContent).toBe('小白 · Codex')
+  expect(screen.queryByText('抛球')).toBeNull()
+  expect(document.activeElement).toBe(screen.getByText('聊天'))
+  fireEvent.click(screen.getByText('桌面管理'))
+  expect(document.activeElement).toBe(screen.getByText('打开小屋'))
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(document.activeElement).toBe(touch)
+  fireEvent.keyDown(touch, { key: 'ContextMenu' })
+  fireEvent.click(screen.getByText('聊天'))
+  expect(host.openChat).toHaveBeenCalledOnce()
+  expect(host.show).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(touch)
+})
+
+it.each(['spin', 'jump', 'heart', 'bubble', 'star'] as const)('plays and clears the %s effect', async id => {
+  vi.useFakeTimers()
+  const { touch } = await withShortcuts([id, 'head'])
+  fireEvent.contextMenu(touch)
+  expect(screen.queryByText('抛球')).toBeNull()
+  expect(document.activeElement).toBe(screen.getByText(actionName(id)))
+  fireEvent.click(screen.getByText(actionName(id)))
+  expect(screen.getByRole('status').textContent).toBe(feedback[id].message)
+  expect(document.querySelector('.fairy-' + id)).toBeTruthy()
+  act(() => vi.advanceTimersByTime(feedback[id].ms!))
+  expect(screen.getByRole('status').textContent).toBe('')
+  expect(document.querySelector('.fairy-toy')).toBeNull()
+})

@@ -15,6 +15,7 @@ struct Pet {
     running: Option<bool>,
     depart: Option<Instant>,
     desired: bool,
+    summoned: bool,
     visible: bool,
 }
 
@@ -34,7 +35,8 @@ impl Pet {
         self.source = Some((mode, source));
         self.running = None;
         self.depart = None;
-        self.desired = mode == Mode::Resident;
+        // A manual summon belongs to the user, even when the trigger changes.
+        self.desired = mode == Mode::Resident || self.summoned;
     }
 
     fn observe(&mut self, running: Option<bool>, now: Instant, busy: bool) {
@@ -42,7 +44,7 @@ impl Pet {
         if running && self.running != Some(true) {
             self.desired = true;
             self.depart = None;
-        } else if !running && self.running == Some(true) && self.desired {
+        } else if !running && self.running == Some(true) && self.desired && !self.summoned {
             self.depart = Some(now + GRACE);
         }
         self.running = Some(running);
@@ -77,10 +79,12 @@ impl Policy {
             // A single explicit summon must not accidentally reveal all pets.
             for pet in self.pets.values_mut() {
                 pet.desired = false;
+                pet.summoned = false;
             }
         }
         if let Some(pet) = self.pets.get_mut(id) {
             pet.desired = visible;
+            pet.summoned = visible;
             pet.visible = visible;
             pet.depart = None;
             // A hide before the first sample must not be undone by that sample.
@@ -95,6 +99,9 @@ impl Policy {
         self.hide_all = !visible;
         for pet in self.pets.values_mut() {
             pet.desired = visible;
+            if !visible {
+                pet.summoned = false;
+            }
             pet.visible = visible;
             pet.depart = None;
         }

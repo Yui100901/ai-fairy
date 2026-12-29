@@ -150,6 +150,7 @@ it('yields simulation to touch, drag and recording, then resumes only unexpired 
   expect(card().getByRole('status').textContent).toBe('再摸一下！')
   await tick(2500)
   expect(message()).toContain('工作进行中')
+  fireEvent.contextMenu(pet.getByRole('main'))
   await act(async () => { fireEvent.mouseDown(pet.getByText('小白 · Codex'), { button: 0 }) })
   expect(message()).toBe('飞起来啦！')
   await tick(360)

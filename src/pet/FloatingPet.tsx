@@ -1,6 +1,7 @@
 import { useFrameMeter } from './frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Desktop } from '../desktop'
+import { usePetQuota } from '../panels/quota/petQuota'
 import { usePaperCue } from '../play/paperCue'
 import type { Pet } from '../preview/model'
 import { appNames, type Visual } from '../profiles/model'
@@ -10,7 +11,7 @@ import { beginDrag } from './drag'
 import { zoneAt, type Zone } from './gesture'
 import { useHitMap } from './hitMap'
 import { useWindowReaction } from './reactions'
-import { feedback, PlayMenu, type Activity } from './Play'
+import { actionName, feedback, Menu, shortcuts, type Activity } from './Play'
 import './play.css'
 
 const dragDistance = 6
@@ -81,6 +82,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const [panel, setPanel] = useState<Panel>()
   const menu = panel !== undefined
   const [hidden, setHidden] = useState(document.hidden)
+  const [hovered, setHovered] = useState(false)
+  const touch = useRef<HTMLButtonElement>(null)
+  const keyboard = useRef(false)
   const [activity, setActivity] = useState<{ kind: Activity; turn: number }>({ kind: 'idle', turn: 0 })
   const compatible = new URLSearchParams(location.search).get('compat') === '1' ||
     (status !== undefined && status.mode !== 'desktop')
@@ -96,7 +100,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const cue = usePaperCue(pet.id, menu || hidden || kind !== 'idle')
   const live = useWindowReaction(visual, !host || menu || hidden || !!cue || (kind !== 'idle' && kind !== 'chat'))
-  const { pose, action, message, ms } = feedback[kind]
+  const { pose, action, message, ms, toy } = feedback[kind]
+  const actions = shortcuts(visual.shortcuts)
   const fail = useCallback(() => setError(true), [])
 
   useHitMap(host, root, [name, appearance, packId, app, size, action, cue?.action, live?.action, error, failed].join('/'),
@@ -106,6 +111,13 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     setActivity(current => ({ kind: next, turn: current.turn + 1 }))
     setPanel(undefined)
   }, [])
+
+  useLayoutEffect(() => {
+    if (!menu && keyboard.current) {
+      keyboard.current = false
+      if (!occupied) touch.current?.focus()
+    }
+  }, [menu, occupied])
 
   useEffect(() => {
     if (!ms || hidden) return
@@ -118,7 +130,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useLayoutEffect(() => {
     if (hidden || (!menu && !recording) || !host?.interaction) return
     void host.interaction(true).catch(fail)
-    return () => { void host.interaction?.(false).catch(() => {}) }
+    return () => {
+      // A drag that started from the menu header now owns this lock.
+      if (!dragging.current) void host.interaction?.(false).catch(() => {})
+    }
   }, [menu, hidden, host, recording, fail])
 
   useLayoutEffect(() => {
@@ -132,29 +147,40 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     const visibility = () => {
       setHidden(document.hidden)
       if (document.hidden) {
+        keyboard.current = false
+        setHovered(false)
         invalidate()
         play('idle')
       }
     }
-    const dismiss = () => setPanel(undefined)
+    const dismiss = () => {
+      keyboard.current = false
+      setHovered(false)
+      setPanel(undefined)
+    }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      if (menu) dismiss()
+      if (menu) setPanel(undefined)
       else if (!dragging.current && !recording) play('idle')
     }
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('blur', dismiss)
     window.addEventListener('keydown', escape)
     return () => {
-      invalidate()
       document.removeEventListener('visibilitychange', visibility)
       window.removeEventListener('blur', dismiss)
       window.removeEventListener('keydown', escape)
     }
   }, [play, menu, recording])
 
-  function drag() {
-    if (!host || occupied || menu || dragging.current) return
+  useLayoutEffect(() => () => {
+    dragging.current?.()
+    dragging.current = undefined
+  }, [])
+
+  function drag(fromMenu = false) {
+    if (!host || occupied || (menu && !fromMenu) || dragging.current) return
+    setHovered(false)
     firstClick.current = null
     play('drag')
     setError(false)
@@ -165,11 +191,19 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     })
   }
 
-  function toggle(next: Panel = 'play') {
+  function toggle(byKey = false) {
     if (occupied) return
+    keyboard.current = byKey
+    setHovered(false)
     origin.current = null
     firstClick.current = undefined
-    setPanel(previous => previous === next ? undefined : next)
+    setPanel(previous => previous ? undefined : 'play')
+  }
+
+  function chat() {
+    play('chat')
+    setError(false)
+    if (host?.openChat) void host.openChat().catch(fail)
   }
 
   function manage(action: 'settings' | 'recall' | 'quit') {
@@ -196,8 +230,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       onContextMenu={event => { event.preventDefault(); toggle() }}
       style={{ width: Math.max(160, Math.round(176 * scale)), height: size + 36 }}>
       <div className="fairy-stage" style={{ height: size }}>
-        <button type="button" className="touch" aria-label={'摸摸' + name + '的头'}
-          disabled={occupied || menu} title="摸摸头，双击身体发起聊天，右键玩耍"
+        <button type="button" className="touch" ref={touch} aria-label={'摸摸' + name + '的头'}
+          disabled={occupied || menu} aria-expanded={menu} aria-keyshortcuts="Shift+F10"
+          aria-description="拖动移动，双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
+          onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
+          onMouseLeave={() => setHovered(false)}
           onPointerDown={event => {
             if (event.button !== 0 || !event.isPrimary) return
             suppressed.current = !hit(event)
@@ -227,6 +264,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             origin.current = null
           }}
           onKeyDown={event => {
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+              event.preventDefault()
+              if (!event.repeat) toggle(true)
+            }
             if (event.key === 'Enter' || event.key === ' ') suppressed.current = false
           }}
           onClick={event => {
@@ -240,53 +281,65 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             if (occupied || menu || suppressed.current || hit(event) !== 'body') return
             if (firstClick.current !== undefined && firstClick.current !== 'body') return
             firstClick.current = null
-            play('chat')
-            setError(false)
-            if (host?.openChat) void host.openChat().catch(fail)
+            chat()
           }}>
           <PackFairy packId={packId} petId={appearance} pose={cue ? 'happy' : live?.pose ?? pose}
             action={cue?.action ?? live?.action ?? action} size={size} />
         </button>
-        {!menu && (kind === 'ball' || kind === 'snack') &&
+        {!menu && toy &&
           <i key={activity.turn} aria-hidden="true" className={'fairy-toy fairy-' + kind} />}
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message ||
-          (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' : message || hint))}</div>
-        {panel === 'play' && <PlayMenu current={kind} play={play} close={() => setPanel(undefined)} />}
-        {(panel === 'desktop' || panel === 'confirm') &&
-          <div className="fairy-play-backdrop" onClick={event => {
-            if (event.target === event.currentTarget) setPanel(undefined)
-          }}>
-            <div className="fairy-play-options" role="group" aria-label="管理精灵">
-              {panel === 'confirm' ? <>
-                <strong>退出小屋和全部精灵？</strong>
-                <button type="button" onClick={() => setPanel('desktop')}>返回</button>
-                <button type="button" onClick={() => manage('quit')}>确认退出</button>
-              </> : <>
-                <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>
-                <button type="button" onClick={() => manage('settings')}>打开小屋</button>
-                <button type="button" onClick={() => manage('recall')}>
-                  {status?.canPosition === false ? '唤起精灵' : '找回精灵'}
-                </button>
-                <button type="button" onClick={() => setPanel('confirm')}>完全退出</button>
-                <button type="button" onClick={() => setPanel(undefined)}>取消</button>
-              </>}
-            </div>
-          </div>}
+          (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
+            message || (failed || error ? '请回主窗口' : hint)))}</div>
       </div>
-      <div className="badge">
-        <span className="fairy-name" title="按住名牌拖动" onMouseDown={event => {
-          if (event.button === 0) { event.preventDefault(); drag() }
-        }}>{failed || error ? '请回主窗口' : name + ' · ' + appNames[app]}</span>
-        <button type="button" className="fairy-toggle" disabled={occupied}
-          aria-label={panel === 'play' ? '关闭玩耍菜单' : '玩一会儿'} aria-expanded={panel === 'play'}
-          onClick={() => toggle()}>•••</button>
-        {host?.petControl && <button type="button" className="fairy-manage" disabled={occupied}
-          aria-label="桌面管理" title="打开小屋、找回精灵或退出"
-          aria-expanded={panel === 'desktop' || panel === 'confirm'}
-          onClick={() => panel === 'confirm' ? setPanel(undefined) : toggle('desktop')}>⚙︎</button>}
-        {host && <button type="button" aria-label={'收起' + name} disabled={!!recording}
-          onClick={() => void host.show(pet.id, false).catch(fail)}>×</button>}
-      </div>
+      {host && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
+      {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : panel === 'desktop' ? '管理精灵' : '退出确认'}
+        close={() => setPanel(undefined)}>
+        {panel === 'play' ? <>
+          <div className="fairy-menu-title">
+            <strong title={host ? '按住名牌拖动' : undefined} onMouseDown={event => {
+              if (event.button === 0) { event.preventDefault(); drag(true) }
+            }}>{name} · {appNames[visual.runtime ?? app]}</strong>
+            <button type="button" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
+          </div>
+          {actions.map(id => {
+            const wake = id === 'sleep' && kind === 'sleep'
+            return <button key={id} type="button" className="fairy-action"
+              onClick={() => play(wake ? 'idle' : id)}>{wake ? '叫醒' : actionName(id)}</button>
+          })}
+          {kind !== 'idle' && <button type="button" onClick={() => play('idle')}>取消动作</button>}
+          {host?.openChat && <button type="button" onClick={chat}>聊天</button>}
+          {host?.petControl && <button type="button" onClick={() => setPanel('desktop')}>桌面管理</button>}
+          {host && <button type="button" aria-label={'收起' + name} onClick={() => {
+            setPanel(undefined)
+            void host.show(pet.id, false).catch(fail)
+          }}>收起</button>}
+        </> : panel === 'desktop' ? <>
+          <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>
+          <button type="button" onClick={() => manage('settings')}>打开小屋</button>
+          <button type="button" onClick={() => manage('recall')}>
+            {status?.canPosition === false ? '唤起精灵' : '找回精灵'}
+          </button>
+          <button type="button" onClick={() => setPanel('confirm')}>完全退出</button>
+          <button type="button" onClick={() => setPanel('play')}>返回</button>
+        </> : <>
+          <strong>退出小屋和全部精灵？</strong>
+          <button type="button" onClick={() => setPanel('desktop')}>返回</button>
+          <button type="button" onClick={() => manage('quit')}>确认退出</button>
+        </>}
+      </Menu>}
     </main>
   )
+}
+
+function PetQuota({ visual, show }: { visual: Visual; show: boolean }) {
+  // Only the workbench performs queries. Hover changes presentation alone.
+  const rows = usePetQuota(visual)
+  if (!show || !rows.length) return null
+  return <div className="pet-quota" role="group" aria-label={visual.name + '的剩余额度'}>
+    {rows.slice(0, 2).map(({ label, value, low }, index) =>
+      <div key={index} data-low={low || undefined}>
+        <span>{label}</span><strong>余 {value}</strong>
+      </div>)}
+  </div>
 }

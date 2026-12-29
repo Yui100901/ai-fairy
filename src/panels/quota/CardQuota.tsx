@@ -1,16 +1,16 @@
-import type { PetId } from '../../preview/model'
-import { appNames } from '../../profiles/model'
-import type { QuotaItem, Snapshot } from './api'
+import { sourceNames, type SourceId, type QuotaItem, type Snapshot } from './api'
 import { amount } from './format'
 import { identity } from './ledger'
-import type { View } from './monitor'
+import { fresh, type View } from './monitor'
 
 export interface CardBalance {
   available: boolean
+  automatic?: boolean
+  source?: SourceId
   view?: View
 }
 
-function rows({ runtime, items }: Snapshot) {
+export function rows({ runtime, items }: Snapshot) {
   if (runtime !== 'codex') return items.slice(0, 2)
   // The native adapter labels each actual duration. A weekly window may be
   // primary or secondary; a separate model's bucket cannot fill a missing one.
@@ -19,7 +19,7 @@ function rows({ runtime, items }: Snapshot) {
     .sort((a, b) => Number(a.window === '7 天') - Number(b.window === '7 天'))
 }
 
-function Row({ runtime, item }: { runtime: PetId; item: QuotaItem }) {
+function Row({ runtime, item }: { runtime: SourceId; item: QuotaItem }) {
   const name = runtime === 'codex' ? item.window
     : [...new Set([item.group, item.window || item.id].filter(Boolean))].join(' · ')
   const expired = item.resetAt !== null && item.resetAt <= Date.now()
@@ -43,14 +43,15 @@ function status(available: boolean, view?: View) {
   })
 }
 
-export function CardQuota({ runtime, available, view }: CardBalance & { runtime: PetId }) {
-  const snapshot = available && !view?.error && !view?.busy ? view?.snapshot : undefined
+export function CardQuota({ runtime: fallback, source: runtime = fallback, automatic, available, view }: CardBalance & { runtime: SourceId }) {
+  const snapshot = automatic ? fresh(view) : available && !view?.error && !view?.busy ? view?.snapshot : undefined
   const items = snapshot ? rows(snapshot) : []
+  if (automatic && (!available || !snapshot)) return null
   const label = runtime === 'antigravity' && snapshot && snapshot.items.length > items.length
     ? `额度 · ${snapshot.items.length} 项` : '剩余额度'
   return <div className="card-balance">
     <div className="balance-line">
-      <span>{appNames[runtime]} {label}</span>
+      <span>{sourceNames[runtime]} {label}</span>
       <small>{status(available, view)}</small>
     </div>
     {items.map(item => <Row key={identity(item)} runtime={runtime} item={item} />)}
@@ -59,7 +60,8 @@ export function CardQuota({ runtime, available, view }: CardBalance & { runtime:
   </div>
 }
 
-export function CardQuotaButton({ runtime, available, view }: CardBalance & { runtime: PetId }) {
+export function CardQuotaButton({ runtime: fallback, source: runtime = fallback, automatic, available, view }: CardBalance & { runtime: SourceId }) {
+  if (automatic && (!available || !fresh(view))) return null
   const id = 'balance-' + runtime
   return <button type="button" disabled={!available} aria-controls={id} onClick={() => {
     const panel = document.getElementById(id)

@@ -7,6 +7,8 @@ export interface Visual {
   packId: string | null
   scale: number
   app: PetId
+  runtime?: PetId
+  shortcuts?: string[]
   revision: number
 }
 
@@ -31,7 +33,7 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode'>>
+  'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
 export type Recovery = 'defaults' | 'backup'
 
 export interface ProfileApi {

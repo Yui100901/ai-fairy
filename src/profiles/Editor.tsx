@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocalVoices, voiceKey } from '../voice/speech'
 import { Wardrobe } from '../wardrobe/Wardrobe'
 import { Fairy } from '../pet/Fairy'
+import { defaultShortcuts } from '../pet/Play'
+import { Shortcuts } from '../pet/Shortcuts'
 import { dshPet, pets, type PetId } from '../preview/model'
 import { appNames, type Patch, type Profile, type Recovery, type Snapshot } from './model'
 
@@ -18,6 +20,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
   const ref = useRef<HTMLDialogElement>(null)
   const voices = useLocalVoices()
   const [draft, setDraft] = useState(original)
+  const unlinkedMode = useRef<Profile['mode']>('manual')
   const [saving, setBusy] = useState(false)
   const [importing, setImporting] = useState(false)
   const [selecting, setSelecting] = useState(false)
@@ -33,7 +36,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
 
   const change = (patch: Patch) => setDraft(prev => ({ ...prev, ...patch }))
   const selectProgram = async (clear: boolean) => {
-    if (!onExecutable || busy || draft.app === 'dsh') return
+    if (!onExecutable || busy) return
     setSelecting(true)
     setMessage('')
     try { await onExecutable(draft.app, clear) }
@@ -48,6 +51,11 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
     for (const key of ['name', 'appearance', 'packId', 'scale', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
       if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
+    }
+    const previousShortcuts = original.shortcuts ?? defaultShortcuts
+    if (draft.shortcuts && (draft.shortcuts.length !== previousShortcuts.length ||
+      draft.shortcuts.some((id, index) => id !== previousShortcuts[index]))) {
+      patch.shortcuts = draft.shortcuts
     }
     setBusy(true)
     setMessage('')
@@ -89,19 +97,30 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
           <label>桌面大小<input type="range" min="0.75" max="1.5" step="0.05" value={draft.scale}
             onChange={e => change({ scale: Number(e.target.value) })} />
             <output>{Math.round(draft.scale * 100)}%</output></label>
-          {persistent && <label>出场方式
+          {persistent && <label>关联启动
+            <input type="checkbox" checked={draft.mode === 'follow'} onChange={e => {
+              if (e.target.checked) unlinkedMode.current = draft.mode
+              change({ mode: e.target.checked ? 'follow' : unlinkedMode.current })
+            }} />
+          </label>}
+          {persistent && draft.mode !== 'follow' && <label>出场方式
             <select value={draft.mode} onChange={e => change({ mode: e.target.value as Profile['mode'] })}>
               <option value="manual">手动召唤</option>
               <option value="resident">常驻桌面</option>
-              {draft.id !== 'dsh' && <option value="follow">跟随软件</option>}
             </select>
           </label>}
-          {persistent && draft.mode === 'follow' && <label>跟随软件
-            <select value={draft.app} onChange={e => change({ app: e.target.value as PetId })}>
-              {pets.map(p => <option key={p.id} value={p.id}>{p.app}</option>)}
-            </select>
-          </label>}
-          {persistent && draft.mode === 'follow' && draft.app !== 'dsh' && onExecutable &&
+          {persistent && draft.mode === 'follow' && <>
+            <label>跟随软件
+              <select value={draft.app} onChange={e => change({ app: e.target.value as PetId })}>
+                {[...pets, dshPet].map(p => <option key={p.id} value={p.id}>
+                  {p.id === 'dsh' ? 'DeepSeek Harness' : appNames[p.id]}
+                </option>)}
+              </select>
+            </label>
+            <p className="follow-note">AI精灵运行时，打开所选桌面软件会召唤这只精灵，检测到软件退出约 15 秒后自动收起。
+              手动召唤的精灵会保留。此设置不改变对话程序或系统登录启动。</p>
+          </>}
+          {persistent && draft.mode === 'follow' && onExecutable &&
             <details>
               <summary>{appNames[draft.app]} · {custom?.[draft.app] ? '已指定主程序' : '自动识别安装位置'}</summary>
               <p>非标准安装可选择桌面主程序，macOS 请选择 .app。仅在本机比对路径，不会运行该文件。
@@ -112,6 +131,7 @@ export function Editor({ original, persistent, custom, onExecutable, onSave, onC
             </details>}
           {draft.id !== 'dsh' && <label>额度提醒<input type="checkbox" checked={draft.alerts}
             onChange={e => change({ alerts: e.target.checked })} /></label>}
+          <Shortcuts value={draft.shortcuts} onChange={shortcuts => change({ shortcuts })} disabled={busy} />
           <details>
             <summary>软件绑定与音色偏好</summary>
             <label>对话程序
