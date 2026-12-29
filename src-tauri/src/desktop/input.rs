@@ -266,6 +266,22 @@ mod tests {
     }
 
     #[test]
+    fn full_size_pet_keeps_the_last_status_row_and_fractional_dpi_tolerance() {
+        let mut rows = vec![vec![30, 850]; 820];
+        rows.resize(856, vec![400, 480]);
+        assert!(valid(&rows));
+        rows.push(vec![]);
+        assert!(valid(&rows));
+        let mask = Mask {
+            rows: Arc::new(rows),
+            ..Mask::default()
+        };
+        assert!(!mask.transparent(440., 855.5));
+        assert!(mask.transparent(480., 855.5));
+        assert!(mask.transparent(440., 856.));
+    }
+
+    #[test]
     fn only_ordered_complete_spans_inside_the_viewport_are_accepted() {
         assert!(valid(&vec![vec![], vec![1, 3, 9, 14]]));
         assert!(valid(&vec![vec![4, 140, 176, 325, 344, 508]]));
