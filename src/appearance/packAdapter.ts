@@ -100,7 +100,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
   function beginAudio(video?: HTMLVideoElement) {
     if (ready || !current()) return
     ready = true
-    if (video || (asset.kind === 'strip' && asset.frameCount > 1 && !ctx.reduced)) {
+    if (video || (asset.kind === 'strip' && asset.frameCount > 1 && !ctx.reduced && !ctx.track)) {
       stopClock = animationClock(ctx.canvas)
     }
     sync = video
@@ -137,7 +137,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
       stopMotion = playStrips(packId, asset, (bitmap, frames, frame) => {
         paint(bitmap, frames, frame)
         beginAudio()
-      }, () => void fallback('精灵图分片不可用。'))
+      }, () => void fallback('精灵图分片不可用。'), ctx.track)
     } else if (await still()) {
       beginAudio()
     } else {

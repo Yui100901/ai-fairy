@@ -18,7 +18,7 @@ export function Fairy({ purpose = 'preview', packId, ...display }: Display) {
     packId={packId && isTauri() ? packId : null} />
 }
 
-type Sample = Pick<SurfaceProps, 'plan' | 'revision' | 'modelSettings' | 'candidate' | 'listen' | 'size' | 'onNotice'
+type Sample = Pick<SurfaceProps, 'plan' | 'track' | 'revision' | 'modelSettings' | 'candidate' | 'listen' | 'size' | 'onNotice'
   | 'onModelFailure' | 'onPaint' | 'onInvalidate'> & { packId: string; action: string }
 
 // The main-window wardrobe alone receives an explicit audition control.

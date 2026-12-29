@@ -1,3 +1,4 @@
+import type { Track } from './duetClock'
 import { invoke } from '@tauri-apps/api/core'
 import { decode, type Candidate } from './pack'
 
@@ -10,7 +11,7 @@ interface Strip {
 // bitmap until it can hand it over to the current player or close it.
 export function playStrips(packId: string, asset: Candidate,
   paint: (bitmap: ImageBitmap, frames: number, frame: number) => void,
-  fallback: () => void) {
+  fallback: () => void, track?: Track) {
   const { assetId, frameCount, fps, perStrip } = asset
   const count = Math.ceil(frameCount / perStrip)
   const interval = 1000 / fps
@@ -76,6 +77,41 @@ export function playStrips(packId: string, asset: Candidate,
       stop()
       fallback()
     }
+  }
+  if (track) {
+    // A scrubbed strip has no independent timer or speculative lookahead.
+    // The shared clock never asks for two decodes on this track at once.
+    let last = -1
+    const unregister = track.clock.register(async frame => {
+      if (disposed || last === frame) return
+      const requested = Math.floor(frame / perStrip)
+      if (requested !== index || !current) {
+        const loaded = await load(requested)
+        if (disposed) return
+        if (!loaded) {
+          stop()
+          unregister()
+          fallback()
+          return
+        }
+        current?.bitmap.close()
+        current = loaded
+        index = requested
+      }
+      return () => {
+        if (!disposed && current) {
+          try {
+            paint(current.bitmap, current.frames, frame % perStrip)
+            last = frame
+          } catch {
+            stop()
+            unregister()
+            fallback()
+          }
+        }
+      }
+    }, track.cut)
+    return () => { unregister(); stop() }
   }
   next = load(0)
   void tick()

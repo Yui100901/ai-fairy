@@ -1,3 +1,4 @@
+import type { Track } from './duetClock'
 import { isDuet, type DuetAction } from './duetCatalog'
 import type { PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
@@ -16,6 +17,7 @@ export interface VisualInput {
   packId?: string | null
   revision?: string | number
   plan?: Plan
+  track?: Track
   candidate?: number
   modelSettings?: PlaybackSettings
 }
@@ -41,6 +43,7 @@ export interface RenderContext extends Viewport {
   duet?: DuetAction
   packId?: string
   plan?: Plan
+  track?: Track
   candidate?: number
   modelSettings?: PlaybackSettings
   selection: Selection
@@ -160,6 +163,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
         thumbnail: purpose === 'preview' && input.target === 'chat',
+        track: kind === 'pack' && purpose === 'wardrobe' ? input.track : undefined,
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
         modelSettings: kind === 'pack' ? playbackSettings(input) : undefined,
         candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
@@ -205,7 +209,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
       const actionChanged = !input || (next.action ?? next.pose) !== (input.action ?? input.pose)
-        || next.candidate !== input.candidate || next.plan !== input.plan
+        || next.candidate !== input.candidate || next.plan !== input.plan || next.track !== input.track
       // A different quality budget can rescue a failed model. Healthy
       // scenes still switch quality in place without losing their clock.
       const retryModel = selection.modelFailure && input &&
@@ -216,7 +220,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || input?.appearance !== next.appearance || view?.size !== viewport.size
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
       const canUpdate = !resourceChanged && !retryModel && input?.candidate === next.candidate && input?.plan === next.plan
-        && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
+        && input?.track === next.track && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
       const gazeChanged = next.gaze?.x !== input?.gaze?.x || next.gaze?.y !== input?.gaze?.y
       input = next
       view = viewport
