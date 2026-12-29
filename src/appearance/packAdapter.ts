@@ -212,7 +212,7 @@ export const packAdapter: Adapter = {
         // Wait until the owner is installed even if the pool rejects immediately.
         if (ctx.selection.modelFailure) return flat(ctx.selection.modelFailure)
         player = playModel(ctx, packId, plan, reason => {
-          ctx.selection.modelFailure = reason
+          ctx.rejectModel(reason)
           queueMicrotask(() => {
             void flat(reason).catch(() => ctx.fail(reason + '已显示内置形象。'))
           })

@@ -3,11 +3,14 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { drawFairy } from '../appearance/drawFairy'
 import { getFrame } from '../appearance/frame'
+import { autoView } from '../appearance/model3d'
 import { pets } from '../preview/model'
 import { defaults, type Group, type Visual } from '../profiles/model'
 import { FloatingPet } from './FloatingPet'
 
 const invoke = vi.hoisted(() => vi.fn())
+const openScene = vi.hoisted(() => vi.fn())
+vi.mock('../appearance/three', () => ({ openScene }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
 vi.mock('../appearance/drawFairy', () => ({ drawFairy: vi.fn() }))
 
@@ -20,6 +23,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.clearAllMocks()
+  openScene.mockReset()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -37,8 +41,9 @@ const pick = (index: number, label: string) => {
   fireEvent.click(screen.getByText(label))
 }
 
-async function setup(mode: Group['mode'], copies = [1], packId: string | null = null) {
-  let visual: Visual = { ...defaults().pets[0]!, group: { mode, copies }, packId }
+async function setup(mode: Group['mode'], copies = [1], packId: string | null = null,
+  modelSettings?: Visual['modelSettings']) {
+  let visual: Visual = { ...defaults().pets[0]!, group: { mode, copies }, packId, modelSettings }
   let changed!: () => void
   const host = {
     list: async () => [], show: vi.fn(async () => {}), watch: async () => () => {},
@@ -53,8 +58,8 @@ async function setup(mode: Group['mode'], copies = [1], packId: string | null = 
   await act(async () => {})
   return {
     host, ui,
-    async change(group: Group) {
-      visual = { ...visual, group, revision: visual.revision + 1 }
+    async change(group: Group, patch?: Partial<Visual>) {
+      visual = { ...visual, ...patch, group, revision: visual.revision + 1 }
       await act(async () => changed())
     },
   }
@@ -305,4 +310,146 @@ it('retires a rejected owner and ignores late window and decoded frames after a 
   view.unmount()
   expect(invoke.mock.calls.every(([name]) =>
     name === 'resolve_pack_action' || name === 'read_pack_still')).toBe(true)
+})
+
+const settle = () => act(async () => { await vi.dynamicImportSettled() })
+const unavailable = '当前环境无法创建 WebGL 2 画布。'
+const retryLabel = '重试三维形象'
+const settings = { packId: 'mixed', mode: '3d', lightweight: true, view: { ...autoView, yaw: 30 } } as const
+function models() {
+  renderer(true)
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 60, height: 30, close() {} }))
+  invoke.mockImplementation(async (name, { packId, action }) => {
+    if (name === 'resolve_pack_action') return {
+      resolvedAction: action, regions: [], posterAvailable: packId === 'cover',
+      model: packId === 'video' ? undefined : {
+        type: 'glb', assetId: 0, view: autoView, clips: {}, expressions: [], animations: [],
+      },
+      candidates: packId === 'video' ? [{ kind: 'video', assetId: 1, hasPoster: true, hasAudio: true }]
+        : packId === 'mixed' ? [{ kind: 'still', assetId: 1 }] : [],
+    }
+    if (name === 'read_pack_model') return new ArrayBuffer(16)
+    if (name === 'read_pack_still') return btoa('synthetic')
+    throw Error('unexpected command')
+  })
+}
+
+function scene() {
+  return {
+    animated: false, update: vi.fn(), dispose: vi.fn(),
+    draw: vi.fn(() => document.createElement('canvas')),
+    stats: () => ({ scenes: 1, contexts: 1, geometries: 0, textures: 0, animations: 0 }),
+  }
+}
+
+it.each(['mixed', 'cover', 'model'])('retries one shared model after fallback for %s without changing preferences', async packId => {
+  models()
+  const recovered = scene()
+  openScene.mockRejectedValueOnce(Error(unavailable)).mockResolvedValueOnce(recovered)
+  const preference = { ...settings, packId }
+  const { host, change } = await setup('sync', [0.75, 0.5], packId, preference)
+  await settle()
+  expect(screen.getByRole('status').textContent).toContain('右键重试')
+  expect(getFrame(member(2).querySelector('canvas')!)?.aspect).toBe(packId === 'model' ? 1 : 2)
+  pick(2, '抛球')
+  await settle()
+  expect(screen.getByRole('status').textContent).toBe('看我接球！')
+  await change({ mode: 'sync', copies: [0.75, 1.5] })
+  await settle()
+  expect(openScene).toHaveBeenCalledOnce()
+  fireEvent.keyDown(member(1), { key: 'F10', shiftKey: true })
+  expect(screen.getByText(unavailable)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: retryLabel }))
+  await settle()
+  expect(openScene).toHaveBeenCalledTimes(2)
+  expect(recovered.update).toHaveBeenCalledWith('idle', preference, true)
+  expect(screen.getByRole('status').textContent).toBe('')
+  expect(document.activeElement).toBe(member(1))
+  const frame = getFrame(member(2).querySelector('canvas')!)
+  expect(frame?.aspect).toBe(1)
+  expect(getFrame(member(0).querySelector('canvas')!)).toBe(frame)
+  fireEvent.contextMenu(member(0))
+  expect(screen.queryByText(retryLabel)).toBeNull()
+  expect(host.profiles.update).not.toHaveBeenCalled()
+  expect(host.openChat).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+  expect(invoke.mock.calls.every(([name]) =>
+    ['resolve_pack_action', 'read_pack_model', 'read_pack_still'].includes(name))).toBe(true)
+})
+
+it('keeps healthy scenes when a third timeline hits the pool limit and retires its retry when it rejoins', async () => {
+  models()
+  const idle = scene(), asleep = scene()
+  openScene.mockResolvedValueOnce(idle).mockResolvedValueOnce(asleep)
+  await setup('free', [0.75, 0.5], 'mixed', settings)
+  await settle()
+  pick(1, '打个盹')
+  await settle()
+  pick(2, '抛球')
+  await settle()
+  fireEvent.contextMenu(member(2))
+  expect(screen.getByText(/三维画布已满/)).toBeTruthy()
+  fireEvent.click(screen.getByText(retryLabel))
+  await settle()
+  fireEvent.contextMenu(member(1))
+  expect(screen.getByText(/三维画布已满/)).toBeTruthy()
+  expect(openScene).toHaveBeenCalledTimes(2)
+  expect(idle.dispose).not.toHaveBeenCalled()
+  expect(asleep.dispose).not.toHaveBeenCalled()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  pick(2, '取消动作')
+  await settle()
+  fireEvent.contextMenu(member(2))
+  expect(screen.queryByText(retryLabel)).toBeNull()
+  expect(screen.queryByText(/三维画布已满/)).toBeNull()
+})
+
+it('clears failure on a 2D preference or pack change and never interprets a video notice as a model failure', async () => {
+  models()
+  openScene.mockRejectedValueOnce(Error(unavailable)).mockResolvedValueOnce(scene())
+  const group: Group = { mode: 'sync', copies: [0.75] }
+  const { change } = await setup('sync', [0.75], 'mixed', settings)
+  await settle()
+  expect(screen.getByRole('status').textContent).toContain('右键重试')
+  await change(group, { modelSettings: { ...settings, mode: '2d' } })
+  await settle()
+  expect(screen.getByRole('status').textContent).toBe('')
+  expect(openScene).toHaveBeenCalledOnce()
+  await change(group, { modelSettings: settings })
+  await settle()
+  const lost = openScene.mock.calls[1]![2]
+  await act(async () => lost('上下文已丢失。'))
+  expect(screen.getByRole('status').textContent).toContain('右键重试')
+  await change(group, { packId: 'video', modelSettings: null })
+  await settle()
+  await act(async () => lost('迟到的错误'))
+  expect(member(0).querySelector('canvas')!.title).toContain('减少动态效果')
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.contextMenu(member(1))
+  expect(screen.queryByText(retryLabel)).toBeNull()
+  expect(openScene).toHaveBeenCalledTimes(2)
+})
+
+it('retries a failed source once when effective lightweight mode changes and updates a healthy scene in place', async () => {
+  models()
+  const recovered = scene()
+  openScene.mockRejectedValueOnce(Error(unavailable)).mockResolvedValueOnce(recovered)
+  const group: Group = { mode: 'sync', copies: [0.75] }
+  const normal = { ...settings, lightweight: false }
+  const { change } = await setup('sync', group.copies, 'mixed', { ...settings, lightweight: undefined })
+  await settle()
+  await change(group, { modelSettings: normal })
+  await settle()
+  expect(openScene).toHaveBeenCalledOnce()
+  expect(screen.getByRole('status').textContent).toContain('右键重试')
+  await change(group, { modelSettings: settings })
+  await settle()
+  expect(openScene).toHaveBeenCalledTimes(2)
+  expect(recovered.update).toHaveBeenCalledWith('idle', settings, true)
+  expect(screen.getByRole('status').textContent).toBe('')
+  await change(group, { modelSettings: normal })
+  await settle()
+  expect(recovered.update).toHaveBeenLastCalledWith('idle', normal, true)
+  expect(recovered.dispose).not.toHaveBeenCalled()
+  expect(openScene).toHaveBeenCalledTimes(2)
 })

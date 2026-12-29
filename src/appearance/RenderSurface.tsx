@@ -9,6 +9,7 @@ export interface SurfaceProps extends VisualInput {
   size: number
   listen?: boolean
   onNotice?: (message: string) => void
+  onModelFailure?: (reason: string) => void
   onPaint?: (canvas: HTMLCanvasElement) => void
   onInvalidate?: () => void
 }
@@ -46,6 +47,7 @@ export function RenderSurface(props: SurfaceProps) {
         canvas.title = message
         latest.current.onNotice?.(message)
       },
+      modelFailure(reason) { latest.current.onModelFailure?.(reason) },
       terminal(reason) {
         canvas.title = reason
         latest.current.onNotice?.(reason)
