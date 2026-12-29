@@ -2,7 +2,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32, inflateSync } from 'node:zlib'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { normalizeLegacyActionId } from '../src/appearance/actionProtocol'
+import { sampleFrame } from '../src/appearance/atomic'
+import { selectAsset, type Candidate } from '../src/appearance/pack'
 import { withSamplePack } from './support/pack-fixtures'
 
 function readSample(dir: string) {
@@ -38,6 +41,31 @@ describe('F04 temporary animation samples', () => {
       return dir
     })
     expect(existsSync(path)).toBe(false)
+  })
+
+  it('plays the same loop through a legacy slot and a canonical full-length binding', async () => {
+    await withSamplePack('valid', dir => {
+      const { manifest } = readSample(dir)
+      // Model the native normalizer's strip. Both APNG frames last 1/10 s.
+      const base: Candidate = {
+        assetId: 1, frameCount: manifest.frames.length, fps: 10, perStrip: 2,
+        kind: 'strip', hasPoster: false, hasAudio: false,
+      }
+      const mapped: Candidate = { ...base, variant: 0, weight: 1,
+        cut: { mode: 'loop', firstFrame: manifest.idle, lastFrame: 1, markers: [] } }
+      const draw = vi.fn(() => .5)
+      for (const [action, item] of [['idle', base], ['core:idle', mapped]] as const) {
+        const resolvedAction = normalizeLegacyActionId(action)!
+        expect(resolvedAction).toBe('core:idle')
+        const clip = selectAsset({ resolvedAction, candidates: [item], regions: [],
+          posterAvailable: false, idleStillId: null }, new Map(), '2d', draw)
+        expect([0, 99, 100, 199, 200, 2300].map(ms => sampleFrame(clip, ms)))
+          .toEqual([0, 0, 1, 1, 0, 1])
+      }
+      expect(draw).not.toHaveBeenCalled()
+      expect(base).not.toHaveProperty('cut')
+      expect(readSample(dir).manifest).toEqual(manifest)
+    })
   })
 
   it('changes only the intended condition for each malformed sample', async () => {

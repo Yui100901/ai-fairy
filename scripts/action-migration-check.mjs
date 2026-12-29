@@ -1,83 +1,93 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+// Check both layouts during the cutover. Only parse the old lists as data.
+// No UI, model files, desktop listeners or historical Git objects are required.
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { actionNames, actionPose } from '../src/appearance/actions.ts'
+import { normalizeLegacyActionId, validateActionLibrary } from '../src/appearance/actionProtocol.ts'
+import { inventory, migrationDocument, old, storyId, verifyMigration } from './action-migration.mts'
+import { readEvents, readLegacyShortcuts, readLegacyStories } from './read-action-baseline.mts'
 
-const root = process.cwd()
-const readJson = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
-const fail = message => {
-  throw new Error('A11 动作迁移检查失败：' + message)
+const file = path => new URL('../' + path, import.meta.url)
+const read = path => readFileSync(file(path), 'utf8')
+const json = path => JSON.parse(read(path))
+const builtin = json('src/appearance/builtinActions.json')
+const { composites } = json('src/social/library.json')
+const result = validateActionLibrary({ ...builtin, composites: [...builtin.composites, ...composites] })
+if (!result.ok) throw Error(JSON.stringify(result.diagnostics, null, 2))
+const atoms = new Map(result.value.atoms.map(a => [a.id, a]))
+
+for (const [prefix, expected] of [['core:', old.names], ['duet:', old.duet]]) {
+  const ids = [...atoms.keys()].filter(id => id.startsWith(prefix))
+  assert.equal(ids.length, Object.keys(expected).length, prefix + ' 动作数量')
 }
-const expect = (condition, message) => {
-  if (!condition) fail(message)
+assert.deepEqual(actionNames, old.names, '标准名称')
+assert.deepEqual(json('src/appearance/duetActions.json'), old.duet, '专属键和别名')
+for (const [key, name] of Object.entries(old.names)) {
+  const id = 'core:' + key
+  assert.equal(normalizeLegacyActionId(key), id)
+  assert.equal(actionPose(id), old.defaults[key], id)
+  assert.equal(atoms.get(id)?.name, name, id)
+  assert.deepEqual(atoms.get(id)?.entries, ['demo', 'shortcut', 'rule'], id)
 }
-const unique = (items, label) => {
+for (const [key, [name]] of Object.entries(old.duet)) {
+  const id = key.replace(/^duet-/, 'duet:')
+  assert.equal(normalizeLegacyActionId(key), id)
+  assert.equal(atoms.get(id)?.name, name, id)
+  assert.deepEqual(atoms.get(id)?.entries, ['demo'], id)
+}
+for (const atom of atoms.values()) {
+  assert(atom.entries.length, atom.id + ' 缺少入口')
+  if (atom.fallback) assert(atoms.has(atom.fallback), atom.id + ' 缺少替代原子')
+}
+assert.deepEqual(new Set(Object.values(old.defaults)), new Set(old.poses), '内置姿态')
+assert.deepEqual(readEvents(read('src/studio/scenes.ts')), old.events, '事件默认动作')
+assert.deepEqual(composites.map(c => c.id).sort(), Object.keys(old.social).map(k => 'social:' + k).sort(), '社交场景')
+for (const { id, slots, segments } of composites) {
+  assert.equal(slots, 2, id)
   const seen = new Set()
-  for (const item of items) {
-    expect(!seen.has(item), label + '存在重复项：' + item)
-    seen.add(item)
-  }
-  return seen
-}
-
-const builtin = readJson('src/appearance/builtinActions.json')
-const duets = readJson('src/appearance/duetActions.json')
-const social = readJson('src/social/library.json')
-const actionsSource = readFileSync(join(root, 'src/appearance/actions.ts'), 'utf8')
-const storiesSource = readFileSync(join(root, 'src/play/duets.ts'), 'utf8')
-
-const atoms = builtin.atoms ?? []
-const atomIds = unique(atoms.map(atom => atom.id), '原子动作 ID')
-const coreAtoms = atoms.filter(atom => atom.id.startsWith('core:'))
-const duetAtoms = atoms.filter(atom => atom.id.startsWith('duet:'))
-expect(coreAtoms.length === 15, '标准动作应为 15 个，实际为 ' + coreAtoms.length)
-expect(duetAtoms.length === 26, '专属动作应为 26 个，实际为 ' + duetAtoms.length)
-
-const actionNames = [...actionsSource.matchAll(/^\s{2}([a-z]+):/gm)].map(match => match[1])
-expect(actionNames.length === 15, 'actions.ts 标准入口应为 15 个，实际为 ' + actionNames.length)
-unique(actionNames, '标准入口')
-for (const name of actionNames) expect(atomIds.has('core:' + name), '标准入口缺少 builtin 原子：' + name)
-
-const duetKeys = Object.keys(duets)
-expect(duetKeys.length === 26, 'duetActions.json 应为 26 个键，实际为 ' + duetKeys.length)
-unique(duetKeys, '专属键')
-for (const key of duetKeys) {
-  expect(/^duet-[a-z0-9-]+$/.test(key), '专属键格式错误：' + key)
-  expect(atomIds.has(key.replace('-', ':')), '专属键没有对应动作原子：' + key)
-  expect(Array.isArray(duets[key]) && duets[key].length > 0, '专属键没有显示名称：' + key)
-}
-
-const entries = new Set(['demo', 'shortcut', 'rule'])
-for (const atom of atoms) {
-  expect(Array.isArray(atom.entries) && atom.entries.length > 0, atom.id + ' 没有入口')
-  for (const entry of atom.entries) expect(entries.has(entry), atom.id + ' 使用未知入口：' + entry)
-  if (atom.fallback) expect(atomIds.has(atom.fallback), atom.id + ' 的回退不存在：' + atom.fallback)
-}
-const composites = social.composites ?? []
-expect(composites.length === 15, '社交场景应为 15 个，实际为 ' + composites.length)
-const compositeIds = unique(composites.map(composite => composite.id), '社交场景 ID')
-for (const composite of composites) {
-  expect(composite.id.startsWith('social:'), '社交场景 ID 必须使用 social: 前缀：' + composite.id)
-  expect(composite.slots === 2, composite.id + ' 必须是双宠场景')
-  expect(Array.isArray(composite.segments) && composite.segments.length > 0, composite.id + ' 没有分段')
-  const stepIds = []
-  for (const segment of composite.segments) {
-    expect(Number.isInteger(segment.startMs) && Number.isInteger(segment.durationMs), composite.id + ' 分段时间无效')
-    expect(segment.durationMs > 0, composite.id + ' 分段时长必须大于 0')
-    for (const step of segment.steps ?? []) {
-      stepIds.push(step.id)
-      expect(step.slot === 0 || step.slot === 1, composite.id + ' 含有未知角色槽位')
-      expect(Number.isInteger(step.atMs) && Number.isInteger(step.durationMs) && step.durationMs > 0,
-        composite.id + ' 含有无效步骤时间')
+  const cast = new Set()
+  for (const segment of segments) for (const step of segment.steps) {
+    assert(!seen.has(step.id), id + ' 步骤重复 ' + step.id)
+    seen.add(step.id)
+    assert(step.slot === 0 || step.slot === 1, id + ' 未指定角色')
+    assert(step.durationMs > 0, id + ' 步骤时长为零')
+    if (step.kind === 'body') {
+      assert(atoms.has(step.action), id + ' 缺少原子 ' + step.action)
+      cast.add(step.slot)
     }
   }
-  unique(stepIds, composite.id + ' 步骤 ID')
-}
-unique(compositeIds, '社交场景 ID')
-
-const storyMatches = [...storiesSource.matchAll(/\['[^']+',\s*'([^']+)',\s*'([^']+)'/g)]
-expect(storyMatches.length === 16, 'duets.ts 剧目应为 16 个，实际为 ' + storyMatches.length)
-for (const [, left, right] of storyMatches) {
-  expect(duetKeys.includes(left), '剧目引用未知动作：' + left)
-  expect(duetKeys.includes(right), '剧目引用未知动作：' + right)
+  assert.equal(cast.size, 2, id + ' 需要两名参与者')
 }
 
-console.log('A11 动作迁移检查通过：15 个标准动作、26 个专属键、15 个社交场景、16 个双宠剧目；未发现重复 ID、悬空回退或未知入口。')
+const legacy = new Set()
+const shortcuts = 'src/pet/shortcuts.json'
+const stories = 'src/play/stories.json'
+if (existsSync(file(shortcuts))) {
+  const expected = Object.entries(old.shortcuts).map(([key, [name, body]]) => ({
+    id: 'shortcut:' + key, name, slots: 1, action: 'core:' + body.action,
+    pose: body.pose, message: body.message,
+    ...(body.ms !== undefined && { durationMs: body.ms }),
+    ...(old.defaultShortcuts.includes(key) && { default: true }),
+    ...(body.toy && { toy: true }),
+  }))
+  assert.deepEqual(json(shortcuts), expected, shortcuts)
+} else {
+  assert.deepEqual(readLegacyShortcuts(read('src/pet/Play.tsx')), {
+    shortcuts: old.shortcuts, defaultShortcuts: old.defaultShortcuts, maxShortcuts: old.maxShortcuts,
+  })
+  legacy.add(shortcuts)
+}
+if (existsSync(file(stories))) {
+  const expected = old.stories.map(([name, left, right, lead, reply]) => ({
+    id: storyId(left, right), name, slots: 2,
+    left: normalizeLegacyActionId(left), right: normalizeLegacyActionId(right), lead, reply,
+  }))
+  assert.deepEqual(json(stories), expected, stories)
+} else {
+  assert.deepEqual(readLegacyStories(read('src/play/duets.ts')), old.stories)
+  legacy.add(stories)
+}
+
+if (process.argv[2] === '--write') writeFileSync(file('docs/action-migration.md'), migrationDocument())
+verifyMigration(legacy)
+console.log(inventory().map(t => t.title + ' ' + t.size).join(' · '))
