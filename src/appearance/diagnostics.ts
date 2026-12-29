@@ -8,6 +8,8 @@ const nullable = [...resources, 'animations', 'clocks', 'peakClocks', 'firstFram
 type Resources = Record<typeof resources[number], number | null>
 type Sample = Record<typeof totals[number] | 'elapsedMs' | 'fps', number> &
   Record<typeof nullable[number], number | null>
+type Snapshot = Resources & { clocks: number | null; animations: number | null }
+const snapshots = new WeakMap<HTMLCanvasElement, Snapshot>()
 interface Target {
   sample: Sample
   loading?: number
@@ -36,6 +38,8 @@ function target(canvas: HTMLCanvasElement) {
     },
     intervals: 0, sum: 0,
   }
+  const known = snapshots.get(canvas)
+  if (known) Object.assign(row.sample, known, { peakClocks: known.clocks })
   session.targets.set(canvas, row)
   session.rows.push(row)
   return row
@@ -65,6 +69,7 @@ export function loading(canvas: HTMLCanvasElement) {
 }
 
 export function released(canvas: HTMLCanvasElement) {
+  snapshots.delete(canvas)
   const row = target(canvas)
   if (!row) return
   row.sample.releases++
@@ -118,7 +123,9 @@ export function animationClock(canvas: HTMLCanvasElement) {
 // Future renderers report live objects after allocation and disposal. Never
 // infer driver memory or utilization from geometry/texture counts.
 export function resourceSnapshot(canvas: HTMLCanvasElement,
-  values: Resources & { clocks: number | null; animations: number | null }) {
+  values: Snapshot) {
+  // A still model may not publish any new frames during the capture.
+  snapshots.set(canvas, values)
   const row = target(canvas)
   if (!row) return
   for (const key of [...resources, 'clocks', 'animations'] as const) {

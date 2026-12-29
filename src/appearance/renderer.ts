@@ -27,6 +27,7 @@ export interface Viewport {
 export interface Selection {
   history: Map<string, number>
   selected?: Candidate
+  modelFailure?: string
 }
 
 export interface RenderContext extends Viewport {
@@ -40,6 +41,7 @@ export interface RenderContext extends Viewport {
   modelSettings?: ModelSettings
   selection: Selection
   signal: AbortSignal
+  invalidate(): void
   current(): boolean
   publish(draw: () => RenderFrame, force?: boolean): void
   notice(message: string): void
@@ -47,7 +49,13 @@ export interface RenderContext extends Viewport {
   fail(message: string): void
 }
 
+export interface ModelUpdate extends Viewport {
+  action: Action
+  modelSettings?: ModelSettings
+}
+
 export interface Player {
+  update?(next: ModelUpdate): boolean
   listen?(enabled: boolean): void
   dispose(): void
 }
@@ -89,6 +97,10 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     events.invalidate()
   }
 
+  function standard(action: string | undefined, pose: Pose) {
+    return action && Object.hasOwn(actionNames, action) ? action as Action : pose
+  }
+
   function start(kind: keyof Registry) {
     if (!input || !view || paused || !visible || disposed) return
     const { appearance, pose, action, packId, purpose, plan, candidate } = input
@@ -114,7 +126,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const player = adapter.start({
         canvas, appearance, pose, selection, current, fail, signal: abort.signal,
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
-        action: action && Object.hasOwn(actionNames, action) ? action as Action : pose,
+        action: standard(action, pose),
+        invalidate() { if (current()) events.invalidate() },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
         modelSettings: kind === 'pack' && input.modelSettings?.packId === packId ? input.modelSettings : undefined,
@@ -161,16 +174,25 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
       const actionChanged = !input || (next.action ?? next.pose) !== (input.action ?? input.pose)
         || next.candidate !== input.candidate || next.plan !== input.plan
-      if (resourceChanged || actionChanged) {
-        selection = { history: resourceChanged ? new Map() : selection.history }
-      }
+      if (input?.modelSettings?.mode !== next.modelSettings?.mode) selection.modelFailure = undefined
       const changed = resourceChanged || actionChanged || (presentationChanged && !shared)
         || input?.modelSettings !== next.modelSettings || input?.pose !== next.pose
         || input?.appearance !== next.appearance || view?.size !== viewport.size
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
+      const canUpdate = !resourceChanged && input?.candidate === next.candidate && input?.plan === next.plan
+        && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
       input = next
       view = viewport
-      if (changed) refresh()
+      if (!changed) return
+      if (canUpdate && active?.player?.update?.({
+        ...viewport, action: standard(next.action, next.pose),
+        modelSettings: next.modelSettings?.packId === next.packId ? next.modelSettings : undefined,
+      })) return
+      if (resourceChanged || actionChanged) {
+        selection = { history: resourceChanged ? new Map() : selection.history,
+          modelFailure: resourceChanged ? undefined : selection.modelFailure }
+      }
+      refresh()
     },
     visible(value: boolean) {
       if (disposed || visible === value) return

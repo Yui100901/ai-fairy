@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { animationClock, loading, released } from './diagnostics'
+import { displayOrder } from './model3d'
+import { playModel } from './modelPlayer'
 import { canvasFrame } from './frame'
 import { decode, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
 import type { Adapter, Player, RenderContext } from './renderer'
@@ -152,6 +154,20 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
   }
 }
 
+async function poster(ctx: RenderContext, packId: string, plan: Plan, reason: string) {
+  try {
+    const data = await invoke<string>('read_pack_still', { packId, assetId: null })
+    if (!ctx.current()) return
+    const bitmap = await decode(data)
+    try {
+      if (ctx.current()) {
+        painter(ctx, plan)(bitmap)
+        ctx.notice(reason + '已使用静态封面。')
+      }
+    } finally { bitmap.close() }
+  } catch { ctx.fail(reason + '封面不可用，已显示内置形象。') }
+}
+
 export const packAdapter: Adapter = {
   capabilities: { hit: true, share: true, motion: true, audition: true },
   start(ctx) {
@@ -163,11 +179,31 @@ export const packAdapter: Adapter = {
       if (!packId) throw new Error('未选择形象')
       const plan = ctx.plan ?? await resolveAction(packId, action)
       if (!ctx.current()) return
-      player = play(ctx, packId, plan, choose(ctx, plan))
-      player.listen?.(listening)
+      const flat = (reason = '') => {
+        if (!ctx.current()) return
+        if (plan.candidates.length) {
+          const host = reason ? { ...ctx, notice: (message: string) => ctx.notice(reason + '已使用二维形象。' + message) } : ctx
+          if (reason) host.notice('')
+          player = play(host, packId, plan, choose(ctx, plan))
+          player.listen?.(listening)
+        } else if (plan.posterAvailable) {
+          void poster(ctx, packId, plan, reason)
+        } else ctx.fail(reason + '已显示内置形象。')
+      }
+      if (displayOrder(plan, packId, ctx.modelSettings)[0] === '3d') {
+        // Wait until the owner is installed even if the pool rejects immediately.
+        if (ctx.selection.modelFailure) return flat(ctx.selection.modelFailure)
+        player = playModel(ctx, packId, plan, reason => {
+          ctx.selection.modelFailure = reason
+          queueMicrotask(() => {
+            try { flat(reason) } catch { ctx.fail(reason + '已显示内置形象。') }
+          })
+        })
+      } else flat()
     }
     void load().catch(() => ctx.fail('本地形象无法显示，可重新导入或选择其他图片。'))
     return {
+      update: next => player?.update?.(next) ?? false,
       listen(value) {
         listening = value
         player?.listen?.(value)

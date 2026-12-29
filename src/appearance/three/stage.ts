@@ -1,0 +1,124 @@
+import {
+  AnimationMixer, Box3, DirectionalLight, Group, HemisphereLight, Mesh, OrthographicCamera,
+  Scene, SkinnedMesh, Texture, Vector3, type AnimationClip, type BufferGeometry,
+  type Material, type Object3D, type Skeleton,
+} from 'three'
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import type { Action } from '../actions'
+import { modelClip, type ModelInfo, type ModelSettings } from '../model3d'
+
+function measure(root: Object3D) {
+  const box = new Box3()
+  const point = new Vector3()
+  root.updateMatrixWorld(true)
+  root.traverseVisible(node => {
+    if (!(node instanceof Mesh)) return
+    const materials = Array.isArray(node.material) ? node.material : [node.material]
+    if (!materials.some(m => m.visible && (!m.transparent || m.opacity > 0))) return
+    // Ignore untrusted accessor min/max. Include the initial skin and morph
+    // pose once, then keep the same pivot during animation and DPI changes.
+    const count = node.geometry.getAttribute('position').count
+    for (let i = 0; i < count; i++) {
+      box.expandByPoint(node.getVertexPosition(i, point).applyMatrix4(node.matrixWorld))
+    }
+  })
+  const { x, y, z } = box.getSize(point)
+  const span = Math.max(y, Math.hypot(x, z))
+  if (box.isEmpty() || !Number.isFinite(span) || span < 1e-10 || span > 1e10) {
+    throw new Error('模型没有可显示的网格，或尺寸异常。')
+  }
+  return { center: box.getCenter(point), scale: 1.55 / span }
+}
+
+export function resources(gltf: GLTF) {
+  const geometries = new Set<BufferGeometry>()
+  const materials = new Set<Material>()
+  const textures = new Set<Texture>()
+  const skeletons = new Set<Skeleton>()
+  for (const scene of gltf.scenes) scene.traverse(node => {
+    if (node instanceof SkinnedMesh) skeletons.add(node.skeleton)
+    if (!(node instanceof Mesh)) return
+    geometries.add(node.geometry)
+    for (const item of Array.isArray(node.material) ? node.material : [node.material]) {
+      if (materials.has(item)) continue
+      materials.add(item)
+      for (const value of Object.values(item)) if (value instanceof Texture) textures.add(value)
+    }
+  })
+  // Count typed array backing stores once. RGBA8 is a decoding estimate,
+  // excluding mipmaps, driver allocations and render targets.
+  const stores = new Set<ArrayBufferLike>()
+  for (const geometry of geometries) {
+    if (geometry.index) stores.add(geometry.index.array.buffer)
+    const morph = Object.values(geometry.morphAttributes).flat()
+    for (const attribute of [...Object.values(geometry.attributes), ...morph]) {
+      if (attribute) stores.add(attribute.array.buffer)
+    }
+  }
+  const images = new Set([...textures].map(texture => texture.image))
+  let estimatedBytes = [...stores].reduce((n, store) => n + store.byteLength, 0)
+  for (const image of images) {
+    if (image && typeof image === 'object' && 'width' in image && 'height' in image
+      && typeof image.width === 'number' && typeof image.height === 'number') {
+      estimatedBytes += image.width * image.height * 4
+    }
+  }
+  return {
+    geometries: geometries.size, textures: textures.size, estimatedBytes,
+    dispose() {
+      for (const items of [materials, geometries, textures, skeletons]) {
+        items.forEach(item => item.dispose())
+        items.clear()
+      }
+    },
+  }
+}
+
+export function stage(gltf: GLTF, model: ModelInfo) {
+  const { center, scale } = measure(gltf.scene)
+  const world = new Scene()
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 100)
+  camera.position.z = 10
+  const sun = new DirectionalLight(0xffffff, 2)
+  sun.position.set(2, 4, 5)
+  const pivot = new Group()
+  const origin = new Group()
+  origin.position.copy(center).negate()
+  origin.add(gltf.scene)
+  pivot.add(origin)
+  world.add(pivot, sun, new HemisphereLight(0xffffff, 0xdadcf8, 1.8))
+
+  const mixer = new AnimationMixer(gltf.scene)
+  let playing: AnimationClip | undefined
+  let still = false
+  return {
+    world, camera,
+    get animated() { return !still && !!playing && playing.duration > 0 },
+    update(action: Action, settings?: ModelSettings, reduced = false) {
+      const view = settings?.view ?? model.view
+      pivot.rotation.y = view.yaw * Math.PI / 180
+      pivot.scale.setScalar(view.zoom * scale)
+      pivot.position.set(view.x, -view.y, 0)
+      const index = modelClip(model, action, settings?.clips)
+      const clip = index === undefined ? undefined : gltf.animations[index]
+      if (clip === playing && reduced === still) return
+      mixer.stopAllAction()
+      still = reduced
+      playing = clip
+      if (playing) {
+        mixer.clipAction(playing).reset().play()
+        mixer.update(0)
+      }
+    },
+    advance(delta: number) {
+      if (!still && playing && delta > 0) mixer.update(Math.min(1, delta))
+    },
+    dispose() {
+      mixer.stopAllAction()
+      mixer.uncacheRoot(gltf.scene)
+      world.clear()
+      origin.clear()
+      playing = undefined
+    },
+  }
+}
