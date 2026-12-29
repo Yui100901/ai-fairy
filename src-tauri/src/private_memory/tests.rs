@@ -395,9 +395,9 @@ fn solo_house_and_same_name_releases_reopen_retire_and_forget_independently() {
     let home = setup(&open(&house, &keys), A, "队长", "只在小屋");
     let a = setup(&recipient(&first, &one), A, "老师", "第一版");
     let b = setup(&recipient(&second, &two), A, "同学", "第二版");
-    assert_eq!(open(&house, &keys).load(A, false).unwrap(), home);
-    assert_eq!(recipient(&first, &one).load(A, false).unwrap(), a);
-    assert_eq!(recipient(&second, &two).load(A, false).unwrap(), b);
+    assert!(open(&house, &keys).load(A, false).unwrap() == home);
+    assert!(recipient(&first, &one).load(A, false).unwrap() == a);
+    assert!(recipient(&second, &two).load(A, false).unwrap() == b);
     assert!(recipient(&first, &two).load(A, false).is_err());
     assert!(open(&second, &keys).load(A, false).is_err());
     recipient(&first, &one)
@@ -409,6 +409,6 @@ fn solo_house_and_same_name_releases_reopen_retire_and_forget_independently() {
         .facts
         .is_empty());
     recipient(&first, &one).retire(A).unwrap();
-    assert_eq!(open(&house, &keys).load(A, false).unwrap(), home);
-    assert_eq!(recipient(&second, &two).load(A, false).unwrap(), b);
+    assert!(open(&house, &keys).load(A, false).unwrap() == home);
+    assert!(recipient(&second, &two).load(A, false).unwrap() == b);
 }
