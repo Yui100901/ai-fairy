@@ -15,7 +15,7 @@ afterEach(() => {
   invoke.mockReset()
 })
 
-function fixture(id: string, audio = true, reduced = false) {
+function fixture(id: string, audio = true, reduced = false, listen = true) {
   vi.useFakeTimers()
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: reduced }))
@@ -51,18 +51,22 @@ function fixture(id: string, audio = true, reduced = false) {
   const notice = vi.fn()
   const requests: boolean[] = []
   invoke.mockImplementation(async (name, args) => {
-    if (name === 'read_pack_chunk') return { videos: [{ id: 7, audio }], regions: [] }
-    if (name === 'read_pack_frame') return btoa('poster')
-    if (name !== 'read_pack_media' || args.index !== 7) throw new Error()
+    if (name === 'resolve_pack_action') return {
+      resolvedAction: args.action, posterAvailable: true, idleStillId: 2,
+      regions: [{ id: 'body', x: 0, y: .1, width: 1, height: .8 }],
+      candidates: [{ assetId: 7, kind: 'video', hasPoster: true, hasAudio: audio }],
+    }
+    if (name === 'read_pack_still') return btoa('poster')
+    if (name !== 'read_pack_media' || args.assetId !== 7) throw new Error()
     requests.push(args.audio)
     return new ArrayBuffer(12)
   })
-  const frame = (packId = id, action = 'idle') => <PackFrame size={88} packId={packId}
-    action={action} listen onNotice={notice} fallback="failed" />
+  const frame = (packId = id, action = 'idle', hearing = listen) => <PackFrame size={88} packId={packId}
+    action={action} listen={hearing} onNotice={notice} fallback="failed" />
   const view = render(frame())
   return {
     view, urls, videos, sounds, pause, draw, sample, requests, poster, notice,
-    change(packId = id, action = 'idle') { view.rerender(frame(packId, action)) },
+    change(packId = id, action = 'idle', hearing = listen) { view.rerender(frame(packId, action, hearing)) },
     load() { videos.at(-1)!.dispatchEvent(new Event('loadeddata')) },
     hide(value: boolean) {
       hidden.mockReturnValue(value)
@@ -167,4 +171,91 @@ it('A23 reduced motion skips media and a late IPC reply cannot start a removed p
   await advance()
   expect(active.videos).toHaveLength(0)
   expect(active.urls.size).toBe(0)
+})
+
+it('loads only the selected silent picture, with the same regions and aspect as the video frame', async () => {
+  const f = fixture('desktop', true, false, false)
+  await advance()
+  expect(invoke).toHaveBeenCalledWith('read_pack_still', { packId: 'desktop', assetId: 7 })
+  expect(invoke).toHaveBeenCalledWith('read_pack_media', { packId: 'desktop', assetId: 7, audio: false })
+  f.load()
+  await advance(200)
+  expect(f.requests).toEqual([false])
+  expect(f.sounds).toHaveLength(0)
+  const canvas = f.view.container.querySelector('canvas')!
+  expect(canvas.dataset.aspect).toBe('2')
+  expect(JSON.parse(canvas.dataset.regions!)).toEqual([{ id: 'body', x: 0, y: .1, width: 1, height: .8 }])
+})
+
+it.each([
+  { winner: 7, order: [7] }, { winner: null, order: [7, null] },
+  { winner: 2, order: [7, null, 2] }, { winner: -1, order: [7, null, 2] },
+])('reduced motion tries asset poster, pack poster, idle still then built-in ($winner)', async ({ winner, order }) => {
+  const f = fixture('fallback-order', true, true)
+  const original = invoke.getMockImplementation()!
+  const tried: (number | null)[] = []
+  invoke.mockImplementation(async (name, args) => {
+    if (name === 'read_pack_still') {
+      tried.push(args.assetId)
+      if (winner !== args.assetId) throw new Error('missing')
+    }
+    return original(name, args)
+  })
+  await advance()
+  expect(tried).toEqual(order)
+  expect(f.requests).toEqual([])
+  expect(f.view.container.textContent).toBe(winner === -1 ? 'failed' : '')
+  expect(f.draw).toHaveBeenCalledTimes(winner === -1 ? 0 : 1)
+})
+
+it.each(['still', 'strip'])('only requests the independent audio of a %s when listening and releases on hide', async kind => {
+  const f = fixture('image-' + kind)
+  const original = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (name, args) => {
+    if (name === 'resolve_pack_action') return {
+      resolvedAction: args.action, regions: [], posterAvailable: false, idleStillId: 7,
+      candidates: [{ assetId: 7, kind, frameCount: 2, fps: 8, perStrip: 6, hasAudio: true }],
+    }
+    if (name === 'read_pack_strip') return { png: btoa('strip'), frames: 2 }
+    return original(name, args)
+  })
+  f.change('image-' + kind, 'touched')
+  await advance(300)
+  expect(f.requests).toEqual([true])
+  expect(f.sounds).toHaveLength(1)
+  expect(f.urls).toEqual(new Set(['audio/webm']))
+  const count = f.draw.mock.calls.length
+  f.sounds[0]!.dispatchEvent(new Event('error'))
+  await advance(300)
+  expect(f.urls.size).toBe(0)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('静音播放'))
+  expect(f.draw.mock.calls.length).toBe(kind === 'still' ? count : count + 2)
+  f.change()
+  await advance()
+  expect(f.urls.size).toBe(1)
+  f.hide(true)
+  await advance()
+  expect(f.urls.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('toggling preview audio never refetches, restarts or drops the video', async () => {
+  const f = fixture('listen', true, false, false)
+  await advance()
+  f.load()
+  await advance()
+  expect(f.requests).toEqual([false])
+  const initial = f.draw.mock.calls.length
+  f.change('listen', 'idle', true)
+  await advance(100)
+  expect(f.urls.size).toBe(2)
+  expect(f.requests).toEqual([false, true])
+  f.change('listen', 'idle', false)
+  await advance(100)
+  expect(f.urls).toEqual(new Set(['video/webm']))
+  expect(f.requests).toEqual([false, true])
+  expect(f.videos).toHaveLength(1)
+  expect(f.pause).toHaveBeenCalledOnce()
+  expect(f.draw.mock.calls.length).toBeGreaterThan(initial)
+  expect(invoke.mock.calls.filter(([name]) => name === 'resolve_pack_action')).toHaveLength(1)
 })

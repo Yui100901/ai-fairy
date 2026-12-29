@@ -1,0 +1,243 @@
+//! Resolve a pose once. Subsequent reads address a single normalized asset.
+use super::{
+    bytes, child, decode,
+    model::{Asset, Info},
+    valid_action, valid_id, Packs, Region, BROKEN, FRAME_BYTES, MAX_MEDIA, PER_STRIP,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub(super) resolved_action: String,
+    regions: Vec<Region>,
+    pub(super) poster_available: bool,
+    pub(super) idle_still_id: Option<u16>,
+    pub(super) candidates: Vec<Candidate>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Candidate {
+    pub asset_id: u16,
+    pub kind: &'static str,
+    pub frame_count: u32,
+    pub fps: f64,
+    pub per_strip: u32,
+    pub has_audio: bool,
+    pub has_poster: bool,
+}
+
+#[derive(Serialize)]
+pub struct Strip {
+    pub(super) png: String,
+    pub(super) frames: u32,
+}
+
+impl Info {
+    fn resolve<'a>(&self, requested: &'a str) -> &'a str {
+        if self.actions.contains_key(requested) {
+            return requested;
+        }
+        let related: &[&str] = match requested {
+            "touched" | "playing" | "done" | "restored" => &["happy", "playing", "touched"],
+            "happy" => &["touched", "playing"],
+            "dragging" => &["moving", "touched"],
+            "moving" => &["dragging"],
+            "sleep" | "low" | "empty" => &["tired", "sleep"],
+            "tired" => &["sleep"],
+            "thinking" => &["listening", "talking"],
+            "listening" | "talking" => &["thinking"],
+            _ => &[],
+        };
+        related
+            .iter()
+            .copied()
+            .find(|s| self.actions.contains_key(*s))
+            .unwrap_or("idle")
+    }
+
+    fn plan(&self, requested: &str) -> Result<Plan, String> {
+        if !valid_action(requested) {
+            return Err("未知动作".into());
+        }
+        let name = self.resolve(requested);
+        let candidates = self.actions[name]
+            .iter()
+            .map(|&id| {
+                let asset = &self.assets[&id];
+                let (frame_count, fps) = match asset {
+                    Asset::Strip {
+                        frame_count, fps, ..
+                    } => (*frame_count, *fps),
+                    _ => (1, 1.0),
+                };
+                Candidate {
+                    asset_id: id,
+                    kind: asset.kind(),
+                    frame_count,
+                    fps,
+                    per_strip: PER_STRIP,
+                    has_audio: asset.audio().is_some(),
+                    has_poster: matches!(
+                        asset,
+                        Asset::Video {
+                            poster: Some(_),
+                            ..
+                        }
+                    ),
+                }
+            })
+            .collect();
+        Ok(Plan {
+            resolved_action: name.into(),
+            regions: self.regions.clone(),
+            poster_available: self.poster.is_some(),
+            idle_still_id: self.idle_still(),
+            candidates,
+        })
+    }
+
+    pub(super) fn thumbnail(&self, dir: &Path) -> Result<String, String> {
+        let first = &self.assets[&self.actions["idle"][0]];
+        let name = first
+            .still()
+            .or(self.poster.as_deref())
+            .or_else(|| self.idle_still().and_then(|id| self.assets[&id].still()));
+        name.map_or_else(|| Ok(String::new()), |name| png(dir, name, 1))
+    }
+}
+
+fn png(dir: &Path, name: &str, frames: u32) -> Result<String, String> {
+    let data = bytes(&child(dir, name)?, FRAME_BYTES * u64::from(frames))?;
+    if !decode::valid_strip(&data, frames) {
+        return Err(BROKEN.into());
+    }
+    Ok(STANDARD.encode(data))
+}
+
+impl Packs {
+    fn read<T>(
+        &self,
+        id: &str,
+        main: bool,
+        use_pack: impl FnOnce(&Info, &Path) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !valid_id(id) {
+            return Err(BROKEN.into());
+        }
+        if main {
+            // A prefetch and a sound request can overlap. Pin the approved
+            // draft until this read completes, without locking across I/O.
+            let pending = self
+                .pending
+                .lock()
+                .map_err(|_| super::BUSY)?
+                .as_ref()
+                .filter(|p| p.info.pack_id == id)
+                .cloned();
+            if let Some(pending) = pending {
+                return use_pack(&pending.info, pending.dir.path());
+            }
+        }
+        let info = self.installed(id).map_err(|_| BROKEN)?;
+        use_pack(&info, &self.dir.join(id))
+    }
+    pub(super) fn plan(&self, id: &str, action: &str, main: bool) -> Result<Plan, String> {
+        self.read(id, main, |info, _| info.plan(action))
+    }
+    pub(super) fn still(
+        &self,
+        id: &str,
+        asset_id: Option<u16>,
+        main: bool,
+    ) -> Result<String, String> {
+        self.read(id, main, |info, dir| {
+            let name = match asset_id {
+                Some(id) => info.assets.get(&id).and_then(Asset::still),
+                None => info.poster.as_deref(),
+            }
+            .ok_or(BROKEN)?;
+            png(dir, name, 1)
+        })
+    }
+    pub(super) fn strip(
+        &self,
+        id: &str,
+        asset_id: u16,
+        index: u32,
+        main: bool,
+    ) -> Result<Strip, String> {
+        self.read(id, main, |info, dir| {
+            let (name, frames) = info.assets.get(&asset_id).ok_or(BROKEN)?.strip(index)?;
+            Ok(Strip {
+                png: png(dir, &name, frames)?,
+                frames,
+            })
+        })
+    }
+    pub(super) fn media(
+        &self,
+        id: &str,
+        asset_id: u16,
+        audio: bool,
+        main: bool,
+    ) -> Result<Vec<u8>, String> {
+        if audio && !main {
+            return Err("仅小屋可以试听音频".into());
+        }
+        self.read(id, main, |info, dir| {
+            let asset = info.assets.get(&asset_id).ok_or(BROKEN)?;
+            let (file, hash) = if audio {
+                let track = asset.audio().ok_or(BROKEN)?;
+                (&track.file, track.sha256)
+            } else if let Asset::Video {
+                picture,
+                picture_sha256,
+                ..
+            } = asset
+            {
+                (picture, *picture_sha256)
+            } else {
+                return Err(BROKEN.into());
+            };
+            let data = bytes(&child(dir, file)?, MAX_MEDIA)?;
+            if <[u8; 32]>::from(Sha256::digest(&data)) != hash {
+                return Err(BROKEN.into());
+            }
+            Ok(data)
+        })
+    }
+}
+
+#[test]
+fn concurrent_preview_reads_are_independent_and_cancel_revokes_new_reads() {
+    use std::sync::mpsc::channel;
+    let home = tempfile::tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let path = home.path().join("idle.png");
+    image::RgbaImage::new(2, 2).save(&path).unwrap();
+    let draft = store.stage(&path, super::Kind::Image).unwrap();
+    let id = &draft.info.pack_id;
+    std::thread::scope(|scope| {
+        let (started, ready) = channel();
+        let (resume, paused) = channel();
+        let packs = &store;
+        let first = scope.spawn(move || {
+            packs.read(id, true, |_, dir| {
+                started.send(dir.to_owned()).unwrap();
+                paused.recv().unwrap();
+                png(dir, "asset-0.png", 1)
+            })
+        });
+        let preview_dir = ready.recv().unwrap();
+        assert_eq!(store.still(id, Some(0), true).unwrap(), draft.preview);
+        store.finish(id, false).unwrap();
+        assert!(store.plan(id, "idle", true).is_err());
+        resume.send(()).unwrap();
+        assert_eq!(first.join().unwrap().unwrap(), draft.preview);
+        assert!(!preview_dir.exists());
+    });
+}

@@ -1,0 +1,315 @@
+//! Import only through a native picker. After preview the app owns normalized
+//! PNG frames and isolated WebM tracks, never source paths. Confirmation commits exactly what was shown.
+mod decode;
+mod importers;
+mod legacy;
+mod model;
+mod normalize;
+mod playback;
+mod spec;
+#[cfg(test)]
+mod tests;
+mod webm;
+
+use crate::core::Profiles;
+#[cfg(test)]
+use base64::{engine::general_purpose::STANDARD, Engine};
+use decode::{bytes, child, not_link, MAX_JSON};
+use model::{Asset, Info};
+use playback::{Plan, Strip};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+use tauri::{Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tempfile::Builder;
+
+const FRAME_BYTES: u64 = 1024 * 1024;
+const STORAGE: u64 = 256 * 1024 * 1024;
+const MAX_PACKS: usize = 256;
+const MANIFEST: &str = "ai-fairy-v2.json";
+const LEGACY: &str = "ai-fairy-v1.json";
+const MAX_MEDIA: u64 = 16 * 1024 * 1024;
+const PER_STRIP: u32 = 6;
+const BROKEN: &str = "角色包已丢失或损坏，请重新导入。";
+const BUSY: &str = "正在处理角色包，请稍后重试。";
+const WRITE_FAILED: &str = "无法保存角色包，请检查目录权限和可用空间。";
+const EXPIRED: &str = "预览已过期，请重新选择形象。";
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Image,
+    Folder,
+    Dsh,
+    Native,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+struct Region {
+    id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Region {
+    fn valid(&self) -> bool {
+        matches!(self.id.as_str(), "head" | "body")
+            && self.x >= 0.0
+            && self.y >= 0.0
+            && self.width > 0.0
+            && self.height > 0.0
+            && self.x + self.width <= 1.0
+            && self.y + self.height <= 1.0
+    }
+}
+
+// Media paths, asset tables, and track hashes stay in the native process.
+fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    map.serialize_entry("packId", &info.pack_id)?;
+    map.serialize_entry("displayName", &info.display_name)?;
+    map.serialize_entry("attribution", &info.attribution)?;
+    map.serialize_entry("actions", &info.actions.keys().collect::<Vec<_>>())?;
+    let counts: BTreeMap<_, _> = info
+        .actions
+        .iter()
+        .map(|(action, pool)| (action, pool.len()))
+        .collect();
+    map.serialize_entry("counts", &counts)?;
+    let kinds: BTreeSet<_> = info.assets.values().map(Asset::kind).collect();
+    map.serialize_entry("kinds", &kinds)?;
+    map.serialize_entry(
+        "hasAudio",
+        &info.assets.values().any(|a| a.audio().is_some()),
+    )?;
+    map.serialize_entry("hasPoster", &info.poster.is_some())?;
+    map.serialize_entry("warnings", &info.warnings)?;
+    map.serialize_entry("regions", &info.regions)?;
+    map.serialize_entry("bytes", &info.bytes)?;
+    map.end()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    duplicate: bool,
+    max_bytes: u64,
+    max_packs: usize,
+    #[serde(flatten, serialize_with = "summary")]
+    info: Info,
+    preview: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Installed {
+    #[serde(flatten, serialize_with = "summary")]
+    info: Info,
+    in_use: bool,
+    protection: Option<&'static str>,
+    can_remove: bool,
+    last_used_at: Option<u64>,
+}
+
+struct Pending {
+    info: Info,
+    dir: tempfile::TempDir,
+}
+
+pub struct Packs {
+    dir: PathBuf,
+    pending: Mutex<Option<Arc<Pending>>>,
+    exiting: AtomicBool,
+}
+
+fn valid_id(id: &str) -> bool {
+    id.strip_prefix("pack-")
+        .is_some_and(|key| key.len() == 24 && key.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn valid_action(name: &str) -> bool {
+    matches!(
+        name,
+        "idle"
+            | "happy"
+            | "tired"
+            | "sleep"
+            | "listening"
+            | "thinking"
+            | "talking"
+            | "touched"
+            | "moving"
+            | "dragging"
+            | "playing"
+            | "low"
+            | "empty"
+            | "done"
+            | "restored"
+    )
+}
+
+mod store;
+
+fn main_only(label: &str) -> Result<(), String> {
+    if label == "main" {
+        Ok(())
+    } else {
+        Err("仅主窗口可以管理角色包".into())
+    }
+}
+
+#[tauri::command]
+pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Preview>, String> {
+    main_only(window.label())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let picker = window.dialog().file().set_parent(&window);
+        let source = match kind {
+            Kind::Image => picker
+                .add_filter("PNG / WebP", &["png", "webp"])
+                .blocking_pick_file(),
+            Kind::Folder => picker.blocking_pick_folder(),
+            Kind::Native => picker
+                .add_filter("AI Fairy · fairy.json", &["json"])
+                .blocking_pick_file(),
+            Kind::Dsh => picker
+                .add_filter("dsh-pet · *-config.json", &["json"])
+                .blocking_pick_file(),
+        };
+        let Some(file) = source else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|_| "仅支持本地文件")?;
+        window.state::<Packs>().stage(&path, kind).map(Some)
+    })
+    .await
+    .map_err(|_| "预览生成失败，请检查角色包。")?
+}
+
+#[tauri::command]
+pub async fn commit_pack(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    pack_id: String,
+) -> Result<(), String> {
+    main_only(window.label())?;
+    packs.finish(&pack_id, true)
+}
+
+#[tauri::command]
+pub fn cancel_pack(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    pack_id: String,
+) -> Result<(), String> {
+    main_only(window.label())?;
+    packs.finish(&pack_id, false)
+}
+
+#[tauri::command]
+pub async fn list_packs(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    profiles: State<'_, Profiles>,
+) -> Result<Vec<Installed>, String> {
+    main_only(window.label())?;
+    packs.inventory(&profiles)
+}
+
+#[tauri::command]
+pub async fn delete_pack(
+    window: WebviewWindow,
+    packs: State<'_, Packs>,
+    profiles: State<'_, Profiles>,
+    pack_id: String,
+) -> Result<(), String> {
+    main_only(window.label())?;
+    packs.remove_if_unused(&profiles, &pack_id)
+}
+
+// Floating windows can resolve and paint only their own current pack.
+// Audio and draft access are reserved for the wardrobe in the main window.
+fn access(window: &WebviewWindow, pack_id: &str) -> Result<bool, String> {
+    let main = window.label() == "main";
+    if !main
+        && !window
+            .state::<Profiles>()
+            .window_uses_pack(window.label(), pack_id)
+    {
+        return Err("该精灵未绑定此角色包".into());
+    }
+    Ok(main)
+}
+
+#[tauri::command]
+pub async fn resolve_pack_action(
+    window: WebviewWindow,
+    pack_id: String,
+    action: String,
+) -> Result<Plan, String> {
+    let main = access(&window, &pack_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        window.state::<Packs>().plan(&pack_id, &action, main)
+    })
+    .await
+    .map_err(|_| BROKEN)?
+}
+
+#[tauri::command]
+pub async fn read_pack_still(
+    window: WebviewWindow,
+    pack_id: String,
+    asset_id: Option<u16>,
+) -> Result<String, String> {
+    let main = access(&window, &pack_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        window.state::<Packs>().still(&pack_id, asset_id, main)
+    })
+    .await
+    .map_err(|_| BROKEN)?
+}
+
+#[tauri::command]
+pub async fn read_pack_strip(
+    window: WebviewWindow,
+    pack_id: String,
+    asset_id: u16,
+    index: u32,
+) -> Result<Strip, String> {
+    let main = access(&window, &pack_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .state::<Packs>()
+            .strip(&pack_id, asset_id, index, main)
+    })
+    .await
+    .map_err(|_| BROKEN)?
+}
+
+#[tauri::command]
+pub async fn read_pack_media(
+    window: WebviewWindow,
+    pack_id: String,
+    asset_id: u16,
+    audio: bool,
+) -> Result<tauri::ipc::Response, String> {
+    let main = access(&window, &pack_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .state::<Packs>()
+            .media(&pack_id, asset_id, audio, main)
+            .map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|_| BROKEN)?
+}

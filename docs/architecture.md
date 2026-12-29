@@ -45,7 +45,8 @@
 | [integrations/deepseek-harness/balance-plugin](../integrations/deepseek-harness/balance-plugin) | 供用户选装到 DSH 的 Cordis 插件，在 DSH 进程内调用账户余额服务 | 单独安装授权。只需复制入口文件，既有安装无需调整 |
 | [src-tauri/src/core](../src-tauri/src/core) 与 [session.rs](../src-tauri/src/session.rs) | 精灵档案、配置迁移、会话归属与任务取消 | 配置校验与会话权限分开处理 |
 | [src-tauri/src/desktop](../src-tauri/src/desktop) 与 [follow](../src-tauri/src/follow) | 窗口、托盘、登录启动、应用识别和跟随策略 | 只匹配选定的桌面程序，查额子进程不触发跟随 |
-| [packs.rs](../src-tauri/src/packs.rs)、[pack_import](../src-tauri/src/pack_import) 和 [voice](../src-tauri/src/voice) | 本地形象导入、解码、麦克风与可选离线语音 | 用户数据存放于本机，角色包仅作数据处理 |
+| [packs](../src-tauri/src/packs) | [各格式导入器](../src-tauri/src/packs/importers) → PackSpec → 统一处理及安装 → [动作计划和媒体读取](pack-format.md) | 旧版副本只读适配，浮窗只能读取绑定形象的画面 |
+| [voice](../src-tauri/src/voice) | 麦克风与可选离线语音 | 用户数据存放于本机 |
 
 新接入额度来源时，先确定官方提供的是订阅窗口、余额还是会话用量。前两种进入[统一额度适配器](integrations.md#统一额度适配器)，会话用量不能充当剩余配额。跨模块行为在 [tests](../tests) 回归，协议与渲染用例就近存放。
 

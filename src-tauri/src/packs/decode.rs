@@ -27,18 +27,46 @@ pub fn not_link(path: &Path) -> Result<fs::Metadata, String> {
     Ok(metadata)
 }
 
+// Apply Windows device-name rules on all platforms so a portable pack
+// cannot silently switch an ordinary file for a device when copied.
+fn invalid_name(component: &str) -> bool {
+    if component.is_empty() || component.ends_with(['.', ' ']) {
+        return true;
+    }
+    let base = component
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    if matches!(
+        base.as_str(),
+        "CON" | "NUL" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    base.strip_prefix("COM")
+        .or_else(|| base.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+}
+
 pub fn child(dir: &Path, relative: &str) -> Result<PathBuf, String> {
     // Reject alternate Windows separators, drive letters, streams and URL schemes
     // on every OS. Check each component before descending into it.
     if relative.is_empty()
-        || relative.contains([':', '\\', '\0'])
+        || relative.contains([':', '\\', '*', '?', '"', '<', '>', '|'])
+        || relative.chars().any(char::is_control)
         || relative.len() > 1024
-        || relative
-            .split('/')
-            .any(|s| s.is_empty() || s.ends_with(['.', ' ']))
+        || relative.split('/').any(invalid_name)
     {
         return Err("仅允许包内相对路径".into());
     }
+    not_link(dir)?;
     let mut path = dir.to_path_buf();
     for part in Path::new(relative).components() {
         let Component::Normal(name) = part else {
@@ -71,7 +99,7 @@ pub struct Sheet {
     pub(super) frame_width: u32,
     pub(super) frame_height: u32,
     pub(super) columns: u32,
-    rows: u32,
+    pub(super) rows: u32,
     pub(super) frame_count: u32,
     pub(super) fps: f64,
 }
@@ -119,10 +147,8 @@ fn check_size(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-// Only one full-resolution source is decoded at a time. Neither compressed
-// metadata nor arbitrary bytes supplied by a pack are copied to the webview.
-pub(super) fn source(path: &Path, sheet: Option<&Sheet>) -> Result<DynamicImage, String> {
-    let data = bytes(path, MAX_SOURCE)?;
+// Check each input's extension and signature *before* content deduplication.
+pub(super) fn image(path: &Path) -> Result<Vec<u8>, String> {
     let format = match path
         .extension()
         .and_then(|s| s.to_str())
@@ -133,9 +159,17 @@ pub(super) fn source(path: &Path, sheet: Option<&Sheet>) -> Result<DynamicImage,
         Some("png") => ImageFormat::Png,
         _ => return Err("仅支持 PNG 和 WebP 图片".into()),
     };
+    let data = bytes(path, MAX_SOURCE)?;
     if image::guess_format(&data).ok() != Some(format) {
         return Err("图片格式与文件头不符".into());
     }
+    Ok(data)
+}
+
+// Decode exactly the bytes checked and hashed by the normalizer. No second
+// read of a mutable pack path, and no copying compressed metadata to the UI.
+pub(super) fn source(data: &[u8], sheet: Option<&Sheet>) -> Result<DynamicImage, String> {
+    let format = image::guess_format(data).map_err(|_| "图片文件头无效")?;
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_DECODED);
@@ -162,8 +196,8 @@ pub(super) fn scaled(image: DynamicImage) -> image::RgbaImage {
     }
 }
 
-pub(super) fn frame(path: &Path) -> Result<Vec<u8>, String> {
-    png(&scaled(source(path, None)?))
+pub(super) fn frame(data: &[u8]) -> Result<Vec<u8>, String> {
+    png(&scaled(source(data, None)?))
 }
 
 pub(super) fn png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
@@ -175,6 +209,9 @@ pub(super) fn png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
 }
 
 pub fn valid_strip(data: &[u8], count: u32) -> bool {
+    if count == 0 {
+        return false;
+    }
     ImageReader::with_format(Cursor::new(data), ImageFormat::Png)
         .into_dimensions()
         .is_ok_and(|(w, h)| {
@@ -190,4 +227,24 @@ fn preflight_rejects_oversize_and_zero_sized_images() {
     assert!(check_size(16384, 6144).is_ok());
     assert!(check_size(16384, 6145).is_err());
     assert!(check_size(u32::MAX, u32::MAX).is_err());
+}
+
+#[test]
+fn relative_paths_exclude_ambiguous_names_on_every_os() {
+    for name in [
+        "",
+        ".",
+        "..",
+        "nul",
+        "PRN .png",
+        "COM1.webp",
+        "lpt².data",
+        "pose.png ",
+    ] {
+        assert!(invalid_name(name), "{name}");
+    }
+    for name in ["pet.webp", "idle-1.png", "a.b.c", "composition", "动作"] {
+        assert!(!invalid_name(name), "{name}");
+    }
+    assert!(!valid_strip(b"", 0));
 }

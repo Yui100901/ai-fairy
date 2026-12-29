@@ -16,7 +16,9 @@ function check(entry) {
   const path = entry.slice(sep + 1)
   const fail = msg => { console.error(path, msg); violations++ }
   if (stage !== '0' || !['100644', '100755'].includes(mode)) return fail('仅接受无冲突的普通文件')
-  if (deniedDir.test(path) || deniedExt.test(path)) return fail('素材、模型、缓存和打包文件请移至仓库外')
+  // Only the Rust source namespace is exempt from the packs directory rule.
+  const checked = path.endsWith('.rs') ? path.replace(/^src-tauri\/src\/packs\//, 'src-tauri/src/') : path
+  if (deniedDir.test(checked) || deniedExt.test(path)) return fail('素材、模型、缓存和打包文件请移至仓库外')
   const bytes = git('cat-file', 'blob', hash)
   if (bytes.includes(0)) return fail('禁止二进制内容')
   let content
