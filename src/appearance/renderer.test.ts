@@ -1,0 +1,128 @@
+import { expect, it, vi } from 'vitest'
+import { actionNames } from './actions'
+import type { RenderFrame } from './frame'
+import { createRenderer, type Adapter, type RenderContext, type VisualInput } from './renderer'
+
+const input: VisualInput = {
+  instanceId: 'pet-' + '4'.repeat(32), appearance: 'codex', pose: 'idle', target: 'pin',
+  purpose: 'wardrobe', packId: 'a', action: 'playing', candidate: 1,
+}
+const view = { size: 100, dpr: 1.25, reduced: false }
+const frame: RenderFrame = {
+  aspect: 2, rect: { x: 0, y: .25, width: 1, height: .5 },
+  regions: [], alphaAt: () => 24, copyTo: vi.fn(),
+}
+
+function fixture(capabilities: Adapter['capabilities'] = { hit: true, motion: true, audition: true },
+  builtin?: Adapter) {
+  const events = { frame: vi.fn(), invalidate: vi.fn(), ready: vi.fn(),
+    notice: vi.fn(), audioReady: vi.fn(), terminal: vi.fn() }
+  const contexts: RenderContext[] = []
+  const listen = vi.fn()
+  const dispose = vi.fn()
+  const pack = { capabilities, start(ctx: RenderContext) {
+    contexts.push(ctx)
+    return { listen, dispose }
+  } }
+  const host = createRenderer({} as HTMLCanvasElement, { pack, builtin }, events)
+  return { host, events, contexts, listen, dispose }
+}
+
+it('owns a generation per target and preserves its selection until an action or resource change', () => {
+  const { host, events, contexts, listen, dispose } = fixture()
+  host.update(input, view)
+  const first = contexts[0]!
+  first.publish(() => frame)
+  first.publish(() => frame)
+  expect(events.ready).toHaveBeenCalledOnce()
+  expect(events.frame.mock.calls).toEqual([[frame, true], [frame, false]])
+  host.listen(true)
+  first.audioReady()
+  expect(events.audioReady).toHaveBeenCalledOnce()
+  expect(listen).toHaveBeenLastCalledWith(true)
+  host.update({ ...input }, { ...view })
+  expect(contexts).toHaveLength(1)
+  host.pause()
+  host.pause()
+  host.visible(false)
+  host.resume()
+  expect(first.signal.aborted).toBe(true)
+  expect(dispose).toHaveBeenCalledOnce()
+  host.visible(true)
+  host.update(input, { size: 120, dpr: 2, reduced: true })
+  expect(contexts[2]).toMatchObject({ size: 120, dpr: 2, reduced: true })
+  expect(contexts[2]!.selection).toBe(first.selection)
+  host.update({ ...input, action: 'talking' }, view)
+  expect(contexts[3]!.selection).not.toBe(first.selection)
+  expect(contexts[3]!.selection.history).toBe(first.selection.history)
+  for (const update of [{ revision: 2 }, { instanceId: 'antigravity' }, { target: 'other' }]) {
+    const history = contexts.at(-1)!.selection.history
+    host.update({ ...input, ...update }, view)
+    expect(contexts.at(-1)!.selection.history).not.toBe(history)
+  }
+  host.dispose()
+  host.dispose()
+  host.update(input, view)
+  host.resume()
+  expect(dispose).toHaveBeenCalledTimes(7)
+  expect(contexts).toHaveLength(7)
+})
+
+it('rejects stale draws, success, error and audio before drawing or notifying', () => {
+  const { host, contexts, events } = fixture()
+  host.listen(true)
+  host.update(input, view)
+  host.update({ ...input, packId: 'b' }, view)
+  function late(old: RenderContext) {
+    const draw = vi.fn(() => frame)
+    old.publish(draw, true)
+    old.notice('stale')
+    old.audioReady()
+    old.fail('stale')
+    expect(draw).not.toHaveBeenCalled()
+    expect(events.notice).not.toHaveBeenCalledWith('stale')
+    expect(events.terminal).not.toHaveBeenCalled()
+    expect(events.audioReady).not.toHaveBeenCalled()
+    expect(events.ready).toHaveBeenCalledOnce()
+    expect(events.frame).toHaveBeenCalledOnce()
+  }
+  contexts[1]!.publish(() => frame)
+  late(contexts[0]!)
+  host.dispose()
+  late(contexts[1]!)
+})
+
+it('only forwards approved visual controls and degrades optional features without new engines', () => {
+  const { host, contexts, listen } = fixture({ hit: true })
+  const extra = { ...input, module: 'unknown', identity: 'private', action: 'constructor' }
+  host.update({ ...extra, purpose: 'desktop' }, view)
+  host.listen(true)
+  expect(contexts[0]).toMatchObject({ action: 'idle', reduced: true, candidate: undefined, plan: undefined })
+  expect(contexts[0]).not.toHaveProperty('identity')
+  expect(contexts[0]).not.toHaveProperty('module')
+  for (const action of Object.keys(actionNames)) {
+    host.update({ ...input, action }, view)
+    expect(contexts.at(-1)!.action).toBe(action)
+  }
+  expect(Object.keys(actionNames)).toHaveLength(15)
+  expect(listen).not.toHaveBeenCalled()
+  host.dispose()
+})
+
+it('uses one bounded fallback for missing required capability, even on synchronous failure', () => {
+  const dispose = vi.fn()
+  const start = vi.fn((ctx: RenderContext) => {
+    expect(ctx.packId).toBeUndefined()
+    ctx.fail('no canvas')
+    ctx.fail('twice')
+    return { dispose }
+  })
+  const { host, events, contexts } = fixture({ hit: true },
+    { capabilities: { hit: true, share: true }, start })
+  host.update({ ...input, purpose: 'group' }, view)
+  expect(contexts).toHaveLength(0)
+  expect(start).toHaveBeenCalledOnce()
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(events.terminal.mock.calls).toEqual([['no canvas']])
+  host.dispose()
+})

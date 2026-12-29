@@ -1,0 +1,194 @@
+import type { Builtin, PetId } from '../preview/model'
+import { actionNames, type Action } from './actions'
+import type { FairyProps } from './drawFairy'
+import type { RenderFrame } from './frame'
+import type { Candidate, Plan } from './pack'
+
+export interface VisualInput {
+  instanceId?: PetId
+  target: string
+  purpose: 'preview' | 'wardrobe' | 'desktop' | 'group'
+  appearance: Builtin
+  pose: FairyProps['pose']
+  action?: string
+  packId?: string | null
+  revision?: string | number
+  plan?: Plan
+  candidate?: number
+}
+
+export interface Viewport {
+  size: number
+  dpr: number
+  reduced: boolean
+}
+
+export interface Selection {
+  history: Map<string, number>
+  selected?: Candidate
+}
+
+export interface RenderContext extends Viewport {
+  canvas: HTMLCanvasElement
+  appearance: Builtin
+  pose: VisualInput['pose']
+  action: Action
+  packId?: string
+  plan?: Plan
+  candidate?: number
+  selection: Selection
+  signal: AbortSignal
+  current(): boolean
+  publish(draw: () => RenderFrame, force?: boolean): void
+  notice(message: string): void
+  audioReady(): void
+  fail(message: string): void
+}
+
+export interface Player {
+  listen?(enabled: boolean): void
+  dispose(): void
+}
+
+export interface Adapter {
+  capabilities: { hit?: boolean; share?: boolean; audition?: boolean; motion?: boolean }
+  start(context: RenderContext): Player
+}
+export interface Registry {
+  builtin?: Adapter
+  pack?: Adapter
+}
+
+interface Events {
+  invalidate(): void
+  ready?(frame: RenderFrame): void
+  frame(frame: RenderFrame, force: boolean): void
+  notice?(message: string): void
+  audioReady?(): void
+  terminal?(reason: string): void
+}
+
+// One controller per display target. No global state keyed by pack or appearance.
+export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, events: Events) {
+  let input: VisualInput | undefined
+  let view: Viewport | undefined
+  let active: { abort: AbortController; player?: Player; audition: boolean } | undefined
+  let selection: Selection = { history: new Map() }
+  let visible = true
+  let paused = false
+  let disposed = false
+  let listening = false
+
+  function stop() {
+    const previous = active
+    active = undefined
+    previous?.abort.abort()
+    previous?.player?.dispose()
+    events.invalidate()
+  }
+
+  function start(kind: keyof Registry) {
+    if (!input || !view || paused || !visible || disposed) return
+    const { appearance, pose, action, packId, purpose, plan, candidate } = input
+    const adapter = registry[kind]
+    const recover = (reason: string) => {
+      stop()
+      if (kind === 'pack' && registry.builtin) {
+        events.notice?.(reason)
+        start('builtin')
+      } else events.terminal?.(reason)
+    }
+    if (!adapter || ((purpose === 'desktop' || purpose === 'group') && !adapter.capabilities.hit)
+      || (purpose === 'group' && !adapter.capabilities.share)) {
+      return recover('当前形象缺少所需的显示能力。')
+    }
+    const audition = kind === 'pack' && purpose === 'wardrobe' && !!adapter.capabilities.audition
+    const abort = new AbortController()
+    const current = () => !abort.signal.aborted
+    active = { abort, audition }
+    let ready = false
+    const fail = (reason: string) => { if (current()) recover(reason) }
+    try {
+      const player = adapter.start({
+        canvas, appearance, pose, selection, current, fail, signal: abort.signal,
+        size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
+        action: action && Object.hasOwn(actionNames, action) ? action as Action : pose,
+        packId: kind === 'pack' ? packId ?? undefined : undefined,
+        plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
+        candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
+        notice(message) { if (current()) events.notice?.(message) },
+        audioReady() { if (current() && audition && listening) events.audioReady?.() },
+        publish(draw, force = false) {
+          if (!current()) return
+          try {
+            const frame = draw()
+            const first = !ready
+            ready = true
+            if (first) events.ready?.(frame)
+            if (current()) events.frame(frame, first || force)
+          } catch { fail('无法绘制形象。') }
+        },
+      })
+      // A synchronous first draw may already have failed or retired this player.
+      if (!current()) player.dispose()
+      else {
+        active.player = player
+        if (audition) player.listen?.(listening)
+      }
+    } catch { fail('无法启动形象。') }
+  }
+
+  function refresh() {
+    stop()
+    if (input && visible && !paused && !disposed) {
+      events.notice?.('')
+      start(input.packId ? 'pack' : 'builtin')
+    }
+  }
+
+  return {
+    update(next: VisualInput, viewport: Viewport) {
+      if (disposed) return
+      const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
+        || next.revision !== input.revision || next.packId !== input.packId || next.purpose !== input.purpose
+      const actionChanged = !input || (next.action ?? next.pose) !== (input.action ?? input.pose)
+        || next.candidate !== input.candidate || next.plan !== input.plan
+      if (resourceChanged || actionChanged) {
+        selection = { history: resourceChanged ? new Map() : selection.history }
+      }
+      const changed = resourceChanged || actionChanged || input?.pose !== next.pose
+        || input?.appearance !== next.appearance || view?.size !== viewport.size
+        || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
+      input = next
+      view = viewport
+      if (changed) refresh()
+    },
+    visible(value: boolean) {
+      if (disposed || visible === value) return
+      visible = value
+      refresh()
+    },
+    pause() {
+      if (disposed || paused) return
+      paused = true
+      stop()
+    },
+    resume() {
+      if (disposed || !paused) return
+      paused = false
+      refresh()
+    },
+    listen(value: boolean) {
+      if (disposed || listening === value) return
+      listening = value
+      if (active?.audition) active.player?.listen?.(value)
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      stop()
+      input = undefined
+      selection.history.clear()
+    },
+  }
+}

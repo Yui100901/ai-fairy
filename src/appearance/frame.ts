@@ -1,0 +1,51 @@
+import type { Region } from './pack'
+
+// rect and alphaAt refer to the whole target (0..1), including letterboxing.
+// Regions are normalized within rect. Only the producing adapter reads pixels.
+export interface RenderFrame {
+  aspect: number
+  rect: { x: number; y: number; width: number; height: number }
+  regions: readonly Region[]
+  alphaAt(x: number, y: number): number
+  mask?(): Pick<ImageData, 'width' | 'height' | 'data'>
+  copyTo(destination: HTMLCanvasElement): void
+}
+
+export function canvasFrame(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D,
+  aspect = 1, regions: readonly Region[] = []): RenderFrame {
+  const width = Math.min(1, aspect)
+  const height = Math.min(1, 1 / aspect)
+  return {
+    aspect, regions,
+    rect: { x: (1 - width) / 2, y: (1 - height) / 2, width, height },
+    alphaAt(x, y) {
+      if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return 0
+      return context.getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1).data[3]!
+    },
+    mask: () => context.getImageData(0, 0, canvas.width, canvas.height),
+    copyTo(destination) {
+      const ctx = destination.getContext('2d')
+      if (!ctx) throw new Error('无法复制画面')
+      ctx.clearRect(0, 0, destination.width, destination.height)
+      ctx.drawImage(canvas, 0, 0, destination.width, destination.height)
+    },
+  }
+}
+
+const frames = new WeakMap<HTMLCanvasElement, RenderFrame | null>()
+export function getFrame(canvas: HTMLCanvasElement) {
+  return frames.get(canvas)
+}
+
+// null explicitly invalidates a target while hidden, loading or retired.
+export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal = true) {
+  frames.set(canvas, frame)
+  if (frame) {
+    canvas.dataset.aspect = String(frame.aspect)
+    canvas.dataset.regions = JSON.stringify(frame.regions)
+  } else {
+    delete canvas.dataset.aspect
+    delete canvas.dataset.regions
+  }
+  if (signal) canvas.dispatchEvent(new CustomEvent('fairy-frame-ready', { bubbles: true }))
+}

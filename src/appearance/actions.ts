@@ -1,0 +1,19 @@
+export const actionNames = {
+  idle: '待机',
+  happy: '开心',
+  tired: '疲惫',
+  sleep: '打盹',
+  listening: '聆听',
+  thinking: '思考',
+  talking: '说话',
+  touched: '摸头',
+  moving: '移动',
+  dragging: '拖动',
+  playing: '玩耍',
+  low: '低额',
+  empty: '额度用尽',
+  done: '完成',
+  restored: '额度恢复',
+}
+
+export type Action = keyof typeof actionNames
