@@ -10,7 +10,9 @@ mod normalize;
 mod playback;
 mod public;
 mod receipt;
-pub(crate) use avatar::{validate_clip_keys, ClipOverrides, View as ModelView};
+pub(crate) use avatar::{
+    validate_clip_keys, ClipOverrides, Preferred as DisplayMode, View as ModelView,
+};
 pub(crate) use public::{Behavior, Persona, PublicModules};
 mod rename;
 mod spec;

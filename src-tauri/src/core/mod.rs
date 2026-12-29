@@ -35,6 +35,10 @@ struct Look {
 pub(crate) struct ModelSettings {
     pack_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<crate::packs::DisplayMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lightweight: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<crate::packs::ModelView>,
     #[serde(default, skip_serializing_if = "crate::packs::ClipOverrides::is_empty")]
     clips: crate::packs::ClipOverrides,

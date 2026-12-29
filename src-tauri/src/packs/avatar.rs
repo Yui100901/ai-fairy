@@ -15,7 +15,7 @@ pub(super) enum ModelType {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub(super) enum Preferred {
+pub(crate) enum Preferred {
     #[serde(rename = "2d")]
     Flat,
     #[serde(rename = "3d")]
@@ -119,15 +119,19 @@ pub(crate) fn validate_clip_keys(clips: &ClipOverrides) -> Result<(), String> {
 }
 
 impl super::Packs {
-    pub(crate) fn check_model_clips(&self, id: &str, clips: &ClipOverrides) -> Result<(), String> {
-        if clips.is_empty() {
-            return Ok(());
-        }
+    pub(crate) fn check_model_settings(
+        &self,
+        id: &str,
+        mode: Option<Preferred>,
+        clips: &ClipOverrides,
+    ) -> Result<(), String> {
         validate_clip_keys(clips)?;
-        let model = self
-            .installed(id)?
-            .model
-            .ok_or("所选形象不含三维模型，请恢复默认映射。")?;
+        let pack = self.installed(id)?;
+        let model = pack.model.ok_or("所选形象不含三维模型，请清除模型设置。")?;
+        // A cover is only a fallback, never a selectable 2D appearance.
+        if mode.is_some() && pack.actions.is_empty() {
+            return Err("仅同时包含二维形象和三维模型的角色包可选择显示模式。".into());
+        }
         if clips
             .values()
             .flatten()
