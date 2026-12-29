@@ -131,7 +131,8 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Pro
       <button type="button" disabled={!ready} onClick={() => void jump(0, true)}>重播</button>
       {plan.flights.map(({ from, to }, i) => <span className="score-points" key={from.atMs}>
         <button type="button" disabled={!ready} onClick={() => void jump(from.atMs)}>第 {i + 1} 次放手</button>
-        <button type="button" disabled={!ready} onClick={() => void jump(to.atMs)}>接住</button>
+        <button type="button" disabled={!ready} onClick={() => void jump(to.atMs)}
+          aria-label={plan.flights.length > 1 ? `第 ${i + 1} 次接住` : undefined}>接住</button>
       </span>)}
       <button type="button" onClick={close}>停止预演</button>
     </div>
