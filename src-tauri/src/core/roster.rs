@@ -228,6 +228,19 @@ impl Profiles {
             }
             Ok(())
         });
+        if retired {
+            let ids = store
+                .snapshot
+                .config
+                .pets
+                .iter()
+                .filter(|p| Some(p.id) != remove)
+                .map(|p| p.id.as_str().to_owned())
+                .collect();
+            // Retired identities cannot be re-used. Retry cleanup at startup
+            // if a write failed after the profile transaction.
+            let _ = packs.retain_action_owners(&ids);
+        }
         if result.is_err() && retired {
             // A crash here follows the same repair path on the next startup.
             store.snapshot.config.pets.retain(|p| Some(p.id) != remove);

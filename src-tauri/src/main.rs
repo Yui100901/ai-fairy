@@ -47,7 +47,11 @@ fn main() {
                 app.path().app_local_data_dir()?.join("v7/voice"),
             ));
             voice::observe_window(app.handle());
-            app.manage(packs::Packs::new(app.path().app_data_dir()?.join("v7")));
+            let packs = packs::Packs::new(app.path().app_data_dir()?.join("v7"));
+            if let Some(ids) = app.state::<core::Profiles>().social_ids() {
+                let _ = packs.retain_action_owners(&ids);
+            }
+            app.manage(packs);
             desktop::setup(app.handle());
             follow::setup(app.handle());
             Ok(())
@@ -79,6 +83,9 @@ fn main() {
             follow::set_autostart,
             follow::set_follow_executable,
             follow::set_follow_quiet,
+            packs::catalog::shelf::patch::patch_action_rule,
+            packs::catalog::shelf::patch::patch_action_binding,
+            packs::catalog::shelf::patch::list_action_rules,
             packs::catalog::api::query_action_catalog,
             packs::catalog::api::read_action_bindings,
             packs::catalog::api::read_action_library,

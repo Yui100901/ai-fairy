@@ -496,6 +496,56 @@ impl Profiles {
 }
 
 impl Profiles {
+    pub(crate) fn action_users(
+        &self,
+        source: &str,
+    ) -> Result<Vec<crate::packs::catalog::ActionUse>, String> {
+        use crate::packs::catalog::ActionUse;
+        let store = self.store()?;
+        if store.snapshot.status != Status::Ready {
+            return Err("请先恢复本机档案".into());
+        }
+        let config = &store.snapshot.config;
+        let mut users = BTreeSet::new();
+        let mut inspect = |owner: &str, kind: &str, pack: Option<&str>, shortcuts: &[Shortcut]| {
+            if pack == Some(source) {
+                users.insert(ActionUse {
+                    kind: kind.into(),
+                    owner: owner.into(),
+                    id: source.into(),
+                });
+            }
+            for shortcut in shortcuts {
+                let Some(value) = serde_json::to_value(shortcut)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                else {
+                    continue;
+                };
+                let (scope, id) = value.split_once('/').unwrap_or(("builtin", &value));
+                if scope == source {
+                    users.insert(ActionUse {
+                        kind: "shortcut".into(),
+                        owner: owner.into(),
+                        id: id.into(),
+                    });
+                }
+            }
+        };
+        for p in &config.pets {
+            inspect(
+                p.id.as_str(),
+                "instance",
+                p.pack_id.as_deref(),
+                &p.shortcuts,
+            )
+        }
+        for w in &config.studio.works {
+            inspect(&w.id, "work", w.pack_id.as_deref(), &w.shortcuts)
+        }
+        Ok(users.into_iter().collect())
+    }
+
     pub fn book_referenced(&self, id: &str) -> bool {
         self.store().map_or(true, |s| {
             s.snapshot.status != Status::Ready || s.snapshot.config.studio_references(id)

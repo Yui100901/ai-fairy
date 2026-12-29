@@ -68,3 +68,58 @@ export async function onCatalogChanged(listener: (change: CatalogChange) => void
   if (!isTauri()) return () => {}
   return listen<CatalogChange>('action-catalog-changed', event => listener(event.payload))
 }
+
+export interface RuleOverride {
+  petId: string
+  appearanceId: string
+  sourceId: string
+  actionId: ActionId
+  ruleId: ActionId
+  event: string
+  enabled: boolean
+  priority: number
+  weight: number
+  cooldownMs: number
+  afterMs: number
+  allowFallback: boolean
+  order: number
+}
+interface Revisions {
+  profileRevision: number
+  catalogRevision: number
+}
+export type RulePatch = RuleOverride & Revisions & { remove?: boolean }
+export interface BindingCandidate {
+  asset?: string
+  clip?: number
+  firstFrame?: number
+  lastFrame?: number
+  inMs?: number
+  outMs?: number
+  weight?: number
+  mode?: 'once' | 'loop' | 'hold'
+  markers?: { id: string; atMs: number; x?: number; y?: number; node?: string; bone?: string }[]
+}
+export interface BindingPatch extends Revisions {
+  petId: string
+  appearanceId: string
+  sourceId: string
+  actionId: ActionId
+  work?: boolean
+  change: { type: 'inherit' | 'skip' } | { type: 'replace'; candidates: BindingCandidate[] }
+}
+export type BindingLayer = null | 'skip' | BindingCandidate[]
+export async function readBindings(petId: string, packId: string, actionId: ActionId, sourceId: string): Promise<[BindingLayer, BindingLayer]> {
+  return isTauri() ? invoke('read_action_bindings', { petId, packId, actionId, sourceId }) : [null, null]
+}
+export async function patchBinding(patch: BindingPatch): Promise<number> {
+  if (!isTauri()) throw new Error('请在桌面版修改精灵的动作映射')
+  return invoke('patch_action_binding', { patch })
+}
+export async function listRules(petId: string): Promise<RuleOverride[]> {
+  return isTauri() ? invoke('list_action_rules', { petId }) : []
+}
+export async function patchRule({ profileRevision, catalogRevision, remove, ...rule }: RulePatch): Promise<number> {
+  if (!isTauri()) throw new Error('请在桌面版修改精灵的行为规则')
+  return invoke('patch_action_rule', { patch: { rule, profileRevision, catalogRevision, remove: !!remove } })
+}
