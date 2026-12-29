@@ -174,7 +174,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       return { size, pose: actionPose(custom.action), action: custom.action, sourceId: custom.sourceId, round: custom.round }
     }
     if (line && (!free || line.member === index)) {
-      return { size, pose: actionPose(line.action), action: line.action }
+      return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
     }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     const play = plays[index]!

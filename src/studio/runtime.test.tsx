@@ -14,6 +14,8 @@ import { defaultStudio, type Library, type Line, type Scene, type StudioApi } fr
 import { useLines } from './runtime'
 import { pageEnvironment, RuntimeEnvironment } from '../runtime/environment'
 import { useSingleScene } from '../runtime/presenter'
+import type { RuntimeRules } from '../runtime/rules'
+import type { SingleSequence } from '../runtime/single'
 import { linePicker } from './scenes'
 
 vi.mock('../pet/groupFrames', () => ({
@@ -75,6 +77,93 @@ function fixture() {
 }
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+const tea: SingleSequence = {
+  sourceId: 'tea', actionId: 'tea:pause', substitute: false, duration: 2200,
+  beats: [{ at: 0, action: 'tea:pick' }, { at: 1000, action: 'tea:sip' }],
+}
+function scheduleTea(scene: Scene, resolve: RuntimeRules['resolve']): RuntimeRules {
+  return { revision: 1, candidates: [{
+    sourceId: 'tea', actionId: 'tea:pause', ruleId: 'tea:break', enabled: true, allowFallback: false,
+    order: 0, weight: 1, priority: 10, event: 'pet.' + scene, cooldownMs: 90000,
+    afterMs: scene === 'idle' ? 90000 : 0, petId: 'codex', appearanceId: 'codex',
+  }], resolve }
+}
+
+it('runs a 90 second library idle without a book and respects inherited zero and false', async () => {
+  const { pet, line } = fixture()
+  const resolve = vi.fn(async () => tea)
+  const rules = scheduleTea('idle', resolve)
+  const setup = renderHook(({ idleSeconds, enabled }) => useSingleScene({
+    speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
+  }, { pet, open: true, blocked: false, rules, preset: { idleSeconds, events: { idle: { enabled } } } }),
+  { initialProps: { idleSeconds: 0, enabled: true } })
+  await advance(95_000)
+  setup.rerender({ idleSeconds: 10, enabled: false })
+  await advance(95_000)
+  setup.rerender({ idleSeconds: 10, enabled: true })
+  await advance(89_999)
+  expect(resolve).not.toHaveBeenCalled()
+  await advance(1)
+  expect(setup.result.current.cue).toMatchObject({ sourceId: 'tea', action: 'tea:pick', message: '' })
+  await advance(1000)
+  expect(setup.result.current.cue?.action).toBe('tea:sip')
+  await advance(1200)
+  expect(setup.result.current.cue).toBeUndefined()
+  expect(resolve).toHaveBeenCalledOnce()
+  expect(line).not.toHaveBeenCalled()
+  setup.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('cancels a late library rule without spending cooldown and plays one line across all beats', async () => {
+  const { pet, line, options } = fixture()
+  const resolve = vi.fn<RuntimeRules['resolve']>(async () => tea)
+  let finish!: (result: SingleSequence) => void
+  resolve.mockImplementationOnce(() => new Promise(done => { finish = done }))
+  const rules = scheduleTea('head', resolve)
+  const setup = renderHook((blocked: boolean) => useSingleScene({
+    api: options.api, speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
+  }, { pet, open: false, blocked, rules, libraryId: library.id }), { initialProps: false })
+  const head = () => act(async () => { setup.result.current.trigger('head') })
+  await head()
+  setup.rerender(true)
+  await act(async () => { finish(tea) })
+  expect(line).not.toHaveBeenCalled()
+  setup.rerender(false)
+  await head()
+  expect(setup.result.current.cue).toMatchObject({ action: 'tea:pick', message: 'head 台词' })
+  await advance(1500)
+  expect(setup.result.current.cue).toMatchObject({ action: 'tea:sip', message: 'head 台词' })
+  await advance(700)
+  expect(setup.result.current.cue?.action).toBe('core:idle')
+  expect(line).toHaveBeenCalledOnce()
+  await advance(1300)
+  expect(setup.result.current.cue).toBeUndefined()
+  await head()
+  expect(resolve).toHaveBeenCalledTimes(2)
+  expect(line).toHaveBeenCalledOnce()
+})
+
+it('sends a scripted dialogue to one free member without recursively drawing or voicing a line', async () => {
+  const { pet, line, options, loadBook } = fixture()
+  const resolve = vi.fn(async () => ({ ...tea, beats: [{ ...tea.beats[0]!, message: '烫，慢慢喝。' }] }))
+  const rules = scheduleTea('play', resolve)
+  const local = { ...pet, group: { copies: [1], mode: 'free' as const } }
+  const setup = renderHook(() => useSingleScene({
+    api: options.api, speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
+  }, { pet: local, open: true, blocked: false, rules, libraryId: library.id }))
+  const bus = new BroadcastChannel('ai-fairy:lines:v1:' + pet.id + '/' + pet.revision)
+  const gesture = { type: 'gesture', scene: 'play', member: 1, eventId: 'play-1' }
+  await act(async () => { bus.postMessage(gesture) })
+  await act(async () => { bus.postMessage({ ...gesture, member: 0 }) })
+  expect(resolve).toHaveBeenCalledOnce()
+  expect(setup.result.current.cue).toMatchObject({ sourceId: 'tea', message: '烫，慢慢喝。' })
+  expect(Channel.sent).toContainEqual(expect.objectContaining({ type: 'show', member: 1, action: 'tea:pick' }))
+  expect(loadBook).not.toHaveBeenCalled()
+  expect(line).not.toHaveBeenCalled()
+  bus.close()
+})
 
 it('weights only the highest eligible tier, skips repeats, and falls through during cooldown', () => {
   const pick = linePicker()
