@@ -30,6 +30,6 @@
 
 ## 如何复核
 
-- 运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets a23` 和 `pnpm exec vitest run src/wardrobe`。Rust 在临时目录构造容器，验证配对、动作池、越界、大小、音画分离、提交与删除。浏览器替身覆盖丢失透明度、坏首帧、超时、内核切换、音轨缺失与损坏、隐藏、换装、延迟回调和释放。
+- 运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets a23` 和 `pnpm exec vitest run src/appearance src/wardrobe`。Rust 在临时目录构造容器，验证配对、动作池、越界、大小、音画分离、提交与删除。浏览器替身覆盖丢失透明度、坏首帧、超时、内核切换、音轨缺失与损坏、隐藏、换装、延迟回调和释放。
 - 本次 Linux 开发环境用 FFmpeg 7.1.6 在仓库外生成一秒、96 × 64、12 FPS 的几何动画。透明 VP9 带静音 Opus，对照视频为不透明 VP9。经同一 Rust 分轨器处理，用 ffprobe 确认画面只含 VP9 且保留透明标记，音轨只含 Opus。Chromium 138 在模拟桌面通信下实际解码，透明样本显示，非透明和损坏首帧使用内置形象，损坏音轨只停止音频，卸载后活动媒体地址数为零。测试未携带角色或音乐。
 - Windows WebView2、macOS WKWebView 和 Linux WebKitGTK 的真实安装环境仍需逐端复核。用自己生成的带透明背景和不透明背景的几何样本交替换装，检查透明区域、预览提示、拒绝播放和重新导入。连续切换、隐藏、重新召唤后核对解码进程和声音，不把 Chromium 结果当作三端验收。

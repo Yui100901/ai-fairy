@@ -1,8 +1,8 @@
-import { painted } from '../pet/frameMeter'
+import { painted } from './frameMeter'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Fairy } from '../pet/Fairy'
-import { drawFairy, type FairyProps } from '../pet/drawFairy'
+import { Fairy } from './Fairy'
+import { drawFairy, type FairyProps } from './drawFairy'
 import { playVideo, type Choice } from './video'
 
 interface FrameProps {

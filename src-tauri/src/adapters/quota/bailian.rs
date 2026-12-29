@@ -1,23 +1,28 @@
 //! Alibaba Cloud Bailian subscription plans usable by Qwen Code. The CLI
 //! returns fractions used, not the local token counts from Qwen /stats.
-use super::{percentage, plan_cli, Duration, Fault, Processes, QuotaItem, Value};
+use super::{percentage, Fault, Processes, QuotaItem};
+use serde_json::Value;
+use std::time::Duration;
 use tokio::time::timeout;
 
+mod cli;
+
+pub(super) fn available() -> bool {
+    cli::program("bl").is_some()
+}
+
 pub(super) async fn read(processes: &Processes) -> Result<Vec<QuotaItem>, Fault> {
-    let path = plan_cli::program("bl").ok_or(Fault::Missing)?;
+    let path = cli::program("bl").ok_or(Fault::Missing)?;
     let mut rows = Vec::new();
     let mut error = Fault::Unsupported;
     // A single official login can have either plan, both, or neither. Avoid
     // simultaneous refresh of the same CLI login. Keep a partial success.
     for name in ["token-plan", "coding-plan"] {
         let args = ["usage", name, "--output", "json"];
-        let result = timeout(
-            Duration::from_secs(4),
-            plan_cli::output(processes, &path, &args),
-        )
-        .await
-        .unwrap_or(Err(Fault::Timeout))
-        .and_then(|data| parse(name, &data));
+        let result = timeout(Duration::from_secs(4), cli::output(processes, &path, &args))
+            .await
+            .unwrap_or(Err(Fault::Timeout))
+            .and_then(|data| parse(name, &data));
         match result {
             Ok(mut items) => rows.append(&mut items),
             Err(Fault::Cancelled) => return Err(Fault::Cancelled),

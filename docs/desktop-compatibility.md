@@ -30,7 +30,7 @@
 
 ## 验收清单
 
-自动测试覆盖后端分支、透明窗回退状态、双屏负坐标与混合缩放换算、拔屏及越界恢复、管理指令白名单、退出二次确认、兼容窗交互、悬停额度、快捷动作及录音定向。可在仓库根目录运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets` 和 `pnpm exec vitest run src/pet tests/profiles.test.tsx`。这些测试不能验证合成器、系统权限或真实托盘。
+自动测试覆盖后端分支、透明窗回退状态、双屏负坐标与混合缩放换算、拔屏及越界恢复、管理指令白名单、退出二次确认、兼容窗交互、悬停额度、快捷动作及录音定向。可在仓库根目录运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets` 和 `pnpm exec vitest run src/pet src/appearance tests/profiles.test.tsx`。这些测试不能验证合成器、系统权限或真实托盘。
 
 下列项目需在目标系统手测，记录系统版本、架构、构建号、桌面和缩放、实际结果及失败步骤。只使用合成内容，不附账号、录音或聊天记录。
 

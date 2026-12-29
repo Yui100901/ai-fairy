@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { FairyProps } from './drawFairy'
+import type { FairyProps } from '../appearance/drawFairy'
 
 const choices = {
   ball: '抛球', snack: '吃零食', sleep: '打个盹',

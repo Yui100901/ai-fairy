@@ -1,4 +1,4 @@
-import type { FairyProps } from '../pet/drawFairy'
+import type { FairyProps } from '../appearance/drawFairy'
 
 export type PetId = FairyProps['petId']
 export const pets = [

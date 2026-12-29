@@ -1,8 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
 import type { Visual } from '../../profiles/model'
-import { rows } from './CardQuota'
-import { amount } from './format'
-import { fresh, type View } from './monitor'
+import { amount, rows } from '../../quota/format'
+import { fresh, type View } from '../../quota/monitor'
 
 export interface PetLine { label: string; value: string; low: boolean }
 type TimedLine = PetLine & { until: number }

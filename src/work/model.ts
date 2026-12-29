@@ -1,4 +1,4 @@
-import type { FairyProps } from '../pet/drawFairy'
+import type { FairyProps } from '../appearance/drawFairy'
 
 export const labels = { thinking: '思考', busy: '忙碌', waiting: '等待', done: '完成', failed: '失败' }
 export type Phase = keyof typeof labels

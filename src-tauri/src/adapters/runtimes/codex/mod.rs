@@ -1,6 +1,6 @@
 //! A dedicated Codex App Server for each lookup or turn. The diagnostic RPC
 //! sequence is also the account preflight. No workspace thread is resumed.
-use super::{
+use crate::adapters::{
     protocol::{self, Wire},
     transport::Connection,
     Fault, Probe, Processes, QuotaItem, Report, Runtime,
@@ -150,11 +150,11 @@ async fn limits(wire: &mut impl Wire) -> Result<Vec<QuotaItem>, Fault> {
     }
 }
 
-pub(super) async fn quota(
+pub(in crate::adapters) async fn quota(
     processes: &Processes,
     probe: &Probe,
     confirmed: &mut Option<String>,
-    mut ticket: Option<super::watch::Ticket>,
+    mut ticket: Option<crate::adapters::watch::Ticket>,
 ) -> Result<(Option<String>, Vec<QuotaItem>), Fault> {
     let mut wire = processes.spawn(probe, Runtime::Codex).await?;
     let mut report = Report::default();
@@ -163,7 +163,10 @@ pub(super) async fn quota(
             protocol::initialize(Runtime::Codex, &mut wire, &mut report, false).await
         {
             return Err(
-                if matches!(report.login, super::Login::ApiKey | super::Login::Other) {
+                if matches!(
+                    report.login,
+                    crate::adapters::Login::ApiKey | crate::adapters::Login::Other
+                ) {
                     Fault::SubscriptionRequired
                 } else {
                     reason.into()
@@ -281,7 +284,7 @@ fn event(packet: &Value, thread: &str, turn: &str) -> Result<Option<Event>, Faul
     }
 }
 
-pub(super) struct Codex<'a, F> {
+pub(in crate::adapters) struct Codex<'a, F> {
     processes: &'a Processes,
     probe: Probe,
     wire: Option<Connection>,
@@ -293,7 +296,7 @@ pub(super) struct Codex<'a, F> {
 }
 
 impl<'a, F: Fn(Option<String>, Vec<QuotaItem>) + Send> Codex<'a, F> {
-    pub(super) fn new(processes: &'a Processes, probe: Probe, push: F) -> Self {
+    pub(in crate::adapters) fn new(processes: &'a Processes, probe: Probe, push: F) -> Self {
         Self {
             processes,
             probe,
@@ -310,9 +313,9 @@ impl<'a, F: Fn(Option<String>, Vec<QuotaItem>) + Send> Codex<'a, F> {
 impl<F: Fn(Option<String>, Vec<QuotaItem>) + Send> Driver for Codex<'_, F> {
     async fn open(&mut self) -> Result<Access, Fault> {
         if self.probe.version.is_empty() {
-            super::bridge::prepare(self.processes, &mut self.probe, true).await?;
+            crate::adapters::bridge::prepare(self.processes, &mut self.probe, true).await?;
         }
-        if self.probe.runtime != Runtime::Codex || !super::certified(&self.probe) {
+        if self.probe.runtime != Runtime::Codex || !crate::adapters::certified(&self.probe) {
             return Err(Fault::Restricted);
         }
         let wire = self

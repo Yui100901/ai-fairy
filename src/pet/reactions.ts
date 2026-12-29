@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { workPoses, type WorkAction } from '../work/model'
 import type { ChatActivity } from '../panels/chat/ChatPanel'
-import type { Level, QuotaItem } from '../panels/quota/api'
+import type { Level, QuotaItem } from '../quota/api'
 import type { PetId } from '../preview/model'
 import type { Visual } from '../profiles/model'
-import type { FairyProps } from './drawFairy'
+import type { FairyProps } from '../appearance/drawFairy'
 
 type Action = WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {

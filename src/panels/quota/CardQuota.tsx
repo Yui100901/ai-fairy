@@ -1,22 +1,13 @@
-import { sourceNames, type SourceId, type QuotaItem, type Snapshot } from './api'
-import { amount } from './format'
-import { identity } from './ledger'
-import { fresh, type View } from './monitor'
+import { sourceNames, type SourceId, type QuotaItem } from '../../quota/api'
+import { amount, rows } from '../../quota/format'
+import { identity } from '../../quota/ledger'
+import { fresh, type View } from '../../quota/monitor'
 
 export interface CardBalance {
   available: boolean
   automatic?: boolean
   source?: SourceId
   view?: View
-}
-
-export function rows({ runtime, items }: Snapshot) {
-  if (runtime !== 'codex') return items.slice(0, 2)
-  // The native adapter labels each actual duration. A weekly window may be
-  // primary or secondary; a separate model's bucket cannot fill a missing one.
-  return items.filter(item => item.unit === 'percent' &&
-    (item.id === 'codex/primary' || item.id === 'codex/secondary'))
-    .sort((a, b) => Number(a.window === '7 天') - Number(b.window === '7 天'))
 }
 
 function Row({ runtime, item }: { runtime: SourceId; item: QuotaItem }) {

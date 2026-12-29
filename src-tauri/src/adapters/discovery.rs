@@ -84,7 +84,7 @@ pub(super) fn validate_manual(runtime: Runtime, path: &Path) -> bool {
     #[cfg(windows)]
     {
         windows::cli(runtime, path)
-            || (runtime == Runtime::Dsh && super::providers::is_dsh_launcher(path))
+            || (runtime == Runtime::Dsh && super::installations::is_dsh_launcher(path))
     }
     #[cfg(unix)]
     {
@@ -96,7 +96,7 @@ pub(super) fn candidates(runtime: Runtime) -> Vec<(PathBuf, Source)> {
     if runtime == Runtime::Codex {
         return native(runtime);
     }
-    merge(super::providers::candidates(runtime), native(runtime))
+    merge(super::installations::candidates(runtime), native(runtime))
 }
 
 fn merge(

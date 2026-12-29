@@ -10,7 +10,7 @@ mod voice;
 use tauri::Manager;
 
 fn main() {
-    adapters::claude_plan::run_if_requested();
+    adapters::quota::run_statusline_if_requested();
     voice::run_if_requested();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -57,9 +57,8 @@ fn main() {
             adapters::locations::choose_runtime,
             adapters::bridge::open_pet_chat,
             adapters::bridge::open_official_app,
-            adapters::bridge::read_quota,
-            adapters::plans::quota_sources,
-            adapters::plans::read_plan,
+            adapters::quota::read_quota,
+            adapters::quota::quota_sources,
             adapters::watch::watch_quota,
             adapters::watch::stop_quota_watch,
             adapters::bridge::send_chat,

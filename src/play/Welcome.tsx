@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Fairy } from '../pet/Fairy'
+import { Fairy } from '../appearance/Fairy'
 import { appNames, type Patch, type Profile } from '../profiles/model'
 import type { useFollow } from '../profiles/useFollow'
 
