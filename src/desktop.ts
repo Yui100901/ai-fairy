@@ -1,4 +1,4 @@
-import { listRules, type CatalogItem } from './appearance/catalog'
+import { listRules, onCatalogChanged, type CatalogItem } from './appearance/catalog'
 import type { SingleResolver } from './runtime/single'
 import { studioApi } from './studio/api'
 import type { StudioApi } from './studio/model'
@@ -17,6 +17,7 @@ import type { FollowApi } from './profiles/useFollow'
 export interface Desktop {
   shortcut?(key: string, revision: number): Promise<CatalogItem>
   resolveSingle?: SingleResolver
+  watchCatalog?: typeof onCatalogChanged
   solo?: { visual: Visual; quota?: boolean; exit(): Promise<void> }
   life?: boolean
   welcome?: boolean
@@ -50,6 +51,7 @@ export interface Desktop {
 
 export const desktop: Desktop | undefined = isTauri() ? {
   shortcut: (key, revision) => invoke('get_pet_shortcut', { key, revision }),
+  watchCatalog: onCatalogChanged,
   welcome: true,
   life: true,
   studio: studioApi,

@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
+import { queryCatalog } from '../appearance/catalog'
 import type { StudioApi } from './model'
 import { authorApi } from './actions/api'
 import type { Phase, Preview } from '../solo/export'
@@ -7,6 +8,7 @@ import { readSolo } from '../solo/manifest'
 export const studioApi: StudioApi = {
   author: authorApi,
   solo: {
+    actions: () => queryCatalog({ slots: 1, entry: 'shortcut' }),
     template: () => invoke('solo_template'),
     icon: () => invoke('select_program_icon'),
     terms: input => invoke('review_solo_model', { input }),

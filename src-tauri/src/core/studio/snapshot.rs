@@ -27,6 +27,10 @@ pub struct Selection {
     pub audio: bool,
     pub behavior: bool,
     pub model: Option<crate::packs::ModelDecision>,
+    #[serde(default)]
+    pub extras: Vec<String>,
+    #[serde(default)]
+    pub remove_unavailable: bool,
 }
 
 #[derive(Serialize)]

@@ -106,7 +106,7 @@ fn references(l: &Library) -> BTreeMap<String, (&'static str, Vec<String>)> {
 
 // Copy only reachable public definitions. Never silently choose an arbitrary
 // source when two dependency chains contribute the same ID.
-fn include(
+pub(super) fn include(
     dst: &mut Library,
     dep: &Library,
     id: &str,

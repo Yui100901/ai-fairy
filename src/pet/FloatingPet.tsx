@@ -200,6 +200,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const modelReason = [...new Set(failures.values())].join(' ')
   const idleHint = modelReason ? [hint, '三维显示失败，右键重试'].filter(Boolean).join(' · ') : hint
   const actions = shortcuts(visual.shortcuts)
+  const labels = menu && actions.length > 1 ? actions.map(id => validReference(id) ? pins.items.get(id)?.name : undefined) : []
+  const theme = labels[0]?.split(' · ')[0]
+  const prefix = theme && labels.every(s => s?.startsWith(theme + ' · ') && s.slice(theme.length + 3).trim())
+    ? theme + ' · ' : ''
   const fail = useCallback(() => setError(true), [])
 
   const mask = [name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
@@ -453,15 +457,19 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               for (const retry of failures.keys()) retry()
             }}>重试三维形象</button>
           </>}
+          {prefix && <span className="fairy-pin-theme" title={theme}>{theme}</span>}
           {actions.length > 0 && <div className="fairy-pins" role="group" aria-label="快捷动作">
           {actions.map((id, index) => {
             if (validReference(id)) {
               const item = pins.items.get(id)
               const label = item?.name ?? (item === null ? '动作缺失' : '读取中…')
+              const caption = label.slice(prefix.length)
               return <button key={id} type="button" className="fairy-action" aria-keyshortcuts={String(index + 1)}
-                disabled={!item || pins.reading} aria-label={label}
-                title={item ? label + ' · ' + id : id + ' · 请在用户互动里重新选择已发布的单宠动作'}
-                onClick={() => void pins.start(id, selected, () => play('idle', selected))}><span>{label}</span></button>
+                disabled={item === null} aria-label={label}
+                aria-busy={item === undefined || pins.reading} aria-disabled={!item || pins.reading}
+                data-long={item && [...caption].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 2 : 1), 0) > 8 || undefined}
+                title={item ? label + ' · ' + id : item === null ? id + ' · 请在用户互动里重新选择已发布的单宠动作' : '正在读取快捷动作'}
+                onClick={() => void pins.start(id, selected, () => play('idle', selected))}><span>{caption}</span></button>
             }
             const wake = id === 'sleep' && selectedKind === 'sleep'
             return <button key={id} type="button" className="fairy-action"

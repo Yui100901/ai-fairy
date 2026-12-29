@@ -35,6 +35,7 @@ export function Menu({ label, close, back, children }: {
 }) {
   const group = useRef<HTMLDivElement>(null)
   const previous = useRef(label)
+  const focused = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
     const panel = group.current!
     const returning = previous.current !== label && !back
@@ -45,6 +46,16 @@ export function Menu({ label, close, back, children }: {
     panel.scrollTop = 0
     target?.focus()
   }, [label, !!back])
+
+  // A lookup may turn the focused placeholder into a missing, disabled
+  // shortcut. Browsers otherwise drop keyboard navigation onto <body>.
+  useLayoutEffect(() => {
+    const panel = group.current!
+    if (!focused.current?.disabled || !panel.contains(focused.current)) return
+    const next = panel.querySelector<HTMLButtonElement>('button:enabled:not(.menu-close)')
+    const target = next ?? panel.querySelector<HTMLButtonElement>('.menu-close')
+    target?.focus()
+  })
 
   function navigate(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
@@ -95,7 +106,8 @@ export function Menu({ label, close, back, children }: {
     <div className="fairy-play-backdrop" onClick={event => {
       if (event.target === event.currentTarget) close()
     }}>
-      <div className="fairy-play-options" role="group" aria-label={label} ref={group} onKeyDown={navigate}>
+      <div className="fairy-play-options" role="group" aria-label={label} ref={group} onKeyDown={navigate}
+        onFocus={event => { if (event.target instanceof HTMLButtonElement) focused.current = event.target }}>
         {children}
       </div>
     </div>

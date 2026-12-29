@@ -191,3 +191,38 @@ fn v3_guardrails_preserve_v2_and_recheck_picker_inputs() {
     assert_eq!(pending.info.assets.len(), 1);
     assert!(pending.info.action_pack.unwrap().library.is_some());
 }
+
+impl Packs {
+    pub(crate) fn solo_custom_fixture(&self) -> String {
+        let src = tempdir().unwrap();
+        let root = src.path();
+        let mut doc = custom(root);
+        doc["lines"] = json!("lines.json");
+        write(root, "manifest.json", &doc);
+        write(
+            root,
+            "lines.json",
+            &json!({"name":"闲聊","lines":[
+                {"id":"bite","text":"来块点心","scene":"idle","action":"oven/picnic:bite",
+                "priority":0,"weight":1,"cooldown":0,"voice":"tts"}
+            ]}),
+        );
+        let mut library = read(root, "actions.json");
+        library["atoms"].as_array_mut().unwrap().push(json!({
+          "id":"picnic:missing","name":"没有素材","tags":[],"entries":["shortcut","rule"],
+          "durationMs":500,"markers":[],"fallback":"picnic:bite"
+        }));
+        library["composites"][0]["entries"] = json!(["shortcut", "rule"]);
+        library["composites"][0]["segments"][0]["steps"] = json!([
+            {"id":"bite","atMs":0,"durationMs":1200,"kind":"body","action":"picnic:missing","slot":0},
+            {"id":"star","atMs":400,"durationMs":300,"kind":"prop","slot":0,"optional":true},
+            {"id":"cookie","atMs":200,"durationMs":800,"kind":"prop","slot":0},
+            {"id":"optional","atMs":200,"durationMs":800,"kind":"sound","slot":0,"optional":true},
+            {"id":"line","atMs":1400,"durationMs":1100,"kind":"dialogue","text":"真甜","slot":0}
+        ]);
+        write(root, "actions.json", &library);
+        let id = self.stage(root, Kind::Folder).unwrap().info.pack_id;
+        self.finish(&id, true).unwrap();
+        id
+    }
+}
