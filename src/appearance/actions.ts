@@ -21,3 +21,12 @@ export interface Gaze { x: number; y: number }
 
 export type Action = keyof typeof actionNames
 export type Pose = Extract<Action, 'idle' | 'happy' | 'sleep' | 'listening' | 'tired'>
+
+export function actionPose(action: string): Pose {
+  if (action.startsWith('core:')) action = action.slice(5)
+  if (['happy', 'touched', 'done', 'playing', 'dragging', 'restored'].includes(action)) return 'happy'
+  if (action === 'listening' || action === 'talking') return 'listening'
+  if (action === 'tired' || action === 'low') return 'tired'
+  if (action === 'sleep' || action === 'empty') return 'sleep'
+  return 'idle'
+}

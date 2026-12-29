@@ -361,11 +361,21 @@ pub async fn resolve_pack_action(
     source_id: Option<String>,
 ) -> Result<Plan, String> {
     let main = access(&window, &pack_id)?;
-    let owner = if main { pet_id } else { Some(crate::desktop::pet_id(&window)?) };
+    let owner = if main {
+        pet_id
+    } else {
+        Some(crate::desktop::pet_id(&window)?)
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let packs = window.state::<Packs>();
         if action.contains(':') {
-            return packs.atomic_plan(&pack_id, &action, main, owner.as_ref().map(crate::core::PetId::as_str), source_id.as_deref())
+            return packs.atomic_plan(
+                &pack_id,
+                &action,
+                main,
+                owner.as_ref().map(crate::core::PetId::as_str),
+                source_id.as_deref(),
+            );
         }
         packs.plan(&pack_id, &action, main)
     })

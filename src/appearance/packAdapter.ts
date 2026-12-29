@@ -220,8 +220,8 @@ export const packAdapter: Adapter = {
           player = play(visual, packId, currentPlan, choose(ctx, currentPlan))
           player.listen?.(listening)
         } else if (currentPlan.posterAvailable) {
-          void poster(visual, packId, currentPlan, reason)
-        } else ctx.fail(reason + '已显示内置形象。')
+          void poster(visual, packId, currentPlan, reason + (currentPlan.reason ?? ''))
+        } else ctx.fail(reason + (currentPlan.reason ?? '') + '已显示内置形象。')
       }
       if (plan.requestedAction && ctx.modelSettings?.mode === '2d') return flat()
       if (displayOrder(plan, packId, ctx.modelSettings)[0] === '3d') {

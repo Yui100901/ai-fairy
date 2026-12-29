@@ -69,14 +69,28 @@ fn related(requested: &str) -> &'static [&'static str] {
 impl Candidate {
     fn new(id: u16, asset: &Asset) -> Self {
         let (frame_count, fps) = match asset {
-            Asset::Strip { frame_count, fps, .. } => (*frame_count,*fps),
-            _ => (1,1.0),
+            Asset::Strip {
+                frame_count, fps, ..
+            } => (*frame_count, *fps),
+            _ => (1, 1.0),
         };
         Self {
-            asset_id:id, kind:asset.kind(), frame_count,fps, per_strip:PER_STRIP,
-            has_audio:asset.audio().is_some(),
-            has_poster:matches!(asset, Asset::Video {poster:Some(_), ..}),
-            variant:None,weight:None,cut:None,
+            asset_id: id,
+            kind: asset.kind(),
+            frame_count,
+            fps,
+            per_strip: PER_STRIP,
+            has_audio: asset.audio().is_some(),
+            has_poster: matches!(
+                asset,
+                Asset::Video {
+                    poster: Some(_),
+                    ..
+                }
+            ),
+            variant: None,
+            weight: None,
+            cut: None,
         }
     }
 }
@@ -107,7 +121,7 @@ impl Info {
             .get(name)
             .into_iter()
             .flatten()
-            .map(|&id| Candidate::new(id,&self.assets[&id]))
+            .map(|&id| Candidate::new(id, &self.assets[&id]))
             .collect();
         Ok(Plan {
             resolved_action: name.into(),

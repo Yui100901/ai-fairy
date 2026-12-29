@@ -44,34 +44,48 @@ impl From<&bindings::Candidate> for Cut {
     }
 }
 
-fn legacy(id:&str) -> Option<String> {
+fn legacy(id: &str) -> Option<String> {
     if let Some(slot) = id.strip_prefix("core:").filter(|s| valid_action(s)) {
-        return Some(slot.to_string())
+        return Some(slot.to_string());
     }
-    id.strip_prefix("duet:").map(|s|format!("duet-{s}")).filter(|s|flat_action(s))
+    id.strip_prefix("duet:")
+        .map(|s| format!("duet-{s}"))
+        .filter(|s| flat_action(s))
 }
 
 // Only declared atomic fallback edges are followed. Entering the historic
 // table is terminal: related actions are never resolved recursively.
-fn keys(request:&str, library: Option<&Library>) -> Result<Vec<String>,String> {
-    if !bindings::action_id(request) {return Err("动作编号无效".into())}
-    let mut result=Vec::new();
-    let mut visited=BTreeSet::new();
-    let mut key=request;
-    loop {
-        if !visited.insert(key) {return Err("动作回退出现循环".into())}
-        result.push(key.to_owned());
-        if let Some(slot)=legacy(key) {
-            for name in related(&slot){
-                if *name!=slot {result.push(format!("core:{name}"))}
-            }
-            break
-        }
-        let atom=library.and_then(|l| l.atoms.iter().find(|a|a.id==key)).ok_or("未找到经过验证的原子动作")?;
-        let Some(next)=atom.fallback.as_deref() else {break};
-        key=next;
+fn keys(request: &str, library: Option<&Library>) -> Result<Vec<String>, String> {
+    if !bindings::action_id(request) {
+        return Err("动作编号无效".into());
     }
-    if !visited.contains("core:idle") {result.push("core:idle".into())}
+    let mut result = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut key = request;
+    loop {
+        if !visited.insert(key) {
+            return Err("动作回退出现循环".into());
+        }
+        result.push(key.to_owned());
+        if let Some(slot) = legacy(key) {
+            for name in related(&slot) {
+                if *name != slot {
+                    result.push(format!("core:{name}"))
+                }
+            }
+            break;
+        }
+        let atom = library
+            .and_then(|l| l.atoms.iter().find(|a| a.id == key))
+            .ok_or("未找到经过验证的原子动作")?;
+        let Some(next) = atom.fallback.as_deref() else {
+            break;
+        };
+        key = next;
+    }
+    if !visited.contains("core:idle") {
+        result.push("core:idle".into())
+    }
     Ok(result)
 }
 
@@ -80,66 +94,89 @@ impl Info {
         &self,
         request: &str,
         source: Option<&Library>,
-        mut overrides: impl FnMut(&str) -> Result<Layers,String>,
-    ) -> Result<Plan,String> {
-        let author=self.action_pack.as_ref();
-        let library=source.or_else(||author.and_then(|p|p.library.as_ref()));
-        let chain=keys(request,library)?;
-        let mut plan=self.plan("idle")?;
-        plan.requested_action=Some(request.into());
+        mut overrides: impl FnMut(&str) -> Result<Layers, String>,
+    ) -> Result<Plan, String> {
+        let author = self.action_pack.as_ref();
+        let library = source.or_else(|| author.and_then(|p| p.library.as_ref()));
+        let chain = keys(request, library)?;
+        let mut plan = self.plan("idle")?;
+        plan.requested_action = Some(request.into());
         plan.candidates.clear();
-        let assets=self.asset_keys();
-        let mut reason=vec![];
+        let assets = self.asset_keys();
+        let mut reason = vec![];
         for id in chain {
-            let layers=overrides(&id)?;
-            let selected=layers.into_iter().flatten().next();
-            let authored=author.and_then(|p|p.bindings.get(&id));
-            let choices=match &selected {
-                Some(None)=>{reason.push(format!("{id} 已清空"));continue}
-                Some(Some(pool))=>Some(pool),
-                None=>authored,
+            let layers = overrides(&id)?;
+            let selected = layers.into_iter().flatten().next();
+            let authored = author.and_then(|p| p.bindings.get(&id));
+            let choices = match &selected {
+                Some(None) => {
+                    reason.push(format!("{id} 已清空"));
+                    continue;
+                }
+                Some(Some(pool)) => Some(pool),
+                None => authored,
             };
-            if let Some(pool)=choices {
-                if !(1..=16).contains(&pool.len()){return Err("自定义候选数量无效".into())}
-                for (index,binding) in pool.iter().enumerate() {
-                    let Some(key)=&binding.asset else{continue};
-                    if binding.check(&assets,&self.assets,self.model.as_ref()).is_err(){continue}
-                    let asset_id=*assets.get(key).ok_or(BROKEN)?;
-                    let mut item=Candidate::new(asset_id,self.assets.get(&asset_id).ok_or(BROKEN)?);
-                    item.cut=Some(binding.into());
-                    item.variant=Some(index as u16);
-                    item.weight=Some(binding.weight);
+            if let Some(pool) = choices {
+                if !(1..=16).contains(&pool.len()) {
+                    return Err("自定义候选数量无效".into());
+                }
+                for (index, binding) in pool.iter().enumerate() {
+                    let Some(key) = &binding.asset else { continue };
+                    if binding
+                        .check(&assets, &self.assets, self.model.as_ref())
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let asset_id = *assets.get(key).ok_or(BROKEN)?;
+                    let mut item =
+                        Candidate::new(asset_id, self.assets.get(&asset_id).ok_or(BROKEN)?);
+                    item.cut = Some(binding.into());
+                    item.variant = Some(index as u16);
+                    item.weight = Some(binding.weight);
                     plan.candidates.push(item);
                 }
-            } else if let Some(slot)=legacy(&id) {
-                if let Some(pool)=self.actions.get(&slot) {
-                    plan.candidates=pool.iter().map(|&id|Candidate::new(id,&self.assets[&id])).collect()
+            } else if let Some(slot) = legacy(&id) {
+                if let Some(pool) = self.actions.get(&slot) {
+                    plan.candidates = pool
+                        .iter()
+                        .map(|&id| Candidate::new(id, &self.assets[&id]))
+                        .collect()
                 }
             }
             if !plan.candidates.is_empty() {
-                plan.resolved_action=id;
-                if !reason.is_empty(){
-                    plan.reason=Some(format!("{}，改用 {}。",reason.join("，"),plan.resolved_action))
+                plan.resolved_action = id;
+                if !reason.is_empty() {
+                    plan.reason = Some(format!(
+                        "{}，改用 {}。",
+                        reason.join("，"),
+                        plan.resolved_action
+                    ))
                 }
-                return Ok(plan)
+                return Ok(plan);
             }
             reason.push(format!("{id} 无可用二维素材"));
         }
-        plan.resolved_action="core:idle".into();
-        plan.reason=Some(format!("{}。",reason.join("，")));
+        plan.resolved_action = "core:idle".into();
+        plan.reason = Some(format!("{}。", reason.join("，")));
         Ok(plan)
     }
 }
 
 impl Packs {
     pub(in crate::packs) fn atomic_plan(
-        &self, pack_id:&str, request:&str, main:bool, pet_id:Option<&str>, source_id:Option<&str>
-    ) -> Result<Plan,String>{
-        let library=source_id.map(|id|self.action_library(id)).transpose()?;
-        self.read(pack_id,main,|info,_|{
-            info.atomic(request,library.as_ref(),|key|match pet_id {
-                Some(pet)=>self.binding_layers(pet,pack_id,key),
-                None=>Ok([None,None]),
+        &self,
+        pack_id: &str,
+        request: &str,
+        main: bool,
+        pet_id: Option<&str>,
+        source_id: Option<&str>,
+    ) -> Result<Plan, String> {
+        let library = source_id.map(|id| self.action_library(id)).transpose()?;
+        self.read(pack_id, main, |info, _| {
+            info.atomic(request, library.as_ref(), |key| match pet_id {
+                Some(pet) => self.binding_layers(pet, pack_id, key),
+                None => Ok([None, None]),
             })
         })
     }

@@ -34,6 +34,8 @@ export function sampleTime(range: TimeRange, cut: Cut, elapsed: number, timing?:
   }
   const ms = cut.mode === 'loop' ? Math.max(0, elapsed) % duration : Math.max(0, Math.min(duration, elapsed))
   let left = 0, source = start
+  let result: number | undefined
+  let first = true
   for (const marker of timing?.markers ?? []) {
     const matches = cut.markers.filter(m => m.id === marker.id)
     const sample = matches[0]?.atMs
@@ -41,13 +43,15 @@ export function sampleTime(range: TimeRange, cut: Cut, elapsed: number, timing?:
       || marker.atMs < 0 || marker.atMs >= duration || sample < start || sample >= end) {
       throw new Error('缺少可定位的动作标记')
     }
-    if (marker.atMs === 0 && sample === start && left === 0) continue
+    const origin = first && marker.atMs === 0 && sample === start
+    first = false
+    if (origin) continue
     if (marker.atMs <= left || sample <= source) throw new Error('动作标记顺序无效')
-    if (ms <= marker.atMs) return source + (sample - source) * (ms - left) / (marker.atMs - left)
+    if (ms <= marker.atMs) result ??= source + (sample - source) * (ms - left) / (marker.atMs - left)
     left = marker.atMs
     source = sample
   }
-  return source + (end - source) * (ms - left) / (duration - left)
+  return result ?? source + (end - source) * (ms - left) / (duration - left)
 }
 
 export function stripRange(asset: Candidate) {

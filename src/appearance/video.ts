@@ -65,7 +65,13 @@ export function playSound({ packId, assetId, notice, audioReady }: Track, sync?:
     if (disposed) return
     disposed = true
     window.clearTimeout(timer)
+    sync?.removeEventListener('seeked', align)
     release(sound)
+  }
+  function align() {
+    if (!disposed && sync && sound && Number.isFinite(sound.duration) && sound.duration > 0) {
+      try { sound.currentTime = sync.currentTime % sound.duration } catch { silence() }
+    }
   }
   function silence() {
     if (disposed) return
@@ -85,11 +91,8 @@ export function playSound({ packId, assetId, notice, audioReady }: Track, sync?:
       audioReady()
       notice('已开启预览音轨。')
     }
-    sound.onloadeddata = () => {
-      if (!disposed && sync && sound && Number.isFinite(sound.duration) && sound.duration > 0) {
-        sound.currentTime = sync.currentTime % sound.duration
-      }
-    }
+    sound.onloadeddata = align
+    sync?.addEventListener('seeked', align)
     sound.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/webm' }))
     await sound.play()
   }
@@ -180,7 +183,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       return true
     }
     if (!video.seeking) {
-      video.currentTime = startMs / 1000
+      try { video.currentTime = startMs / 1000 } catch { fail('视频循环定位失败。'); return true }
       if (video.paused) void video.play().catch(() => fail('系统未允许视频播放。'))
     }
     return false

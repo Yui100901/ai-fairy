@@ -3,7 +3,7 @@ import type { Track } from './duetClock'
 import { isDuet, type DuetAction } from './duetCatalog'
 import type { PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
-import { actionNames, type Action, type Gaze, type Pose } from './actions'
+import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
 import type { RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
 
@@ -155,7 +155,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     const fail = (reason: string) => { if (current()) recover(reason) }
     try {
       const player = adapter.start({
-        canvas, appearance, pose, selection, current, fail, signal: abort.signal,
+        canvas, appearance, pose: action?.startsWith('core:') ? actionPose(action) : pose,
+        selection, current, fail, signal: abort.signal,
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
         action: standard(action, pose),
         atomic: kind === 'pack' && action && ACTION_ID.test(action)
