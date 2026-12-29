@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { ModelViewControls } from '../appearance/ModelViewControls'
 import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
@@ -154,6 +155,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
   const [work, setWork] = useState(() => initial ?? blank())
   const [target, setTarget] = useState('')
   const [page, setPage] = useState(0)
+  const [framing, setFraming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean }>()
@@ -185,7 +187,9 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
   const { line, draft, library, packs } = shelf
   const pet = pets.find(item => item.enabled && item.id === target)
   const look = lookKey(work)
-  const lookName = work.packId ? packs.find(pack => pack.packId === work.packId)?.displayName ?? '本地形象' : builtins[work.appearance]
+  const sourcePack = packs.find(pack => pack.packId === work.packId)
+  const framePreview = page === 0 && framing && !!sourcePack?.model
+  const lookName = work.packId ? sourcePack?.displayName ?? '本地形象' : builtins[work.appearance]
   const action = line ? line.action ?? sceneAction[line.scene] : 'idle'
   const saved = studio.works.find(item => item.id === work.id)
   const changed = JSON.stringify(initial ?? blank(work.id)) !== JSON.stringify(work)
@@ -211,6 +215,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
   }
 
   function open(next?: Work) {
+    setFraming(false)
     shelf.reset()
     setInitial(next)
     setWork(next ?? blank())
@@ -278,6 +283,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
             <div className="fs-visual" role="img" aria-label={lookName + ' · ' + actions[action]}>
               <Fairy target={'work/' + work.id} appearance={work.appearance} pose={actionPose(action)} packId={work.packId}
+                modelSettings={framePreview ? { ...work.modelSettings, packId: sourcePack.packId, mode: '3d' } : work.modelSettings}
                 action={action} size={Math.round(work.scale * 126)} />
             </div>
             <strong>{work.name.trim() || '未命名作品'}</strong>
@@ -311,8 +317,11 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                   onChange={event => {
                     const id = event.target.value
                     const source = packs.find(pack => pack.packId === id)
-                    const select = () => patch({ ...(source ? { packId: id } : { appearance: id as Builtin, packId: null }),
-                      persona: source?.persona, behavior: source?.behavior })
+                    const select = () => {
+                      setFraming(false)
+                      patch({ ...(source ? { packId: id } : { appearance: id as Builtin, packId: null }),
+                        modelSettings: undefined, persona: source?.persona, behavior: source?.behavior })
+                    }
                     if (work.persona || work.behavior) confirm('切换形象会重新载入对应公开人设和行为，替换当前作品草稿中的两项设置。', '切换形象', select)
                     else select()
                   }}>
@@ -325,6 +334,16 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                 </select></label>
               </div>
               <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>
+              {sourcePack?.model && <>
+                <button type="button" aria-expanded={framePreview} onClick={() => setFraming(!framing)}>
+                  {framePreview ? '结束取景预览' : '调整三维取景'}
+                </button>
+                {framePreview && <>
+                  <ModelViewControls model={sourcePack.model} packId={sourcePack.packId} settings={work.modelSettings}
+                    onChange={modelSettings => patch({ modelSettings })} />
+                  <p>此处临时显示三维模型。保存作品后应用到目标精灵才会改变桌面构图。</p>
+                </>}
+              </>}
               {choose}
               <div className="fs-row">
                 <button onClick={() => setPage(1)}>{shelf.book ? '编辑台词与语音' : '创建或导入台词'}</button>

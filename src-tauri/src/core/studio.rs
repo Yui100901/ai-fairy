@@ -1,8 +1,8 @@
 //! Works are reusable visual presets. Applying one never takes ownership of
 //! the target's runtime identity, speech preferences or temporary copies.
 use super::{
-    main_only, valid_pack, Config, PetId, Profile, ProfilePatch, Profiles, Provider, Shortcut,
-    Snapshot, Status, MAX_JS_INTEGER, PACK_WRITES,
+    main_only, valid_pack, Config, ModelSettings, PetId, Profile, ProfilePatch, Profiles, Provider,
+    Shortcut, Snapshot, Status, MAX_JS_INTEGER, PACK_WRITES,
 };
 use crate::{packs::Packs, tts::model::Kind};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,8 @@ pub struct Work {
     name: String,
     appearance: Provider,
     pack_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_settings: Option<ModelSettings>,
     scale: f64,
     shortcuts: Vec<Shortcut>,
     dialogue: Dialogue,
@@ -101,14 +103,22 @@ pub struct Work {
 }
 
 impl Work {
+    fn look_patch(&self) -> ProfilePatch {
+        // Applying a saved look also restores its choice to use package defaults.
+        ProfilePatch {
+            appearance: Some(self.appearance),
+            pack_id: Some(self.pack_id.clone()),
+            model_settings: Some(self.model_settings.clone()),
+            ..Default::default()
+        }
+    }
+
     fn patch(&self) -> ProfilePatch {
         ProfilePatch {
             name: Some(self.name.clone()),
-            appearance: Some(self.appearance),
-            pack_id: Some(self.pack_id.clone()),
             scale: Some(self.scale),
             shortcuts: Some(self.shortcuts.clone()),
-            ..Default::default()
+            ..self.look_patch()
         }
     }
 
@@ -450,11 +460,7 @@ impl Profiles {
                 let patch = if details {
                     work.patch()
                 } else {
-                    ProfilePatch {
-                        appearance: Some(work.appearance),
-                        pack_id: Some(work.pack_id),
-                        ..Default::default()
-                    }
+                    work.look_patch()
                 };
                 pet.apply(patch)?;
                 if behavior {

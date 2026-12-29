@@ -120,7 +120,7 @@ function Dialog({
             <button key={pet.id} className={pet.appearance} aria-pressed={(review ? review.selected : active.id) === pet.id}
               onClick={() => review ? address.choose(pet.id) : selectPet(pet.id)}>
               <Fairy target="chat" instanceId={pet.id} revision={pet.generation}
-                size={40} appearance={pet.appearance} packId={pet.packId} pose="idle" />
+                size={40} appearance={pet.appearance} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} pose="idle" />
               <span><bdi title={pet.name}>{pet.name}</bdi><small>{routes[index]!.label}</small></span>
             </button>
           ))}

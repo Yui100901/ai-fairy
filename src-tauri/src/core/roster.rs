@@ -1,6 +1,7 @@
 //! Local identity is independent of display order, the attached software and the installed pack.
 use super::{
-    chat::context::Previews, main_only, Group, Profile, Profiles, Snapshot, Status, PACK_WRITES,
+    chat::context::Previews, main_only, Group, ModelSettings, Profile, Profiles, Snapshot, Status,
+    PACK_WRITES,
 };
 use crate::{packs::Packs, private_memory::Memory};
 use ai_fairy::session::{Runtime, Sessions};
@@ -101,6 +102,7 @@ pub(crate) enum RosterEdit {
         name: String,
         appearance: Provider,
         pack_id: Option<String>,
+        model_settings: Option<ModelSettings>,
         work_id: Option<String>,
         studio_revision: Option<u64>,
     },
@@ -144,17 +146,23 @@ impl Profiles {
                 name,
                 appearance,
                 pack_id,
+                model_settings,
                 work_id,
                 studio_revision,
             } => {
                 let mut p = Profile::new(PetId::fresh()?);
-                p.appearance = appearance;
-                p.pack_id = pack_id;
                 if let Some(key) = work_id {
                     config.apply_new_work(&mut p, &key, studio_revision, packs)?;
-                } else if let Some(key) = &p.pack_id {
-                    if !super::valid_pack(key) || !packs.contains(key) {
-                        return Err("请先安装形象".into());
+                    // A new instance has no previous appearance to undo.
+                    p.previous_look = None;
+                } else {
+                    p.appearance = appearance;
+                    p.pack_id = pack_id;
+                    p.model_settings = model_settings;
+                    if let Some(key) = &p.pack_id {
+                        if !super::valid_pack(key) || !packs.contains(key) {
+                            return Err("请先安装形象".into());
+                        }
                     }
                 }
                 p.name = name.trim().to_owned();
@@ -169,6 +177,7 @@ impl Profiles {
                 p.name = name.trim().to_owned();
                 p.appearance = original.appearance;
                 p.pack_id = original.pack_id.clone();
+                p.model_settings = original.model_settings.clone();
                 p.scale = original.scale;
                 p.shortcuts = original.shortcuts.clone();
                 p.dialogue = original.dialogue.clone();

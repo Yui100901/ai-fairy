@@ -206,3 +206,60 @@ fn malformed_dangling_or_readonly_changes_never_publish() {
     assert!(edit(json!({"type":"save","work":work("personal")})).is_err());
     assert_eq!(p.store().unwrap().snapshot.config, Config::default());
 }
+
+#[test]
+fn model_view_belongs_to_the_saved_work_even_when_only_appearance_is_applied() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let packs = Packs::new(dir.path().into());
+    let pack = packs.fixture_id();
+    let edit = |rev, v| change(&profiles, &packs, rev, v);
+    let mut saved = work("model");
+    saved["packId"] = json!(pack);
+    saved["modelSettings"] =
+        json!({"packId":pack,"view":{"yaw":-180.0,"zoom":3.0,"x":-1.0,"y":1.0}});
+    let mut bad = saved.clone();
+    bad["modelSettings"]["view"]["yaw"] = json!(181.0);
+    assert!(edit(0, json!({"type":"save","work":bad})).is_err());
+    bad["modelSettings"] = json!({"packId":"pack-000000000000000000000000"});
+    assert!(edit(0, json!({"type":"save","work":bad})).is_err());
+    let original = edit(0, json!({"type":"save","work":saved})).unwrap();
+    let settings = &original.config.studio.works[0].model_settings;
+    assert!(settings.is_some());
+    assert_eq!(
+        serde_json::to_value(&original).unwrap()["studio"]["works"][0]["modelSettings"],
+        saved["modelSettings"]
+    );
+    let id = PetId::Codex;
+    let apply = |revision, details| json!({"type":"apply","id":"model","petId":"codex","revision":revision,"details":details});
+    let applied = edit(1, apply(0, false)).unwrap();
+    assert_eq!(&applied.config.pet(id).model_settings, settings);
+    assert_eq!(applied.config.pet(id).name, original.config.pet(id).name);
+    let full = edit(2, apply(1, true)).unwrap();
+    assert_eq!(&full.config.pet(id).model_settings, settings);
+    assert_eq!(full.config.pet(id).name, "泡泡");
+    saved.as_object_mut().unwrap().remove("modelSettings");
+    let updated = edit(3, json!({"type":"save","work":saved})).unwrap();
+    assert!(
+        serde_json::to_value(&updated).unwrap()["studio"]["works"][0]
+            .get("modelSettings")
+            .is_none()
+    );
+    assert_eq!(&updated.config.pet(id).model_settings, settings);
+    let reset = edit(4, apply(2, false)).unwrap();
+    assert!(reset.config.pet(id).model_settings.is_none());
+    assert_eq!(
+        &reset
+            .config
+            .pet(id)
+            .previous_look
+            .as_ref()
+            .unwrap()
+            .model_settings,
+        settings
+    );
+    assert_eq!(
+        Profiles::open(dir.path().into()).store().unwrap().snapshot,
+        reset
+    );
+}

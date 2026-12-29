@@ -67,7 +67,7 @@ type Channel = ReturnType<typeof channel>
 
 function Source({ visual, frame, slot }: { visual: Visual; frame: Frame; slot: Channel }) {
   const { size, pose, action, expression } = frame
-  return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId}
+  return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId} modelSettings={visual.modelSettings ?? undefined}
     instanceId={visual.id} target={'desktop/' + slot.id} size={size}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
     pose={pose} action={action} onPaint={slot.paint} onInvalidate={slot.reset} />

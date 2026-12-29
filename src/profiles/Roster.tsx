@@ -85,7 +85,7 @@ export function Roster({ pets, busy, edit, studio, settings, preview }: Props) {
     }}>
       <div className={appearance}>
         <Fairy target="roster" instanceId={target?.id} revision={target?.generation}
-          appearance={appearance} packId={packId} pose="idle" size={92} />
+          appearance={appearance} packId={packId} modelSettings={target?.modelSettings ?? undefined} pose="idle" size={92} />
       </div>
       <fieldset disabled={busy}>
         <strong>{target ? '独立复制 ' + target.name + ' · ' + shortId(target.id) : '新精灵预览'}</strong>

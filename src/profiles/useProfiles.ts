@@ -122,8 +122,10 @@ export function useProfiles(api?: ProfileApi) {
         ...value,
         pets: value.pets.map(p => p.id !== original.id ? p : {
           ...p, ...patch,
-          previousLook: patch.appearance && patch.appearance !== p.appearance
-            ? { appearance: p.appearance, packId: p.packId } : p.previousLook,
+          previousLook: (patch.appearance && patch.appearance !== p.appearance)
+            || (patch.packId !== undefined && patch.packId !== p.packId)
+            || (patch.modelSettings !== undefined && patch.modelSettings !== p.modelSettings)
+            ? { appearance: p.appearance, packId: p.packId, modelSettings: p.modelSettings } : p.previousLook,
           revision: p.revision + 1, generation: p.generation + Number(rebound),
         }),
       })

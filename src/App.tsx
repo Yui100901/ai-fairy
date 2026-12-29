@@ -149,7 +149,7 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
             body.current = event.detail === 1 && zone === 'body'
             if (zone === 'head') petHead()
           }}>
-          <Fairy target="home" instanceId={pet.id} revision={pet.generation} packId={pet.packId} appearance={pet.appearance}
+          <Fairy target="home" instanceId={pet.id} revision={pet.generation} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
             pose={listening ? 'listening' : paper ? 'happy' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
             action={listening ? 'listening' : paper ? 'playing' : cue?.action ?? response?.action ?? action} size={186} />
         </button>

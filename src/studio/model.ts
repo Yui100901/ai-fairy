@@ -1,3 +1,4 @@
+import type { ModelSettings } from '../appearance/model3d'
 import { actionNames } from '../appearance/actions'
 import type { PetId, Builtin } from '../preview/model'
 export type { Rule, Behavior } from '../wardrobe/Preview'
@@ -45,6 +46,7 @@ export interface Work extends PublicModules {
   name: string
   appearance: Builtin
   packId: string | null
+  modelSettings?: ModelSettings
   scale: number
   shortcuts: string[]
   dialogue: Dialogue

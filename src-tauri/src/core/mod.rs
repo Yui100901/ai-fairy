@@ -26,6 +26,31 @@ pub static PACK_WRITES: Mutex<()> = Mutex::new(());
 struct Look {
     appearance: Provider,
     pack_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_settings: Option<ModelSettings>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct ModelSettings {
+    pack_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<crate::packs::ModelView>,
+}
+
+fn validate_look(pack: Option<&str>, settings: Option<&ModelSettings>) -> Result<(), String> {
+    if pack.is_some_and(|id| !valid_pack(id)) {
+        return Err("角色包标识无效".into());
+    }
+    if let Some(settings) = settings {
+        if pack != Some(settings.pack_id.as_str()) {
+            return Err("模型构图与所选形象不匹配，请重新选择形象。".into());
+        }
+        if settings.view.as_ref().is_some_and(|view| !view.valid()) {
+            return Err("模型朝向、缩放或偏移超出范围。".into());
+        }
+    }
+    Ok(())
 }
 
 fn valid_pack(id: &str) -> bool {
@@ -33,11 +58,11 @@ fn valid_pack(id: &str) -> bool {
         .is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-// Omitted keeps the previous choice. An explicit null selects the built-in.
-fn requested_pack<'de, D: serde::Deserializer<'de>>(
+// Omitted keeps the previous choice. An explicit null clears the override.
+fn requested<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(d).map(Some)
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 const VERSION: u64 = 7;
@@ -89,6 +114,8 @@ struct Profile {
     appearance: Provider,
     #[serde(default)]
     pack_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_settings: Option<ModelSettings>,
     #[serde(default)]
     previous_look: Option<Look>,
     scale: f64,
@@ -124,11 +151,13 @@ struct Profile {
 pub struct ProfilePatch {
     name: Option<String>,
     aliases: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "requested_behavior")]
+    #[serde(default, deserialize_with = "requested")]
     behavior: Option<Option<crate::packs::Behavior>>,
     appearance: Option<Provider>,
-    #[serde(default, rename = "packId", deserialize_with = "requested_pack")]
+    #[serde(default, rename = "packId", deserialize_with = "requested")]
     pack_id: Option<Option<String>>,
+    #[serde(default, rename = "modelSettings", deserialize_with = "requested")]
+    model_settings: Option<Option<ModelSettings>>,
     scale: Option<f64>,
     voice: Option<String>,
     tts: Option<Preferences>,
@@ -143,11 +172,6 @@ pub struct ProfilePatch {
     runtime: Option<Provider>,
 }
 
-fn requested_behavior<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<Option<crate::packs::Behavior>>, D::Error> {
-    Option::deserialize(d).map(Some)
-}
 impl Profile {
     fn new(id: PetId) -> Self {
         let template = Provider::template(id);
@@ -173,6 +197,7 @@ impl Profile {
                 template
             },
             pack_id: None,
+            model_settings: None,
             previous_look: None,
             scale: 1.0,
             voice: String::new(),
@@ -198,14 +223,9 @@ impl Profile {
         fn valid_text(s: &str, limit: usize) -> bool {
             s == s.trim() && s.chars().count() <= limit && !s.chars().any(char::is_control)
         }
-        if self.pack_id.as_deref().is_some_and(|id| !valid_pack(id))
-            || self
-                .previous_look
-                .as_ref()
-                .and_then(|look| look.pack_id.as_deref())
-                .is_some_and(|id| !valid_pack(id))
-        {
-            return Err("角色包标识无效".into());
+        validate_look(self.pack_id.as_deref(), self.model_settings.as_ref())?;
+        if let Some(look) = &self.previous_look {
+            validate_look(look.pack_id.as_deref(), look.model_settings.as_ref())?;
         }
         if self.shortcuts.len() > 4
             || self
@@ -308,13 +328,23 @@ impl Profile {
         }
         let appearance = patch.appearance.unwrap_or(self.appearance);
         let pack_id = patch.pack_id.unwrap_or_else(|| self.pack_id.clone());
-        if self.appearance != appearance || self.pack_id != pack_id {
+        let settings = match patch.model_settings {
+            Some(settings) => settings,
+            None if self.pack_id == pack_id => self.model_settings.clone(),
+            None => None,
+        };
+        if self.appearance != appearance
+            || self.pack_id != pack_id
+            || self.model_settings != settings
+        {
             self.previous_look = Some(Look {
                 appearance: self.appearance,
                 pack_id: self.pack_id.take(),
+                model_settings: self.model_settings.take(),
             });
             self.appearance = appearance;
             self.pack_id = pack_id;
+            self.model_settings = settings;
         }
         if let Some(scale) = patch.scale {
             groups::check_scale(scale)?;
@@ -429,6 +459,8 @@ pub struct Visual {
     name: String,
     appearance: Provider,
     pack_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_settings: Option<ModelSettings>,
     scale: f64,
     app: Provider,
     runtime: Provider,
@@ -615,6 +647,7 @@ impl Profiles {
             name: profile.name.clone(),
             appearance: profile.appearance,
             pack_id: profile.pack_id.clone(),
+            model_settings: profile.model_settings.clone(),
             scale: profile.scale,
             app: profile.app,
             runtime: profile.runtime,

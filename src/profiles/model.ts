@@ -1,3 +1,4 @@
+import type { ModelSettings } from '../appearance/model3d'
 import type { ChatStatus, ConnectionTest, SaveChat } from '../panels/chat/settings/model'
 import { defaultBinding, defaultChat, type ChatBinding, type ChatConfig } from '../panels/chat/binding'
 import type { Dialogue, Grant, Studio, StudioEdit } from '../studio/model'
@@ -22,6 +23,7 @@ export interface Visual {
   name: string
   appearance: Builtin
   packId: string | null
+  modelSettings?: ModelSettings | null
   scale: number
   app: Provider
   runtime?: Provider
@@ -37,7 +39,7 @@ export interface Profile extends Visual {
   dialogue?: Dialogue
   grant?: Grant
   tts?: Preferences
-  previousLook: Pick<Visual, 'appearance' | 'packId'> | null
+  previousLook: Pick<Visual, 'appearance' | 'packId' | 'modelSettings'> | null
   dshEnabled?: boolean
   dshBalance?: boolean
   voice: string
@@ -63,13 +65,14 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
+  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
 export type Recovery = 'defaults' | 'backup'
 
 export interface CreatePet {
   name: string
   appearance: Builtin
   packId?: string | null
+  modelSettings?: ModelSettings
   workId?: string
   studioRevision?: number
 }
