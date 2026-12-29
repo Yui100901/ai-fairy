@@ -80,7 +80,7 @@ describe('solo capability contract', () => {
     for (const capability of capabilities) preferences = setCapability(preferences, capability, true)
     let session = startCapabilitySession('fixed')
     for (const capability of capabilities) session = grantCapability(preferences, session, capability)
-    const revoked = revokeAllCapabilities(preferences, session)
+    const revoked = revokeAllCapabilities(session)
     expect(revoked.preferences).toEqual(defaultCapabilityPreferences())
     expect(revoked.session).toEqual({ nonce: 'fixed', grants: {} })
     for (const capability of capabilities) expect(isCapabilityGranted(revoked.preferences, revoked.session, capability)).toBe(false)
