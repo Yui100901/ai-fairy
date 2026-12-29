@@ -72,10 +72,11 @@ pnpm tauri dev
 
 ## 跟随与换装
 
+- 空小屋可以[从一个本地 GLB 或 VRM 1.0 创建精灵](docs/model-guide.md)。无需配图或绑定 AI。混合角色包可[逐宠选择 2D 或 3D](docs/model-display.md)。简单图片通常更省资源，三维模型也可开启轻量显示。
 - 在每只精灵的设置里单独开启“关联启动”，选择“跟随软件”并保存。多只可以跟随同一软件。关闭关联后可选“手动召唤”或“常驻桌面”。关联启动只决定何时出场，登录系统时启动 AI精灵要在“通用”中单独开启。
 - AI精灵运行期间约每 5 秒检查一次所选软件。最后一个实例退出约 15 秒后自动收起跟随出场的精灵，手动召唤的精灵会保留。手动收起后，等下次真正启动软件或主动召唤才会再出现。退出 AI精灵后跟随停止。
 - 默认按常见安装目录和文件名识别。可为 Codex、Antigravity 或 DeepSeek Harness 选择非标准位置的桌面主程序。路径指纹仅用于匹配，不启动所选文件。指定位置对跟随这一软件的所有精灵生效。托盘支持单独收起精灵，并与小屋同步本次勿扰。Windows 全屏期间会暂时收起精灵。
-- 在“设置 → 本地形象 → 已导入”中选中副本，点“重命名”可更改形象库里的名称，精灵昵称保持不变。点“导出角色包”并选择保存位置，程序会新建一个含 `manifest.json` 和媒体的文件夹。带走整个文件夹即可重新导入。[查看导出范围与限制](docs/pack-format.md)。
+- 在“设置 → 本地形象 → 已导入”中选中副本，点“重命名”可更改形象库里的名称，精灵昵称保持不变。不含三维模型的副本可点“导出角色包”并选择保存位置，程序会新建一个含 `manifest.json` 和媒体的文件夹。带走整个文件夹即可重新导入。[查看导出范围与限制](docs/pack-format.md)。
 - 在“设置 → 本地形象”选择 [AI Fairy 原生包](docs/pack-format.md)的 `manifest.json` 或所在文件夹。也支持单张 PNG / WebP、CrossPet、AboutMe 和 dsh-pet。先预览再导入副本，保存设置后更换外观。开发版遇到同名形象时可以保留两份，或为当前精灵选用新版。当前和上次形象均受保护，连续保存两款不同的内置形象即可解除这只精灵的外部绑定。空间不足时按上次选用或导入时间列出可清理副本，逐份确认后才移除，原件保留。
 - 原生包的 15 个标准动作均可混用静图、精灵图和透明视频。小屋里可逐个预览候选、查看热区和试听音轨。运行 `node scripts/generate-test-pack.mjs` 可在系统临时目录生成示例包。
 - AboutMe 按精灵图帧率播放，已在此前版本导入的静态副本需要重新导入才能播放连续帧。单图和 CrossPet 按姿态切换静帧。流程和容量限制见[角色包导入说明](docs/resources.md)。浏览器预览不具备本机进程、文件或自启动权限。
@@ -114,6 +115,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | [本机 AI 接入](docs/integrations.md) | 如何复用官方运行时，如何将聊天与工作区隔离 |
 | [双运行时联调](docs/dual-runtime-checks.md) | 真实 CLI、模拟账号和故障恢复的验证范围及复现命令 |
 | [平台兼容性](docs/desktop-compatibility.md) | 透明窗、兼容模式、找回入口与平台实测范围 |
+| [GLB 与 VRM 制作和排错](docs/model-guide.md) | 单模型导入、混合包示例、分享边界与[兼容性及资源对照](docs/model-acceptance.md) |
 | [原生角色包 v2](docs/pack-format.md) | 编写 manifest.json、[JSON Schema](docs/manifest.schema.json)、最小与完整示例 |
 | [多宠回归与真机验收](docs/instance-acceptance.md) | 自动化命令、合成数据、实机证据和待测项 |
 | [资源与角色包](docs/resources.md) | 本地导入、动作映射、失败回退、素材仓库边界 |
