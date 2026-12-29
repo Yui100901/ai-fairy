@@ -144,7 +144,10 @@ export function addGroup(library: ActionLibrary, pattern: Pattern, selected?: Ac
     tags: pattern === 'blank' ? [] : ['点心'], slots: duet ? 2 : 1,
     entries: duet ? ['demo'] : ['demo', 'rule', 'shortcut'], segments: [intro],
   }
-  if (pattern === 'snack') intro.steps.push(cookie('cookie', 0, 1200, lead), line('taste', lead, '好香呀！'))
+  // The floating pet can perform the single-role body and line without a stage.
+  if (pattern === 'snack') intro.steps.push(
+    { ...cookie('cookie', 0, 1200, lead), optional: true }, line('taste', lead, '好香呀！'),
+  )
   if (duet) {
     // Both roles retain the selected atom and their own appearance bindings.
     // If the author calibrated two contacts, align the flight exactly.
