@@ -269,3 +269,16 @@ it('never credits a relay segment that skipped all of its playing frames', async
   await nextPoll()
   expect(hook.samples().map(s => s.receipt)).toEqual([null, null, [9, 0, 'done'], [9, 1, 'refuse']])
 })
+
+it('enables local caresses without a desktop poll and revokes them on mute, reduce or pause', async () => {
+  let grant = { muted: false, reduced: false, paused: false }
+  const hook = await mount(() => ({ ...mine, ...grant, social: false,
+    prefs: { ...standard, caress: true, paused: grant.paused } }), () => empty)
+  expect(hook.result.current.attention?.attention?.caress).toBe(true)
+  for (const change of [{ muted: true }, { reduced: true }, { paused: true }]) {
+    grant = { muted: false, reduced: false, paused: false, ...change }
+    await act(async () => { await events.get('desktop-life-changed')!() })
+    expect(hook.result.current.attention?.attention?.caress).toBe(false)
+  }
+  expect(hook.samples()).toHaveLength(0)
+})

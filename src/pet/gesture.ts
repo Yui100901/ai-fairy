@@ -17,6 +17,10 @@ export function inside({ x, y, width, height }: RenderFrame['rect'], u: number, 
 }
 
 export function zoneAt(canvas: HTMLCanvasElement, clientX: number, clientY: number): Zone | null {
+  return touchPoint(canvas, clientX, clientY)?.zone ?? null
+}
+
+export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
   const bounds = canvas.getBoundingClientRect()
   if (!bounds.width || !bounds.height || !canvas.width || !canvas.height) return null
   const u = (clientX - bounds.left) / bounds.width
@@ -29,11 +33,14 @@ export function zoneAt(canvas: HTMLCanvasElement, clientX: number, clientY: numb
     const x = (u - frame.rect.x) / frame.rect.width
     const y = (v - frame.rect.y) / frame.rect.height
     const areas = frame.regions.filter(region)
-    if (!areas.length) return y < 0.65 ? 'head' : 'body'
+    const point = (zone: Zone, width = 1) => ({
+      zone, x: clientX, y: clientY, width: bounds.width * frame.rect.width * width,
+    })
+    if (!areas.length) return point(y < 0.65 ? 'head' : 'body')
     const matches = areas.filter(r =>
       x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
-    if (matches.some(r => r.id === 'head')) return 'head'
-    return matches.length ? 'body' : null
+    const match = matches.find(r => r.id === 'head') ?? matches[0]
+    return match ? point(match.id, match.width) : null
   } catch {
     return null
   }

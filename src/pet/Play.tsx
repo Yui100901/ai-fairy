@@ -19,11 +19,13 @@ export function shortcuts(ids?: string[]): Shortcut[] {
     Object.hasOwn(choices, id)).slice(0, maxShortcuts)
 }
 
-export type Activity = Shortcut | 'idle' | 'drag' | 'escape' | 'land' | 'body' | 'chat' | 'record'
+export type Activity = Shortcut | 'pat' | 'tickle' | 'idle' | 'drag' | 'escape' | 'land' | 'body' | 'chat' | 'record'
 type Feedback = { pose: Pose; action: string; message: string; ms?: number; toy?: boolean }
 export const feedback: Record<Activity, Feedback> = {
   idle: { pose: 'idle', action: 'idle', message: '' },
   head: { pose: 'happy', action: 'touched', message: '再摸一下！', ms: 1800 },
+  pat: { pose: 'happy', action: 'touched', message: '好舒服呀…', ms: 1200 },
+  tickle: { pose: 'happy', action: 'playing', message: '哈哈，好痒！', ms: 1200 },
   ball: { pose: 'happy', action: 'playing', message: '看我接球！', ms: 2700, toy: true },
   snack: { pose: 'happy', action: 'playing', message: '真好吃！', ms: 2200, toy: true },
   sleep: { pose: 'sleep', action: 'sleep', message: '呼噜呼噜…' },
