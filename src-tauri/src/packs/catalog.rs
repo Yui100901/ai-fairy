@@ -307,7 +307,7 @@ fn entries(
     entries
 }
 
-fn source_ref(source_id: &str, library: &ActionLibrary, bytes: &[u8]) -> SourceRef {
+fn source_ref(source_id: &str, library: &Library, bytes: &[u8]) -> SourceRef {
     SourceRef {
         source_id: source_id.to_owned(),
         version: library.revision as u32,
@@ -334,7 +334,7 @@ fn dependency_fingerprint(dependencies: &[Dependency]) -> Result<String, String>
 fn digest(bytes: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(bytes);
-    format!("{:x}", hash.finalize())
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn valid_source_id(value: &str) -> Result<(), String> {
