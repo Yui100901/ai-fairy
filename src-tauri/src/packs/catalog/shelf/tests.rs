@@ -98,7 +98,11 @@ fn read_only_builtin_and_independent_entry_revisions() {
     submit(&mut shelf, second);
     assert_eq!(shelf.revision(), base + 2);
     assert!(demo(&shelf, "food").is_empty());
-    assert_eq!(old.items.len(), 42);
+    assert_eq!(old.items.len(), entries.len() + 1);
+    assert!(old
+        .items
+        .iter()
+        .any(|item| item.entry.action_id == "picnic:bite"));
     let mut third = single("food", 3);
     third.atoms.clear();
     submit(&mut shelf, third);
