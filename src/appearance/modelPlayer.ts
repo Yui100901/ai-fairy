@@ -26,7 +26,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   const current = () => ctx.current() && !abort.signal.aborted
   const clock = modelClock((edge, delta, physics) => {
     if (!current() || !scene) return
-    const frame = scene.draw(edge, delta, physics)
+    const frame = scene.draw(edge, delta, physics, ctx.gaze?.())
     if (!current()) return
     const output = canvas.getContext('2d')
     if (!output) throw Error()
@@ -86,5 +86,14 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   // Native errors may carry paths. Only forward local rendering messages.
   void load().catch(error => fail(error instanceof Error && /^(当前|模型|三维|请按)/.test(error.message)
     ? error.message : '无法加载三维形象，请检查模型或 WebGL 2 支持后重试。'))
-  return { dispose, update }
+  return {
+    dispose, update,
+    gazeChanged() {
+      // Moving scenes already sample on their bounded clock. Static avatars
+      // need just one frame for a new direction, including a return to rest.
+      if (current() && scene && model.type === 'vrm' && !scene.animated && !settings.reduced) {
+        clock.refresh({ ...settings, lightweight: settings.modelSettings?.lightweight }, false)
+      }
+    },
+  }
 }

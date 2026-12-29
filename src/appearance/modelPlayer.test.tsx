@@ -182,3 +182,23 @@ it('uses static chat thumbnails with and without a poster, without any live mode
   expect(openScene).not.toHaveBeenCalled()
   view.unmount()
 })
+
+it('repaints a still VRM only for changed gaze and never restarts its player', async () => {
+  const instance = scene()
+  openScene.mockResolvedValue(instance)
+  invoke.mockImplementation(async cmd => cmd === 'resolve_pack_action'
+    ? { ...base, model: { ...model, type: 'vrm' } } : new ArrayBuffer(16))
+  const pet = (x?: number) => <Fairy {...input} purpose="desktop" gaze={x === undefined ? undefined : { x, y: 0 }} />
+  const view = render(pet())
+  await run()
+  view.rerender(pet(.5))
+  expect(instance.draw).toHaveBeenLastCalledWith(150, 0, true, { x: .5, y: 0 })
+  view.rerender(pet(.5))
+  await run(2000)
+  expect(instance.draw).toHaveBeenCalledTimes(2)
+  view.rerender(pet())
+  expect(instance.draw).toHaveBeenCalledTimes(3)
+  expect(instance.draw).toHaveBeenLastCalledWith(150, 0, true, undefined)
+  expect(reads()).toHaveLength(1)
+  expect(instance.update).toHaveBeenCalledOnce()
+})

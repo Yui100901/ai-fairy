@@ -103,3 +103,30 @@ it('isolates two instances and only advances physics when a frame allows it', as
     expect(b.vrm.expressionManager?.getValue('happy')).toBe(0)
   } finally { a.dispose(); b.dispose() }
 })
+
+it('tracks a local idle gaze, resets it and leaves auditions, rest and other pets alone', async () => {
+  const a = await fixture(pilot(true))
+  const b = await fixture(pilot(true))
+  const direction = { x: .5, y: -.5 }
+  try {
+    a.scene.update('idle')
+    b.scene.update('idle')
+    a.scene.advance(.1, true, direction)
+    expect(a.vrm.lookAt?.yaw).toBe(12)
+    expect(a.vrm.lookAt?.pitch).toBe(-8)
+    expect(b.vrm.lookAt?.yaw).toBe(0)
+    expect(a.vrm.humanoid.getRawBoneNode('head')?.rotation.y).toBeCloseTo(.055)
+    a.scene.advance(.1)
+    expect(a.vrm.lookAt?.yaw).toBe(0)
+    expect(a.vrm.humanoid.getRawBoneNode('head')?.rotation.y).toBeCloseTo(0)
+    a.scene.update('sleep')
+    a.scene.advance(.1, true, direction)
+    expect(a.vrm.lookAt?.pitch).toBe(-10)
+    a.scene.update('idle', { packId: 'p', previewClip: null })
+    a.scene.advance(.1, false, direction)
+    expect(a.vrm.lookAt?.yaw).toBe(0)
+    a.scene.update('idle', undefined, true)
+    a.scene.advance(.1, false, direction)
+    expect(a.vrm.lookAt?.pitch).toBe(0)
+  } finally { a.dispose(); b.dispose() }
+})

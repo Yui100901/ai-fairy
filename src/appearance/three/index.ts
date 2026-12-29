@@ -1,5 +1,5 @@
 import { WebGLRenderer } from 'three'
-import type { Action } from '../actions'
+import type { Action, Gaze } from '../actions'
 import type { resourceSnapshot } from '../diagnostics'
 import type { ModelInfo, PlaybackSettings } from '../model3d'
 import { loadGlb } from './load'
@@ -8,7 +8,7 @@ import { resources, stage } from './stage'
 export interface Scene {
   readonly animated: boolean
   update(action: Action, settings?: PlaybackSettings, reduced?: boolean): void
-  draw(edge: number, deltaSeconds: number, physics?: boolean): HTMLCanvasElement
+  draw(edge: number, deltaSeconds: number, physics?: boolean, gaze?: Gaze): HTMLCanvasElement
   stats(): Parameters<typeof resourceSnapshot>[1]
   dispose(): void
 }
@@ -57,10 +57,10 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
       update(action, settings, reduced) {
         if (!disposed) scene.update(action, settings, reduced)
       },
-      draw(edge, deltaSeconds, physics = true) {
+      draw(edge, deltaSeconds, physics = true, gaze) {
         if (disposed || gl.isContextLost()) throw new Error(reason)
         if (canvas.width !== edge || canvas.height !== edge) gpu.setSize(edge, edge, false)
-        scene.advance(deltaSeconds, physics)
+        scene.advance(deltaSeconds, physics, gaze)
         gpu.render(scene.world, scene.camera)
         if (gl.isContextLost()) throw new Error(reason)
         // The host copies this immediately. Do not preserve an extra GPU buffer.

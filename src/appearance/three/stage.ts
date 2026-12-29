@@ -4,7 +4,7 @@ import {
   type Material, type Object3D, type Skeleton,
 } from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
-import type { Action } from '../actions'
+import type { Action, Gaze } from '../actions'
 import type { avatar } from './vrm'
 import { playbackClip, type ModelInfo, type PlaybackSettings } from '../model3d'
 
@@ -96,6 +96,8 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof av
   let playing: AnimationClip | undefined
   let still = false
   let auditioning = false
+  let tracking = false
+  let previousGaze: Gaze | undefined
   return {
     world, camera,
     get animated() { return !still && (human?.animated === true || !!playing && playing.duration > 0) },
@@ -109,6 +111,8 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof av
       const clip = index === undefined ? undefined : gltf.animations[index]
       const restart = clip !== playing || reduced !== still || audition !== auditioning
       if (restart) mixer.stopAllAction()
+      tracking = !audition && !reduced && action === 'idle' && Math.cos(pivot.rotation.y) > .1
+      previousGaze = undefined
       human?.pose(audition ? 'idle' : action, !!clip)
       if (!restart) return
       auditioning = audition
@@ -119,7 +123,11 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: ReturnType<typeof av
         mixer.update(0)
       }
     },
-    advance(delta: number, physics = true) {
+    advance(delta: number, physics = true, gaze?: Gaze) {
+      if (tracking && human && (previousGaze?.x !== gaze?.x || previousGaze?.y !== gaze?.y)) {
+        previousGaze = gaze
+        human.pose('idle', !!playing, gaze)
+      }
       if (!still && playing && delta > 0) mixer.update(Math.min(1, delta))
       human?.advance(still ? 0 : delta, physics && !still)
     },

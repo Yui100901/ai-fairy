@@ -1,6 +1,6 @@
 import type { PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
-import { actionNames, type Action, type Pose } from './actions'
+import { actionNames, type Action, type Gaze, type Pose } from './actions'
 import type { RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
 
@@ -11,6 +11,7 @@ export interface VisualInput {
   appearance: Builtin
   pose: Pose
   action?: string
+  gaze?: Gaze
   packId?: string | null
   revision?: string | number
   plan?: Plan
@@ -44,6 +45,7 @@ export interface RenderContext extends Viewport {
   signal: AbortSignal
   invalidate(): void
   current(): boolean
+  gaze?(): Gaze | undefined
   publish(draw: () => RenderFrame, force?: boolean): void
   notice(message: string): void
   rejectModel(reason: string): void
@@ -58,6 +60,7 @@ export interface ModelUpdate extends Viewport {
 
 export interface Player {
   update?(next: ModelUpdate): boolean
+  gazeChanged?(): void
   listen?(enabled: boolean): void
   dispose(): void
 }
@@ -145,6 +148,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         canvas, appearance, pose, selection, current, fail, signal: abort.signal,
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
         action: standard(action, pose),
+        gaze: () => current() && !view?.reduced && (purpose === 'desktop' || purpose === 'group')
+          && input?.pose === 'idle' ? input.gaze : undefined,
         invalidate() {
           if (!current()) return
           ready = false
@@ -209,9 +214,14 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
       const canUpdate = !resourceChanged && !retryModel && input?.candidate === next.candidate && input?.plan === next.plan
         && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
+      const gazeChanged = next.gaze?.x !== input?.gaze?.x || next.gaze?.y !== input?.gaze?.y
       input = next
       view = viewport
-      if (!changed) return
+      // Pointer updates cannot change the action, reset a clock or reload a pack.
+      if (!changed) {
+        if (gazeChanged && !view.reduced) active?.player?.gazeChanged?.()
+        return
+      }
       if (canUpdate && active?.player?.update?.({
         ...viewport, action: standard(next.action, next.pose),
         modelSettings: playbackSettings(next),
