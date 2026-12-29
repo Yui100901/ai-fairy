@@ -1,6 +1,7 @@
+import { sampleModel } from '../atomic'
 import { expect, it } from 'vitest'
 import {
-  autoView, modelChoices, modelContact, modelRange, sampleModel, selectModelTake,
+  autoView, modelChoices, modelContact, modelRange, selectModelTake,
   type ModelBinding, type ModelCut, type ModelInfo, type ModelSample,
 } from '../model3d'
 import { loadGlb } from './load'

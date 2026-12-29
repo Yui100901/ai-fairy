@@ -1,3 +1,4 @@
+import { sampleModel } from '../atomic'
 import {
   AnimationMixer, Box3, DirectionalLight, Group, HemisphereLight, Mesh, OrthographicCamera,
   Scene, ShaderMaterial, SkinnedMesh, Texture, Vector3, type AnimationClip, type BufferGeometry,
@@ -6,7 +7,7 @@ import {
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action, Gaze } from '../actions'
 import type { avatar } from './vrm'
-import { playbackClip, sampleModel, type ModelInfo, type ModelSample, type ModelTake, type PlaybackSettings } from '../model3d'
+import { playbackClip, type ModelInfo, type ModelSample, type ModelTake, type PlaybackSettings } from '../model3d'
 
 function measure(root: Object3D) {
   const box = new Box3()

@@ -1,6 +1,5 @@
-import { actionNames, type Action, type Gaze } from './actions'
-import { sampleModelClip } from './modelTimeline'
-import { sampleTime, type Cut, type Timing } from './atomic'
+import type { Action, Gaze } from './actions'
+import type { Cut, Timing } from './atomic'
 
 export type DisplayMode = '2d' | '3d'
 // The author always points at a clip. A local null explicitly removes a
@@ -112,21 +111,10 @@ export function modelRange(model: ModelInfo, clip: ModelCut) {
   return { start, end }
 }
 
-export function sampleModel(model: ModelInfo, clip: ModelCut, sample: ModelSample) {
-  const range = modelRange(model, clip)
-  if (!range) throw Error('模型片段已更换或裁剪超出范围。')
-  if (sample.timing) return sampleTime(range, clip.cut, sample.elapsedMs, sample.timing)
-  // The standalone player has no director's markers. Its timeline is local
-  // to this cut; the mixer always receives the original clip's absolute time.
-  const source = model.animations[clip.index]!
-  const timeline = { index: clip.index, name: source.name, durationMs: range.end - range.start }
-  return range.start + sampleModelClip(timeline, Math.max(0, sample.elapsedMs), clip.cut.mode).timeMs
-}
-
 export function modelChoices(model: ModelInfo, binding: ModelBinding, settings?: PlaybackSettings) {
   for (const slot of binding.slots) {
     const key = slot.action.startsWith('core:') ? slot.action.slice(5) : ''
-    const local = settings?.packId === binding.packId && Object.hasOwn(actionNames, key)
+    const local = settings?.packId === binding.packId && key && settings.clips && Object.hasOwn(settings.clips, key)
       ? settings.clips?.[key as Action] : undefined
     if (local === null) continue
     const clips: ModelCut[] = local === undefined ? slot.clips

@@ -1,3 +1,5 @@
+import { modelRange, type ModelCut, type ModelInfo, type ModelSample } from './model3d'
+import { sampleModelClip } from './modelTimeline'
 import { hitThreshold, type RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
 import { createStripTimeline, sampleStrip } from './stripTimeline'
@@ -53,6 +55,17 @@ export function sampleTime(range: TimeRange, cut: Cut, elapsed: number, timing?:
     source = sample
   }
   return result ?? source + (end - source) * (ms - left) / (duration - left)
+}
+
+export function sampleModel(model: ModelInfo, clip: ModelCut, sample: ModelSample) {
+  const range = modelRange(model, clip)
+  if (!range) throw Error('模型片段已更换或裁剪超出范围。')
+  if (sample.timing) return sampleTime(range, clip.cut, sample.elapsedMs, sample.timing)
+  // The standalone player has no director's markers. Its timeline is local
+  // to this cut; the mixer always receives the original clip's absolute time.
+  const source = model.animations[clip.index]!
+  const timeline = { index: clip.index, name: source.name, durationMs: range.end - range.start }
+  return range.start + sampleModelClip(timeline, Math.max(0, sample.elapsedMs), clip.cut.mode).timeMs
 }
 
 export function stripRange(asset: Candidate) {
