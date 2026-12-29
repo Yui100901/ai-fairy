@@ -9,6 +9,7 @@ use std::{
 };
 
 const MAGIC: &[u8; 16] = b"FAIRY-SOLO-PACK1";
+const RESOURCE: &[u8; 16] = b"FAIRY-SOLO-DATA1";
 const HEADER: usize = 16 + 8 + 8 + 8;
 const TRAILER: usize = HEADER + 32;
 const CHUNK: usize = 64 * 1024;
@@ -129,7 +130,7 @@ pub fn save_resource(
         return Err(CANCELLED);
     }
     let mut output = tempfile::NamedTempFile::new_in(path.parent().ok_or(IO)?).map_err(|_| IO)?;
-    output.write_all(b"FAIRY-SOLO-DATA1").map_err(|_| IO)?;
+    output.write_all(RESOURCE).map_err(|_| IO)?;
     let tmp = output.into_temp_path();
     append(&tmp, content, cancelled)?;
     if cancelled() {
@@ -182,7 +183,33 @@ pub(crate) fn append(
 }
 
 pub fn open(path: &Path, cancelled: &impl Fn() -> bool) -> Result<Bundle, &'static str> {
+    read_package(path, cancelled, false)
+}
+
+/// Only the fixed resource header is allowed for a sidecar. Reject native
+/// images, oversized prefixes and symbolic links before reading the payload.
+pub fn open_resource(path: &Path, cancelled: &impl Fn() -> bool) -> Result<Bundle, &'static str> {
+    let meta = path.symlink_metadata().map_err(|_| CORRUPT)?;
+    let limit = RESOURCE.len() + MAX_MANIFEST + MAX_PAYLOAD + TRAILER;
+    if !meta.is_file() || meta.len() > limit as u64 {
+        return Err(CORRUPT);
+    }
+    read_package(path, cancelled, true)
+}
+
+fn read_package(
+    path: &Path,
+    cancelled: &impl Fn() -> bool,
+    resource: bool,
+) -> Result<Bundle, &'static str> {
     let mut file = File::open(path).map_err(|_| CORRUPT)?;
+    if resource {
+        let mut magic = [0; RESOURCE.len()];
+        file.read_exact(&mut magic).map_err(|_| CORRUPT)?;
+        if &magic != RESOURCE {
+            return Err(CORRUPT);
+        }
+    }
     let end = file
         .seek(SeekFrom::End(-(TRAILER as i64)))
         .map_err(|_| CORRUPT)?;
@@ -194,6 +221,7 @@ pub fn open(path: &Path, cancelled: &impl Fn() -> bool) -> Result<Bundle, &'stat
     let len = |i: usize| u64::from_le_bytes(trailer[i..i + 8].try_into().unwrap());
     let (prefix, json, media) = (len(16), len(24), len(32));
     if prefix == 0
+        || (resource && prefix != RESOURCE.len() as u64)
         || json == 0
         || json > MAX_MANIFEST as u64
         || media > MAX_PAYLOAD as u64

@@ -24,10 +24,22 @@ fn resource_round_trip_refuses_overwrite_and_cleans_up_cancellation() {
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
     save_resource(&path, &bundle, &|| false).unwrap();
     assert!(save_resource(&path, &fixture(), &|| false).is_err());
-    let loaded = open(&path, &|| false).unwrap();
+    let loaded = open_resource(&path, &|| false).unwrap();
     assert_eq!(loaded.manifest, bundle.manifest);
     assert_eq!(loaded.payload, bundle.payload);
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+    assert_eq!(open_resource(&path, &|| true).err(), Some(CANCELLED));
+    let extended = d.path().join("extended");
+    fs::write(&extended, b"FAIRY-SOLO-DATA1extra").unwrap();
+    append(&extended, &bundle, &|| false).unwrap();
+    assert!(open(&extended, &|| false).is_ok());
+    assert!(open_resource(&extended, &|| false).is_err());
+    #[cfg(unix)]
+    {
+        let link = d.path().join("alias");
+        std::os::unix::fs::symlink(path, &link).unwrap();
+        assert!(open_resource(&link, &|| false).is_err());
+    }
 }
 
 #[test]
@@ -42,6 +54,7 @@ fn read_back_is_self_contained_detects_tampering_and_ignores_neighbor_files() {
     append(&path, &fixture, &|| false).unwrap();
     fs::write(d.path().join("manifest.json"), b"ignored").unwrap();
     let check = open(&path, &|| false).unwrap();
+    assert!(open_resource(&path, &|| false).is_err());
     assert_eq!(check.manifest, fixture.manifest);
     assert_eq!(check.payload, fixture.payload);
     assert_eq!(open(&path, &|| true).err(), Some(CANCELLED));

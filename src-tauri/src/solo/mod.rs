@@ -452,7 +452,7 @@ pub mod archive;
 pub mod content;
 #[cfg(target_os = "linux")]
 pub mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub mod macos;
 pub mod platform;
 #[cfg(windows)]

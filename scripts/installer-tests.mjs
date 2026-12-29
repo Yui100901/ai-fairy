@@ -3,6 +3,29 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkPortable } from './solo-template.mjs'
 import { qaConfig, verifyQaIdentity } from './windows-qa.mjs'
+import { checkAppleRuntime } from './solo-macos.mjs'
+
+const commands = 'Load command 12\n      cmd LC_BUILD_VERSION\n  platform MACOS\n     minos 13.0\n       sdk 15.5\n'
+const system = '/tmp/fairy-solo:\n\t/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit (compatibility version 1)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1)\n'
+
+test('macOS templates require a single native arm64 host targeted at macOS 13.0', () => {
+  checkAppleRuntime('arm64', commands, system)
+  checkAppleRuntime('arm64', commands.replace('13.0', '13.0.0'), system)
+  for (const arch of ['x86_64', 'x86_64 arm64', 'arm64e']) {
+    assert.throws(() => checkAppleRuntime(arch, commands, system))
+  }
+  for (const value of ['14.0', '13.1', '13x0', '12.5']) {
+    assert.throws(() => checkAppleRuntime('arm64', commands.replace('13.0', value), system))
+  }
+  assert.throws(() => checkAppleRuntime('arm64', commands.replace('MACOS', 'IOS'), system))
+})
+
+test('a template cannot depend on libraries in a local checkout or package manager', () => {
+  for (const root of ['/opt/homebrew/lib', '@rpath', '/usr/local/lib', '/tmp/checkout', '/usr/lib-old']) {
+    assert.throws(() => checkAppleRuntime('arm64', commands, system.replace('/usr/lib', root)))
+  }
+  assert.throws(() => checkAppleRuntime('arm64', commands, '/tmp/fairy-solo:\n'))
+})
 
 test('isolates each Windows candidate and rejects a production or stale binary', () => {
   const first = 'a'.repeat(40)
