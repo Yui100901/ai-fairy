@@ -6,6 +6,7 @@ import type { Desktop } from '../src/desktop'
 import { maskRows } from '../src/pet/hitMap'
 import { pets } from '../src/preview/model'
 import { defaults, type ProfileApi, type Snapshot } from '../src/profiles/model'
+import { defaultTts } from '../src/voice/tts'
 
 beforeEach(() => {
   Object.assign(HTMLDialogElement.prototype, {
@@ -50,6 +51,33 @@ it('keeps the same identity when two pets share a skin and saves just the diff',
   expect(host.recall).toHaveBeenCalledOnce()
 })
 
+it('inherits speech settings across copies and only resets the selected owner of a shared skin', async () => {
+  const snapshot = defaults()
+  snapshot.tts = defaultTts()
+  snapshot.tts.global.speed = 0.9
+  snapshot.groups = { codex: { mode: 'sync', copies: [1] } }
+  snapshot.pets[1]!.appearance = 'codex'
+  snapshot.pets[1]!.tts = { speed: 1.2 }
+  const { host, profiles } = mock(snapshot)
+  profiles.update.mockRejectedValueOnce(new Error('stale'))
+  render(<Workbench host={host} />)
+  await waitFor(() => expect(screen.getByLabelText('设置小白').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByLabelText('设置小白'))
+  fireEvent.click(screen.getByText(/^朗读设置/))
+  expect(await screen.findByText(/临时副本共用原件语音/)).toBeTruthy()
+  expect(screen.getByText('0.9×')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('关闭设置'))
+  fireEvent.click(screen.getByLabelText('设置星星'))
+  fireEvent.click(screen.getByText(/^朗读设置/))
+  expect((await screen.findByLabelText('语速') as HTMLInputElement).value).toBe('1.2')
+  fireEvent.click(screen.getByLabelText('恢复继承语速'))
+  fireEvent.click(screen.getByText('保存'))
+  expect((await screen.findByRole('alert')).textContent).toContain('未保存')
+  expect(screen.getByText('0.9×')).toBeTruthy()
+  expect(profiles.update).toHaveBeenCalledExactlyOnceWith('antigravity', 0, { tts: {} })
+  expect(snapshot.pets[1]!.tts).toEqual({ speed: 1.2 })
+})
+
 it('keeps the preview separate and suppresses only the muted reminder', async () => {
   render(<Workbench />)
   fireEvent.click(screen.getByLabelText('设置小白'))
@@ -65,6 +93,27 @@ it('keeps the preview separate and suppresses only the muted reminder', async ()
   const second = within(screen.getByRole('article', { name: '星星' }))
   fireEvent.click(second.getByText('模拟低额'))
   expect(second.getByText('只剩 8% 啦')).toBeTruthy()
+})
+
+it('keeps browser speech preferences on this page and omits network and credential controls', async () => {
+  const preview = render(<Workbench />)
+  fireEvent.click(screen.getByText('语音服务'))
+  expect(await screen.findByText(/浏览器预览仅本页生效/)).toBeTruthy()
+  expect(screen.queryByText(/新增OpenAI|新增自定义 HTTP/)).toBeNull()
+  fireEvent.click(screen.getByText('全局朗读'))
+  fireEvent.click(screen.getByLabelText('自定义语速'))
+  fireEvent.change(screen.getByLabelText('语速'), { target: { value: '0.9' } })
+  fireEvent.click(screen.getByText('保存全局设置'))
+  await screen.findByText('语音设置已保存。')
+  fireEvent.click(screen.getByLabelText('设置星星'))
+  fireEvent.click(screen.getByText(/^朗读设置/))
+  expect(await screen.findByText('0.9×')).toBeTruthy()
+  preview.unmount()
+  render(<Workbench />)
+  fireEvent.click(screen.getByLabelText('设置星星'))
+  fireEvent.click(screen.getByText(/^朗读设置/))
+  await screen.findByLabelText('朗读服务')
+  expect(screen.queryByText('0.9×')).toBeNull()
 })
 
 it('leaves the draft editable if the native update fails', async () => {

@@ -1,3 +1,5 @@
+import type { TtsApi } from './voice/tts'
+import { ttsApi } from './voice/ttsApi'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -16,6 +18,7 @@ export interface Desktop {
     canPosition: boolean
   }>
   petControl?: (action: 'settings' | 'recall' | 'quit') => Promise<void>
+  tts?: TtsApi
   chat?: ChatApi
   quota?: QuotaApi
   openChat?: () => Promise<void>
@@ -37,6 +40,7 @@ export interface Desktop {
 
 export const desktop: Desktop | undefined = isTauri() ? {
   welcome: true,
+  tts: ttsApi,
   status: () => invoke('desktop_status'),
   petControl: action => invoke('pet_control', { action }),
   // The native command derives the pet id from its own window label.
@@ -73,6 +77,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   },
   profiles: {
     list: () => invoke('get_profiles'),
+    saveTts: (config, change) => invoke('save_tts', { config, change }),
     visual: () => invoke('get_pet_visual'),
     update: (petId, revision, patch) => invoke('update_profile', { petId, revision, patch }),
     updateGroup: (petId, revision, edit) => invoke('update_group', { petId, revision, edit }),

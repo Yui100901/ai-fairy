@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ChatPanel } from '../panels/chat/ChatPanel'
 import type { ChatApi } from '../panels/chat/api'
 import { defaults } from '../profiles/model'
 import { Editor } from '../profiles/Editor'
 import type { VoiceApi } from './api'
+import { selectVoice, useSpeech, voiceKey } from './speech'
+import { defaultTts, type TtsApi } from './tts'
 
 beforeEach(() => {
   Object.assign(HTMLDialogElement.prototype, {
@@ -233,6 +235,60 @@ function systemVoices() {
   return { voices, speak, cancel, synth }
 }
 
+it('waits for local voices, prefers Chinese then local default, and keeps legacy keys', () => {
+  const { voices, synth } = systemVoices()
+  const chinese = { ...voices.shift()!, name: '旧名称', voiceURI: 'file://本机音色/' + '声'.repeat(60) }
+  const localDefault = { ...voices.shift()!, lang: 'en-US', default: true }
+  const pet = defaults().pets[0]!
+  const { result } = renderHook(() => useSpeech(true))
+  expect(result.current.available(pet)).toBe(false)
+  voices.push({ ...localDefault, lang: 'fr', default: false }, localDefault)
+  act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
+  expect(result.current.available(pet)).toBe(true)
+  expect(selectVoice(voices)).toBe(localDefault)
+  expect(selectVoice(voices, 'online')).toBeUndefined()
+  voices.push(chinese)
+  act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
+  expect(selectVoice(voices)).toBe(chinese)
+  expect(selectVoice(voices, '', 'fr-FR')).toBe(voices[1])
+  expect(voiceKey(chinese).length).toBeLessThanOrEqual(48)
+  for (const voice of ['旧名称', voiceKey(chinese)]) expect(result.current.available({ ...pet, voice })).toBe(true)
+  voices.pop()
+  act(() => { synth.dispatchEvent(new Event('voiceschanged')) })
+  expect(result.current.available({ ...pet, voice: '旧名称' })).toBe(false)
+  expect(result.current.options({ ...pet, voice: '旧名称' }).hint).toContain('重新选择')
+})
+
+it('applies each pet’s rate, pitch, language and volume on one local voice without synthesis requests', () => {
+  const { speak } = systemVoices()
+  const pets = defaults().pets.slice(0, 2).map((pet, i) => ({
+    ...pet, tts: { speed: i ? 2 : 0.5, volume: i ? 30 : 0, language: 'zh-TW', pitch: i ? 0 : 1.4 },
+  }))
+  const api = { synthesize: vi.fn(), cancel: vi.fn(), status: vi.fn() } satisfies TtsApi
+  const config = defaultTts()
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  const turn = { id: 'same', prompt: '问题', reply: '完整回复' }
+  act(() => {
+    for (const pet of pets) {
+      result.current.read(pet, turn)
+      result.current.read(pet, turn)
+    }
+  })
+  expect(result.current.waiting).toBe(1)
+  const first = speak.mock.calls[0]![0]
+  expect(first).toMatchObject({ rate: 0.5, lang: 'zh-TW', pitch: 1.4, volume: 0, text: '完整回复' })
+  const stale = first.onend!
+  act(() => first.onerror!(new Event('error') as SpeechSynthesisErrorEvent))
+  const second = speak.mock.calls[1]![0]
+  expect(second.voice).toBe(first.voice)
+  expect(second).toMatchObject({ rate: 2, pitch: 0, volume: 0.3 })
+  act(() => stale.call(first, new Event('end') as SpeechSynthesisEvent))
+  expect(result.current.name).toBe(pets[1]!.name)
+  act(() => second.onend!(new Event('end') as SpeechSynthesisEvent))
+  expect(result.current.phase).toBe('idle')
+  expect(api.synthesize).not.toHaveBeenCalled()
+})
+
 it('queues only local voices by reply owner, stops before recording and ignores a late end', async () => {
   const { speak, cancel } = systemVoices()
   const { start } = mount()
@@ -324,4 +380,22 @@ it('uses keyboard input when the offline component is absent after a restart', a
   await act(async () => { click('发送') })
   expect(start).toHaveBeenCalledOnce()
   expect(api.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({petId:'codex'}), '仍可文字聊天', expect.any(Function))
+})
+
+it('removing the selected third pet drops its queued reply without stopping the first pet', async () => {
+  const { speak, cancel } = systemVoices()
+  const { props, rerender } = mount()
+  const third = { ...props.pets[0]!, id: 'dsh' as const, runtime: 'dsh' as const, dshEnabled: true, name: '小鲸' }
+  rerender(<ChatPanel {...props} pets={[...props.pets.slice(0, 2), third]} enabled={{ ...props.enabled, dsh: true }} />)
+  for (const name of [/小白/, /小鲸/]) {
+    click(name)
+    write('朗读')
+    await act(async () => { click('发送') })
+    click('朗读')
+  }
+  rerender(<ChatPanel {...props} />)
+  expect(screen.getByRole('log', { name: '小白的聊天记录' })).toBeTruthy()
+  expect(cancel).not.toHaveBeenCalled()
+  act(() => speak.mock.calls[0]![0].onend!(new Event('end') as SpeechSynthesisEvent))
+  expect(speak).toHaveBeenCalledOnce()
 })

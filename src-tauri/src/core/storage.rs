@@ -77,20 +77,37 @@ fn decode(bytes: &[u8]) -> Result<Config, Status> {
             Config {
                 schema_version: VERSION,
                 pets: [first, second, Profile::new(PetId::Dsh)],
+                tts: Default::default(),
             }
         }
         // v2 profiles omitted shortcuts. Serde supplies the former menu, while
         // an explicitly empty list in v3 keeps all shortcuts hidden.
-        2 | VERSION => {
-            let mut config: Config = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
-            config.schema_version = VERSION;
-            config
+        2 | 3 => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Triple {
+                #[serde(rename = "schemaVersion")]
+                _version: u64,
+                pets: [Profile; 3],
+            }
+            let old: Triple = serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?;
+            Config {
+                pets: old.pets,
+                ..Default::default()
+            }
         }
+        VERSION => serde_json::from_slice(bytes).map_err(|_| Status::Damaged)?,
         _ => return Err(Status::Future),
     };
+    if header.schema_version < VERSION {
+        for pet in &mut config.pets {
+            pet.tts = super::Preferences::migrate(&pet.voice);
+        }
+    }
+    config.tts.validate().map_err(|_| Status::Damaged)?;
     config.pets.sort_by_key(|pet| pet.id as usize);
     for (pet, expected) in config.pets.iter().zip(PetId::IDS) {
-        if pet.id != expected || pet.validate().is_err() {
+        if pet.id != expected || pet.validate().is_err() || pet.tts.validate(&config.tts).is_err() {
             return Err(Status::Damaged);
         }
     }
@@ -250,8 +267,24 @@ impl Store {
         self.commit(next, true)
     }
 
-    fn commit(&mut self, mut next: Snapshot, recovering: bool) -> Result<Snapshot, String> {
+    pub(super) fn commit(
+        &mut self,
+        mut next: Snapshot,
+        recovering: bool,
+    ) -> Result<Snapshot, String> {
         let bytes = serde_json::to_vec_pretty(&next.config).map_err(|_| IO_ERROR)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err("配置超过 128 KiB，请精简模板或减少服务数量".into());
+        }
+        // Verify the bytes we are about to commit with the same reader that
+        // handles startup and backup recovery. Never rotate in an unreadable file.
+        next.config.tts.validate()?;
+        for p in &next.config.pets {
+            p.tts.validate(&next.config.tts)?;
+        }
+        if decode(&bytes).as_ref() != Ok(&next.config) {
+            return Err("无法回读精灵配置，请检查语音设置".into());
+        }
         fs::create_dir_all(&self.dir).map_err(|_| IO_ERROR)?;
         let lock = OpenOptions::new()
             .write(true)

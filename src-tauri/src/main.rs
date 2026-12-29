@@ -5,6 +5,7 @@ mod core;
 mod desktop;
 mod follow;
 mod packs;
+mod tts;
 mod voice;
 
 use tauri::Manager;
@@ -24,6 +25,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(tauri::async_runtime::Mutex::new(()))
         .manage(ai_fairy::session::Sessions::default())
+        .manage(tts::Tts::default())
         .manage(adapters::Processes::default())
         .manage(adapters::watch::Watches::default())
         .manage(adapters::work::Work::default())
@@ -86,6 +88,10 @@ fn main() {
             core::recover_profiles,
             core::update_profile,
             core::update_group,
+            core::speech::save_tts,
+            core::speech::tts_status,
+            core::speech::synthesize_tts,
+            core::speech::cancel_tts,
             desktop::desktop_status,
             desktop::pet_control,
             desktop::recall_pets,
@@ -109,6 +115,7 @@ fn main() {
                 app.state::<adapters::watch::Watches>().clear(None);
                 app.state::<adapters::Processes>().shutdown();
                 app.state::<adapters::work::Work>().shutdown();
+                app.state::<tts::Tts>().shutdown();
                 if let Some(voice) = app.try_state::<voice::Voice>() {
                     voice.shutdown();
                 }

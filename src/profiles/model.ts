@@ -1,3 +1,4 @@
+import type { Preferences, TtsConfig, Change } from '../voice/tts'
 import { pets, type PetId } from '../preview/model'
 
 // Copies have no pet id, credentials or session of their own. Slot zero
@@ -25,6 +26,7 @@ export interface Visual {
 }
 
 export interface Profile extends Visual {
+  tts?: Preferences
   previousLook: Pick<Visual, 'appearance' | 'packId'> | null
   dshEnabled?: boolean
   dshBalance?: boolean
@@ -38,6 +40,7 @@ export interface Profile extends Visual {
 }
 
 export interface Snapshot {
+  tts?: TtsConfig
   schemaVersion: number
   pets: Profile[]
   groups?: Partial<Record<PetId, Group>>
@@ -46,10 +49,11 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
+  'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>>
 export type Recovery = 'defaults' | 'backup'
 
 export interface ProfileApi {
+  saveTts?(config: TtsConfig, change?: Change): Promise<Snapshot>
   list(): Promise<Snapshot>
   visual(): Promise<Visual>
   update(petId: PetId, revision: number, patch: Patch): Promise<Snapshot>

@@ -1,0 +1,303 @@
+//! TTS configuration shares the profile transaction and backup. Native secrets
+//! are staged separately: never release the old reference before the write.
+use super::{main_only, PetId, Profiles, Snapshot, Status};
+use crate::tts::{
+    self,
+    model::{Change, Kind, Params, Preferences, Service, TtsConfig},
+    Tts,
+};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use tauri::{Emitter, Manager, State, WebviewWindow};
+
+const CONFLICT: &str = "语音设置已更改，请重新打开设置后再试";
+const STALE: &str = "ttsStale";
+
+impl Profiles {
+    fn speech_snapshot(&self) -> Result<Snapshot, String> {
+        let store = self.store()?;
+        if store.snapshot.status != Status::Ready {
+            return Err("精灵配置只读，请先处理恢复提示".into());
+        }
+        Ok(store.snapshot.clone())
+    }
+
+    fn save_speech(
+        &self,
+        tts: &Tts,
+        mut next: TtsConfig,
+        change: Option<&Change>,
+    ) -> Result<Snapshot, String> {
+        let snapshot = self.speech_snapshot()?;
+        let prev = &snapshot.config.tts;
+        let target = change.map(|c| c.service_id.as_str());
+        // The service editor may change exactly one definition. Global edits
+        // cannot introduce or alter endpoints, revisions or credential handles.
+        let unchanged = |s: &&Service| Some(s.service_id.as_str()) != target;
+        if prev.revision != next.revision
+            || !prev
+                .services
+                .iter()
+                .filter(unchanged)
+                .eq(next.services.iter().filter(unchanged))
+        {
+            return Err(CONFLICT.into());
+        }
+        let old = target.and_then(|id| prev.service(id));
+        let edited = target.and_then(|id| next.services.iter().position(|s| s.service_id == id));
+        let deleting = change.is_some() && edited.is_none();
+        if let Some(c) = change {
+            if deleting {
+                let existing = old.ok_or(CONFLICT)?;
+                if existing.kind == Kind::System {
+                    return Err("内置系统服务不可删除".into());
+                }
+                let replace = c.replacement.as_deref();
+                if let Some(id) = replace {
+                    if !next.service(id).is_some_and(|s| s.enabled) {
+                        return Err("请选择可用的替代服务".into());
+                    }
+                }
+                if prev.global.service_id.as_deref() == target {
+                    if replace.is_none() || next.global.service_id.as_deref() != replace {
+                        return Err("请先替换全局默认服务".into());
+                    }
+                } else if next.global != prev.global {
+                    return Err(CONFLICT.into());
+                }
+            } else if next.global != prev.global {
+                return Err(CONFLICT.into());
+            }
+        }
+        if let (Some(index), Some(c)) = (edited, change) {
+            let edit = &mut next.services[index];
+            if edit.revision != old.map_or(0, |s| s.revision)
+                || old.is_some_and(|s| s.kind != edit.kind)
+                || edit.credential.as_ref() != old.and_then(|s| s.credential.as_ref())
+            {
+                return Err(CONFLICT.into());
+            }
+            if !edit.enabled && old.is_some_and(|s| s.enabled) && c.confirmed != Some(true) {
+                return Err("请先确认停用该服务".into());
+            }
+            if edit.kind == Kind::System {
+                if c.secret.is_some() || c.clear == Some(true) {
+                    return Err("系统语音无需密钥".into());
+                }
+            } else {
+                tts.prepare(edit, old, c)?;
+            }
+            edit.revision += 1;
+        }
+        next.revision += 1;
+        let staged = target.and_then(|id| next.service(id)).cloned();
+        let rotated = old.and_then(|s| s.credential.as_ref())
+            != staged.as_ref().and_then(|s| s.credential.as_ref());
+
+        // Credential storage can block. Re-read the current snapshot under
+        // the lock so a concurrent drag, binding or pet edit is not lost.
+        let result = (|| {
+            let mut store = self.store()?;
+            if store.snapshot.status != Status::Ready || store.snapshot.config.tts != *prev {
+                return Err(CONFLICT.into());
+            }
+            let mut candidate = store.snapshot.clone();
+            if deleting {
+                for pet in &mut candidate.config.pets {
+                    if pet.tts.service_id.as_deref() == target {
+                        if pet.tts != snapshot.config.pet(pet.id).tts {
+                            return Err(CONFLICT.into());
+                        }
+                        let id = change
+                            .and_then(|c| c.replacement.clone())
+                            .ok_or("请先替换仍被精灵使用的语音服务")?;
+                        pet.tts.service_id = Some(id);
+                        pet.revision += 1;
+                        pet.validate()?;
+                    }
+                }
+            }
+            candidate.config.tts = next;
+            store.commit(candidate, false)
+        })();
+        if result.is_ok() {
+            if let Some(id) = target {
+                tts.cancel_service(id)
+            }
+        }
+        if rotated {
+            if let Some(retired) = if result.is_ok() { old } else { staged.as_ref() } {
+                tts.remove(retired);
+            }
+        }
+        result
+    }
+}
+
+#[tauri::command]
+pub async fn save_tts(
+    window: WebviewWindow,
+    config: TtsConfig,
+    change: Option<Change>,
+) -> Result<Snapshot, String> {
+    main_only(window.label())?;
+    let app = window.app_handle().clone();
+    let snapshot = tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Profiles>()
+            .save_speech(&app.state::<Tts>(), config, change.as_ref())
+    })
+    .await
+    .map_err(|_| "无法保存语音设置")??;
+    let _ = window.emit_to("main", "profiles-changed", ());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn tts_status(window: WebviewWindow) -> Result<BTreeMap<String, bool>, String> {
+    main_only(window.label())?;
+    let app = window.app_handle().clone();
+    let current = app.state::<Profiles>().speech_snapshot()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let tts = app.state::<Tts>();
+        // If the OS keyring is locked, leave later entries unverified
+        // instead of repeating the same long wait for every service.
+        let started = std::time::Instant::now();
+        current
+            .config
+            .tts
+            .services
+            .iter()
+            .filter(|s| {
+                s.credential.as_deref().is_some_and(|key| {
+                    key.starts_with("session-") || started.elapsed().as_secs() < 5
+                })
+            })
+            .map(|s| (s.service_id.clone(), tts.ready(s)))
+            .collect()
+    })
+    .await
+    .map_err(|_| "无法读取语音服务状态".into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Preview {
+    config: TtsConfig,
+    preferences: Option<Preferences>,
+    change: Option<Change>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Request {
+    request_id: String,
+    service_id: String,
+    revision: u64,
+    pet_id: Option<PetId>,
+    generation: Option<u64>,
+    text: String,
+    params: Params,
+    preview: Option<Preview>,
+}
+
+impl Request {
+    fn authorized(&self, snapshot: &Snapshot) -> Result<Service, String> {
+        let current = &snapshot.config.tts;
+        if snapshot.status != Status::Ready {
+            return Err(STALE.into());
+        }
+        let limit = if self.preview.is_some() { 200 } else { 8000 };
+        if self.text.trim().is_empty() || self.text.chars().count() > limit {
+            return Err("ttsTooLong".into());
+        }
+        let empty = Preferences::default();
+        let (config, prefs) = if let Some(preview) = &self.preview {
+            let change = preview.change.as_ref().ok_or("ttsUnconfirmed")?;
+            if change.confirmed != Some(true) || change.service_id != self.service_id {
+                return Err("ttsUnconfirmed".into());
+            }
+            if preview.config.revision != current.revision {
+                return Err(STALE.into());
+            }
+            preview.config.validate().map_err(|_| "ttsInvalid")?;
+            let prefs = preview.preferences.as_ref().unwrap_or(&empty);
+            prefs.validate(&preview.config).map_err(|_| "ttsInvalid")?;
+            (&preview.config, prefs)
+        } else {
+            let id = self.pet_id.ok_or(STALE)?;
+            let pet = snapshot.config.pet(id);
+            if (id == PetId::Dsh && !pet.dsh_enabled) || Some(pet.generation) != self.generation {
+                return Err(STALE.into());
+            }
+            (current, &pet.tts)
+        };
+        let (service, params) = config.resolve(prefs)?;
+        if service.kind == Kind::System
+            || service.service_id != self.service_id
+            || service.revision != self.revision
+            || params != self.params
+        {
+            return Err(STALE.into());
+        }
+        if let Some(change) = self.preview.as_ref().and_then(|p| p.change.as_ref()) {
+            let old = current.service(&self.service_id);
+            if old.map_or(0, |s| s.revision) != self.revision
+                || old.is_some_and(|s| s.kind != service.kind)
+                || service.credential.as_ref() != old.and_then(|s| s.credential.as_ref())
+            {
+                return Err(STALE.into());
+            }
+            if let Some(saved) = old {
+                if saved.credential.is_some()
+                    && !tts::same_target(service, saved)
+                    && change.secret.is_none()
+                    && change.clear != Some(true)
+                {
+                    return Err("ttsCredential".into());
+                }
+            }
+        }
+        Ok(service.clone())
+    }
+}
+
+#[tauri::command]
+pub async fn synthesize_tts(
+    window: WebviewWindow,
+    profiles: State<'_, Profiles>,
+    tts: State<'_, Tts>,
+    request: Request,
+) -> Result<tauri::ipc::Response, String> {
+    main_only(window.label())?;
+    let service = request.authorized(&profiles.speech_snapshot().map_err(|_| STALE)?)?;
+    let audio = tts
+        .synthesize(
+            &request.request_id,
+            &service,
+            &request.params,
+            &request.text,
+            request.preview.as_ref().and_then(|p| p.change.as_ref()),
+            || {
+                profiles
+                    .speech_snapshot()
+                    .is_ok_and(|latest| request.authorized(&latest).is_ok())
+            },
+        )
+        .await?;
+    request.authorized(&profiles.speech_snapshot().map_err(|_| STALE)?)?;
+    Ok(tauri::ipc::Response::new(audio))
+}
+
+#[tauri::command]
+pub fn cancel_tts(
+    window: WebviewWindow,
+    tts: State<'_, Tts>,
+    request_id: String,
+) -> Result<(), String> {
+    main_only(window.label())?;
+    tts.cancel(&request_id);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -29,11 +29,13 @@ version = "0.3.0-dev.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
+ "getrandom 0.4.4",
  "gtk",
  "image",
  "libloading",
  "png",
  "reqwest",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",

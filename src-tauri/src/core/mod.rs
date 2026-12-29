@@ -1,6 +1,8 @@
 //! Profile identity is independent of appearance. Only this module writes profiles.json.
 mod groups;
+pub mod speech;
 mod storage;
+use crate::tts::model::{Preferences, TtsConfig};
 #[cfg(test)]
 mod tests;
 
@@ -33,7 +35,7 @@ fn requested_pack<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(d).map(Some)
 }
 
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 const MAX_JS_INTEGER: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -126,6 +128,8 @@ struct Profile {
     previous_look: Option<Look>,
     scale: f64,
     voice: String,
+    #[serde(default)]
+    tts: Preferences,
     alerts: bool,
     #[serde(default = "default_shortcuts")]
     shortcuts: Vec<Shortcut>,
@@ -153,6 +157,7 @@ pub struct ProfilePatch {
     pack_id: Option<Option<String>>,
     scale: Option<f64>,
     voice: Option<String>,
+    tts: Option<Preferences>,
     alerts: Option<bool>,
     shortcuts: Option<Vec<Shortcut>>,
     #[serde(rename = "dshEnabled")]
@@ -179,6 +184,7 @@ impl Profile {
             previous_look: None,
             scale: 1.0,
             voice: String::new(),
+            tts: Preferences::default(),
             alerts: true,
             shortcuts: default_shortcuts(),
             dsh_enabled: false,
@@ -300,6 +306,11 @@ impl Profile {
         }
         if let Some(voice) = patch.voice {
             self.voice = voice.trim().to_owned();
+            self.tts = Preferences::migrate(&self.voice);
+        }
+        if let Some(prefs) = patch.tts {
+            self.voice.clear();
+            self.tts = prefs;
         }
         if let Some(alerts) = patch.alerts {
             self.alerts = alerts;
@@ -327,6 +338,7 @@ impl Profile {
 struct Config {
     schema_version: u64,
     pets: [Profile; 3],
+    tts: TtsConfig,
 }
 
 impl Default for Config {
@@ -334,6 +346,7 @@ impl Default for Config {
         Self {
             schema_version: VERSION,
             pets: PetId::IDS.map(Profile::new),
+            tts: TtsConfig::default(),
         }
     }
 }

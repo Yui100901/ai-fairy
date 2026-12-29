@@ -29,10 +29,15 @@ export function requestFor(target: ChatTarget): ChatRequest {
 
 export interface Turn {
   id: string
+  session?: number
   prompt: string
   reply: string
   error?: string
   stopped?: boolean
+}
+
+export function readable(turn: Turn, streaming: boolean) {
+  return !streaming && !turn.stopped && !turn.error && !!turn.reply.trim()
 }
 
 interface Running {
@@ -144,7 +149,8 @@ export function useConversation(target: ChatTarget, api?: ChatApi,
     const revision = edits.current
     if (!voice?.preserveDraft && (!retry || draft === text)) setDraft('')
     setPending(true)
-    setTurns(old => [...old, { id: request.requestId, prompt: text, reply: '' }])
+    const sessionId = session.current
+    setTurns(old => [...old, { id: request.requestId, session: sessionId, prompt: text, reply: '' }])
 
     function fail(reason: unknown) {
       if (running.current !== task) return
