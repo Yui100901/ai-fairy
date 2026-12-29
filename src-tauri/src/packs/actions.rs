@@ -275,6 +275,33 @@ fn visit(
     visiting.remove(source);
 }
 
+#[derive(Deserialize)]
+struct Shortcut {
+    id: String,
+    #[serde(default)]
+    default: bool,
+}
+
+static SHORTCUTS: std::sync::LazyLock<Vec<Shortcut>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/pet/shortcuts.json"))
+        .expect("bundled shortcuts")
+});
+
+/// Only the saved compact key is accepted for a built-in controller.
+/// Published single actions go through the separate library reference gate.
+pub fn is_shortcut(key: &str) -> bool {
+    SHORTCUTS
+        .iter()
+        .any(|row| row.id.strip_prefix("shortcut:") == Some(key))
+}
+
+pub fn default_shortcuts() -> impl Iterator<Item = &'static str> {
+    SHORTCUTS
+        .iter()
+        .filter(|row| row.default)
+        .filter_map(|row| row.id.strip_prefix("shortcut:"))
+}
+
 /// Both the native scheduler and the detached catalog see the same immutable
 /// build data. Installed libraries never supply encounter timing or movement.
 pub fn builtin() -> &'static Library {

@@ -92,7 +92,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const playing = !!paper.ball
   const ready = !locked && !playing && !unavailable && !take
   useLayoutEffect(() => { perform(undefined); stage(undefined) }, [link.identity, link.active, disabled, playing])
-  useLayoutEffect(() => { if (unavailable || directory.loading) stage(undefined) }, [unavailable, directory.loading])
+  useLayoutEffect(() => { if (unavailable || directory.loading || directory.failed) stage(undefined) }, [unavailable, directory.loading, directory.failed])
   useLayoutEffect(() => { stage(undefined) }, [directory.snapshot.revision])
   useEffect(() => {
     if (!take) return

@@ -197,13 +197,8 @@ fn current_format_preserves_modes_and_allows_empty_or_ordered_shortcuts_per_pet(
     let second = profiles.visual(PetId::Antigravity).unwrap();
     assert_eq!(second.runtime, Provider::Antigravity);
     assert_eq!(
-        second.shortcuts,
-        [
-            Shortcut::Heart,
-            Shortcut::Spin,
-            Shortcut::Head,
-            Shortcut::Jump
-        ]
+        serde_json::to_value(&second.shortcuts).unwrap(),
+        json!(["heart", "spin", "head", "jump"])
     );
     assert_eq!(
         profiles.bindings(),

@@ -301,22 +301,10 @@ impl Manifest {
                 "silent" | "line" | "audio" | "tts" | "preferTts" | "preferAudio"
             )
             || p.shortcuts.len() > 4
-            || p.shortcuts.iter().enumerate().any(|(i, s)| {
-                p.shortcuts[..i].contains(s)
-                    || (crate::actions::action_reference(s).is_err()
-                        && !matches!(
-                            s.as_str(),
-                            "ball"
-                                | "snack"
-                                | "sleep"
-                                | "head"
-                                | "spin"
-                                | "jump"
-                                | "heart"
-                                | "bubble"
-                                | "star"
-                        ))
-            })
+            || p.shortcuts
+                .iter()
+                .enumerate()
+                .any(|(i, s)| p.shortcuts[..i].contains(s) || (!crate::actions::is_shortcut(s) && crate::actions::action_reference(s).is_err()))
         {
             return Err(problem("invalid", "$.pet"));
         }
