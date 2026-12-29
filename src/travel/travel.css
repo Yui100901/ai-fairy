@@ -1,0 +1,58 @@
+.trip-panel {
+  margin: 14px 0;
+  padding: 14px 18px;
+  border: 1px solid #e0e7ea;
+  border-radius: 16px;
+  background: white;
+  color: #435369;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.trip-panel summary { cursor: pointer; font-size: 15px; font-weight: 650; color: #254d4a; }
+.trip-panel summary span { font-size: 12px; font-weight: 500; margin-left: 6px; color: #59736e; }
+.trip-panel p { line-height: 1.65; margin: 7px 0; }
+.trip-panel p[role=alert] { color: #9c402b; }
+.trip-panel h4 { margin: 18px 0 10px; color: #264e49; font-size: 14px; }
+.trip-panel small { color: #5a6976; font-size: 12px; }
+.trip-panel button {
+  padding: 7px 13px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #e4f6ef;
+  color: #216b5e;
+}
+.trip-panel button:disabled { cursor: default; }
+.trip-panel button:enabled:hover { filter: brightness(.95); }
+.trip-panel .depart { margin: 0 10px 4px 0; background: #216b5e; color: #fff; }
+.trip-choose, .trip-album { display: grid; gap: 12px; }
+.trip-choose {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  margin: 12px 0;
+}
+.trip-choose label { display: grid; gap: 6px; min-width: 0; }
+.trip-choose select {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 9px;
+  border: 1px solid #d7dfeb;
+  background: #f9fafc;
+  padding: 6px;
+  font: inherit;
+  color: inherit;
+}
+.trip-album { grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); }
+.trip-away, .trip-album article {
+  border-radius: 13px;
+  padding: 15px 17px;
+  background: linear-gradient(145deg, #edf7ff, #f9fafc);
+  border: 1px solid #e0e7ea;
+}
+.trip-album article[data-lunch="1"] { background: linear-gradient(145deg, #e9f6ed, #f9fcf5); }
+.trip-album article[data-lunch="2"] { background: linear-gradient(145deg, #fff3df, #fff9f7); }
+.trip-album h4 { margin: 6px 0; font-size: 19px; letter-spacing: 1px; }
+.trip-album strong { display: block; margin-top: 11px; }
+.trip-album article button { background: white; border: 1px solid #bad8d2; }
+.trip-dialogue { border-top: 1px dashed #a6bfbb; margin-top: 11px; }
+.trip-clear { border-top: 1px solid #e4e8ef; padding-top: 10px; margin-top: 14px; }
+.trip-clear button:first-of-type { color: #9c402b; background: #fff3f0; margin: 0 8px 4px 0; }
