@@ -178,3 +178,43 @@ it('never silently falls back to a builtin if the installed pack cannot be verif
   expect(initial()).toBe('pack:glb')
   expect(editRoster).not.toHaveBeenCalled()
 })
+
+it('keeps the mixed display choice through a cancelled import and writes it only on creation', async () => {
+  const { host, editRoster, installed } = desktop()
+  installed.push({ ...glb, kinds: ['still'], preferred: '3d' })
+  render(<Workbench host={host} />)
+  await click('新建与管理精灵')
+  await screen.findByText('飞鱼 · glb')
+  fireEvent.change(screen.getByLabelText('初始形象'), { target: { value: 'pack:glb' } })
+  fireEvent.change(screen.getByLabelText('新昵称'), { target: { value: '小鱼' } })
+  expect(screen.getByText('跟随形象包（3D）')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('显示方式'), { target: { value: '2d' } })
+  fireEvent.click(screen.getByLabelText('轻量显示'))
+  await click(entry)
+  await click('返回创建')
+  await screen.findByText('飞鱼 · glb')
+  expect((screen.getByLabelText('显示方式') as HTMLSelectElement).value).toBe('2d')
+  expect(editRoster).not.toHaveBeenCalled()
+  await click('确认创建')
+  expect(editRoster).toHaveBeenCalledExactlyOnceWith(0, {
+    type: 'create', name: '小鱼', appearance: 'codex', packId: 'glb',
+    modelSettings: { packId: 'glb', mode: '2d', lightweight: true },
+  })
+  expect(host.show).not.toHaveBeenCalled()
+})
+
+it('retries only the failed room card without changing the roster or invoking chat', async () => {
+  const { host, editRoster, active } = desktop(true)
+  openScene.mockRejectedValueOnce(Error('/private/failed.glb'))
+  render(<Workbench host={host} />)
+  const button = await screen.findByText('重试三维显示')
+  expect(screen.getByText(/请检查模型或 WebGL 2/)).toBeTruthy()
+  expect(screen.queryByText(/private/)).toBeNull()
+  await waitFor(() => expect(active()).toBe(1))
+  fireEvent.click(button)
+  await waitFor(() => expect(active()).toBe(2))
+  expect(screen.queryByText('重试三维显示')).toBeNull()
+  expect(openScene).toHaveBeenCalledTimes(3)
+  expect(editRoster).not.toHaveBeenCalled()
+  expect([...new Set(native.invoke.mock.calls.map(([id]) => id))].sort()).toEqual(['list_packs', 'read_pack_model', 'resolve_pack_action'])
+})

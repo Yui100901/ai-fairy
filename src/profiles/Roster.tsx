@@ -1,5 +1,8 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { DisplayOptions } from '../appearance/DisplayOptions'
+import type { ModelSettings } from '../appearance/model3d'
+import { useModelRetry } from '../appearance/useModelRetry'
 import { Fairy } from '../appearance/Fairy'
 import type { Builtin } from '../preview/model'
 import type { StudioApi } from '../studio/model'
@@ -32,8 +35,10 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
   const [notice, notify] = useState('')
   const [packs, listed] = useState<Pack[]>()
   const [name, rename] = useState('')
-  const [look, select] = useState<string>('codex')
+  const [modelSettings, changeDisplay] = useState<ModelSettings>()
+  const [look, setLook] = useState<string>('codex')
   const target = action && 'pet' in action ? action.pet : undefined
+  const model = useModelRetry(target?.generation)
   const stale = target && !pets.some(p => p.id === target.id && p.revision === target.revision)
   const selected = look.startsWith('pack:') ? look.slice(5) : null
   const installed = packs?.find(p => p.packId === selected)
@@ -59,6 +64,11 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
       .catch(() => { if (live) warn('无法读取已安装形象，仍可选用内置形象。') })
     return () => { live = false }
   }, [action, studio, importing])
+
+  function select(next: string) {
+    if (next !== look) changeDisplay(undefined)
+    setLook(next)
+  }
 
   function returnToForm(id?: string | null) {
     if (id) select('pack:' + id)
@@ -121,11 +131,11 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
         event.preventDefault()
         if (!name.trim() || missing) return
         void commit(action.type === 'copy' ? { type: 'copy', petId: action.pet.id, name: name.trim() }
-          : { type: 'create', name: name.trim(), appearance, packId })
+          : { type: 'create', name: name.trim(), appearance, packId, ...(modelSettings && { modelSettings }) })
       }}>
         {!missing && <div className={appearance}>
-          <Fairy target="roster" instanceId={target?.id} revision={target?.generation}
-            appearance={appearance} packId={packId} modelSettings={target?.modelSettings ?? undefined} pose="idle" size={92} />
+          <Fairy target="roster" instanceId={target?.id} {...model.display}
+            appearance={appearance} packId={packId} modelSettings={target ? target.modelSettings ?? undefined : modelSettings} pose="idle" size={92} />
         </div>}
         <fieldset disabled={busy}>
           <strong>{target ? '独立复制 ' + target.name + ' · ' + shortId(target.id) : '新精灵预览'}</strong>
@@ -143,6 +153,9 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
               showImport(true)
             }}>导入 GLB / VRM 或角色包</button>}
           </div>
+          {model.prompt}
+          {!target && canImport && <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>}
+          {!target && installed && <DisplayOptions pack={installed} settings={modelSettings} change={changeDisplay} />}
           {installed && <p>{installed.model
             ? installed.model.type.toUpperCase() + ' · ' + installed.model.animations.length + ' 个动画片段'
             : installed.actions.length + ' 种动作'} · {installed.lineCount ?? 0} 条台词。此处使用形象及其默认行为，可到工作台组合其他内容。</p>}

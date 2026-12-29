@@ -42,6 +42,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
   const busy = saving || importing || selecting
   const [previous, setPrevious] = useState(original.previousLook)
   const [available, setAvailable] = useState<string[]>([])
+  const [resetDisplay, setResetDisplay] = useState(false)
   const [message, setMessage] = useState('')
   useEffect(() => {
     const dialog = ref.current!
@@ -49,11 +50,12 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
     return () => dialog.close()
   }, [])
 
-  const change = (patch: Patch) => setDraft(prev => ({
-    ...prev,
-    ...(patch.packId !== undefined && patch.packId !== prev.packId && { modelSettings: undefined }),
-    ...patch,
-  }))
+  function change(patch: Patch) {
+    const switching = patch.packId !== undefined && patch.packId !== draft.packId
+    if (patch.modelSettings !== undefined) setResetDisplay(false)
+    else if (switching) setResetDisplay(!!draft.modelSettings)
+    setDraft(prev => ({ ...prev, ...(switching && { modelSettings: undefined }), ...patch }))
+  }
   const selectProgram = async (clear: boolean) => {
     if (!onExecutable || busy || draft.app === 'unbound') return
     setSelecting(true)
@@ -129,8 +131,11 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             选回上次形象
           </button>}
           {persistent && <Wardrobe packId={draft.packId} choose={packId => change({ packId })}
+            displaySettings={draft.modelSettings ?? undefined}
+            changeDisplay={settings => change({ modelSettings: settings ?? null })}
             onBusy={setImporting} onRenaming={setRenaming} onListed={setAvailable}
             onRemoved={id => { if (previous?.packId === id) setPrevious(null) }} />}
+          {resetDisplay && <p role="status" className="follow-note">已切换形象，将按新形象重新选择显示方式、取景和动作。</p>}
           <label>桌面大小<input type="range" min="0.75" max="1.5" step="0.05" value={draft.scale}
             onChange={e => change({ scale: Number(e.target.value) })} />
             <output>{Math.round(draft.scale * 100)}%</output></label>

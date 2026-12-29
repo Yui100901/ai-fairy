@@ -1,6 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 import { Preview, type Pack, type PublicModules } from './Preview'
+import { DisplayOptions } from '../appearance/DisplayOptions'
+import type { ModelSettings } from '../appearance/model3d'
 import './wardrobe.css'
 
 interface Installed extends Pack {
@@ -18,6 +20,8 @@ interface Draft extends Pack {
 }
 
 interface Props {
+  displaySettings?: ModelSettings
+  changeDisplay?: (settings?: ModelSettings) => void
   packId: string | null
   choose: (id: string | null) => void
   creating?: boolean
@@ -172,7 +176,7 @@ export function Wardrobe(props: Props) {
   return isTauri() ? <LocalWardrobe {...props} /> : null
 }
 
-function LocalWardrobe({ packId, choose, creating, onBusy, onRenaming, onListed, onRemoved }: Props) {
+function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creating, onBusy, onRenaming, onListed, onRemoved }: Props) {
   const [packs, setPacks] = useState<Installed[]>([])
   const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState(packId)
@@ -350,7 +354,12 @@ function LocalWardrobe({ packId, choose, creating, onBusy, onRenaming, onListed,
             </label>}
         </>}
         {preview && <Preview key={(draft ? 'draft/' : 'installed/') + preview.packId}
-          pack={preview} size={displaySize(preview.bytes)} />}
+          pack={preview} size={displaySize(preview.bytes)}
+          display={!draft && packId === preview.packId ? displaySettings : undefined} />}
+        {!draft && current?.model && current === chosen && changeDisplay && !action && <>
+          <DisplayOptions pack={current} settings={displaySettings} change={changeDisplay} />
+          <p>显示设置只用于这只精灵，保存设置后生效。预览按钮仅临时切换画面。</p>
+        </>}
         {draft ? <>
           {blocked && <Cleanup key={draft.packId} items={removable} bytes={needed} full={full} remove={remove} />}
           <div className="wardrobe-actions">

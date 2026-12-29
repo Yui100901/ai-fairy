@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ModelActions, type ActionPreview } from './ModelActions'
 import { mappingError, setMapping } from './modelMappings'
+import { DisplayOptions } from '../appearance/DisplayOptions'
 import { ModelViewControls } from '../appearance/ModelViewControls'
+import { useModelRetry } from '../appearance/useModelRetry'
 import { Fairy } from '../appearance/Fairy'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
@@ -157,6 +159,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
   const [work, setWork] = useState(() => initial ?? blank())
   const [target, setTarget] = useState('')
   const [page, setPage] = useState(0)
+  const model = useModelRetry()
   const [framing, setFraming] = useState(false)
   const [audition, setAudition] = useState<ActionPreview>()
   const [busy, setBusy] = useState(false)
@@ -289,7 +292,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
             <div className="sky"><i /><i /><i /><i /></div>
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
             <div className="fs-visual" role="img" aria-label={lookName + ' · ' + actions[action]}>
-              <Fairy target={'work/' + work.id} appearance={work.appearance} pose={actionPose(action)} packId={work.packId}
+              <Fairy {...model.display} target={'work/' + work.id} appearance={work.appearance} pose={actionPose(action)} packId={work.packId}
                 modelSettings={sourcePack && (framePreview || play)
                   ? { ...(work.modelSettings?.packId === sourcePack.packId ? work.modelSettings : {}),
                     packId: sourcePack.packId, mode: '3d', previewClip: play?.previewClip }
@@ -312,6 +315,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
               onClick={() => { setPage(index); setStatus(undefined) }}>{label}</button>)}
           </div>
           <div className="fs-body" ref={body}>
+            {model.prompt}
             {!api && <p className="fs-warning">当前为浏览器预览。保存、导入、导出及联网合成请使用桌面版。</p>}
             {shelf.error && <div className="fs-row">
               <p role="alert">{shelf.error} 无可用台词时保留原有互动。</p>
@@ -332,6 +336,7 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
                       setAudition(undefined)
                       patch({ ...(source ? { packId: id } : { appearance: id as Builtin, packId: null }),
                         modelSettings: undefined, persona: source?.persona, behavior: source?.behavior })
+                      if (work.modelSettings) setStatus({ text: '形象已更换，按新形象重新选择显示方式、取景和动作。' })
                     }
                     if (work.modelSettings?.clips) confirm('切换形象会清除当前作品的动画映射，重新载入新形象的公开人设和行为。已应用的精灵不受影响。', '切换形象', select)
                     else if (work.persona || work.behavior) confirm('切换形象会重新载入对应公开人设和行为，替换当前作品草稿中的两项设置。', '切换形象', select)
@@ -347,6 +352,13 @@ export function FairyStudio({ create, patch: patchPet, studio, pets, api, speech
               </div>
               <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>
               {sourcePack?.model && <>
+                <DisplayOptions pack={sourcePack} settings={work.modelSettings} change={modelSettings => {
+                  if (modelSettings?.mode !== work.modelSettings?.mode) {
+                    setFraming(false)
+                    setAudition(undefined)
+                  }
+                  patch({ modelSettings })
+                }} />
                 <button type="button" aria-expanded={framePreview}
                   onClick={() => { setAudition(undefined); setFraming(!framing) }}>
                   {framePreview ? '结束取景预览' : '调整三维取景'}

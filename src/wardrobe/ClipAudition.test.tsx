@@ -133,3 +133,21 @@ it('offers no nonexistent clips or expression actions', () => {
   expect(screen.queryByRole('button')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
 })
+
+it('isolates persistent display preferences from mode auditions and reuses the camera and mapping', async () => {
+  const scene = localScene()
+  openScene.mockResolvedValue(scene)
+  const display = { packId: 'one', mode: '2d' as const, lightweight: true,
+    view: { ...autoView, yaw: 45 }, clips: { idle: 2 } }
+  const mounted = render(<Preview pack={pack} size="1 KiB" display={display} />)
+  await settle()
+  expect(openScene).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('预览 3D'))
+  await settle()
+  expect(scene.update).toHaveBeenLastCalledWith('idle', { ...display, mode: '3d' }, false)
+  expect(screen.getByText('VRM · #2 未命名')).toBeTruthy()
+  expect(display.mode).toBe('2d')
+  mounted.rerender(<Preview pack={pack} size="1 KiB" display={{ ...display, packId: 'other' }} />)
+  await settle()
+  expect(scene.update).toHaveBeenLastCalledWith('idle', { packId: 'one', mode: '3d' }, false)
+})
