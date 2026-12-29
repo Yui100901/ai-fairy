@@ -146,7 +146,18 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     return { size, pose: cue ? 'happy' as const : live?.pose ?? pose,
       action: cue?.action ?? live?.action ?? action, timeline }
   })
-  const images = useGroupFrames(visual, frames, root)
+  const [failures, setFailures] = useState(() => new Map<() => void, string>())
+  const report = useCallback((retry: () => void, reason: string) => {
+    setFailures(previous => {
+      const next = new Map(previous)
+      if (reason) next.set(retry, reason)
+      else next.delete(retry)
+      return next
+    })
+  }, [])
+  const images = useGroupFrames(visual, frames, root, report)
+  const modelReason = [...new Set(failures.values())].join(' ')
+  const idleHint = modelReason ? [hint, '三维显示失败，右键重试'].filter(Boolean).join(' · ') : hint
   const actions = shortcuts(visual.shortcuts)
   const fail = useCallback(() => setError(true), [])
 
@@ -357,7 +368,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         ))}
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
-            message || (failed || error ? '请回主窗口' : hint))))}</div>
+            message || (failed || error ? '请回主窗口' : idleHint))))}</div>
       </div>
       {host && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
@@ -369,6 +380,13 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             }}>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name} · {appNames[visual.runtime ?? app]}</strong>
             <button type="button" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
           </div>
+          {modelReason && <>
+            <strong className="fairy-model-reason">{modelReason}</strong>
+            <button type="button" className="fairy-model-retry" onClick={() => {
+              setPanel(undefined)
+              for (const retry of failures.keys()) retry()
+            }}>重试三维形象</button>
+          </>}
           {actions.map(id => {
             const wake = id === 'sleep' && selectedKind === 'sleep'
             return <button key={id} type="button" className="fairy-action"

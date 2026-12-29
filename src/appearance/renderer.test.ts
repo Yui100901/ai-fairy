@@ -16,7 +16,7 @@ const frame: RenderFrame = {
 function fixture(capabilities: Adapter['capabilities'] = { hit: true, motion: true, audition: true },
   builtin?: Adapter) {
   const events = { frame: vi.fn(), invalidate: vi.fn(), ready: vi.fn(),
-    notice: vi.fn(), audioReady: vi.fn(), terminal: vi.fn() }
+    notice: vi.fn(), modelFailure: vi.fn(), audioReady: vi.fn(), terminal: vi.fn() }
   const contexts: RenderContext[] = []
   const listen = vi.fn()
   const dispose = vi.fn()
@@ -77,10 +77,12 @@ it('rejects stale draws, success, error and audio before drawing or notifying', 
     const draw = vi.fn(() => frame)
     old.publish(draw, true)
     old.notice('stale')
+    old.rejectModel('stale')
     old.audioReady()
     old.fail('stale')
     expect(draw).not.toHaveBeenCalled()
     expect(events.notice).not.toHaveBeenCalledWith('stale')
+    expect(events.modelFailure).not.toHaveBeenCalled()
     expect(events.terminal).not.toHaveBeenCalled()
     expect(events.audioReady).not.toHaveBeenCalled()
     expect(events.ready).toHaveBeenCalledOnce()
@@ -90,6 +92,28 @@ it('rejects stale draws, success, error and audio before drawing or notifying', 
   late(contexts[0]!)
   host.dispose()
   late(contexts[1]!)
+})
+
+it('tracks model failure separately from transient notices until retry, replacement or disposal', () => {
+  const { host, contexts, events } = fixture()
+  host.update(input, view)
+  contexts[0]!.rejectModel('WebGL')
+  contexts[0]!.notice('video')
+  host.visible(false)
+  host.visible(true)
+  host.update({ ...input, action: 'idle' }, view)
+  expect(contexts.at(-1)!.selection.modelFailure).toBe('WebGL')
+  expect(events.modelFailure.mock.calls).toEqual([['WebGL']])
+  host.update({ ...input, revision: 1 }, view)
+  expect(contexts.at(-1)!.selection.modelFailure).toBeUndefined()
+  contexts.at(-1)!.rejectModel('retry failed')
+  host.visible(false)
+  host.update({ ...input, packId: 'b' }, view)
+  expect(events.modelFailure.mock.calls).toEqual([['WebGL'], [''], ['retry failed'], ['']])
+  host.visible(true)
+  contexts.at(-1)!.rejectModel('budget')
+  host.dispose()
+  expect(events.modelFailure.mock.calls.slice(-2)).toEqual([['budget'], ['']])
 })
 
 it('only forwards approved visual controls and degrades optional features without new engines', () => {

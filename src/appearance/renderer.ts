@@ -46,6 +46,7 @@ export interface RenderContext extends Viewport {
   current(): boolean
   publish(draw: () => RenderFrame, force?: boolean): void
   notice(message: string): void
+  rejectModel(reason: string): void
   audioReady(): void
   fail(message: string): void
 }
@@ -75,6 +76,7 @@ interface Events {
   ready?(frame: RenderFrame): void
   frame(frame: RenderFrame, force: boolean): void
   notice?(message: string): void
+  modelFailure?(reason: string): void
   audioReady?(): void
   terminal?(reason: string): void
 }
@@ -103,6 +105,14 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     previous?.abort.abort()
     previous?.player?.dispose()
     events.invalidate()
+  }
+
+  // Ordinary playback notices (including fallback video) can change many
+  // times without changing whether this source needs a model retry.
+  function modelFailure(reason?: string) {
+    if (selection.modelFailure === reason) return
+    selection.modelFailure = reason
+    events.modelFailure?.(reason ?? '')
   }
 
   function standard(action: string | undefined, pose: Pose) {
@@ -146,6 +156,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         modelSettings: kind === 'pack' ? playbackSettings(input) : undefined,
         candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
         notice(message) { if (current()) events.notice?.(message) },
+        rejectModel(reason) { if (current()) modelFailure(reason) },
         audioReady() { if (current() && audition && listening) events.audioReady?.() },
         publish(draw, force = false) {
           if (!current()) return
@@ -187,12 +198,16 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
       const actionChanged = !input || (next.action ?? next.pose) !== (input.action ?? input.pose)
         || next.candidate !== input.candidate || next.plan !== input.plan
-      if (input?.modelSettings?.mode !== next.modelSettings?.mode) selection.modelFailure = undefined
+      // A different quality budget can rescue a failed model. Healthy
+      // scenes still switch quality in place without losing their clock.
+      const retryModel = selection.modelFailure && input &&
+        !!playbackSettings(input)?.lightweight !== !!playbackSettings(next)?.lightweight
+      if (resourceChanged || retryModel || input?.modelSettings?.mode !== next.modelSettings?.mode) modelFailure()
       const changed = resourceChanged || actionChanged || (presentationChanged && !shared)
         || input?.modelSettings !== next.modelSettings || input?.pose !== next.pose
         || input?.appearance !== next.appearance || view?.size !== viewport.size
         || view?.dpr !== viewport.dpr || view?.reduced !== viewport.reduced
-      const canUpdate = !resourceChanged && input?.candidate === next.candidate && input?.plan === next.plan
+      const canUpdate = !resourceChanged && !retryModel && input?.candidate === next.candidate && input?.plan === next.plan
         && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
       input = next
       view = viewport
@@ -203,7 +218,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       })) return
       if (resourceChanged || actionChanged) {
         selection = { history: resourceChanged ? new Map() : selection.history,
-          modelFailure: resourceChanged ? undefined : selection.modelFailure }
+          modelFailure: selection.modelFailure }
       }
       refresh()
     },
@@ -232,6 +247,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       disposed = true
       stop()
       input = undefined
+      modelFailure()
       selection.history.clear()
     },
   }

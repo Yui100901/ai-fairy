@@ -131,6 +131,8 @@
   color: #445469;
   background: #eef2f7;
 }
+.fairy-play-options .fairy-model-reason { overflow-wrap: anywhere; line-height: 16px; }
+.fairy-play-options .fairy-model-retry { grid-column: 1 / -1; }
 .fairy-play-options .fairy-action { color: var(--accent); background: var(--tint); }
 .fairy-play-options > button:last-child:nth-child(even) { grid-column: 1 / -1; }
 .fairy-play-options button:hover, .fairy-play-options button:focus-visible {

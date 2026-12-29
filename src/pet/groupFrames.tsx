@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react'
 import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
 import { Fairy } from '../appearance/Fairy'
 import type { Pose } from '../appearance/actions'
@@ -69,17 +69,26 @@ function channel(id: number) {
 
 type Channel = ReturnType<typeof channel>
 
-function Source({ visual, frame, slot }: { visual: Visual; frame: Frame; slot: Channel }) {
+type ReportFailure = (retry: () => void, reason: string) => void
+
+function Source({ visual, frame, slot, report }: {
+  visual: Visual; frame: Frame; slot: Channel; report?: ReportFailure
+}) {
+  // The retry and revision belong to the player, even when its largest
+  // member changes. Mirrors have no player and cannot register retries.
+  const [revision, retry] = useReducer((value: number) => value + 1, 0)
   const { size, pose, action, expression } = frame
   return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId} modelSettings={visual.modelSettings ?? undefined}
     instanceId={visual.id} target={'desktop/' + slot.id} size={size}
+    revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
     pose={pose} action={action} onPaint={slot.paint} onInvalidate={slot.reset} />
 }
 
 // The key follows the player, not its current button. Moving the largest
 // surface preserves the player's candidate and clock when sizes are equal.
-export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject<HTMLElement | null>) {
+export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject<HTMLElement | null>,
+  report?: ReportFailure) {
   const [hidden, setHidden] = useState<Set<number>>(() => new Set())
   const active = useRef(new Map<string, Channel>())
   const pool = useRef<Channel[]>([])
@@ -121,7 +130,7 @@ export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject
     const key = keys[index]!
     const slot = slots.get(key)!
     if (sources.get(key) === index) {
-      return <Source key={'player-' + slot.id} visual={visual} frame={frame} slot={slot} />
+      return <Source key={'player-' + slot.id} visual={visual} frame={frame} slot={slot} report={report} />
     }
     const { size } = frame
     return <canvas ref={hidden.has(index) ? clear : slot.attach} key={'copy-' + index + '-' + size}
