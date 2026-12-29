@@ -41,7 +41,7 @@ impl Packs {
     }
 
     pub(crate) fn shortcut_item(&self, key: &str) -> Result<super::ActionItem, String> {
-        let (source, action) = super::shortcut_key(key)?;
+        let (source, action) = super::action_reference(key)?;
         let shelf = self.shelf()?;
         let filter = CatalogFilter {
             source_id: Some(source.into()),

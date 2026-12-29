@@ -34,19 +34,28 @@ export function resolveBehavior(local?: Behavior, preset?: Behavior, legacySecon
 export function linePicker() {
   const previous = new Map<Scene, string>()
   const until = new Map<string, number>()
-  return (lines: Line[], scene: Scene, now = Date.now(), random = Math.random) => {
+  function preview(lines: Line[], scene: Scene, now: number, random: () => number) {
     const eligible = lines.filter(line => line.scene === scene && (until.get(line.id) ?? 0) <= now)
     if (!eligible.length) return
     const highest = Math.max(...eligible.map(line => line.priority))
     const tier = eligible.filter(line => line.priority === highest)
     const pool = tier.length > 1 ? tier.filter(line => line.id !== previous.get(scene)) : tier
     const line = weighted(pool, random)
-    if (line) {
-      previous.set(scene, line.id)
-      until.set(line.id, now + line.cooldown * 1000)
-      return line
+    if (!line) return
+    return {
+      line,
+      commit(at: number) {
+        previous.set(scene, line.id)
+        until.set(line.id, at + line.cooldown * 1000)
+      },
     }
   }
+  function pick(lines: Line[], scene: Scene, now = Date.now(), random = Math.random) {
+    const result = preview(lines, scene, now, random)
+    result?.commit(now)
+    return result?.line
+  }
+  return Object.assign(pick, { preview })
 }
 
 // Check the event before reading any library. Commit both cooldowns only
@@ -59,17 +68,30 @@ export function sceneHistory() {
     return rule.enabled && (shown === undefined || now >= shown + rule.cooldown * 1000)
   }
 
-  function choose(lines: Line[], scene: Scene, rule: Effective, now = Date.now(), random = Math.random) {
+  function prepare(lines: Line[], scene: Scene, rule: Effective, now: number, random: () => number) {
     if (!ready(scene, rule, now)) return
     const selected = rule.lineIds
     const candidates = selected ? lines.filter(line => selected.includes(line.id)) : lines
-    const line = pick(candidates, scene, now, random)
+    const ticket = pick.preview(candidates, scene, now, random)
+    const line = ticket?.line
     if (!line && !rule.action) return
-    last.set(scene, now)
     const safe = line?.action && Object.hasOwn(actions, line.action) ? line.action : undefined
-    return { line, message: line?.text ?? '', action: rule.action ?? safe ?? sceneAction[scene] }
+    const choice = { line, message: line?.text ?? '', action: rule.action ?? safe ?? sceneAction[scene] }
+    let done = false
+    function commit(at: number) {
+      if (done || !ready(scene, rule, at)) return
+      done = true
+      last.set(scene, at)
+      ticket?.commit(at)
+      return choice
+    }
+    return { choice, commit }
   }
-  return { ready, choose }
+
+  function choose(lines: Line[], scene: Scene, rule: Effective, now = Date.now(), random = Math.random) {
+    return prepare(lines, scene, rule, now, random)?.commit(now)
+  }
+  return { ready, choose, prepare }
 }
 
 export interface Cue { message: string; action: string; sourceId?: string; round?: number }

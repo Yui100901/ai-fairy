@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { useLineAtoms } from './lineActions'
+import { validReference } from '../runtime/single'
 import type { Pack } from '../wardrobe/Preview'
 import { LineAudio, type AudioProps, type Run } from './LineAudio'
 import { actions, bookId, lookKey, newId, scenes, voiceModes, type Book, type BookSummary,
@@ -47,6 +49,7 @@ export function useLibrary(api: StudioApi | undefined, work: Work, studio: Studi
   const book = draft ?? library
   const lines = book?.lines.filter(line => !filter || line.scene === filter) ?? []
   const line = lines.find(item => item.id === selected) ?? lines[0]
+  const atoms = useLineAtoms(!!api && !!line)
   const loading = !!api && (!catalog || (!!id && !current)) && !issue
   const error = issue || (catalog && missingPack ? '找不到作品形象，请重新选择。' : '') ||
     current?.error || (current && !library && original ? '找不到指定台词库，请重新选择。' : '')
@@ -122,7 +125,7 @@ export function useLibrary(api: StudioApi | undefined, work: Work, studio: Studi
   }
 
   return {
-    packs, books, loading, error, book, draft, library, lines, line, filter, setFilter, setSelected, update, add,
+    packs, books, loading, error, book, draft, library, lines, line, atoms, filter, setFilter, setSelected, update, add,
     reset, switchTo, invalid: draft && check(draft),
     reload: () => { setIssue(''); setCatalog(undefined); setSource(undefined); refresh(n => n + 1) },
     create: () => {
@@ -237,6 +240,12 @@ export function LibraryEditor({ shelf, confirm, ...audio }: AudioProps & { shelf
             onChange={event => update({ action: event.target.value || undefined })}>
             <option value="">场景默认</option>
             {Object.entries(actions).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            {line.action && validReference(line.action) && !shelf.atoms?.has(line.action) &&
+              <option value={line.action}>{shelf.atoms ? '不可用，将用场景默认' : '读取中'} · {line.action}</option>}
+            {shelf.atoms && <optgroup label="动作库单宠原子">
+              {[...shelf.atoms].filter(([id, item]) => item.sourceKind !== 'builtin' || id === line.action)
+                .map(([id, item]) => <option key={id} value={id}>{item.name} · {id}</option>)}
+            </optgroup>}
           </select></label>
           <label>本句语音<select aria-label="本句语音" value={line.voice}
             onChange={event => update({ voice: event.target.value as Line['voice'] })}>

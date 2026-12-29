@@ -165,6 +165,39 @@ it('sends a scripted dialogue to one free member without recursively drawing or 
   bus.close()
 })
 
+it('does not spend sentence cooldown on a cancelled atom and honours the explicit behaviour action first', async () => {
+  const { pet, line, options, loadBook } = fixture()
+  const single = { ...tea, beats: [tea.beats[0]!] }
+  const resolve = vi.fn<() => Promise<SingleSequence>>(async () => single)
+  let complete!: (value: SingleSequence) => void
+  resolve.mockImplementationOnce(() => new Promise(done => { complete = done }))
+  loadBook.mockResolvedValue({ ...library, lines: [phrase('head', { cooldown: 60, action: 'tea/tea:pick' })] })
+  const setup = renderHook(({ blocked, explicit }) => useSingleScene({
+    api: options.api, speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
+    lineAction: resolve,
+  }, { pet, open: false, blocked, libraryId: library.id,
+    preset: explicit ? { events: { head: { action: 'done' } } } : undefined }),
+  { initialProps: { blocked: false, explicit: false } })
+  const head = () => act(async () => { setup.result.current.trigger('head') })
+  await head()
+  expect(resolve).toHaveBeenCalledOnce()
+  setup.rerender({ blocked: true, explicit: false })
+  await act(async () => complete(single))
+  expect(line).not.toHaveBeenCalled()
+  setup.rerender({ blocked: false, explicit: false })
+  await head()
+  expect(setup.result.current.cue).toMatchObject({ action: 'tea:pick', sourceId: 'tea', message: 'head 台词' })
+  expect(line).toHaveBeenCalledOnce()
+  await head()
+  expect(line).toHaveBeenCalledOnce()
+  await advance(60_000)
+  setup.rerender({ blocked: false, explicit: true })
+  await head()
+  expect(setup.result.current.cue).toEqual({ action: 'done', message: 'head 台词' })
+  expect(resolve).toHaveBeenCalledTimes(2)
+  expect(line).toHaveBeenCalledTimes(2)
+})
+
 it('weights only the highest eligible tier, skips repeats, and falls through during cooldown', () => {
   const pick = linePicker()
   const a = phrase('head', { id: 'a', cooldown: 3 })

@@ -11,6 +11,10 @@ fn closed_schema_checks_identifiers_fields_ranges_links_and_duplicate_keys() {
     let good = json!({"name":"见面","lines":[line()]});
     write(dir, &good);
     assert!(Source::open(dir, 0).is_ok());
+    let mut named = good.clone();
+    named["lines"][0]["action"] = json!("library/picnic:bite");
+    write(dir, &named);
+    assert!(Source::open(dir, 0).is_ok());
     for (key, value) in [
         ("schemaVersion", json!(2)),
         ("schemaVersion", json!(1.0)),
@@ -38,6 +42,9 @@ fn closed_schema_checks_identifiers_fields_ranges_links_and_duplicate_keys() {
         ("text", json!("https://example.invalid")),
         ("text", json!("javascript:foo")),
         ("action", json!("launch")),
+        ("action", json!("../../images/picnic:bite")),
+        ("action", json!("library/picnic:bite/extra")),
+        ("action", json!("library/picnic:Bad")),
         ("action", Value::Null),
         ("priority", json!(101)),
         ("priority", json!(-1)),
