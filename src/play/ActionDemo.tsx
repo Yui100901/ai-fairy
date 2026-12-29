@@ -8,6 +8,8 @@ import { petLabel, type Profile } from '../profiles/model'
 import { actionPose, type Cue } from '../studio/scenes'
 import { useStill } from './Playroom'
 import type { usePaper } from './Paper'
+import { mailScore, starMail, type Score } from './score'
+import { ScorePreview } from './ScorePreview'
 import './demo.css'
 
 const limit = 3
@@ -51,6 +53,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   disabled, unavailable, reduced, preview, open, children }: Props) {
   const { cast, toggle } = selection
   const [take, perform] = useState<Take>()
+  const [score, stage] = useState<Score>()
   const [turn, advance] = useState(0)
   const [pose, select] = useState<Action>('happy')
   const still = useStill(reduced)
@@ -61,7 +64,8 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const playing = !!paper.ball
   const ready = !locked && !playing && !unavailable && !take
   const identity = JSON.stringify(cast.map(p => [p.id, p.generation, p.packId, p.appearance]))
-  useLayoutEffect(() => { perform(undefined) }, [identity, disabled, playing])
+  useLayoutEffect(() => { perform(undefined); stage(undefined) }, [identity, disabled, playing])
+  useLayoutEffect(() => { if (unavailable) stage(undefined) }, [unavailable])
   useEffect(() => {
     if (!take) return
     const stop = () => perform(undefined)
@@ -161,6 +165,14 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
           onClick={() => run({ ...describe({ action: 'work-failed' }), partner: { action: 'buddy-comfort' } })}>安慰</button>
         <button type="button" aria-haspopup="dialog" disabled={!ready || count < 2} onClick={() => open('gather')}>叫大家过来</button>
       </div>
+      <div className="demo-row" role="group" aria-label="星邮局">
+        <strong>星邮局</strong>
+        {starMail.composites.filter(action => action.slots === count).map(action =>
+          <button key={action.id} type="button" aria-haspopup="dialog" disabled={!ready}
+            onClick={() => stage(mailScore(action, cast.map(pet => !!pet.packId)))}>{action.name}</button>)}
+      </div>
+      {score && score.actions.length === count &&
+        <ScorePreview cast={cast} score={score} still={still} close={() => stage(undefined)} />}
       <p>{disabled ? '请等待当前操作结束，或检查勿扰和互动暂停设置。'
         : !count ? '先选择一至三只出场精灵。' : asleep ? '先叫醒打盹的精灵，再一起玩。'
         : unavailable || take ? '等选中的精灵都空闲后，就能开始互动。'
