@@ -46,7 +46,7 @@ pub enum Target {
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum GroupEdit {
     Compose { count: usize, mode: Activity },
-    Scale { target: Target, percent: u8 },
+    Scale { target: Target, percent: u16 },
 }
 
 fn copy_count(count: usize) -> Result<usize, String> {
@@ -57,8 +57,8 @@ fn copy_count(count: usize) -> Result<usize, String> {
 }
 
 pub(super) fn check_scale(scale: f64) -> Result<(), String> {
-    if !(0.75..=1.5).contains(&scale) || scale != (scale * 20.0).round() / 20.0 {
-        return Err("精灵大小须在 75% 至 150% 之间，每次调整 5%".into());
+    if !(0.5..=5.0).contains(&scale) || scale != (scale * 20.0).round() / 20.0 {
+        return Err("精灵大小须在 50% 至 500% 之间，每次调整 5%".into());
     }
     Ok(())
 }

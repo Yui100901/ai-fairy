@@ -3,14 +3,17 @@ import type { Visual } from '../profiles/model'
 // The native window picks the smallest grid that will fit the work area.
 // Refit from its actual CSS viewport so rounding, DPI and a compositor's
 // size constraints cannot push a member beyond the window.
-export function groupLayout(visual: Visual, width = 1024, height = 768) {
+export function groupLayout(visual: Visual, width = 1024, height = 856) {
   const sizes = [visual.scale, ...(visual.group?.copies ?? [])].map(scale => Math.round(164 * scale))
   const edge = Math.max(...sizes)
-  if (sizes.length === 1) {
-    const width = Math.max(160, Math.round(176 * visual.scale))
-    return { width, height: edge + 36, members: [{ left: Math.floor((width - edge) / 2), top: 0, size: edge }] }
-  }
   const available = Math.max(1, height - 36)
+  if (sizes.length === 1) {
+    // Use the actual WebView bounds, which can be smaller than the saved
+    // scale on a high-DPI display or while the window is being resized.
+    const frame = Math.max(1, Math.min(Math.floor(width), Math.max(160, Math.round(176 * visual.scale))))
+    const size = Math.min(edge, frame, Math.floor(available))
+    return { width: frame, height: size + 36, members: [{ left: Math.floor((frame - size) / 2), top: 0, size }] }
+  }
   let columns = 1
   let cell = 0
   let cost = Infinity

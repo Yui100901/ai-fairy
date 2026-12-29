@@ -48,3 +48,28 @@ it('combines and clips transparent spans after scaling without capturing gaps', 
   } as unknown as HTMLElement)
   expect(rows).toEqual([[0, 1, 2, 4, 7, 11], []])
 })
+
+it('fits a single pet to the current window without changing the selected 50–500% scale', () => {
+  const tiny = groupLayout({ ...original, scale: 0.5 })
+  expect(tiny).toEqual({ width: 160, height: 118, members: [{ left: 39, top: 0, size: 82 }] })
+  const large = { ...original, scale: 5 }
+  const full = { width: 880, height: 856, members: [{ left: 30, top: 0, size: 820 }] }
+  expect(groupLayout(large)).toEqual(full)
+  expect(groupLayout(large, 683, 672)).toEqual({
+    width: 683, height: 672, members: [{ left: 23, top: 0, size: 636 }],
+  })
+  expect(groupLayout(large, 124, 260).members[0]).toEqual({ left: 0, top: 0, size: 124 })
+  expect(groupLayout(large, 880, 856)).toEqual(full)
+})
+
+it('matches the native grid at both limits and leaves room for the status strip', () => {
+  const small = groupLayout({ ...pair, scale: 0.5, group: { mode: 'sync', copies: [0.5] } })
+  expect([small.width, small.height]).toEqual([180, 126])
+  const mixed = groupLayout({ ...pair, scale: 0.5, group: { mode: 'free', copies: [1, 5] } })
+  expect([mixed.width, mixed.height]).toEqual([820, 856])
+  expect(mixed.members.map(m => m.size)).toEqual([41, 81, 406])
+  for (const { left, top, size } of mixed.members) {
+    expect(left + size).toBeLessThanOrEqual(mixed.width)
+    expect(top + size).toBeLessThanOrEqual(mixed.height - 36)
+  }
+})

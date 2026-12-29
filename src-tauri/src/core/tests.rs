@@ -125,6 +125,8 @@ fn unsupported_fields_or_invalid_values_never_change_a_valid_config() {
         json!({"name":"1234567890123"}),
         json!({"name":"a\nb"}),
         json!({"voice":"a".repeat(49)}),
+        json!({"scale":0.45}),
+        json!({"scale":5.05}),
         json!({"scale":0.74}),
         json!({"scale":0.76}),
         json!({"scale":1.51}),
@@ -596,6 +598,42 @@ fn copies_survive_look_changes_and_preserve_original_identity_until_cancelled() 
 }
 
 #[test]
+fn extended_sizes_round_trip_without_persisting_copies_or_rounding_old_profiles() {
+    use PetId::Codex;
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let mut doc = serde_json::to_value(Config::default()).unwrap();
+    doc["pets"][1]["scale"] = json!(1.23);
+    fs::write(
+        root.join("profiles.json"),
+        serde_json::to_vec(&doc).unwrap(),
+    )
+    .unwrap();
+
+    let mut store = Store::open(root.into());
+    change(&mut store, Codex, 0, json!({"scale":0.5})).unwrap();
+    assert_eq!(Profiles::open(root.into()).group_scales("codex"), [0.5]);
+    group_edit(
+        &mut store,
+        Codex,
+        1,
+        json!({"type":"compose","count":2,"mode":"sync"}),
+    )
+    .unwrap();
+    let resize =
+        |target: usize, percent: u16| json!({"type":"scale","target":target,"percent":percent});
+    group_edit(&mut store, Codex, 2, resize(1, 500)).unwrap();
+    assert_eq!(store.snapshot.groups[&Codex].copies, [5.0]);
+    assert_eq!(store.snapshot.config.pet(Codex).scale, 0.5);
+    group_edit(&mut store, Codex, 3, resize(1, 100)).unwrap();
+    group_edit(&mut store, Codex, 4, resize(0, 500)).unwrap();
+    assert_eq!(store.snapshot.groups[&Codex].copies, [1.0]);
+    let reopened = Profiles::open(root.into());
+    assert_eq!(reopened.group_scales("codex"), [5.0]);
+    assert_eq!(reopened.group_scales("antigravity"), [1.23]);
+}
+
+#[test]
 fn size_scopes_update_only_targeted_members_and_persist_originals_together() {
     use PetId::{Antigravity, Codex, Dsh};
     let dir = tempdir().unwrap();
@@ -614,13 +652,13 @@ fn size_scopes_update_only_targeted_members_and_persist_originals_together() {
     .unwrap();
     assert_eq!(store.snapshot.groups[&Codex].copies, [1.0]);
     assert_eq!(store.snapshot.config.pet(Codex).scale, 1.5);
-    let group = json!({"type":"scale","target":"group","percent":75});
+    let group = json!({"type":"scale","target":"group","percent":50});
     assert_eq!(group_edit(&mut store, Codex, 2, group).unwrap(), [Codex]);
-    assert_eq!(store.snapshot.groups[&Codex].copies, [0.75]);
-    assert_eq!(store.snapshot.config.pet(Codex).scale, 0.75);
+    assert_eq!(store.snapshot.groups[&Codex].copies, [0.5]);
+    assert_eq!(store.snapshot.config.pet(Codex).scale, 0.5);
     assert_eq!(store.snapshot.config.pet(Antigravity).scale, 1.0);
     let pair_on_disk = fs::read(dir.path().join("profiles.json")).unwrap();
-    let all = json!({"type":"scale","target":"all","percent":145});
+    let all = json!({"type":"scale","target":"all","percent":500});
     assert_eq!(
         group_edit(&mut store, Antigravity, 0, all).unwrap(),
         [Codex, Antigravity]
@@ -633,10 +671,10 @@ fn size_scopes_update_only_targeted_members_and_persist_originals_together() {
     assert_eq!(store.snapshot.config.pet(Codex).generation, 1);
     assert_eq!(store.snapshot.config.pet(Antigravity).revision, 1);
     drop(store);
-    assert_eq!(profiles.group_scales("codex"), [1.45, 1.45]);
+    assert_eq!(profiles.group_scales("codex"), [5.0, 5.0]);
     let reopened = Profiles::open(dir.path().into());
-    assert_eq!(reopened.group_scales("codex"), [1.45]);
-    assert_eq!(reopened.group_scales("antigravity"), [1.45]);
+    assert_eq!(reopened.group_scales("codex"), [5.0]);
+    assert_eq!(reopened.group_scales("antigravity"), [5.0]);
 }
 
 #[test]
@@ -663,6 +701,9 @@ fn invalid_edits_and_failed_batch_save_leave_every_group_intact() {
         json!({"type":"compose","mode":"free","count":2,"runtime":"codex"}),
         json!({"type":"scale","target":2,"percent":100}),
         json!({"type":"scale","target":-1,"percent":100}),
+        json!({"type":"scale","target":"group","percent":45}),
+        json!({"type":"scale","target":"all","percent":505}),
+        json!({"type":"scale","target":"group","percent":499}),
         json!({"type":"scale","target":"group","percent":151}),
         json!({"type":"scale","target":"all","percent":74}),
         json!({"type":"scale","target":1,"percent":82}),

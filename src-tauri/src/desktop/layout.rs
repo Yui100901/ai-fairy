@@ -21,12 +21,9 @@ fn dimensions(scale: f64) -> LogicalSize<f64> {
 
 // Keep one bounded hit map per window, regardless of how many copies share it.
 pub(super) const MAX_WIDTH: u16 = 1024;
-pub(super) const MAX_HEIGHT: u16 = 768;
+pub(super) const MAX_HEIGHT: u16 = 856; // 164 × 500% plus the 36px status strip.
 
 fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64> {
-    if let [single] = scales {
-        return dimensions(*single);
-    }
     let width = f64::from(MAX_WIDTH);
     let height = f64::from(MAX_HEIGHT);
     let (width, height) = area.map_or((width, height), |a| {
@@ -38,7 +35,17 @@ fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64> {
         };
         (fit(a.size.width, width), fit(a.size.height, height))
     });
-    let edge = (164. * scales.iter().copied().fold(0.75, f64::max)).round() + 8.;
+    if let [single] = scales {
+        // Keep the status strip at its natural height and fit the character
+        // uniformly. Never write this monitor-specific size to the profile.
+        let scale = single.min(width / 176.).min((height - 36.) / 164.);
+        let size = dimensions(scale.max(0.));
+        return LogicalSize::new(
+            size.width.min(width).max(1.),
+            size.height.min(height).max(1.),
+        );
+    }
+    let edge = (164. * scales.iter().copied().fold(0.5, f64::max)).round() + 8.;
     // Same cell pitch as groupLayout.ts. Reflow first, then reduce every
     // member proportionally only when its requested size cannot fit.
     let count = scales.len();
@@ -64,11 +71,11 @@ fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64> {
 pub(super) fn size(app: &AppHandle, pet: &Pet) -> LogicalSize<f64> {
     let profiles = app.state::<Profiles>();
     let scales = profiles.group_scales(pet.id.as_str());
-    if let [single] = scales.as_slice() {
-        return dimensions(*single);
-    }
+    // Before first show the OS may report a temporary creation monitor.
+    // Use the saved destination until the window has actually been placed.
     let current = app
         .get_webview_window(&pet.label)
+        .filter(|w| w.is_visible().unwrap_or(false))
         .and_then(|w| w.current_monitor().ok().flatten());
     let saved = || {
         let name = profiles.position(pet.id.as_str())?.monitor;
@@ -87,7 +94,15 @@ pub(super) fn size(app: &AppHandle, pet: &Pet) -> LogicalSize<f64> {
                 .as_ref()
                 .map(Area::from)
                 .filter(Area::usable)
-        });
+        })
+        .or_else(|| {
+            app.primary_monitor()
+                .ok()
+                .flatten()
+                .as_ref()
+                .map(Area::from)
+        })
+        .filter(Area::usable);
     grid_size(&scales, area.as_ref())
 }
 
@@ -525,10 +540,10 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
             let pet = &owner;
             match live_area(&target) {
                 Ok(Some(area)) => {
-                    // Refit a group after a cross-monitor move or work-area
-                    // change. Leave ordinary single-pet sizing untouched.
+                    // Refit singles and groups on a smaller display and
+                    // restore the requested size when space opens up again.
                     let scales = target.state::<Profiles>().group_scales(pet.id.as_str());
-                    if scales.len() > 1 {
+                    if !scales.is_empty() {
                         let desired = grid_size(&scales, Some(&area));
                         let expected = desired.to_physical::<u32>(area.scale);
                         if target.inner_size().is_ok_and(|actual| {
@@ -562,6 +577,41 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_size_tracks_the_work_area_without_losing_the_requested_scale() {
+        let mut area = left_screen();
+        area.scale = 1.;
+        let scales = [5.];
+        let full = LogicalSize::new(880., 856.);
+        assert_eq!(grid_size(&[0.5], Some(&area)), LogicalSize::new(160., 118.));
+        assert_eq!(grid_size(&scales, None), full);
+        assert_eq!(grid_size(&scales, Some(&area)), full);
+
+        area.scale = 1.5;
+        let compact = grid_size(&scales, Some(&area));
+        assert_eq!(compact, LogicalSize::new(683., 672.));
+        let saved = area.logical(PhysicalPosition::new(-2, 950));
+        let point = area.restore(compact, &saved);
+        let pixels = compact.to_physical::<u32>(area.scale);
+        assert!(point.x + pixels.width as i32 <= 0);
+        assert!(point.y + pixels.height as i32 <= 980);
+
+        area.size = PhysicalSize::new(600, 1080);
+        assert_eq!(grid_size(&scales, Some(&area)), dimensions(2.));
+        area.size = PhysicalSize::new(2880, 1620);
+        assert_eq!(grid_size(&scales, Some(&area)), full);
+    }
+
+    #[test]
+    fn group_size_uses_the_full_range_and_stays_inside_hit_map_bounds() {
+        let small = grid_size(&[0.5, 0.5], None);
+        assert_eq!(small, LogicalSize::new(180., 126.));
+        let mixed = grid_size(&[0.5, 1., 5.], None);
+        assert_eq!(mixed, LogicalSize::new(820., 856.));
+        assert!(mixed.width <= f64::from(MAX_WIDTH));
+        assert!(mixed.height <= f64::from(MAX_HEIGHT));
+    }
 
     #[test]
     fn group_size_preserves_individual_scales_and_reflows_on_narrow_screens() {

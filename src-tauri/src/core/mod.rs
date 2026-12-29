@@ -274,8 +274,10 @@ impl Profile {
         if !valid_text(&self.voice, 48) {
             return Err("音色名称最长 48 个字符".into());
         }
+        // Existing profiles allowed arbitrary fractions in the old range.
+        // Preserve those on read and unrelated edits. New writes always step by 5%.
         if !(0.75..=1.5).contains(&self.scale) {
-            return Err("精灵缩放范围为 75% 到 150%".into());
+            groups::check_scale(self.scale)?;
         }
         if self.position.as_ref().is_some_and(|p| {
             !valid_text(&p.monitor, 255)

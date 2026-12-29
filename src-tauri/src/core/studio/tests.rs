@@ -87,8 +87,10 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     .unwrap();
     assert_eq!(p.default_book("antigravity").unwrap(), first);
     let mut w = work("a");
+    w["scale"] = json!(0.5);
     edit(1, json!({"type":"save","work":w})).unwrap();
     w["id"] = json!("b");
+    w["scale"] = json!(5.0);
     w["dialogue"]["libraryId"] = json!(second);
     let saved = edit(2, json!({"type":"save","work":w})).unwrap();
     assert_eq!(saved.config.pets, old.config.pets);
@@ -110,7 +112,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
         expected.previous_look.as_ref().unwrap().appearance,
         Provider::Codex
     );
-    assert_eq!(p.group_scales("codex"), [1.2, 1.]);
+    assert_eq!(p.group_scales("codex"), [5.0, 1.]);
     w["name"] = json!("已改名");
     w["appearance"] = json!("codex");
     w["dialogue"]["libraryId"] = json!(first);
@@ -137,6 +139,7 @@ fn copy_share_apply_and_edit_preserve_identity_copies_and_active_snapshot() {
     )
     .unwrap();
     assert!(!p.book_referenced(&second));
+    assert_eq!(p.group_scales("codex"), [0.5, 1.]);
     edit(7, json!({"type":"default","key":"antigravity"})).unwrap();
     assert!(!p.book_referenced(&first));
     assert_eq!(p.default_book("antigravity"), None);
@@ -153,6 +156,8 @@ fn malformed_dangling_or_readonly_changes_never_publish() {
         ("name", json!(" ")),
         ("id", json!("../no")),
         ("scale", json!(1.21)),
+        ("scale", json!(0.45)),
+        ("scale", json!(5.05)),
         ("shortcuts", json!(["head", "head"])),
         ("packId", json!(missing)),
         ("grant", json!({})),
