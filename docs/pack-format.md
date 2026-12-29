@@ -58,22 +58,21 @@ node scripts/generate-test-pack.mjs --behavior
 
 ### v3 自定义动作
 
-在上面的主清单中设置 `"schemaVersion": 3`，再按需加上 `"actionLibrary": "actions.json"` 和 `"actionBindings": "bindings.json"`。两个模块都可以省略，路径相对于主清单。动作库按[动作协议](action-protocol.md)编写。使用[内存样例](../schemas/ai-fairy-actions-v1.sample.json)时，先将它保存为 `actions.json`。以下绑定引用形象文件中另行声明的 `cookie` 精灵图，要求至少 24 帧、每秒 20 帧。即使只有此处使用该图，安装和导出也会保留它。
+在上面的主清单中设置 `"schemaVersion": 3`，再按需加上 `"actionLibrary": "actions.json"` 和 `"actionBindings": "bindings.json"`。两个模块都可以省略，路径相对于主清单。动作库按[动作协议](action-protocol.md)编写。绑定用原子动作的完整 ID 作键。只在绑定中引用的精灵图也会随角色安装和导出。
 
-```json
-{
-  "picnic:bite": [
-    {
-      "asset": "cookie",
-      "firstFrame": 0,
-      "lastFrame": 23,
-      "mode": "hold",
-      "weight": 2,
-      "markers": [{"id": "release", "atMs": 400, "x": 0.8, "y": 0.5}]
-    }
-  ]
-}
-```
+#### 试装野餐伙伴
+
+在空文件夹放入[主清单](../schemas/picnic/manifest.json)与[动作库](../schemas/picnic/actions.json)，再从下表任选一行，将该行的两个 JSON 文件和所需媒体放入同一文件夹。四份 JSON 应直接并排放置。每个形象各用一个文件夹。
+
+| 形象 | appearance.json | bindings.json | 需准备的本地素材 |
+| --- | --- | --- | --- |
+| 精灵图 | [二维形象](../schemas/picnic/2d/appearance.json) | [帧与坐标](../schemas/picnic/2d/bindings.json) | 在仓库根目录运行 `node scripts/generate-test-pack.mjs`，只从输出目录复制 `portrait.png` 和 `sheet.png`。示例用 4 列 3 行、每帧 256 像素见方、每秒 12 帧的弹跳图验证动作切换 |
+| GLB | [模型声明](../schemas/picnic/glb/appearance.json) | [片段与节点](../schemas/picnic/glb/bindings.json) | 自制或获准使用的 `actor.glb`，片段 0 至少 1.3 秒，当前场景中只有一个叫 `hand` 的节点 |
+| VRM | [模型声明](../schemas/picnic/vrm/appearance.json) | [片段与骨骼](../schemas/picnic/vrm/bindings.json) | 自制或获准使用的 `actor.vrm`，VRM 1.0，含至少 1.3 秒的片段 0 和 `rightHand` 人形骨骼 |
+
+在「本地形象」选这个目录的 `manifest.json`，确认安装，给精灵保存新形象。在小屋选对应来源的「单宠点心」试演。每份安装副本有自己的来源编号，精灵设置和快捷入口按编号区分。想让三种形象共用同一来源，可[单独导入动作库](action-catalog.md#用同一份配置核对小屋和桌面)。
+
+示例的 `picnic:bite` 时长 1200 毫秒。动作标记 `release` 和 `catch` 位于第 400 和 800 毫秒。二维绑定把它们对齐到原图的第 333、667 毫秒，模型绑定则从原片段第 100 毫秒开始，两个接点位于第 500、900 毫秒。替换图片或模型后，请按实际尺寸、片段长度和可用节点一起改绑定。没有动画的模型无法使用片段 0。
 
 每个动作可选 1 至 16 个候选。每项二选一，`asset` 引用声明的二维素材键，`clip` 是本模型从 0 开始的动画索引。权重为 1 至 1000 的整数，默认 1。模式可用 `once`、`loop`、`hold`，默认 `once`。帧范围包括首尾帧，视频和模型按 `inMs` 含起点、`outMs` 不含终点裁剪。标记以原素材毫秒计时，最多 64 个且时间严格递增。精灵图的接点坐标均为 0 到 1，模型使用 `node` 或 VRM 的 `bone`。静图和视频没有精确接点。
 

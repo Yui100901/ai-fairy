@@ -1,0 +1,10 @@
+{
+  "picnic:bite": [{
+    "clip": 0, "inMs": 100, "outMs": 1300,
+    "mode": "hold", "weight": 1,
+    "markers": [
+      { "id": "release", "atMs": 500, "bone": "rightHand" },
+      { "id": "catch", "atMs": 900, "bone": "rightHand" }
+    ]
+  }]
+}
