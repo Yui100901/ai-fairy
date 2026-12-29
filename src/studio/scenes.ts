@@ -1,3 +1,4 @@
+import type { SingleProp } from '../runtime/single'
 import { weighted } from '../runtime/opportunity'
 import { openChannel } from '../runtime/channel'
 export { actionPose } from '../appearance/actions'
@@ -94,7 +95,7 @@ export function sceneHistory() {
   return { ready, choose, prepare }
 }
 
-export interface Cue { message: string; action: string; sourceId?: string; round?: number }
+export interface Cue { message: string; action: string; sourceId?: string; round?: number; prop?: SingleProp }
 export interface WindowCue extends Cue { member: number; expires: number }
 
 // Only local gestures and presentation data cross this boundary. A gesture

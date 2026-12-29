@@ -45,9 +45,14 @@ it('keeps the cookie on stage and plays the same snack through both single-pet e
   for (const entry of ['shortcut', 'rule'] as const) {
     const plan = await prepareSingle(item, pet, entry, false, async () => bite.id)
     expect(plan).toMatchObject({ actionId: snack.id, duration: stage.duration, substitute: false,
-      beats: [{ at: 0, action: bite.id, message: '好香呀！' }] })
+      beats: [{ at: 0, action: bite.id, message: '好香呀！', prop: { kind: 'cookie', at: 0, duration: 1200 } }] })
   }
-  snack.segments[0]!.steps.find(s => s.kind === 'prop')!.optional = false
+  const prop = snack.segments[0]!.steps.find(s => s.kind === 'prop')!
+  prop.optional = false
+  const required = await prepareSingle(item, pet, 'rule', false, async () => bite.id)
+  expect(required.beats[0]?.prop?.kind).toBe('cookie')
+  // Unowned props are handoffs between actors and still require a stage.
+  delete prop.slot
   await expect(prepareSingle(item, pet, 'rule', false, async () => bite.id)).rejects.toThrow('舞台能力')
   const duo = addGroup(library, 'duet', bite.id)
   expect(duo.segments[0]!.steps.filter(s => s.kind === 'prop').every(s => !s.optional)).toBe(true)
