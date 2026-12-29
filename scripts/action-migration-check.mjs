@@ -31,7 +31,7 @@ const duetAtoms = atoms.filter(atom => atom.id.startsWith('duet:'))
 expect(coreAtoms.length === 15, '标准动作应为 15 个，实际为 ' + coreAtoms.length)
 expect(duetAtoms.length === 26, '专属动作应为 26 个，实际为 ' + duetAtoms.length)
 
-const actionNames = [...actionsSource.matchAll(/^\\s{2}([a-z]+):/gm)].map(match => match[1])
+const actionNames = [...actionsSource.matchAll(/^\s{2}([a-z]+):/gm)].map(match => match[1])
 expect(actionNames.length === 15, 'actions.ts 标准入口应为 15 个，实际为 ' + actionNames.length)
 unique(actionNames, '标准入口')
 for (const name of actionNames) expect(atomIds.has('core:' + name), '标准入口缺少 builtin 原子：' + name)
@@ -73,7 +73,7 @@ for (const composite of composites) {
 }
 unique(compositeIds, '社交场景 ID')
 
-const storyMatches = [...storiesSource.matchAll(/\\['[^']+',\\s*'([^']+)',\\s*'([^']+)'/g)]
+const storyMatches = [...storiesSource.matchAll(/\['[^']+',\s*'([^']+)',\s*'([^']+)'/g)]
 expect(storyMatches.length === 16, 'duets.ts 剧目应为 16 个，实际为 ' + storyMatches.length)
 for (const [, left, right] of storyMatches) {
   expect(duetKeys.includes(left), '剧目引用未知动作：' + left)
