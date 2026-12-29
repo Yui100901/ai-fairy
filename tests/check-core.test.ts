@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { devNull, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -9,17 +9,19 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 const guard = fileURLToPath(new URL('../scripts/check-core.mjs', import.meta.url))
 // Hooks can inherit the caller's Git index. Keep every command, including the
 // guard's child processes, inside the disposable repository.
-const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: devNull,
-}
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))
 
 describe('source-only Git index', () => {
   let cwd: string
+  let env: NodeJS.ProcessEnv
 
   beforeEach(() => {
-    cwd = mkdtempSync(join(tmpdir(), 'ai-fairy-index-'))
+    // Windows Git does not treat the `NUL` device as an empty global config.
+    // Keep a real empty file inside the disposable repository instead.
+    cwd = mkdtempSync(join(tmpdir(), 'ai-fairy-index-中文-'))
+    const globalConfig = join(cwd, 'empty-git-config')
+    writeFileSync(globalConfig, '')
+    env = { ...baseEnv, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig }
     execFileSync('git', ['init', '-q'], { cwd, env })
     writeFileSync(join(cwd, '.gitignore'), '*.png\nassets/\n')
   })
