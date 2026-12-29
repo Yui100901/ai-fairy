@@ -1,5 +1,6 @@
 mod input;
 mod layout;
+pub(crate) mod motion;
 mod platform;
 mod registry;
 #[cfg(not(target_os = "linux"))]
@@ -44,6 +45,7 @@ fn unregister(app: &AppHandle, label: &str) {
     app.state::<Registry>().remove(label);
     app.state::<Platform>().remove(label);
     input::clear(app, label);
+    motion::forget(app, label);
 }
 
 // Called under the desktop gate after a successful profile commit. Disable
@@ -78,6 +80,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(Registry::default());
     app.manage(Platform::startup());
     app.manage(input::Masks::default());
+    app.manage(motion::State::default());
     // Tray availability must never determine whether the app can start or quit.
     #[cfg(not(target_os = "linux"))]
     if tray::install(app).is_err() {
@@ -112,6 +115,7 @@ pub fn desktop_status(window: WebviewWindow) -> Result<platform::Status, String>
 #[serde(rename_all = "camelCase")]
 pub enum PetControl {
     Settings,
+    Home,
     Recall,
 }
 
@@ -128,7 +132,9 @@ pub async fn pet_control(
     let app = window.app_handle();
     match action {
         PetControl::Settings => crate::follow::activate(app),
+        PetControl::Home => motion::home(app, &pet.label),
         PetControl::Recall => {
+            motion::forget(app, &pet.label);
             input::interact(&window, false)?;
             layout::place(&window, &pet, None);
             if platform::compatible(app, window.label()) {
@@ -148,6 +154,7 @@ pub fn set_pet_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> Result<(),
 #[tauri::command]
 pub fn set_pet_interaction(window: WebviewWindow, active: bool) -> Result<(), String> {
     pet_window(&window)?;
+    motion::interaction(&window, active);
     input::interact(&window, active)
 }
 
@@ -323,6 +330,7 @@ fn recall(app: &AppHandle) -> tauri::Result<()> {
         |label| app.get_webview_window(label),
         |view| Ok(view.is_visible()? || view.is_minimized().unwrap_or(false)),
         |slot, view| {
+            motion::forget(app, view.label());
             let interaction = input::interact(view, false).map_err(std::io::Error::other);
             if view.is_minimized().unwrap_or(false) {
                 view.unminimize()?;
@@ -476,7 +484,7 @@ mod tests {
 
     #[test]
     fn pet_controls_accept_only_fixed_local_actions() {
-        for action in ["settings", "recall"] {
+        for action in ["settings", "recall", "home"] {
             assert!(serde_json::from_value::<PetControl>(action.into()).is_ok());
         }
         for action in ["open", "hide", "quit", "pet-codex", "main", ""] {
