@@ -11,7 +11,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  # Re-running an older PR commit must not cancel the current head.
+  # Keep the original group for main and manual packaging.
+  group: desktop-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && (github.run_attempt == '1' && '-current' || format('-retry-{0}', github.run_id)) || '' }}
   cancel-in-progress: true
 
 jobs:
