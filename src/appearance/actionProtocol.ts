@@ -4,12 +4,20 @@ export const ACTION_ID = /^[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$/
 export const LEGACY_ACTION_ALIASES: Readonly<Record<string, ActionId>> = Object.freeze({
   idle: 'core:idle', happy: 'core:happy', tired: 'core:tired', sleep: 'core:sleep', listening: 'core:listening',
   thinking: 'core:thinking', talking: 'core:talking', touched: 'core:touched', moving: 'core:moving',
-  dragging: 'core:dragging', playing: 'core:playing', done: 'core:done', restored: 'core:restored',
+  dragging: 'core:dragging', playing: 'core:playing', low: 'core:low', empty: 'core:empty', done: 'core:done', restored: 'core:restored',
   'duet-give': 'duet:give', 'duet-open': 'duet:open', 'duet-photo': 'duet:photo', 'duet-wave': 'duet:wave',
   'duet-rain': 'duet:rain', 'duet-umbrella': 'duet:umbrella', 'duet-snack': 'duet:snack',
   'duet-startle': 'duet:startle', 'duet-fold': 'duet:fold', 'duet-launch': 'duet:launch',
-  'duet-dinner': 'duet:dinner', 'duet-party': 'duet:party',
+  'duet-grind': 'duet:grind', 'duet-smell': 'duet:smell', 'duet-light': 'duet:light',
+  'duet-yawn': 'duet:yawn', 'duet-doze': 'duet:doze', 'duet-bubbles': 'duet:bubbles',
+  'duet-cube': 'duet:cube', 'duet-violin': 'duet:violin', 'duet-beat': 'duet:beat',
+  'duet-dinner': 'duet:dinner', 'duet-flower': 'duet:flower', 'duet-shy': 'duet:shy',
+  'duet-work': 'duet:work', 'duet-stretch': 'duet:stretch', 'duet-party': 'duet:party',
+  'duet-lantern': 'duet:lantern',
 })
+
+export const ACTION_OPERATIONS = ['catalog.query', 'action.inspect', 'session.start', 'session.ack', 'session.control', 'library.validate', 'library.publish', 'binding.patch', 'rule.patch'] as const
+export type ActionOperation = typeof ACTION_OPERATIONS[number]
 
 export const LIMITS = {
   atoms: 256, composites: 128, rules: 256, segments: 16, steps: 64, expandedSteps: 1024,
@@ -47,6 +55,10 @@ export interface ActionLibrary {
   id: string; revision: number; atoms: AtomicAction[]
   composites: CompositeAction[]; rules: ActionRule[]
 }
+
+export interface ActionBinding { action: ActionId; slot: number; revision: number; }
+export interface ActionProtocolRequest { operation: ActionOperation; libraryId: string; revision?: number; }
+
 
 export interface ActionDiagnostic { code: string; path: string; message: string }
 export function normalizeLegacyActionId(value: string): ActionId | undefined {
@@ -146,17 +158,23 @@ export function validateActionLibrary(input: unknown): ActionValidation {
     boundedInt(raw.slots, 1, LIMITS.slots, path + '.slots', diagnostics)
     const segments = array(raw.segments) ? raw.segments : []
     if (!array(raw.segments) || segments.length > LIMITS.segments || !segments.length) issue(diagnostics, 'invalid-segments', path + '.segments', '组合必须包含不超过 16 个分段')
+    const segmentIds = new Set<string>()
+    const transitionTargets = new Map<string, string[]>()
     let total = 0
     for (const [segmentIndex, segment] of segments.entries()) {
       const segmentPath = `${path}.segments[${segmentIndex}]`
       if (!object(segment)) { issue(diagnostics, 'not-object', segmentPath, '分段必须是对象'); continue }
       keys(segment, ['id', 'startMs', 'durationMs', 'steps', 'next'], segmentPath, diagnostics)
       if (!string(segment.id) || !/^[a-z][a-z0-9_-]{0,31}$/.test(segment.id)) issue(diagnostics, 'invalid-segment', segmentPath + '.id', '分段 ID 不合法')
+      else if (segmentIds.has(segment.id)) issue(diagnostics, 'duplicate-id', segmentPath + '.id', '分段 ID 已存在')
+      else segmentIds.add(segment.id)
       boundedInt(segment.startMs, 0, LIMITS.maxPathMs, segmentPath + '.startMs', diagnostics)
       boundedInt(segment.durationMs, 1, LIMITS.maxPathMs, segmentPath + '.durationMs', diagnostics)
       total = Math.max(total, Number(segment.startMs) + Number(segment.durationMs))
       const steps = array(segment.steps) ? segment.steps : []
       if (!array(segment.steps) || steps.length > LIMITS.steps) issue(diagnostics, 'limit', segmentPath + '.steps', '分段步骤数量超限')
+      if (array(segment.next)) transitionTargets.set(String(segment.id), segment.next.map(item => object(item) ? String(item.id) : ''))
+      else if (segment.next !== undefined) issue(diagnostics, 'invalid-list', segmentPath + '.next', '分支必须是数组')
       for (const [stepIndex, step] of steps.entries()) {
         const stepPath = `${segmentPath}.steps[${stepIndex}]`
         if (!object(step)) { issue(diagnostics, 'not-object', stepPath, '步骤必须是对象'); continue }
@@ -171,6 +189,31 @@ export function validateActionLibrary(input: unknown): ActionValidation {
         if (step.slot !== undefined) boundedInt(step.slot, 0, Math.max(0, Number(raw.slots) - 1), stepPath + '.slot', diagnostics)
         if (step.marker !== undefined && (!string(step.marker) || !/^[a-z][a-z0-9_-]{0,31}$/.test(step.marker))) issue(diagnostics, 'invalid-marker', stepPath + '.marker', '步骤标记不合法')
       }
+      const tracks = new Map<string, Array<[number, number]>>()
+      for (const step of steps) {
+        if (!object(step) || !['body', 'motion'].includes(String(step.kind)) || step.slot === undefined) continue
+        const key = String(step.slot) + ':' + String(step.kind)
+        const range: [number, number] = [Number(step.atMs), Number(step.atMs) + Number(step.durationMs)]
+        const prior = tracks.get(key) ?? []
+        if (prior.some(([start, end]) => range[0] < end && start < range[1])) issue(diagnostics, 'track-overlap', segmentPath + '.steps', '同一角色的身体轨道不能重叠')
+        prior.push(range); tracks.set(key, prior)
+      }
+    }
+    for (const [segmentId, targets] of transitionTargets) {
+      for (const target of targets) if (!segmentIds.has(target)) issue(diagnostics, 'unknown-reference', path + '.segments[' + segmentId + '].next', '分支目标不存在：' + target)
+    }
+    if (segmentIds.size) {
+      const reachable = new Set<string>(), queue = [segments[0] && object(segments[0]) ? String(segments[0].id) : '']
+      while (queue.length) { const current = queue.shift()!; if (!current || reachable.has(current)) continue; reachable.add(current); for (const target of transitionTargets.get(current) ?? []) queue.push(target) }
+      for (const segmentId of segmentIds) if (!reachable.has(segmentId)) issue(diagnostics, 'unreachable-segment', path + '.segments', '存在不可达分段：' + segmentId)
+      const visitingSegments = new Set<string>(), visitedSegments = new Set<string>()
+      const visitSegment = (segmentId: string) => {
+        if (visitingSegments.has(segmentId)) { issue(diagnostics, 'cycle', path + '.segments', '分段分支不能形成循环'); return }
+        if (visitedSegments.has(segmentId)) return
+        visitingSegments.add(segmentId); for (const target of transitionTargets.get(segmentId) ?? []) visitSegment(target)
+        visitingSegments.delete(segmentId); visitedSegments.add(segmentId)
+      }
+      if (segments[0] && object(segments[0])) visitSegment(String(segments[0].id))
     }
     if (total > LIMITS.maxPathMs) issue(diagnostics, 'limit', path + '.segments', '组合最长路径不得超过 60 秒')
     if (raw.fallback !== undefined && id(raw.fallback, path + '.fallback', diagnostics)) {
