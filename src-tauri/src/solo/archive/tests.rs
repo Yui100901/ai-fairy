@@ -10,6 +10,27 @@ pub(crate) fn fixture() -> Bundle {
 }
 
 #[test]
+fn resource_round_trip_refuses_overwrite_and_cleans_up_cancellation() {
+    let d = tempdir().unwrap();
+    let path = d.path().join("形象.fairy");
+    let mut bundle = fixture();
+    bundle.append("behavior.json", br#"{"events":{}}"#).unwrap();
+    let checks = std::cell::Cell::new(0);
+    let cancelled = || {
+        checks.set(checks.get() + 1);
+        checks.get() > 2
+    };
+    assert_eq!(save_resource(&path, &bundle, &cancelled), Err(CANCELLED));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
+    save_resource(&path, &bundle, &|| false).unwrap();
+    assert!(save_resource(&path, &fixture(), &|| false).is_err());
+    let loaded = open(&path, &|| false).unwrap();
+    assert_eq!(loaded.manifest, bundle.manifest);
+    assert_eq!(loaded.payload, bundle.payload);
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn read_back_is_self_contained_detects_tampering_and_ignores_neighbor_files() {
     let d = tempdir().unwrap();
     let path = d.path().join("测试 小白.exe");

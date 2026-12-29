@@ -187,11 +187,7 @@ fn alert(reason: &str) {
 #[cfg(not(any(test, feature = "solo-example")))]
 fn embedded() -> Result<(Bundle, Scope)> {
     let path = std::env::current_exe().map_err(|_| "无法读取自身程序文件。")?;
-    #[cfg(windows)]
-    ai_fairy::solo::windows::check_image(
-        &mut std::fs::File::open(&path).map_err(|_| "无法读取程序信息。")?,
-    )?;
-    let bundle = ai_fairy::solo::archive::open(&path, &|| false)?;
+    let bundle = ai_fairy::solo::platform::open(&path)?;
     let (manifest, scope) = session::validate(bundle.manifest, &bundle.payload)?;
     Ok((
         Bundle {

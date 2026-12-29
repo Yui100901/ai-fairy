@@ -13,7 +13,6 @@ const HEADER: usize = 16 + 8 + 8 + 8;
 const TRAILER: usize = HEADER + 32;
 const CHUNK: usize = 64 * 1024;
 const CORRUPT: &str = "独立程序内容不完整或已被更改，请向作者索取原文件。";
-#[cfg(any(windows, test))]
 const IO: &str = "写入失败，请检查磁盘空间和文件权限。";
 pub const CANCELLED: &str = "已取消导出";
 pub const CAPABILITIES: &[&str] = &[
@@ -117,7 +116,29 @@ fn copy_hash(
     Ok(hash)
 }
 
-#[cfg(any(windows, test))]
+/// Store a non-executable resource alongside a platform's native runtime.
+/// Keep the same bounded manifest and payload reader as appended images.
+/// Commit only a complete resource, without replacing an existing file.
+pub fn save_resource(
+    path: &Path,
+    content: &Bundle,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    use std::io::Write;
+    if cancelled() {
+        return Err(CANCELLED);
+    }
+    let mut output = tempfile::NamedTempFile::new_in(path.parent().ok_or(IO)?).map_err(|_| IO)?;
+    output.write_all(b"FAIRY-SOLO-DATA1").map_err(|_| IO)?;
+    let tmp = output.into_temp_path();
+    append(&tmp, content, cancelled)?;
+    if cancelled() {
+        return Err(CANCELLED);
+    }
+    tmp.persist_noclobber(path).map_err(|_| IO)?;
+    Ok(())
+}
+
 pub(crate) fn append(
     path: &Path,
     content: &Bundle,

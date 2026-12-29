@@ -12,6 +12,7 @@ use crate::packs::Packs;
 use ai_fairy::solo::{
     archive::{Template, TemplateInfo, CANCELLED, CAPABILITIES},
     content::Bundle,
+    platform,
     scope::new_release,
     Approval, Preflight, Receipt,
 };
@@ -28,16 +29,9 @@ use tauri_plugin_dialog::DialogExt;
 
 const BUSY: &str = "正在保存独立程序，请稍后重试。";
 const STALE: &str = "公开内容、来源或导出选项已改变，请重新预检。";
-#[cfg(not(all(windows, feature = "embed-solo")))]
-const UNSUPPORTED: &str = "当前小屋构建未附带此平台的独立运行时。";
 
 fn template() -> Result<Template, String> {
-    #[cfg(all(windows, feature = "embed-solo"))]
-    {
-        Ok(ai_fairy::solo::windows::bundled())
-    }
-    #[cfg(not(all(windows, feature = "embed-solo")))]
-    Err(UNSUPPORTED.into())
+    platform::bundled().map_err(String::from)
 }
 
 #[derive(Clone)]
@@ -59,10 +53,7 @@ pub struct Preview {
 
 impl Request {
     fn prepare(&self, profiles: &Profiles, packs: &Packs) -> Result<(Bundle, Preview), String> {
-        #[cfg(windows)]
-        let file_name = ai_fairy::solo::windows::filename(&self.input.program)?;
-        #[cfg(not(windows))]
-        let file_name = self.input.program.clone();
+        let file_name = platform::filename(&self.input.program)?;
         let (mut bundle, mut review) =
             profiles.prepare_solo(packs, &self.input, self.release.clone())?;
         let icon = self
@@ -200,17 +191,19 @@ pub struct Saved {
     path: String,
     bytes: u64,
     signed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature: Option<platform::Signature>,
     receipt: Receipt,
 }
 
-#[cfg(all(windows, feature = "embed-solo"))]
 fn write(
     dir: &Path,
     bundle: &Bundle,
     flag: &AtomicBool,
     progress: &Channel<String>,
 ) -> Result<Saved, String> {
-    let output = template()?.export_windows_with_progress(
+    let output = platform::export(
+        &template()?,
         dir,
         bundle,
         &|| flag.load(Ordering::Acquire),
@@ -222,12 +215,9 @@ fn write(
         path: dir.join(output.name).to_string_lossy().into_owned(),
         bytes: output.bytes,
         signed: output.signed,
+        signature: output.signature,
         receipt: output.receipt,
     })
-}
-#[cfg(not(all(windows, feature = "embed-solo")))]
-fn write(_: &Path, _: &Bundle, _: &AtomicBool, _: &Channel<String>) -> Result<Saved, String> {
-    Err(UNSUPPORTED.into())
 }
 
 #[tauri::command]
@@ -297,11 +287,12 @@ pub async fn export_program(
     main_only(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
         window.state::<Jobs>().save(&approval, |request, flag| {
+            let name = platform::filename(&request.input.program)?;
             let Some(folder) = window
                 .dialog()
                 .file()
                 .set_parent(&window)
-                .set_title(format!("选择保存「{}.exe」的文件夹", request.input.program))
+                .set_title(format!("选择保存「{name}」的文件夹"))
                 .blocking_pick_folder()
             else {
                 return Ok(None);
@@ -352,9 +343,24 @@ pub fn reveal_program(window: WebviewWindow) -> Result<(), String> {
             .map(|_| ())
             .map_err(|_| "无法打开文件夹。".into())
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        #[cfg(target_os = "macos")]
+        let manager = "/usr/bin/open";
+        #[cfg(target_os = "linux")]
+        let manager = "xdg-open";
+        let mut child = std::process::Command::new(manager)
+            .arg(dir)
+            .spawn()
+            .map_err(|_| "无法打开文件夹，请在文件管理器中查看保存路径。")?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = dir;
-        Err(UNSUPPORTED.into())
+        Err("此平台无法打开文件夹。".into())
     }
 }

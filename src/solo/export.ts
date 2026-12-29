@@ -31,7 +31,13 @@ export interface Preview {
   icon: Icon
 }
 export type Phase = 'preparing' | 'writing' | 'checking'
-export interface Saved { path: string; bytes: number; signed: boolean; receipt: Receipt }
+export interface Saved {
+  path: string
+  bytes: number
+  signed: boolean
+  signature?: 'adHoc' | 'developer' | 'notarized'
+  receipt: Receipt
+}
 export interface SoloApi {
   template(): Promise<Template>
   icon(): Promise<Icon | null>

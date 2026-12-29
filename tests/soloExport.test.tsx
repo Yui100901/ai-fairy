@@ -28,14 +28,14 @@ const icon = { token: 'selected', png: '', transparent: true }
 const report = { sourceRevision: 'a', manifestDigest: 'b', missingOptional: ['systemVoice' as const], payloadBytes: 30 }
 const saved: Saved = { path: 'D:\\分享\\桌面小白.exe', bytes: 12000000, signed: false, receipt: report }
 
-function api() {
+function api(system = 'windows', arch = 'x64', suffix = '.exe') {
   return {
-    template: vi.fn(async () => ({ system: 'windows', arch: 'x64', build: 1, bytes: 100, capabilities: ['play' as const] })),
+    template: vi.fn(async () => ({ system, arch, build: 1, bytes: 100, capabilities: ['play' as const] })),
     terms: vi.fn(async () => null), icon: vi.fn(async () => icon),
     review: vi.fn(async (input: Selection, _choice: IconChoice): Promise<Preview> => ({
       manifest: { ...sample, pet: { ...sample.pet, name: input.nickname }, program: input.program, edition: input.edition },
       modules: input.persona ? { 'persona.json': { style: '公开口吻' } } : {}, report,
-      fileName: input.program + '.exe', excluded: ['不含账号与私人资料'], icon,
+      fileName: input.program + suffix, excluded: ['不含账号与私人资料'], icon,
     })),
     save: vi.fn<SoloApi['save']>(async () => saved), cancel: vi.fn(async () => {}), reveal: vi.fn(async () => {}),
   } satisfies SoloApi
@@ -51,6 +51,44 @@ function BlankHouse({ solo }: { solo: SoloApi }) {
 const click = (text: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name: text })) })
 const next = () => click('下一步')
 const review = () => act(async () => { await vi.advanceTimersByTimeAsync(250) })
+it.each([
+  ['macos', 'arm64', '.app', 'WKWebView', '本机临时签名 · 未公证', '完整 .app'],
+  ['linux', 'x64', '.AppImage', 'WebKitGTK', '未签名', '完整 AppImage'],
+])('uses the %s template throughout review, save and sharing', async (system, arch, suffix, dependency, signature, share) => {
+  const solo = api(system, arch, suffix)
+  const name = '小白' + suffix
+  solo.save.mockResolvedValueOnce({ ...saved, path: '/分享/' + name, signature: system === 'macos' ? 'adHoc' : undefined })
+  render(<ExportProgram api={solo} item={work} kind="work" />)
+  await click('导出独立程序')
+  enter('程序名', name)
+  await review()
+  expect(screen.getByText(/去掉路径/)).toBeTruthy()
+  expect(solo.review).not.toHaveBeenCalled()
+  enter('程序名', '小白')
+  await review()
+  expect(screen.getByText('文件名 · ' + name)).toBeTruthy()
+  await next()
+  const dialog = modal().textContent!
+  expect(dialog).toContain(dependency)
+  expect(dialog).not.toMatch(/WebView2|\.exe|Windows/)
+  await next()
+  fireEvent.click(screen.getByLabelText(/我已核对/))
+  await click('选择保存位置')
+  expect(modal().textContent).toContain(signature)
+  expect(modal().textContent).toContain(share)
+  expect(modal().textContent).not.toContain('已公证')
+})
+
+it('blocks review for an unsupported host and template combination', async () => {
+  const solo = api('macos', 'x64', '.app')
+  render(<ExportProgram api={solo} item={work} kind="work" />)
+  await click('导出独立程序')
+  await review()
+  expect(screen.getByText(/架构暂不支持/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '下一步' }).hasAttribute('disabled')).toBe(true)
+  expect(solo.review).not.toHaveBeenCalled()
+})
+
 const modal = () => screen.getByRole('dialog', { name: '导出独立程序' })
 const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 

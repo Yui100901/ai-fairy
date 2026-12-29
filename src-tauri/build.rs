@@ -46,14 +46,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::env::var_os("CARGO_FEATURE_SOLO_HOST").is_none(),
             "the solo template cannot embed itself"
         );
-        assert_eq!(std::env::var("TARGET")?.split('-').next(), Some("x86_64"));
-        assert_eq!(std::env::var("CARGO_CFG_TARGET_OS")?, "windows");
-        let file = "gen/solo-template/windows-x64.exe";
-        let receipt = "gen/solo-template/windows-x64.sha256";
+        let os = std::env::var("CARGO_CFG_TARGET_OS")?;
+        let arch = std::env::var("CARGO_CFG_TARGET_ARCH")?;
+        let (name, ext) = match (os.as_str(), arch.as_str()) {
+            ("windows", "x86_64") => ("windows-x64", "exe"),
+            ("macos", "aarch64") => ("macos-arm64", "bin"),
+            ("linux", "x86_64") => ("linux-x64", "bin"),
+            _ => panic!("unsupported solo platform: {os}/{arch}"),
+        };
+        let file = format!("gen/solo-template/{name}.{ext}");
+        let receipt = format!("gen/solo-template/{name}.sha256");
         println!("cargo:rerun-if-changed={file}");
         println!("cargo:rerun-if-changed={receipt}");
         use std::fmt::Write;
         let mut hash = String::with_capacity(64);
+        assert!(
+            (1..=256 * 1024 * 1024).contains(&fs::metadata(&file)?.len()),
+            "solo template is empty or over 256 MiB"
+        );
+        assert!(
+            fs::metadata(&receipt)?.len() <= 128,
+            "invalid solo template receipt"
+        );
         for byte in Sha256::digest(fs::read(file)?) {
             write!(hash, "{byte:02x}")?;
         }

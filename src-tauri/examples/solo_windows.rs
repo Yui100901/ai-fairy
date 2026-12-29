@@ -1,6 +1,13 @@
 //! CI fixture. Only embedded public sample fields enter this output.
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("This example requires the Windows x64 template.");
+}
+
+#[cfg(windows)]
 use ai_fairy::solo::{content::Bundle, read, windows::bundled};
 
+#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dest = std::env::args_os()
         .nth(1)
