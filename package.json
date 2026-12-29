@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "vite",
     "tauri": "tauri",
-    "package:deb": "tauri build --ci --bundles deb -- --locked",
+    "package:deb": "pnpm build:solo-template:linux && tauri build --ci --bundles deb --features embed-solo -- --locked",
+    "build:solo-template:linux": "pnpm build:solo && node scripts/solo-template-linux.mjs",
     "package:dmg": "pnpm build:solo-macos && tauri build --ci --bundles dmg --features embed-solo -- --locked",
     "build:solo-macos": "pnpm build:solo && node scripts/solo-macos.mjs build",
     "check:solo-macos": "node scripts/solo-macos.mjs check",

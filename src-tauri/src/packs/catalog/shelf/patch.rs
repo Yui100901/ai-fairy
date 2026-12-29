@@ -69,7 +69,7 @@ fn target(profiles: &Profiles, pet: &str, appearance: &str, expected: u64) -> Re
     Ok(())
 }
 impl RuleOverride {
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         matches!(
             self.event.as_str(),
             "pet.summon" | "pet.head" | "pet.idle" | "pet.play" | "pet.land" | "pet.arrive"

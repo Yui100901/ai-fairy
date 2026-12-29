@@ -147,16 +147,24 @@
         "shortcuts": {
           "type": "array",
           "items": {
-            "enum": [
-              "ball",
-              "snack",
-              "sleep",
-              "head",
-              "spin",
-              "jump",
-              "heart",
-              "bubble",
-              "star"
+            "anyOf": [
+              {
+                "enum": [
+                  "ball",
+                  "snack",
+                  "sleep",
+                  "head",
+                  "spin",
+                  "jump",
+                  "heart",
+                  "bubble",
+                  "star"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-](?:[.a-zA-Z0-9_-]{0,62}[a-zA-Z0-9_-])?/[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$"
+              }
             ]
           },
           "maxItems": 4,

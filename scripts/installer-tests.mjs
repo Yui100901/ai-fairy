@@ -115,3 +115,27 @@ test('candidate summary pins package bytes to one commit and never claims device
     assert.throws(() => buildSummary({ ...data, ...invalid }))
   }
 })
+
+test('Linux template rejects the wrong ELF architecture, image offset and unpinned assets', async () => {
+  const { checkElf, checkedDownload } = await import('./solo-template-linux.mjs')
+  const host = Buffer.alloc(64)
+  host.write('7f454c46020101', 0, 'hex')
+  host.writeUInt16LE(3, 16)
+  host.writeUInt16LE(62, 18)
+  host.writeBigUInt64LE(1n, 24)
+  checkElf(host)
+  const runtime = Buffer.from(host)
+  runtime.write('414902', 8, 'hex')
+  runtime.writeBigUInt64LE(64n, 40)
+  checkElf(runtime, true)
+  assert.throws(() => checkElf(runtime))
+  assert.throws(() => checkElf(host, true))
+  for (const i of [0, 4, 5, 8, 16, 18, 24, 40]) {
+    const bad = Buffer.from(runtime)
+    bad[i] = 0
+    assert.throws(() => checkElf(bad, true))
+  }
+  assert.throws(() => checkedDownload('runtime', runtime), /size/)
+  assert.throws(() => checkedDownload('runtime', Buffer.alloc(944632)), /SHA-256/)
+  assert.throws(() => checkedDownload('license', Buffer.alloc(1678)), /SHA-256/)
+})

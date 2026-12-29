@@ -66,9 +66,11 @@ it('keeps the selected order, omits invalid and duplicate actions, and respects 
     .toEqual(['star', 'head', 'spin', 'bubble'])
 })
 
-async function withShortcuts(ids: string[], shortcut?: Desktop['shortcut']) {
+async function withShortcuts(ids: string[], shortcut?: Desktop['shortcut'],
+  extra: Pick<Desktop, 'watchCatalog' | 'resolveSingle'> = {}) {
   const host = {
     shortcut,
+    ...extra,
     ...desktop(),
     profiles: {
       list: async () => defaults(),
@@ -152,6 +154,78 @@ it('only looks up saved keys on demand and rechecks the selected item before pla
   expect(screen.getByRole('status').textContent).toBe('')
   act(() => vi.advanceTimersByTime(500))
   expect(screen.getByRole('status').textContent).toBe('')
+})
+
+it('keeps focus while checking a pin and cancels a withdrawn action before its asset arrives', async () => {
+  let changed!: Parameters<NonNullable<Desktop['watchCatalog']>>[0]
+  let release!: () => void
+  const off = vi.fn()
+  const resolve = vi.fn(() => new Promise<'core:happy'>(done => { release = () => done('core:happy') }))
+  let missing = false
+  const lookup = vi.fn(async () => {
+    if (missing) throw new Error('withdrawn')
+    return custom
+  })
+  const { touch } = await withShortcuts(['tea/tea:drink'], lookup, {
+    watchCatalog: async notify => { changed = notify; return off }, resolveSingle: resolve,
+  })
+  await act(async () => { fireEvent.keyDown(touch, { key: 'F10', shiftKey: true }) })
+  const first = screen.getByRole('button', { name: '喝杯茶' })
+  expect(document.activeElement).toBe(first)
+  await act(async () => { fireEvent.click(first) })
+  expect(first.getAttribute('aria-busy')).toBe('true')
+  expect(first.hasAttribute('disabled')).toBe(false)
+  expect(document.activeElement).toBe(first)
+  missing = true
+  await act(async () => { changed({ revision: 10, removed: 'tea' }); release() })
+  expect(screen.getByRole('button', { name: '动作缺失' }).hasAttribute('disabled')).toBe(true)
+  expect(document.activeElement).toBe(screen.getByText('聊天'))
+  expect(screen.queryByText('一起喝茶吧')).toBeNull()
+  missing = false
+  await act(async () => { changed({ revision: 11 }) })
+  expect(screen.getByRole('button', { name: '喝杯茶' }).getAttribute('aria-disabled')).toBe('false')
+  await act(async () => { fireEvent.keyDown(screen.getByText('聊天'), { key: '1' }) })
+  await act(async () => { release() })
+  expect(screen.getByRole('status').textContent).toBe('一起喝茶吧')
+  await act(async () => { changed({ revision: 12, removed: 'tea' }) })
+  expect(screen.queryByText('一起喝茶吧')).toBeNull()
+  expect(off).toHaveBeenCalledOnce()
+})
+
+it('never grants a shortcut from an out-of-date initial lookup or a lost subscription', async () => {
+  let changed!: Parameters<NonNullable<Desktop['watchCatalog']>>[0]
+  let reply!: (result: CatalogItem) => void
+  const off = vi.fn()
+  const watch = vi.fn<NonNullable<Desktop['watchCatalog']>>(async notify => { changed = notify; return off })
+  const lookup = vi.fn(async () => custom)
+  lookup.mockReturnValueOnce(new Promise(resolve => { reply = resolve }))
+  const { touch } = await withShortcuts(['tea/tea:drink', 'ball'], lookup, { watchCatalog: watch })
+  await act(async () => { fireEvent.contextMenu(touch) })
+  lookup.mockRejectedValueOnce(new Error('removed'))
+  await act(async () => { changed({ revision: 8, removed: 'tea' }) })
+  await act(async () => { reply(custom) })
+  expect(screen.queryByText('喝杯茶')).toBeNull()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(off).toHaveBeenCalledOnce()
+  watch.mockRejectedValueOnce(new Error('private'))
+  await act(async () => { fireEvent.contextMenu(touch) })
+  expect(screen.getByRole('alert').textContent).toContain('未能监听')
+  expect(lookup).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByText('抛球'))
+  expect(screen.getByRole('status').textContent).toBe('看我接球！')
+})
+
+it('shows a shared theme once while retaining each complete accessible action name', async () => {
+  const { touch } = await withShortcuts(['tea/tea:left', 'tea/tea:right'], async id => {
+    const actionId = id.endsWith('left') ? 'tea:left' : 'tea:right'
+    const name = '收件箱里的星星 · ' + (id.endsWith('left') ? '向左交接' : '向右交接')
+    return { ...custom, name, actionId, composite: { ...custom.composite!, id: actionId, name } }
+  })
+  await act(async () => { fireEvent.contextMenu(touch) })
+  expect(screen.getByText('收件箱里的星星')).toBeTruthy()
+  for (const label of ['向左交接', '向右交接']) {
+    expect(screen.getByRole('button', { name: '收件箱里的星星 · ' + label }).textContent).toBe(label)
+  }
 })
 
 it('keeps the menu open after a stale library click and drops a late result after Escape', async () => {

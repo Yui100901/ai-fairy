@@ -75,7 +75,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev desktop-file-utils squashfs-tools patchelf
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: rustc --version
@@ -109,6 +109,13 @@ jobs:
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml --locked --features solo-host --bin fairy-solo
           cargo test --manifest-path src-tauri/Cargo.toml --locked --features embed-solo --lib solo
+      - name: Validate Linux AppImage via extraction and an isolated headless self-check
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features solo-host --bin fairy-solo
+          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --features embed-solo --lib --example solo_linux -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features embed-solo --lib solo
+          node scripts/check-solo-linux.mjs
       - name: Validate the installer, record SHA-256 and enforce the Windows size budget
         run: node scripts/check-installer.mjs ${{ matrix.format }} ${{ runner.os == 'Windows' && '--solo' || '' }}
       - uses: actions/upload-artifact@v7

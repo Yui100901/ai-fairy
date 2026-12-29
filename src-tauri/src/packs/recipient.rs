@@ -1,6 +1,7 @@
 //! Read-only view of one verified release. Unpack only declared public
 //! files into a fresh per-run directory. Reuse the normal importer, model
 //! validator and renderer, without opening an installation or user catalog.
+use super::catalog::shelf::solo::Program;
 use super::*;
 use ai_fairy::solo::content::Bundle;
 use serde_json::Value;
@@ -15,6 +16,7 @@ pub struct Summary {
     view: Option<Value>,
     library_id: Option<String>,
     behavior: Option<Behavior>,
+    catalog: Option<Value>,
     pub(crate) persona: Option<Persona>,
     auto_lines: usize,
     #[serde(skip)]
@@ -23,6 +25,7 @@ pub struct Summary {
 
 pub struct Content {
     pub summary: Summary,
+    owner: String,
     install: Option<(Packs, tempfile::TempDir)>,
     book: Option<Value>,
     clips: BTreeMap<String, Vec<u8>>,
@@ -48,6 +51,10 @@ impl Content {
             .verify(&bundle.payload)
             .map_err(|_| BROKEN)?;
         let pet = &bundle.manifest.pet;
+        let program: Program = module(bundle, pet.actions.as_deref())?.unwrap_or_default();
+        if pet.bindings.is_some() && (pet.actions.is_none() || pet.pack.is_none()) {
+            return Err(BROKEN.into());
+        }
         let persona: Option<Persona> = module(bundle, pet.persona.as_deref())?;
         if let Some(p) = &persona {
             p.validate()?;
@@ -59,12 +66,15 @@ impl Content {
                 persona,
                 ..Default::default()
             },
+            owner: format!("pet-{}", bundle.manifest.release),
             install: None,
             book: None,
             clips: BTreeMap::new(),
         };
         if pet.pack.is_none() && pet.lines.is_none() {
             result.check_rules(None)?;
+            result.summary.catalog =
+                program.install(&bundle.manifest, None, None, &Value::Null, None)?;
             return Ok(result);
         }
         let dir = Builder::new()
@@ -85,14 +95,14 @@ impl Content {
                 .map_err(|_| WRITE_FAILED)?;
         }
         let id = format!("pack-{}", &bundle.manifest.release[..24]);
-        let book = pet
+        let mut book = pet
             .lines
             .as_ref()
             .map(|_| lines::Source::open(raw, 0))
             .transpose()?
             .map(|s| s.book);
         result.check_rules(book.as_ref())?;
-        if let Some(book) = book {
+        if let Some(book) = book.as_ref() {
             for (index, clip) in book.clips().iter().enumerate() {
                 result.clips.insert(
                     format!("{id}:{index}"),
@@ -101,7 +111,7 @@ impl Content {
             }
             result.summary.lines = book.automatic_lines(&pet.voice);
             result.summary.auto_lines = result.summary.lines.len();
-            result.book = Some(encode(book.library(&id))?);
+            result.book = Some(encode(book.clone().library(&id))?);
             result.summary.library_id = Some(id.clone());
         }
         if pet.pack.is_some() {
@@ -111,7 +121,9 @@ impl Content {
             let spec = importers::load(Kind::Native, raw)?;
             let info = normalize::normalize(spec, id.clone(), &target)?;
             info.validate(&id)?;
-            if info.model.is_some() != pet.model.is_some() {
+            if info.model.is_some() != pet.model.is_some()
+                || info.action_pack.is_some() != pet.bindings.is_some()
+            {
                 return Err(BROKEN.into());
             }
             fs::write(
@@ -125,9 +137,19 @@ impl Content {
                 crate::core::validate_embedded_view(&packs, &id, &view)?;
                 result.summary.view = Some(view);
             }
+            result.summary.catalog = program.install(
+                &bundle.manifest,
+                Some(&info),
+                Some(&packs),
+                result.summary.view.as_ref().unwrap_or(&Value::Null),
+                book.as_mut(),
+            )?;
             result.summary.has_flat = !info.actions.is_empty();
             result.summary.pack_id = Some(id);
             result.install = Some((packs, dir));
+        } else {
+            result.summary.catalog =
+                program.install(&bundle.manifest, None, None, &Value::Null, book.as_mut())?;
         }
         Ok(result)
     }
@@ -158,6 +180,9 @@ impl Content {
     }
     pub fn plan(&self, id: &str, action: &str, source: Option<&str>) -> Result<Value, String> {
         let packs = self.pack(id)?;
+        if self.summary.catalog.is_some() && action.contains(':') && source.is_some() {
+            return encode(packs.atomic_plan(id, action, false, Some(&self.owner), source)?);
+        }
         if source.is_some_and(|s| s != id && s != "builtin") {
             return Err(BROKEN.into());
         }

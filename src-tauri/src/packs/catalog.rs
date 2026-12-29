@@ -311,30 +311,8 @@ fn digest(bytes: &[u8]) -> String {
     hash
 }
 
-pub(crate) fn action_reference(key: &str) -> Result<(&str, &str), String> {
-    let (source, action) = key.split_once('/').ok_or("需要指定动作来源")?;
-    valid_source_id(source)?;
-    if !super::bindings::action_id(action) {
-        return Err("动作编号无效".into());
-    }
-    Ok((source, action))
-}
-
-fn valid_source_id(value: &str) -> Result<(), String> {
-    if value.is_empty()
-        || value.len() > 64
-        || value.starts_with('.')
-        || value.ends_with('.')
-        || !value.bytes().all(|byte| {
-            byte.is_ascii_alphabetic()
-                || byte.is_ascii_digit()
-                || matches!(byte, b'-' | b'_' | b'.')
-        })
-    {
-        return Err("动作来源 ID 不合法".into());
-    }
-    Ok(())
-}
+pub(crate) use actions::action_reference;
+use actions::valid_source_id;
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("目录无效")?;
