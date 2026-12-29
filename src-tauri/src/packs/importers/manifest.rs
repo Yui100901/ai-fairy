@@ -111,12 +111,16 @@ pub(super) fn safe(value: &Value, crosspet: bool) -> bool {
     }
 }
 
+pub(in crate::packs) fn unique_json(data: &[u8]) -> Option<Value> {
+    serde_json::from_slice::<Unique>(data)
+        .ok()
+        .map(|v| v.0)
+        .filter(Value::is_object)
+}
+
 pub(in crate::packs) fn metadata(root: &Path, file: &str) -> Result<Value, String> {
     let data = bytes(&child(root, file)?, MAX_JSON)?;
-    let value = serde_json::from_slice::<Unique>(&data)
-        .map(|v| v.0)
-        .ok()
-        .filter(Value::is_object)
+    let value = unique_json(&data)
         .ok_or_else(|| format!("{file} 不是有效的角色清单，请检查 JSON 格式和重复字段。"))?;
     if !safe(&value, file == "character.json") {
         return Err("请移除配置中的脚本、插件或远程链接。".into());

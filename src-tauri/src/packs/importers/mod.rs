@@ -15,8 +15,8 @@ use super::{
     spec::{PackSpec, Source},
     valid_action, Kind, Region,
 };
-pub(super) use manifest::metadata;
 use manifest::{info, text};
+pub(super) use manifest::{metadata, unique_json};
 use media::Media;
 use std::{collections::BTreeSet, path::Path};
 
