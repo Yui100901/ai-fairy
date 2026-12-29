@@ -1,7 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { StudioApi } from './model'
+import { authorApi } from './actions/api'
 
 export const studioApi: StudioApi = {
+  author: authorApi,
   listPacks: () => invoke('list_packs'),
   listBooks: () => invoke('list_books'),
   loadBook: id => invoke('load_book', { id }),

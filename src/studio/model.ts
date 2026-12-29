@@ -1,3 +1,4 @@
+import type { AuthorApi } from './actions/api'
 import type { ModelSettings } from '../appearance/model3d'
 import { actionNames } from '../appearance/actions'
 import type { PetId, Builtin } from '../preview/model'
@@ -63,6 +64,7 @@ export type StudioEdit =
   | { type: 'apply'; id: string; petId: PetId; revision: number; grant?: Grant; details?: boolean; dialogue?: boolean; behavior?: boolean }
   | { type: 'revoke'; petId: PetId; revision: number }
 export interface StudioApi {
+  author?: AuthorApi
   listPacks(): Promise<Pack[]>
   listBooks(): Promise<BookSummary[]>
   loadBook(id: string): Promise<Library | null>

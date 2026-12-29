@@ -63,7 +63,7 @@ pub(crate) struct AuthorData {
     pub revision: u64,
     pub versions: BTreeMap<String, Vec<u64>>,
     pub active: BTreeMap<String, u64>,
-    pub drafts: Vec<Library>,
+    pub drafts: Vec<Header>,
     pub sources: Vec<Header>,
 }
 
@@ -324,11 +324,16 @@ impl Shelf {
                     if path.file_stem().and_then(|s| s.to_str()) != Some(library.id.as_str()) {
                         return Err(CORRUPT.into());
                     }
-                    drafts.push(library);
+                    drafts.push(Header {
+                        name: library.name.unwrap_or_else(|| library.id.clone()),
+                        source_id: library.id,
+                        kind: "draft",
+                        version: library.revision,
+                    });
                 }
             }
         }
-        drafts.sort_by(|a, b| a.id.cmp(&b.id));
+        drafts.sort_by(|a, b| a.source_id.cmp(&b.source_id));
         Ok(AuthorData {
             revision: self.revision(),
             drafts,
@@ -339,7 +344,11 @@ impl Shelf {
                     source_id: id.clone(),
                     kind: source.kind,
                     version: source.library.revision,
-                    name: source.library.id.clone(),
+                    name: source
+                        .library
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| source.library.id.clone()),
                 })
                 .collect(),
             active: self.index.published.clone(),

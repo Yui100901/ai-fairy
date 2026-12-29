@@ -1,9 +1,9 @@
+//! Author mappings are part of a local, versioned document. Only the inner
+//! library is portable. A draft cannot alter the live mapping or grant a pet
+//! any permission.
+mod diagnostics;
 #[cfg(test)]
 mod tests;
-
-// Author mappings are part of a local, versioned document. Only the inner
-// library is portable. A draft cannot alter the live mapping or grant a pet
-// any permission.
 use super::*;
 use crate::packs::{main_only, model::Asset, valid_id, Plan};
 use tauri::{State, WebviewWindow};
@@ -43,7 +43,7 @@ pub(crate) struct Opened {
     pub hash: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Header {
     pub source_id: String,
@@ -188,14 +188,17 @@ impl Shelf {
         if expected.is_some_and(|want| want != digest(&bytes)) {
             return Err(CONFLICT.into());
         }
+        let warnings = diagnostics::review(&doc)?;
         let inputs = doc.validate_bindings(packs)?;
-        self.inspect(Draft {
+        let mut review = self.inspect(Draft {
             library: doc.library,
             bindings: doc.bindings,
             studio: true,
             bytes,
             inputs,
-        })
+        })?;
+        review.warnings.extend(warnings);
+        Ok(review)
     }
 
     fn open_document(&self, id: &str, draft: bool) -> Result<Opened, String> {
@@ -240,6 +243,7 @@ impl Shelf {
             .validate(&document.library.id, &encoded(&document.library)?)?;
         let id = document.library.id.clone();
         editable(&id)?;
+        let mut warnings = diagnostics::review(&document)?;
         document.validate_bindings(packs)?;
         let mut sources = self.sources.clone();
         sources.insert(
@@ -272,16 +276,17 @@ impl Shelf {
                 })?,
             );
         }
-        let warnings = compiled
-            .items
-            .values()
-            .filter(|item| item.source_id == id)
-            .filter_map(|item| {
-                item.reason
-                    .as_ref()
-                    .map(|reason| format!("{} · {reason}", item.entry.action_id))
-            })
-            .collect();
+        warnings.extend(
+            compiled
+                .items
+                .values()
+                .filter(|item| item.source_id == id)
+                .filter_map(|item| {
+                    item.reason
+                        .as_ref()
+                        .map(|reason| format!("{} · {reason}", item.entry.action_id))
+                }),
+        );
         Ok(Rehearsal {
             library,
             plans,

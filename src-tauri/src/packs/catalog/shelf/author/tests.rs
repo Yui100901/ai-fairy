@@ -55,7 +55,7 @@ fn a_draft_can_rehearse_without_altering_live_media_and_versions_keep_their_bind
             }],
         )
         .unwrap();
-    assert!(rehearsal.warnings.is_empty());
+    assert!(rehearsal.warnings.iter().any(|w| w.contains("分段结束")));
     assert_eq!(rehearsal.library.id, id);
     assert_eq!(rehearsal.plans[0].resolved_action, action);
     assert_eq!(
@@ -119,6 +119,40 @@ fn a_draft_can_rehearse_without_altering_live_media_and_versions_keep_their_bind
     let name = packs.write_public_actions(transfer.path(), id, 3).unwrap();
     let exported = fs::read(transfer.path().join(name).join("actions.json")).unwrap();
     assert_eq!(exported, encoded(&doc.library).unwrap());
+}
+
+#[test]
+fn publication_diagnostics_locate_tracks_and_registered_inputs() {
+    let doc = studio_document("strip", "model");
+    let mut bad = doc.clone();
+    let part = &mut bad.library.composites[0].segments[0];
+    let mut duplicate = part.steps[1].clone();
+    duplicate.id = "next-prop".into();
+    duplicate.slot = None;
+    part.steps.push(duplicate);
+    assert!(diagnostics::review(&bad)
+        .unwrap_err()
+        .contains("$.composites[0].segments[0].steps[4]"));
+    let mut bad = doc.clone();
+    bad.library.composites[0].segments[0]
+        .next
+        .push(actions::Transition {
+            id: "snack".into(),
+            when: Some("script".into()),
+        });
+    assert!(diagnostics::review(&bad)
+        .unwrap_err()
+        .contains(".next[0].when"));
+    let mut bad = doc.clone();
+    bad.library.atoms[0].markers[0].at_ms = 1200;
+    assert!(diagnostics::review(&bad)
+        .unwrap_err()
+        .contains("$.atoms[0].markers[0]"));
+    let mut bad = doc;
+    bad.library.rules[0].event = "unapproved".into();
+    assert!(diagnostics::review(&bad)
+        .unwrap_err()
+        .contains("$.rules[0].event"));
 }
 
 #[test]
