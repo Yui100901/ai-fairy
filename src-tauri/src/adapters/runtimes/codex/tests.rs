@@ -26,6 +26,17 @@ fn multi_limit_ids_precede_legacy_and_unknown_is_not_zero() {
     assert_eq!(legacy[0].remaining, Some(0.0));
 }
 
+#[test]
+fn a_legacy_alias_cannot_overwrite_the_current_limit_or_invent_a_second_window() {
+    let values = rows(&json!({
+        "rateLimitsByLimitId":{"alias":{"limitId":"mini","primary":{"usedPercent":99}}},
+        "rateLimits":{"limitId":"mini","primary":{"usedPercent":0},"secondary":{"usedPercent":5}}
+    }));
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].id, "mini/primary");
+    assert_eq!(values[0].remaining, Some(1.));
+}
+
 struct Script(std::vec::IntoIter<Value>);
 impl Wire for Script {
     async fn send(&mut self, msg: Value) -> Checked<()> {

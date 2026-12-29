@@ -1,6 +1,6 @@
 //! Pure lifecycle policy. Desired visibility is distinct from an actually
 //! visible window so full-screen interruptions never erase a manual choice.
-use super::{Binding, Presence};
+use super::{presence::Sample, Binding, Presence};
 use crate::core::Mode;
 use std::{
     collections::BTreeMap,
@@ -39,9 +39,9 @@ impl Pet {
         self.desired = mode == Mode::Resident || self.summoned;
     }
 
-    fn observe(&mut self, running: Option<bool>, now: Instant, busy: bool) {
+    fn observe(&mut self, running: Option<bool>, restarted: bool, now: Instant, busy: bool) {
         let Some(running) = running else { return };
-        if running && self.running != Some(true) {
+        if running && (self.running != Some(true) || restarted) {
             self.desired = true;
             self.depart = None;
         } else if !running && self.running == Some(true) && self.desired && !self.summoned {
@@ -59,6 +59,7 @@ impl Pet {
 pub(super) struct Policy {
     pets: BTreeMap<&'static str, Pet>,
     hide_all: bool,
+    previous: Sample,
 }
 
 impl Policy {
@@ -113,23 +114,42 @@ impl Policy {
         }
     }
 
+    // Wake on the exact departure deadline even when the previous sample
+    // occurred a few milliseconds later than the regular polling cadence.
+    // An expired deadline blocked by a busy session waits for a normal poll.
+    pub(super) fn next_departure(&self, now: Instant) -> Option<Instant> {
+        self.pets
+            .values()
+            .filter_map(|p| p.depart)
+            .filter(|&deadline| deadline > now)
+            .min()
+    }
+
     pub(super) fn changes(
         &mut self,
-        running: &Presence,
+        sample: Option<Sample>,
         fullscreen: bool,
         now: Instant,
         busy: impl Fn(&str) -> bool,
-    ) -> Vec<(&'static str, bool)> {
+    ) -> (Presence, Vec<(&'static str, bool)>) {
+        let running = sample.as_ref().map(Sample::presence).unwrap_or_default();
         let mut changes = Vec::new();
         for (&id, pet) in &mut self.pets {
             if let Some((Mode::Follow, source)) = pet.source {
-                pet.observe(running.get(source).copied(), now, busy(id));
+                let restarted = sample
+                    .as_ref()
+                    .is_some_and(|next| next.restarted(&self.previous, source));
+                pet.observe(running.get(source).copied(), restarted, now, busy(id));
             }
             let show = pet.desired && !fullscreen && !self.hide_all;
             if show != pet.visible {
                 changes.push((id, show));
             }
         }
-        changes
+        // Failed scans carry no evidence of a stop or restart.
+        if let Some(next) = sample {
+            self.previous = next;
+        }
+        (running, changes)
     }
 }

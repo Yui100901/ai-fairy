@@ -3,6 +3,8 @@
 mod engine;
 mod package;
 mod storage;
+mod visibility;
+pub(crate) use visibility::observe_window;
 mod worker;
 pub(crate) use worker::run_if_requested;
 
@@ -47,6 +49,7 @@ fn main_only(window: &WebviewWindow) -> Result<()> {
 struct Recording {
     request: Request,
     reserved: Instant,
+    armed: bool,
 }
 
 struct Job {
@@ -59,6 +62,8 @@ struct Registry {
     recording: Option<Recording>,
     job: Option<Job>,
     closed: bool,
+    #[cfg(target_os = "linux")]
+    session_signals: Vec<gtk::gio::SignalSubscription>,
 }
 
 impl Registry {
@@ -94,15 +99,50 @@ impl Registry {
         self.recording = Some(Recording {
             request,
             reserved: Instant::now(),
+            armed: false,
         });
         Ok(())
+    }
+    // A platform permission dialog can take focus during getUserMedia.
+    // Only a live, still-owned grant may switch into recording.
+    fn arm(&mut self, request: &Request, focused: bool) -> Result<()> {
+        let Some(record) = self
+            .recording
+            .as_mut()
+            .filter(|r| &r.request == request && !r.armed)
+        else {
+            return Err("stale");
+        };
+        if !focused || record.reserved.elapsed() >= Duration::from_secs(30) {
+            self.recording = None;
+            return Err(if focused { "timeout" } else { "cancelled" });
+        }
+        record.armed = true;
+        Ok(())
+    }
+    fn interrupt(&mut self, include_prompt: bool) -> Option<String> {
+        let owner = self
+            .recording
+            .as_ref()
+            .filter(|r| include_prompt || r.armed)
+            .map(|r| &r.request)
+            .or_else(|| {
+                self.job
+                    .as_ref()
+                    .filter(|job| job.cancel.is_some())?
+                    .owner
+                    .as_ref()
+            })?
+            .clone();
+        self.stop(Some(&owner));
+        Some(owner.request_id)
     }
     fn start(&mut self, id: Option<&str>) -> Result<(Option<Request>, oneshot::Receiver<()>)> {
         let owner = if let Some(id) = id {
             if !self
                 .recording
                 .as_ref()
-                .is_some_and(|r| r.request.request_id == id)
+                .is_some_and(|r| r.armed && r.request.request_id == id)
             {
                 return Err("stale");
             }
@@ -166,6 +206,8 @@ impl Voice {
     pub(crate) fn shutdown(&self) {
         let mut state = self.lock();
         state.closed = true;
+        #[cfg(target_os = "linux")]
+        state.session_signals.clear();
         state.recording = None;
         if let Some(cancel) = state.job.as_mut().and_then(|j| j.cancel.take()) {
             let _ = cancel.send(());
@@ -251,6 +293,21 @@ pub(crate) fn begin_voice(
 }
 
 #[tauri::command]
+pub(crate) fn arm_voice(
+    window: WebviewWindow,
+    voice: State<'_, Voice>,
+    request: Request,
+) -> Result<()> {
+    main_only(&window)?;
+    if !window.state::<Profiles>().matches_target(&request.target) {
+        voice.lock().stop(Some(&request));
+        return Err("stale");
+    }
+    let focused = window.is_focused().unwrap_or(false);
+    voice.lock().arm(&request, focused)
+}
+
+#[tauri::command]
 pub(crate) fn cancel_voice(
     window: WebviewWindow,
     voice: State<'_, Voice>,
@@ -323,6 +380,7 @@ mod tests {
         assert!(state.start(None).is_err());
         state.stop(Some(&b));
         assert!(state.start(Some(&b.request_id)).is_err());
+        state.arm(&a, true).unwrap();
         let (owner, mut cancel) = state.start(Some(&a.request_id)).unwrap();
         assert_eq!(owner.as_ref(), Some(&a));
         assert!(state.start(Some(&a.request_id)).is_err());
@@ -344,6 +402,7 @@ mod tests {
         state.stop(Some(&a));
         assert!(state.start(Some(&a.request_id)).is_err());
         state.reserve(a.clone()).unwrap();
+        state.arm(&a, true).unwrap();
         state.recording.as_mut().unwrap().reserved -= Duration::from_secs(121);
         assert!(state.start(Some(&a.request_id)).is_err());
         let (_, mut cancel) = state.start(None).unwrap();
@@ -358,9 +417,52 @@ mod tests {
         let voice = Voice::new(dir.path().into());
         let a = pet("codex");
         voice.lock().reserve(a.clone()).unwrap();
+        voice.lock().arm(&a, true).unwrap();
         let (_, mut cancel) = voice.lock().start(Some(&a.request_id)).unwrap();
         voice.shutdown();
         cancel.try_recv().unwrap();
         assert_eq!(voice.lock().reserve(a), Err("cancelled"));
+    }
+
+    #[test]
+    fn a16_unfocused_grants_and_late_grants_never_start_capture() {
+        let mut state = Registry::default();
+        let a = pet("codex");
+        state.reserve(a.clone()).unwrap();
+        assert!(state.start(Some(&a.request_id)).is_err());
+        assert_eq!(state.interrupt(false), None);
+        assert_eq!(state.arm(&a, false), Err("cancelled"));
+        state.reserve(a.clone()).unwrap();
+        state.recording.as_mut().unwrap().reserved -= Duration::from_secs(31);
+        assert_eq!(state.arm(&a, true), Err("timeout"));
+        state.reserve(a.clone()).unwrap();
+        assert_eq!(state.interrupt(true), Some(a.request_id.clone()));
+        assert_eq!(state.arm(&a, true), Err("stale"));
+    }
+
+    #[test]
+    fn a16_window_and_lock_interrupt_current_audio_not_installers() {
+        let mut state = Registry::default();
+        let a = pet("codex");
+        let b = pet("antigravity");
+        state.reserve(a.clone()).unwrap();
+        assert_eq!(state.arm(&b, true), Err("stale"));
+        state.arm(&a, true).unwrap();
+        assert_eq!(state.interrupt(false), Some(a.request_id.clone()));
+        assert!(state.start(Some(&a.request_id)).is_err());
+        let (_, mut install) = state.start(None).unwrap();
+        assert_eq!(state.interrupt(true), None);
+        assert!(matches!(
+            install.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        state.job = None;
+        state.reserve(b.clone()).unwrap();
+        state.arm(&b, true).unwrap();
+        let (_, mut cancel) = state.start(Some(&b.request_id)).unwrap();
+        assert_eq!(state.interrupt(true), Some(b.request_id.clone()));
+        assert_eq!(cancel.try_recv(), Ok(()));
+        assert_eq!(state.interrupt(false), None);
+        assert_eq!(state.reserve(a), Err("busy"));
     }
 }

@@ -293,3 +293,35 @@ it.each([true, false])('rechecks queued replies after simultaneous account reset
   expect(speak).toHaveBeenCalledTimes(both ? 1 : 2)
   if (!both) expect(speak.mock.calls[1]![0].voice?.voiceURI).toBe('antigravity')
 })
+
+it.each(['pagehide', 'freeze', 'removed voice'])('retires queued speech on %s without using a fallback voice', async reason => {
+  const { speak, cancel, voices } = systemVoices()
+  mount()
+  for (const name of [/小白/, /星星/]) {
+    click(name)
+    write('本地朗读')
+    await act(async () => { click('发送') })
+    click('朗读')
+  }
+  expect(speak).toHaveBeenCalledOnce()
+  const current = speak.mock.calls[0]![0]
+  if (reason === 'removed voice') voices.splice(1, 1)
+  else fireEvent(reason === 'freeze' ? document : window, new Event(reason))
+  act(() => current.onend!(new Event('end') as SpeechSynthesisEvent))
+  expect(speak).toHaveBeenCalledOnce()
+  if (reason === 'removed voice') expect(screen.getByText(/本地朗读不可用/)).toBeTruthy()
+  else expect(cancel).toHaveBeenCalledOnce()
+  expect(screen.queryByText('停止朗读')).toBeNull()
+})
+
+it('uses keyboard input when the offline component is absent after a restart', async () => {
+  const { start, api } = mount()
+  start.mockRejectedValueOnce('notInstalled')
+  await down()
+  expect(screen.getByText(/请先在精灵小屋安装/)).toBeTruthy()
+  await up()
+  write('仍可文字聊天')
+  await act(async () => { click('发送') })
+  expect(start).toHaveBeenCalledOnce()
+  expect(api.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({petId:'codex'}), '仍可文字聊天', expect.any(Function))
+})

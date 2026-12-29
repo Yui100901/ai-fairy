@@ -37,6 +37,7 @@ fn main() {
             app.manage(voice::Voice::new(
                 app.path().app_local_data_dir()?.join("voice"),
             ));
+            voice::observe_window(app.handle());
             app.manage(packs::Packs::new(app.path().app_data_dir()?));
             desktop::setup(app.handle());
             follow::setup(app.handle());
@@ -48,6 +49,7 @@ fn main() {
             voice::cancel_voice_install,
             voice::remove_voice,
             voice::begin_voice,
+            voice::arm_voice,
             voice::cancel_voice,
             voice::transcribe_voice,
             adapters::work::open_work,

@@ -23,7 +23,7 @@ pub(super) fn size(app: &AppHandle, pet: &Pet) -> LogicalSize<f64> {
     dimensions(app.state::<Profiles>().scale(pet.id))
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Area {
     name: String,
     origin: PhysicalPosition<i32>,
@@ -298,6 +298,41 @@ impl Layout {
     }
 }
 
+// The workbench may be the only way to exit on a trayless desktop. Reuse
+// the regular presence tick and restore it only when the display topology
+// changes, never while a compositor owns positioning or the window is hidden.
+#[derive(Default)]
+pub(crate) struct DisplayWatch(Vec<Area>);
+
+impl DisplayWatch {
+    fn changed(&mut self, current: Vec<Area>) -> bool {
+        if current.is_empty()
+            || (self.0.len() == current.len() && current.iter().all(|area| self.0.contains(area)))
+        {
+            return false;
+        }
+        self.0 = current;
+        true
+    }
+
+    pub(crate) fn reconcile(&mut self, app: &AppHandle) {
+        if !app.state::<Platform>().can_position {
+            return;
+        }
+        let Some(main) = app.get_webview_window(MAIN) else {
+            return;
+        };
+        if main.is_visible().unwrap_or(false)
+            && !main.is_minimized().unwrap_or(true)
+            && !main.is_maximized().unwrap_or(true)
+            && !main.is_fullscreen().unwrap_or(true)
+            && self.changed(areas(app))
+        {
+            restore_main(&main);
+        }
+    }
+}
+
 // A second launch, tray click or Dock reopen must also recover a detached
 // workbench. Never fight a compositor that owns positioning or fullscreen.
 pub(crate) fn restore_main(window: &WebviewWindow) {
@@ -420,6 +455,24 @@ pub(super) fn watch(window: &WebviewWindow, slot: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a18_workbench_recovery_ignores_transient_probes_and_detects_hotplug_or_dpi_changes() {
+        let mut watch = DisplayWatch::default();
+        assert!(watch.changed(vec![primary(), left_screen()]));
+        assert!(!watch.changed(vec![left_screen(), primary()]));
+        assert!(!watch.changed(vec![]));
+        assert!(!watch.changed(vec![primary(), left_screen()]));
+        assert!(watch.changed(vec![primary()]));
+        assert!(!watch.changed(vec![primary()]));
+        let mut scaled = primary();
+        scaled.scale = 2.;
+        assert!(watch.changed(vec![scaled.clone()]));
+        scaled.origin.x = -1280;
+        assert!(watch.changed(vec![scaled.clone()]));
+        scaled.size.height -= 32;
+        assert!(watch.changed(vec![scaled]));
+    }
 
     #[test]
     fn stale_and_zero_sized_monitors_cannot_capture_a_recalled_window() {

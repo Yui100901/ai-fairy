@@ -50,6 +50,19 @@ describe('source-only Git index', () => {
     expect(result.stdout).toContain('共检查 3 个暂存文件')
   })
 
+  it('allows only the Rust pack implementation under the source namespace', () => {
+    stage('src-tauri/src/packs/importers/native.rs', 'fn load() {}')
+    expect(check().status).toBe(0)
+    for (const path of ['src-tauri/src/packs/user/fairy.json', 'src-tauri/src/packs/assets/demo.rs',
+      'src-tauri/src/packs/skin.png', 'packs/importers/native.rs']) stage(path, 'placeholder')
+    const result = check()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('user/fairy.json')
+    expect(result.stderr).toContain('assets/demo.rs')
+    expect(result.stderr).toContain('skin.png')
+    expect(result.stderr).toMatch(/^packs\/importers\/native.rs/m)
+  })
+
   it('rejects force-added paths and reports every offending file', () => {
     const paths = ['preview.png', 'assets/readme.md', 'src/Skins/demo.txt', 'layer.WeBm']
     for (const path of paths) stage(path, 'plain text')

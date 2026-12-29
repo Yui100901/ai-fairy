@@ -75,25 +75,6 @@ pub(super) fn failure(bytes: &[u8]) -> Check {
     }
 }
 
-fn valid_window(item: &Value) -> bool {
-    ["primary", "secondary"].iter().any(|name| {
-        item[name]["usedPercent"]
-            .as_f64()
-            .is_some_and(|n| (0.0..=100.0).contains(&n))
-    })
-}
-
-pub(super) fn codex_quota(result: &Value) -> Check {
-    let multi = result["rateLimitsByLimitId"].as_object();
-    if multi.is_some_and(|limits| limits.values().any(valid_window))
-        || valid_window(&result["rateLimits"])
-    {
-        Check::Ready
-    } else {
-        Check::Invalid
-    }
-}
-
 pub(super) fn agy_quota(bytes: &[u8]) -> Checked<Check> {
     super::antigravity::availability(bytes)
 }
@@ -237,8 +218,12 @@ pub(super) async fn handshake(
     if runtime == Runtime::Antigravity {
         return Ok(());
     }
-    wire.send(json!({"id":3,"method":"account/rateLimits/read"}))
-        .await?;
-    report.quota = codex_quota(&reply(wire, 3).await?);
+    // Use the same precedence, validation and in-flight notifications as
+    // the displayed snapshot. An obsolete fallback cannot prove readiness.
+    report.quota = match super::codex::limits(wire).await {
+        Ok(_) => Check::Ready,
+        Err(super::Fault::Stale) => Check::SignedOut,
+        Err(reason) => reason.into(),
+    };
     Ok(())
 }

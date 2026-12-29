@@ -1,4 +1,4 @@
-import { checkDeb, checkNsis } from './check-installer.mjs'
+import { buildSummary, checkDeb, checkNsis } from './check-installer.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -27,4 +27,19 @@ test('checks PE and NSIS signatures and the inclusive size ceiling', () => {
   checkNsis(ok)
   assert.throws(() => checkNsis(data))
   assert.throws(() => checkNsis(data.subarray(0, 8)))
+})
+
+test('candidate summary pins package bytes to one commit and never claims device acceptance', () => {
+  const data = { commit: 'a'.repeat(40), version: '0.3.0-dev.0', format: 'deb', arch: 'amd64',
+    bytes: 4000000, appBytes: 10240000, sha256: 'f'.repeat(64) }
+  for (const [format, arch] of [['deb', 'amd64'], ['nsis', 'x64'], ['dmg', 'arm64']]) {
+    const summary = buildSummary({ ...data, format, arch })
+    assert.ok(summary.includes(data.commit) && summary.includes(data.sha256))
+    assert.ok(summary.includes(arch) && summary.includes('4000000 | 10240000'))
+    assert.match(summary, /须另行实测/)
+  }
+  for (const invalid of [{ commit: '' }, { sha256: 'incomplete' }, { arch: 'unknown' },
+    { format: 'other' }, { appBytes: 0 }, { bytes: -1 }, { version: '0.3.0\n# other' }]) {
+    assert.throws(() => buildSummary({ ...data, ...invalid }))
+  }
 })

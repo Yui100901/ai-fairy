@@ -77,9 +77,21 @@ fn rows(value: &Value) -> Vec<QuotaItem> {
     }
     // Never replace an invalid main bucket with another model's limits.
     // Older servers may only supply the main bucket in the legacy field.
-    let main = value["rateLimitsByLimitId"].get("codex");
-    if main.is_none() {
-        group(&mut out, "codex", &value["rateLimits"]);
+    let legacy = &value["rateLimits"];
+    let legacy_id = legacy["limitId"]
+        .as_str()
+        .and_then(label)
+        .unwrap_or("codex");
+    let covered = value["rateLimitsByLimitId"]
+        .as_object()
+        .is_some_and(|groups| {
+            groups.contains_key(legacy_id)
+                || groups
+                    .values()
+                    .any(|entry| entry["limitId"].as_str().and_then(label) == Some(legacy_id))
+        });
+    if !covered {
+        group(&mut out, "codex", legacy);
     }
     out
 }
@@ -113,7 +125,7 @@ fn error(value: &Value) -> Fault {
     }
 }
 
-async fn limits(wire: &mut impl Wire) -> Result<Vec<QuotaItem>, Fault> {
+pub(in crate::adapters) async fn limits(wire: &mut impl Wire) -> Result<Vec<QuotaItem>, Fault> {
     wire.send(json!({"id":3,"method":"account/rateLimits/read"}))
         .await?;
     let mut pushes = Vec::new();
@@ -139,6 +151,9 @@ async fn limits(wire: &mut impl Wire) -> Result<Vec<QuotaItem>, Fault> {
         }
         if let Some(e) = packet.get("error") {
             return Err(error(e));
+        }
+        if !packet["result"].is_object() {
+            return Err(Fault::Invalid);
         }
         let mut values = rows(&packet["result"]);
         overlay(&mut values, pushes);

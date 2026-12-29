@@ -226,7 +226,7 @@ pub fn activate(app: &AppHandle) {
     refresh(app);
 }
 
-async fn poll(app: &AppHandle) {
+async fn poll(app: &AppHandle) -> Option<Instant> {
     let service = app.state::<Service>();
     let bindings = app.state::<Profiles>().bindings();
     let installs = service.lock().installs.clone();
@@ -236,7 +236,7 @@ async fn poll(app: &AppHandle) {
     })
     .await
     else {
-        return;
+        return None;
     };
 
     // Reuse the desktop's serialization gate for all creates/destroys. Never
@@ -245,19 +245,20 @@ async fn poll(app: &AppHandle) {
     let _guard = gate.lock().await;
     if sampled != app.state::<Profiles>().bindings() || installs != service.lock().installs {
         service.wake.notify_one();
-        return;
+        return None;
     }
-    let (updates, changed) = {
+    let (updates, changed, deadline) = {
         let mut state = service.lock();
-        let changed = running != state.running || fullscreen != state.fullscreen;
         state.policy.bind(&sampled);
         let sessions = app.state::<ai_fairy::session::Sessions>();
-        let updates = state
+        let now = Instant::now();
+        let (running, updates) = state
             .policy
-            .changes(&running, fullscreen, Instant::now(), |id| sessions.busy(id));
+            .changes(running, fullscreen, now, |id| sessions.busy(id));
+        let changed = running != state.running || fullscreen != state.fullscreen;
         state.running = running;
         state.fullscreen = fullscreen;
-        (updates, changed)
+        (updates, changed, state.policy.next_departure(now))
     };
     for (id, visible) in updates {
         if desktop::apply_visibility(app, id, visible).is_ok() {
@@ -267,6 +268,7 @@ async fn poll(app: &AppHandle) {
     if changed {
         let _ = app.emit_to("main", "follow-changed", ());
     }
+    deadline
 }
 
 pub fn setup(app: &AppHandle) {
@@ -294,14 +296,18 @@ pub fn setup(app: &AppHandle) {
         let service = handle.state::<Service>();
         // A manual refresh must not postpone the next periodic sample and
         // accidentally extend a pending departure beyond its grace period.
+        let mut displays = desktop::DisplayWatch::default();
         let mut next = tokio::time::Instant::now();
         while handle.get_webview_window("main").is_some() {
             let now = tokio::time::Instant::now();
             if now >= next {
                 next = now + Duration::from_secs(5);
+                displays.reconcile(&handle);
             }
-            poll(&handle).await;
-            let _ = tokio::time::timeout_at(next, service.wake.notified()).await;
+            let wake_at = poll(&handle)
+                .await
+                .map_or(next, |deadline| next.min(deadline.into()));
+            let _ = tokio::time::timeout_at(wake_at, service.wake.notified()).await;
         }
     });
 }

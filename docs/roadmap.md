@@ -1,6 +1,6 @@
 # 开发顺序与功能拆分
 
-每个任务对应一张 [GitHub Issue](https://github.com/Yui100901/ai-fairy/issues)，点击首列进入。依赖列只列出直接前置。功能范围和测试步骤见工单，跨任务用例见[验收手册](acceptance.md)。工单保持打开直到相应范围验收通过。[原型验证记录](prototype.md)单列已实现和待验证内容。
+每个任务对应一张 [GitHub Issue](https://github.com/Yui100901/ai-fairy/issues)，点击首列进入。依赖列只列出直接前置。功能范围和测试步骤见工单，跨任务用例见[验收手册](acceptance.md)。开发工单记录实现与自动化结果，跨功能实机验收集中到 [F20](https://github.com/Yui100901/ai-fairy/issues/20)。真实账号与工具隔离分别在 F03、F15 和对应运行时工单跟踪。开发完成不代表平台或版本已通过放行验收。[原型验证记录](prototype.md)单列已实现和待验证内容。
 
 ## v0.0　先排除三项风险
 

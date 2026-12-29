@@ -93,13 +93,14 @@ impl Pair {
                 pet_id: pet.into(),
                 runtime,
                 generation: 1,
-                account_ref: Some(account.into()),
+                account_ref: (runtime != Runtime::Dsh).then(|| account.into()),
             },
         };
         let (control, controls) = mpsc::unbounded_channel();
         let (events, trace) = mpsc::unbounded_channel();
+        let dsh = (runtime == Runtime::Dsh).then(|| self.processes.dsh_pool(false).unwrap());
         let driver = Local {
-            wire: echo(&self.processes).await,
+            wire: echo(dsh.as_deref().unwrap_or(&self.processes)).await,
             login,
             controls,
             trace: events.clone(),
@@ -120,7 +121,7 @@ impl Pair {
                 runtime,
                 id,
                 account,
-                json!({"account":account,"isolated":true}),
+                json!({"account": (runtime != Runtime::Dsh).then_some(account),"isolated":true}),
             )
             .await;
         turn.expect(json!({"question":id,"prior":prior})).await;
@@ -257,6 +258,48 @@ async fn a15_account_change_revocation_and_unverified_upgrade_never_submit_old_c
         .await;
     new.delta("clean").await;
     new.finish(Ok(())).await;
+}
+
+#[tokio::test]
+async fn a21_disabling_balance_then_dsh_preserves_both_other_conversations() {
+    let group = Pair::default();
+    group.processes.set_dsh_enabled(true);
+    group.processes.set_dsh_balance_enabled(true);
+    let mut codex = group.ready(Runtime::Codex, "one", "A", json!([])).await;
+    let mut agy = group
+        .ready(Runtime::Antigravity, "two", "B", json!([]))
+        .await;
+    let mut dsh = group.ready(Runtime::Dsh, "three", "", json!([])).await;
+    let balance = group.processes.dsh_pool(true).unwrap();
+    let mut wallet = echo(&balance).await;
+    codex.delta("a").await;
+    agy.delta("b").await;
+    dsh.delta("partial").await;
+    group.processes.set_dsh_balance_enabled(false);
+    assert!(wallet.recv().await.is_err());
+    dsh.delta("still active").await;
+    // Match the order used when the DSH profile is disabled.
+    group.sessions.invalidate("dsh");
+    group.processes.set_dsh_enabled(false);
+    dsh.finish(Err(Fault::Cancelled)).await;
+    assert!(!group.sessions.busy("dsh"));
+    codex.delta("1").await;
+    agy.delta("2").await;
+    codex.finish(Ok(())).await;
+    agy.finish(Ok(())).await;
+    for (runtime, request, account, prior) in [
+        (Runtime::Codex, "continue-a", "A", json!([["one", "a1"]])),
+        (
+            Runtime::Antigravity,
+            "continue-b",
+            "B",
+            json!([["two", "b2"]]),
+        ),
+    ] {
+        let mut turn = group.ready(runtime, request, account, prior).await;
+        turn.delta("unaffected").await;
+        turn.finish(Ok(())).await;
+    }
 }
 
 #[tokio::test]
