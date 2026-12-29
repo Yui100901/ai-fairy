@@ -67,7 +67,6 @@ export function normalizeLegacyActionId(value: string): ActionId | undefined {
 }
 export type ActionValidation = { ok: true; value: ActionLibrary } | { ok: false; diagnostics: ActionDiagnostic[] }
 
-const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key)
 function issue(diagnostics: ActionDiagnostic[], code: string, path: string, message: string) {
   diagnostics.push({ code, path, message })
 }
@@ -140,7 +139,7 @@ export function validateActionLibrary(input: unknown): ActionValidation {
       if (!object(marker)) { issue(diagnostics, 'not-object', markerPath, '标记必须是对象'); continue }
       keys(marker, ['id', 'atMs'], markerPath, diagnostics)
       if (!string(marker.id) || !/^[a-z][a-z0-9_-]{0,31}$/.test(marker.id)) issue(diagnostics, 'invalid-marker', markerPath + '.id', '标记 ID 不合法')
-      if (boundedInt(marker.atMs, 0, Number(raw.durationMs) || LIMITS.maxPathMs, markerPath + '.atMs', diagnostics) && marker.atMs < previous) issue(diagnostics, 'marker-order', markerPath + '.atMs', '标记必须按时间递增')
+      if (boundedInt(marker.atMs, 0, Number(raw.durationMs) || LIMITS.maxPathMs, markerPath + '.atMs', diagnostics) && Number(marker.atMs) < previous) issue(diagnostics, 'marker-order', markerPath + '.atMs', '标记必须按时间递增')
       previous = Number(marker.atMs)
     }
     if (raw.fallback !== undefined && id(raw.fallback, path + '.fallback', diagnostics)) references.set(raw.id as string, [raw.fallback])
@@ -245,5 +244,5 @@ export function validateActionLibrary(input: unknown): ActionValidation {
     visiting.delete(source); visited.add(source)
   }
   for (const source of references.keys()) visit(source)
-  return diagnostics.length ? { ok: false, diagnostics } : { ok: true, value: input as ActionLibrary }
+  return diagnostics.length ? { ok: false, diagnostics } : { ok: true, value: input as unknown as ActionLibrary }
 }
