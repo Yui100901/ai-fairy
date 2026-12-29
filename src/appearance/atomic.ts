@@ -1,0 +1,109 @@
+import { hitThreshold, type RenderFrame } from './frame'
+import type { Candidate, Plan } from './pack'
+
+export interface Contact {
+  id: string
+  /** Absolute milliseconds in the original asset, before trimming. */
+  atMs: number
+  x?: number
+  y?: number
+  node?: string
+  bone?: string
+}
+export interface Cut {
+  firstFrame?: number
+  lastFrame?: number
+  inMs?: number
+  outMs?: number
+  mode: 'once' | 'loop' | 'hold'
+  markers: Contact[]
+}
+
+export interface Anchor { id: string; atMs: number }
+export interface Timing { durationMs: number; markers: readonly Anchor[] }
+export interface TimeRange { start: number; end: number }
+
+// Map an absolute position within the actor's step to the source interval.
+// Only a pair of matching, ordered markers can change speed. The implicit
+// endpoints keep the leading/trailing motion intact when a marker moves.
+export function sampleTime(range: TimeRange, cut: Cut, elapsed: number, timing?: Timing) {
+  const { start, end } = range
+  const duration = timing?.durationMs ?? end - start
+  if (!Number.isFinite(start + end + elapsed + duration) || start < 0 || start >= end || duration <= 0) {
+    throw new Error('动作裁剪区间无效')
+  }
+  const ms = cut.mode === 'loop' ? Math.max(0, elapsed) % duration : Math.max(0, Math.min(duration, elapsed))
+  let left = 0, source = start
+  for (const marker of timing?.markers ?? []) {
+    const matches = cut.markers.filter(m => m.id === marker.id)
+    const sample = matches[0]?.atMs
+    if (matches.length !== 1 || sample === undefined || !Number.isFinite(sample + marker.atMs)
+      || marker.atMs < 0 || marker.atMs >= duration || sample < start || sample >= end) {
+      throw new Error('缺少可定位的动作标记')
+    }
+    if (marker.atMs === 0 && sample === start && left === 0) continue
+    if (marker.atMs <= left || sample <= source) throw new Error('动作标记顺序无效')
+    if (ms <= marker.atMs) return source + (sample - source) * (ms - left) / (marker.atMs - left)
+    left = marker.atMs
+    source = sample
+  }
+  return source + (end - source) * (ms - left) / (duration - left)
+}
+
+export function stripRange(asset: Candidate) {
+  const first = asset.cut?.firstFrame ?? 0
+  const last = asset.cut?.lastFrame ?? asset.frameCount - 1
+  if (asset.kind !== 'strip' || !Number.isInteger(first) || !Number.isInteger(last)
+    || first < 0 || last < first || last >= asset.frameCount || !(asset.fps >= 1 && asset.fps <= 60)) {
+    throw new Error('精灵图帧范围无效')
+  }
+  return { first, last, start: first * 1000 / asset.fps, end: (last + 1) * 1000 / asset.fps }
+}
+
+const whole: Cut = { mode: 'loop', markers: [] }
+export function sampleFrame(asset: Candidate, elapsedMs: number, timing?: Timing) {
+  const range = stripRange(asset)
+  const time = sampleTime(range, asset.cut ?? whole, elapsedMs, timing)
+  return Math.min(range.last, Math.max(range.first, Math.floor(time * asset.fps / 1000 + 1e-8)))
+}
+
+type Bounds = RenderFrame['rect']
+
+// Markers use the visible content box, independent of letterboxing or padding.
+export function contentBounds(frame: RenderFrame): Bounds | undefined {
+  const mask = frame.mask?.()
+  if (!mask) return
+  const { width, height, data } = mask
+  let left = width, right = -1, top = height, bottom = -1
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if ((data[4 * (y * width + x) + 3] ?? 0) < hitThreshold) continue
+      left = Math.min(x, left)
+      right = Math.max(x, right)
+      top = Math.min(y, top)
+      bottom = Math.max(y, bottom)
+    }
+  }
+  if (right < left || bottom < top) return
+  return { x: left / width, y: top / height, width: (right + 1 - left) / width, height: (bottom + 1 - top) / height }
+}
+
+export function projectContact(asset: Candidate, id: string, bounds: Bounds, mirrored = false) {
+  if (asset.kind !== 'strip' || asset.frameCount <= 1 || !asset.cut) return
+  const matches = asset.cut.markers.filter(m => m.id === id)
+  if (matches.length !== 1) return
+  const { x, y, atMs } = matches[0]!
+  const { start, end, first, last } = stripRange(asset)
+  if (first === last || !(atMs >= start && atMs < end)
+    || x === undefined || y === undefined || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)
+    || !(bounds.width > 0 && bounds.height > 0)) return
+  const px = bounds.x + x * bounds.width
+  return { x: mirrored ? 1 - px : px, y: bounds.y + y * bounds.height }
+}
+
+// An idle fallback, poster, video or static frame cannot satisfy a strict cue.
+export function exactStrip(plan: Plan, asset: Candidate, markerId: string) {
+  return !!plan.requestedAction && plan.requestedAction === plan.resolvedAction
+    && plan.candidates.includes(asset)
+    && !!projectContact(asset, markerId, { x: 0, y: 0, width: 1, height: 1 })
+}

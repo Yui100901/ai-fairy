@@ -1,3 +1,4 @@
+import type { Cut } from './atomic'
 import { invoke } from '@tauri-apps/api/core'
 
 interface Track {
@@ -11,6 +12,8 @@ interface Options {
   packId: string
   assetId: number
   ready: (video: HTMLVideoElement) => void
+  cut?: Cut
+  finished?: () => void
   paint: (frame: HTMLCanvasElement) => void
   fallback: (reason: string) => void
 }
@@ -32,6 +35,7 @@ function remember(key: string, failure = '') {
 function release(element?: HTMLMediaElement) {
   if (!element) return
   element.onloadeddata = element.onerror = element.onplaying = element.onstalled = null
+  element.onended = element.onseeked = element.ontimeupdate = null
   element.muted = true
   element.pause()
   const url = element.getAttribute('src')
@@ -93,8 +97,11 @@ export function playSound({ packId, assetId, notice, audioReady }: Track, sync?:
   return stop
 }
 
-export function playVideo({ packId, assetId, ready, paint, fallback }: Options) {
-  const key = [navigator.platform, navigator.userAgent, packId, assetId].join('/')
+export function playVideo({ packId, assetId, ready, paint, fallback, cut, finished }: Options) {
+  const startMs = cut?.inMs ?? 0
+  const endMs = cut?.outMs ?? Infinity
+  const wholeLoop = !cut || (cut.mode === 'loop' && !startMs && endMs === Infinity)
+  const key = [navigator.platform, navigator.userAgent, packId, assetId, startMs].join('/')
   const rejection = probes.get(key)
   if (rejection) {
     fallback(rejection)
@@ -163,9 +170,26 @@ export function playVideo({ packId, assetId, ready, paint, fallback }: Options) 
     }
   }
 
+  function boundary() {
+    if (disposed || !cut || wholeLoop) return false
+    if (!video.ended && video.currentTime * 1000 < endMs) return false
+    if (cut.mode !== 'loop') {
+      // Keep the last alpha-validated canvas. Never draw the next cut.
+      stop()
+      finished?.()
+      return true
+    }
+    if (!video.seeking) {
+      video.currentTime = startMs / 1000
+      if (video.paused) void video.play().catch(() => fail('系统未允许视频播放。'))
+    }
+    return false
+  }
+
   function tick() {
-    if (disposed) return
-    if (performance.now() - updated >= 1000 / 24 && !show()) return
+    if (disposed || boundary()) return
+    if (!video.seeking && video.currentTime * 1000 >= startMs
+      && performance.now() - updated >= 1000 / 24 && !show()) return
     if (typeof video.requestVideoFrameCallback === 'function') {
       videoCallback = video.requestVideoFrameCallback(tick)
     } else {
@@ -178,7 +202,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback }: Options) 
     const bytes = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio: false })
     if (disposed) return
     video.muted = true
-    video.loop = true
+    video.loop = wholeLoop
+    if (!wholeLoop) video.onended = video.ontimeupdate = boundary
     video.playsInline = true
     video.preload = 'auto'
     video.onstalled = () => fail('视频播放中断。')
@@ -198,9 +223,22 @@ export function playVideo({ packId, assetId, ready, paint, fallback }: Options) 
     video.onloadeddata = () => {
       if (disposed) return
       video.onloadeddata = null
-      if (typeof video.requestVideoFrameCallback === 'function') {
-        firstFrame = window.requestAnimationFrame(checkFirst)
-      } else checkFirst()
+      if (!(startMs >= 0 && startMs < endMs) || (Number.isFinite(video.duration) &&
+        (startMs >= video.duration * 1000 || (cut?.outMs !== undefined && endMs > video.duration * 1000 + 1)))) {
+        fail('视频裁剪范围无效。')
+        return
+      }
+      const check = () => {
+        if (disposed) return
+        video.onseeked = null
+        if (typeof video.requestVideoFrameCallback === 'function') {
+          firstFrame = window.requestAnimationFrame(checkFirst)
+        } else checkFirst()
+      }
+      if (startMs > 0) {
+        video.onseeked = check
+        try { video.currentTime = startMs / 1000 } catch { fail('视频无法定位到剪入点。') }
+      } else check()
     }
     video.src = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }))
     video.load()
