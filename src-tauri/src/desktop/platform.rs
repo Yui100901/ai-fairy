@@ -140,7 +140,7 @@ mod tests {
         platform.fallback("fairy-view-1");
         assert_eq!(platform.mode_for("fairy-view-1"), Mode::Compatibility);
         assert_eq!(platform.mode_for("fairy-view-2"), Mode::Desktop);
-        let status = platform.status("main", false);
+        let status = platform.status(super::super::MAIN, false);
         assert_eq!(
             serde_json::to_value(status).unwrap(),
             serde_json::json!({
@@ -148,6 +148,6 @@ mod tests {
             })
         );
         platform.remove("fairy-view-1");
-        assert_eq!(platform.mode_for("main"), Mode::Desktop);
+        assert_eq!(platform.mode_for(super::super::MAIN), Mode::Desktop);
     }
 }

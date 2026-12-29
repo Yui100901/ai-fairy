@@ -64,7 +64,8 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
     void host?.status?.().then(value => { if (live) setStatus(value) }).catch(() => {})
     return () => { live = false }
   }, [host])
-  const { value, failed, retry } = useVisual(pet, host?.profiles)
+  const { value: current, failed, retry } = useVisual(pet, host?.profiles)
+  const value = host?.solo?.visual ?? current
   const scales = [value.scale, ...(value.group?.copies ?? [])].join(',')
   const previousScale = useRef<string | undefined>(undefined)
   const [resizeFailed, setResizeFailed] = useState(false)
@@ -302,6 +303,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }
 
   function chat(index: number) {
+    if (host?.solo && !host.openChat) return manage('settings')
     play('chat', index)
     setError(false)
     if (host?.openChat) void host.openChat().catch(fail)
@@ -343,7 +345,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               toggle(index)
             }}
             disabled={occupied || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
-            aria-description="拖动移动，按住 Shift 拖动不会挣脱。双击身体聊天，右键或按 Shift+F10 打开快捷菜单"
+            aria-description={host?.solo && !host.openChat
+              ? '拖动移动，双击身体打开本只设置，右键或按 Shift+F10 打开快捷菜单'
+              : '拖动移动，按住 Shift 拖动不会挣脱。双击身体聊天，右键或按 Shift+F10 打开快捷菜单'}
             onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
             onMouseLeave={() => setHovered(false)}
             onPointerLeave={caress.reset}
@@ -415,9 +419,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         ))}
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (cue?.message || live?.message || scene?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
-            attention.escape?.struggling ? '扭一扭，想溜走…' : message || (failed || error ? '请回主窗口' : idleHint))))}</div>
+            attention.escape?.struggling ? '扭一扭，想溜走…' : message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
-      {host && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
+      {host && !host.solo && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
         back={panel === 'desktop' ? () => setPanel('play') : undefined}
         close={() => setPanel(undefined)}>
@@ -425,7 +429,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           <div className="fairy-menu-title">
             <strong title={host ? '按住名牌拖动' : undefined} onMouseDown={event => {
               if (event.button === 0) { event.preventDefault(); drag(true) }
-            }}>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name} · {appNames[visual.runtime ?? app]}</strong>
+            }}>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name}{!host?.solo && ' · ' + appNames[visual.runtime ?? app]}</strong>
             <button type="button" className="menu-close" title="关闭快捷菜单 (Esc)" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
           </div>
           {modelReason && <>
@@ -446,7 +450,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           </div>}
           {selectedKind !== 'idle' && <button className="fairy-stop" type="button" onClick={() => play('idle', selected)}>取消动作</button>}
           {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
-          {host?.petControl && <button type="button" data-manage onClick={() => setPanel('desktop')}>桌面管理</button>}
+          {host?.solo ? <>
+            <button type="button" data-manage onClick={() => manage('settings')}>本只设置</button>
+            <button type="button" onClick={() => void host.solo!.exit().catch(fail)}>退出本只</button>
+          </> : host?.petControl && <button type="button" data-manage onClick={() => setPanel('desktop')}>桌面管理</button>}
           {host && <button type="button" className="fairy-hide" aria-label={grouped ? '收起整组 · ' + name : '收起' + name} onClick={() => {
             setPanel(undefined)
             void host.show(pet.id, false).catch(fail)

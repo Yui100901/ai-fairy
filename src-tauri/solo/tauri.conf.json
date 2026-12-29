@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Fairy Solo",
+  "identifier": "com.yui100901.ai-fairy.solo",
+  "build": { "frontendDist": "../gen/solo-web" },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [{
+        "identifier": "solo",
+        "windows": ["solo-view", "solo-settings"],
+        "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+      }],
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; media-src blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../gen/icons/icon.png", "../gen/icons/icon.ico", "../gen/icons/icon.icns"]
+  }
+}

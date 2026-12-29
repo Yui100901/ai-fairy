@@ -12,6 +12,7 @@
     "package:dmg": "tauri build --ci --bundles dmg -- --locked",
     "package:nsis": "tauri build --ci --bundles nsis -- --locked",
     "build": "pnpm typecheck && vite build",
+    "build:solo": "vite build --config vite.solo.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check:core": "node scripts/check-core.mjs",

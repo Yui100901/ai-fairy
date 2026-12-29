@@ -1,0 +1,60 @@
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { Desktop } from '../desktop'
+import type { Group, Profile } from '../profiles/model'
+import { bindSoloChannels } from '../runtime/channel'
+import { readSolo, type SoloManifest } from './manifest'
+
+export interface Info {
+  manifest: SoloManifest
+  hostVersion: string
+  key: string
+  preferences: { scale: number; muted: boolean; topmost: boolean; through: boolean }
+  status: 'fresh' | 'ready' | 'future' | 'readOnly' | { damaged: { backup: boolean } }
+  copies: { extra: number; mode: Group['mode'] }
+  shown: boolean
+  tray: boolean
+  canThrough: boolean
+}
+
+export type Change = Partial<Info['preferences'] & {
+  copies: Info['copies']
+  restore: 'defaults' | 'backup'
+}>
+export type Action = 'settings' | 'show' | 'hide' | 'recall' | 'quit'
+export const action = (action: Action) => invoke<void>('solo_action', { action })
+export const change = (change: Change) => invoke<void>('solo_change', { change })
+
+export async function info() {
+  const state = await invoke<Info>('solo_info')
+  const manifest = readSolo(JSON.stringify(state.manifest))
+  bindSoloChannels(state.key)
+  return { ...state, manifest }
+}
+
+export function profile({ manifest, preferences, copies }: Info): Profile {
+  const { pet, release } = manifest
+  return {
+    id: 'pet-' + release, name: pet.name, enabled: true, appearance: pet.builtin, scale: preferences.scale,
+    group: copies.extra ? { copies: Array<number>(copies.extra).fill(preferences.scale), mode: copies.mode } : undefined,
+    shortcuts: pet.shortcuts, dialogue: { voice: pet.voice, idleSeconds: pet.idleSeconds },
+    packId: null, previousLook: null, position: null, app: 'unbound', runtime: 'unbound',
+    mode: 'manual', alerts: false, voice: '', accountRef: null, generation: 1, revision: 1,
+  }
+}
+
+export function soloHost(pet: Profile): Desktop {
+  return {
+    solo: { visual: pet, exit: () => action('quit') },
+    status: () => invoke('solo_status'),
+    list: async () => (await info()).shown ? [pet.id] : [],
+    watch: changed => listen('solo-changed', changed),
+    show: (id, shown) => id === pet.id && !shown ? action('hide') : Promise.reject(new Error('本窗口没有此权限')),
+    petControl: action,
+    drag: () => invoke('solo_drag'),
+    watchMove: moved => getCurrentWindow().onMoved(moved),
+    setMask: rows => invoke('solo_hit_map', { rows }),
+    interaction: active => invoke('solo_interaction', { active }),
+  }
+}
