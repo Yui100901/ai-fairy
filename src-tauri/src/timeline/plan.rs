@@ -262,6 +262,9 @@ fn segments(lib: &Library, id: &str, n: usize) -> Result<Vec<Segment>, Error> {
                 marker: None,
                 slot: Some(i as u8),
                 optional: false,
+                text: None,
+                prop: None,
+                route: None,
             })
             .collect(),
     }])
