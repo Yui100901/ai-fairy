@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createModelClipTiming, projectClipMarker, sampleModelClip } from './modelTimeline'
 
 describe('GLB/VRM clip timing', () => {
-  const [clip] = createModelClipTiming([{ name: 'wave', duration: 0.9 }])
+  const clip = createModelClipTiming([{ name: 'wave', duration: 0.9 }])[0]!
 
   it('samples source clips with deterministic end and loop semantics', () => {
     expect(clip).toMatchObject({ index: 0, name: 'wave', durationMs: 900 })
