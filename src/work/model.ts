@@ -50,6 +50,14 @@ export class WorkBoard {
       if (terminal(event.kind)) this.freshResults.add(event)
       accepted = true
     }
+    // The other task may expire on its own timer without a new batch.
+    // A masked result must never become an invitation at that point.
+    if (this.freshResults.size) {
+      const visible = this.current(now).phase
+      for (const event of this.freshResults) {
+        if (event.kind !== visible) this.freshResults.delete(event)
+      }
+    }
     return accepted
   }
 

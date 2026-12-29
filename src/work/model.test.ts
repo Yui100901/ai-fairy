@@ -60,3 +60,12 @@ it('invites a listener only for a newly accepted visible terminal, once', () => 
   board.accept([signal(3, 3, 'failed')], t + 4)
   expect(board.takeResult('failed', t + 4)).toBe(false)
 })
+
+it('does not announce a masked result when waiting expires without another batch', () => {
+  const board = new WorkBoard(t)
+  board.accept([signal(1, 0, 'waiting')], t)
+  board.accept([signal(2, 59_000, 'done')], t + 59_000)
+  expect(board.current(t + 59_000).phase).toBe('waiting')
+  expect(board.current(t + 60_000).phase).toBe('done')
+  expect(board.takeResult('done', t + 60_000)).toBe(false)
+})
