@@ -63,7 +63,7 @@ interface Actor {
   plans: Map<ActionId, Plan>
   pending?: string
 }
-async function resolveActor(pet: Profile, expanded: Awaited<ReturnType<typeof expand>>): Promise<Actor> {
+async function resolveActor(pet: Profile, expanded: Awaited<ReturnType<typeof expand>>, resolve: typeof resolveAction): Promise<Actor> {
   const actor: Actor = { material: { variants: {}, contacts: [] }, actions: new Map(), plans: new Map() }
   const { material, plans, actions } = actor
   for (const [id] of expanded.atoms) {
@@ -77,7 +77,7 @@ async function resolveActor(pet: Profile, expanded: Awaited<ReturnType<typeof ex
     }
     try {
       const sourceId = expanded.owners.get(id)
-      const plan = await resolveAction(pet.packId, id, { petId: pet.id, sourceId })
+      const plan = await resolve(pet.packId, id, { petId: pet.id, sourceId })
       if (displayOrder(plan, pet.packId, pet.modelSettings ?? undefined)[0] === '3d') {
         actor.pending = '当前为三维形象，需复核片段能力'
         continue
@@ -143,12 +143,13 @@ function build(result: Projection, expanded: Awaited<ReturnType<typeof expand>>,
 
 // This entry also serves the workbench's draft preview. The published demo
 // checks entry visibility and catalog revision separately before each launch.
-export async function inspectDemo(library: ActionLibrary, id: ActionId, cast: Profile[], sourceId: string): Promise<Inspection> {
+export async function inspectDemo(library: ActionLibrary, id: ActionId, cast: Profile[], sourceId: string,
+  resolve = resolveAction): Promise<Inspection> {
   if (!cast.length || cast.length > 3 || new Set(cast.map(p => p.id)).size !== cast.length)
     return { support: 'unavailable', details: ['请勾选一至三只不同的精灵'] }
   try {
     const expanded = await expand(library, sourceId, id)
-    const actors = await Promise.all(cast.map(p => resolveActor(p, expanded)))
+    const actors = await Promise.all(cast.map(p => resolveActor(p, expanded, resolve)))
     const pending = actors.find(a => a.pending)?.pending
     let current: ActionId | undefined = id
     const visited = new Set<string>()

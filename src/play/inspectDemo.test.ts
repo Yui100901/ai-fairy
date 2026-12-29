@@ -64,6 +64,14 @@ it('swaps actors only for a better fit, keeps the source and pins the selected p
   expect(resolveAction).toHaveBeenCalledWith('pack-1', 'duet:give', { petId: pets[1]!.id, sourceId: 'demo' })
 })
 
+it('can inspect draft bindings without publishing a library or touching the live pack adapter', async () => {
+  const draft = vi.fn(async (_pack: string, id: string) => plan(id, 77))
+  const result = await inspectDemo(await library(), 'core:happy', [{ ...pets[0]!, packId: 'pack' }], 'draft', draft)
+  expect(result.details.join(' ')).toContain('#77')
+  expect(resolveAction).not.toHaveBeenCalled()
+  expect(draft).toHaveBeenCalledOnce()
+})
+
 it('uses declared dependencies and withholds playback on review failures or a stale dependency', async () => {
   const lib: ActionLibrary = {
     id: 'author', format: 'ai-fairy-actions', version: 1, revision: 4,
