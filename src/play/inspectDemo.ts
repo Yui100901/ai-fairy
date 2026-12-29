@@ -3,6 +3,8 @@ import { validateActionLibrary, type ActionId, type ActionLibrary, type AtomicAc
 import { readLibrary } from '../appearance/catalog'
 import { resolveAction, type Plan } from '../appearance/pack'
 import { exactStrip } from '../appearance/atomic'
+import { modelLimit } from '../appearance/modelBudget'
+import { stagePlan } from './stagePlan'
 import { displayOrder, modelChoices, modelContact } from '../appearance/model3d'
 import { petLabel, type Profile } from '../profiles/model'
 import { legacyKeys, rehearsal, type Score } from './score'
@@ -134,9 +136,11 @@ function build(result: Projection, expanded: Awaited<ReturnType<typeof expand>>,
   score.plans = roles.map(r => r.plans)
   score.atoms = atoms
   score.seekable = true
+  let contexts = 0
   for (const [slot, actor] of roles.entries()) {
     const pet = cast[order[slot]!]!
     const used = new Set(score.steps.filter(s => s.kind === 'body' && s.slot === slot).map(s => s.action!))
+    if ([...used].some(id => actor.models.has(id))) contexts++
     const assets = [...used].map(id => {
       const plan = actor.plans.get(id)
       const name = atoms.get(id)?.name ?? id
@@ -147,6 +151,13 @@ function build(result: Projection, expanded: Awaited<ReturnType<typeof expand>>,
       return name + '（' + plan.candidates.map(c => ({ still: '静帧', strip: '序列帧', video: '视频' })[c.kind] + ' #' + c.assetId).join('、') + '）'
     })
     details.push('角色 ' + (slot + 1) + ' · ' + petLabel(pet, cast) + ' · ' + (assets.join('、') || '对白与道具'))
+  }
+  if (contexts > modelLimit) throw Error('三维画布最多两块，请把一只精灵换成二维形象。')
+  if (score.steps.some(s => s.kind === 'body' && (s.marker || s.action && atoms.get(s.action)?.markers.length))) {
+    // Resolve against the director's order, never the original checkbox order.
+    // This reads metadata only. Actual projection is checked on stage startup.
+    stagePlan(score, order.map(index => cast[index]!))
+    score.seekable = true
   }
   if (result.substitute) {
     const original = library.composites.find(c => c.id === target)

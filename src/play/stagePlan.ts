@@ -33,7 +33,7 @@ export interface Stop {
 export interface Flight {
   from: Stop
   to: Stop
-  step: Step & { route?: 'arc' | 'line' }
+  step: Step
 }
 export interface StagePlan {
   parts: Part[]

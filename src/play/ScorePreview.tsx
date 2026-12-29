@@ -61,11 +61,12 @@ function PreviewBody(props: Props) {
   if (still) {
     const lines = score.steps.filter(s => s.kind === 'dialogue' && s.slot !== undefined)
     const keys = lines.length ? lines : score.steps.filter(s => s.kind === 'body' && s.slot !== undefined)
+    keys.sort((a, b) => a.atMs - b.atMs)
     return <div className="score-reduced">
       <p>减动模式 · 以关键对白和动作说明代替连续画面，不播放声音或移动道具。</p>
       <ol>{keys.map((s, i) => <li key={i}>
         <bdi>{petLabel(cast[s.slot!]!, cast)}</bdi>
-        {('text' in s && typeof s.text === 'string' && s.text) || score.lines[s.id]
+        {s.text || score.lines[s.id]
           || (s.action && score.atoms?.get(s.action)?.name) || s.action || s.id}
       </li>)}</ol>
       <button type="button" onClick={close}>停止预演</button>

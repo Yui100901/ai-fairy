@@ -44,9 +44,11 @@ export function startStage(plan: StagePlan, outputs: HTMLCanvasElement[],
   const positions: (Point | undefined)[] = []
   let ready = false
   let requestedAt = performance.now()
-  const timeout = window.setTimeout(() => fail('三秒内未能准备全部首帧，预演已停止。'), 3000)
+  const expired = () => fail('三秒内未能准备全部首帧，预演已停止。')
+  const timeout = window.setTimeout(expired, 3000)
   const clock = new StageClock(ms => {
     if (signal.aborted) return
+    if (!ready && performance.now() - requestedAt >= 3000) return expired()
     window.clearTimeout(timeout)
     ready = true
     const frame: Presented = { ms, poses: poses.slice(), delayMs: Math.max(0, performance.now() - requestedAt) }

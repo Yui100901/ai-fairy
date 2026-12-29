@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import library from '../../schemas/ai-fairy-actions-v1.paper.json'
 import { validateActionLibrary, type ActionId } from '../appearance/actionProtocol'
@@ -6,17 +7,21 @@ import { autoView } from '../appearance/model3d'
 import { freeModelSlots } from '../appearance/modelPlayer'
 import type { Candidate, Plan } from '../appearance/pack'
 import { defaults } from '../profiles/model'
+import { inspectDemo } from './inspectDemo'
+import { ScorePreview } from './ScorePreview'
 import { rehearsal, type Score } from './score'
 import { cueAt, stagePlan, type Media } from './stagePlan'
 import { propPosition, startStage, type Presented } from './stageSession'
 
 const { invoke, openScene } = vi.hoisted(() => ({ invoke: vi.fn(), openScene: vi.fn() }))
-vi.mock('@tauri-apps/api/core', () => ({ invoke }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => false }))
+vi.mock('../appearance/Fairy', () => ({ Fairy: () => <span>普通姿态</span> }))
 vi.mock('../appearance/three', () => ({ openScene }))
 
 const checked = validateActionLibrary(library)
 if (!checked.ok) throw Error(checked.diagnostics[0]?.message)
-const { atoms, composites } = checked.value
+const valid = checked.value
+const { atoms, composites } = valid
 type Format = Media['kind']
 
 function fixture(...formats: Format[]) {
@@ -69,6 +74,10 @@ const read = async (name: string) => {
 }
 beforeEach(() => {
   vi.useFakeTimers()
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
   opens = []
   closes = []
   openScene.mockImplementation(async () => {
@@ -89,6 +98,7 @@ beforeEach(() => {
   } as unknown as CanvasRenderingContext2D)
 })
 afterEach(() => {
+  cleanup()
   active.splice(0).forEach(s => s.dispose())
   expect(freeModelSlots()).toBe(2)
   for (const close of closes) expect(close).toHaveBeenCalledOnce()
@@ -246,4 +256,82 @@ describe('mixed stage with a virtual clock', () => {
     expect(openScene).not.toHaveBeenCalled()
     expect(item.frames).toHaveLength(0)
   })
+})
+
+it('resolves a swapped strip/VRM cast and model marker by metadata alone before decoding', async () => {
+  const { cast, plans } = fixture('vrm', 'strip')
+  const readPlan = async (pack: string, id: string) => {
+    const plan = plans[pack === 'vrm' ? 0 : 1]!.get(id as ActionId)!
+    if (pack === 'vrm' && id === 'starmail:throw') plan.modelBinding!.slots = []
+    if (pack === 'strip' && id === 'starmail:catch') plan.resolvedAction = 'core:idle'
+    return plan
+  }
+  const audit = await inspectDemo(valid, 'starmail:pass-paper', cast, 'paper-relay', readPlan)
+  expect(audit.support).toBe('full')
+  expect(audit.score?.order).toEqual([1, 0])
+  expect(audit.details.join(' ')).toContain('VRM #0')
+  const plan = stagePlan(audit.score!, [...cast].reverse())
+  expect(plan.flights[0]!.to.cue.media.kind).toBe('vrm')
+  plans[0]!.get('starmail:catch')!.modelBinding!.slots[0]!.clips[0]!.cut.markers[0]!.bone = undefined
+  expect((await inspectDemo(valid, 'starmail:pass-paper', cast, 'paper-relay', readPlan)).support).toBe('unavailable')
+  expect(invoke).not.toHaveBeenCalled()
+  expect(openScene).not.toHaveBeenCalled()
+})
+
+it('scrubs, replays and hides the shared preview without stale text, extra props or reservations', async () => {
+  const { cast, score } = fixture('strip', 'vrm')
+  score.steps.push({ id: 'intro', kind: 'dialogue', atMs: 0, durationMs: 300, slot: 0, text: '准备好了吗？' })
+  const close = vi.fn()
+  const args = { cast, score, close, still: false, autoPlay: false }
+  const view = render(<ScorePreview {...args} />)
+  await act(settle)
+  expect(screen.getByText('准备好了吗？')).toBeDefined()
+  const slider = screen.getByRole('slider') as HTMLInputElement
+  const click = async (title: string) => {
+    fireEvent.click(screen.getByText(title))
+    await act(settle)
+    expect(view.container.querySelectorAll('.score-prop')).toHaveLength(1)
+  }
+  await click('第 1 次放手')
+  expect(slider.valueAsNumber).toBe(400)
+  expect(screen.queryByText('准备好了吗？')).toBeNull()
+  await click('接住')
+  expect(slider.valueAsNumber).toBe(1200)
+  expect(screen.getByText(/源 450 ms/)).toBeDefined()
+  fireEvent.click(screen.getAllByRole('checkbox')[0]!)
+  expect((view.container.querySelector('canvas') as HTMLCanvasElement).style.transform).toBe('scaleX(-1)')
+  await click('重播')
+  expect(slider.valueAsNumber).toBe(0)
+  await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  await click('暂停')
+  expect(slider.valueAsNumber).toBeGreaterThan(300)
+  const paused = slider.value
+  await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+  expect(slider.value).toBe(paused)
+  view.rerender(<ScorePreview {...args} cast={cast.map(p => ({ ...p, generation: p.generation + 1 }))} />)
+  await act(settle)
+  expect(opens).toHaveLength(2)
+  expect(opens[0]!.dispose).toHaveBeenCalledOnce()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(close).toHaveBeenCalledOnce()
+  expect(freeModelSlots()).toBe(2)
+  view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps reduced-motion captions readable and waits for consent before a whole-scene substitute', async () => {
+  const { cast, score } = fixture('glb', 'glb', 'vrm')
+  score.steps.push({ id: 'intro', kind: 'dialogue', atMs: 500, durationMs: 300, slot: 1, text: '下一棒交给我！' })
+  const args = { cast, score, close: vi.fn() }
+  const view = render(<ScorePreview {...args} still />)
+  expect(screen.getByText(/下一棒交给我/)).toBeDefined()
+  expect(screen.getByText(/减动模式/)).toBeDefined()
+  view.rerender(<ScorePreview {...args} still={false} />)
+  expect(screen.getByRole('alert').textContent).toContain('最多两块')
+  expect(screen.queryByText('普通姿态')).toBeNull()
+  fireEvent.click(screen.getByText('改用内置姿态和对白预演'))
+  expect(screen.getAllByText('普通姿态')).toHaveLength(3)
+  expect(invoke).not.toHaveBeenCalled()
+  expect(openScene).not.toHaveBeenCalled()
 })

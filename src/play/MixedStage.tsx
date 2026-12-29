@@ -40,7 +40,12 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Pro
       flushSync(() => show(next))
     }, reject)
     session.current = active
-    const hide = () => { if (document.hidden) active.dispose() }
+    const hide = () => {
+      if (!document.hidden) return
+      token.current++
+      play(undefined)
+      active.dispose()
+    }
     document.addEventListener('visibilitychange', hide)
     return () => {
       token.current++
@@ -99,7 +104,7 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Pro
   if (error) return <StageFailure message={error} fallback={fallback} />
   const { roles } = sample(score, ms)
   const step = score.steps.find(s => s.kind === 'prop' && s.atMs <= ms && ms < s.atMs + s.durationMs)
-  const symbol = step && 'prop' in step ? step.prop : step?.id
+  const symbol = step?.prop ?? step?.id
   return <>
     <div ref={stage} className="score-set" aria-busy={!ready}>
       {cast.map((pet, i) => <div className="score-role" key={pet.id}>
