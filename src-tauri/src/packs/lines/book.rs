@@ -255,7 +255,7 @@ impl Book {
         Ok(self)
     }
 
-    pub(super) fn library(mut self, id: &str) -> Library {
+    pub(in crate::packs) fn library(mut self, id: &str) -> Library {
         let tokens: BTreeMap<_, _> = self
             .clips()
             .into_iter()

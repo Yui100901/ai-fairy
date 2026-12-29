@@ -3,6 +3,7 @@
 // protocol handlers, authoring interfaces or login plugins run here.
 #[path = "../desktop/input.rs"]
 mod input;
+mod media;
 #[path = "../desktop/platform.rs"]
 mod platform;
 mod session;
@@ -16,7 +17,9 @@ mod tests;
 mod tray;
 mod windows;
 
+use ai_fairy::recipient::{Content, Summary};
 use ai_fairy::solo::{
+    content::Bundle,
     scope::{Instance, Launch, Scope},
     Manifest,
 };
@@ -32,6 +35,7 @@ const WINDOW_ERROR: &str = "无法操作精灵窗口，请重新打开程序";
 
 struct Host {
     manifest: Manifest,
+    content: Summary,
     session: Mutex<Session>,
     changes: tauri::async_runtime::Mutex<()>,
     closing: AtomicBool,
@@ -55,12 +59,22 @@ fn notify(app: &AppHandle) {
     let _ = app.emit("solo-changed", ());
 }
 
+#[derive(serde::Serialize)]
+struct Initial {
+    #[serde(flatten)]
+    info: Info,
+    content: Summary,
+}
+
 #[tauri::command]
-fn solo_info(window: WebviewWindow) -> Result<Info> {
+fn solo_info(window: WebviewWindow) -> Result<Initial> {
     owner(&window)?;
     let host = window.state::<Host>();
     let info = host.session().info(&host.manifest);
-    Ok(info)
+    Ok(Initial {
+        info,
+        content: host.content.clone(),
+    })
 }
 
 #[tauri::command]
@@ -104,16 +118,24 @@ fn solo_interaction(window: WebviewWindow, active: bool) -> std::result::Result<
     input::interact(&window, active)
 }
 
-fn start(app: &AppHandle, manifest: Manifest, scope: Scope, base: &std::path::Path) -> Result {
+fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) -> Result {
     let launch = Instance::acquire(scope, base).map_err(|_| session::STORAGE)?;
     let Launch::Owner(instance) = launch else {
         app.exit(0);
         return Ok(());
     };
+    let media = Content::open(
+        &bundle,
+        &instance.cache_dir().map_err(|_| session::STORAGE)?,
+    )
+    .map_err(|_| "内嵌形象、台词或行为校验失败，请向作者索取完整文件。")?;
+    let content = media.summary.clone();
+    app.manage(media::Media::new(media));
     app.manage(platform::Platform::startup());
     app.manage(input::Masks::default());
     app.manage(Host {
-        manifest,
+        manifest: bundle.manifest,
+        content,
         session: Mutex::new(Session::new(instance)),
         changes: tauri::async_runtime::Mutex::new(()),
         closing: AtomicBool::new(false),
@@ -140,18 +162,25 @@ fn alert(reason: &str) {
 }
 
 #[cfg(not(any(test, feature = "solo-example")))]
-fn embedded() -> Result<(Manifest, Scope)> {
+fn embedded() -> Result<(Bundle, Scope)> {
     let path = std::env::current_exe().map_err(|_| "无法读取自身程序文件。")?;
     #[cfg(windows)]
     ai_fairy::solo::windows::check_image(
         &mut std::fs::File::open(&path).map_err(|_| "无法读取程序信息。")?,
     )?;
     let bundle = ai_fairy::solo::archive::open(&path, &|| false)?;
-    session::validate(bundle.manifest, &bundle.payload)
+    let (manifest, scope) = session::validate(bundle.manifest, &bundle.payload)?;
+    Ok((
+        Bundle {
+            manifest,
+            payload: bundle.payload,
+        },
+        scope,
+    ))
 }
 
 #[cfg(any(test, feature = "solo-example"))]
-fn embedded() -> Result<(Manifest, Scope)> {
+fn embedded() -> Result<(Bundle, Scope)> {
     // This development target is built against one immutable fixture.
     // There is no fallback to a bundle in the working directory.
     let mut sample: serde_json::Value =
@@ -159,7 +188,14 @@ fn embedded() -> Result<(Manifest, Scope)> {
             .map_err(|_| "无法读取内嵌清单")?;
     sample["runtime"]["os"] = std::env::consts::OS.into();
     sample["runtime"]["arch"] = ai_fairy::solo::archive::architecture().into();
-    session::verify(sample.to_string().as_bytes(), &[])
+    let (manifest, scope) = session::verify(sample.to_string().as_bytes(), &[])?;
+    Ok((
+        Bundle {
+            manifest,
+            payload: vec![],
+        },
+        scope,
+    ))
 }
 
 fn builder() -> tauri::Builder<tauri::Wry> {
@@ -171,7 +207,14 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_change,
             solo_drag,
             solo_hit_map,
-            solo_interaction
+            solo_interaction,
+            media::solo_book,
+            media::solo_audio,
+            media::resolve_pack_action,
+            media::read_pack_still,
+            media::read_pack_strip,
+            media::read_pack_media,
+            media::read_pack_model
         ])
         .on_window_event(|w, event| {
             let app = w.app_handle();
@@ -199,7 +242,7 @@ fn main() {
     let check = std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--solo-self-check");
-    let (manifest, scope) = match embedded() {
+    let (bundle, scope) = match embedded() {
         Ok(content) => content,
         Err(_) if check => std::process::exit(2),
         Err(reason) => return alert(reason),
@@ -212,6 +255,12 @@ fn main() {
         return alert(reason);
     }
     if check {
+        let valid = tempfile::tempdir()
+            .ok()
+            .is_some_and(|dir| Content::open(&bundle, dir.path()).is_ok());
+        if !valid {
+            std::process::exit(2);
+        }
         return;
     }
     let mut context = tauri::generate_context!("solo/tauri.conf.json");
@@ -222,7 +271,7 @@ fn main() {
                 .path()
                 .local_data_dir()
                 .map_err(|_| session::STORAGE)
-                .and_then(|base| start(app.handle(), manifest, scope, &base))
+                .and_then(|base| start(app.handle(), bundle, scope, &base))
             {
                 alert(reason);
                 app.handle().exit(1);
@@ -240,6 +289,9 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(host) = app.try_state::<Host>() {
                     host.closing.store(true, Ordering::Release);
+                }
+                if let Some(media) = app.try_state::<media::Media>() {
+                    media.close();
                 }
             }
         }),

@@ -10,7 +10,8 @@ fn launch(scope: &Scope, base: &std::path::Path) -> Session {
 
 #[test]
 fn offline_fixture_starts_with_one_owner_and_no_house_or_services() {
-    let (manifest, scope) = embedded().unwrap();
+    let (bundle, scope) = embedded().unwrap();
+    let manifest = bundle.manifest;
     let base = tempfile::tempdir().unwrap();
     let mut session = launch(&scope, base.path());
     let initial = session.info(&manifest);
@@ -62,7 +63,8 @@ fn unknown_windows_foreign_origins_and_cross_window_commands_are_denied() {
 
 #[test]
 fn invalid_or_unsupported_content_never_chooses_another_pet() {
-    let (mut manifest, _) = embedded().unwrap();
+    let (bundle, _) = embedded().unwrap();
+    let mut manifest = bundle.manifest;
     assert!(session::verify(b"{}", &[]).is_err());
     assert!(session::verify(&serde_json::to_vec(&manifest).unwrap(), &[0]).is_err());
     manifest.version += 1;

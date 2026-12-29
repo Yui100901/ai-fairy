@@ -6,6 +6,7 @@ import { DisplayOptions } from '../appearance/DisplayOptions'
 import { ModelViewControls } from '../appearance/ModelViewControls'
 import { useModelRetry } from '../appearance/useModelRetry'
 import { Fairy } from '../appearance/Fairy'
+import { ExportProgram } from '../solo/ExportDialog'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
 import type { Builtin, PetId } from '../preview/model'
@@ -68,7 +69,9 @@ function Ask({ question, yes, proceed, cancel }: Question & { cancel: () => void
 }
 
 type Choices = { grant?: Grant; dialogue?: boolean; details?: boolean; behavior?: boolean }
-function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create }: {
+function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, saved, dirty }: {
+  saved?: Work
+  dirty: boolean
   create?: () => void
   work: Work
   pet?: Profile
@@ -131,6 +134,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create }: {
     </div>
     <div className="fs-separator" />
     {pet && work.persona && !disabled && <ApplyPersona run={run} pet={pet} persona={work.persona} />}
+    <ExportProgram api={api?.solo} item={saved} kind="work" dirty={dirty} />
     <strong>导出素材</strong>
     {pack && !selected?.model && <p>分享清单 · {files.join('、')}</p>}
     <p>{selected?.model ? '含三维模型的形象包不自动分享，可单独导出台词库。'
@@ -436,6 +440,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                 return '已新建 ' + created.name + ' · ' + shortId(created.id) + '。'
               }))} key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
               work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
+              saved={saved} dirty={dirty || conflict || actionDirty}
               apply={(show, choices) => show && actionDirty ? leave(() => apply(true, choices)) : apply(show, choices)} run={run} />}
           </div>}
         </div>

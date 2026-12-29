@@ -1,6 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { ModelInfo } from '../appearance/model3d'
+import type { Behavior } from '../studio/model'
+import { bindModel } from './model'
 import type { Desktop } from '../desktop'
 import type { Group, Profile } from '../profiles/model'
 import { bindSoloChannels } from '../runtime/channel'
@@ -8,6 +11,10 @@ import { readSolo, type SoloManifest } from './manifest'
 
 export interface Info {
   manifest: SoloManifest
+  content?: {
+    packId?: string | null; model?: ModelInfo; hasFlat: boolean; view?: unknown
+    libraryId?: string | null; behavior?: Behavior | null
+  }
   hostVersion: string
   key: string
   preferences: { scale: number; muted: boolean; topmost: boolean; through: boolean }
@@ -33,13 +40,16 @@ export async function info() {
   return { ...state, manifest }
 }
 
-export function profile({ manifest, preferences, copies }: Info): Profile {
+export function profile({ manifest, preferences, copies, content }: Info): Profile {
   const { pet, release } = manifest
   return {
     id: 'pet-' + release, name: pet.name, enabled: true, appearance: pet.builtin, scale: preferences.scale,
     group: copies.extra ? { copies: Array<number>(copies.extra).fill(preferences.scale), mode: copies.mode } : undefined,
     shortcuts: pet.shortcuts, dialogue: { voice: pet.voice, idleSeconds: pet.idleSeconds },
-    packId: null, previousLook: null, position: null, app: 'unbound', runtime: 'unbound',
+    packId: content?.packId ?? null,
+    modelSettings: content?.packId && content.model ? bindModel(content.packId, content.model, content.hasFlat, content.view) : undefined,
+    behavior: content?.behavior ?? undefined,
+    previousLook: null, position: null, app: 'unbound', runtime: 'unbound',
     mode: 'manual', alerts: false, voice: '', accountRef: null, generation: 1, revision: 1,
   }
 }

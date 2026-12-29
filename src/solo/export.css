@@ -1,0 +1,57 @@
+.solo-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.solo-entry.solo-pet { margin: 0 20px 15px; }
+.solo-entry.solo-work { padding: 12px 0; border-top: 1px solid #e2ece9; }
+.solo-entry > small { color: #546777; font-size: 12px; }
+dialog.solo-export {
+  width: min(560px, 100% - 24px);
+  max-height: min(720px, 100% - 28px);
+  padding: 0;
+  border: 1px solid #dae5e6;
+  border-radius: 20px;
+  background: #fff;
+  color: #293e54;
+  box-shadow: 0 14px 60px #17254233;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  accent-color: #247566;
+}
+.solo-export[open] { display: flex; flex-direction: column; }
+.solo-export::backdrop { background: #13293e77; }
+.solo-export > header, .solo-review > header, .solo-export > footer,
+.solo-origin, .solo-choices { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.solo-export > header, .solo-review > header { justify-content: space-between; }
+.solo-export > header { background: #f0f8f6; padding: 15px 20px; color: #24695c; }
+.solo-export h2 { margin: 0; font-size: 18px; }
+.solo-export h3 { margin: 0 0 6px; font-size: 16px; }
+.solo-origin { flex-wrap: nowrap; }
+.solo-origin canvas { flex: none; }
+.solo-export .solo-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; padding: 16px 20px; overflow: auto; }
+.solo-export .solo-fields { display: grid; grid-template-columns: 1fr 1fr minmax(80px, .65fr); gap: 10px; }
+.solo-export input:not([type=radio], [type=checkbox]) {
+  display: block; margin-top: 4px; width: 100%; min-width: 0; font: inherit; color: inherit;
+  border-radius: 9px; padding: 7px 9px; background: #fbfdfd; border: 1px solid #cedbdc;
+}
+.solo-export input:is([type=radio], [type=checkbox]) { width: 16px; height: 16px; margin-right: 5px; vertical-align: text-bottom; }
+.solo-export fieldset, .solo-review { min-width: 0; padding: 10px 13px; margin: 0; border: 1px solid #dae6e3; border-radius: 13px; }
+.solo-export legend { color: #226d5f; font-weight: 600; padding: 0 4px; }
+.solo-export p, .solo-export ul { margin: 4px 0; }
+.solo-export ul { padding-left: 20px; }
+.solo-export label { min-width: 0; }
+.solo-export fieldset > label { display: block; margin-bottom: 6px; }
+.solo-export details { padding: 5px 0; border-bottom: 1px solid #e5eeee; }
+.solo-export summary { cursor: pointer; color: #236757; }
+.solo-export pre { font-size: 12px; max-height: 200px; padding: 8px; overflow: auto; white-space: pre-wrap; background: #f3f7f7; }
+.solo-export small { color: #56707e; }
+.solo-export .solo-warning, .solo-export [role=alert] { color: #9f422a; }
+.solo-export > footer { margin: 0; padding: 12px 20px; border-top: 1px solid #dee7e7; font-size: 14px; }
+.solo-export > footer button:first-child { margin-right: auto; }
+dialog.solo-export button { font-weight: 600; font-size: 13px; color: #225e55; background: #eef6f4; border-radius: 10px; padding: 8px 13px; }
+dialog.solo-export button.solo-primary { background: #217563; color: white; }
+.solo-export button:enabled:hover { filter: brightness(.95); }
+.solo-export button:disabled { opacity: .52; }
+@media (max-width: 460px) {
+  .solo-export .solo-fields { grid-template-columns: minmax(0, 1fr); }
+  .solo-export > footer { padding: 10px; gap: 6px; }
+  dialog.solo-export button { padding: 7px 9px; }
+}

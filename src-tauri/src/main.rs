@@ -27,6 +27,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(tauri::async_runtime::Mutex::new(()))
         .manage(ai_fairy::session::Sessions::default())
+        .manage(core::solo_export::Jobs::default())
         .manage(tts::Tts::default())
         .manage(core::chat::Keyring::default())
         .manage(core::chat::context::Previews::default())
@@ -128,6 +129,11 @@ fn main() {
             core::shortcut::get_pet_shortcut,
             core::get_profiles,
             core::solo_export::solo_template,
+            core::solo_export::select_program_icon,
+            core::solo_export::review_program,
+            core::solo_export::export_program,
+            core::solo_export::cancel_program,
+            core::solo_export::reveal_program,
             core::recover_profiles,
             core::roster::edit_roster,
             core::update_profile,

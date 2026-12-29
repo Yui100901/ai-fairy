@@ -1,19 +1,26 @@
+import { invoke } from '@tauri-apps/api/core'
 import { useMemo } from 'react'
 import { FloatingPet } from '../pet/FloatingPet'
-import { useSingleScene } from '../runtime/presenter'
+import { useSingleScene, type SceneContent } from '../runtime/presenter'
 import { useSpeech } from '../voice/speech'
 import { profile, soloHost, type Info } from './host'
+
+const content: SceneContent = {
+  loadBook: id => invoke('solo_book', { id }),
+  readAudio: token => invoke('solo_audio', { token }),
+}
 
 export function Companion({ state }: { state: Info }) {
   const pet = useMemo(() => profile(state), [state])
   const host = useMemo(() => soloHost(pet), [pet])
   const muted = state.preferences.muted || !state.shown
   // The single playback queue belongs to this view, never to a copy or the
-  // settings panel. No system voices are discovered by the sample host.
+  // settings panel. Original audio needs no voice discovery or service.
   const owners = useMemo(() => [pet], [pet])
-  const speech = useSpeech(false, undefined, owners)
-  useSingleScene({ speech, muted, busy: false, voiceRevision: 1 }, {
-    pet, open: state.shown, blocked: !state.shown,
+  const audio = [...state.manifest.required, ...state.manifest.optional].includes('audio')
+  const speech = useSpeech(!muted && audio, undefined, owners, undefined, false)
+  useSingleScene({ speech, muted, busy: false, voiceRevision: 1, api: content }, {
+    pet, open: state.shown, blocked: !state.shown, libraryId: state.content?.libraryId ?? undefined,
   })
   return state.shown ? <FloatingPet pet={pet} host={host} /> : null
 }
