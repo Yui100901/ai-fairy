@@ -1,0 +1,84 @@
+.editor.pet-editor {
+  --inset: 20px;
+  width: min(624px, 94vw); height: min(710px, 92vh); padding: 0;
+  overflow: hidden; background: white;
+}
+.pet-editor > form {
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+}
+.pet-editor .editor-heading { margin: 0; padding: 16px var(--inset) 12px; gap: 9px; }
+.pet-editor .editor-heading h2 { flex: none; margin-right: 6px; font-size: 18px; }
+.pet-editor .editor-heading strong {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); font-size: 15px;
+}
+.pet-editor .editor-heading small {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #58697e; font-size: 12px;
+}
+.pet-editor .editor-heading button {
+  margin-left: auto; background: #f1f4f8; border-radius: 10px; font-size: 20px; line-height: 32px; flex: 0 0 32px;
+}
+.pet-editor .editor-heading button:hover { background: var(--tint); color: var(--accent); }
+.pet-tabs {
+  display: flex; flex-wrap: wrap; gap: 3px; margin: 0 var(--inset) 14px;
+  padding: 4px; background: #eef2f6; border-radius: 14px;
+}
+.pet-tabs button {
+  flex: 1 0 auto; border-radius: 10px; font-size: 14px; font-weight: 550;
+  color: #516379; min-height: 36px; padding: 4px 9px;
+}
+.pet-tabs button:hover { color: var(--accent); background: #ffffffad; }
+.pet-tabs button[aria-selected=true] { color: #fff; background: var(--accent); }
+.pet-tabs button:focus-visible { outline-offset: 1px; }
+.pet-panels { min-height: 0; background: #f5f7fa; border-block: 1px solid #e3e9ef; }
+.pet-panel {
+  height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 16px var(--inset);
+  overflow-wrap: anywhere; font-size: 13px; scroll-padding: 12px;
+}
+.pet-panel[hidden] { display: none; }
+.pet-panel:focus-visible { outline: 2px solid #4b77d4; outline-offset: -2px; }
+.pet-editor .pet-panel > fieldset > * + * { margin-top: 12px; }
+.pet-editor .pet-panel :is(.pet-fields, .tts-pet, .model-settings, .pet-shortcuts, .private-editor, .pet-size, .wardrobe) {
+  border: 1px solid #dce4ee; border-radius: 15px; padding: 14px 16px; background: white; margin-bottom: 0;
+}
+.pet-panel h3, .pet-editor .pet-shortcuts > summary {
+  color: #27364a; margin: 0 0 6px; font-size: 15px; line-height: 1.5; font-weight: 650;
+}
+.pet-editor .pet-fields > label { margin: 0; font-weight: 550; }
+.pet-editor .pet-fields > label :is(input, select) { font-weight: 400; }
+.pet-editor .pet-fields > label + label { margin-top: 12px; }
+.pet-editor .pet-fields > label + p { margin-top: 7px; }
+.pet-editor .pet-fields > details { margin-top: 10px; }
+.pet-editor .pet-fields .choices:last-child { margin-bottom: 0; }
+.pet-editor .pet-panel .pet-life-settings { margin: 0; }
+.pet-editor .tts-pet .tts-params { grid-template-columns: repeat(auto-fit, minmax(min(218px, 100%), 1fr)); }
+.pet-editor .private-editor p { line-height: 1.65; font-size: 12px; color: #56697e; }
+.pet-panel .service-selection { color: #52687b; margin-left: 12px; font-size: 12px; font-weight: 400; }
+.pet-editor footer { display: block; margin: 0; padding: 12px var(--inset); }
+.pet-editor footer .error { margin: 0 0 8px; max-height: 12vh; overflow-y: auto; overflow-wrap: anywhere; }
+.pet-editor .editor-actions { margin: 0; }
+.pet-editor .editor-actions button { flex-shrink: 0; }
+.pet-editor .editor-actions small button {
+  padding: 2px 6px; color: var(--accent); background: var(--tint); border-radius: 7px; font-size: 12px; margin-left: 6px;
+}
+.pet-editor .editor-actions button:disabled { cursor: default; }
+@media (max-width: 540px) {
+  .editor.pet-editor { --inset: 12px; border-radius: 18px; }
+  .pet-editor .editor-heading { gap: 5px; padding-block: 10px; }
+  .pet-editor .editor-heading h2 { font-size: 16px; }
+  .pet-tabs { margin-bottom: 10px; }
+  .pet-tabs button { flex-basis: 30%; padding-inline: 2px; min-height: 32px; font-size: 13px; }
+  .pet-panel { padding-block: 12px; }
+  .pet-editor .pet-panel :is(.pet-fields, .tts-pet, .model-settings, .pet-shortcuts, .private-editor, .pet-size, .wardrobe) {
+    padding: 12px;
+  }
+  .pet-panel .service-selection { display: block; margin: 2px 0; }
+  .pet-editor .pet-fields > label { font-size: 13px; gap: 6px; }
+  .pet-editor .pet-fields input:not([type]), .pet-editor .pet-fields select { padding-inline: 7px; }
+}
+@media (max-height: 520px) {
+  .pet-editor .editor-heading, .pet-editor footer { padding-block: 6px; }
+  .pet-tabs { margin-bottom: 6px; }
+  .pet-tabs button { min-height: 28px; }
+  .pet-editor .editor-actions > button { padding-block: 6px; }
+}

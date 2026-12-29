@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { petLabel, type Profile } from '../profiles/model'
 import { AnchorEditor } from './AnchorEditor'
 import { abilityFor, standard, type Config, type Preferences, type Settings } from './model'
@@ -103,6 +103,116 @@ function Partners({ pets, source, value, run }: {
   </>
 }
 
+function PetPreferenceFields({ pref, update, desktopRhythm, picker, children }: {
+  pref: Preferences
+  update(patch: Partial<Preferences>): void
+  desktopRhythm?: boolean
+  picker?: ReactNode
+  children?: ReactNode
+}) {
+  function toggles(...keys: (keyof typeof labels)[]) {
+    return <div className="life-grid">
+      {keys.map(id => <label key={id}>
+        <input type="checkbox" checked={!!pref[id]} onChange={e => update({ [id]: e.target.checked })} />
+        {labels[id]}
+      </label>)}
+    </div>
+  }
+  return <>
+    <div className="life-row life-divider">
+      {picker ?? <h4>自主活动与伙伴</h4>}
+      <label>性格<select value={pref.temperament} onChange={e =>
+        update({ temperament: e.target.value as Preferences['temperament'] })}>
+        <option value="calm">沉稳</option><option value="playful">活泼好玩</option>
+        <option value="shy">胆小</option><option value="brave">勇敢</option>
+      </select></label>
+    </div>
+    {toggles('paused', 'fixed', 'initiate', 'respond', 'move', 'wander', 'contact', 'lift', 'threat')}
+    {children}
+    <h4>与你互动</h4>
+    {toggles('gaze', 'flee', 'typing', 'escape', 'caress', 'affection')}
+    {pref.affection && <p>社交开启时，看到伙伴被摸头可能会撒娇。摸摸它就能哄好，忙着没回应也会自己消气。</p>}
+    {pref.caress && <p>松开鼠标，在原件头顶或身体上来回轻划。仅在当前窗口内识别，不保存轨迹。</p>}
+    <p>「跟着敲键盘」仅响应小屋内普通文本框和搜索框的匿名节奏。按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>
+    {desktopRhythm === true && <>
+      {toggles('desktopRhythm')}
+      <p>桌面估算默认关闭，可独立开启。仅在小屋失去焦点后，根据系统最近活动时间的变化和鼠标指针是否静止粗略判断打字节奏。
+        滚动滚轮、点击鼠标也可能触发。不读取按键、文本或窗口标题，不保存鼠标轨迹。</p>
+    </>}
+    <p>固定位置会停用所有自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
+  </>
+}
+
+interface PetLifeProps extends Pick<Props, 'value' | 'save'> {
+  pet: Profile
+  readOnly?: boolean
+  onDirty(dirty: boolean): void
+  onBusy(busy: boolean): void
+}
+
+export function PetLifeSettings(props: PetLifeProps) {
+  return <PetLifeEditor key={props.pet.id} {...props} />
+}
+
+function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeProps) {
+  const [draft, setDraft] = useState<{ revision: number; pref: Preferences }>()
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const { config } = value
+  const original = config.pets[pet.id] ?? standard
+  const pref = draft?.pref ?? original
+  const dirty = !!draft
+  const conflict = dirty && draft.revision !== config.revision
+  useEffect(() => { onDirty(dirty) }, [onDirty, dirty])
+
+  function update(patch: Partial<Preferences>) {
+    if (busy || readOnly || conflict) return
+    setNotice('')
+    setError('')
+    const next = { ...pref, ...patch }
+    const changed = (Object.keys(standard) as (keyof Preferences)[]).some(k => next[k] !== original[k])
+    setDraft(changed ? { revision: config.revision, pref: next } : undefined)
+  }
+
+  async function apply() {
+    if (!draft || busy || readOnly || conflict) return
+    setBusy(true)
+    onBusy(true)
+    setError('')
+    try {
+      await save({ ...config, pets: { ...config.pets, [pet.id]: draft.pref } })
+      setDraft(undefined)
+      setNotice('已保存互动偏好')
+    } catch {
+      setError('互动偏好未保存。草稿已保留，请检查最新设置后重试。')
+    } finally {
+      setBusy(false)
+      onBusy(false)
+    }
+  }
+
+  return <section className="life-settings pet-life-settings" aria-label="互动偏好">
+    <h3>互动偏好</h3>
+    <p>仅修改这只精灵的互动偏好，请在此单独保存。底部的「保存」只处理其他设置。</p>
+    {config.mode === 'off' && <p>小屋已关闭社交，伙伴互动和自主散步暂时停用，仍可开启与你的互动。</p>}
+    <fieldset disabled={busy || readOnly || conflict}>
+      <PetPreferenceFields pref={pref} update={update} desktopRhythm={value.desktopRhythm} />
+    </fieldset>
+    <div className="life-row life-actions">
+      <button type="button" className="life-save" disabled={!dirty || busy || readOnly || conflict}
+        onClick={() => void apply()}>保存互动偏好</button>
+      {dirty && <button type="button" disabled={busy}
+        onClick={() => { setDraft(undefined); setError('') }}>
+        {conflict ? '放弃草稿并载入最新偏好' : '放弃互动修改'}</button>}
+      {notice && <span role="status">{notice}</span>}
+    </div>
+    {conflict && !busy
+      ? <p role="alert">互动设置已在别处更新。请核对草稿并载入最新偏好后再修改。</p>
+      : error && <p role="alert">{error}</p>}
+  </section>
+}
+
 export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
   const [draft, set] = useState<Config>()
   const [selected, select] = useState<string>()
@@ -135,14 +245,6 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
   }
   function update(patch: Partial<Preferences>) {
     if (pet && pref) change({ pets: { ...config.pets, [pet.id]: { ...pref, ...patch } } })
-  }
-  function toggles(...keys: (keyof typeof labels)[]) {
-    return <div className="life-grid">
-      {keys.map(id => <label key={id}>
-        <input type="checkbox" checked={!!pref?.[id]} onChange={e => update({ [id]: e.target.checked })} />
-        {labels[id]}
-      </label>)}
-    </div>
   }
   async function apply(action: () => Promise<void>, message: string) {
     if (busy || conflict || invalid) return
@@ -182,18 +284,12 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
       <p>搭乘需要双方许可、匹配的接点和安全路线，默认仅伴飞。</p>
       <Exclusions areas={config.exclusions} change={exclusions => change({ exclusions })} />
       {invalidArea && <p role="alert">禁区各项须在 0 至 1,000,000 之间，宽高须大于 0。</p>}
-      {pet && pref && <>
-        <div className="life-row life-divider">
+      {pet && pref && <PetPreferenceFields pref={pref} update={update} desktopRhythm={value.desktopRhythm}
+        picker={
           <label>精灵偏好<select value={pet.id} onChange={e => { select(e.target.value); edit(undefined) }}>
             {pets.map(p => <option key={p.id} value={p.id}>{petLabel(p, pets)}</option>)}
           </select></label>
-          <label>性格<select value={pref.temperament} onChange={e =>
-            update({ temperament: e.target.value as Preferences['temperament'] })}>
-            <option value="calm">沉稳</option><option value="playful">活泼好玩</option>
-            <option value="shy">胆小</option><option value="brave">勇敢</option>
-          </select></label>
-        </div>
-        {toggles('paused', 'fixed', 'initiate', 'respond', 'move', 'wander', 'contact', 'lift', 'threat')}
+        }>
         <button type="button" aria-expanded={editing === pet.id}
           onClick={() => edit(editing === pet.id ? undefined : pet.id)}>
           {editing === pet.id ? '收起形象能力与接点' : '编辑形象能力与接点'}
@@ -201,18 +297,7 @@ export function DesktopLifeSettings({ pets, value, save, pair }: Props) {
         {editing === pet.id && <AnchorEditor key={pet.id + '/' + (pet.packId ?? pet.appearance)}
           pet={pet} value={config.abilities[pet.id] ?? abilityFor(pet)}
           change={ability => change({ abilities: { ...config.abilities, [pet.id]: ability } })} />}
-        <h4>与你互动</h4>
-        {toggles('gaze', 'flee', 'typing', 'escape', 'caress', 'affection')}
-        {pref.affection && <p>社交开启时，看到伙伴被摸头可能会撒娇。摸摸它就能哄好，忙着没回应也会自己消气。</p>}
-        {pref.caress && <p>松开鼠标，在原件头顶或身体上来回轻划。仅在当前窗口内识别，不保存轨迹。</p>}
-        <p>「跟着敲键盘」仅响应小屋内普通文本框和搜索框的匿名节奏。按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>
-        {value.desktopRhythm === true && <>
-          {toggles('desktopRhythm')}
-          <p>桌面估算默认关闭，可独立开启。仅在小屋失去焦点后，根据系统最近活动时间的变化和鼠标指针是否静止粗略判断打字节奏。
-            滚动滚轮、点击鼠标也可能触发。不读取按键、文本或窗口标题，不保存鼠标轨迹。</p>
-        </>}
-        <p>固定位置会停用所有自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
-      </>}
+      </PetPreferenceFields>}
       <div className="life-row life-actions">
         <button type="button" className="life-save" disabled={!draft || invalid || conflict}
           onClick={() => void apply(() => save(config), '已保存互动设置')}>保存互动设置</button>

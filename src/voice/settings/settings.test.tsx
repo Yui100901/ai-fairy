@@ -224,7 +224,7 @@ async function editPet(pet: Profile, config: TtsConfig) {
       onSave={save} onClose={vi.fn()} />
   }
   const view = render(<Dialog />)
-  fireEvent.click(screen.getByText(/^朗读设置/))
+  fireEvent.click(screen.getByRole('tab', { name: '语音' }))
   await screen.findByLabelText('朗读服务')
   return { save, api, ...view }
 }
@@ -407,4 +407,28 @@ it('reselects a missing system voice by searching local IDs and stops an unsaved
   expect(cancel).toHaveBeenCalledOnce()
   expect(save).not.toHaveBeenCalled()
   expect(api.synthesize).not.toHaveBeenCalled()
+})
+
+it('keeps the audition text but cancels confirmation and pending synthesis when leaving the voice tab', async () => {
+  const config = defaultTts()
+  const service = remote('alice')
+  config.services.push(service)
+  config.global = { serviceId: service.serviceId }
+  const { api, save } = await editPet(defaults().pets[0]!, config)
+  function switchBack() {
+    for (const name of ['基础设置', '语音']) fireEvent.click(screen.getByRole('tab', { name }))
+  }
+  set('试听短句', '保留这一句')
+  click('试听')
+  switchBack()
+  expect(input('试听短句').value).toBe('保留这一句')
+  expect(screen.queryByText('确认发送试听')).toBeNull()
+  expect(api.synthesize).not.toHaveBeenCalled()
+  click('试听')
+  click('确认发送试听')
+  expect(api.synthesize).toHaveBeenCalledOnce()
+  switchBack()
+  expect(api.cancel).toHaveBeenCalledOnce()
+  expect(input('试听短句').value).toBe('保留这一句')
+  expect(save).not.toHaveBeenCalled()
 })

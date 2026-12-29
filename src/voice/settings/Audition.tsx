@@ -20,13 +20,14 @@ export function Destination({ service }: { service: Service }) {
   </>
 }
 
-export function Audition({ config, speech, pet, change, network, blocked }: {
+export function Audition({ config, speech, pet, change, network, blocked, visible = true }: {
   config: TtsConfig
   speech: Speech
   pet?: Profile
   change?: Change
   network: boolean
   blocked?: string
+  visible?: boolean
 }) {
   const [text, setText] = useState('你好，今天过得怎么样？')
   const [confirm, setConfirm] = useState(false)
@@ -50,7 +51,7 @@ export function Audition({ config, speech, pet, change, network, blocked }: {
         stopPreview()
       }
     }
-  }, [target, change?.secret, change?.clear, stopPreview])
+  }, [target, change?.secret, change?.clear, stopPreview, visible])
   useEffect(() => {
     if (started && !active) {
       pending.current = false

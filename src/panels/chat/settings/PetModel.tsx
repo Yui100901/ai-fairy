@@ -31,12 +31,12 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
     setDraft({ ...draft, ...patch })
     setNotice('')
   }
-  return <details className="model-settings" onKeyDown={e => {
+  return <section className="model-settings" onKeyDown={e => {
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault()
   }}>
-    <summary>聊天模型 · {pet.name}<span className="service-selection">{selection}{dirty && ' · 未保存'}</span></summary>
+    <h3>聊天模型 · {pet.name}<span className="service-selection">{selection}{dirty && ' · 未保存'}</span></h3>
     <p>单独保存聊天配置。跟随软件、查额和朗读设置保持不变。</p>
-    {pet.runtime === 'unbound' && <p>可直接选择模型服务。需要官方聊天时，请先在「软件绑定」中选择对话程序并保存。</p>}
+    {pet.runtime === 'unbound' && <p>可直接选择模型服务。需要官方聊天时，请先在上方选择对话程序并用底部「保存」确认。</p>}
     {pet.runtime === 'dsh' && !pet.dshEnabled && <p>请在本只精灵的 DSH 设置中启用官方程序。直连服务仍可独立使用。</p>}
     {grouped && <p>临时副本共用原件的聊天、记忆和授权。</p>}
     {settings.preview && <p>浏览器仅模拟绑定，不能连接模型。</p>}
@@ -104,5 +104,5 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
         setNotice('聊天模型已保存。')
       }} label="保存模型绑定" />
     {notice && <p role="status">{notice}</p>}
-  </details>
+  </section>
 }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Desktop } from '../desktop'
+import { TabList, TabPanel } from './Tabs'
 import './settings.css'
 
 const destinations = [
@@ -38,36 +39,13 @@ export function useHouseTabs(general: boolean) {
 
 export function SettingsNavigation({ active, select, general }: ReturnType<typeof useHouseTabs>) {
   const tabs = destinations.filter(([id]) => id !== 'general' || general)
-  return <div className="house-tabs" role="tablist" aria-label="小屋设置">
-    {tabs.map(([id, title], index) => <button key={id} type="button" role="tab"
-      id={'tab-' + id} aria-controls={id} aria-selected={active === id} tabIndex={active === id ? 0 : -1}
-      onClick={() => select(id)} onKeyDown={event => {
-        const count = tabs.length
-        const next = event.key === 'ArrowRight' ? (index + 1) % count
-          : event.key === 'ArrowLeft' ? (index + count - 1) % count
-          : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : undefined
-        if (next === undefined) return
-        event.preventDefault()
-        select(tabs[next]![0])
-        event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus({ preventScroll: true })
-      }}>
-      {title}
-    </button>)}
-  </div>
+  return <TabList className="house-tabs" label="小屋设置" tabs={tabs} active={active} select={select} />
 }
 
-// Start service editors only on first visit. Preserve drafts, subscriptions
-// and running tasks across switches without changing the desktop launch URL.
 export function HousePanel({ active, id, children, lazy = false }: {
   active: Page; id: Page; children: ReactNode; lazy?: boolean
 }) {
-  const selected = active === id
-  const [visited, visit] = useState(!lazy)
-  useEffect(() => { if (selected && !visited) visit(true) }, [selected, visited])
-  return <div className="house-panel" role="tabpanel" id={id} aria-labelledby={'tab-' + id}
-    tabIndex={0} hidden={!selected}>
-    {(selected || visited) && children}
-  </div>
+  return <TabPanel className="house-panel" id={id} selected={active === id} lazy={lazy}>{children}</TabPanel>
 }
 
 const mode = {
