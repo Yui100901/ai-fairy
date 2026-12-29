@@ -195,9 +195,10 @@ function PetLifeEditor({ pet, value, save, onDirty, onBusy, readOnly }: PetLifeP
     onBusy(true)
     setError('')
     try {
+      const abilityChanged = JSON.stringify(draft.ability) !== JSON.stringify(originalAbility)
       await save({ ...config,
         pets: { ...config.pets, [pet.id]: draft.pref },
-        abilities: { ...config.abilities, [pet.id]: draft.ability },
+        ...(abilityChanged && { abilities: { ...config.abilities, [pet.id]: draft.ability } }),
       })
       setDraft(undefined)
       setNotice('已保存互动偏好')
