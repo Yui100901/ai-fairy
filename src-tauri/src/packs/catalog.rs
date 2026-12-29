@@ -2,7 +2,7 @@
 //! This layer owns metadata, validation, dependency fingerprints and rollback.
 //! It never loads models, audio or desktop instances.
 
-use super::actions::{self, ActionLibrary};
+use super::actions::{self, Library};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -228,7 +228,7 @@ impl CatalogDisk {
     }
 }
 
-fn entries(source: &SourceRef, library: &ActionLibrary, dependencies: Vec<Dependency>) -> Vec<CatalogEntry> {
+fn entries(source: &SourceRef, library: &Library, dependencies: Vec<Dependency>) -> Vec<CatalogEntry> {
     let mut entries = Vec::new();
     for atom in &library.atoms {
         entries.push(CatalogEntry {
@@ -320,7 +320,11 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut temp = NamedTempFile::new_in(parent).map_err(|_| "无法创建临时文件".to_owned())?;
     temp.write_all(bytes).map_err(|_| "无法写入临时文件".to_owned())?;
     temp.as_file().sync_all().map_err(|_| "无法同步临时文件".to_owned())?;
-    temp.persist(path).map_err(|_| "无法切换目录指针".to_owned())?;
+    let temporary = temp.into_temp_path();
+    if path.exists() {
+        fs::remove_file(path).map_err(|_| "无法替换目录指针".to_owned())?;
+    }
+    fs::rename(&temporary, path).map_err(|_| "无法切换目录指针".to_owned())?;
     Ok(())
 }
 
