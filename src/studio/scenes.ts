@@ -1,3 +1,4 @@
+import { openChannel } from '../runtime/channel'
 import type { Pose } from '../appearance/actions'
 import type { PetId } from '../preview/model'
 import { actions, type Behavior, type Line, type Rule, type Scene } from './model'
@@ -85,6 +86,6 @@ export interface WindowCue extends Cue { member: number; expires: number }
 // Only local gestures and presentation data cross this boundary. A gesture
 // never supplies a line ID, library, text, service or audio token to main.
 export function lineChannel(id: PetId, revision: number) {
-  try { return new window.BroadcastChannel('ai-fairy:lines:v1:' + id + '/' + revision) }
+  try { return openChannel('ai-fairy:lines:v1:' + id + '/' + revision) }
   catch { return undefined }
 }

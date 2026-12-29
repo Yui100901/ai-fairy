@@ -1,3 +1,4 @@
+import { openChannel } from './runtime/channel'
 import { ChatSettings } from './panels/chat/settings'
 import { CoveredPreviews } from './appearance/previewVisibility'
 import { FairyStudio } from './studio/Workbench'
@@ -171,7 +172,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   useEffect(() => {
     if (!receiving || !window.BroadcastChannel) return
     try {
-      const bus = new BroadcastChannel('ai-fairy:recording:v1')
+      const bus = openChannel('ai-fairy:recording:v1')
       bus.postMessage({ id: receiving, recording: true })
       return () => {
         bus.postMessage({ id: receiving, recording: false })

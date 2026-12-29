@@ -1,3 +1,4 @@
+import { openChannel } from '../runtime/channel'
 import { useLife } from '../social/useLife'
 import { useFrameMeter } from '../appearance/frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
@@ -36,7 +37,7 @@ function useRecording(id: Pet['id'] | undefined) {
     if (!id) return
     let channel: BroadcastChannel
     let timer: number | undefined
-    try { channel = new window.BroadcastChannel('ai-fairy:recording:v1') }
+    try { channel = openChannel('ai-fairy:recording:v1') }
     catch { return }
     channel.onmessage = ({ data }) => {
       if (data?.id !== id || typeof data.recording !== 'boolean') return

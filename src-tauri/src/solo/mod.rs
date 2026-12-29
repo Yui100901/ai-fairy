@@ -1,5 +1,6 @@
 //! Immutable single-pet envelope. This module never opens a path from a
 //! manifest, decodes a media file or reads the house profile.
+pub mod scope;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};

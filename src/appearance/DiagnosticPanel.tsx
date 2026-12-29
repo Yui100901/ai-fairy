@@ -1,3 +1,4 @@
+import { openChannel } from '../runtime/channel'
 import { useEffect, useRef, useState } from 'react'
 import type { PetId } from '../preview/model'
 import { finishDiagnostics, readSamples, startDiagnostics } from './diagnostics'
@@ -51,7 +52,7 @@ export function DiagnosticPanel({ open, channel }: { open: PetId[]; channel: str
     let token: string
     try {
       token = crypto.randomUUID()
-      client = new window.BroadcastChannel(channel)
+      client = openChannel(channel)
     } catch {
       setFailure('当前环境不支持本地诊断。')
       return
