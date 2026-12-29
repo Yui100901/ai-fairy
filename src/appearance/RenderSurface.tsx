@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { getFrame, setFrame } from './frame'
 import { painted } from './frameMeter'
 import { createRenderer, type Registry, type VisualInput } from './renderer'
@@ -10,7 +10,6 @@ export interface SurfaceProps extends VisualInput {
   onNotice?: (message: string) => void
   onPaint?: (canvas: HTMLCanvasElement) => void
   onInvalidate?: () => void
-  fallback?: ReactNode
 }
 
 // The DOM bridge owns environment observers. Adapters only own a generation
@@ -20,7 +19,6 @@ export function RenderSurface(props: SurfaceProps) {
   const ref = useRef<HTMLCanvasElement>(null)
   const latest = useRef(props)
   const sync = useRef<() => void>(undefined)
-  const [failed, setFailed] = useState(false)
 
   useLayoutEffect(() => { latest.current = props })
   useLayoutEffect(() => {
@@ -43,14 +41,12 @@ export function RenderSurface(props: SurfaceProps) {
         latest.current.onPaint?.(canvas)
       },
       notice(message) {
-        if (!message) setFailed(false)
         canvas.title = message
         latest.current.onNotice?.(message)
       },
       terminal(reason) {
         canvas.title = reason
         latest.current.onNotice?.(reason)
-        if (latest.current.fallback != null) setFailed(true)
       },
     })
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -72,7 +68,9 @@ export function RenderSurface(props: SurfaceProps) {
       if (typeof IntersectionObserver !== 'undefined' && observedSize !== value.size) {
         observer?.disconnect()
         observedSize = value.size
-        const next = new IntersectionObserver(([entry]) => {
+        const next = new IntersectionObserver(entries => {
+          // A quick move between monitors can batch both edges of this target.
+          const entry = entries.at(-1)
           if (!entry || observer !== next || !alive || visible === entry.isIntersecting) return
           visible = entry.isIntersecting
           refresh()
@@ -104,9 +102,6 @@ export function RenderSurface(props: SurfaceProps) {
   }, [registry])
   useLayoutEffect(() => { sync.current?.() })
 
-  return <>
-    <canvas ref={ref} aria-hidden="true" width={size} height={size}
-      style={{ display: failed ? 'none' : 'block', width: size, height: size }} />
-    {failed && props.fallback}
-  </>
+  return <canvas ref={ref} aria-hidden="true" width={size} height={size}
+    style={{ display: 'block', width: size, height: size }} />
 }

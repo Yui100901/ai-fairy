@@ -30,7 +30,7 @@ import { Welcome } from './play/Welcome'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
 import { Diagnostics } from './diagnostics/Diagnostics'
-import { PackFairy } from './appearance/PackFairy'
+import { Fairy } from './appearance/Fairy'
 import { useFollow } from './profiles/useFollow'
 import { usePreviews, type CardPreview } from './preview/usePreview'
 import { useWindows } from './preview/useWindows'
@@ -149,7 +149,7 @@ function PetCard({ pet, label, cue, onHead, count, balance, listening, onToggle,
             body.current = event.detail === 1 && zone === 'body'
             if (zone === 'head') petHead()
           }}>
-          <PackFairy packId={pet.packId} petId={pet.appearance}
+          <Fairy target="home" instanceId={pet.id} revision={pet.generation} packId={pet.packId} appearance={pet.appearance}
             pose={listening ? 'listening' : paper ? 'happy' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
             action={listening ? 'listening' : paper ? 'playing' : cue?.action ?? response?.action ?? action} size={186} />
         </button>

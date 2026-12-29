@@ -113,7 +113,7 @@ export function Editor({ original, modelSettings, persistent, custom, onExecutab
             {[...pets, dshPet].map(p => (
               <button className={p.id} key={p.id} type="button"
                 aria-pressed={!draft.packId && p.id === draft.appearance} onClick={() => change({ appearance: p.id, packId: null })}>
-                <Fairy petId={p.id} pose="idle" size={66} />
+                <Fairy target={'appearance-picker/' + p.id} instanceId={original.id} appearance={p.id} pose="idle" size={66} />
                 {p.id === 'codex' ? '白龙' : p.id === 'dsh' ? '蓝鲸' : '星猫'}
               </button>
             ))}

@@ -1,11 +1,11 @@
-export interface DrawFairyProps {
-  appearance: 'codex' | 'antigravity' | 'dsh'
-  pose: 'idle' | 'happy' | 'sleep' | 'listening' | 'tired'
+import type { Builtin } from '../preview/model'
+import type { Pose } from './actions'
+
+export interface FairyProps {
+  appearance: Builtin
+  pose: Pose
   size: number
 }
-
-/** @deprecated Transitional props for the old Fairy and PackFairy views. */
-export type FairyProps = Omit<DrawFairyProps, 'appearance'> & { petId: DrawFairyProps['appearance'] }
 
 type Paint = string | CanvasGradient
 type Segment = [number, number] | [number, number, number, number] |
@@ -14,7 +14,7 @@ type Segment = [number, number] | [number, number, number, number] |
 /** A deterministic, transparent frame. Coordinates in the illustration use a 240-unit square. */
 export function drawFairy(
   ctx: CanvasRenderingContext2D,
-  { appearance, pose, size }: DrawFairyProps,
+  { appearance, pose, size }: FairyProps,
   elapsedSeconds = 0,
 ) {
   const dragon = appearance === 'codex'

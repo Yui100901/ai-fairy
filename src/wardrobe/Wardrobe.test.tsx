@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { PackFairy } from '../appearance/PackFairy'
+import { Fairy } from '../appearance/Fairy'
 import { Wardrobe } from './Wardrobe'
 
 const native = vi.hoisted(() => ({
@@ -57,7 +57,7 @@ it('uses no local file operations in browser preview', () => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   native.isTauri.mockReturnValue(false)
   render(<><Wardrobe packId={null} choose={choose} />
-    <PackFairy packId="one" petId="codex" pose="idle" size={50} /></>)
+    <Fairy target="test" packId="one" appearance="codex" pose="idle" size={50} /></>)
   expect(screen.queryByText('本地形象')).toBeNull()
   expect(builtin).toHaveBeenCalledOnce()
   expect(native.invoke).not.toHaveBeenCalled()
@@ -133,10 +133,10 @@ it('requires confirmation to delete an unbound copy and offers no removal for on
 it('discards superseded reads, letterboxes at physical resolution and resamples the mask', async () => {
   let resolve!: (value: string) => void
   native.invoke.mockReturnValueOnce(new Promise<string>(done => { resolve = done }))
-  const view = render(<PackFairy packId="one" petId="codex" pose="idle" size={100} />)
+  const view = render(<Fairy target="test" packId="one" appearance="codex" pose="idle" size={100} />)
   const ready = vi.fn()
   view.container.addEventListener('fairy-frame-ready', ready)
-  view.rerender(<PackFairy packId="one" petId="codex" pose="tired" size={100} />)
+  view.rerender(<Fairy target="test" packId="one" appearance="codex" pose="tired" size={100} />)
   await waitFor(() => expect(ready).toHaveBeenCalledOnce())
   await act(async () => resolve(btoa('stale')))
   expect(paint).toHaveBeenCalledOnce()
@@ -147,7 +147,7 @@ it('discards superseded reads, letterboxes at physical resolution and resamples 
 it('falls back to built-in drawing if the installed pack disappears', async () => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   native.invoke.mockRejectedValueOnce('形象不可用')
-  render(<PackFairy packId="one" petId="codex" pose="happy" size={150} />)
+  render(<Fairy target="test" packId="one" appearance="codex" pose="happy" size={150} />)
   await waitFor(() => expect(builtin).toHaveBeenCalledOnce())
   expect(paint).not.toHaveBeenCalled()
 })
@@ -155,9 +155,9 @@ it('falls back to built-in drawing if the installed pack disappears', async () =
 it('retries the next pose after an isolated failure in the same pack', async () => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   native.invoke.mockRejectedValueOnce('动作不可用')
-  const view = render(<PackFairy packId="one" petId="codex" pose="happy" size={150} />)
+  const view = render(<Fairy target="test" packId="one" appearance="codex" pose="happy" size={150} />)
   await waitFor(() => expect(builtin).toHaveBeenCalledOnce())
-  view.rerender(<PackFairy packId="one" petId="codex" pose="idle" size={150} />)
+  view.rerender(<Fairy target="test" packId="one" appearance="codex" pose="idle" size={150} />)
   await waitFor(() => expect(paint).toHaveBeenCalledOnce())
   expect(builtin).toHaveBeenCalledOnce()
   expect(view.container.querySelector('canvas')?.dataset.aspect).toBe('2')

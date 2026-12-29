@@ -126,3 +126,15 @@ it('uses one bounded fallback for missing required capability, even on synchrono
   expect(events.terminal.mock.calls).toEqual([['no canvas']])
   host.dispose()
 })
+
+it('does not restart a shareable desktop source for its first or last mirror', () => {
+  const { host, contexts, dispose } = fixture({ hit: true, share: true })
+  host.update({ ...input, purpose: 'desktop' }, view)
+  host.update({ ...input, purpose: 'group' }, view)
+  host.update({ ...input, purpose: 'desktop' }, view)
+  expect(contexts).toHaveLength(1)
+  expect(dispose).not.toHaveBeenCalled()
+  host.update({ ...input, purpose: 'preview' }, view)
+  expect(contexts[1]!.selection.history).not.toBe(contexts[0]!.selection.history)
+  host.dispose()
+})

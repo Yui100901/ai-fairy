@@ -26,10 +26,10 @@ function setup(reduced: boolean) {
   vi.stubGlobal('matchMedia', () => preference)
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
   const disconnect = vi.fn()
-  let intersect: (visible: boolean) => void
+  let intersect: (...entries: boolean[]) => void
   vi.stubGlobal('IntersectionObserver', class {
     constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
-      intersect = visible => callback([{ isIntersecting: visible }])
+      intersect = (...entries) => callback(entries.map(isIntersecting => ({ isIntersecting })))
     }
     observe() {}
     disconnect = disconnect
@@ -37,7 +37,7 @@ function setup(reduced: boolean) {
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   return {
     preference, disconnect,
-    show: (visible: boolean) => intersect(visible),
+    show: (...entries: boolean[]) => intersect(...entries),
     hideWindow(value: boolean) {
       hidden.mockReturnValue(value)
       document.dispatchEvent(new Event('visibilitychange'))
@@ -47,7 +47,7 @@ function setup(reduced: boolean) {
 
 test('pause while the window or canvas is hidden and dispose on unmount', () => {
   const { show, hideWindow } = setup(false)
-  const view = render(<Fairy petId="codex" pose="idle" size={100} />)
+  const view = render(<Fairy target="builtin" appearance="codex" pose="idle" size={100} />)
   expect(drawFairy).toHaveBeenCalledWith(expect.anything(),
     { appearance: 'codex', pose: 'idle', size: 150 }, 0)
   vi.advanceTimersByTime(1000)
@@ -68,8 +68,8 @@ test('pause while the window or canvas is hidden and dispose on unmount', () => 
 
 test('reduced motion keeps each new pose visible as a still frame', () => {
   const { preference } = setup(true)
-  const view = render(<Fairy petId="antigravity" pose="idle" size={96} />)
-  view.rerender(<Fairy petId="antigravity" pose="happy" size={96} />)
+  const view = render(<Fairy target="builtin" appearance="antigravity" pose="idle" size={96} />)
+  view.rerender(<Fairy target="builtin" appearance="antigravity" pose="happy" size={96} />)
   vi.advanceTimersByTime(5000)
   expect(drawFairy).toHaveBeenCalledTimes(2)
   expect(drawFairy).toHaveBeenLastCalledWith(expect.anything(),
@@ -120,7 +120,7 @@ test('repaints static frames at the current logical size and cross-screen pixel 
   vi.stubGlobal('matchMedia', (query: string) => query.includes('reduced-motion') ? preference
     : query.includes('1.5dppx') ? firstScreen : secondScreen)
   const paint = vi.fn()
-  const image = (size: number) => <Fairy petId="dsh" pose="sleep" size={size} onPaint={paint} />
+  const image = (size: number) => <Fairy target="builtin" appearance="dsh" pose="sleep" size={size} onPaint={paint} />
   const view = render(image(100))
   const canvas = view.container.querySelector('canvas')!
   expect(canvas.width).toBe(150)
@@ -143,9 +143,9 @@ test('failed initialization or drawing stops only its own target with no retry t
   vi.mocked(drawFairy).mockImplementationOnce(() => { throw new Error('draw failed') })
   const paint = vi.fn()
   const view = render(<>
-    <Fairy petId="codex" pose="idle" size={80} onPaint={paint} />
-    <Fairy petId="dsh" pose="idle" size={80} onPaint={paint} />
-    <Fairy petId="antigravity" pose="idle" size={80} onPaint={paint} />
+    <Fairy target="builtin" appearance="codex" pose="idle" size={80} onPaint={paint} />
+    <Fairy target="builtin" appearance="dsh" pose="idle" size={80} onPaint={paint} />
+    <Fairy target="builtin" appearance="antigravity" pose="idle" size={80} onPaint={paint} />
   </>)
   vi.advanceTimersByTime(1000)
   const [missing, broken, working] = view.container.querySelectorAll('canvas')
@@ -167,7 +167,7 @@ test('rapid remount releases visibility, screen and preference observers and inv
   const watched = vi.spyOn(document, 'addEventListener')
   const unwatched = vi.spyOn(document, 'removeEventListener')
   for (let i = 0; i < 3; i++) {
-    const view = render(<Fairy petId="codex" pose="idle" size={75} />)
+    const view = render(<Fairy target="builtin" appearance="codex" pose="idle" size={75} />)
     const canvas = view.container.querySelector('canvas')!
     view.unmount()
     expect(getFrame(canvas)).toBeNull()
@@ -185,4 +185,15 @@ test('rapid remount releases visibility, screen and preference observers and inv
     .toEqual(watched.mock.calls.filter(([event]) => event === 'visibilitychange'))
   expect(drawFairy).toHaveBeenCalledTimes(3)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+test('uses the last intersection when crossing both visibility edges in one delivery', () => {
+  const { show } = setup(false)
+  render(<Fairy target="moving" appearance="codex" pose="idle" size={80} />)
+  show(false, true)
+  vi.advanceTimersByTime(1000)
+  expect(drawFairy).toHaveBeenCalledTimes(13)
+  show(true, false)
+  vi.advanceTimersByTime(1000)
+  expect(drawFairy).toHaveBeenCalledTimes(13)
 })

@@ -1,3 +1,16 @@
+.fairy-unavailable {
+  display: flex;
+  width: 100vw;
+  min-height: 100vh;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 6px;
+  background: #fffdf7f5;
+  font-size: 13px;
+}
+.fairy-unavailable span { width: 100%; text-align: center; }
+.fairy-unavailable button { padding: 4px 8px; background: #d9f1ed; border-radius: 8px; }
 .companion { position: relative; }
 .companion .fairy-stage {
   position: relative;

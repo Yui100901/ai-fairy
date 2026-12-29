@@ -28,3 +28,27 @@
 | 隐藏、pause、替换与 dispose | 宿主先中止代次，再调用播放器 dispose。播放器同步交还停止入口，负责时钟、解码器、位图、音轨和对象 URL。仅在重新可见且已 resume 时重建。最终销毁幂等，DOM 层卸载全部订阅 |
 
 接口回归可运行 `pnpm exec vitest run src/appearance/renderer.test.ts`。测试使用不提供图形上下文的本地替身。
+
+## 入口迁移与复跑
+
+[迁移前基线](rendering-baseline.md)固定在 f984b44。新入口位于 `src/appearance/Fairy.tsx`，由同一个注册表和 `RenderSurface` 显示。浏览器演示只画内置形象。下表各路径以 `src/` 为起点，`tests/` 以仓库根目录为起点。
+
+| 入口 | 原路径 | 现在的路径 | 对照测试 |
+| --- | --- | --- | --- |
+| 小屋 | App → PackFairy | App → Fairy，按实例和 home 目标显示，保留原有动作优先级 | tests/preview.test.tsx、tests/play.test.tsx |
+| 首启 | play/Welcome → 旧 Fairy | Welcome → Fairy，welcome 目标只展示内置待机 | tests/play.test.tsx |
+| 名册 | profiles/Roster → PackFairy | Roster → Fairy，roster 目标承载新建或复制草稿 | tests/roster.test.tsx |
+| 设置 | profiles/Editor → 旧 Fairy | Editor → Fairy，各内置选项为独立目标 | tests/profiles.test.tsx |
+| 聊天头像 | panels/chat/ChatPanel → PackFairy | ChatPanel → Fairy，chat 目标跟随实例 | panels/chat/ChatPanel.test.tsx、tests/dual-runtime.test.tsx |
+| 工作台 | studio/Workbench → PackFairy | Workbench → Fairy，按作品 ID 隔离预览 | studio/Workbench.test.tsx、appearance/rendererBaseline.test.tsx |
+| 衣柜 | wardrobe/Preview → PackFrame | Preview → WardrobeFrame，固定候选、主动试听，叠加当前帧的热区 | wardrobe/Wardrobe.test.tsx、appearance/video.test.tsx |
+| 浮窗 | pet/FloatingPet → groupFrames → PackFairy | groupFrames → Fairy，desktop 目标按原件 ID 和播放槽隔离 | pet/gesture.test.tsx、pet/groupSurface.test.tsx |
+| 临时副本 | groupFrames → 直接读取来源画布 | 同一播放槽切换为 group，副本只复制已发布的帧 | pet/sharedFrames.test.tsx、appearance/rendererBaseline.test.tsx |
+
+原生导入为每次暂存生成新包编号。包编号变化、实例或目标切换、绑定代次变化都会撤销旧播放。普通改名、排序和缩放不需要重选媒体。桌面档案 revision 还包含位置以外的普通设置，因此只用于重置过期互动和消息，不以它重建播放器。桌面在原件与分身间切换时，具备共享能力的同一播放槽可以沿用当前候选。原件停用、删除或窗口不再获准读取档案时，撤下画面并清除穿透图。窗口仍在但读取失败时，仅显示重试和收起入口，不保留上一只精灵的画面。
+
+`desktop::pet_id` 按原生注册记录、窗口 URL 和存活状态核对身份。`packs::access` 对解析、静图、分片和媒体读取逐次检查 `Profiles::window_uses_pack`，以启用中的当前绑定为准。未安装的预览和动作音轨由原生播放层限定为主窗口。显示层不会从 URL 指定其他实例或传入本机文件路径。不更改命令、权限、依赖或 v2 包格式。
+
+使用 `pnpm check` 和 `cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets` 复跑。跨入口用例在同一模拟环境中打开两个同包目标、工作台和衣柜，验证关闭工作台不提交、不召唤，衣柜只在主动试听时读取音轨。另用失效的窗口读取和迟到位图验证撤销。语音归属、聊天取消和行为冷却分别沿用 voice、panels/chat 和 studio 的调度测试。
+
+首帧前不再复制空画布，参见[桌面命中和共享帧](group-rendering.md)。真实系统的跨屏移动、穿透、透明视频和音轨、长时驻留采样仍按[桌面验收清单](instance-acceptance.md)和[性能采集方法](performance.md)复核。

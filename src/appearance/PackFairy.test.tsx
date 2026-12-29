@@ -2,7 +2,7 @@
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { drawFairy } from './drawFairy'
-import { PackFairy } from './PackFairy'
+import { Fairy } from './Fairy'
 import type { Plan } from './pack'
 import { packAdapter } from './packAdapter'
 import { RenderSurface } from './RenderSurface'
@@ -60,7 +60,7 @@ function setup(total = 13, reduced = false) {
     reads.push(options.index)
     return { png: btoa('strip'), frames: Math.min(6, total - options.index * 6) }
   })
-  const view = render(<PackFairy packId="demo" petId="codex" pose="idle" action="playing" size={100} />)
+  const view = render(<Fairy target="test" packId="demo" appearance="codex" pose="idle" action="playing" size={100} />)
   return {
     view, paint, reads, released, rule, intersect,
     hide(value: boolean) {
@@ -146,7 +146,7 @@ it('stops polling on a missing strip and shows the approved first frame', async 
 it('A19 releases every decoded bitmap after 30 changes, hides and restores', async () => {
   const { view, paint, reads, released, hide } = setup(12)
   for (let i = 0; i < 30; i++) {
-    view.rerender(<PackFairy packId={'round-' + i} petId="codex" pose="idle" size={256} />)
+    view.rerender(<Fairy target="test" packId={'round-' + i} appearance="codex" pose="idle" size={256} />)
     await advance(350)
     hide(true)
     await advance(5000)
@@ -183,7 +183,7 @@ it('alternates candidates per resolved slot, keeping the selection across visibi
   })
   vi.spyOn(Math, 'random').mockReturnValue(0)
   const change = async (action: string, size = 100) => {
-    view.rerender(<PackFairy packId="mix" petId="codex" pose="idle" action={action} size={size} />)
+    view.rerender(<Fairy target="test" packId="mix" appearance="codex" pose="idle" action={action} size={size} />)
     await advance()
   }
   await change('happy')
@@ -215,7 +215,7 @@ it('discards a first bitmap that finishes decoding after a switch and closes it 
 it('ignores a late visibility callback from a replaced player after resizing', async () => {
   const { view, paint, intersect } = setup(12)
   await advance()
-  view.rerender(<PackFairy packId="demo" petId="codex" pose="idle" action="playing" size={130} />)
+  view.rerender(<Fairy target="test" packId="demo" appearance="codex" pose="idle" action="playing" size={130} />)
   await advance()
   const count = paint.mock.calls.length
   intersect(false)
@@ -277,13 +277,13 @@ it('keeps one visible target and its hit data when a missing action falls back a
   const canvas = view.container.querySelector('canvas')!
   expect(getFrame(canvas)?.regions).toEqual(regions)
   invoke.mockRejectedValueOnce(new Error('missing plan'))
-  view.rerender(<PackFairy packId="demo" petId="codex" pose="happy" size={100} />)
+  view.rerender(<Fairy target="test" packId="demo" appearance="codex" pose="happy" size={100} />)
   await advance()
   expect(drawFairy).toHaveBeenCalledOnce()
   expect(view.container.querySelectorAll('canvas')).toHaveLength(1)
   expect(canvas.style.display).toBe('block')
   expect(getFrame(canvas)?.regions).toEqual([])
-  view.rerender(<PackFairy packId="demo" petId="codex" pose="idle" size={100} />)
+  view.rerender(<Fairy target="test" packId="demo" appearance="codex" pose="idle" size={100} />)
   await advance()
   expect(view.container.querySelector('canvas')).toBe(canvas)
   expect(getFrame(canvas)?.regions).toEqual(regions)

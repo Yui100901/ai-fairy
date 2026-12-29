@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PackFrame } from './PackFairy'
+import { WardrobeFrame } from './Fairy'
+const builtin = vi.hoisted(() => vi.fn())
+vi.mock('./drawFairy', () => ({ drawFairy: builtin }))
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
@@ -16,6 +18,8 @@ afterEach(() => {
 })
 
 function fixture(id: string, audio = true, reduced = false, listen = true) {
+  builtin.mockClear()
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
   vi.useFakeTimers()
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: reduced }))
@@ -61,8 +65,8 @@ function fixture(id: string, audio = true, reduced = false, listen = true) {
     requests.push(args.audio)
     return new ArrayBuffer(12)
   })
-  const frame = (packId = id, action = 'idle', hearing = listen) => <PackFrame size={88} packId={packId}
-    action={action} listen={hearing} onNotice={notice} fallback="failed" />
+  const frame = (packId = id, action = 'idle', hearing = listen) => <WardrobeFrame size={88} packId={packId}
+    action={action} listen={hearing} onNotice={notice} />
   const view = render(frame())
   return {
     view, urls, videos, sounds, pause, draw, sample, requests, poster, notice,
@@ -204,7 +208,7 @@ it.each([
   await advance()
   expect(tried).toEqual(order)
   expect(f.requests).toEqual([])
-  expect(f.view.container.textContent).toBe(winner === -1 ? 'failed' : '')
+  expect(builtin).toHaveBeenCalledTimes(winner === -1 ? 1 : 0)
   expect(f.draw).toHaveBeenCalledTimes(winner === -1 ? 0 : 1)
 })
 

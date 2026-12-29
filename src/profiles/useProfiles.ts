@@ -166,10 +166,10 @@ export function useProfiles(api?: ProfileApi) {
 }
 
 export function useVisual(pet: Pet, api?: ProfileApi) {
-  const { value, failed } = useSnapshot<Visual>(api, visual, () => ({
+  const { value, failed, read } = useSnapshot<Visual>(api, visual, () => ({
     id: pet.id, app: isBuiltin(pet.id) ? pet.id : 'unbound',
     appearance: pet.appearance ?? (isBuiltin(pet.id) ? pet.id : 'codex'),
     packId: null, name: pet.name, scale: 1, revision: 0,
   }))
-  return { value, failed: failed || value.id !== pet.id }
+  return { value, failed: failed || value.id !== pet.id, retry: read }
 }

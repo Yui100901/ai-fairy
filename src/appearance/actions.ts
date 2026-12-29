@@ -17,3 +17,4 @@ export const actionNames = {
 }
 
 export type Action = keyof typeof actionNames
+export type Pose = Extract<Action, 'idle' | 'happy' | 'sleep' | 'listening' | 'tired'>

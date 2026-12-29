@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { PackFairy } from '../appearance/PackFairy'
+import { Fairy } from '../appearance/Fairy'
 import type { Builtin } from '../preview/model'
 import type { StudioApi } from '../studio/model'
 import type { Pack } from '../wardrobe/Preview'
@@ -83,7 +83,10 @@ export function Roster({ pets, busy, edit, studio, settings, preview }: Props) {
       void commit(action.type === 'copy' ? { type: 'copy', petId: action.pet.id, name: name.trim() }
         : { type: 'create', name: name.trim(), appearance, packId })
     }}>
-      <div className={appearance}><PackFairy petId={appearance} packId={packId} pose="idle" size={92} /></div>
+      <div className={appearance}>
+        <Fairy target="roster" instanceId={target?.id} revision={target?.generation}
+          appearance={appearance} packId={packId} pose="idle" size={92} />
+      </div>
       <fieldset disabled={busy}>
         <strong>{target ? '独立复制 ' + target.name + ' · ' + shortId(target.id) : '新精灵预览'}</strong>
         <div>

@@ -5,9 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { zoneAt } from '../pet/gesture'
 import { useGroupFrames } from '../pet/groupFrames'
 import { defaults } from '../profiles/model'
+import { FairyStudio } from '../studio/Workbench'
+import { defaultDialogue, defaultStudio, type Work } from '../studio/model'
+import { useSpeech } from '../voice/speech'
+import { defaultTts } from '../voice/tts'
 import { Preview, type Pack } from '../wardrobe/Preview'
 import { Fairy } from './Fairy'
-import { PackFairy } from './PackFairy'
 import type { Plan } from './pack'
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -55,7 +58,7 @@ it.each([
   const actual = poses.map(pose => {
     fill.mockClear()
     stroke.mockClear()
-    view.rerender(<Fairy petId={petId} pose={pose} size={100} onPaint={painted} />)
+    view.rerender(<Fairy target="builtin" appearance={petId} pose={pose} size={100} onPaint={painted} />)
     return [fill.mock.calls.length, stroke.mock.calls.length]
   })
   await advance(5000)
@@ -125,8 +128,14 @@ function fixture(data = plan) {
 it('keeps two originals independent of one another and a pinned wardrobe preview of the same pack', async () => {
   const { draws, sample, closes, hide } = fixture()
   const scene = (a: string, b: string, size = 100) => <>
-    <div data-target="A"><PackFairy packId="shared" petId="codex" pose="idle" action={a} size={size} /></div>
-    <div data-target="B"><PackFairy packId="shared" petId="dsh" pose="idle" action={b} size={80} /></div>
+    <div data-target="A">
+      <Fairy purpose="desktop" instanceId="codex" target="desktop" packId="shared"
+        appearance="codex" pose="idle" action={a} size={size} />
+    </div>
+    <div data-target="B">
+      <Fairy purpose="desktop" instanceId="dsh" target="desktop" packId="shared"
+        appearance="dsh" pose="idle" action={b} size={80} />
+    </div>
     <div data-target="W"><Preview pack={pack} size="1 KiB" /></div>
   </>
   const view = render(scene('idle', 'idle'))
@@ -233,4 +242,54 @@ it('shares one strip clock, closes on hide and discards a late decode after both
   expect(close).toHaveBeenCalledOnce()
   expect(draws).toHaveLength(6)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps a studio draft and a wardrobe audition independent of two desktop targets', async () => {
+  const { draws, closes } = fixture()
+  const edit = vi.fn()
+  const summon = vi.fn()
+  const close = vi.fn()
+  const pets = defaults().pets.map(pet => ({ ...pet, name: '同名', packId: 'shared' }))
+  const work: Work = { name: '预览', id: 'draft', appearance: 'codex', packId: 'shared',
+    scale: 1, shortcuts: [], dialogue: defaultDialogue() }
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+  function Studio() {
+    const speech = useSpeech(false)
+    return <div data-target="studio"><FairyStudio pets={pets} studio={{ ...defaultStudio(), works: [work] }}
+      tts={defaultTts()} speech={speech} edit={edit} summon={summon} close={close} /></div>
+  }
+  const scene = (open: boolean) => <>
+    {pets.map(pet => <div data-target={pet.id} key={pet.id}>
+      <Fairy purpose="desktop" target="desktop" instanceId={pet.id} appearance="codex"
+        packId={pet.packId} pose="idle" action={open ? 'idle' : 'touched'} size={90} />
+    </div>)}
+    <div data-target="wardrobe"><Preview pack={pack} size="1 KiB" /></div>
+    {open && <Studio />}
+  </>
+  const view = render(scene(true))
+  await advance()
+  expect(draws.map(([target]) => target).sort()).toEqual(['antigravity', 'codex', 'studio', 'wardrobe'])
+  fireEvent.click(screen.getByLabelText(/试听动作音轨/))
+  await advance()
+  fireEvent.change(screen.getByLabelText('候选素材'), { target: { value: '1' } })
+  await advance()
+  fireEvent.click(screen.getByLabelText('关闭工作台'))
+  expect(close).toHaveBeenCalledOnce()
+  expect(edit).not.toHaveBeenCalled()
+  expect(summon).not.toHaveBeenCalled()
+  view.rerender(scene(false))
+  await advance()
+  for (const pet of pets) {
+    expect(draws.filter(([target]) => target === pet.id).map(([, id]) => id)).toEqual([4, 8])
+  }
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_media')).toEqual([
+    ['read_pack_media', { packId: 'shared', assetId: 4, audio: true }],
+  ])
+  expect(invoke.mock.calls.every(([cmd]) =>
+    ['resolve_pack_action', 'read_pack_still', 'read_pack_media'].includes(cmd))).toBe(true)
+  view.unmount()
+  for (const release of closes) expect(release).toHaveBeenCalledOnce()
 })

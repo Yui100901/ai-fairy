@@ -39,10 +39,12 @@ export function getFrame(canvas: HTMLCanvasElement) {
 
 // null explicitly invalidates a target while hidden, loading or retired.
 export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal = true) {
+  const previous = frames.get(canvas)
   frames.set(canvas, frame)
   if (frame) {
-    canvas.dataset.aspect = String(frame.aspect)
-    canvas.dataset.regions = JSON.stringify(frame.regions)
+    // Avoid serializing identical metadata on every animation tick.
+    if (previous?.aspect !== frame.aspect) canvas.dataset.aspect = String(frame.aspect)
+    if (previous?.regions !== frame.regions) canvas.dataset.regions = JSON.stringify(frame.regions)
   } else {
     delete canvas.dataset.aspect
     delete canvas.dataset.regions
