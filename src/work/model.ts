@@ -12,11 +12,29 @@ export const workPoses: Record<WorkAction, { pose: Pose; action: string; message
   'work-failed': { pose: 'tired', action: 'tired', message: '工作未完成，请到原应用查看' },
 }
 
-type Kind = Phase | 'begin' | 'end'
+export type Detail = 'testing' | 'compacting' | 'workspace' | 'assisting'
+export type WorkInput = Phase | Detail
+type Kind = WorkInput | 'begin' | 'end'
+export interface WorkSnapshot {
+  readonly counts: Readonly<Record<Phase, number>>
+  readonly active: number
+  readonly tier: number
+  readonly phase?: Phase
+  readonly detail?: Detail
+  readonly updated?: number
+  readonly expires?: number
+  readonly results: Readonly<{ done: number; failed: number }>
+}
+export interface WorkFeed extends WorkSnapshot {
+  readonly source: 'simulation' | 'local'
+  readonly runtime: string
+  readonly generation: number
+}
+
 interface Signal { task: number; at: number; kind: Kind }
 const fresh = 60_000
 const terminal = (k: Kind) => k === 'end' || k === 'done' || k === 'failed'
-const ties = { begin: 0, thinking: 1, busy: 2, waiting: 3, end: 4, done: 5, failed: 6 }
+const ties = { begin: 0, thinking: 1, busy: 2, testing: 3, compacting: 4, workspace: 5, assisting: 6, waiting: 7, end: 8, done: 9, failed: 10 }
 const rank = { waiting: 5, busy: 4, thinking: 3, failed: 2, done: 1 }
 
 function valid(value: unknown): value is Signal {
@@ -31,6 +49,8 @@ function valid(value: unknown): value is Signal {
 export class WorkBoard {
   private freshResults = new Set<Signal>()
   private tasks = new Map<number, Signal>()
+  private updated?: number
+  private results = { done: 0, failed: 0 }
   constructor(private readonly opened: number) {}
 
   accept(batch: unknown[], now: number) {
@@ -47,6 +67,9 @@ export class WorkBoard {
         if (terminal(last.kind) && event.at > last.at && event.kind !== 'begin') continue
       } else if (this.tasks.size >= 64) continue
       this.tasks.set(event.task, event)
+      this.updated = Math.max(this.updated ?? 0, event.at)
+      if (last && last.at === event.at && (last.kind === 'done' || last.kind === 'failed')) this.results[last.kind]--
+      if (event.kind === 'done' || event.kind === 'failed') this.results[event.kind]++
       // A same-timestamp correction wins visually. It may replace a result
       // in this batch, but cannot invite again after another poll consumed it.
       const correction = last && event.at === last.at && terminal(last.kind)
@@ -87,16 +110,35 @@ export class WorkBoard {
   }
 
   current(now: number) {
+    const { phase, expires } = this.snapshot(now)
+    return { phase, expires: expires ?? Infinity }
+  }
+
+  snapshot(now: number): WorkSnapshot {
+    const counts = { thinking: 0, busy: 0, waiting: 0, done: 0, failed: 0 }
+    let detail: Detail | undefined
+    let newest = -1
     this.prune(now)
     let phase: Phase | undefined
     let expires = Infinity
     for (const { kind, at } of this.tasks.values()) {
       const until = at + (terminal(kind) ? 4500 : fresh)
       if (kind === 'end' || until <= now) continue
-      const next = kind === 'begin' ? 'thinking' : kind
+      const normalized = kind === 'begin' ? 'thinking' : kind
+      const next: Phase = Object.hasOwn(rank, normalized) ? normalized as Phase : 'busy'
+      counts[next]++
+      if (next === 'busy' && (at > newest || (at === newest && ties[kind] > ties[detail ?? 'busy']))) {
+        newest = at
+        detail = kind === 'busy' ? undefined : kind as Detail
+      }
       if (!phase || rank[next] > rank[phase]) phase = next
       expires = Math.min(expires, until)
     }
-    return { phase, expires }
+    const active = counts.waiting + counts.busy + counts.thinking
+    return Object.freeze({
+      phase, active, tier: Math.min(active, 3), counts: Object.freeze(counts),
+      expires: Number.isFinite(expires) ? expires : undefined, updated: this.updated,
+      detail: phase === 'busy' ? detail : undefined, results: Object.freeze({ ...this.results }),
+    })
   }
 }
