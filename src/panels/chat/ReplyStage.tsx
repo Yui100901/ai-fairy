@@ -155,7 +155,7 @@ export function useReplyStage(pet: Profile, allowed: boolean, visible: boolean, 
 
   const controls = allowed && <div className="reply-stage">
     {frame && <span className="reply-stage-pet" aria-label="回复动作">
-      <Fairy target="chat" instanceId={pet.id} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
+      <Fairy target="reply-stage" instanceId={pet.id} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
         revision={pet.revision} size={52} appearance={pet.appearance} pose={actionPose(frame.action)}
         action={frame.action} sourceId={frame.sourceId} gaze={frame.gaze} round={frame.round} />
       {frame.prop && <b>{({ cookie: '🍪', plane: '✈️', star: '⭐' })[frame.prop.kind]}</b>}
