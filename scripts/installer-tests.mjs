@@ -4,6 +4,7 @@ import test from 'node:test'
 import { checkPortable } from './solo-template.mjs'
 import { qaConfig, verifyQaIdentity } from './windows-qa.mjs'
 import { checkAppleRuntime } from './solo-macos.mjs'
+import { checkWindowsFixtures } from './check-solo.mjs'
 
 const commands = 'Load command 12\n      cmd LC_BUILD_VERSION\n  platform MACOS\n     minos 13.0\n       sdk 15.5\n'
 const system = '/tmp/fairy-solo:\n\t/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit (compatibility version 1)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1)\n'
@@ -99,6 +100,21 @@ test('portable applications need x64 GUI, icon and version resources and system 
     else bad.write(value, at)
     assert.throws(() => checkPortable(bad))
   }
+})
+
+test('Windows house exports must complete all four isolated self-checks even when Cargo exits successfully', () => {
+  const reports = ['pet offline', 'work offline', 'pet ai', 'work full'].map(name => 'solo-windows-fixture-ok ' + name)
+  const stdout = ['running 1 test', ...reports, 'test result: ok. 1 passed'].join('\r\n')
+  checkWindowsFixtures({ status: 0, stdout })
+  checkWindowsFixtures({ status: 0, stdout: reports.join('\n') })
+  for (const missing of ['running 0 tests', 'test ... ignored', 'test result: ok. 1 passed',
+    reports.slice(0, -1).join('\n'), stdout.replace('work full', 'pet ai')]) {
+    assert.throws(() => checkWindowsFixtures({ status: 0, stdout: missing }), /missing or unexpected/)
+  }
+  for (const status of [1, null]) {
+    assert.throws(() => checkWindowsFixtures({ status, stdout }), /self-check failed/)
+  }
+  assert.throws(() => checkWindowsFixtures({ error: new Error('cargo unavailable') }), /cargo unavailable/)
 })
 
 test('candidate summary pins package bytes to one commit and never claims device acceptance', () => {

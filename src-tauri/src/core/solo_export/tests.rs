@@ -265,16 +265,23 @@ fn solo_selected_programs_run_without_the_house() {
     use ai_fairy::solo::archive;
     use std::{fs, process::Command};
     let dest = tempdir().unwrap();
-    for custom in [false, true] {
+    for (custom, preset) in [
+        (false, None),
+        (true, None),
+        (false, Some("ai")),
+        (true, Some("full")),
+    ] {
+        let expected = preset.unwrap_or("offline");
         let file = {
             let tmp = tempdir().unwrap();
             let profiles = Profiles::open(tmp.path().into());
             let packs = Packs::new(tmp.path().into());
-            let input = if custom {
+            let mut input = if custom {
                 work(&profiles, &packs)
             } else {
                 options()
             };
+            input.preset = preset.map(String::from);
             let jobs = Jobs::default();
             let choice = if custom {
                 icon::Choice::Portrait { builtin: None }
@@ -300,6 +307,9 @@ fn solo_selected_programs_run_without_the_house() {
             assert_eq!(saved.bytes, fs::metadata(&path).unwrap().len());
             let reopened = archive::open(&path, &|| false).unwrap();
             assert_eq!(reopened.manifest, review.review.manifest);
+            assert_eq!(reopened.manifest.preset, expected);
+            let active = reopened.manifest.effective(CAPABILITIES, &[]).unwrap();
+            assert_eq!(active, ["play", "audio"]);
             let copied = dest.path().join(filename);
             fs::copy(path, &copied).unwrap();
             copied
@@ -312,6 +322,8 @@ fn solo_selected_programs_run_without_the_house() {
         assert!(status.success(), "{status}");
         assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 1);
         fs::remove_file(file).unwrap();
+        let source = if custom { "work" } else { "pet" };
+        println!("\nsolo-windows-fixture-ok {source} {expected}");
     }
 }
 
