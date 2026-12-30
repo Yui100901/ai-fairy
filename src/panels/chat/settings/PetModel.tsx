@@ -62,7 +62,7 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
       </label>}
     </div>
     {target.kind === 'direct' && <>
-      {target.error && <p className="model-warning">{target.error}。可在「{settings.solo ? '模型服务' : '对话设置 → 模型服务'}」中管理。</p>}
+      {target.error && <p className="model-warning">{target.error}。可在「{settings.solo ? '模型服务' : '对话设置 → 语言模型 → 模型服务'}」中管理。</p>}
       {service && <>
         <div className="model-review">
           <strong>实际模型 · <bdi>{target.model}</bdi></strong>

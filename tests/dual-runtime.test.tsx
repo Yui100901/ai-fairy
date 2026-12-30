@@ -132,7 +132,9 @@ async function click(name: string, root: HTMLElement = chat() ?? region('我的�
   const button = scope.queryByText(name, { selector: 'button' }) ?? scope.getByRole('button', { name })
   await act(async () => { fireEvent.click(button) })
 }
-const region = (name: string) => within(document.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!)
+// A selected child tab can live in a hidden conversation page. Resolve the
+// top-level selection through its own tab list, skipping all nested panels.
+const region = (name: string) => within(document.querySelector<HTMLElement>('.workbench > [role="tabpanel"]:not([hidden])')!)
   .getByLabelText(name, { selector: 'section' })
 const balance = (id: Builtin) => region(appNames[id] + ' 额度')
 async function diagnose(id: Builtin) {

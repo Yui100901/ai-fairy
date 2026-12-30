@@ -34,7 +34,7 @@ const pages = [
 type Page = typeof pages[number][0]
 
 interface EditorProps {
-  initialPage?: 'basic' | 'model' | 'work'
+  initialPage?: 'basic' | 'model' | 'voice' | 'work'
   life?: InteractionLife
   original: Profile
   modelSettings?: ModelSettings

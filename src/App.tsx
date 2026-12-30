@@ -1,3 +1,4 @@
+import { Conversation, type ConversationSection } from './profiles/Conversation'
 import { LiveSource } from './play/broadcast/LiveSource'
 import { openChannel } from './runtime/channel'
 import { ChatSettings } from './panels/chat/settings'
@@ -188,7 +189,16 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const profiles = useProfiles(host?.profiles)
   const [duetOpen, setDuetOpen] = useState(false)
   const [story, setStory] = useState(0)
-  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' | 'work' }>()
+  const [section, selectSection] = useState<ConversationSection>('language')
+  const [conversationPet, chooseConversationPet] = useState<PetId>()
+  const focusShortcut = useRef(false)
+  useLayoutEffect(() => {
+    if (tabs.active === 'conversation' && focusShortcut.current) {
+      focusShortcut.current = false
+      document.getElementById('tab-chat-' + section)?.focus()
+    }
+  }, [tabs.active, section])
+  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' | 'voice' | 'work' }>()
   const editing = editor?.pet
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
@@ -228,8 +238,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const speech = useSpeech(canEdit && !quiet && !follow.status?.fullscreen && !externalRecording,
     tts, access.targets, host?.tts)
   useEffect(() => {
-    if (tabs.active === 'voice') return speech.stopPreview
-  }, [tabs.active, speech.stopPreview])
+    if (tabs.active === 'conversation' && section === 'speech') return speech.stopPreview
+  }, [tabs.active, section, speech.stopPreview])
   const { current, chat, quota, clear } = useReactions()
   function clearAlert(runtime: SourceId) {
     for (const pet of pets) {
@@ -313,7 +323,10 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           disabled={busy || !windows.open.length}>找回桌面精灵</button>}
         <div className="mode"><i /> {host ? '桌面版' : '本地体验'}</div>
       </header>
-      <SettingsNavigation {...tabs} />
+      <SettingsNavigation {...tabs} select={page => {
+        if (page === 'conversation') selectSection('language')
+        tabs.select(page)
+      }} />
       <ConfigNotice {...profiles} />
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       {follow.error && <p role="alert" className="error">{follow.error}</p>}
@@ -355,6 +368,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                 onWallet={host?.profiles ? () => setEditor({ pet, initialPage: 'model' }) : undefined}
                 onEdit={canEdit && !profiles.saving ? () => setEditor({ pet }) : undefined}
                 onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined}>
+                <button className="conversation-link" type="button" aria-label={petLabel(pet, pets) + '的对话与朗读'}
+                  onClick={() => {
+                    chooseConversationPet(pet.id)
+                    selectSection('language')
+                    focusShortcut.current = true
+                    tabs.select('conversation')
+                  }}>对话与朗读</button>
                 <ExportProgram api={host?.studio?.solo} item={pet} kind="pet" disabled={!canEdit || busy || recording} />
                 {canEdit && profiles.saveGroup && <GroupPanel pet={pet} label={petLabel(pet, pets)}
                   group={profiles.snapshot.groups?.[pet.id]} visible={windows.open.includes(pet.id)}
@@ -396,14 +416,22 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         </CoveredPreviews.Provider>
       </HousePanel>
       <HousePanel id="conversation" active={tabs.active} lazy>
-        <ChatSettings defaultOpen={!access.diagnostics} settings={modelSettings} />
-        <Diagnostics dsh={dsh.some(p => p.dshEnabled) && canEdit} running={follow.status?.running} focus={access.diagnostics} onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
-      </HousePanel>
-      <HousePanel id="voice" active={tabs.active} lazy>
-        <TtsSettings defaultOpen config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
-          save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />
-        {host && voiceApi && <AddressSettings preferences={addressPrefs} />}
-        {host && isTauri() && <VoiceComponents />}
+        <Conversation section={section} select={selectSection} id={conversationPet} choose={chooseConversationPet}
+          chat={profiles.snapshot.chat} tts={tts} pets={pets}
+          edit={canEdit && !profiles.saving ? (pet, initialPage) => setEditor({ pet, initialPage }) : undefined}
+          language={<>
+            <ChatSettings defaultOpen={!access.diagnostics} settings={modelSettings} />
+            <Diagnostics dsh={dsh.some(p => p.dshEnabled) && canEdit} running={follow.status?.running} focus={access.diagnostics}
+              onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
+          </>}
+          speech={<TtsSettings defaultOpen config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
+            save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />}
+          input={<>
+            <p>在对话框按住说话，松开后核对文字再发送。点名时先说精灵昵称或别名。</p>
+            {host && voiceApi ? <AddressSettings preferences={addressPrefs} />
+              : <p>语音输入需要桌面版、可用麦克风和离线转写组件。</p>}
+            {host && isTauri() && <VoiceComponents />}
+          </>} />
       </HousePanel>
       <HousePanel id="work" active={tabs.active} lazy>
         {canEdit ? <Dashboard pets={pets} feeds={work.demo.feeds} offline={work.demo.offline} review={review}
@@ -471,6 +499,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           pets={access.targets} focus={access.focus} onClose={access.close} onSelect={access.open}
           api={host?.chat} epochs={access.epochs} enabled={canEdit ? access.enabled : undefined} onActivity={chat}
           diagnose={host?.openOfficial ? runtime => {
+            selectSection('language')
             tabs.select('conversation')
             access.diagnose(runtime)
           } : undefined} openOfficial={host?.openOfficial} />
