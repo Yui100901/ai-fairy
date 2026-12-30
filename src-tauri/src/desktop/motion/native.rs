@@ -117,6 +117,13 @@ fn stage(
     Some(stage)
 }
 
+pub(super) fn perch_space(app: &AppHandle, label: &str) -> Option<(Stage, Rect)> {
+    let screen = Screen::at(&app.get_webview_window(label)?)?;
+    let zones = app.state::<State>().1.lock().unwrap().clone();
+    let actor = read(app, label, &screen)?.1;
+    Some((stage(app, &screen, &[label], None, &zones)?, actor))
+}
+
 pub(in crate::desktop) fn predict(
     app: &AppHandle,
     labels: [&str; 2],
@@ -193,6 +200,7 @@ struct Performance {
     last: Instant,
     sent: f64,
     retry: bool,
+    missed: bool,
 }
 
 impl Performance {
@@ -248,10 +256,18 @@ impl Performance {
             }
             actors.push(rect);
         }
+        if let Kind::Perch(p) = kind {
+            if !p.live(app, labels[0], true) {
+                return Err(Rejection::Blocked);
+            }
+        }
         let route = stage
             .plan(&actors, kind, home, getrandom::u32().unwrap_or(0) as u8)
             .ok_or(Rejection::Blocked)?;
-        let ms = route.flight.as_ref().map_or(ms, |flight| flight.ms);
+        let ms = match kind {
+            Kind::Perch(p) if !p.jump && !p.climb => 150,
+            _ => route.flight.as_ref().map_or(ms, |flight| flight.ms),
+        };
         let start = travel.start_time(app).ok_or(denied)?;
         let last = first_frame(start, Instant::now()).ok_or(denied)?;
         let ticket = Arc::new(Ticket::default());
@@ -288,6 +304,7 @@ impl Performance {
             last,
             sent: 0.,
             retry: false,
+            missed: false,
         })
     }
 
@@ -321,10 +338,12 @@ impl Performance {
                 .and_then(|f| f.landing)
                 .is_some_and(|p| !p.live())
         {
+            self.missed = true;
             return None;
         }
         if let Kind::Perch(p) = &self.travel.kind {
             if !p.live(app, labels[0], next >= 1.) {
+                self.missed = true;
                 return None;
             }
         }
@@ -397,7 +416,20 @@ impl Performance {
     }
 
     fn abort(&self, app: &AppHandle) {
+        let running = self.ticket.status() == Outcome::Running;
         self.ticket.finish(Outcome::Cancelled);
+        // A vanished destination cannot safely rewind to a vanished source.
+        // Hand off once from the last confirmed frame unless already revoked.
+        if matches!(self.travel.kind, Kind::Perch(_)) || self.missed {
+            if running {
+                let perch = match self.travel.kind {
+                    Kind::Perch(p) => Some(p),
+                    _ => None,
+                };
+                super::terrain::interrupted(app, &self.labels[0], perch, self.missed);
+            }
+            return;
+        }
         for (label, &target) in self.labels.iter().zip(&self.actors) {
             let Some(opening) = self.travel.opening(label) else {
                 continue;

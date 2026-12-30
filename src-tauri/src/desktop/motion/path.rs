@@ -144,6 +144,26 @@ impl Stage {
                 .all(|r| r.valid() && !r.intersects(swept))
     }
 
+    // Evaluate candidates with the exact same swept window as the player.
+    pub(super) fn perch_route(&self, (x, y): XY, jump: bool, climb: bool) -> Route {
+        let middle = if climb {
+            (0., y * 0.8)
+        } else if jump {
+            (x * 0.5, y.min(0.) - 36. * self.scale)
+        } else {
+            (x * 0.5, y * 0.5)
+        };
+        Route {
+            knots: vec![
+                (0., REST),
+                (0.5, [middle, (0., 0.)]),
+                (1., [(x, y), (0., 0.)]),
+            ],
+            flight: None,
+            lift: false,
+        }
+    }
+
     pub fn plan(&self, actors: &[Rect], kind: &Kind, home: XY, seed: u8) -> Option<Route> {
         if !home.0.is_finite() || !home.1.is_finite() || self.visit.is_some_and(|r| !r.valid()) {
             return None;
@@ -151,22 +171,8 @@ impl Stage {
         let side = if seed & 1 == 0 { 1. } else { -1. };
         let options = match (actors, kind) {
             ([_], Kind::Perch(p)) => {
-                let (x, y) = p.point;
-                let peak = if p.jump {
-                    y.min(0.) - 36. * self.scale
-                } else {
-                    y * 0.5
-                };
-                let middle = if p.climb {
-                    (0., y * 0.8)
-                } else {
-                    (x * 0.5, peak)
-                };
-                vec![vec![
-                    (0., REST),
-                    (0.5, [middle, (0., 0.)]),
-                    (1., [p.point, (0., 0.)]),
-                ]]
+                let route = self.perch_route(p.point, p.jump, p.climb);
+                return route.safe(self, actors).then_some(route);
             }
             ([a, b], Kind::Relay(proposal)) => return proposal.approve(self, [*a, *b]),
             ([a], Kind::Toss(grip)) => return super::toss::plan(self, *a, *grip),

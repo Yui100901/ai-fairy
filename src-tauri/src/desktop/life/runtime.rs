@@ -490,15 +490,16 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     };
     let mut fall = false;
     let mut travel = travel;
-    let terrain =
-        !sample.precise && prefs.perch && !prefs.fixed && !reduce && single && cfg!(windows);
+    let terrain = !sample.precise
+        && prefs.perch
+        && !prefs.fixed
+        && !reduce
+        && single
+        && cfg!(windows)
+        && !crate::follow::muted(app);
     if !terrain || sample.busy || travel.is_some() || motion::controlled(&window) {
         motion::terrain::clear(app, label);
-    } else if !moving
-        && !member.busy
-        && !life.lock().unwrap().engaged(id)
-        && !crate::follow::muted(app)
-    {
+    } else if !moving && !member.busy && !life.lock().unwrap().engaged(id) {
         if let Some(monitor) = window.current_monitor().ok().flatten() {
             use motion::terrain::{self, Options, Step};
             let work = monitor.work_area();
@@ -543,6 +544,13 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         let mut started = motion::start(app, travel);
         if terrain_move && started.is_err() {
             motion::terrain::clear(app, label);
+            if matches!(started, Err(Rejection::Blocked)) {
+                if prefs.gravity {
+                    fall = true;
+                } else {
+                    motion::home(app, label);
+                }
+            }
         }
         // Only physical path rejection can downgrade a carry before launch.
         // A preemption, missing opening or revoked permission cancels it.
