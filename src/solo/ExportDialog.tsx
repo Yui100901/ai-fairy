@@ -11,6 +11,7 @@ import './export.css'
 
 type Source = Pick<Work, 'id' | 'name' | 'appearance' | 'packId'> & { shortcuts?: string[]; modelSettings?: Work['modelSettings'] | null }
 type Entry = { api?: SoloApi; item?: Source; kind: 'work' | 'pet'; dirty?: boolean; disabled?: boolean }
+type Setup = { template?: Template; terms?: ModelTerms | null; error?: string }
 const stages = { preparing: '正在准备', writing: '正在写入', checking: '正在复核' }
 const options = { lines: '台词', audio: '原音', persona: '公开人设', behavior: '行为规则' } as const
 const bytes = (n: number) => n >= 1024 ** 2 ? (n / 1024 ** 2).toFixed(2) + ' MiB' : Math.ceil(n / 1024) + ' KiB'
@@ -104,10 +105,11 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
   const [step, setStep] = useState(1)
   const [input, setInput] = useState(initial)
   const [icon, setIcon] = useState<IconChoice>({ kind: 'default' })
-  const [template, setTemplate] = useState<Template>()
-  const [terms, setTerms] = useState<ModelTerms | null>()
+  const [setup, setSetup] = useState<Setup>({})
+  const { template, terms } = setup
   const [preview, setPreview] = useState<Preview>()
-  const [problem, setProblem] = useState('')
+  const [actionProblem, setProblem] = useState('')
+  const problem = setup.error || actionProblem
   const [loading, setLoading] = useState(false)
   const [phase, setPhase] = useState<Phase | 'choosing' | 'cancel' | 'cancelled'>()
   const [saved, setSaved] = useState<Saved>()
@@ -130,8 +132,10 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
   useEffect(() => {
     let stale = false
     Promise.all([api.template(), api.terms(initial)]).then(([build, model]) => {
-      if (!stale) { setTemplate(build); setTerms(model) }
-    }).catch(error => { if (!stale) setProblem(reason(error)) })
+      if (!stale) setSetup({ template: build, terms: model })
+    }).catch(error => {
+      if (!stale) setSetup({ error: reason(error) || '无法读取运行时模板或模型条款，请重新预检。' })
+    })
     return () => { stale = true }
   }, [api, initial, retry])
 
@@ -180,8 +184,7 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
   }
   function refresh() {
     clear()
-    setTemplate(undefined)
-    setTerms(undefined)
+    setSetup({})
     setStep(1)
     setRetry(v => v + 1)
   }
