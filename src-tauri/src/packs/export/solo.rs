@@ -1,4 +1,4 @@
-//! Reuse the normal public v2 writer with an explicit set of referenced
+//! Reuse the normal public v3 writer with an explicit set of referenced
 //! assets. Only writer receipts, never an installed directory, become payload.
 use super::*;
 use crate::core::studio::snapshot::{PublicLook, Selection};

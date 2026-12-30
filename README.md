@@ -141,7 +141,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
 | [双运行时联调](docs/dual-runtime-checks.md) | 真实 CLI、模拟账号和故障恢复的验证范围及复现命令 |
 | [平台兼容性](docs/desktop-compatibility.md) | 透明窗、兼容模式、找回入口与平台实测范围 |
 | [GLB 与 VRM 制作和排错](docs/model-guide.md) | 单模型导入、混合包示例、分享边界与[兼容性及资源对照](docs/model-acceptance.md) |
-| [原生角色包 v2](docs/pack-format.md) | 编写 manifest.json、[JSON Schema](docs/manifest.schema.json)、最小与完整示例 |
+| [原生角色包 v3](docs/pack-format.md) | 编写 manifest.json、[JSON Schema](docs/manifest.schema.json)、最小与完整示例 |
 | [多宠回归与真机验收](docs/instance-acceptance.md) | 自动化命令、合成数据、实机证据和待测项 |
 | [资源与角色包](docs/resources.md) | 本地导入、动作映射、失败回退、素材仓库边界 |
 | [验收手册](docs/acceptance.md) | 自动化用例、三端实测、安装包和内存测量、验收记录 |

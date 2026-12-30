@@ -2,7 +2,7 @@
 // generated application icon as a public image instead of private media.
 pub fn add_pack(bundle: &mut ai_fairy::solo::content::Bundle) -> Result<(), &'static str> {
     let manifest =
-        r#"{"format":"ai-fairy","schemaVersion":2,"name":"小白","appearance":"appearance.json"}"#;
+        r#"{"format":"ai-fairy","schemaVersion":3,"name":"小白","appearance":"appearance.json"}"#;
     let appearance =
         r#"{"assets":{"picture":{"type":"image","src":"pet.png"}},"actions":{"idle":["picture"]}}"#;
     for (name, data) in [

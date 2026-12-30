@@ -37,6 +37,8 @@ pub(super) fn load(root: &Path, mut data: Value, pack: &mut PackSpec) -> Result<
     }
     data["schemaVersion"] = 2.into();
     v2::load(root, data, pack)?;
-    pack.action_pack = Some(custom);
+    if custom.library.is_some() || !custom.bindings.is_empty() {
+        pack.action_pack = Some(custom);
+    }
     Ok(())
 }

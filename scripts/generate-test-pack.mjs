@@ -1,4 +1,4 @@
-// Deterministic fixtures generated outside the repository. Native v2 by default.
+// Deterministic fixtures generated outside the repository. Native v3 by default.
 // node scripts/generate-test-pack.mjs [--minimal | --full | --aboutme] [directory]
 // --lines, --persona and --behavior can be combined independently.
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
@@ -24,7 +24,7 @@ const project = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..')
 const parent = realpathSync(positionals[0] ?? tmpdir())
 const rel = relative(project, parent)
 if (!isAbsolute(rel) && rel.split(sep)[0] !== '..') throw Error('请选择仓库外的临时目录')
-const folder = mkdtempSync(join(parent, values.aboutme ? 'fairy-12fps-' : 'fairy-v2-'))
+const folder = mkdtempSync(join(parent, values.aboutme ? 'fairy-12fps-' : 'fairy-v3-'))
 
 function uint(n) { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b }
 function chunk(name, payload) {
@@ -66,7 +66,7 @@ if (!values.aboutme) {
     if ((dx - 50) ** 2 + (dy - 8) ** 2 < 12 ** 2) return 0xff8d74ff
     return 0xffd479ff
   })
-  const manifest = { format: 'ai-fairy', schemaVersion: 2, name: '泡泡', appearance: 'appearance.json' }
+  const manifest = { format: 'ai-fairy', schemaVersion: 3, name: '泡泡', appearance: 'appearance.json' }
   if (values.full) Object.assign(manifest, {
     author: 'AI Fairy', license: 'CC0', description: '可离线测试的混合动作示例',
   })

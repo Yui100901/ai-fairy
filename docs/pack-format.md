@@ -9,7 +9,7 @@
 ```json
 {
   "format": "ai-fairy",
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "name": "泡泡",
   "appearance": "appearance.json"
 }
@@ -43,7 +43,7 @@ node scripts/generate-test-pack.mjs --behavior
 ```json
 {
   "format": "ai-fairy",
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "name": "泡泡",
   "author": "云朵",
   "description": "一起看云的伙伴",
@@ -58,7 +58,7 @@ node scripts/generate-test-pack.mjs --behavior
 
 ### v3 自定义动作
 
-在上面的主清单中设置 `"schemaVersion": 3`，再按需加上 `"actionLibrary": "actions.json"` 和 `"actionBindings": "bindings.json"`。两个模块都可以省略，路径相对于主清单。动作库按[动作协议](action-protocol.md)编写。绑定用原子动作的完整 ID 作键。只在绑定中引用的精灵图也会随角色安装和导出。
+在上面的主清单中按需加上 `"actionLibrary": "actions.json"` 和 `"actionBindings": "bindings.json"`。两个模块都可以省略，路径相对于主清单。动作库按[动作协议](action-protocol.md)编写。绑定用原子动作的完整 ID 作键。只在绑定中引用的精灵图也会随角色安装和导出。
 
 #### 试装野餐伙伴
 
@@ -76,13 +76,13 @@ node scripts/generate-test-pack.mjs --behavior
 
 每个动作可选 1 至 16 个候选。每项二选一，`asset` 引用声明的二维素材键，`clip` 是本模型从 0 开始的动画索引。权重为 1 至 1000 的整数，默认 1。模式可用 `once`、`loop`、`hold`，默认 `once`。帧范围包括首尾帧，视频和模型按 `inMs` 含起点、`outMs` 不含终点裁剪。标记以原素材毫秒计时，最多 64 个且时间严格递增。精灵图的接点坐标均为 0 到 1，模型使用 `node` 或 VRM 的 `bone`。静图和视频没有精确接点。
 
-导出会保留原生版本。将 v3 强行导出为 v2 会丢失动作库、绑定和部分素材，因此程序会提示并停止。含模型的整包仍受既有分享限制。
+形象库、工作台、第三方转换和单宠封装统一写出 v3。已有 v2 包导入时在内存中转换，保留源目录、已安装角色 ID 和绑定。请求其他版本时会停止导出并提示使用 v3。无动作扩展时省略相应字段。含模型的整包仍受既有分享限制。
 
 ### 主清单和路径
 
 | 字段 | 约束 |
 | --- | --- |
-| `format`、`schemaVersion` | 固定为字符串 `"ai-fairy"` 和整数 `2` 或 `3`。独立动作库另有自己的格式版本 |
+| `format`、`schemaVersion` | 固定为字符串 `"ai-fairy"` 和整数 `3`。历史来源兼容读取整数 `2`。安装索引、实例档案、独立动作库及台词库各自维护版本号 |
 | `name` | 必填，1–96 个有效字符 |
 | `appearance` | 必填，指向形象 JSON |
 | `lines`、`persona`、`behavior` | 可选，分别指向台词库、公开人设、行为 JSON |

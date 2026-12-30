@@ -164,7 +164,7 @@ impl Writer<'_> {
         solo_model: Option<Value>,
     ) -> Result<(), String> {
         let mut manifest = json!({
-            "format":"ai-fairy", "schemaVersion": 2, "name": info.display_name,
+            "format":"ai-fairy", "schemaVersion": 3, "name": info.display_name,
         });
         if let Some(description) = &info.description {
             manifest["description"] = json!(description);
@@ -194,7 +194,6 @@ impl Writer<'_> {
         }
         let keys = info.asset_keys();
         if let Some(custom) = &info.action_pack {
-            manifest["schemaVersion"] = json!(3);
             if let Some(lib) = &custom.library {
                 manifest["actionLibrary"] = self.json("actions.json", lib)?;
             }
@@ -233,15 +232,15 @@ impl Writer<'_> {
 
 impl Info {
     pub(super) fn ensure_version(&self, requested: Option<u8>) -> Result<(), String> {
-        let current = if self.action_pack.is_some() { 3 } else { 2 };
-        if let Some(version) = requested {
-            if version == 2 && current == 3 {
-                let custom = self.action_pack.as_ref().ok_or(BROKEN)?;
-                return Err(format!("已停止导出 v2。将丢失 {} 个动作库、{} 个自定义映射和仅由它们引用的素材。请使用 v3。",usize::from(custom.library.is_some()),custom.bindings.len()));
+        if let Some(version) = requested.filter(|&v| v != 3) {
+            if version < 3 {
+                if let Some(custom) = &self.action_pack {
+                    return Err(format!("不支持导出 v{version}。将丢失 {} 个动作库、{} 个自定义映射和仅由它们引用的素材。请使用 v3。",usize::from(custom.library.is_some()),custom.bindings.len()));
+                }
             }
-            if version != current {
-                return Err(format!("请使用角色包当前版本 v{current}。"));
-            }
+            return Err(format!(
+                "不支持导出 v{version}。请选择角色包 v3 或使用默认导出。"
+            ));
         }
         self.ensure_shareable()
     }
