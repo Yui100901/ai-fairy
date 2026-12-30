@@ -1,7 +1,7 @@
 import { actionPose } from '../appearance/actions'
 import { contentBounds, projectContact } from '../appearance/atomic'
-import { frameSample, loading, released, resourceSnapshot } from '../appearance/diagnostics'
-import type { RenderFrame } from '../appearance/frame'
+import { loading, released, resourceSnapshot } from '../appearance/diagnostics'
+import { setFrame, type RenderFrame } from '../appearance/frame'
 import { modelContact } from '../appearance/model3d'
 import { modelQuality } from '../appearance/modelBudget'
 import { loadModel } from '../appearance/modelPlayer'
@@ -38,6 +38,7 @@ export function stageTrack(part: Part, output: HTMLCanvasElement, signal: AbortS
     image = sheet = scene = undefined
     buffer.width = buffer.height = 0
     output.width = output.height = 0
+    setFrame(output, null, false)
     released(output)
   }, { once: true })
 
@@ -95,7 +96,7 @@ export function stageTrack(part: Part, output: HTMLCanvasElement, signal: AbortS
         if (signal.aborted) return
         if (output.width !== edge || output.height !== edge) output.width = output.height = edge
         frame.copyTo(output)
-        frameSample(output, true)
+        setFrame(output, frame, false)
       },
     }
   }

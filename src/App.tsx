@@ -1,3 +1,4 @@
+import { LiveSource } from './play/broadcast/LiveSource'
 import { openChannel } from './runtime/channel'
 import { ChatSettings } from './panels/chat/settings'
 import { CoveredPreviews } from './appearance/previewVisibility'
@@ -380,6 +381,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         </CoveredPreviews.Provider>}
       </HousePanel>
       <HousePanel id="play" active={tabs.active}>
+        {host && isTauri() && <LiveSource pets={pets} />}
         {travel.panel}
         <CoveredPreviews.Provider value={tabs.active !== 'play' || duetOpen || !!playPanel || !!access.focus || !!editing}>
           {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} refreshTimings={life.refresh} />}

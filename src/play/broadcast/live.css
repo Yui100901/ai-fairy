@@ -1,0 +1,13 @@
+.live-source { margin-block: 12px; padding: 16px; background: white; color: #26384e; border: 1px solid #dbe6ef; border-radius: 16px; }
+.live-source button { font: inherit; font-weight: 600; background: #edf4ff; color: #17589d; padding: 8px 12px; border-radius: 10px; margin: 4px; }
+.live-source button:disabled { opacity: .55; cursor: default; }
+.live-source p { margin: 6px 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.live-source [role="alert"] { color: #9a2e37; }
+.live-source fieldset { margin: 12px 0; border: 1px solid #e1e7ee; border-radius: 12px; }
+.live-source label { display: inline-flex; align-items: center; gap: 6px; margin: 6px; font-size: 14px; }
+.live-source select, .live-source input[type="text"] { background: white; border: 1px solid #bdcbdc; border-radius: 8px; padding: 6px; min-width: 0; max-width: 200px; }
+.live-options { display: flex; flex-wrap: wrap; }
+.live-preview { display: grid; gap: 16px; margin-top: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); }
+.live-preview details { max-height: 155px; overflow: auto; white-space: pre-line; font-size: 13px; }
+.live-preview canvas { width: 100%; border-radius: 12px; background: repeating-conic-gradient(#e7edf5 0% 25%, #fff 0% 50%) 0/24px 24px; }
+.live-preview label { display: flex; margin-inline: 0; }
