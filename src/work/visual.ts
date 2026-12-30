@@ -24,10 +24,11 @@ export function validCue(input: unknown): input is VisualCue {
 
 // Presentation never changes the actual signal, its lifetime, or permission.
 export function selectCue(phase: Phase, tier: number, detail: Detail | undefined, prefs: Mapping): VisualCue | undefined {
-  const slot = phase === 'busy' || phase === 'thinking'
-    ? detail ?? (tier >= 3 ? 'group' : tier === 2 ? 'double' : 'single')
-    : phase
-  const atom = prefs[slot] ?? prefs[phase] ?? (Object.hasOwn(defaults, slot) ? defaults[slot as keyof typeof defaults] : undefined)
+  const active = phase === 'busy' || phase === 'thinking'
+  const level = tier >= 3 ? 'group' : tier === 2 ? 'double' : 'single'
+  const slot = active ? detail ?? level : phase
+  const atom = prefs[slot] ?? (active && detail ? prefs[level] : undefined) ?? prefs[phase] ??
+    (Object.hasOwn(defaults, slot) ? defaults[slot as keyof typeof defaults] : undefined)
   return known(atom) ? { slot, atom } : undefined
 }
 

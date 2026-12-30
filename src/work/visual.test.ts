@@ -38,6 +38,22 @@ it('uses the winning explicit event only and serializes no identifying event fie
   expect(board.snapshot(103).results).toEqual({ done: 0, failed: 1 })
 })
 
+it.each([
+  [1, 'moving'], [2, 'tired'], [3, 'sleep'],
+] as const)('uses the tier override for %i tasks when the latest activity has no override', (count, atom) => {
+  const board = new WorkBoard(100)
+  for (let i = 1; i <= count; i++) {
+    board.accept([{ task: i, kind: i === count ? 'testing' : 'busy', at: 100 + i }], 100 + i)
+  }
+  const state = board.snapshot(100 + count)
+  const prefs = { single: 'moving', double: 'tired', group: 'sleep', busy: 'happy' } as const
+  expect(cueFor(state, prefs)).toEqual({ slot: 'testing', atom })
+  expect(cueFor(state, { ...prefs, testing: 'restored' })).toEqual({ slot: 'testing', atom: 'restored' })
+  expect(cueFor(state, { busy: 'happy' })).toEqual({ slot: 'testing', atom: 'happy' })
+  expect(cueFor(state, {})).toEqual({ slot: 'testing', atom: 'listening' })
+  expect(selectCue('waiting', count, undefined, prefs)).toBeUndefined()
+})
+
 it('keeps local mapping isolated and degrades to built-in bodies', () => {
   saveMapping('a', { busy: 'happy', double: 'tired', testing: 'moving' })
   const prefs = readMapping('a')
