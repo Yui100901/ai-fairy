@@ -98,12 +98,12 @@ export function useRouting(api: QuotaApi | undefined, pets: Profile[], ready: bo
 }
 export type Routing = NonNullable<ReturnType<typeof useRouting>>
 
-export function PetQuotaSource({ routing, pet, value, change }: {
-  routing: Routing; pet: Profile; value: string; change: (value: string) => void
+export function PetQuotaSource({ routing, pet, value, change, label }: {
+  routing: Routing; pet: Profile; value: string; label?: string; change: (value: string) => void
 }) {
   const options = routing.candidates.filter(id => id !== 'dsh')
   return <label>额度来源
-    <select aria-label={pet.name + '的额度来源'} value={value} onChange={e => change(e.target.value)}>
+    <select aria-label={label ?? pet.name + '的额度来源'} value={value} onChange={e => change(e.target.value)}>
       <option value="">跟随聊天绑定 · {appNames[pet.runtime]}</option>
       {known(value) && value !== 'dsh' && !options.includes(value) &&
         <option value={value}>{sourceNames[value]}（等待可用）</option>}
@@ -119,7 +119,7 @@ export function QuotaSettings({ routing }: { routing: Routing }) {
   const { candidates, pref } = routing
   return <details className="balance-settings">
     <summary>全局额度来源</summary>
-    <p>停用来源会停止查询。每只精灵的显示来源可在卡片「设置 → 基础设置」中选择。</p>
+    <p>停用来源会停止该来源的自动查询，影响所有共用它的精灵。单只隐藏仅移除该精灵的读数和提醒。</p>
     <div className="balance-choices">
       {candidates.map(id => <label key={id}><input type="checkbox"
         checked={!pref.disabled.includes(id)} onChange={() => routing.toggle(id)}/>{sourceNames[id]}</label>)}

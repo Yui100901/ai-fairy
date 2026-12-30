@@ -21,7 +21,7 @@ it('shows a single panel and roves focus across available tabs without changing 
   tab('我的精灵').focus()
   current('我的精灵')
   for (const [key, name] of [
-    ['ArrowLeft', '提醒与状态'], ['ArrowRight', '我的精灵'], ['End', '提醒与状态'], ['Home', '我的精灵'],
+    ['ArrowLeft', '提醒设置'], ['ArrowRight', '我的精灵'], ['End', '提醒设置'], ['Home', '我的精灵'],
   ] as const) {
     fireEvent.keyDown(document.activeElement!, { key })
     current(name)

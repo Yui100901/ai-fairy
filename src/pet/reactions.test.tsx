@@ -51,7 +51,7 @@ it('mirrors only the targeted pose and percentage and yields to do-not-disturb o
   const main = render(<Workbench host={host} />)
   const pet = render(<FloatingPet pet={pets[0]} host={host} />)
   const other = render(<FloatingPet pet={pets[1]} host={host} />)
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
   const source = within(screen.getByLabelText('Codex 额度'))
   const line = () => within(pet.container).getByRole('status').textContent
   await act(async () => { fireEvent.click(source.getByText('启用查询')) })
@@ -62,7 +62,7 @@ it('mirrors only the targeted pose and percentage and yields to do-not-disturb o
   expect(within(main.container).getByText('示例组 · 本周 · 额度还剩 8%')).toBeTruthy()
   expect(line()).toBe('额度还剩 8%')
   expect(within(other.container).getByRole('status').textContent).toBe('')
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
   fireEvent.click(screen.getByLabelText('本次勿扰'))
   expect(line()).toBe('')
   act(() => push(sample(0)))

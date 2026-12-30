@@ -10,7 +10,7 @@ const destinations = [
   ['conversation', '对话设置'],
   ['voice', '语音设置'],
   ['work', '工作概览'],
-  ['alerts', '提醒与状态'],
+  ['alerts', '提醒设置'],
   ['general', '通用设置'],
 ] as const
 type Page = typeof destinations[number][0]

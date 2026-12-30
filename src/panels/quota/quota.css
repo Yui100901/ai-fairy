@@ -46,5 +46,10 @@
 .balance-choices { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; margin: 10px 0; }
 .balance-choices label { max-width: 100%; overflow-wrap: anywhere; }
 .balance-choices select { max-width: 100%; padding: 6px; border: 1px solid #d4dbe6; border-radius: 8px; background: white; color: inherit; }
-.balance-panel.automatic:not(:has(.balance-source)) .balance-heading { display: none; }
+.reminder-target { padding: 14px 16px; border: 1px solid #dce8e4; border-radius: 16px; background: #f6fbf9; overflow-wrap: anywhere; }
+.reminder-target p:last-child { margin-bottom: 0; }
+.reminder-target label { flex-wrap: wrap; }
+.reminder-target select { min-width: 0; }
+.calendar-heading { color: #27364a; font-size: 16px; margin: 18px 0 10px; }
+.calendar-link { padding: 9px 14px; border-radius: 12px; color: #246959; background: #e9f5f3; }
 .balance-panel .balance-source { --accent: #25655d; --tint: #e9f5f3; }

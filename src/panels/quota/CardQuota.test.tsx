@@ -11,7 +11,7 @@ afterEach(() => {
 })
 
 const home = () => fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
-const alerts = () => fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+const alerts = () => fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
 const card = (name = '小白') => within(screen.getByRole('article', { name }))
 const source = (name = 'Codex') => screen.getByRole('region', { name: name + ' 额度' })
 const click = async (button: string, name?: string) => act(async () => {
@@ -48,7 +48,7 @@ it('links each pet to its opt-in control and mirrors the real windows and model 
   expect(screen.getByRole('region', { name: '我的精灵' }).textContent).not.toMatch(/模拟|35%/)
   expect(card().getByText('未启用')).toBeTruthy()
   fireEvent.click(card().getByText('额度设置'))
-  expect(screen.getByRole('tab', { name: '提醒与状态', selected: true })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: '提醒设置', selected: true })).toBeTruthy()
   expect(document.activeElement).toBe(within(source()).getByText('启用查询'))
   expect(read).not.toHaveBeenCalled()
 

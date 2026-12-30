@@ -25,6 +25,7 @@ import { VoiceComponents } from './voice/components'
 import { ChatPanel } from './panels/chat/ChatPanel'
 import { QuotaPanel } from './panels/quota/QuotaPanel'
 import { CardQuota, CardQuotaButton, type CardBalance } from './panels/quota/CardQuota'
+import { ReminderTarget } from './panels/quota/ReminderTarget'
 import { useRouting } from './panels/quota/routing'
 import { usePublishQuota } from './panels/quota/petQuota'
 import type { SourceId } from './quota/api'
@@ -219,6 +220,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     return { automatic: !!routing || !host.quota, available: !!source && !!host.quota,
       source, view: source && balances[source] }
   }
+  const [alertPet, selectAlertPet] = useState<PetId>()
   const [localQuiet, setQuiet] = useState(false)
   const quiet = host?.follow?.setQuiet ? !!follow.quiet : localQuiet
   const [localTts] = useState(defaultTts)
@@ -342,7 +344,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
           <section className="room" aria-label="我的精灵">
             {pets.map(pet => (
-              <PetCard showAlerts={tabs.showAlerts} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
+              <PetCard showAlerts={target => { selectAlertPet(pet.id); tabs.showAlerts(target) }} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
                 cue={lines.cues[pet.id] ?? travel.cue(pet.id)}
                 balance={balance(pet)}
                 listening={receiving === pet.id} preview={previews[pet.id]!}
@@ -361,7 +363,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             ))}
           </section>
           <footer>
-            <span>{host ? '在卡片「设置 → 基础设置」选择额度来源，全局开关在「提醒与状态」。' : '精灵卡片上的额度为模拟数据。'}</span>
+            <span>{host ? '在「提醒设置」选择每只精灵的额度来源、开关和日历安排。' : '精灵卡片上的额度为模拟数据。'}</span>
             <span>{host ? '拖动精灵移动，悬停看额度，右键打开快捷菜单。' : '在桌面版中可以召唤独立小窗。'}</span>
           </footer>
         </CoveredPreviews.Provider>
@@ -385,8 +387,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {travel.panel}
         <CoveredPreviews.Provider value={tabs.active !== 'play' || duetOpen || !!playPanel || !!access.focus || !!editing}>
           {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} refreshTimings={life.refresh} />}
-          {canEdit && <CalendarPanel diary={diary} pets={pets} settings={life.value}
-            program={(plan, close) => <CalendarProgram plan={plan} pets={pets} close={close} />} />}
+          {canEdit && <button type="button" className="calendar-link" onClick={() => {
+            const calendar = document.querySelector<HTMLDetailsElement>('#alerts .calendar')
+            if (calendar) calendar.open = true
+            tabs.showAlerts(calendar?.querySelector('summary') ?? document.getElementById('calendar-heading'))
+          }}>管理精灵日历与定时提醒</button>}
           {life.failed && <button type="button" onClick={() => void life.refresh()}>重试读取桌面互动</button>}
         </CoveredPreviews.Provider>
       </HousePanel>
@@ -406,7 +411,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           : <p>精灵配置暂不可用。</p>}
       </HousePanel>
       <HousePanel id="alerts" active={tabs.active}>
-        <QuotaPanel routing={routing} loading={profiles.loading} pets={routing ? pets : pets.filter(p => p.runtime !== 'dsh')} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
+        <QuotaPanel target={canEdit && <ReminderTarget pets={pets} routing={routing} selected={alertPet}
+          select={selectAlertPet} save={profiles.save} saving={profiles.saving} views={balances} />}
+          routing={routing} loading={profiles.loading} pets={routing ? pets : pets.filter(p => p.runtime !== 'dsh')} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
           onView={(runtime, view) => {
             setBalances(old => ({ ...old, [runtime]: view }))
@@ -423,6 +430,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             quota(id, level, item)
             return true
           }} />
+        <h2 className="calendar-heading" id="calendar-heading" tabIndex={-1}>日历与定时提醒</h2>
+        <CoveredPreviews.Provider value={tabs.active !== 'alerts' || !!editing || !!access.focus}>
+          {canEdit && <CalendarPanel diary={diary} pets={pets} settings={life.value}
+            program={(plan, close) => <CalendarProgram plan={plan} pets={pets} close={close} />} />}
+        </CoveredPreviews.Provider>
       </HousePanel>
       {tabs.general && <HousePanel id="general" active={tabs.active}>
         {host?.follow && (
