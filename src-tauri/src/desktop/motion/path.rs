@@ -66,7 +66,8 @@ impl Rect {
 }
 
 pub(super) struct Route {
-    knots: Knots,
+    pub(super) knots: Knots,
+    pub(super) flight: Option<super::toss::Flight>,
     pub lift: bool,
 }
 
@@ -78,7 +79,11 @@ impl Route {
             };
             if fraction <= *t1 {
                 let u = ((fraction - t0) / (t1 - t0)).clamp(0., 1.);
-                let u = u * u * (3. - 2. * u);
+                let u = if self.flight.is_some() {
+                    u
+                } else {
+                    u * u * (3. - 2. * u)
+                };
                 return std::array::from_fn(|i| {
                     (
                         from[i].0 + (to[i].0 - from[i].0) * u,
@@ -144,6 +149,7 @@ impl Stage {
         }
         let side = if seed & 1 == 0 { 1. } else { -1. };
         let options = match (actors, kind) {
+            ([a], Kind::Toss(grip)) => return super::toss::plan(self, *a, *grip),
             ([a], Kind::Wander { .. } | Kind::Flee { .. } | Kind::Escape) => {
                 self.steps(*a, kind, home, side)?
             }
@@ -154,6 +160,7 @@ impl Stage {
             .into_iter()
             .map(|knots| Route {
                 knots,
+                flight: None,
                 lift: matches!(kind, Kind::Lift { .. }),
             })
             .find(|route| route.safe(self, actors))

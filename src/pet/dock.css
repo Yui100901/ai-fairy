@@ -1,0 +1,10 @@
+.dock-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-block: 12px;
+  min-width: 0;
+}
+.dock-settings label { display: flex; align-items: center; gap: 8px; }
+.dock-settings p { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; }
+.dock-settings select { padding: 4px 6px; border-radius: 6px; font: inherit; }

@@ -1,0 +1,20 @@
+.toss-preview {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #ebf7f3;
+  font-size: 13px;
+}
+.toss-preview label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.toss-preview input { flex: 1; }
+.toss-preview select { max-width: 100%; }
+.toss-preview button { justify-self: start; }
+.toss-stage {
+  position: relative;
+  height: 180px;
+  border-block-end: 3px solid #81b9a9;
+  background: linear-gradient(#e5f5ff, #fff);
+  overflow: hidden;
+}
+.toss-stage > div { position: absolute; margin-left: -27px; width: 54px; height: 54px; }

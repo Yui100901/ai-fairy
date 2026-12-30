@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { petLabel, type Profile } from '../profiles/model'
 import { AnchorEditor } from './AnchorEditor'
+import { presets } from './physics'
 import { abilityFor, currentAbility, standard, type Ability, type Config, type Preferences, type Settings } from './model'
 import './settings.css'
 
@@ -16,8 +17,8 @@ const labels = {
   paused: '暂停这只的互动', fixed: '固定位置', initiate: '主动邀请', respond: '回应伙伴',
   move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
   desktopRhythm: '在 Windows 桌面估算打字节奏',
-  affection: '围观时会争宠', caress: '轻抚与挠痒', gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱',
-} satisfies Record<Exclude<keyof Preferences, 'temperament'>, string>
+  affection: '围观时会争宠', caress: '轻抚与挠痒', gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱', gravity: '重力与抛掷',
+} satisfies Record<Exclude<keyof Preferences, 'temperament' | 'physics'>, string>
 
 const recent: Record<string, string> = {
   greet: '问好', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
@@ -106,9 +107,9 @@ function Partners({ pets, source, value, run }: {
 
 export type LifePage = 'user' | 'social'
 
-const pointer = ['gaze', 'caress', 'flee', 'escape'] as const
+const pointer = ['gaze', 'caress', 'flee', 'escape', 'gravity'] as const
 const keyboard = ['typing', 'desktopRhythm'] as const
-const personal = [...pointer, ...keyboard]
+const personal = [...pointer, ...keyboard, 'physics'] as const
 
 function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
   page: LifePage
@@ -128,6 +129,13 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
   if (page === 'user') return <>
     <h3>鼠标与拖动</h3>
     {toggles(...pointer)}
+    {pref.gravity && <>
+      <label>抛掷预设<select value={pref.physics ?? 'normal'} onChange={e =>
+        update({ physics: e.target.value as Preferences['physics'] })}>
+        {Object.entries(presets).map(([id, preset]) => <option key={id} value={id}>{preset.name}</option>)}
+      </select></label>
+      <p>轻放下落，快速甩出会弹跳。按住 Shift 或拖名牌可精确放置。固定、减动、分身共窗和不支持定位时停用。只在拖动时取样，不保存轨迹。</p>
+    </>}
     {pref.caress && <p>松开鼠标，在原件头顶或身体上来回轻划。仅在当前窗口内识别，不保存轨迹。</p>}
     {pref.fixed && <p>「精灵间互动」已固定位置，躲开和挣脱暂时停用。</p>}
     {pref.escape && !pref.fixed && <p>按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>}

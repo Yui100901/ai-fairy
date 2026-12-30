@@ -12,6 +12,7 @@ import type { usePaper } from './Paper'
 import { fits, mail, registered, type DemoEntry } from './demoCatalog'
 import { DemoLibrary, useDemoDirectory } from './DemoLibrary'
 import { legacyKeys, mailScore, type Score } from './score'
+import { TossPreview } from './TossPreview'
 import { ScorePreview } from './ScorePreview'
 import './demo.css'
 
@@ -68,12 +69,21 @@ interface Props {
   work: ReturnType<typeof useWork>['demo']
 }
 
-type Take = { action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction }
+const edgePreview = [
+  { action: 'moving', message: '进入右侧外沿' },
+  { action: 'idle', message: '缩回边缘' },
+  { action: 'duet-wave', message: '靠近探头，挥手打招呼' },
+  { action: 'happy', message: '缺少挥手片段时回退到开心' },
+  { action: 'moving', message: '退出并恢复自由位置' },
+]
+type Take = { edge?: boolean; action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction }
 
 export function ActionDemo({ pets, selection, previews, paper, cues, effects, onHead,
   disabled, unavailable, reduced, preview, open, link, work }: Props) {
   const { cast, toggle } = selection
   const [take, perform] = useState<Take>()
+  const [tossing, toss] = useState(false)
+  const [phase, step] = useState(0)
   const [score, stage] = useState<Score>()
   const [turn, advance] = useState(0)
   const [pose, select] = useState<Action>('happy')
@@ -91,21 +101,25 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const locked = disabled || !count
   const playing = !!paper.ball
   const ready = !locked && !playing && !unavailable && !take
-  useLayoutEffect(() => { perform(undefined); stage(undefined) }, [link.identity, link.active, disabled, playing])
+  useLayoutEffect(() => { perform(undefined); stage(undefined); toss(false) }, [link.identity, link.active, disabled, playing])
   useLayoutEffect(() => { if (unavailable || directory.loading || directory.failed) stage(undefined) }, [unavailable, directory.loading, directory.failed])
   useLayoutEffect(() => { stage(undefined) }, [directory.snapshot.revision])
   useEffect(() => {
     if (!take) return
     const stop = () => perform(undefined)
+    const stages = take.edge ? edgePreview.map((_, index) =>
+      window.setTimeout(() => step(index), index * 1050)) : []
     const timer = window.setTimeout(stop, take.ms ?? 2600)
     document.addEventListener('visibilitychange', stop)
     return () => {
       window.clearTimeout(timer)
+      stages.forEach(id => window.clearTimeout(id))
       document.removeEventListener('visibilitychange', stop)
     }
   }, [take])
 
   function run(next: Take) {
+    step(0)
     perform(next)
     advance(n => n + 1)
   }
@@ -137,6 +151,8 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
     if (c.kind === 'pass') return <fieldset key={e.key} className="demo-pass"
       disabled={!!take || (unavailable && !playing)}>{paper.button}</fieldset>
     const blocked = !ready || !fits(e, count)
+    if (c.kind === 'toss') return <button key={e.key} type="button" disabled={blocked}
+      aria-expanded={tossing} onClick={() => toss(!tossing)}>{e.label}</button>
     if (c.kind === 'clap' || c.kind === 'comfort') return <button key={e.key} type="button" disabled={blocked}
       onClick={() => run(c.kind === 'clap'
         ? { ...describe({ action: 'work-done' }), partner: { action: 'buddy-cheer' } }
@@ -179,17 +195,17 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
         const effect = effects[pet.id]
         const pass = paper.cue(pet.id)
-        const role = take?.partner && pet === cast[1] ? describe(take.partner) : take
+        const role = take?.edge ? edgePreview[phase] : take?.partner && pet === cast[1] ? describe(take.partner) : take
         const cue = pass ? { action: 'playing', message: pass } : role ?? cues[pet.id] ??
           (!state.sleeping && !state.reaction && effect ? describe(effect) : undefined)
         const action = cue?.action ?? (muted ? 'idle' : state.reaction === 'pet' ? 'touched' : state.reaction)
         return <article className={'card ' + pet.appearance} key={pet.id} data-pet-id={pet.id} aria-label={label}>
-          <div className="meadow">
+          <div className="meadow" data-edge-demo={take?.edge ? phase : undefined}>
             <div className="identity"><strong>{label}</strong>{!link.active && <small>{state.remaining}%</small>}</div>
             <div className="touch">
               <Fairy target="home" instanceId={pet.id} revision={pet.generation}
                 packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
-                pose={action ? actionPose(action) : pose} action={action} still={still} size={152} />
+                pose={take?.edge && phase === 2 ? 'happy' : action ? actionPose(action) : pose} action={action} still={still} size={152} />
               {!still && take?.toy && <i key={turn} className={'fairy-toy fairy-' + take.toy} aria-hidden="true" />}
             </div>
             <div role="status" className="bubble" data-line={cue && true} title={cue?.message}>{cue?.message ?? (muted ? '' : message)}</div>
@@ -210,6 +226,8 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
           </select>
           <button className="demo-primary" type="button" disabled={locked || playing || asleep || !poses.some(([id]) => id === pose)}
             onClick={() => run({ action: pose, message: actionNames[pose] })}>{count > 1 ? '同步演示' : '开始演示'}</button>
+          <button type="button" disabled={!ready || asleep}
+            onClick={() => run({ ...edgePreview[0]!, edge: true, ms: edgePreview.length * 1050 })}>贴边与探头预演</button>
         </div>
         <div className="demo-row demo-scenes" role="group" aria-label="互动动作">
           {registered.filter(e => e.controller && !['toy', 'quota', 'work'].includes(e.controller.kind) &&
@@ -223,6 +241,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         </div>
         {registered.filter(e => e.controller?.kind === 'work').map(control)}
       </DemoLibrary>
+      {tossing && count === 1 && ready && <TossPreview pet={cast[0]!} still={still} />}
       {take && <button type="button" className="demo-stop" onClick={() => perform(undefined)}>停止演示</button>}
       {score && score.actions.length === count &&
         <ScorePreview cast={score.order?.map(i => cast[i]!) ?? cast} score={score} still={still} close={() => stage(undefined)} />}

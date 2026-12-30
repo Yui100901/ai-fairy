@@ -62,7 +62,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   }, [cue, env])
 
   const gesture = useCallback((kind: Activity, member = 0) => {
-    const scene = kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
+    const scene = kind === 'dizzy' ? 'land' : kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
     // If the event is cooling down, the host keeps the previous
     // presentation. Only clear it when the scheduler actually interrupts.
     if (!scene) setCue(undefined)

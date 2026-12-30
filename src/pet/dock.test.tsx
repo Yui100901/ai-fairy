@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { Desktop } from '../desktop'
+import { pets } from '../preview/model'
+import { candidate, readDock, useDock, useDockSettings, usePeek, type EdgeReply, type EdgeRequest } from './dock'
+import { FloatingPet } from './FloatingPet'
+import { maskRows } from './hitMap'
+
+const desktop = { mode: 'desktop' as const, canPosition: true, tray: false }
+const before = { monitor: 'left', x: .3, y: .45 }
+const position = { monitor: 'left', x: 0, y: .45 }
+const reply = { before, point: position, right: false, gap: 8 }
+const makeHost = () => ({
+  edge: vi.fn(async (request: EdgeRequest) => request.op === 'read' ? { ...reply, point: before } : reply),
+  status: async () => desktop,
+  list: async () => [],
+  watch: async () => () => {},
+  drag: vi.fn(async () => {}),
+  show: vi.fn(async () => {}),
+} satisfies Desktop)
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+it('leaves old and corrupt profiles free and round-trips local positions without touching the profile', () => {
+  for (const raw of [null, '{', '{}', 'null', '{"mode":"drift"}']) expect(readDock(raw).mode).toBe('free')
+  const { result } = renderHook(() => useDockSettings('codex'))
+  expect(localStorage.length).toBe(0)
+  const settings = { mode: 'peek' as const, side: 'left' as const, snap: 'edge' as const,
+    free: before, position: { right: false, point: position } }
+  act(() => result.current.update(settings))
+  expect(result.current.value).toEqual(settings)
+  expect(readDock(JSON.stringify({ ...settings, free: { ...before, x: 2 } })).free).toBeUndefined()
+  expect(readDock(JSON.stringify({ ...settings, position: { right: 'no', point: position } })).position).toBeUndefined()
+  expect(renderHook(() => useDockSettings('other')).result.current.value.mode).toBe('free')
+})
+
+it('uses hysteresis and the locked side for the candidate, including left (false)', () => {
+  expect(candidate(reply, 'auto')).toBe(false)
+  expect(candidate(reply, 'right')).toBeUndefined()
+  expect(candidate({ ...reply, gap: 22 }, 'auto')).toBeUndefined()
+  expect(candidate({ ...reply, gap: 22 }, 'auto', false)).toBe(false)
+  expect(candidate({ ...reply, gap: 33 }, 'auto', false)).toBeUndefined()
+  expect(candidate({ ...reply, right: true, gap: 22 }, 'auto', false)).toBeUndefined()
+})
+
+it('restores the pre-drag location after a confirmed snap, including after a restart and resize', async () => {
+  const host = makeHost()
+  const settings = renderHook(() => useDockSettings('codex'))
+  act(() => settings.result.current.update({ snap: 'peek' }))
+  const hook = (drag: boolean) => useDock('codex', host, desktop, false, drag, 'original')
+  const view = renderHook(hook, { initialProps: false })
+  expect(host.edge).not.toHaveBeenCalled()
+  act(() => view.result.current.detach())
+  view.rerender(true)
+  await act(async () => {})
+  expect(view.result.current.armed).toBe(false)
+  act(() => { expect(view.result.current.tryDock()).toBe(true) })
+  view.rerender(false)
+  await act(async () => {})
+  expect(host.edge).toHaveBeenCalledWith({ op: 'dock', right: null, preferred: null, snap: true })
+  expect(view.result.current.peek).toBe('left')
+  view.unmount()
+  host.edge.mockClear()
+  const second = renderHook((layout: string) => useDock('codex', host, desktop, false, false, layout),
+    { initialProps: 'original' })
+  expect(host.edge).toHaveBeenCalledWith({ op: 'dock', right: false, preferred: position, snap: false })
+  second.rerender('original + two copies')
+  expect(host.edge.mock.calls).toHaveLength(2)
+  await act(async () => second.result.current.select('free'))
+  expect(host.edge).toHaveBeenLastCalledWith({ op: 'restore', point: before })
+  expect(settings.result.current.value.position).toBeUndefined()
+  expect(settings.result.current.value.snap).toBe('peek')
+})
+
+it('suspends in fullscreen, retries after wake, then a no-tray recall cancels late placement and timers', async () => {
+  vi.useFakeTimers()
+  let reset = () => {}
+  let finish!: (reply: EdgeReply) => void
+  const host = { ...makeHost(), watchRecall: async (clear: () => void) => { reset = clear; return () => {} } }
+  host.edge.mockRejectedValueOnce('edge-busy').mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const { result } = renderHook(() => useDock('one', host, desktop, false, false, '100%'))
+  await act(async () => result.current.select('peek'))
+  expect(result.current.active).toBe(true)
+  expect(result.current.peek).toBeUndefined()
+  await act(async () => vi.advanceTimersByTime(3000))
+  act(reset)
+  await act(async () => finish(reply))
+  expect(result.current.active).toBe(false)
+  await act(async () => vi.advanceTimersByTime(9000))
+  expect(host.edge).toHaveBeenCalledTimes(2)
+})
+
+it('aborts on a drag and keeps the free mode on unavailable displays or a failed reservation', async () => {
+  const host = makeHost()
+  const settings = renderHook(() => useDockSettings('x'))
+  act(() => settings.result.current.update({ mode: 'peek' }))
+  const hook = renderHook((eligible: boolean) =>
+    useDock('x', host, eligible ? desktop : { ...desktop, mode: 'wayland', canPosition: false }, false, false, '100%'),
+  { initialProps: false })
+  expect(host.edge).not.toHaveBeenCalled()
+  expect(hook.result.current.active).toBe(false)
+  let finish!: (reply: EdgeReply) => void
+  host.edge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  hook.rerender(true)
+  act(() => hook.result.current.detach())
+  await act(async () => finish(reply))
+  expect(hook.result.current.active).toBe(false)
+  host.edge.mockRejectedValueOnce('此侧没有空位')
+  await act(async () => hook.result.current.select('edge'))
+  expect(hook.result.current.reason).toContain('没有空位')
+  expect(settings.result.current.value.mode).toBe('free')
+})
+
+it('ignores a strong throw even on the OS drag path', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('screenX', 0)
+  let move = () => {}
+  const host = { ...makeHost(), watchMove: async (changed: () => void) => { move = changed; return () => {} } }
+  const settings = renderHook(() => useDockSettings('solo'))
+  act(() => settings.result.current.update({ snap: 'edge' }))
+  const hook = renderHook((drag: boolean) => useDock('solo', host, desktop, false, drag, '100%'), { initialProps: false })
+  act(() => hook.result.current.detach())
+  hook.rerender(true)
+  await act(async () => vi.advanceTimersByTime(50))
+  vi.stubGlobal('screenX', 110)
+  act(move)
+  expect(hook.result.current.armed).toBe(false)
+  expect(hook.result.current.tryDock()).toBe(false)
+})
+
+it('debounces approaching and leaving, pausing during user interactions and suppressing reminders in quiet mode', () => {
+  vi.useFakeTimers()
+  const idle = { hover: false, held: false, quiet: false, work: '' }
+  const hook = renderHook(({ hover, held, quiet, work }) => usePeek(undefined, 'right', hover, held, quiet, work),
+    { initialProps: idle })
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+  hook.rerender({ ...idle, hover: true })
+  wait(110)
+  hook.rerender(idle)
+  wait(30)
+  expect(hook.result.current).toBe('right')
+  hook.rerender({ ...idle, hover: true })
+  wait(120)
+  expect(hook.result.current).toBeUndefined()
+  hook.rerender(idle)
+  wait(620)
+  hook.rerender({ ...idle, held: true })
+  wait(1500)
+  expect(hook.result.current).toBeUndefined()
+  hook.rerender(idle)
+  wait(650)
+  expect(hook.result.current).toBe('right')
+  for (const work of ['work-waiting', 'work-done']) {
+    hook.rerender({ ...idle, quiet: true, work })
+    wait(200)
+    expect(hook.result.current).toBe('right')
+    hook.rerender({ ...idle, work })
+    wait(120)
+    expect(hook.result.current).toBeUndefined()
+    hook.rerender(idle)
+    wait(650)
+  }
+})
+
+it('expands on native proximity, cancels during drag and only exposes the visible pixels to native input', async () => {
+  vi.useFakeTimers()
+  const host = { ...makeHost(), edgeNear: vi.fn(async () => true) }
+  const hook = renderHook((side?: string) => usePeek(host, side, false, false, false), { initialProps: 'left' })
+  await act(async () => {})
+  act(() => vi.advanceTimersByTime(120))
+  expect(hook.result.current).toBeUndefined()
+  hook.rerender('')
+  host.edgeNear.mockClear()
+  await act(async () => vi.advanceTimersByTime(2000))
+  expect(host.edgeNear).not.toHaveBeenCalled()
+  const image = { width: 4, height: 1, data: new Uint8ClampedArray(16).fill(255) } as ImageData
+  expect(maskRows(4, 1, image, { left: -3, top: 0, width: 4, height: 1 })).toEqual([[0, 1]])
+  expect(maskRows(4, 1, image, { left: 3, top: 0, width: 4, height: 1 })).toEqual([[3, 4]])
+})
+
+it('offers entry and exit via the keyboard menu without a tray', async () => {
+  const host = makeHost()
+  await act(async () => { render(<FloatingPet host={host} pet={pets[0]} />) })
+  const touch = screen.getByLabelText('摸摸小白的头')
+  fireEvent.keyDown(touch, { shiftKey: true, key: 'F10' })
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '边缘探头' })))
+  expect(screen.getByRole('main').dataset.peek).toBe('left')
+  fireEvent.keyDown(touch, { key: 'ContextMenu' })
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '恢复自由位置' })))
+  expect(screen.getByRole('main').dataset.peek).toBeUndefined()
+  expect(host.edge).toHaveBeenLastCalledWith({ op: 'restore', point: before })
+})

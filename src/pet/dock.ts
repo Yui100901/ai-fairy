@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { Desktop } from '../desktop'
+
+type Side = 'auto' | 'left' | 'right'
+type Mode = 'free' | 'edge' | 'peek'
+type Spot = { monitor: string; x: number; y: number }
+type Position = { point: Spot; right: boolean }
+type Preference = {
+  mode: Mode; side: Side; snap: Mode
+  position?: Position
+  free?: Spot
+}
+export type EdgeRequest = { op: 'read' }
+  | { op: 'dock'; right: boolean | null; preferred: Spot | null; snap: boolean }
+  | { op: 'restore'; point: Spot }
+export type EdgeReply = Position & { before: Spot; gap: number }
+type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
+export const supported = (status?: Status) => status?.mode === 'desktop' && status.canPosition
+const defaults: Preference = { mode: 'free', side: 'auto', snap: 'free' }
+const validMode = (value: unknown) => value === 'free' || value === 'edge' || value === 'peek'
+const validPoint = (value?: Spot) => value && typeof value.monitor === 'string' &&
+  value.monitor.length > 0 && value.monitor.length <= 512 &&
+  [value.x, value.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+
+export function readDock(raw: string | null): Preference {
+  if (!raw) return defaults
+  try {
+    const { mode, side, snap, position, free } = JSON.parse(raw)
+    if (!validMode(mode) || !validMode(snap) || !['auto', 'left', 'right'].includes(side)) return defaults
+    return { mode, side, snap,
+      position: validPoint(position?.point) && typeof position.right === 'boolean' ? position : undefined,
+      free: validPoint(free) ? free : undefined }
+  } catch { return defaults }
+}
+
+// Machine-local placement deliberately lives outside profile/export data.
+// Read fresh on each write so a settings edit can't lose the saved return point.
+export function useDockSettings(id: string) {
+  const key = 'ai-fairy:dock:v1:' + id
+  const subscribe = useCallback((notify: () => void) => {
+    const changed = (event: StorageEvent) => { if (!event.key || event.key === key) notify() }
+    window.addEventListener('storage', changed)
+    window.addEventListener(key, notify)
+    return () => {
+      window.removeEventListener('storage', changed)
+      window.removeEventListener(key, notify)
+    }
+  }, [key])
+  const read = useCallback(() => {
+    try { return localStorage.getItem(key) } catch { return null }
+  }, [key])
+  const raw = useSyncExternalStore(subscribe, read)
+  const [failed, fail] = useState(false)
+  const update = useCallback((patch: Partial<Preference>) => {
+    try {
+      const current = read()
+      const value = JSON.stringify({ ...readDock(current), ...patch })
+      if (value !== current) {
+        localStorage.setItem(key, value)
+        window.dispatchEvent(new Event(key))
+      }
+      fail(false)
+    } catch { fail(true) }
+  }, [key, read])
+  return { value: readDock(raw), update, failed }
+}
+
+const reset = { mode: 'free' as const, position: undefined, free: undefined }
+
+export function useEdgeRecall(host: Desktop | undefined, clear: () => void) {
+  useEffect(() => {
+    let active = true
+    let cancel: (() => void) | undefined
+    void host?.watchRecall?.(() => { if (active) clear() }).then(off => {
+      if (active) cancel = off
+      else off()
+    }).catch(() => {})
+    return () => { active = false; cancel?.() }
+  }, [host, clear])
+}
+
+// Gap in logical pixels, measured on the current monitor. Hysteresis prevents
+// a few pixels of hand tremor from repeatedly arming and disarming the edge.
+export function candidate(sample: EdgeReply, side: Side, previous?: boolean) {
+  if (side !== 'auto' && sample.right !== (side === 'right')) return
+  if (sample.gap <= (sample.right === previous ? 32 : 20)) return sample.right
+}
+
+export function useDock(id: string, host: Desktop | undefined, status: Status | undefined,
+  hidden: boolean, dragging: boolean, layout: string) {
+  const enabled = !!host?.edge && supported(status)
+  const { value, update, failed } = useDockSettings(id)
+  const { mode, side, snap, position, free } = value
+  const active = enabled && mode !== 'free'
+  const [reason, explain] = useState('')
+  const [armed, arm] = useState<boolean>()
+  const generation = useRef(0)
+  const start = useRef<Spot>(undefined)
+  const pending = useRef(false)
+  const released = useRef(true)
+  const fastUntil = useRef(0)
+  const clear = useCallback(() => {
+    generation.current++
+    pending.current = false
+    released.current = true
+    update(reset)
+    explain('')
+  }, [update])
+  useEdgeRecall(host, clear)
+
+  // Only watch positions during an opted-in drag. Native validation runs
+  // again on release, including the seam and occupied-slot checks.
+  const target = useRef<boolean>(undefined)
+  useEffect(() => {
+    if (!dragging || !enabled || hidden || snap === 'free' || !host?.edge) return
+    let active = true, loading = false
+    let stop: (() => void) | undefined
+    let timer: number | undefined
+    const inspect = async () => {
+      if (!active || loading) return
+      loading = true
+      try {
+        const sample = await host.edge!({ op: 'read' })
+        if (active) {
+          target.current = candidate(sample, side, target.current)
+          arm(target.current)
+        }
+      } catch {
+        target.current = undefined
+        if (active) arm(undefined)
+      } finally { loading = false }
+    }
+    let last = { x: window.screenX, y: window.screenY, at: performance.now() }
+    const moved = () => {
+      // Hosts using OS drag (including solo) have no throw velocity. A
+      // recent fast window movement still disqualifies a release there.
+      const next = { x: window.screenX, y: window.screenY, at: performance.now() }
+      const elapsed = next.at - last.at
+      if (elapsed >= 8) {
+        if (elapsed <= 110 && Math.hypot(next.x - last.x, next.y - last.y) >= .65 * elapsed) {
+          fastUntil.current = next.at + 110
+        }
+        last = next
+      }
+      if (timer !== undefined) return
+      timer = window.setTimeout(() => { timer = undefined; void inspect() }, 48)
+    }
+    void inspect()
+    void host.watchMove?.(moved).then(off => { if (active) stop = off; else off() }).catch(() => {})
+    return () => {
+      active = false
+      stop?.()
+      window.clearTimeout(timer)
+      target.current = undefined
+      arm(undefined)
+    }
+  }, [enabled, dragging, hidden, snap, side, host])
+
+  // No work while free. Revalidate on wake, monitor/size changes and a slow
+  // timer for external display changes without a webview resize notification.
+  const point = position?.point
+  const right = side === 'auto' ? position?.right ?? null : side === 'right'
+  useLayoutEffect(() => {
+    const edge = host?.edge
+    if (!enabled || !edge || hidden || dragging || (!active && !free)) return
+    const token = ++generation.current
+    let busy = false
+    const place = async () => {
+      if (busy || token !== generation.current) return
+      busy = true
+      try {
+        const result = await edge(active ? { op: 'dock', right, preferred: point ?? null, snap: pending.current }
+          : { op: 'restore', point: free! })
+        if (token !== generation.current) return
+        explain('')
+        if (active) {
+          update({ free: free ?? result.before, position: { right: result.right, point: result.point } })
+        } else update(reset)
+        pending.current = false
+      } catch (error) {
+        if (token !== generation.current || error === 'edge-busy') return
+        pending.current = false
+        update(reset)
+        explain(typeof error === 'string' ? error : '无法贴边，请换一侧或找回精灵')
+      } finally { busy = false }
+    }
+    void place()
+    const timer = window.setInterval(place, 3000)
+    window.addEventListener('focus', place)
+    return () => {
+      generation.current++
+      window.clearInterval(timer)
+      window.removeEventListener('focus', place)
+    }
+  }, [enabled, host, hidden, dragging, active, right, point?.monitor, point?.x, point?.y,
+    free?.monitor, free?.x, free?.y, layout, update])
+
+  function detach() {
+    start.current = free
+    if (active || free) clear()
+    else explain('')
+    const token = ++generation.current
+    released.current = false
+    fastUntil.current = 0
+    if (enabled && snap !== 'free' && !free) void host?.edge?.({ op: 'read' }).then(result => {
+      if (generation.current === token) start.current = result.point
+    }).catch(() => {})
+  }
+  function tryDock() {
+    if (!enabled || released.current || snap === 'free' || target.current === undefined ||
+        performance.now() < fastUntil.current) return false
+    released.current = true
+    pending.current = true
+    update({ mode: snap, free: start.current, position: undefined })
+    return true
+  }
+  return { active, enabled, mode, armed, detach, tryDock,
+    select: (mode: Mode) => update({ mode }),
+    peek: active && mode === 'peek' && position ? position.right ? 'right' : 'left' : undefined,
+    reason: failed ? '无法保存本机贴边设置' : reason }
+}
+
+export function usePeek(host: Desktop | undefined, side: string | undefined, hovered: boolean,
+  interacting: boolean, muted: boolean, work?: string) {
+  const [near, approach] = useState(false)
+  const [open, expand] = useState(false)
+  useEffect(() => {
+    approach(false)
+    if (!side || !host?.edgeNear || muted || interacting) return
+    let active = true
+    let timer: number | undefined
+    const sample = async () => {
+      try {
+        const value = await host.edgeNear!(side === 'right', open)
+        if (active) approach(value)
+      } catch { if (active) approach(false) }
+      if (active) timer = window.setTimeout(sample, 140)
+    }
+    void sample()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [host, side, open, muted, interacting])
+  const reminder = work === 'work-waiting' || work === 'work-done'
+  const show = hovered || (!muted && (near || reminder))
+  useLayoutEffect(() => {
+    if (!side) { expand(false); return }
+    if (interacting) return
+    const timer = window.setTimeout(() => expand(show), show ? 120 : 650)
+    return () => window.clearTimeout(timer)
+  }, [side, show, interacting])
+  return side && !open && !interacting ? side : undefined
+}

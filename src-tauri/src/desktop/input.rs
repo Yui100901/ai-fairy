@@ -156,8 +156,7 @@ fn apply(window: &WebviewWindow) -> Result<(), String> {
 
 // Cocoa expresses the cursor in primary-display pixels and the window in
 // its own display's pixels. Compare only after converting both to points.
-#[cfg(any(not(target_os = "linux"), test))]
-fn local_pointer(
+pub(super) fn local_pointer(
     cursor: tauri::PhysicalPosition<f64>,
     origin: tauri::PhysicalPosition<i32>,
     size: tauri::PhysicalSize<u32>,

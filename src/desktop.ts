@@ -1,4 +1,6 @@
+import type { EdgeRequest, EdgeReply } from './pet/dock'
 import { listRules, onCatalogChanged, type CatalogItem } from './appearance/catalog'
+import type { Flight, Vector } from './pet/gravity'
 import type { SingleResolver } from './runtime/single'
 import { studioApi } from './studio/api'
 import type { StudioApi } from './studio/model'
@@ -18,7 +20,7 @@ export interface Desktop {
   shortcut?(key: string, revision: number): Promise<CatalogItem>
   resolveSingle?: SingleResolver
   watchCatalog?: typeof onCatalogChanged
-  solo?: { visual: Visual; quota?: boolean; exit(): Promise<void> }
+  solo?: { visual: Visual; quota?: boolean; quiet?: boolean; exit(): Promise<void> }
   life?: boolean
   welcome?: boolean
   status?: () => Promise<{
@@ -26,6 +28,9 @@ export interface Desktop {
     tray: boolean
     canPosition: boolean
   }>
+  edge?: (request: EdgeRequest) => Promise<EdgeReply>
+  edgeNear?: (right: boolean, expanded: boolean) => Promise<boolean>
+  watchRecall?: (clear: () => void) => Promise<() => void>
   petControl?: (action: 'settings' | 'recall') => Promise<void>
   studio?: StudioApi
   tts?: TtsApi
@@ -39,6 +44,8 @@ export interface Desktop {
   watch: (changed: () => void) => Promise<() => void>
   show: (petId: PetId, visible: boolean) => Promise<void>
   drag: () => Promise<void>
+  grip?: (anchor: Vector, revision: number) => Promise<void>
+  toss?: (velocity: Vector, revision: number, started: (flight: Flight) => void) => Promise<boolean>
   watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
   hideAll?: () => Promise<void>
@@ -57,6 +64,9 @@ export const desktop: Desktop | undefined = isTauri() ? {
   studio: studioApi,
   tts: ttsApi,
   status: () => invoke('desktop_status'),
+  edge: request => invoke('pet_edge', { request }),
+  edgeNear: (right, expanded) => invoke('pet_edge_near', { right, expanded }),
+  watchRecall: clear => listen('edge-reset', clear, { target: getCurrentWindow().label }),
   petControl: action => invoke('pet_control', { action }),
   // Native commands resolve the calling window in the live registry.
   openChat: () => invoke('open_pet_chat'),
@@ -78,6 +88,8 @@ export const desktop: Desktop | undefined = isTauri() ? {
   watch: changed => listen('pets-changed', changed),
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),
   drag: () => getCurrentWindow().startDragging(),
+  grip: (anchor, revision) => invoke('track_grip', { anchor, revision }),
+  toss: (velocity, revision, started) => invoke('toss_pet', { velocity, revision, started: new Channel<Flight>(started) }),
   watchMove: moved => getCurrentWindow().onMoved(moved),
   hideAll: () => invoke('hide_all_pets'),
   showAll: () => invoke('show_all_pets'),

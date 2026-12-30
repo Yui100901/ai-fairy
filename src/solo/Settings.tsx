@@ -1,3 +1,4 @@
+import { DockSettings } from '../pet/DockSettings'
 import { LinkPanel } from './LinkPanel'
 import { ServicesPanel } from './ServicesPanel'
 import { useState } from 'react'
@@ -54,6 +55,7 @@ export function Settings({ state }: { state: Info }) {
         onChange={e => set({ through: e.target.checked })} />鼠标穿透</label>
       {prefs.through && <p>通过托盘的“找回精灵并解除穿透”恢复点击。</p>}
     </fieldset>
+    <DockSettings id={'pet-' + manifest.release} solo />
     <fieldset disabled={waiting}>
       <legend>临时分身</legend>
       <div className="solo-switch" role="group" aria-label="分身数量">

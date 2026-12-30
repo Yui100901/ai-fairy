@@ -459,3 +459,15 @@
   25% { transform: rotate(5deg) translateX(2%); }
   75% { transform: rotate(-5deg) translateX(-2%); }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .companion .touch[data-spin] canvas {
+    animation: fairy-flight var(--flight-time) ease-out;
+  }
+  @keyframes fairy-flight { to { rotate: var(--flight-turn); } }
+}
+/* Move only the art. The native window and keyboard menu stay on screen.
+   Hit-map sampling uses these exact transformed canvas bounds. */
+.companion[data-peek] { overflow: hidden; }
+.companion[data-peek="left"] .fairy-stage { translate: -44% 0; }
+.companion[data-peek="right"] .fairy-stage { translate: 44% 0; }

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { bindActions } from './actions'
+import { useDockSettings, useEdgeRecall } from '../pet/dock'
 import { FloatingPet } from '../pet/FloatingPet'
 import { useSingleScene, type SceneContent } from '../runtime/presenter'
 import { useSpeech } from '../voice/speech'
@@ -20,7 +21,11 @@ export function Companion({ state }: { state: Info }) {
   const quota = !!live?.quota
   const catalog = state.content?.catalog
   const { rules, shortcut, lineAction } = useMemo(() => bindActions(pet, catalog), [pet, catalog])
-  const host = useMemo(() => soloHost(pet, shortcut, quota), [pet, shortcut, quota])
+  const quiet = state.preferences.muted
+  const host = useMemo(() => soloHost(pet, shortcut, quota, quiet), [pet, shortcut, quota, quiet])
+  const { update } = useDockSettings(pet.id)
+  const reset = useCallback(() => update({ mode: 'free', free: undefined, position: undefined }), [update])
+  useEdgeRecall(state.shown ? undefined : host, reset)
   const muted = state.preferences.muted || !state.shown
   // The single playback queue belongs to this view, never to a copy or the
   // settings panel. Original audio needs no voice discovery or service.

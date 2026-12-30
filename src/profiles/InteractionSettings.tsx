@@ -1,3 +1,4 @@
+import { DockSettings } from '../pet/DockSettings'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CoveredPreviews } from '../appearance/previewVisibility'
 import { PetLifeSettings, type LifePage } from '../social/Settings'
@@ -52,7 +53,7 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
     : <p role="status">正在读取互动偏好…</p>)
   function preferencePanels(user?: ReactNode, social?: ReactNode) {
     return <>
-      {panel('user', <>{status}{user}{shortcuts}</>)}
+      {panel('user', <>{status}{user}<DockSettings id={pet.id} />{shortcuts}</>)}
       {panel('social', <>{status}{social}</>)}
     </>
   }

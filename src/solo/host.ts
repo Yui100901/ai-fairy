@@ -61,11 +61,14 @@ export function profile({ manifest, preferences, copies, content }: Info): Profi
   }
 }
 
-export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = false): Desktop {
+export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = false, quiet = false): Desktop {
   return {
     shortcut,
-    solo: { visual: pet, quota, exit: () => action('quit') },
+    solo: { visual: pet, quota, quiet, exit: () => action('quit') },
     status: () => invoke('solo_status'),
+    edge: request => invoke('solo_edge', { request }),
+    edgeNear: (right, expanded) => invoke('solo_edge_near', { right, expanded }),
+    watchRecall: clear => listen('edge-reset', clear, { target: getCurrentWindow().label }),
     list: async () => (await info()).shown ? [pet.id] : [],
     watch: changed => listen('solo-changed', changed),
     show: (id, shown) => id === pet.id && !shown ? action('hide') : Promise.reject(new Error('本窗口没有此权限')),

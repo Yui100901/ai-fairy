@@ -3,6 +3,7 @@ import type { RenderFrame } from '../appearance/frame'
 
 export type Mode = 'off' | 'quiet' | 'daily' | 'lively'
 export interface Preferences {
+  gravity?: boolean; physics?: import('./physics').Physics
   paused: boolean; fixed: boolean; initiate: boolean; respond: boolean
   temperament: 'calm' | 'playful' | 'shy' | 'brave'
   move: boolean; wander: boolean; contact: boolean; lift: boolean; threat: boolean

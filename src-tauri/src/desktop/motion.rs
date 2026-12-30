@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
 mod native;
 mod path;
+pub(super) mod toss;
 pub(super) use native::start;
 type Point = PhysicalPosition<i32>;
 
@@ -19,6 +20,7 @@ pub(crate) enum Kind {
     Wander { visit: Option<String> },
     Flee { x: f64, y: f64 },
     Escape,
+    Toss(toss::Launch),
     Retreat,
     Chase,
     Nuzzle,
@@ -65,6 +67,7 @@ pub(super) enum Rejection {
 // Keep the identity of this run after its last frame. A later movement of
 // the same window must never satisfy an older social completion receipt.
 pub(super) struct Receipt {
+    pub(super) flight: Option<toss::Flight>,
     ticket: Arc<Ticket>,
     labels: Vec<String>,
 }
@@ -320,6 +323,7 @@ mod tests {
             })
             .into();
         let receipt = Receipt {
+            flight: None,
             ticket: old.clone(),
             labels: vec!["a".into(), "b".into()],
         };
@@ -351,6 +355,7 @@ mod tests {
             })
             .into();
         let receipt = Receipt {
+            flight: None,
             ticket: ticket.clone(),
             labels: vec!["a".into(), "b".into()],
         };

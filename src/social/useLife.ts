@@ -96,7 +96,7 @@ export function useLifeSettings(enabled: boolean, rosterRevision: number) {
 
 interface Options {
   enabled: boolean; root: RefObject<HTMLElement | null>; visual: Visual
-  busy: boolean; hidden: boolean; compatible: boolean
+  busy: boolean; flying?: boolean; hidden: boolean; compatible: boolean
   original: { left: number; top: number; size: number }
 }
 
@@ -130,19 +130,21 @@ function playbackReceipts() {
   }
 }
 
-export function useLife({ enabled, root, visual, busy, hidden, compatible, original }: Options) {
+export function useLife({ enabled, root, visual, busy, flying, hidden, compatible, original }: Options) {
   const { left, top, size } = original
   const key = [visual.id, visual.revision, visual.packId, visual.appearance].join('/')
   const { value: settings } = useSnapshot<Mine>(enabled && !hidden, 'my_life', key, sameMine)
   const [reply, set] = useState<Reply>()
   const touch = useRef(0)
+  const flight = useRef(flying)
+  flight.current = flying
   const blocked = useRef(busy)
   blocked.current = busy
   const head = useCallback(() => { touch.current++ }, [])
   const prefs = settings?.prefs
   const on = !!settings && !settings.prefs.paused && settings.pauseUntil * 1000 <= Date.now()
   const physical = on && !compatible && !settings.reduced
-  const sampling = on && !compatible && (settings.social || (physical && (prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
+  const sampling = on && !compatible && (settings.social || (physical && (prefs?.gravity || prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
   const active = !busy && sampling && reply
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
     !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
@@ -164,7 +166,7 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
         const frame = visibleFrame(root.current)
         // Freeze the body throughout an action. A fresh bound is required after
         // a resize, a replacement player or a lost frame.
-        if (!frame && !blocked.current && !previous?.cue) body = undefined
+        if (!frame && !blocked.current && !flight.current && !previous?.cue) body = undefined
         else if (frame && !body && !blocked.current && frame.rect.width && frame.rect.height)
           body = bodyBox(frame, size, left, top)
         const point = frame && settings.ability && settings.prefs.lift && contactPoint(frame, settings.ability)
@@ -210,5 +212,5 @@ export function useLife({ enabled, root, visual, busy, hidden, compatible, origi
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
   return { scene, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
-    watch, affection }
+    watch, affection, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

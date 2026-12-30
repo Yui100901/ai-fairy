@@ -248,7 +248,9 @@ impl Travel {
         let Some(segment) = self.segment else {
             // A running solo move marks its own sample busy. Real controls
             // cancel its exact native ticket before any further movement.
-            if state.engaged(&m.id) || (start && m.busy && !matches!(self.kind, Kind::Escape)) {
+            if state.engaged(&m.id)
+                || (start && m.busy && !matches!(self.kind, Kind::Escape | Kind::Toss(_)))
+            {
                 return false;
             }
             return match self.kind {
@@ -257,6 +259,7 @@ impl Travel {
                 }
                 Kind::Flee { .. } => prefs.flee,
                 Kind::Escape => prefs.escape,
+                Kind::Toss(toss) => prefs.gravity && prefs.physics == toss.preset,
                 _ => false,
             };
         };
