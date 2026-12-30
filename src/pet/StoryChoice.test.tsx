@@ -65,6 +65,46 @@ it('makes the scheduler claim once after successful preflight and never plays on
   expect(invoke).toHaveBeenLastCalledWith('story_begin', { token: 43 })
 })
 
+it('reserves the window without playing zero-time steps until the shared clock starts', async () => {
+  vi.useFakeTimers()
+  let wake = (_session: number) => {}
+  const segment = single().composite.segments[0]!
+  segment.steps.push(
+    { id: 'intro', slot: 0, atMs: 0, durationMs: 800, kind: 'dialogue', text: '接力开始！' },
+    { id: 'star', slot: 0, atMs: 0, durationMs: 800, kind: 'prop', prop: 'star' },
+  )
+  let elapsed: number | null = null
+  let round = 1
+  const poll = vi.fn<StoryApi['poll']>(async (session): Promise<StoryFrame> => ({
+    ticket: { session, segment: 0, round }, source: 'picnic', revision: 1, slot: 0, elapsed, segment,
+  }))
+  const api: StoryApi = { watch: async start => { wake = start; return () => {} }, poll }
+  const root = { current: null }
+  const hook = renderHook((blocked: boolean) => useStory(api, 1, root, blocked, false), { initialProps: false })
+  await act(async () => wake(17))
+  await act(async () => vi.advanceTimersByTime(160))
+  expect(poll).toHaveBeenLastCalledWith(17, {
+    ticket: { session: 17, segment: 0, round: 1 }, input: { kind: 'ready' },
+  })
+  expect(hook.result.current).toEqual({ active: true })
+
+  elapsed = 0
+  await act(async () => vi.advanceTimersByTime(80))
+  expect(hook.result.current.frame).toMatchObject({
+    action: 'picnic:bite', message: '接力开始！', prop: { kind: 'star' },
+  })
+
+  round++
+  elapsed = null
+  await act(async () => vi.advanceTimersByTime(80))
+  expect(hook.result.current).toEqual({ active: true })
+  hook.rerender(true)
+  expect(poll).toHaveBeenLastCalledWith(17, {
+    ticket: { session: 17, segment: 0, round: 2 }, input: { kind: 'refuse' },
+  })
+  expect(hook.result.current.active).toBe(false)
+})
+
 it('does not transfer a stale answer to a replacement session and refuses when interrupted', async () => {
   vi.useFakeTimers()
   let wake = (_session: number) => {}

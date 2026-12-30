@@ -122,13 +122,13 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
 
   const current = blocked ? undefined : frame
   const part = current?.segment
-  if (!part || !current) return { active: !!current }
-  const elapsed = current.elapsed ?? 0
+  // A reserved segment can arrive before the other windows are ready.
+  if (!part || !current || current.elapsed === null) return { active: !!current }
+  const elapsed = current.elapsed
   const active = part.steps.filter(s => elapsed >= s.atMs && elapsed < s.atMs + s.durationMs)
   const choice = part.choice
   const { session, round } = current.ticket
-  const question: Question | undefined = choice && current.elapsed !== null &&
-    choice.atMs <= elapsed && elapsed < choice.atMs + choice.durationMs
+  const question: Question | undefined = choice && choice.atMs <= elapsed && elapsed < choice.atMs + choice.durationMs
     ? { key: session + '/' + round, choice, answer: id => input.current({ kind: 'answer', id }, current.ticket) }
     : undefined
   const prop = active.find(s => s.kind === 'prop' && s.prop)
