@@ -226,3 +226,59 @@ impl Packs {
         id
     }
 }
+
+#[test]
+fn public_export_is_always_v3_and_keeps_optional_modules_independent() {
+    for (version, library, bindings) in [
+        (2, false, false),
+        (3, false, false),
+        (3, true, false),
+        (3, false, true),
+        (3, true, true),
+    ] {
+        let src = tempdir().unwrap();
+        let root = src.path();
+        let mut doc = custom(root);
+        doc["schemaVersion"] = json!(version);
+        for (key, keep) in [("actionLibrary", library), ("actionBindings", bindings)] {
+            if !keep {
+                doc.as_object_mut().unwrap().remove(key);
+            }
+        }
+        write(root, "manifest.json", &doc);
+        let home = tempdir().unwrap();
+        let store = Packs::new(home.path().into());
+        let id = store.stage(root, Kind::Folder).unwrap().info.pack_id;
+        store.finish(&id, true).unwrap();
+        let info = store.installed(&id).unwrap();
+        for old in [1, 2, 4] {
+            assert!(info.ensure_version(Some(old)).unwrap_err().contains("v3"));
+        }
+        info.ensure_version(Some(3)).unwrap();
+        let dest = tempdir().unwrap();
+        let dir = dest.path().join(store.export(&id, dest.path()).unwrap());
+        assert_eq!(read(root, "manifest.json"), doc);
+        let out = read(&dir, "manifest.json");
+        assert_eq!(out["schemaVersion"], 3);
+        assert_eq!(out["format"], "ai-fairy");
+        for (key, keep) in [("actionLibrary", library), ("actionBindings", bindings)] {
+            assert_eq!(out.get(key).is_some(), keep);
+            if keep {
+                assert!(dir.join(out[key].as_str().unwrap()).is_file());
+            }
+        }
+        drop(src);
+        let other = tempdir().unwrap();
+        let receiver = Packs::new(other.path().into());
+        let preview = receiver.stage(&dir, Kind::Folder).unwrap();
+        let modules = preview.info.action_pack.as_ref();
+        assert_eq!(modules.is_some(), library || bindings);
+        assert_eq!(modules.is_some_and(|m| m.library.is_some()), library);
+        assert_eq!(
+            modules.is_some_and(|m| m.bindings.contains_key("picnic:bite")),
+            bindings
+        );
+        assert_eq!(preview.info.actions["idle"], [0]);
+        receiver.finish(&preview.info.pack_id, true).unwrap();
+    }
+}

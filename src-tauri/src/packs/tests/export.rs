@@ -92,7 +92,7 @@ pub(super) fn roundtrip(packs: &Packs, id: &str) -> Value {
         }
     }
     let mut root: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(root["schemaVersion"], 2);
+    assert_eq!(root["schemaVersion"], 3);
     assert_eq!(root["format"], "ai-fairy");
     for key in ["assets", "actions", "regions", "poster"] {
         assert!(root.get(key).is_none());

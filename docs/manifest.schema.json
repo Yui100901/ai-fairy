@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Yui100901/ai-fairy/main/docs/manifest.schema.json",
-  "title": "AI Fairy v2 / v3 角色包主清单",
+  "title": "AI Fairy v3 角色包主清单（兼容读取 v2）",
   "type": "object",
   "additionalProperties": false,
   "required": ["format","schemaVersion","name","appearance"],

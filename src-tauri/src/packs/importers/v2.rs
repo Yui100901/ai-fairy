@@ -12,7 +12,7 @@ fn root_fields(data: &Value) -> Result<(), String> {
         return Err("manifest.json · format 须为 ai-fairy".into());
     }
     if data["schemaVersion"].as_u64() != Some(2) {
-        return Err("manifest.json · schemaVersion 须为整数 2".into());
+        return Err("manifest.json · schemaVersion 须为整数 3（历史包也接受整数 2）".into());
     }
     if data.get("name").is_none() {
         return Err("manifest.json · name 缺少角色名称".into());

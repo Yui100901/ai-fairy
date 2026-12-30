@@ -132,7 +132,7 @@ export function generate(parent = tmpdir()) {
   const flat = { assets: { rest: { type: 'image', src: 'rest.png' } }, actions: { idle: ['rest'] } }
   function pack(id, data) {
     mkdirSync(join(out, id))
-    json(id + '/manifest.json', { format: 'ai-fairy', schemaVersion: 2, name: id, appearance: 'appearance.json' })
+    json(id + '/manifest.json', { format: 'ai-fairy', schemaVersion: 3, name: id, appearance: 'appearance.json' })
     json(id + '/appearance.json', data)
     if (data.model) copyFileSync(join(out, data.model.type === 'vrm' ? 'M03.vrm' : 'M02.glb'), join(out, id, data.model.src))
     if (data.assets || data.poster) copyFileSync(join(image, 'portrait.png'), join(out, id, 'rest.png'))
