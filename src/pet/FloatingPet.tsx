@@ -502,14 +502,16 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       {question && <StoryChoice key={question.key} question={question} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
         back={panel === 'desktop' ? () => setPanel('play') : undefined}
-        close={() => setPanel(undefined)}>
-        {panel === 'play' ? <>
+        close={() => setPanel(undefined)}
+        heading={panel === 'play' ? (
           <div className="fairy-menu-title">
             <strong title={host ? '按住名牌拖动' : undefined} onMouseDown={event => {
               if (event.button === 0) { event.preventDefault(); drag(true) }
             }}>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name}{!host?.solo && ' · ' + appNames[visual.runtime ?? app]}</strong>
             <button type="button" className="menu-close" title="关闭快捷菜单 (Esc)" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
           </div>
+        ) : <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>}>
+        {panel === 'play' ? <>
           {modelReason && <>
             <strong className="fairy-model-reason">{modelReason}</strong>
             <button type="button" className="fairy-model-retry" onClick={() => {
@@ -555,7 +557,6 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             void host.show(pet.id, false).catch(fail)
           }}>{grouped ? '收起整组' : '收起'}</button>}
         </> : <>
-          <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>
           <button type="button" onClick={() => manage('settings')}>打开小屋</button>
           <button type="button" onClick={() => manage('recall')}>
             {status?.canPosition === false ? '唤起本只' : '找回本只'}

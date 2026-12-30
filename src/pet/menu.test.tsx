@@ -275,6 +275,23 @@ it.each(['spin', 'jump', 'heart', 'bubble', 'star'] as const)('plays and clears 
   expect(document.querySelector('.fairy-toy')).toBeNull()
 })
 
+it('keeps the title outside the scrolling actions and resets scrolling between panels', async () => {
+  const { touch } = await withShortcuts(['spin', 'star', 'heart', 'head'])
+  fireEvent.keyDown(touch, { key: 'ContextMenu' })
+  const panel = screen.getByRole('group', { name: '精灵快捷菜单' })
+  const actions = panel.querySelector<HTMLElement>('.fairy-menu-items')!
+  expect(actions).toBeTruthy()
+  expect(actions.contains(screen.getByLabelText('关闭快捷菜单'))).toBe(false)
+  expect(actions.contains(screen.getByText('转风车'))).toBe(true)
+  expect(actions.contains(screen.getByText('收起'))).toBe(true)
+  actions.scrollTop = 72
+  fireEvent.click(screen.getByText('桌面管理'))
+  expect(actions.scrollTop).toBe(0)
+  expect(actions.contains(screen.getByText('桌面管理'))).toBe(false)
+  expect(actions.contains(screen.getByText('打开小屋'))).toBe(true)
+  expect(document.activeElement).toBe(screen.getByText('打开小屋'))
+})
+
 it('navigates by keyboard and returns from management to its trigger', async () => {
   const { touch, host } = await withShortcuts(['spin', 'star', 'heart'])
   fireEvent.keyDown(touch, { key: 'ContextMenu' })
