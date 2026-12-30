@@ -55,7 +55,7 @@ async function mount(read: () => unknown, sample: () => unknown) {
     if (name === 'life_sample') return sample()
     throw new Error('Unexpected command ' + name)
   })
-  const options = { root, visual, enabled: true, compatible: false, hidden: false, busy: false, flying: false,
+  const options = { root, visual, enabled: true, compatible: false, hidden: false, busy: false, holdPerch: false, flying: false,
     original: { left: 5, top: 10, size: 200 } }
   const hook = renderHook(useLife, { initialProps: options })
   await act(async () => {})
@@ -350,4 +350,27 @@ it('keeps precise placement through idle terrain passes until a normal drag', as
   hook.result.current.precise.current = false
   await nextPoll()
   expect(hook.samples().at(-1)).not.toHaveProperty('precise')
+})
+
+it('holds the existing silhouette through playback and its idle frame gap only', async () => {
+  const hook = await mount(() => ({ ...mine, prefs: { ...standard, perch: true } }), () => empty)
+  const body = hook.samples()[0].body
+  hook.rerender({ ...hook.options, busy: true, holdPerch: true })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ busy: true, body, holdPerch: true })
+  setFrame(hook.canvas, null)
+  hook.rerender(hook.options)
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ busy: true, body, holdPerch: true })
+  setFrame(hook.canvas, frame)
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ busy: false, body })
+  expect(hook.samples().at(-1)).not.toHaveProperty('holdPerch')
+  hook.rerender({ ...hook.options, busy: true })
+  await nextPoll()
+  expect(hook.samples().at(-1)).not.toHaveProperty('holdPerch')
+  hook.result.current.precise.current = true
+  hook.rerender({ ...hook.options, busy: true, holdPerch: true })
+  await nextPoll()
+  expect(hook.samples().at(-1)).not.toHaveProperty('holdPerch')
 })
