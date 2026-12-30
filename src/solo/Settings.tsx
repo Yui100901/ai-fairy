@@ -55,7 +55,9 @@ export function Settings({ state }: { state: Info }) {
         <output>{scale}%</output>
       </label>
       <label><input type="checkbox" checked={prefs.muted} onChange={e => set({ muted: e.target.checked })} />静音</label>
-      <label><input type="checkbox" checked={prefs.topmost} onChange={e => set({ topmost: e.target.checked })} />置顶显示</label>
+      <label><input type="checkbox" disabled={!state.canTopmost} checked={state.canTopmost && prefs.topmost}
+        onChange={e => set({ topmost: e.target.checked })} />置顶显示</label>
+      {!state.canTopmost && <p>兼容窗口不支持置顶。普通窗口仍会使用原来的设置。</p>}
       <label><input type="checkbox" disabled={!state.canThrough} checked={prefs.through}
         onChange={e => set({ through: e.target.checked })} />鼠标穿透</label>
       {prefs.through && <p>通过托盘的“找回精灵并解除穿透”恢复点击。</p>}

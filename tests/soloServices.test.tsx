@@ -27,7 +27,7 @@ function fixture(preset: Preset) {
   const state: Info = {
     manifest, hostVersion: 'test', services: true, key: 'a'.repeat(64),
     preferences: { scale: 1, muted: false, topmost: true, through: false },
-    status: 'fresh', copies: { extra: 2, mode: 'sync' }, shown: true, tray: true, canThrough: false,
+    status: 'fresh', copies: { extra: 2, mode: 'sync' }, shown: true, tray: true, canThrough: false, canTopmost: true,
     content: { hasFlat: false, persona: { style: '公开说明' }, libraryId: 'pack-' + manifest.release.slice(0, 24), autoLines: 3 },
   }
   const pet = { ...profile(state), tts: { disabled: true }, chat: { ...defaultBinding(), mode: 'off' as const } }
