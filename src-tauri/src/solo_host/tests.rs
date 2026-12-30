@@ -132,3 +132,69 @@ fn missing_system_webview_is_actionable_without_a_download() {
     assert!(session::webview_available(Some(" ".into())).is_err());
     assert!(session::webview_available(Some("131.0".into())).is_ok());
 }
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn compatibility_masks_through_without_losing_it_on_edits() {
+    let (bundle, scope) = embedded().unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let mut session = launch(&scope, base.path());
+    session.tray = true;
+    session.change(Change::Through(true)).unwrap();
+    session.compatible = true;
+    let info = session.info(&bundle.manifest);
+    assert!(!info.can_through && !info.preferences.through);
+    assert!(session.change(Change::Through(true)).is_err());
+    session.change(Change::Muted(true)).unwrap();
+    session.change(Change::Scale(1.5)).unwrap();
+    assert!(!session.prefs().through);
+    drop(session);
+
+    let mut reopened = launch(&scope, base.path());
+    reopened.tray = true;
+    let prefs = reopened.prefs();
+    assert!(prefs.through && prefs.muted);
+    assert_eq!(prefs.scale, 1.5);
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn missing_tray_masks_through_without_losing_it_on_move() {
+    let (_, scope) = embedded().unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let mut session = launch(&scope, base.path());
+    session.tray = true;
+    session.change(Change::Through(true)).unwrap();
+    session.tray = false;
+    assert!(session.change(Change::Through(true)).is_err());
+    session.moved([100, 200]);
+    assert!(!session.prefs().through);
+    drop(session);
+
+    let mut reopened = launch(&scope, base.path());
+    reopened.tray = true;
+    assert_eq!(reopened.prefs().position, Some([100, 200]));
+    assert!(reopened.prefs().through);
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn explicit_resets_clear_a_masked_through_preference() {
+    for reset in [
+        Change::Through(false),
+        Change::Restore(ai_fairy::solo::scope::Restore::Defaults),
+    ] {
+        let (_, scope) = embedded().unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let mut session = launch(&scope, base.path());
+        session.tray = true;
+        session.change(Change::Through(true)).unwrap();
+        session.compatible = true;
+        assert!(session.instance.preferences().through && !session.prefs().through);
+        session.change(reset).unwrap();
+        drop(session);
+        let mut reopened = launch(&scope, base.path());
+        reopened.tray = true;
+        assert!(!reopened.prefs().through);
+    }
+}
