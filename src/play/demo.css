@@ -55,3 +55,11 @@
   .demo-controls { padding: 12px; }
   .demo-controls :is(button, select) { padding: 8px 10px; }
 }
+
+.demo-stage [data-edge-demo] { container-type: inline-size; overflow: hidden; }
+.demo-stage [data-edge-demo] .touch { translate: max(0px, 50cqi - 50%) 0; }
+.demo-stage [data-edge-demo="1"] .touch { translate: 50cqi 0; }
+.demo-stage [data-edge-demo="4"] .touch { translate: 0 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .demo-stage:not([data-still]) [data-edge-demo] .touch { transition: translate .32s ease-out; }
+}

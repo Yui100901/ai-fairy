@@ -5,6 +5,7 @@ import { mappingError, setMapping } from './modelMappings'
 import { DisplayOptions } from '../appearance/DisplayOptions'
 import { ModelViewControls } from '../appearance/ModelViewControls'
 import { useModelRetry } from '../appearance/useModelRetry'
+import { TossPreview } from '../play/TossPreview'
 import { Fairy } from '../appearance/Fairy'
 import { ExportProgram } from '../solo/ExportDialog'
 import { defaultShortcuts } from '../pet/Play'
@@ -400,6 +401,10 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                   model={sourcePack.model} packId={sourcePack.packId} settings={work.modelSettings}
                   change={modelSettings => patch({ modelSettings })} preview={play} play={setAudition} />}
               </>}
+              <details>
+                <summary>重力与抛掷预设</summary>
+                <TossPreview key={work.id} pet={work} />
+              </details>
               {mappingProblem && !play && <div className="fs-warning" role="alert">{mappingProblem}
                 <button type="button" onClick={() => patch({ modelSettings: setMapping(look, work.modelSettings) })}>
                   恢复全部默认映射

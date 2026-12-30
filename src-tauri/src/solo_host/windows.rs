@@ -121,6 +121,9 @@ pub(super) fn change(app: &AppHandle, change: Change) -> Result {
     let restore = matches!(change, Change::Restore(_));
     host.session().change(change)?;
     let view = app.get_webview_window(MAIN).ok_or(WINDOW_ERROR)?;
+    if restore {
+        edge::reset(&view);
+    }
     let result = apply(app, &view, restore);
     notify(app);
     result
@@ -141,6 +144,7 @@ fn perform(app: &AppHandle, action: Action, manual: bool) -> Result {
         Action::Settings => return show_panel(app),
         Action::Show | Action::Recall => {
             if action == Action::Recall {
+                edge::reset(&view);
                 place(&view, None)?;
                 if host.session().prefs().through {
                     change(app, Change::Through(false))?;

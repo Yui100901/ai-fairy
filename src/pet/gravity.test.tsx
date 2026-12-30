@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Desktop } from '../desktop'
+import { FloatingPet } from './FloatingPet'
+import { pets } from '../preview/model'
+import { defaults } from '../profiles/model'
+import { TossPreview, rehearse } from '../play/TossPreview'
+import { beginGrip, useFlight, velocity, type Flight } from './gravity'
+
+const evade = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('../social/useLife', () => ({ useLife: () => ({ gravity: true, head: vi.fn(),
+  attention: { attention: { escape: true }, evade }, control: vi.fn(async () => {}) }) }))
+vi.mock('../appearance/Fairy', () => ({ Fairy: () => <canvas /> }))
+vi.mock('./gesture', async importOriginal => ({ ...await importOriginal<typeof import('./gesture')>(), zoneAt: () => 'head' }))
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  evade.mockClear()
+})
+
+function sample(timeStamp: number, screenX: number, screenY = 0) {
+  return { timeStamp, screenX, screenY }
+}
+
+it('limits velocity, forgets old samples and distinguishes stale motion from a quiet hold', () => {
+  const samples = [sample(20, -500), sample(200, 100)]
+  expect(velocity(samples, sample(250, 101))).toEqual([0, 0])
+  expect(velocity(samples, sample(250, 160, -10))).toEqual([1200, -200])
+  expect(velocity(samples, sample(250, -450))?.[0]).toBeCloseTo(-1800)
+  expect(velocity(samples, sample(205, 150))).toBeUndefined()
+  expect(velocity(samples, sample(199, 100))).toBeUndefined()
+  expect(velocity(samples, sample(500, 100))).toEqual([0, 0])
+  expect(velocity(samples, sample(500, 150))).toBeUndefined()
+  expect(velocity(samples, sample(250, NaN))).toBeUndefined()
+})
+
+function pointer(type: string, timeStamp: number, changes: Partial<PointerEventInit> = {}) {
+  const e = new PointerEvent(type, { bubbles: true, pointerId: 3, isPrimary: true, button: 0, buttons: 1, screenX: 5, ...changes })
+  Object.defineProperty(e, 'timeStamp', { value: timeStamp })
+  return e
+}
+
+async function start() {
+  const host = {
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    drag: vi.fn(), watch: vi.fn(), show: vi.fn(), list: vi.fn(),
+  } satisfies Desktop
+  const done = vi.fn()
+  const attempt = vi.fn()
+  const cancel = beginGrip(host, { anchor: [12, 10], first: pointer('pointermove', 10) }, 42, done, attempt)
+  await vi.advanceTimersByTimeAsync(0)
+  return { host, done, attempt, cancel }
+}
+
+it('waits for the captured primary pointer, drops the native lock, then emits just one release', async () => {
+  const { done, host } = await start()
+  expect(host.grip).toHaveBeenCalledWith([12, 10], 42)
+  window.dispatchEvent(pointer('pointerup', 25, { pointerId: 4 }))
+  await vi.advanceTimersByTimeAsync(500)
+  expect(done).not.toHaveBeenCalled()
+  window.dispatchEvent(pointer('pointerup', 60, { screenX: 60 }))
+  window.dispatchEvent(pointer('pointerup', 61, { screenX: 80 }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(done.mock.calls).toEqual([[true, true, [1100, 0]]])
+  expect(host.drag).not.toHaveBeenCalled()
+})
+
+it.each(['blur', 'pointercancel', 'lostpointercapture', 'shift', 'timeout'])('never throws after %s', async cause => {
+  const { done, host } = await start()
+  if (cause === 'timeout') await vi.advanceTimersByTimeAsync(30_000)
+  else if (cause !== 'shift') window.dispatchEvent(pointer(cause, 40))
+  window.dispatchEvent(pointer('pointerup', 60, { screenX: 60, shiftKey: cause === 'shift' }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(done).toHaveBeenCalledOnce()
+  expect(done.mock.calls[0]?.[1]).toBe(false)
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+})
+
+const flight: Flight = { ms: 900, impacts: [130, 650], spin: 360, hard: true, glide: false }
+it.each(['land', 'cancel', 'retire', 'supersede', 'timeout'])('only the last confirmed native ticket may land (%s)', async outcome => {
+  const hook = renderHook(useFlight, { initialProps: 'a' })
+  const land = vi.fn()
+  let finish!: (value: boolean) => void
+  const launch = () => hook.result.current.launch((_v, _r, started) => {
+    started(flight)
+    return new Promise(resolve => { finish = resolve })
+  }, [1000, 0], 1, land)
+  act(launch)
+  act(() => vi.advanceTimersByTime(140))
+  expect(hook.result.current.frame?.action).toBe('touched')
+  if (outcome === 'retire') hook.rerender('b')
+  if (outcome === 'supersede') act(hook.result.current.stop)
+  if (outcome === 'timeout') act(() => vi.advanceTimersByTime(6000))
+  await act(async () => finish(outcome !== 'cancel'))
+  act(() => vi.advanceTimersByTime(10_000))
+  expect(land.mock.calls).toEqual(outcome === 'land' ? [[true]] : [])
+  expect(hook.result.current.frame).toBeUndefined()
+})
+
+it('rehearses locally with a still result for reduced motion and no desktop gesture or voice', () => {
+  const events = vi.spyOn(window, 'postMessage')
+  render(<TossPreview pet={defaults().pets[0]!} still />)
+  fireEvent.change(screen.getByLabelText('试抛预设'), { target: { value: 'glide' } })
+  fireEvent.click(screen.getByText('开始试抛'))
+  expect(screen.getByText(/轻轻落地/)).toBeTruthy()
+  expect(events).not.toHaveBeenCalled()
+  for (const preset of ['heavy', 'spring', 'glide', 'normal'] as const) {
+    const route = rehearse(preset, 1450, 580)
+    expect(route.length).toBeLessThanOrEqual(401)
+    expect(route.at(-1)?.y).toBe(0)
+    expect(route.every(frame => Math.abs(frame.x) <= 550 && frame.y >= 0 && frame.y <= 600)).toBe(true)
+  }
+})
+
+it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group'])('arbitrates one release for %s drag', async mode => {
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: mode === 'reduced' }))
+  const visual = defaults().pets[0]!
+  if (mode === 'group') visual.group = { mode: 'free', copies: [1] }
+  const host: Desktop = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    toss: vi.fn(async (_v, _revision, started) => { started(flight); return true }),
+  }
+  if (mode === 'solo' || mode === 'group') {
+    host.solo = { visual, exit: vi.fn() }
+    if (mode === 'solo') delete host.toss
+  }
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  const touch = screen.getByLabelText('摸摸小白的头')
+  Object.assign(touch, { hasPointerCapture: () => true })
+  fireEvent(touch, pointer('pointerdown', 10, { clientX: 80, clientY: 80, shiftKey: mode === 'shift' }))
+  fireEvent(touch, pointer('pointermove', 20, { clientX: 102, clientY: 80 }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(mode === 'long' ? 1250 : 20) })
+  fireEvent(touch, pointer('pointerup', 65, { screenX: 62 }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+  expect(host.drag).toHaveBeenCalledTimes(mode === 'long' || mode === 'quick' ? 0 : 1)
+  expect(evade).toHaveBeenCalledTimes(mode === 'long' ? 1 : 0)
+  if (host.toss) expect(host.toss).toHaveBeenCalledTimes(mode === 'quick' ? 1 : 0)
+  if (mode === 'quick') expect(screen.getByText('晕乎乎的…')).toBeTruthy()
+})

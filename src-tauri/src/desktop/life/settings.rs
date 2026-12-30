@@ -27,6 +27,10 @@ pub(super) struct Preferences {
     pub desktop_rhythm: bool,
     pub escape: bool,
     #[serde(default)]
+    pub gravity: bool,
+    #[serde(default)]
+    pub physics: super::motion::toss::Preset,
+    #[serde(default)]
     pub caress: bool,
     #[serde(default)]
     pub affection: bool,
@@ -166,10 +170,12 @@ mod tests {
     #[test]
     fn legacy_pets_do_not_enable_strokes() {
         let mut value = serde_json::to_value(Preferences::default()).unwrap();
+        value.as_object_mut().unwrap().remove("gravity");
+        value.as_object_mut().unwrap().remove("physics");
         value.as_object_mut().unwrap().remove("caress");
         value.as_object_mut().unwrap().remove("affection");
         let old: Preferences = serde_json::from_value(value.clone()).unwrap();
-        assert!(!old.caress && !old.affection);
+        assert!(!old.caress && !old.affection && !old.gravity);
         value["caress"] = true.into();
         assert!(serde_json::from_value::<Preferences>(value).unwrap().caress);
     }

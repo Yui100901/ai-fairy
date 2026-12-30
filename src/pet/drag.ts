@@ -4,7 +4,7 @@ import type { Desktop } from '../desktop'
 // Prefer a local release. If the window manager swallows it, wait for
 // movement to settle. Even a stalled IPC must release the interaction lock.
 export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean) => void,
-  tug?: { pointerId: number; attempt: () => void }) {
+  tug?: { pointerId: number; attempt?: () => void }) {
   let active = true
   let stop: (() => void) | undefined
   let quiet: number | undefined
@@ -12,7 +12,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
   let released = false
   let confirmed = false
   let cancelled = false
-  const longDrag = tug && window.setTimeout(tug.attempt, 1_200)
+  const longDrag = tug?.attempt && window.setTimeout(tug.attempt, 1_200)
   const limit = window.setTimeout(() => finish(false), 30_000)
 
   function cancel() {

@@ -1,3 +1,4 @@
+mod edge;
 mod input;
 mod layout;
 pub(crate) mod life;
@@ -144,6 +145,7 @@ pub async fn pet_control(
             motion::home(app, &pet.label);
         }
         PetControl::Recall => {
+            edge::reset(&window);
             motion::forget(app, &pet.label);
             input::interact(&window, false)?;
             layout::place(&window, &pet, None);
@@ -153,6 +155,34 @@ pub async fn pet_control(
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn pet_edge_near(window: WebviewWindow, right: bool, expanded: bool) -> Result<bool, String> {
+    pet_window(&window)?;
+    Ok(edge::near(&window, right, expanded))
+}
+
+#[tauri::command]
+pub async fn pet_edge(
+    window: WebviewWindow,
+    changes: State<'_, Mutex<()>>,
+    request: edge::Request,
+) -> Result<edge::Reply, String> {
+    let _guard = changes.lock().await;
+    pet_window(&window)?;
+    let app = window.app_handle();
+    if !matches!(request, edge::Request::Read) {
+        motion::forget(app, window.label());
+    }
+    let peers: Vec<_> = app
+        .state::<Registry>()
+        .all()
+        .into_iter()
+        .filter(|p| p.label != window.label())
+        .filter_map(|p| app.get_webview_window(&p.label))
+        .collect();
+    edge::apply(&window, request, &peers)
 }
 
 #[tauri::command]
@@ -327,6 +357,7 @@ fn recall(app: &AppHandle) -> tauri::Result<()> {
         |label| app.get_webview_window(label),
         |view| Ok(view.is_visible()? || view.is_minimized().unwrap_or(false)),
         |slot, view| {
+            edge::reset(view);
             motion::forget(app, view.label());
             let interaction = input::interact(view, false).map_err(std::io::Error::other);
             if view.is_minimized().unwrap_or(false) {

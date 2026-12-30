@@ -1,0 +1,113 @@
+//! The pointer stays captured by the pet for opt-in throws. The host reads
+//! its own cursor and window, never a requested desktop destination.
+use super::{
+    fresh, geometry, motion, pet_id, unix, Kind, Life, Manager, Outcome, Profiles, Travel,
+    WebviewWindow,
+};
+use motion::toss::{Flight, Launch};
+use std::time::{Duration, Instant};
+use tauri::{ipc::Channel, PhysicalPosition};
+
+#[tauri::command]
+pub(crate) fn track_grip(
+    window: WebviewWindow,
+    anchor: [f64; 2],
+    revision: u64,
+) -> Result<(), String> {
+    let owner = pet_id(&window)?;
+    let actual = window.state::<Profiles>().social_identity(owner);
+    let state = window.state::<Life>();
+    let allowed = {
+        let s = state.lock().unwrap();
+        let p = s.config.prefs(owner.as_str());
+        p.gravity && !p.fixed && !p.paused && !s.config.reduced && s.config.pause_until <= unix()
+    };
+    if !allowed
+        || !actual.is_some_and(|(rev, _, single)| single && rev == revision)
+        || !motion::controlled(&window)
+    {
+        return Err("拖动已结束".into());
+    }
+    let g = geometry(&window, true)
+        .filter(|g| g.valid(anchor))
+        .ok_or("无法验证窗口位置")?;
+    let pointer = g.pointer.ok_or("无法确定指针位置")?;
+    let point = PhysicalPosition::<i32>::new(
+        (g.origin[0] + (pointer[0] - anchor[0]) * g.scale).round() as i32,
+        (g.origin[1] + (pointer[1] - anchor[1]) * g.scale).round() as i32,
+    );
+    let moved = if cfg!(any(target_os = "macos", target_os = "linux")) {
+        window.set_position(point.to_logical::<f64>(g.scale))
+    } else {
+        window.set_position(point)
+    };
+    moved.map_err(|_| "无法跟随拖动".to_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn toss_pet(
+    window: WebviewWindow,
+    velocity: [f64; 2],
+    revision: u64,
+    started: Channel<Flight>,
+) -> Result<bool, String> {
+    let app = window.app_handle();
+    let ticket = {
+        let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+        let _guard = gate.lock().await;
+        let owner = pet_id(&window)?;
+        let id = owner.as_str();
+        let (actual, _, single) = window
+            .state::<Profiles>()
+            .social_identity(owner)
+            .ok_or("精灵已失效")?;
+        let g = geometry(&window, false).ok_or("桌面无法定位")?;
+        let state = window.state::<Life>();
+        let travel = {
+            let s = state.lock().unwrap();
+            let p = s.config.prefs(id);
+            let m = s.samples.get(id).ok_or("精灵尚未就绪")?;
+            if !p.gravity
+                || !single
+                || actual != revision
+                || revision != m.revision
+                || m.label != window.label()
+                || m.screen != g.screen
+                || m.scale != g.scale
+                || !fresh(s.origin.elapsed().as_millis() as u64, m.sampled_at)
+                || s.engaged(id)
+            {
+                return Err("本次拖动已失效".into());
+            }
+            Travel::single(
+                m,
+                Kind::Toss(Launch {
+                    velocity,
+                    preset: p.physics,
+                }),
+            )
+        };
+        motion::start(app, travel).map_err(|_| "无法安全抛出")?
+    };
+    let Some(flight) = ticket.flight.clone() else {
+        ticket.cancel();
+        return Ok(false);
+    };
+    // Never hold the desktop gate while waiting for the exact native ticket.
+    let deadline = Instant::now() + Duration::from_millis(flight.ms + 500);
+    if started.send(flight).is_err() {
+        ticket.cancel();
+        return Ok(false);
+    }
+    loop {
+        if Instant::now() >= deadline {
+            ticket.cancel();
+            return Ok(false);
+        }
+        match ticket.status(app) {
+            Outcome::Completed => return Ok(true),
+            Outcome::Cancelled => return Ok(false),
+            Outcome::Running => tokio::time::sleep(Duration::from_millis(16)).await,
+        }
+    }
+}

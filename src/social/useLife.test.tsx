@@ -55,7 +55,7 @@ async function mount(read: () => unknown, sample: () => unknown) {
     if (name === 'life_sample') return sample()
     throw new Error('Unexpected command ' + name)
   })
-  const options = { root, visual, enabled: true, compatible: false, hidden: false, busy: false,
+  const options = { root, visual, enabled: true, compatible: false, hidden: false, busy: false, flying: false,
     original: { left: 5, top: 10, size: 200 } }
   const hook = renderHook(useLife, { initialProps: options })
   await act(async () => {})
@@ -315,4 +315,17 @@ it('enables local caresses without a desktop poll and revokes them on mute, redu
     expect(hook.result.current.attention?.attention?.caress).toBe(false)
   }
   expect(hook.samples()).toHaveLength(0)
+})
+
+it('samples a gravity-only pet without social mode and retains the body across a clip swap', async () => {
+  const hook = await mount(() => ({ ...mine, social: false, prefs: { ...standard, gravity: true } }), () => empty)
+  expect(hook.result.current.gravity).toBe(true)
+  const body = hook.samples()[0].body
+  expect(body).not.toBeNull()
+  hook.rerender({ ...hook.options, flying: true })
+  setFrame(hook.canvas, null)
+  await nextPoll()
+  expect(hook.samples()[1]).toMatchObject({ body, busy: false })
+  hook.rerender({ ...hook.options, compatible: true })
+  expect(hook.result.current.gravity).toBe(false)
 })

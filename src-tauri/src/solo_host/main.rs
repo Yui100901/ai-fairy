@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 // Separate binary and IPC allowlist. No house startup, profile discovery,
 // protocol handlers, authoring interfaces or login plugins run here.
+#[path = "../desktop/edge.rs"]
+mod edge;
 #[path = "../desktop/input.rs"]
 mod input;
 mod media;
@@ -94,7 +96,7 @@ fn solo_info(window: WebviewWindow) -> Result<Initial> {
 
 #[tauri::command]
 fn solo_status(window: WebviewWindow) -> Result<platform::Status> {
-    owner(&window)?.require(Role::Pet)?;
+    owner(&window)?;
     let tray = window.state::<Host>().session().tray;
     Ok(window.state::<platform::Platform>().status(MAIN, tray))
 }
@@ -113,6 +115,23 @@ async fn solo_change(window: WebviewWindow, change: Change) -> Result {
     let _guard = state.changes.lock().await;
     owner(&window)?.require(Role::Settings)?;
     windows::change(window.app_handle(), change)
+}
+
+#[tauri::command]
+fn solo_edge_near(window: WebviewWindow, right: bool, expanded: bool) -> Result<bool> {
+    owner(&window)?.require(Role::Pet)?;
+    Ok(edge::near(&window, right, expanded))
+}
+
+#[tauri::command]
+async fn solo_edge(
+    window: WebviewWindow,
+    request: edge::Request,
+) -> std::result::Result<edge::Reply, String> {
+    let state = window.state::<Host>();
+    let _guard = state.changes.lock().await;
+    owner(&window)?.require(Role::Pet)?;
+    edge::apply(&window, request, &[])
 }
 
 #[tauri::command]
@@ -237,6 +256,8 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_status,
             solo_action,
             solo_change,
+            solo_edge,
+            solo_edge_near,
             solo_drag,
             solo_hit_map,
             solo_interaction,
