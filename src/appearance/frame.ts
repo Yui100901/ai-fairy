@@ -6,6 +6,9 @@ export const hitThreshold = 24
 // rect and alphaAt refer to the whole target (0..1), including letterboxing.
 // Regions are normalized within rect. Only the producing adapter reads pixels.
 export interface RenderFrame {
+  // Temporary video posters do not count as playback.
+  placeholder?: boolean
+  fallback?: string
   project?(node: string): { x: number; y: number } | undefined
   aspect: number
   rect: { x: number; y: number; width: number; height: number }

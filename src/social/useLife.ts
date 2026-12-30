@@ -215,5 +215,5 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
   return { scene, precise, perch: !!(physical && prefs?.perch && !prefs.fixed),
     assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
-    watch, affection, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
+    watch, affection, paused: !!settings && !on, reduced: !!settings?.reduced, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

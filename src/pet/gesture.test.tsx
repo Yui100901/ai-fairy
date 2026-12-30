@@ -177,28 +177,30 @@ it('accepts local paper cues only for this idle pet, yielding to a menu or a nap
   let signal!: (pet: string, cue?: string, round?: string) => void
   vi.stubGlobal('BroadcastChannel', class {
     onmessage?: (event: MessageEvent) => void
-    constructor() {
-      signal = (pet, cue = 'catch', round = 'test') => this.onmessage?.(new MessageEvent('message', {
-        data: { cue, pet, round },
+    constructor(readonly name: string) {
+      if (name !== 'ai-fairy:demo:v1') return
+      signal = (pet, cue = 'show', round = 'test') => this.onmessage?.(new MessageEvent('message', {
+        data: { cue, pet, round, revision: 0, seq: 1, frame: { action: 'playing', message: '接到啦！' } },
       }))
     }
-    postMessage = send
-    close = close
+    postMessage(data: unknown) { if (this.name === 'ai-fairy:demo:v1') send(data) }
+    close() { if (this.name === 'ai-fairy:demo:v1') close() }
   })
-  const view = render(<FloatingPet pet={pets[0]} />)
+  const view = render(<FloatingPet pet={pets[0]} host={bridge()} />)
   act(() => signal('antigravity', 'check'))
   act(() => signal('codex'))
   expect(screen.getByRole('status').textContent).toBe('')
   act(() => signal('codex', 'check'))
-  act(() => signal('codex', 'catch', 'old'))
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ cue: 'ready', pet: 'codex', round: 'test', revision: 0 }))
+  act(() => signal('codex', 'show', 'old'))
   expect(screen.getByRole('status').textContent).toBe('')
   act(() => signal('codex'))
   expect(screen.getByText('接到啦！')).toBeTruthy()
   fireEvent.contextMenu(screen.getByRole('main'))
-  expect(send).toHaveBeenCalledWith({ cue: 'busy', pet: 'codex', round: 'test' })
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ cue: 'busy', pet: 'codex', round: 'test', revision: 0 }))
   fireEvent.click(screen.getByText('打个盹'))
   act(() => signal('codex', 'check', 'next'))
-  expect(send).toHaveBeenCalledWith({ cue: 'busy', pet: 'codex', round: 'next' })
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ cue: 'busy', pet: 'codex', round: 'next', revision: 0 }))
   act(() => signal('codex'))
   expect(screen.getByText('呼噜呼噜…')).toBeTruthy()
   view.unmount()

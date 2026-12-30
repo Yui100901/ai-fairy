@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { getFrame } from './frame'
 import { exactDuet } from './duetCatalog'
 import { animationClock, loading, released } from './diagnostics'
 import { displayOrder } from './model3d'
@@ -25,8 +26,11 @@ function choose(ctx: RenderContext, plan: Plan) {
 function painter(ctx: RenderContext, plan: Plan) {
   const { canvas, size, dpr } = ctx
   const edge = Math.max(1, Math.round(size * dpr))
-  return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false) => {
-    ctx.publish(() => paintFrame(canvas, edge, bitmap, frames, frame, plan.regions), force)
+  return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: string, placeholder?: boolean) => {
+    ctx.publish(() => {
+      const output = paintFrame(canvas, edge, bitmap, frames, frame, plan.regions)
+      return { ...output, placeholder, fallback: fallback || (plan.reason ? plan.resolvedAction : undefined) }
+    }, force)
   }
 }
 
@@ -54,7 +58,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
   if (plan.posterAvailable) stillIds.add(null)
   if (plan.idleStillId != null) stillIds.add(plan.idleStillId)
 
-  async function still(ids: Iterable<number | null> = stillIds) {
+  async function still(ids: Iterable<number | null> = stillIds, temporary = false) {
     for (const id of ids) {
       if (!current()) break
       try {
@@ -63,7 +67,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
         const bitmap = await decode(png)
         try {
           if (current()) {
-            paint(bitmap, 1, 0, true)
+            paint(bitmap, 1, 0, true, '静态图', temporary)
             displayed = id === null ? 'poster' : '2d'
           }
           return true
@@ -107,6 +111,10 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
     stopAudio = undefined
     const shown = initial ?? await still()
     if (!current()) return
+    // A video rejected before the first frame keeps the already drawn
+    // poster. Confirm it as the final fallback without decoding it again.
+    const frame = initial && getFrame(ctx.canvas)
+    if (frame && frame.placeholder) ctx.publish(() => ({ ...frame, placeholder: false }), true)
     if (shown) notice(reason + '已显示静态图。')
     else ctx.fail(reason + '已显示内置形象。')
   }
@@ -121,7 +129,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
 
   async function start() {
     if (asset.kind === 'video') {
-      const poster = await still()
+      const poster = await still(stillIds, !ctx.reduced)
       if (!current()) return
       if (ctx.reduced) return fallback('已开启减少动态效果。', poster)
       let started = false
@@ -166,7 +174,7 @@ async function poster(ctx: RenderContext, packId: string, plan: Plan, reason: st
     const bitmap = await decode(data)
     try {
       if (ctx.current()) {
-        painter(ctx, plan)(bitmap)
+        painter(ctx, plan)(bitmap, 1, 0, true, '静态封面')
         ctx.notice(reason ? reason + '已使用静态封面。' : '')
       }
     } finally { bitmap.close() }

@@ -206,7 +206,7 @@ it('finishes the offline welcome, plays twice, and never sends an end cue to a l
   const post = vi.fn()
   vi.stubGlobal('BroadcastChannel', class {
     constructor(readonly name: string) {}
-    postMessage(data: unknown) { if (this.name === 'ai-fairy:paper:v1') post(data) }
+    postMessage(data: unknown) { if (this.name === 'ai-fairy:demo:v1') post(data) }
     close() {}
   })
   const { container } = render(<Workbench host={host} />)
@@ -226,10 +226,11 @@ it('finishes the offline welcome, plays twice, and never sends an end cue to a l
     expect(container.querySelector('.paper-ball')).toBeNull()
   }
   const messages = post.mock.calls.map(([signal]) => signal)
-  const rounds = Array.from(new Set(messages.map(m => m.round)))
-  expect(rounds).toHaveLength(2)
-  const recipient = (index: number) => messages.filter(m => m.pet === 'antigravity' && m.round === rounds[index])
-  expect(recipient(0)).toEqual([])
-  expect(recipient(1).map(m => m.cue)).toEqual(['check', 'catch', 'throw', 'clear'])
+  // The initial missing actor never gets a partial command. The new
+  // pair is checked only on the second play. Neither window responds.
+  expect(messages.filter(m => m.cue === 'check').map(m => m.pet)).toEqual(['codex', 'antigravity'])
+  expect(messages.filter(m => m.cue === 'show')).toEqual([])
+  expect(messages.filter(m => m.cue === 'clear').map(m => m.pet)).toEqual(['codex', 'antigravity'])
+  expect(screen.getAllByText(/小窗无响应/)).toHaveLength(2)
   expect(network).not.toHaveBeenCalled()
 })

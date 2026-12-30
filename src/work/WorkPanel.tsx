@@ -80,8 +80,8 @@ export function useWork() {
   return { effects, change, demo, target, setTarget }
 }
 
-export function WorkDemo({ pets, demo, disabled, rehearse }: {
-  pets: Profile[]; demo: Demo; disabled?: boolean; rehearse?: (phase: Phase, count: number, detail?: keyof typeof details) => void
+export function WorkDemo({ pets, demo, disabled, rehearse, onSimulation }: {
+  pets: Profile[]; demo: Demo; disabled?: boolean; onSimulation?: () => void; rehearse?: (phase: Phase, count: number, detail?: keyof typeof details) => void
 }) {
   const [task, choose] = useState(1)
   const missing = rehearse ? [] : pets.filter(p => !demo.targets[p.id])
@@ -93,6 +93,7 @@ export function WorkDemo({ pets, demo, disabled, rehearse }: {
       const detail = phase !== actual ? phase as keyof typeof details : undefined
       return rehearse(actual, task, detail)
     }
+    onSimulation?.()
     for (const pet of pets) demo.targets[pet.id]?.(task, phase)
   }
   return <div role="group" aria-label="工作状态模拟" className="work-demo">

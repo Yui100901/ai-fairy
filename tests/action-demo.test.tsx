@@ -91,7 +91,7 @@ it('requires consent for the selected cast and clears desktop cues when a linked
   const sent = vi.fn()
   vi.stubGlobal('BroadcastChannel', class {
     constructor(readonly name: string) {}
-    postMessage(data: unknown) { if (this.name === 'ai-fairy:paper:v1') sent(data) }
+    postMessage(data: unknown) { if (this.name === 'ai-fairy:demo:v1') sent(data) }
     close() {}
   })
   const host = {
@@ -112,11 +112,12 @@ it('requires consent for the selected cast and clears desktop cues when a linked
   toggleDemoPet('星星')
   expect(linked().checked).toBe(false)
   fireEvent.click(linked())
+  sent.mockClear()
   demoAction('传纸团')
-  expect(sent.mock.calls.map(([signal]) => signal.cue)).toEqual(['check', 'check', 'throw'])
+  expect(sent.mock.calls.map(([signal]) => signal.cue)).toEqual(['check', 'check'])
   fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
   act(() => vi.advanceTimersByTime(10_000))
-  expect(sent.mock.calls.slice(3).map(([signal]) => [signal.pet, signal.cue]))
+  expect(sent.mock.calls.slice(2).map(([signal]) => [signal.pet, signal.cue]))
     .toEqual([['codex', 'clear'], ['antigravity', 'clear']])
   openDemo()
   expect(linked().checked).toBe(false)
@@ -131,7 +132,7 @@ it('releases an isolated three-pet relay if an actor opts out or changes appeara
   const sound = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
   vi.stubGlobal('BroadcastChannel', class {
     constructor(readonly name: string) {}
-    postMessage(data: unknown) { if (this.name === 'ai-fairy:paper:v1') sent(data) }
+    postMessage(data: unknown) { if (this.name === 'ai-fairy:demo:v1') sent(data) }
     close() {}
   })
   Object.assign(HTMLDialogElement.prototype, {

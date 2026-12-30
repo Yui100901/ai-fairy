@@ -10,6 +10,7 @@ import { petLabel, type Profile } from '../profiles/model'
 import { actionPose, type Cue } from '../studio/scenes'
 import { WorkDemo, type useWork } from '../work/WorkPanel'
 import { useStill } from './Playroom'
+import { useDesktopSession, useDemoPlayback, type Roles } from './desktopDemo'
 import type { usePaper } from './Paper'
 import { fits, mail, registered, type DemoEntry } from './demoCatalog'
 import { DemoLibrary, useDemoDirectory } from './DemoLibrary'
@@ -37,10 +38,10 @@ export function useDemoCast(pets: Profile[], active: boolean) {
   return { cast, toggle }
 }
 
-export function useDemoLink(cast: Profile[], enabled: boolean, desktop: boolean) {
+export function useDemoLink(cast: Profile[], enabled: boolean, desktop: boolean, opened: string[], paused: string[]) {
   const [hidden, hide] = useState(document.hidden)
   const [consent, grant] = useState<string>()
-  const identity = JSON.stringify(cast.map(p => [p.id, p.generation, p.packId, p.appearance, p.modelSettings]))
+  const identity = JSON.stringify(cast.map(p => [p.id, p.generation, p.revision, p.packId, p.appearance, p.modelSettings]))
   useLayoutEffect(() => {
     const visibility = () => {
       if (document.hidden) grant(undefined)
@@ -52,7 +53,8 @@ export function useDemoLink(cast: Profile[], enabled: boolean, desktop: boolean)
   const mayLink = desktop && enabled && !hidden && !!cast.length
   const active = mayLink && consent === identity
   useLayoutEffect(() => { if (!active) grant(undefined) }, [active, identity])
-  return { hidden, active, identity, mayLink, change: (yes: boolean) => grant(yes && mayLink ? identity : undefined) }
+  const session = useDesktopSession(cast, opened, active)
+  return { ...session, paused, hidden, active, identity, mayLink, change: (yes: boolean) => grant(yes && mayLink ? identity : undefined) }
 }
 
 interface Props {
@@ -84,6 +86,7 @@ type Take = { edge?: boolean; action: string; message: string; toy?: Shortcut; m
 export function ActionDemo({ pets, selection, previews, paper, cues, effects, onHead,
   disabled, unavailable, reduced, preview, open, link, work }: Props) {
   const { cast, toggle } = selection
+  const [simulation, simulate] = useState(0)
   const [take, perform] = useState<Take>()
   const [response, respond] = useState<Response>('catch')
   const [tossing, toss] = useState(false)
@@ -103,9 +106,9 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const asleep = cast.some(p => previews[p.id]!.state.sleeping)
   const low = count > 0 && cast.every(p => previews[p.id]!.state.remaining <= 10)
   const locked = disabled || !count
-  const playing = !!paper.ball
+  const playing = !!paper.ball || !!paper.session
   const ready = !locked && !playing && !unavailable && !take
-  useLayoutEffect(() => { perform(undefined); stage(undefined); toss(false) }, [link.identity, link.active, disabled, playing])
+  useLayoutEffect(() => { simulate(0); perform(undefined); stage(undefined); toss(false) }, [link.identity, link.active, disabled, playing])
   useLayoutEffect(() => { if (unavailable || directory.loading || directory.failed) stage(undefined) }, [unavailable, directory.loading, directory.failed])
   useLayoutEffect(() => { stage(undefined) }, [directory.snapshot.revision])
   useEffect(() => {
@@ -122,7 +125,21 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
     }
   }, [take])
 
+  const roles: Roles = {}
+  const simulating = simulation && cast.every(p => work.targets[p.id] && effects[p.id])
+  for (const { id } of cast) {
+    const pass = paper.cue(id)
+    if (pass) roles[id] = { action: 'playing', message: pass, still }
+    else if (simulating) {
+      const { action, message } = describe(effects[id]!)
+      roles[id] = { action, message, still }
+    }
+  }
+  const session = paper.session ?? (simulating ? 'work/' + simulation : undefined)
+  useDemoPlayback(link.player, session, roles)
+
   function run(next: Take) {
+    simulate(0)
     step(0)
     perform(next)
     advance(n => n + 1)
@@ -143,7 +160,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   function control(e: DemoEntry) {
     const c = e.controller
     if (!c) return null
-    if (c.kind === 'work') return <WorkDemo key={e.key} pets={cast} demo={work} disabled={locked || playing || asleep}
+    if (c.kind === 'work') return <WorkDemo onSimulation={() => { perform(undefined); simulate(n => n + 1) }} key={e.key} pets={cast} demo={work} disabled={locked || playing || asleep}
       rehearse={link.active ? undefined : (phase, count, detail) => run({ ...describe({ action: `work-${phase}` }), work: { phase, count, detail } })} />
     if (c.kind === 'toy') return <button key={e.key} type="button"
       disabled={locked || (playing && c.id !== 'sleep') || (asleep && c.id !== 'sleep' && c.id !== 'head')}
@@ -192,18 +209,24 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
       })}
     </div>}
     <div className="demo-link" data-linked={link.active || undefined}>
-      <strong>{link.active ? '桌面联动中' : '静音预演'}</strong>
-      {!preview && <label><input type="checkbox" checked={link.active} disabled={!link.mayLink || playing}
+      <strong>{link.active ? '已允许联动' : '静音预演'}</strong>
+      {!preview && <label><input type="checkbox" checked={link.active} disabled={!link.mayLink || (playing && !link.active)}
         aria-describedby="demo-impact" onChange={event => link.change(event.target.checked)} />联动桌面</label>}
       <small id="demo-impact">{preview || !count ? '仅在小屋中试演，退出后清空临时状态。' :
         <>勾选后，<bdi>{cast.map(p => petLabel(p, pets)).join('、')}</bdi> 的摸头可触发语音，打盹影响小屋卡片，传纸团与工作模拟会通知已召唤的小窗。换人、隐藏或离开本页即取消授权。</>}</small>
+      {link.paused.length > 0 && <small>{cast.filter(p => link.paused.includes(p.id)).map(p => petLabel(p, pets)).join('、')} 已暂停，请先恢复互动。</small>}
+      {link.active && <>
+        <small aria-live="polite">{cast.map(p => <span key={p.id}><bdi>{petLabel(p, pets)}</bdi> · {link.notices[p.id]}　</span>)}</small>
+        <button type="button" disabled={!!session} onClick={link.retry}>重新检查小窗</button>
+        {!!simulating && <button type="button" onClick={() => simulate(0)}>停止桌面演示</button>}
+      </>}
     </div>
     {count > 0 && <div className="room demo-stage" data-count={count} data-still={still || undefined}>
       {cast.map(pet => {
         const label = petLabel(pet, pets)
         const { state, pose, message } = previews[pet.id]!
         const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
-        const effect = effects[pet.id]
+        const effect = !simulation && work.targets[pet.id] ? undefined : effects[pet.id]
         const pass = paper.cue(pet.id)
         const role = take?.edge ? edgePreview[phase] : take?.work ? describe({
           action: `work-${take.work.phase}`,

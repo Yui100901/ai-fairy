@@ -9,7 +9,7 @@ import type { Desktop } from '../desktop'
 import { usePetQuota } from '../panels/quota/petQuota'
 import { usePublishedPins } from './publishedPins'
 import { validReference } from '../runtime/single'
-import { usePaperCue } from '../play/paperCue'
+import { useDesktopCue } from '../play/desktopDemo'
 import type { Pet } from '../preview/model'
 import { appNames, type Visual } from '../profiles/model'
 import { useVisual } from '../profiles/useProfiles'
@@ -151,7 +151,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     flying || menu || occupied || failed || error || !!pins.frame || !!reply || kind !== 'idle', hovered)
   const question = story.question ?? pins.question
   const custom = story.frame ?? pins.frame ?? reply
-  const cue = usePaperCue(pet.id, story.active || flying || menu || !!custom || hidden || (!stroking && kind !== 'idle'))
+  const demo = useDesktopCue(visual, !host || story.active || flying || menu || !!custom || hidden || failed || error || kind !== 'idle')
+  const cue = demo.display
   const companionBusy = useRef(true)
   const live = useWindowReaction(visual, story.active || flying || !host || menu || !!custom || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
   const { cue: line, gesture } = useWindowLines(visual, !!host, story.active || flying || occupied || !!custom || menu || !!cue || !!live ||
@@ -193,8 +194,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [stroking, attention.caress, handFree, activity.play])
 
   useLayoutEffect(() => {
+    demo.check(!!live || !!line || !!scene || life.reserved || !!origin.current, life.paused || life.quiet)
     replyReserved.current = story.active || life.reserved || !!line || !!scene || !!origin.current || !!cue
-    companionBusy.current = story.active || life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
+    companionBusy.current = !!cue || story.active || life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
   const toy = custom ?? line
   const frames = members.map(({ size }, index) => {
@@ -204,6 +206,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
     }
+    if (cue?.frame) return { size, pose: actionPose(cue.frame.action), action: cue.frame.action,
+      still: life.reduced || cue.frame.still, round: cue.round, paint: cue.paint }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     if (wave) return { size, pose: 'happy' as const, action: 'duet-wave' }
     const play = plays[index]!
@@ -211,8 +215,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     // The same clip started independently on two free members is at two
     // different times. Only idle and common window cues can share that clock.
     const timeline = free && !cue && !live && !recording && action !== 'idle' ? play.turn : undefined
-    return { size, gaze: action === 'idle' ? attention.gaze : undefined, pose: cue ? 'happy' as const : live?.pose ?? pose,
-      action: cue?.action ?? live?.action ?? action, timeline }
+    return { size, gaze: action === 'idle' ? attention.gaze : undefined, pose: live?.pose ?? pose,
+      action: live?.action ?? action, timeline }
   })
   const [failures, setFailures] = useState(() => new Map<() => void, string>())
   const report = useCallback((retry: () => void, reason: string) => {
@@ -503,7 +507,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>
         ))}
-        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.message || live?.message || scene?.message || (line ? line.message :
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || scene?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
             attention.escape?.struggling ? '扭一扭，想溜走…' : dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
