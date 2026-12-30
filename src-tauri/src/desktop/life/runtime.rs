@@ -30,6 +30,7 @@ pub(crate) struct Reply {
     cue: Option<Cue>,
     pointer: Option<[f64; 2]>,
     walking: bool,
+    fall: bool,
     beat: bool,
 }
 
@@ -312,10 +313,12 @@ impl State {
             // A native takeover can race the last acknowledgement. Re-read
             // the exact shared ticket after validation and before any reward.
             if let Some(s) = completed.filter(|s| {
-                confirmed(
-                    s.action,
-                    self.moving.as_ref().map(|ticket| ticket.status(app)),
-                )
+                let status = self.moving.as_ref().map(|ticket| ticket.status(app));
+                if self.relay.is_some() {
+                    status == Some(Outcome::Completed)
+                } else {
+                    confirmed(s.action, status)
+                }
             }) {
                 changed = Some(Encounter {
                     ids: s.ids.clone(),
@@ -326,6 +329,17 @@ impl State {
             }
         }
         let scene = self.engine.scene();
+        if self
+            .relay
+            .as_ref()
+            .is_some_and(|r| scene.is_none_or(|s| s.interaction != r.id))
+        {
+            if let Some(relay) = self.relay.take() {
+                let success = outcome == Some(Outcome::Completed)
+                    && changed.as_ref().is_some_and(|c| c.interaction == relay.id);
+                relay.resolve(success);
+            }
+        }
         if scene.is_none() {
             self.dock = None;
             if let Some(ticket) = self
@@ -338,7 +352,7 @@ impl State {
         } else if was.is_none() {
             if let Some(s) = scene.filter(|s| s.start.is_some()) {
                 let travel = self.plan(s);
-                if s.action.moves() && travel.is_none() {
+                if (s.action.moves() || self.relay.is_some()) && travel.is_none() {
                     self.engine.clear();
                 }
                 return (travel, changed);
@@ -378,6 +392,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         .as_ref()
         .and_then(|g| Some((g, g.body(sample.body?)?)))
     else {
+        motion::terrain::clear(app, window.label());
         super::remove(app, window.label());
         motion::cancel(app, window.label());
         return Ok(Reply {
@@ -385,6 +400,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             cue: None,
             pointer: None,
             walking: false,
+            fall: false,
             beat: false,
         });
     };
@@ -403,8 +419,10 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             .map(|a| (a.flies, a.capacity, a.mass));
         let flies = capability.is_some_and(|a| a.0);
         let lift = contact && prefs.lift && s.config.experimental && s.config.memory;
+        let catch = contact && prefs.catch;
         let in_pair = s.engaged(id);
-        let stable = if let Some([x, y]) = sample.anchor.filter(|p| lift && g.valid(*p)) {
+        let stable = if let Some([x, y]) = sample.anchor.filter(|p| (lift || catch) && g.valid(*p))
+        {
             let previous = s.anchors.get(id).copied().filter(|_| {
                 s.samples.get(id).is_some_and(|m| {
                     m.label == label
@@ -421,7 +439,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             false
         };
         let (capacity, mass) = capability
-            .filter(|_| stable)
+            .filter(|_| stable && lift)
             .map_or((0, 0), |(_, capacity, mass)| (capacity, mass));
         let member = Member {
             id: id.into(),
@@ -463,6 +481,46 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         }
         (member, now, travel, changed)
     };
+    let mut fall = false;
+    let mut travel = travel;
+    let terrain = prefs.perch && !prefs.fixed && !reduce && single && cfg!(windows);
+    if !terrain || sample.busy || travel.is_some() || motion::controlled(&window) {
+        motion::terrain::clear(app, label);
+    } else if !moving
+        && !member.busy
+        && !life.lock().unwrap().engaged(id)
+        && !crate::follow::muted(app)
+    {
+        if let Some(monitor) = window.current_monitor().ok().flatten() {
+            use motion::terrain::{self, Options, Step};
+            let work = monitor.work_area();
+            let b = member.body;
+            let options = Options {
+                follow: prefs.follow_edge,
+                jump: prefs.leap,
+                climb: prefs.climb,
+                revision,
+            };
+            match terrain::sample(
+                app,
+                label,
+                [b.x, b.y, b.width, b.height],
+                [
+                    work.position.x.into(),
+                    work.position.y.into(),
+                    work.size.width.into(),
+                    work.size.height.into(),
+                ],
+                g.scale,
+                options,
+            ) {
+                Step::Move(p) => travel = Some(Travel::single(&member, Kind::Perch(p))),
+                Step::Idle => {}
+                Step::Lost if prefs.gravity => fall = true,
+                Step::Lost => motion::home(app, label),
+            }
+        }
+    }
     if let Some(travel) = travel {
         let paired = travel.paired();
         let mut dock = match &travel.kind {
@@ -473,7 +531,11 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             }),
             _ => None,
         };
+        let terrain_move = matches!(travel.kind, Kind::Perch(_));
         let mut started = motion::start(app, travel);
+        if terrain_move && started.is_err() {
+            motion::terrain::clear(app, label);
+        }
         // Only physical path rejection can downgrade a carry before launch.
         // A preemption, missing opening or revoked permission cancels it.
         if matches!(started, Err(Rejection::Blocked)) && dock.take().is_some() {
@@ -494,6 +556,9 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             let mut s = life.lock().unwrap();
             match started {
                 Ok(ticket) if s.engine.scene().is_some() => {
+                    if s.relay.as_mut().is_some_and(|r| !r.issue(&ticket)) {
+                        ticket.cancel();
+                    }
                     s.moving = Some(ticket);
                     s.dock = dock;
                 }
@@ -501,6 +566,9 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
                 Err(Rejection::Blocked) if s.engine.fallback() => {}
                 Err(_) => {
                     s.engine.clear();
+                    if let Some(r) = s.relay.take() {
+                        r.resolve(false);
+                    }
                 }
             }
         }
@@ -540,6 +608,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     Ok(Reply {
         now: dispatch,
         walking: moving && cue.is_none(),
+        fall,
         beat,
         cue,
         pointer: g.pointer,

@@ -1,3 +1,4 @@
+import { relayFrame, type Relay } from './relay'
 import { presentation } from '../appearance/sequence'
 import { builtinLibrary, relayLines } from '../appearance/builtinLibrary'
 import { actionNames, type Action } from '../appearance/actions'
@@ -8,6 +9,7 @@ export interface Cue {
   interaction: number
   segment: number
   spotted?: boolean
+  relay?: Relay
   action: 'snack' | 'greet' | 'welcome' | 'watch' | 'mimic' | 'rest' | 'snuggle' | 'paper' |
     'threat' | 'retreat' | 'counter' | 'tease' | 'chase' | 'fly' | 'carry'
   role: 0 | 1
@@ -34,6 +36,8 @@ export function perform(cue: Cue, now: number, reduced: boolean): { action: Acti
   if (cue.start === null || (cue.role !== 0 && cue.role !== 1)) return
   const path = scores.get(`social:${cue.action}`)?.[cue.spotted ? 'spotted' : 'normal']
   const elapsed = now - cue.start
+  if (cue.relay) return reduced || cue.duration !== cue.relay.duration
+    ? undefined : relayFrame(cue.relay, cue.role, elapsed)
   if (!path || cue.duration !== path.duration || !(elapsed >= 0 && elapsed < path.duration)) return
   if (reduced) {
     const local = elapsed - cue.role * 250

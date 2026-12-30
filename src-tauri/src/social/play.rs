@@ -8,6 +8,8 @@ use serde::Serialize;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cue {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<super::Relay>,
     pub spotted: bool,
     pub interaction: u64,
     pub segment: u8,
@@ -37,6 +39,7 @@ pub struct Settlement {
 
 pub(super) struct Play {
     pub scene: Scene,
+    pub relay: Option<super::Relay>,
     pub spotted: bool,
     owners: [Member; 2],
     reserved: u64,
@@ -52,6 +55,7 @@ impl Play {
         owners: [&Member; 2],
     ) -> Self {
         Self {
+            relay: None,
             spotted: false,
             scene: Scene {
                 interaction,
@@ -86,6 +90,7 @@ impl Play {
         let role = self.role(m)?;
         let s = &self.scene;
         Some(Cue {
+            relay: self.relay,
             spotted: self.spotted,
             interaction: s.interaction,
             segment: s.segment,
@@ -123,6 +128,9 @@ impl Play {
                 .find(|m| !m.busy && self.role(m) == Some(i) && m.fresh(now))
         };
         let (a, b) = (lookup(0)?, lookup(1)?);
+        if let Some(relay) = self.relay {
+            return relay.response.allowed(a, b, bond).then_some([a, b]);
+        }
         let permitted = a.initiate && b.respond
             || (self.scene.action == Action::Watch && b.initiate && a.respond);
         let travelling = self.scene.start.is_some() && self.scene.action.moves();

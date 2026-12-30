@@ -52,42 +52,66 @@ pub(crate) async fn toss_pet(
     started: Channel<Flight>,
 ) -> Result<bool, String> {
     let app = window.app_handle();
-    let ticket = {
+    let mut original = None;
+    let ticket = loop {
         let gate = window.state::<tauri::async_runtime::Mutex<()>>();
-        let _guard = gate.lock().await;
-        let owner = pet_id(&window)?;
-        let id = owner.as_str();
-        let (actual, _, single) = window
-            .state::<Profiles>()
-            .social_identity(owner)
-            .ok_or("精灵已失效")?;
-        let g = geometry(&window, false).ok_or("桌面无法定位")?;
-        let state = window.state::<Life>();
-        let travel = {
-            let s = state.lock().unwrap();
-            let p = s.config.prefs(id);
-            let m = s.samples.get(id).ok_or("精灵尚未就绪")?;
-            if !p.gravity
-                || !single
-                || actual != revision
-                || revision != m.revision
-                || m.label != window.label()
-                || m.screen != g.screen
-                || m.scale != g.scale
-                || !fresh(s.origin.elapsed().as_millis() as u64, m.sampled_at)
-                || s.engaged(id)
-            {
-                return Err("本次拖动已失效".into());
+        let guard = gate.lock().await;
+        if motion::controlled(&window) {
+            return Ok(false);
+        }
+        let pending = {
+            let owner = pet_id(&window)?;
+            let id = owner.as_str();
+            let (actual, _, single) = window
+                .state::<Profiles>()
+                .social_identity(owner)
+                .ok_or("精灵已失效")?;
+            let g = geometry(&window, false).ok_or("桌面无法定位")?;
+            let state = window.state::<Life>();
+            let (member, launch) = {
+                let s = state.lock().unwrap();
+                let p = s.config.prefs(id);
+                let m = s.samples.get(id).ok_or("精灵尚未就绪")?;
+                if !p.gravity
+                    || !single
+                    || actual != revision
+                    || revision != m.revision
+                    || m.label != window.label()
+                    || m.screen != g.screen
+                    || m.scale != g.scale
+                    || !fresh(s.origin.elapsed().as_millis() as u64, m.sampled_at)
+                    || s.engaged(id)
+                {
+                    return Err("本次拖动已失效".into());
+                }
+                (
+                    m.clone(),
+                    Launch {
+                        velocity,
+                        preset: p.physics,
+                    },
+                )
+            };
+            if original.is_some_and(|point| point != g.origin) {
+                return Ok(false);
             }
-            Travel::single(
-                m,
-                Kind::Toss(Launch {
-                    velocity,
-                    preset: p.physics,
-                }),
-            )
+            let reservation = if original.is_some() {
+                None
+            } else {
+                original = Some(g.origin);
+                super::super::relay::reserve(app, &member, launch, started.clone())
+            };
+            let Some(reservation) = reservation else {
+                let travel = Travel::single(&member, Kind::Toss(launch));
+                break motion::start(app, travel).map_err(|_| "无法安全抛出")?;
+            };
+            reservation
         };
-        motion::start(app, travel).map_err(|_| "无法安全抛出")?
+        drop(guard);
+        if let Some(completed) = pending.wait(app).await {
+            return Ok(completed);
+        }
+        // No shared ticket was issued. Revalidate the original, exactly once.
     };
     let Some(flight) = ticket.flight.clone() else {
         ticket.cancel();

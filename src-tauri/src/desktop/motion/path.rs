@@ -48,14 +48,14 @@ impl Rect {
             && self.y + self.h >= child.y + child.h
     }
 
-    fn intersects(self, other: Self) -> bool {
+    pub(super) fn intersects(self, other: Self) -> bool {
         self.x < other.x + other.w
             && self.y < other.y + other.h
             && self.x + self.w > other.x
             && self.y + self.h > other.y
     }
 
-    fn sweep(self, other: Self) -> Self {
+    pub(super) fn sweep(self, other: Self) -> Self {
         Self {
             x: self.x.min(other.x).floor(),
             y: self.y.min(other.y).floor(),
@@ -65,6 +65,7 @@ impl Rect {
     }
 }
 
+#[derive(Clone, Debug)]
 pub(super) struct Route {
     pub(super) knots: Knots,
     pub(super) flight: Option<super::toss::Flight>,
@@ -95,7 +96,7 @@ impl Route {
         self.knots.last().unwrap().1
     }
 
-    fn safe(&self, stage: &Stage, actors: &[Rect]) -> bool {
+    pub(super) fn safe(&self, stage: &Stage, actors: &[Rect]) -> bool {
         self.knots.windows(2).all(|edge| {
             actors
                 .iter()
@@ -149,6 +150,25 @@ impl Stage {
         }
         let side = if seed & 1 == 0 { 1. } else { -1. };
         let options = match (actors, kind) {
+            ([_], Kind::Perch(p)) => {
+                let (x, y) = p.point;
+                let peak = if p.jump {
+                    y.min(0.) - 36. * self.scale
+                } else {
+                    y * 0.5
+                };
+                let middle = if p.climb {
+                    (0., y * 0.8)
+                } else {
+                    (x * 0.5, peak)
+                };
+                vec![vec![
+                    (0., REST),
+                    (0.5, [middle, (0., 0.)]),
+                    (1., [p.point, (0., 0.)]),
+                ]]
+            }
+            ([a, b], Kind::Relay(proposal)) => return proposal.approve(self, [*a, *b]),
             ([a], Kind::Toss(grip)) => return super::toss::plan(self, *a, *grip),
             ([a], Kind::Wander { .. } | Kind::Flee { .. } | Kind::Escape) => {
                 self.steps(*a, kind, home, side)?
