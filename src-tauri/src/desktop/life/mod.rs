@@ -41,6 +41,7 @@ struct State {
     timings: timing::Timings,
     origin: Instant,
     samples: BTreeMap<String, Member>,
+    local_bodies: BTreeMap<String, [f64; 4]>,
     anchors: BTreeMap<String, travel::Anchor>,
     next_walk: BTreeMap<String, u64>,
     evaded: BTreeMap<String, u64>,
@@ -65,6 +66,7 @@ impl State {
             motion::cancel(app, &m.label);
         }
         self.samples.clear();
+        self.local_bodies.clear();
         self.anchors.clear();
         self.next_walk.clear();
         self.rhythm.clear();
@@ -80,6 +82,7 @@ impl State {
             motion::terrain::clear(app, &member.label);
             motion::cancel(app, &member.label);
         }
+        self.local_bodies.remove(id);
         self.anchors.remove(id);
         self.next_walk.remove(id);
         self.rhythm.remove(id);
@@ -140,6 +143,7 @@ pub(super) fn setup(app: &AppHandle) {
         engine: Engine::new(random()),
         timings: timing::Timings::default(),
         samples: BTreeMap::new(),
+        local_bodies: BTreeMap::new(),
         anchors: BTreeMap::new(),
         next_walk: BTreeMap::new(),
         evaded: BTreeMap::new(),

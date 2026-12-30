@@ -118,6 +118,100 @@ fn spans(all: &[Surface], index: usize, body: Rect, work: Rect) -> Vec<(f64, f64
     free
 }
 
+// Enumerate only for a permitted throw. Cache the visible spans for the
+// entire trajectory instead of querying the desktop on every physics step.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Landing {
+    surface: Surface,
+    foot: Rect,
+    work: Rect,
+}
+
+impl Landing {
+    pub(super) fn live(self) -> bool {
+        let Some(all) = windows() else { return false };
+        let Some(i) = all.iter().position(|v| *v == self.surface) else {
+            return false;
+        };
+        spans(&all, i, self.foot, self.work)
+            .iter()
+            .any(|(l, h)| *l <= self.foot.x && *h >= self.foot.x + self.foot.w)
+    }
+}
+
+pub(super) struct Supports {
+    visible: Vec<(Surface, f64, f64)>,
+    body: Rect,
+    work: Rect,
+}
+
+impl Supports {
+    pub(super) fn read(local: [f64; 4], actor: Rect, work: Rect, scale: f64) -> Option<Self> {
+        let [x, y, w, h] = local.map(|v| v * scale);
+        let body = Rect {
+            x: actor.x + x,
+            y: actor.y + y,
+            w,
+            h,
+        };
+        Some(Self::new(&windows()?, body, work))
+    }
+
+    fn new(all: &[Surface], body: Rect, work: Rect) -> Self {
+        let mut visible = Vec::new();
+        for (i, &s) in all.iter().enumerate() {
+            for (l, h) in spans(all, i, body, work) {
+                visible.push((s, l, h));
+            }
+        }
+        visible.sort_by(|a, b| a.0.rect.y.total_cmp(&b.0.rect.y));
+        Self {
+            visible,
+            body,
+            work,
+        }
+    }
+
+    pub(super) fn crossing(
+        &self,
+        from: (f64, f64),
+        to: (f64, f64),
+        gentle: f64,
+    ) -> Option<((f64, f64), Landing)> {
+        let base = self.body.y + self.body.h;
+        let dy = to.1 - from.1;
+        if dy <= 0. && gentle == 0. {
+            return None;
+        }
+        for &(surface, l, h) in &self.visible {
+            let y = surface.rect.y - base;
+            if y < from.1 - gentle || y > to.1 + gentle {
+                continue;
+            }
+            // Sweep through the edge, including steps that skip over it.
+            let fraction = if dy > 0. {
+                ((y - from.1) / dy).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let x = (from.0 + fraction * (to.0 - from.0)).round();
+            let offset = (x, y.round());
+            let foot = self.body.at(offset);
+            if foot.x >= l && foot.x + foot.w <= h {
+                return Some((
+                    offset,
+                    Landing {
+                        surface,
+                        foot,
+                        work: self.work,
+                    },
+                ));
+            }
+        }
+        None
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Sessions(Mutex<HashMap<String, Session>>);
 #[derive(Default)]
@@ -443,5 +537,73 @@ mod tests {
             ),
             Step::Lost
         ));
+    }
+
+    #[test]
+    fn descending_sweeps_find_the_first_clear_footprint_not_the_highest_z_order() {
+        let work = rect(0., 0., 1200., 840.);
+        let body = rect(210., 100., 60., 80.);
+        let lower = window(1, 120., 520., 400.);
+        let higher = window(2, 120., 300., 400.);
+        let supports = Supports::new(&[lower, higher], body, work);
+        let origin = (0., 0.);
+        let end = (0., 400.);
+        assert_eq!(supports.crossing(origin, end, 0.).unwrap().0, (0., 120.));
+        assert!(supports.crossing(end, origin, 0.).is_none());
+        let cover = Surface {
+            land: false,
+            ..window(3, 220., 290., 30.)
+        };
+        let clipped = Supports::new(&[cover, lower, higher], body, work);
+        assert_eq!(clipped.crossing(origin, end, 0.).unwrap().0, (0., 340.));
+        let narrow = Supports::new(&[window(4, 220., 300., 50.)], body, work);
+        assert!(narrow.crossing(origin, end, 0.).is_none());
+        let diagonal = supports.crossing(origin, (300., 240.), 0.).unwrap();
+        assert_eq!(diagonal.0, (150., 120.));
+    }
+
+    #[test]
+    fn gentle_placement_and_fast_descents_use_the_visible_body_and_never_relaunch() {
+        use super::super::{
+            path::Stage,
+            toss::{simulate, Launch, Preset},
+        };
+        for scale in [1., 1.5, 2.] {
+            let work = rect(-1200., 0., 1200., 960.);
+            let stage = Stage {
+                work,
+                scale,
+                obstacles: vec![],
+                visit: None,
+            };
+            let actor = rect(-900., 50., 140. * scale, 180. * scale);
+            let body = rect(
+                actor.x + 20. * scale,
+                actor.y + 10. * scale,
+                80. * scale,
+                90. * scale,
+            );
+            for (gap, velocity) in [(0., [0., 0.]), (22., [0., 0.]), (172., [0., 1750.])] {
+                let y = body.y + body.h + gap * scale;
+                let supports = Supports::new(&[window(1, -1050., y, 800.)], body, work);
+                let launch = Launch {
+                    velocity,
+                    preset: Preset::Spring,
+                    silhouette: None,
+                };
+                let route = simulate(&stage, actor, launch, Some(&supports)).unwrap();
+                let end = route.sample(1.)[0];
+                assert_eq!(end, (0., gap * scale));
+                assert!(route.knots.iter().all(|(_, pair)| pair[0].1 <= end.1));
+                let flight = route.flight.unwrap();
+                assert!(flight.landing.is_some() && flight.impacts.is_empty());
+                if gap <= 28. {
+                    assert_eq!(flight.ms, 140);
+                    assert!(!flight.hard);
+                }
+                let ordinary = simulate(&stage, actor, launch, None).unwrap();
+                assert!(ordinary.sample(1.)[0].1 > end.1);
+            }
+        }
     }
 }

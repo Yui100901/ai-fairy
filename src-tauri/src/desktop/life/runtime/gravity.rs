@@ -20,7 +20,11 @@ pub(crate) fn track_grip(
     let allowed = {
         let s = state.lock().unwrap();
         let p = s.config.prefs(owner.as_str());
-        p.gravity && !p.fixed && !p.paused && !s.config.reduced && s.config.pause_until <= unix()
+        (p.gravity || (p.perch && cfg!(windows)))
+            && !p.fixed
+            && !p.paused
+            && !s.config.reduced
+            && s.config.pause_until <= unix()
     };
     if !allowed
         || !actual.is_some_and(|(rev, _, single)| single && rev == revision)
@@ -89,6 +93,14 @@ pub(crate) async fn toss_pet(
                     Launch {
                         velocity,
                         preset: p.physics,
+                        silhouette: if p.perch && cfg!(windows) {
+                            s.local_bodies
+                                .get(id)
+                                .copied()
+                                .filter(|b| g.body(*b).is_some())
+                        } else {
+                            None
+                        },
                     },
                 )
             };
