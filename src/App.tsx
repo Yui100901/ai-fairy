@@ -12,6 +12,7 @@ import { HousePanel, SettingsNavigation, SystemInfo, useHouseTabs } from './prof
 import { FollowPrograms } from './profiles/FollowPrograms'
 import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
+import { Dashboard, useReview } from './work/Dashboard'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -181,7 +182,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const profiles = useProfiles(host?.profiles)
   const [duetOpen, setDuetOpen] = useState(false)
   const [story, setStory] = useState(0)
-  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' }>()
+  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' | 'work' }>()
   const editing = editor?.pet
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
@@ -230,6 +231,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     }
   }
   const work = useWork()
+  const review = useReview({ pets, feeds: work.demo.feeds, offline: work.demo.offline, epochs: access.epochs, ready: canEdit })
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
   const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
     recording || thinking || studioOpen || rosterWizard
@@ -384,6 +386,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />
         {host && voiceApi && <AddressSettings preferences={addressPrefs} />}
         {host && isTauri() && <VoiceComponents />}
+      </HousePanel>
+      <HousePanel id="work" active={tabs.active} lazy>
+        {canEdit ? <Dashboard pets={pets} feeds={work.demo.feeds} offline={work.demo.offline} review={review}
+          visible={tabs.active === 'work' && !editing} edit={pet => setEditor({ pet, initialPage: 'work' })} />
+          : <p>精灵配置暂不可用。</p>}
       </HousePanel>
       <HousePanel id="alerts" active={tabs.active}>
         <QuotaPanel routing={routing} loading={profiles.loading} pets={routing ? pets : pets.filter(p => p.runtime !== 'dsh')} epochs={access.quotaEpochs} api={host?.quota} muted={muted}

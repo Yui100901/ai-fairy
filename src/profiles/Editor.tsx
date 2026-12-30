@@ -34,7 +34,7 @@ const pages = [
 type Page = typeof pages[number][0]
 
 interface EditorProps {
-  initialPage?: 'basic' | 'model'
+  initialPage?: 'basic' | 'model' | 'work'
   life?: InteractionLife
   original: Profile
   modelSettings?: ModelSettings
@@ -58,9 +58,9 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   studio, addressPrefs, onSave, onClose,
   tts, ttsApi, speech, group, canScaleGroups, initialPage = 'basic', life }: EditorProps) {
   const prefix = useId() + '-'
-  const [page, select] = useState<Page>(initialPage)
+  const [page, select] = useState<Page>(initialPage === 'work' ? 'interaction' : initialPage)
   const active = page === 'memory' && !modelSettings ? 'basic' : page
-  const [interaction, selectInteraction] = useState<InteractionPage>('user')
+  const [interaction, selectInteraction] = useState<InteractionPage>(initialPage === 'work' ? 'work' : 'user')
   const interactionPrefix = prefix + 'interaction-'
   const grouped = !!group?.copies.length
   const [size, resize] = useState<SizeChoice>({ target: 0 })

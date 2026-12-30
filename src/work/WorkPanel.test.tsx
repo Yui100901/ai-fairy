@@ -420,3 +420,49 @@ it('disables a disconnected source, releases the inbox and shows no raw error or
   expect(document.body.textContent).not.toContain('RAW_PROVIDER_EXCEPTION')
   expect((screen.getByLabelText('小白 工作状态联动') as HTMLInputElement).checked).toBe(false)
 })
+
+it('uses the existing subscription across dashboard, settings and other tabs, then reports a lost bridge', async () => {
+  let polls = 0
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'open_work') return 'PRIVATE_LEASE'
+    if (command === 'poll_work') {
+      polls++
+      if (polls === 1) return []
+      if (polls === 2) return [{ task: 1, at: t + 950, kind: 'waiting' }, { task: 2, at: t + 999, kind: 'testing' }]
+      if (polls === 3) return [{ task: 2, at: t + 1900, kind: 'done' }]
+      throw Error('closed')
+    }
+  })
+  render(<Workbench />)
+  tab('工作概览')
+  expect(screen.getAllByText('未启用')).toHaveLength(2)
+  const history = screen.getByLabelText('记录活动') as HTMLInputElement
+  expect(history.checked).toBe(false)
+  fireEvent.click(history)
+  fireEvent.click(screen.getByRole('button', {name:'查看小白的工作联动'}))
+  expect(screen.getByRole('tab',{name:'工作联动',selected:true})).toBeTruthy()
+  await act(async () => toggle())
+  close()
+  expect(card().getByText('等待接入')).toBeTruthy()
+  for (let i = 0; i < 3; i++) { tab('我的精灵'); tab('工作概览') }
+  await tick(1000)
+  expect(card().getByText('有效任务 2')).toBeTruthy()
+  expect(card().getByText('等待')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('状态'),{target:{value:'waiting'}})
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  await tick(1000)
+  expect(card().getByText('有效任务 1')).toBeTruthy()
+  expect(card().getByText(/本次接入已见完成 1/)).toBeTruthy()
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+  await tick(1000)
+  expect(screen.queryByRole('article')).toBeNull()
+  fireEvent.change(screen.getByLabelText('状态'),{target:{value:'error'}})
+  expect(card().getByText('已断开')).toBeTruthy()
+  expect(document.body.textContent).not.toContain('PRIVATE_LEASE')
+  expect(invoke.mock.calls.filter(([command])=>command==='open_work')).toHaveLength(1)
+  expect(polls).toBe(4)
+  fireEvent.change(screen.getByLabelText('回顾来源'),{target:{value:'codex'}})
+  fireEvent.click(screen.getByText('清除此来源'))
+  expect(screen.queryByRole('table')).toBeNull()
+  fireEvent.click(history)
+})

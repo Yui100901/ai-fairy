@@ -12,7 +12,7 @@ export interface WorkApi {
   close: (code: string) => Promise<void>
 }
 
-export type Observe = (id: PetId, feed?: WorkFeed) => void
+export type Observe = (id: PetId, feed?: WorkFeed, disconnected?: boolean) => void
 interface SessionProps {
   observe?: Observe
   pet: Pick<Profile, 'id' | 'runtime' | 'generation'>
@@ -74,7 +74,7 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
       if (!document.hidden && Date.now() >= due) publish()
     }
 
-    function stop() {
+    function stop(disconnected = false) {
       if (closed) return
       closed = true
       signal.end(Date.now())
@@ -84,14 +84,14 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
       document.removeEventListener('visibilitychange', resume)
       window.removeEventListener('focus', resume)
       window.removeEventListener('pageshow', resume)
-      observe?.(id)
+      observe?.(id, undefined, disconnected)
       change(id)
       if (channel) void api?.close(channel).catch(() => {})
     }
 
     function error() {
       if (closed) return
-      stop()
+      stop(true)
       failed()
     }
 
