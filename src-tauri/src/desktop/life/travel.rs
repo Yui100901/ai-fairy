@@ -269,7 +269,11 @@ impl Travel {
                         && (!p.climb || prefs.climb)
                         && !prefs.fixed
                 }
-                Kind::Toss(toss) => prefs.gravity && prefs.physics == toss.preset,
+                Kind::Toss(toss) => {
+                    prefs.gravity
+                        && prefs.physics == toss.preset
+                        && (toss.silhouette.is_none() || prefs.perch)
+                }
                 _ => false,
             };
         };

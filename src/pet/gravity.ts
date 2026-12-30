@@ -11,12 +11,26 @@ type Sample = Pick<PointerEvent, 'timeStamp' | 'screenX' | 'screenY'>
 export function velocity(samples: Sample[], end: Sample): Vector | undefined {
   const last = samples.at(-1)
   if (!last || end.timeStamp < last.timeStamp) return
-  const start = samples.find(s => end.timeStamp - s.timeStamp <= 110)
+  const recent = samples.filter(s => end.timeStamp - s.timeStamp <= 110)
+  let start = recent[0]
   if (!start) {
     // A long, stationary hold can still be placed gently. Never recycle the
     // preceding throw speed after a gap in pointer delivery.
     if (Math.hypot(end.screenX - last.screenX, end.screenY - last.screenY) <= 2) return [0, 0]
     return
+  }
+  // Prefer the last intentional direction change. Ignore tiny last-frame
+  // jitter and short intervals that would turn one pixel into a throw.
+  for (let i = recent.length - 1; i > 0; i--) {
+    const pivot = recent[i]!
+    const elapsed = end.timeStamp - pivot.timeStamp
+    const x = end.screenX - pivot.screenX, y = end.screenY - pivot.screenY
+    if (elapsed < 20 || elapsed > 70) continue
+    if (Math.hypot(x, y) <= 2 && elapsed >= 45) return [0, 0]
+    if (Math.hypot(x, y) >= 10 && (pivot.screenX - start.screenX) * x + (pivot.screenY - start.screenY) * y < 0) {
+      start = pivot
+      break
+    }
   }
   const dt = (end.timeStamp - start.timeStamp) / 1000
   if (dt < .008) return
@@ -131,7 +145,8 @@ export function useFlight(identity: string) {
     stop()
     const id = token.current
     let received: Flight | undefined
-    set({ action: 'dragging', message: '起飞啦！' })
+    const drop = !speed.some(Boolean)
+    set({ action: 'dragging', message: drop ? '轻轻放下' : '起飞啦！' })
     const waiting = window.setTimeout(stop, 5000)
     timers.current.push(waiting)
     void toss(speed, revision, flight => {
@@ -140,7 +155,7 @@ export function useFlight(identity: string) {
       window.clearTimeout(waiting)
       // The paired receipt barrier follows the last physical frame.
       timers.current.push(window.setTimeout(stop, flight.ms + 1700))
-      const air: Frame = { action: 'moving', message: flight.glide ? '滑翔中…' : '腾空啦！', flight }
+      const air: Frame = { action: 'moving', message: drop ? '轻轻放下' : flight.glide ? '滑翔中…' : '腾空啦！', flight }
       set(air)
       for (const ms of flight.impacts) {
         timers.current.push(window.setTimeout(() => set({ action: 'touched', message: '咚！', flight }), ms))

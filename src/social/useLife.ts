@@ -136,6 +136,7 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
   const { value: settings } = useSnapshot<Mine>(enabled && !hidden, 'my_life', key, sameMine)
   const [reply, set] = useState<Reply>()
   const touch = useRef(0)
+  const precise = useRef(false)
   const flight = useRef(flying)
   flight.current = flying
   const blocked = useRef(busy)
@@ -173,6 +174,7 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
         const receipt = receiptFor(previous, blocked.current || !body, !!frame)
         const busy = blocked.current || !body || receipt?.[2] === 'refuse'
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
+          ...(precise.current && { precise: true }),
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
           touch: touch.current, receipt: receipt ?? null,
           firstFrame: !busy && frame ? takeFrame(previous?.cue) : undefined }
@@ -211,6 +213,7 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
+  return { scene, precise, perch: !!(physical && prefs?.perch && !prefs.fixed),
+    assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
     watch, affection, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

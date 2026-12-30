@@ -1,6 +1,9 @@
 //! Resolve a user's release once in logical units. The window player samples
 //! the immutable route at its own frame rate and checks each actual sweep too.
-use super::path::{Rect, Route, Stage};
+use super::{
+    path::{Rect, Route, Stage},
+    terrain::{Landing, Supports},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -17,6 +20,7 @@ pub(crate) enum Preset {
 pub(crate) struct Launch {
     pub velocity: [f64; 2],
     pub preset: Preset,
+    pub silhouette: Option<[f64; 4]>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -26,6 +30,8 @@ pub(crate) struct Flight {
     pub hard: bool,
     pub spin: i16,
     pub glide: bool,
+    #[serde(skip)]
+    pub(super) landing: Option<Landing>,
 }
 
 const STEP: u64 = 10;
@@ -33,6 +39,18 @@ const DT: f64 = STEP as f64 / 1000.;
 const LIMIT: u64 = 4000;
 
 pub(super) fn plan(stage: &Stage, body: Rect, launch: Launch) -> Option<Route> {
+    let supports = launch
+        .silhouette
+        .and_then(|local| Supports::read(local, body, stage.work, stage.scale));
+    simulate(stage, body, launch, supports.as_ref())
+}
+
+pub(super) fn simulate(
+    stage: &Stage,
+    body: Rect,
+    launch: Launch,
+    supports: Option<&Supports>,
+) -> Option<Route> {
     let [mut vx, mut vy] = launch.velocity;
     if !stage.clear(body, body) || !vx.is_finite() || !vy.is_finite() {
         return None;
@@ -81,12 +99,29 @@ pub(super) fn plan(stage: &Stage, body: Rect, launch: Launch) -> Option<Route> {
             hit = true;
         }
         let mut landed = false;
-        if y >= floor {
+        let gentle = ms == STEP && launch.velocity == [0., 0.];
+        let from = (last.x - body.x, last.y - body.y);
+        let to = ((x * unit).round(), (y.min(floor) * unit).round());
+        let mut landing = None;
+        if let Some((offset, support)) = supports.and_then(|s| {
+            s.crossing(from, to, if gentle { 28. * unit } else { 0. })
+                .filter(|(p, _)| stage.clear(last, body.at(*p)))
+        }) {
+            x = offset.0 / unit;
+            y = offset.1 / unit;
+            landing = Some(support);
+            peak = peak.max(vy);
+            landed = true;
+        } else if y >= floor {
             y = floor;
             peak = peak.max(vy);
             if vy * bounce > 140. && impacts.len() < 3 {
                 vy *= -bounce;
-                vx *= 0.68;
+                vx *= if launch.preset == Preset::Spring {
+                    0.68
+                } else {
+                    0.52
+                };
                 hit = true;
             } else {
                 landed = true;
@@ -103,6 +138,8 @@ pub(super) fn plan(stage: &Stage, body: Rect, launch: Launch) -> Option<Route> {
             return None;
         }
         last = next;
+        // Settle near-edge placements without a bounce or a one-frame jump.
+        let ms = if gentle && landing.is_some() { 140 } else { ms };
         knots.push((ms as f64, [offset, (0., 0.)]));
         if landed {
             for (t, _) in &mut knots {
@@ -121,6 +158,7 @@ pub(super) fn plan(stage: &Stage, body: Rect, launch: Launch) -> Option<Route> {
                         0
                     },
                     glide,
+                    landing,
                 }),
             });
         }
@@ -157,7 +195,16 @@ mod tests {
     }
 
     fn run(stage: &Stage, pet: Rect, preset: Preset, velocity: [f64; 2]) -> Route {
-        plan(stage, pet, Launch { preset, velocity }).unwrap()
+        plan(
+            stage,
+            pet,
+            Launch {
+                preset,
+                velocity,
+                silhouette: None,
+            },
+        )
+        .unwrap()
     }
 
     #[test]
@@ -202,6 +249,7 @@ mod tests {
         let launch = Launch {
             velocity: [0., 0.],
             preset: Preset::Normal,
+            silhouette: None,
         };
         stage.obstacles.push(Rect {
             x: pet.x + pet.w - 1.,

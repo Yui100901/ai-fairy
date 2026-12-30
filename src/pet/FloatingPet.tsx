@@ -171,7 +171,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
   const gravity = !!(life.gravity && attention.motion && !grouped && host?.grip && host.toss && host.interaction)
-  const authorized = gravity && !menu && !hidden && !error && !failed && !recording
+  const capture = !!((gravity || life.perch) && attention.motion && !grouped && host?.grip && host.interaction &&
+    !menu && !hidden && !error && !failed && !recording)
+  const authorized = gravity && capture
   useLayoutEffect(() => {
     if (flying && !authorized) flight.stop()
   }, [authorized, flying, flight.stop])
@@ -343,11 +345,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       if (dragging.current !== owner) return
       dragging.current = undefined
       if (!ok && !grip) fail()
+      // A precise or cancelled placement must also suppress the next idle
+      // terrain pass. A new normal drag re-enables window attachment.
+      if (life.precise) life.precise.current = !ok || !confirmed || fromMenu || pointerId === undefined || snapped === undefined
       if (snapped === undefined) return play('idle')
       const away = escape?.release(ok && confirmed && !snapped)
       if (snapped) return play('idle')
       if (away) return play('escape', undefined, member)
-      if (!grip) return play(ok && (!gravity || confirmed) ? 'land' : 'idle', undefined, member)
+      if (!grip || !gravity) return play(ok && (!gravity || confirmed) ? 'land' : 'idle', undefined, member)
       play('idle')
       if (ok && confirmed && velocity && host.toss) {
         flight.launch(host.toss, velocity, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, member))
@@ -411,7 +416,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               if (event.button === 2 && !hit(event)) return
               toggle(index)
             }}
-            disabled={(occupied && !(gravity && kind === 'drag')) || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
+            disabled={(occupied && !(capture && kind === 'drag')) || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
             aria-description={host?.solo && !host.openChat
               ? '拖动移动，双击身体打开本只设置，右键或按 Shift+F10 打开快捷菜单'
               : '拖动移动，按住 Shift 拖动不会挣脱。双击身体聊天，右键或按 Shift+F10 打开快捷菜单'}
@@ -443,7 +448,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
               const start = origin.current!
               const force = event.shiftKey || start.shiftKey
-              const grip: Grip | undefined = !force && authorized && event.currentTarget.hasPointerCapture?.(event.pointerId)
+              const grip: Grip | undefined = !force && capture && event.currentTarget.hasPointerCapture?.(event.pointerId)
                 ? { anchor: [start.clientX, start.clientY], first: event.nativeEvent } : undefined
               origin.current = null
               suppressed.current = true
