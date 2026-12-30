@@ -122,7 +122,7 @@ it('restores the current companion’s dock choices only on explicit confirmatio
   await act(async () => { fireEvent.click(screen.getByText('找回并重置位置')) })
   expect(localStorage.getItem(dockKey)).toBe(customDock)
   await resetDefaults()
-  expect(choices()).toEqual(['free', 'auto', 'free'])
+  expect(choices()).toEqual(['free', 'auto', 'peek'])
   expect(localStorage.getItem(dockKey)).toBeNull()
   expect(localStorage.getItem(dockKey + '-other')).toBe(customDock)
 })
