@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { validDemoTime, type DemoTime } from '../appearance/demoTime'
 import { getFrame } from '../appearance/frame'
 import { isShortcut, type Shortcut } from '../pet/shortcutCatalog'
 import type { Visual } from '../profiles/model'
@@ -15,6 +16,8 @@ export interface DemoFrame {
   toy?: Shortcut
   roll?: number
   beat?: string
+  time?: DemoTime
+  substitute?: boolean
 }
 export type Roles = Record<string, DemoFrame | undefined>
 type Report = 'alive' | 'ready' | 'busy' | 'paused' | 'changed' | 'paint'
@@ -22,7 +25,7 @@ type Signal = {
   round: string
   pet: string
   revision: number
-  cue: 'probe' | 'check' | 'show' | 'clear' | 'keep' | Report
+  cue: 'probe' | 'check' | 'show' | 'decorate' | 'clear' | 'keep' | Report
   seq?: number
   frame?: DemoFrame
   fallback?: string
@@ -36,6 +39,12 @@ const problem = { busy: '正在忙，请结束当前互动', paused: '已暂停�
 const waiting = '正在检查'
 const rendering = '等待小窗首帧'
 let serial = 0
+
+function beatKey(frame: DemoFrame | undefined) {
+  return JSON.stringify(frame?.time && !frame.paused
+    ? { ...frame, time: { ...frame.time, sent: 0, offset: 0 } }
+    : frame?.time ? { ...frame, time: { ...frame.time, sent: 0 } } : frame ?? null)
+}
 
 function connect() {
   try { return openChannel(channelName) } catch { return undefined }
@@ -57,6 +66,7 @@ function session(cast: Visual[], open: string[], publish: (notices: Notices) => 
   const awaiting = new Set<string>()
   const paints = new Map<string, { seq: number; at: number; timer: number; paused?: boolean }>()
   const last = new Map<string, string>()
+  const motions = new Map<string, string>()
   function send(actor: typeof actors[number], cue: Signal['cue'], frame?: DemoFrame) {
     try {
       channel?.postMessage({ ...actor, round, cue, seq, frame } satisfies Signal)
@@ -85,7 +95,7 @@ function session(cast: Visual[], open: string[], publish: (notices: Notices) => 
   function show(roles: Roles) {
     if (!performing) return
     if (ready.size !== actors.length) {
-      if (pending && JSON.stringify(pending) !== JSON.stringify(roles)) return stop('小窗无响应，请重新检查')
+      if (pending && actors.some(({ pet }) => beatKey(pending?.[pet]) !== beatKey(roles[pet]))) return stop('小窗无响应，请重新检查')
       pending = roles
       return
     }
@@ -93,9 +103,15 @@ function session(cast: Visual[], open: string[], publish: (notices: Notices) => 
     for (const actor of actors) {
       const { pet } = actor
       const frame = roles[pet]
-      const key = JSON.stringify(frame ?? null)
+      const key = beatKey(frame)
       if (last.get(pet) === key || (!frame && !last.has(pet))) continue
       last.set(pet, key)
+      const motion = beatKey(frame && { ...frame, toy: undefined, message: '' })
+      if (frame && motions.get(pet) === motion) {
+        if (!send(actor, 'decorate', frame)) return stop('通道不可用', pet)
+        continue
+      }
+      motions.set(pet, motion)
       // Missing a whole beat is a failed performance, not a late success.
       const previous = paints.get(pet)
       if (previous) {
@@ -149,6 +165,7 @@ function session(cast: Visual[], open: string[], publish: (notices: Notices) => 
     stop()
     round = Date.now() + '-' + ++serial
     last.clear()
+    motions.clear()
     ready.clear()
     awaiting.clear()
     status = Object.fromEntries(actors.map(({ pet }) => [pet,
@@ -248,13 +265,19 @@ export function useDesktopCue(visual: Visual, blocked: boolean) {
         renew()
         return report(data, 'alive')
       }
-      if (cue !== 'show' || typeof data.seq !== 'number' || data.seq <= seq) return
+      if (cue !== 'show' && cue !== 'decorate') return
+      if (typeof data.seq !== 'number' || data.seq < seq || (cue === 'show' && data.seq === seq)) return
       if (document.hidden || unavailable.current) return clear('busy')
       if (frame && (typeof frame.action !== 'string' || frame.action.length > 180 ||
         typeof frame.message !== 'string' || frame.message.length > 300 ||
         (frame.sourceId !== undefined && (typeof frame.sourceId !== 'string' || frame.sourceId.length > 180)) ||
+        (frame.time !== undefined && (!frame.time || !validDemoTime(frame.time))) ||
         (frame.toy !== undefined && !isShortcut(frame.toy)) ||
         (frame.roll !== undefined && (!Number.isFinite(frame.roll) || frame.roll < 0 || frame.roll >= 1)))) return clear('busy')
+      if (cue === 'decorate') {
+        if (frame) set(old => old?.frame ? { ...old, frame: { ...old.frame, message: frame.message, toy: frame.toy } } : old)
+        return
+      }
       seq = data.seq
       renew()
       let painted = false
@@ -265,7 +288,7 @@ export function useDesktopCue(visual: Visual, blocked: boolean) {
         painted = true
         const reduced = frame?.still || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
         const fallback = frame?.paused ? '暂停静帧' : reduced ? '减动静帧' : actual.fallback ||
-          (canvas.title && '替代形象')
+          (frame?.substitute ? '通用姿势' : canvas.title && '替代形象')
         report(data, 'paint', fallback)
       } })
     }

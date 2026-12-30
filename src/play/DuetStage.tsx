@@ -4,12 +4,13 @@ import { duetName } from '../appearance/duetCatalog'
 import { DuetClock, frameAt } from '../appearance/duetClock'
 import type { Plan } from '../appearance/pack'
 import { petLabel, type Profile } from '../profiles/model'
+import { useDemoPlayback, type DemoPlayer, type Roles } from './desktopDemo'
 import { casting, placement, standardTake, stories, type Pair, type Plans, type Story, type Take } from './duets'
 import './duetStage.css'
 
-type Cast = { initial?: number; pets: Profile[]; occupied: string[]; reduced: boolean; close: () => void }
+type Cast = { player?: DemoPlayer; notices?: Record<string, string>; initial?: number; pets: Profile[]; occupied: string[]; reduced: boolean; close: () => void }
 
-export function DuetStage({ pets, occupied, reduced, close, initial = 0 }: Cast) {
+export function DuetStage({ pets, occupied, reduced, close, initial = 0, player, notices }: Cast) {
   const modal = useRef<HTMLDialogElement>(null)
   const [actors] = useState(() => pets.filter(p => !occupied.includes(p.id)).slice(0, 2).map(p => p.id))
   const [index, select] = useState(stories[initial] ? initial : 0)
@@ -30,7 +31,7 @@ export function DuetStage({ pets, occupied, reduced, close, initial = 0 }: Cast)
   }, [close])
   const available = a && b && a.id !== b.id && actors.every(id => !occupied.includes(id))
   const key = JSON.stringify([index, reduced || quiet, ...[a, b].map(p =>
-    [p?.id, p?.generation, p?.appearance, p?.packId, p?.modelSettings?.mode])])
+    [p?.id, p?.generation, p?.revision, p?.appearance, p?.packId, p?.modelSettings?.mode])])
   return <dialog ref={modal} aria-labelledby="duet-title" className="editor codex duet-stage"
     onCancel={e => { e.preventDefault(); close() }}>
     <div className="editor-heading">
@@ -45,12 +46,14 @@ export function DuetStage({ pets, occupied, reduced, close, initial = 0 }: Cast)
         </select>
       </label>
     </div>
-    {available ? <Production key={key} pair={[a, b]} story={stories[index]!} reduced={reduced || quiet} />
+    {player && <small aria-live="polite">桌面按勾选顺序演出，交接标记和场地仅在小屋呈现。
+      {pets.map(p => <span key={p.id}><bdi>{petLabel(p, pets)}</bdi> · {notices?.[p.id]}　</span>)}</small>}
+    {available ? <Production player={player} key={key} pair={[a, b]} story={stories[index]!} reduced={reduced || quiet} />
       : <p role="status">演出已停止。请回到动作演示重新选择两只空闲精灵。</p>}
   </dialog>
 }
 
-function Production({ pair, story, reduced }: { pair: Pair; story: Story; reduced: boolean }) {
+function Production({ pair, story, reduced, player }: { player?: DemoPlayer; pair: Pair; story: Story; reduced: boolean }) {
   const [result, set] = useState<Awaited<ReturnType<typeof casting>>>()
   // The stage key includes both identities, appearances, display modes and
   // story. Ordinary dashboard renders must not restart a production.
@@ -58,18 +61,18 @@ function Production({ pair, story, reduced }: { pair: Pair; story: Story; reduce
   useEffect(() => {
     if (reduced) return
     const active = new AbortController()
-    void casting(initial.current, story, active.signal).then(result => {
+    void casting(initial.current, story, active.signal, !!player).then(result => {
       if (!active.signal.aborted) set(result)
     })
     return () => active.abort()
-  }, [story, reduced])
+  }, [story, reduced, player])
   if (!result && !reduced) return <p role="status">正在匹配动作…</p>
   const actors: Pair = result?.reverse ? [pair[1], pair[0]] : pair
   return <>
     <p className="duet-note">{reduced ? '减动模式，仅展示关键时刻的对话。' : !result?.plans
       ? '需要两只都配有对应的二维精灵图。当前用通用姿势和对白排练。'
       : (result.reverse ? '已按素材交换站位。' : '') + '已匹配专属动作。拖动进度检查交接帧。'}</p>
-    <Show actors={actors} plans={result?.plans} story={story} reduced={reduced} />
+    <Show player={player} actors={actors} plans={result?.plans} story={story} reduced={reduced} />
   </>
 }
 
@@ -78,11 +81,12 @@ function initial(plan: Plan | undefined, side: number) {
   return { candidate, take: standardTake(plan?.candidates[candidate]?.frameCount ?? 1, side) }
 }
 
-function Show({ actors, plans, story, reduced }: {
-  actors: Pair; plans?: Plans; story: Story; reduced: boolean
+function Show({ actors, plans, story, reduced, player }: {
+  player?: DemoPlayer; actors: Pair; plans?: Plans; story: Story; reduced: boolean
 }) {
   const [clock] = useState(() => new DuetClock())
   const [choices, setChoices] = useState(() => [initial(plans?.[0], 0), initial(plans?.[1], 1)])
+  const [turn, advance] = useState(0)
   const [playing, play] = useState(false)
   const [duration, setDuration] = useState(3200)
   const [progress, seek] = useState(reduced ? 500 : 0)
@@ -111,6 +115,20 @@ function Show({ actors, plans, story, reduced }: {
     return () => { live = false; window.clearTimeout(timer) }
   }, [clock, duration, playing])
 
+  const frames: Roles = {}
+  actors.forEach((pet, i) => {
+    const speaking = i ? progress >= 500 : progress <= 500
+    const { candidate, take } = choices[i]!
+    const { first, key, last } = take
+    frames[pet.id] = {
+      action: plans ? story[i ? 2 : 1] : speaking ? 'happy' : 'listening',
+      message: speaking ? story[i ? 4 : 3] : '', paused: !playing, substitute: !plans,
+      time: plans ? { sent: Date.now(), durationMs: duration, offset: progress * duration / 1000, markers: [],
+        index: candidate, paused: !playing, cut: { first, key, last } } : undefined,
+    }
+  })
+  useDemoPlayback(player, !reduced && (playing || progress > 0 && progress < 1000) ? story[0] + '/' + turn : undefined, frames)
+
   const names = actors.map(p => petLabel(p, actors))
   return <>
     <div className="duet-set" data-setting={story[1]} data-guides={guides || undefined}>
@@ -135,7 +153,7 @@ function Show({ actors, plans, story, reduced }: {
       <span key={p.id}>{names[i]} · {duetName(i ? story[2] : story[1])}</span>)}</div>
     {!reduced && <>
       <div className="duet-controls">
-        <button type="button" onClick={() => { seek(0); play(!playing) }}>{playing ? '结束演出' : progress ? '重新演出' : '开始演出'}</button>
+        <button type="button" onClick={() => { advance(n => n + 1); seek(0); play(!playing) }}>{playing ? '结束演出' : progress ? '重新演出' : '开始演出'}</button>
         <input aria-label="短剧进度" type="range" min={0} max={1000} value={progress}
           onChange={e => { play(false); seek(Number(e.target.value)) }} />
         <button type="button" onClick={() => { play(false); seek(500) }}>看交接帧</button>
@@ -157,7 +175,7 @@ function Show({ actors, plans, story, reduced }: {
         </fieldset>
       </details>}
     </>}
-    {story[1] === 'duet-photo' && <p className="duet-note">合影只在小剧场内摆拍，使用预设背景，不读取桌面或摄像头。</p>}
+    {story[1] === 'duet-photo' && <p className="duet-note">{player ? '合影仅同步摆拍姿势' : '合影只在小剧场内摆拍'}，使用预设背景，不读取桌面或摄像头。</p>}
   </>
 }
 

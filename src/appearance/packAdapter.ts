@@ -12,7 +12,8 @@ import { playSound, playVideo } from './video'
 // Only a native playback plan can supply an asset. Reuse the chosen ID across
 // resizes, but get its metadata from the current plan, never a retired player.
 function choose(ctx: RenderContext, plan: Plan) {
-  const { candidate, selection } = ctx
+  const { selection } = ctx
+  const candidate = ctx.candidate ?? selection.time?.index
   const asset = candidate === undefined
     ? plan.candidates.find(item => item.assetId === selection.selected?.assetId && item.variant === selection.selected.variant)
       ?? selectAsset(plan, selection.history, ctx.modelSettings?.mode ?? 'auto',
@@ -30,7 +31,8 @@ function painter(ctx: RenderContext, plan: Plan) {
   return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: string, placeholder?: boolean) => {
     ctx.publish(() => {
       const output = paintFrame(canvas, edge, bitmap, frames, frame, plan.regions)
-      return { ...output, placeholder, fallback: fallback || (plan.reason ? plan.resolvedAction : undefined) }
+      const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction)
+      return { ...output, placeholder, fallback: fallback || (substitute ? plan.resolvedAction : undefined) }
     }, force)
   }
 }
@@ -145,12 +147,12 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
           started = true
         },
       })
-    } else if (asset.kind === 'strip' && asset.frameCount > 1 && !ctx.reduced) {
+    } else if (asset.kind === 'strip' && asset.frameCount > 1 && (!ctx.reduced || ctx.selection.time?.paused)) {
       stopMotion = playStrips(packId, asset, (bitmap, frames, frame) => {
         paint(bitmap, frames, frame)
         displayed = '2d'
         beginAudio()
-      }, () => void fallback('精灵图分片不可用。'), ctx.track, finished)
+      }, () => void fallback('精灵图分片不可用。'), ctx.track, finished, ctx.selection.time)
     } else if (await still()) {
       beginAudio()
     } else {

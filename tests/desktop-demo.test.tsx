@@ -6,8 +6,9 @@ import type { AtomicAction } from '../src/appearance/actionProtocol'
 import { Workbench } from '../src/App'
 import { getFrame } from '../src/appearance/frame'
 import { FloatingPet } from '../src/pet/FloatingPet'
+import { defaults } from '../src/profiles/model'
 import { dshPet, pets } from '../src/preview/model'
-import { demoAction, openDemo } from './demoHelpers'
+import { demoAction, openDemo, toggleDemoPet } from './demoHelpers'
 
 vi.mock('../src/appearance/drawFairy', () => ({ drawFairy: vi.fn() }))
 const messages: { cue: string; pet: string; frame?: { action: string } }[] = []
@@ -44,10 +45,13 @@ afterEach(() => {
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
 const link = () => fireEvent.click(screen.getByRole('checkbox', { name: '联动桌面' }))
 const panel = () => screen.getByRole('tabpanel', { name: '动作演示' })
-async function setup() {
+async function setup(trio = false) {
   const host = { list: async () => ['codex', 'antigravity', 'dsh'], watch: async () => vi.fn(), drag: vi.fn(), show: vi.fn() }
   const actors = [...pets, dshPet].map(pet => render(<FloatingPet pet={pet} host={host} />))
-  await act(async () => { render(<Workbench host={host} />) })
+  const snapshot = defaults()
+  snapshot.pets.push({ ...snapshot.pets[0]!, id: 'dsh', name: '小鲸', appearance: 'dsh' })
+  const profiles = { list: async () => snapshot, watch: host.watch, update: vi.fn(), recover: vi.fn(), visual: vi.fn() }
+  await act(async () => { render(<Workbench host={trio ? { ...host, profiles } : host} />) })
   return actors.map(({ container, unmount }) => ({
     container, unmount, bubble: () => within(container).getByRole('status').textContent,
     frame: () => getFrame(container.querySelector('canvas')!),
@@ -190,4 +194,101 @@ it('rechecks a published single-actor action, plays it only for its owner and re
   expect(screen.getByRole('dialog').textContent).toContain('已播放')
   fireEvent.click(screen.getByText('停止预演'))
   expect(messages.at(-1)?.cue).toBe('clear')
+})
+
+it('performs clap, comfort and a short play with separate roles and stops both on close', async () => {
+  const [a, b] = await setup()
+  openDemo('星星')
+  await act(async () => {})
+  link()
+  demoAction('击掌')
+  expect(a!.bubble()).toContain('工作完成')
+  expect(b!.bubble()).toContain('击个掌')
+  demoAction('停止演示')
+  demoAction('安慰')
+  expect(b!.bubble()).toContain('我陪着你')
+  demoAction('停止演示')
+  await act(async () => demoAction('双宠小剧场'))
+  const dialog = within(screen.getByRole('dialog'))
+  await act(async () => { fireEvent.click(dialog.getByText('开始演出')) })
+  expect(a!.bubble()).toContain('有你的包裹')
+  await act(async () => { fireEvent.click(dialog.getByText('看交接帧')) })
+  expect(b!.bubble()).toContain('我来拆开看看')
+  expect(dialog.getAllByText(/已暂停/)).toHaveLength(2)
+  fireEvent.click(dialog.getByLabelText('关闭小剧场'))
+  expect(a!.bubble()).toBe('')
+  expect(b!.bubble()).toBe('')
+})
+
+it('follows the checked order, seeks without a late beat and restarts the post office with a new lease', async () => {
+  const [a, b] = await setup()
+  openDemo('星星')
+  toggleDemoPet('小白')
+  toggleDemoPet('小白')
+  await act(async () => {})
+  link()
+  demoAction('纸飞机回信')
+  const dialog = within(screen.getByRole('dialog'))
+  const last = (pet: string) => messages.filter(m => m.pet === pet && m.cue === 'show').at(-1)?.frame?.action
+  expect(last('antigravity')).toBe('thinking')
+  expect(last('codex')).toBe('listening')
+  advance(1130)
+  expect(last('antigravity')).toBe('playing')
+  fireEvent.click(dialog.getByText('暂停'))
+  fireEvent.change(dialog.getByRole('slider'), { target: { value: 2250 } })
+  expect(last('codex')).toBe('touched')
+  advance(2000)
+  expect(last('codex')).toBe('touched')
+  fireEvent.click(dialog.getByText('继续'))
+  advance(950)
+  expect(last('codex')).toBe('happy')
+  expect(last('antigravity')).toBe('happy')
+  fireEvent.click(dialog.getByText('重播'))
+  fireEvent.click(dialog.getByText('重播'))
+  expect(last('antigravity')).toBe('thinking')
+  expect(messages.filter(m => m.cue === 'check')).toHaveLength(6)
+  fireEvent.click(dialog.getByText('停止预演'))
+  advance(8000)
+  expect(a!.bubble()).toBe('')
+  expect(b!.bubble()).toBe('')
+})
+
+it('hands off one prop across three real surfaces and ends the round when a member goes away', async () => {
+  const actors = await setup(true)
+  openDemo('星星', '小鲸')
+  await act(async () => {})
+  link()
+  demoAction('星光接力')
+  const owners = () => actors.flatMap((actor, i) => actor.container.querySelector('.fairy-star') ? [i] : [])
+  expect(owners()).toEqual([0])
+  advance(500)
+  expect(owners()).toEqual([])
+  advance(800)
+  expect(owners()).toEqual([1])
+  advance(2000)
+  expect(owners()).toEqual([2])
+  expect(actors.every(a => a.frame())).toBe(true)
+  expect(messages.filter(m => m.cue === 'paint').length).toBeGreaterThan(3)
+  actors[1]!.unmount()
+  expect(owners()).toEqual([])
+  advance(2600)
+  expect(actors[0]!.bubble()).toBe('')
+  expect(actors[2]!.bubble()).toBe('')
+})
+
+it('keeps optional partner responses out of a performance but yields to a real work event', async () => {
+  const [a, b] = await setup()
+  openDemo('星星')
+  link()
+  demoAction('击掌')
+  const bus = new Bus('ai-fairy:reactions:v1')
+  const notify = (action: string) => act(() => bus.postMessage({ id: 'codex', revision: 0, action }))
+  notify('buddy-comfort')
+  expect(a!.bubble()).toContain('工作完成')
+  expect(b!.bubble()).toContain('击个掌')
+  notify('work-busy')
+  expect(a!.bubble()).toContain('工作进行中')
+  expect(b!.bubble()).toBe('')
+  expect(panel().textContent).toContain('正在忙')
+  bus.close()
 })

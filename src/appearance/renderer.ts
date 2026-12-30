@@ -1,4 +1,5 @@
 import { ACTION_ID, type ActionId } from './actionProtocol'
+import type { DemoTime } from './demoTime'
 import type { Track } from './duetClock'
 import { isDuet, type DuetAction } from './duetCatalog'
 import type { ModelSample, ModelTake, PlaybackSettings } from './model3d'
@@ -32,6 +33,7 @@ export interface VisualInput {
   round?: number
   /** Matching, weighted selection for an explicitly linked demo. */
   demoRoll?: number
+  demoTime?: DemoTime
   target: string
   purpose: 'preview' | 'wardrobe' | 'desktop' | 'group'
   appearance: Builtin
@@ -56,6 +58,7 @@ export interface Viewport {
 export interface Selection {
   history: Map<string, number>
   roll?: number
+  time?: DemoTime
   selected?: Candidate
   modelFailure?: string
   take?: ModelTake
@@ -187,7 +190,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         action: standard(action, pose),
         atomic: kind === 'pack' && action && ACTION_ID.test(action)
           ? { action: action as ActionId, petId: input.instanceId, sourceId: input.sourceId } : undefined,
-        duet: kind === 'pack' && !view.reduced && isDuet(action) ? action : undefined,
+        duet: kind === 'pack' && (!view.reduced || selection.time?.paused) && isDuet(action) ? action : undefined,
         gaze: () => current() && !view?.reduced && (purpose === 'desktop' || purpose === 'group')
           && input?.pose === 'idle' ? input.gaze : undefined,
         invalidate() {
@@ -276,7 +279,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         modelSample: next.purpose === 'wardrobe' ? next.modelSample : undefined,
       })) return
       if (resourceChanged || actionChanged) {
-        selection = { roll: next.demoRoll, history: resourceChanged || next.demoRoll !== undefined ? new Map() : selection.history,
+        selection = { roll: next.demoRoll, time: desktop(next.purpose) ? next.demoTime : undefined,
+          history: resourceChanged || next.demoRoll !== undefined ? new Map() : selection.history,
           modelFailure: selection.modelFailure }
       }
       refresh()

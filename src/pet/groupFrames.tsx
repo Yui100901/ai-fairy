@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react'
 import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
+import type { DemoTime } from '../appearance/demoTime'
 import { Fairy } from '../appearance/Fairy'
 import type { Gaze, Pose } from '../appearance/actions'
 import { painted } from '../appearance/frameMeter'
@@ -17,6 +18,7 @@ interface Frame {
   round?: number
   still?: boolean
   demoRoll?: number
+  demoTime?: DemoTime
   paint?(canvas: HTMLCanvasElement): void
 }
 
@@ -92,7 +94,7 @@ function Source({ visual, frame, slot, report }: {
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
-    pose={pose} gaze={frame.gaze} action={action} still={frame.still} demoRoll={frame.demoRoll}
+    pose={pose} gaze={frame.gaze} action={action} still={frame.still} demoRoll={frame.demoRoll} demoTime={frame.demoTime}
     onPaint={painted} onInvalidate={slot.reset} />
 }
 

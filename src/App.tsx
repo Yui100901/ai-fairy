@@ -445,7 +445,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
       {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
-      {duetOpen && !duetBlocked && <DuetStage pets={cast} occupied={duetBusy} initial={story}
+      {duetOpen && !duetBlocked && <DuetStage player={link.player} notices={link.notices} pets={cast} occupied={duetBusy} initial={story}
         reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
       {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}

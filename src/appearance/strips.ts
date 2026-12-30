@@ -1,5 +1,6 @@
 import { sampleFrame, stripRange } from './atomic'
-import type { Track } from './duetClock'
+import { frameAt, type Track } from './duetClock'
+import { demoElapsed, type DemoTime } from './demoTime'
 import { invoke } from '@tauri-apps/api/core'
 import { decode, type Candidate } from './pack'
 
@@ -22,7 +23,7 @@ export async function readStrip(packId: string, asset: Candidate, index: number,
 // bitmap until it can hand it over to the current player or close it.
 export function playStrips(packId: string, asset: Candidate,
   paint: (bitmap: ImageBitmap, frames: number, frame: number) => void,
-  fallback: () => void, track?: Track, finished?: () => void) {
+  fallback: () => void, track?: Track, finished?: () => void, demo?: DemoTime) {
   const { frameCount, fps, perStrip } = asset
   const count = Math.ceil(frameCount / perStrip)
   const interval = 1000 / fps
@@ -118,6 +119,23 @@ export function playStrips(packId: string, asset: Candidate,
   if (track) {
     unregister = track.clock.register(prepare, track.cut)
     return () => { unregister?.(); stop() }
+  }
+  if (demo) {
+    // Use the current beat's origin, even after decoding or a direction
+    // change. No per-frame broadcasts or catch-up queue in other windows.
+    const draw = async () => {
+      if (disposed) return
+      const elapsed = demoElapsed(demo)
+      const frame = demo.cut ? frameAt(demo.cut, elapsed * 1000 / demo.durationMs) : sampleFrame(asset, elapsed, demo)
+      const commit = await prepare(frame)
+      if (disposed) return
+      commit?.()
+      if (!disposed && !demo.paused && elapsed < demo.durationMs - .001) {
+        timer = window.setTimeout(draw, Math.min(40, interval))
+      }
+    }
+    void draw().catch(unavailable)
+    return stop
   }
   if (asset.cut) {
     const { start, end } = stripRange(asset)

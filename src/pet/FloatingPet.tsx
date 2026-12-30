@@ -154,7 +154,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const demo = useDesktopCue(visual, !host || story.active || flying || menu || !!custom || hidden || failed || error || kind !== 'idle')
   const cue = demo.display
   const companionBusy = useRef(true)
-  const live = useWindowReaction(visual, story.active || flying || !host || menu || !!custom || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
+  // Keep listening for real work during a demo. Optional buddy responses
+  // still respect companionBusy, while a real event retires the full cast.
+  const live = useWindowReaction(visual, story.active || flying || !host || menu || !!custom || hidden || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
   const { cue: line, gesture } = useWindowLines(visual, !!host, story.active || flying || occupied || !!custom || menu || !!cue || !!live ||
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const dock = useDock(pet.id, host, compatible ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
@@ -206,7 +208,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
     if (cue?.frame) return { size, pose: actionPose(cue.frame.action), action: cue.frame.action,
       sourceId: cue.frame.sourceId, still: life.reduced || cue.frame.still || cue.frame.paused,
-      demoRoll: cue.frame.roll, round: cue.round, paint: cue.paint }
+      demoRoll: cue.frame.roll, demoTime: cue.frame.time, round: cue.round, paint: cue.paint }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     if (wave) return { size, pose: 'happy' as const, action: 'duet-wave' }
     const play = plays[index]!

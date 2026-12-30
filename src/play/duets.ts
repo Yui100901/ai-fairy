@@ -32,11 +32,11 @@ async function pairFor([left, right]: Pair, story: Story): Promise<Plans | undef
   if (a?.candidates.some(c => c.kind === 'strip') && b?.candidates.some(c => c.kind === 'strip')) return [a, b]
 }
 
-export async function casting(pair: Pair, story: Story, signal: AbortSignal) {
+export async function casting(pair: Pair, story: Story, signal: AbortSignal, ordered = false) {
   if (isTauri() && pair[0].id !== pair[1].id) {
     const plans = await pairFor(pair, story)
     if (plans) return { plans, reverse: false }
-    if (!signal.aborted && story[1] !== story[2] && pair[0].packId !== pair[1].packId) {
+    if (!ordered && !signal.aborted && story[1] !== story[2] && pair[0].packId !== pair[1].packId) {
       const swapped = await pairFor([pair[1], pair[0]], story)
       if (swapped) return { plans: swapped, reverse: true }
     }

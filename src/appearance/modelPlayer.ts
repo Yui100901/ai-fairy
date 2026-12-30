@@ -1,3 +1,4 @@
+import { demoElapsed } from './demoTime'
 import { invoke } from '@tauri-apps/api/core'
 import { resourceSnapshot } from './diagnostics'
 import { modelFrame } from './modelFrame'
@@ -58,9 +59,12 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
     if (take) {
       const now = performance.now()
       origin ??= now
-      const sample = settings.modelSample ?? { elapsedMs: settings.reduced ? 0 : now - origin, gaze: ctx.gaze?.() }
+      const time = ctx.selection.time
+      const sample = settings.modelSample ?? (time && (!settings.reduced || time.paused)
+        ? { elapsedMs: demoElapsed(time), timing: time }
+        : { elapsedMs: settings.reduced ? 0 : now - origin, gaze: ctx.gaze?.() })
       const range = take.clip && modelRange(model, take.clip)
-      ended = !settings.modelSample && !!range && take.clip?.cut.mode !== 'loop'
+      ended = !time && !settings.modelSample && !!range && take.clip?.cut.mode !== 'loop'
         && sample.elapsedMs >= range.end - range.start
       if (ended && take.clip?.cut.mode === 'once') scene.update('idle', settings.modelSettings, true)
       else scene.seek?.(sample)
@@ -121,7 +125,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   async function load() {
     ctx.notice('正在加载本地三维形象…')
     if (plan.modelBinding) {
-      take = ctx.selection.take ?? selectModelTake(plan, packId, settings.modelSettings, ctx.selection.history, ctx.candidate,
+      take = ctx.selection.take ?? selectModelTake(plan, packId, settings.modelSettings, ctx.selection.history, ctx.candidate ?? ctx.selection.time?.clip,
         ctx.selection.roll === undefined ? undefined : () => ctx.selection.roll!)
       ctx.selection.take = take
     }
