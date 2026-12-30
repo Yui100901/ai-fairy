@@ -53,7 +53,7 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
     : <p role="status">正在读取互动偏好…</p>)
   function preferencePanels(user?: ReactNode, social?: ReactNode) {
     return <>
-      {panel('user', <>{status}{user}<DockSettings id={pet.id} />{shortcuts}</>)}
+      {panel('user', <>{status}{user}{life && visible && page === "user" && <DockSettings id={pet.id} />}{shortcuts}</>)}
       {panel('social', <>{status}{social}</>)}
     </>
   }
