@@ -166,7 +166,9 @@ impl Session {
         }
     }
     pub fn change(&mut self, change: Change) -> Result<(), &'static str> {
-        let mut prefs = self.prefs();
+        // Session limits affect the live window only. Preserve the saved
+        // through preference when updating unrelated fields.
+        let mut prefs = self.instance.preferences().clone();
         match change {
             Change::Copies(copies) => {
                 if copies.extra > 2 {
@@ -189,7 +191,7 @@ impl Session {
         self.instance.save(prefs).map_err(|_| STORAGE)
     }
     pub fn moved(&mut self, position: [i32; 2]) {
-        let mut prefs = self.prefs();
+        let mut prefs = self.instance.preferences().clone();
         if self.shown && prefs.position != Some(position) {
             prefs.position = Some(position);
             let _ = self.instance.save(prefs);

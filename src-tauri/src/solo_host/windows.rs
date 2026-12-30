@@ -146,7 +146,8 @@ fn perform(app: &AppHandle, action: Action, manual: bool) -> Result {
             if action == Action::Recall {
                 edge::reset(&view);
                 place(&view, None)?;
-                if host.session().prefs().through {
+                // Recall also clears a saved preference masked by compatibility mode.
+                if host.session().instance.preferences().through {
                     change(app, Change::Through(false))?;
                 }
             } else {
