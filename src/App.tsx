@@ -37,6 +37,10 @@ import { Slingshot } from './play/Slingshot'
 import { Gathering } from './play/Gathering'
 import { DuetStage } from './play/DuetStage'
 import { Welcome } from './play/Welcome'
+import { CalendarProgram } from './calendar/Program'
+import { startStory } from './play/story'
+import { CalendarPanel } from './calendar/Calendar'
+import { useDiary, useReminders } from './calendar/runtime'
 import { useTravel } from './travel/Travel'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
@@ -281,12 +285,17 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   useEffect(() => { if (duetBlocked) setDuetOpen(false) }, [duetBlocked])
   const duetBusy = cast.filter(p => !idle(p) || (link.active && blocked.includes(p.id))).map(p => p.id)
   const packs = usePackPresets(pets, host?.studio)
+  const diary = useDiary()
   const lines = useLines({
+    reminders: diary.active,
     presets: packs.presets,
     listRules: canEdit ? host?.profiles?.listRules : undefined,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
     muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })
+  useReminders({ diary, pets, settings: life.value, celebrate: lines.celebrate, story: startStory,
+    eligible: id => windows.open.includes(id) && !blocked.includes(id) && !occupied.includes(id) && !lines.cues[id],
+    busy: muted || busy || paused || !!paper.ball || !!playPanel || duetOpen || profiles.loading || packs.loading })
   const travel = useTravel({
     roster, roomHidden: away, open: windows.open, enabled: canEdit, desktop: !!host?.life, settings: life.value,
     busy: muted || busy || (link.active && (!!paper.ball || !!playPanel)), blocked: [...occupied, ...blocked, ...Object.keys(lines.cues)],
@@ -372,6 +381,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {travel.panel}
         <CoveredPreviews.Provider value={tabs.active !== 'play' || duetOpen || !!playPanel || !!access.focus || !!editing}>
           {life.value && <DesktopLifeSettings pets={roster} value={life.value} save={life.save} pair={life.pair} refreshTimings={life.refresh} />}
+          {canEdit && <CalendarPanel diary={diary} pets={pets} settings={life.value}
+            program={(plan, close) => <CalendarProgram plan={plan} pets={pets} close={close} />} />}
           {life.failed && <button type="button" onClick={() => void life.refresh()}>重试读取桌面互动</button>}
         </CoveredPreviews.Provider>
       </HousePanel>

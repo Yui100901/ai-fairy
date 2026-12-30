@@ -1,3 +1,4 @@
+import { ornaments } from '../calendar/clock'
 import { StoryChoice, useStory } from './StoryChoice'
 import { useReplyFrame } from './replyFrame'
 import { openChannel } from '../runtime/channel'
@@ -478,6 +479,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               chat(index)
             }}>
             {images[index]}
+            {!menu && !index && line?.ornament && line.ornament !== 'none' && Object.hasOwn(ornaments, line.ornament) &&
+              <span aria-hidden="true" style={{ position: 'absolute', top: '1%', left: '40%', fontSize: size / 5, pointerEvents: 'none' }}>
+                {ornaments[line.ornament]}</span>}
             {attention.typing && (!free || index === 0) && plays[index]!.kind === 'idle' &&
               <span aria-hidden="true" className="fairy-keyboard" />}
             {!menu && toy?.prop && (!free || toy.member === index) &&

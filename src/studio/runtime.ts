@@ -11,6 +11,7 @@ import { resolveLineAction } from './lineActions'
 export { actionPose, sceneAction } from './scenes'
 
 interface Options {
+  reminders?: boolean
   api?: StudioApi
   listRules?: typeof import('../appearance/catalog').listRules
   studio: Studio
@@ -43,7 +44,7 @@ export function usePackPresets(pets: Profile[], api?: Pick<StudioApi, 'listPacks
 export function useLines(options: Options) {
   const { api, speech, tts, muted, busy, open, studio, presets, blocked } = options
   const rules = usePublishedRules(options.pets, options.listRules)
-  return useScenes({ api, speech, voiceRevision: tts.revision, muted, busy: busy || rules.loading,
+  return useScenes({ reminders: options.reminders, api, speech, voiceRevision: tts.revision, muted, busy: busy || rules.loading,
     lineAction: resolveLineAction }, options.pets.map(pet => ({
     pet, rules: rules.books?.get(pet.id),
     open: open.includes(pet.id),

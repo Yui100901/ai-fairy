@@ -23,7 +23,15 @@ export interface SceneTarget {
   rules?: RuntimeRules
 }
 
+export type Appearance = { id: string; sequence?: SingleSequence }
+export interface Occasion {
+  cast: Appearance[]
+  action: string
+  message: string
+  ornament: WindowCue['ornament']
+}
 export interface Playback {
+  reminders?: boolean
   api?: SceneContent
   lineAction?: (pet: Profile, key: ActionRef) => Promise<SingleSequence | undefined>
   speech: Pick<Speech, 'phase' | 'line' | 'stopLine'>
@@ -191,7 +199,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
 
   // The house owns a single absolute clock, including long holds. The window
   // receives only the current beat and never selects another line or voice.
-  function playSequence(slot: Slot, sequence: SingleSequence, member: number, start: number, message: string) {
+  function playSequence(slot: Slot, sequence: SingleSequence, member: number, start: number, message: string, ornament?: WindowCue['ornament']) {
     const turn = slot.turn
     const round = ++serial
     const textDuration = message ? lineDuration(message) : 0
@@ -206,7 +214,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         return
       }
       const next = Math.min(beat?.next ?? Infinity, hasLine ? textDuration : Infinity, elapsed + 12_000)
-      const cue: WindowCue = { member, action: beat?.action ?? 'core:idle', message: beat?.message ?? (hasLine ? message : ''),
+      const cue: WindowCue = { ...(ornament && { ornament }), member, action: beat?.action ?? 'core:idle', message: beat?.message ?? (hasLine ? message : ''),
         sourceId: sequence.sourceId, prop: beat?.prop, round, expires: start + next }
       slot.cue = cue
       slot.expiry = env.delay(present, next - elapsed)
@@ -266,7 +274,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       const key = JSON.stringify([visible, revision, pet.generation, pet.appearance, pet.packId,
         dialogue, libraryId, pet.grant, voiceRevision, pet.behavior, preset, rules?.revision, rules?.candidates])
       const old = slots.get(id)
-      if ((!libraryId && !pet.behavior && !preset && !rules?.candidates.length) || muted || blocked || !env.visible()) {
+      if ((!next.reminders && !libraryId && !pet.behavior && !preset && !rules?.candidates.length) || muted || blocked || !env.visible()) {
         if (old) dispose(old)
         continue
       }
@@ -314,7 +322,28 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     const slot = slots.get(id)
     if (slot) void show(slot, scene)
   }
-  return { configure, connect, trigger }
+  // Claim all roles on the same turn. Write the occurrence before the first
+  // frame, never from a window acknowledgement or a preview.
+  function celebrate({ cast, action, message, ornament }: Occasion, claim: () => boolean) {
+    if (!context.reminders || context.busy || context.muted || !env.visible() || context.speech.phase !== 'idle') return false
+    const actors = cast.map(({ id }) => slots.get(id))
+    if (!actors.length || actors.some(slot => !slot?.bus || slot.blocked || slot.cue) || !claim()) return false
+    const start = env.now()
+    cast.forEach(({ sequence }, index) => {
+      const slot = actors[index]!
+      slot.turn++
+      slot.since = start
+      schedule(slot)
+      if (sequence) return playSequence(slot, sequence, 0, start, message, ornament)
+      const duration = lineDuration(message)
+      slot.cue = { member: 0, action, message, ornament, expires: start + duration }
+      slot.expiry = env.delay(() => dismiss(slot), duration)
+      slot.bus?.postMessage({ type: 'show', ...slot.cue })
+    })
+    publish()
+    return true
+  }
+  return { configure, connect, trigger, celebrate }
 }
 
 export function useScenes(options: Playback, targets: readonly SceneTarget[]) {
@@ -323,10 +352,10 @@ export function useScenes(options: Playback, targets: readonly SceneTarget[]) {
   const runtime = useMemo(() => scheduler(env, setCues), [env])
   useLayoutEffect(runtime.connect, [runtime])
   useLayoutEffect(() => runtime.configure(options, targets))
-  return { cues, trigger: runtime.trigger }
+  return { cues, celebrate: runtime.celebrate, trigger: runtime.trigger }
 }
 
 export function useSingleScene(options: Playback, target: SceneTarget) {
-  const { cues, trigger } = useScenes(options, [target])
-  return { cue: cues[target.pet.id], trigger: (scene: Scene) => trigger(target.pet.id, scene) }
+  const { cues, trigger, celebrate } = useScenes(options, [target])
+  return { celebrate, cue: cues[target.pet.id], trigger: (scene: Scene) => trigger(target.pet.id, scene) }
 }

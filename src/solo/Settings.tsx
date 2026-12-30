@@ -1,10 +1,15 @@
 import { DockSettings } from '../pet/DockSettings'
+import { useDiary } from '../calendar/runtime'
+import { CalendarPanel } from '../calendar/Calendar'
+import { profile } from './host'
 import { LinkPanel } from './LinkPanel'
 import { ServicesPanel } from './ServicesPanel'
 import { useState } from 'react'
 import { action, change, type Change, type Info } from './host'
 
 export function Settings({ state }: { state: Info }) {
+  const pet = profile(state)
+  const diary = useDiary(state.key, pet.id)
   const { manifest, preferences: prefs, copies, status, shown, tray } = state
   const [error, setError] = useState('')
   const [waiting, setWaiting] = useState(false)
@@ -69,6 +74,7 @@ export function Settings({ state }: { state: Info }) {
       </div>}
       <p>分身共享一套声音和设置。重启后只保留原件。</p>
     </fieldset>
+    {!unavailable && typeof status !== 'object' && <CalendarPanel diary={diary} pets={[pet]} />}
     {manifest.preset === 'full' && <LinkPanel surface={state.links} />}
     {(manifest.preset !== 'full' || state.services) && <ServicesPanel state={state} />}
     <details open={typeof status === 'object' || undefined}>
