@@ -96,7 +96,7 @@ export function useLifeSettings(enabled: boolean, rosterRevision: number) {
 
 interface Options {
   enabled: boolean; root: RefObject<HTMLElement | null>; visual: Visual
-  busy: boolean; flying?: boolean; hidden: boolean; compatible: boolean
+  busy: boolean; holdPerch?: boolean; flying?: boolean; hidden: boolean; compatible: boolean
   original: { left: number; top: number; size: number }
 }
 
@@ -130,7 +130,7 @@ function playbackReceipts() {
   }
 }
 
-export function useLife({ enabled, root, visual, busy, flying, hidden, compatible, original }: Options) {
+export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden, compatible, original }: Options) {
   const { left, top, size } = original
   const key = [visual.id, visual.revision, visual.packId, visual.appearance].join('/')
   const { value: settings } = useSnapshot<Mine>(enabled && !hidden, 'my_life', key, sameMine)
@@ -141,6 +141,8 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
   flight.current = flying
   const blocked = useRef(busy)
   blocked.current = busy
+  const holding = useRef(false)
+  holding.current = busy && !!holdPerch
   const head = useCallback(() => { touch.current++ }, [])
   const prefs = settings?.prefs
   const on = !!settings && !settings.prefs.paused && settings.pauseUntil * 1000 <= Date.now()
@@ -159,21 +161,27 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
     let previous: Reply | undefined
     const receiptFor = playbackReceipts()
     let body: number[] | undefined
+    let held = false
     const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const poll = async () => {
       if (!live || document.hidden) return
       const reduced = settings.reduced || !!media?.matches
       try {
         const frame = visibleFrame(root.current)
+        // Playback can briefly remove the canvas when returning to idle.
+        // Stay busy until the first real frame, without resuming an old route.
+        held = !!body && !!settings.prefs.perch && !precise.current && !reduced &&
+          (holding.current || (held && !blocked.current && !frame))
         // Freeze the body throughout an action. A fresh bound is required after
         // a resize, a replacement player or a lost frame.
-        if (!frame && !blocked.current && !flight.current && !previous?.cue) body = undefined
+        if (!frame && !held && !blocked.current && !flight.current && !previous?.cue) body = undefined
         else if (frame && !body && !blocked.current && frame.rect.width && frame.rect.height)
           body = bodyBox(frame, size, left, top)
         const point = frame && settings.ability && (settings.prefs.lift || settings.prefs.catch) && contactPoint(frame, settings.ability)
         const receipt = receiptFor(previous, blocked.current || !body, !!frame)
-        const busy = blocked.current || !body || receipt?.[2] === 'refuse'
+        const busy = blocked.current || held || !body || receipt?.[2] === 'refuse'
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
+          ...(held && { holdPerch: true }),
           ...(precise.current && { precise: true }),
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
           touch: touch.current, receipt: receipt ?? null,

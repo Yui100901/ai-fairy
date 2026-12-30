@@ -159,6 +159,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const dock = useDock(pet.id, host, compatible ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
+    holdPerch: !dock.active && !menu && !hidden && !failed && !error &&
+      (((!!cue || !!live || !!line) && kind === 'idle') || kind === 'land' || kind === 'dizzy'),
     busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)

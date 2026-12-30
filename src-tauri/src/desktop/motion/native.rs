@@ -162,7 +162,7 @@ pub(in crate::desktop) fn start(app: &AppHandle, travel: Travel) -> Result<Recei
                     Some(true) => {
                         let _ = tx.send(run);
                     }
-                    Some(false) => run.ticket.finish(Outcome::Completed),
+                    Some(false) => run.complete(&handle),
                     None => run.abort(&handle),
                 })
                 .is_err()
@@ -413,6 +413,25 @@ impl Performance {
         }
         self.sent = next;
         Some(true)
+    }
+
+    fn complete(&self, app: &AppHandle) {
+        if let (Kind::Toss(_), Some(landing)) = (
+            &self.travel.kind,
+            self.route.flight.as_ref().and_then(|f| f.landing),
+        ) {
+            let label = &self.labels[0];
+            if let Some(opening) = self.travel.opening(label) {
+                landing.finish(
+                    &app.state::<super::terrain::Sessions>(),
+                    label,
+                    opening.revision,
+                    &self.ticket,
+                );
+                return;
+            }
+        }
+        self.ticket.finish(Outcome::Completed);
     }
 
     fn abort(&self, app: &AppHandle) {

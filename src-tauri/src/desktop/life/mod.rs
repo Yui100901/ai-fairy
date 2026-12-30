@@ -62,8 +62,8 @@ impl State {
         }
         self.dock = None;
         for m in self.samples.values() {
-            motion::terrain::clear(app, &m.label);
             motion::cancel(app, &m.label);
+            motion::terrain::clear(app, &m.label);
         }
         self.samples.clear();
         self.local_bodies.clear();
@@ -79,8 +79,8 @@ impl State {
         }
         self.engine.cancel(id);
         if let Some(member) = self.samples.remove(id) {
-            motion::terrain::clear(app, &member.label);
             motion::cancel(app, &member.label);
+            motion::terrain::clear(app, &member.label);
         }
         self.local_bodies.remove(id);
         self.anchors.remove(id);

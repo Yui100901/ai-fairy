@@ -54,7 +54,7 @@ pub(super) fn fresh(now: u64, stamp: u64) -> bool {
 pub(in crate::desktop) struct Opening {
     id: String,
     label: String,
-    revision: u64,
+    pub(in crate::desktop) revision: u64,
     screen: String,
     scale: f64,
 }

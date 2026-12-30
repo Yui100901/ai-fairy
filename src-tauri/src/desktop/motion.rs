@@ -255,30 +255,33 @@ pub(super) fn may_save(window: &WebviewWindow, point: Point) -> bool {
 }
 
 pub(super) fn interaction(window: &WebviewWindow, active: bool) {
-    if active {
-        terrain::clear(window.app_handle(), window.label());
-    }
     let point = window.outer_position().ok();
     let state = window.state::<State>();
     let mut tracks = state.0.lock().unwrap();
     let track = tracks.entry(window.label().to_owned()).or_default();
-    let Some(point) = point else {
+    let rollback = if let Some(point) = point {
+        track.interact(active, point)
+    } else {
         // An unknown position cannot distinguish a drag from a menu.
         track.interrupt();
         track.control = active.then_some(Control { start: None });
-        return;
+        None
     };
-    if let Some(rollback) = track.interact(active, point) {
-        drop(tracks);
+    drop(tracks);
+    // Revoke first so a concurrent final frame cannot repopulate the session.
+    if active {
+        terrain::clear(window.app_handle(), window.label());
+    }
+    if let Some(rollback) = rollback {
         rollback.restore(window.app_handle(), window.label());
     }
 }
 
 pub(super) fn forget(app: &AppHandle, label: &str) {
-    terrain::clear(app, label);
     if let Some(mut track) = app.state::<State>().0.lock().unwrap().remove(label) {
         track.interrupt();
     }
+    terrain::clear(app, label);
 }
 
 pub(crate) fn home(app: &AppHandle, label: &str) {

@@ -20,6 +20,8 @@ pub(crate) struct Sample {
     busy: bool,
     #[serde(default)]
     precise: bool,
+    #[serde(default)]
+    hold_perch: bool,
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
     first_frame: Option<super::timing::FirstFrame>,
@@ -394,9 +396,9 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         .as_ref()
         .and_then(|g| Some((g, g.body(sample.body?)?)))
     else {
-        motion::terrain::clear(app, window.label());
         super::remove(app, window.label());
         motion::cancel(app, window.label());
+        motion::terrain::clear(app, window.label());
         return Ok(Reply {
             now: 0,
             cue: None,
@@ -497,8 +499,16 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         && single
         && cfg!(windows)
         && !crate::follow::muted(app);
-    if !terrain || sample.busy || travel.is_some() || motion::controlled(&window) {
+    if !terrain || travel.is_some() || motion::controlled(&window) {
         motion::terrain::clear(app, label);
+    } else if sample.busy {
+        // Playback may defer the next observation of a settled support. It
+        // cannot retain a route in progress or override an actual takeover.
+        if sample.hold_perch && !moving {
+            motion::terrain::hold(app, label, revision);
+        } else {
+            motion::terrain::clear(app, label);
+        }
     } else if !moving && !member.busy && !life.lock().unwrap().engaged(id) {
         if let Some(monitor) = window.current_monitor().ok().flatten() {
             use motion::terrain::{self, Options, Step};

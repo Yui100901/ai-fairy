@@ -284,6 +284,34 @@ pub(crate) enum Step {
 }
 
 impl Session {
+    fn hold(&mut self, revision: u64) {
+        if self.revision != revision {
+            *self = Self::default();
+            return;
+        }
+        // The first idle sample must query current geometry, even for a
+        // short cue. Do not count the pause towards a voluntary jump.
+        self.last = None;
+        self.checked = None;
+        self.turns = 0;
+    }
+
+    fn landed(&mut self, contact: Landing, revision: u64) {
+        *self = Self {
+            revision,
+            generation: self.generation,
+            ..Self::default()
+        };
+        self.attach(
+            contact.ledge,
+            contact.foot,
+            contact.work,
+            (0., 0.),
+            false,
+            false,
+        );
+    }
+
     fn lose(&mut self) -> Step {
         self.avoid = None;
         self.turns = 0;
@@ -502,6 +530,36 @@ pub(super) fn interrupted(app: &AppHandle, label: &str, perch: Option<Perch>, mo
     }
 }
 
+pub(crate) fn hold(app: &AppHandle, label: &str, revision: u64) {
+    let sessions = app.state::<Sessions>();
+    let mut guard = sessions.0.lock().unwrap();
+    if let Some(s) = guard.get_mut(label) {
+        s.hold(revision);
+    }
+}
+
+impl Landing {
+    // Publish the confirmed contact before the renderer can receive its
+    // landing receipt. A revoked ticket must never recreate a support.
+    pub(super) fn finish(
+        self,
+        sessions: &Sessions,
+        label: &str,
+        revision: u64,
+        ticket: &super::Ticket,
+    ) {
+        let mut guard = sessions.0.lock().unwrap();
+        let mut outcome = ticket.0.lock().unwrap();
+        if *outcome == super::Outcome::Running {
+            guard
+                .entry(label.into())
+                .or_default()
+                .landed(self, revision);
+            *outcome = super::Outcome::Completed;
+        }
+    }
+}
+
 pub(crate) fn clear(app: &AppHandle, label: &str) {
     if let Some(s) = app.try_state::<Sessions>() {
         s.0.lock().unwrap().remove(label);
@@ -602,6 +660,90 @@ mod tests {
         );
         assert!(spans(&windows, 3, Edge::Top, body, work).is_empty());
     }
+    #[test]
+    fn short_playback_rechecks_retained_support_once_or_jumps_to_a_safe_replacement() {
+        let work = rect(0., 0., 1200., 960.);
+        let body = rect(230., 240., 80., 60.);
+        let a = window(1, 200., 300., 160.);
+        let b = window(2, 340., 300., 160.);
+        let mut s = Session::default();
+        let now = Instant::now();
+        assert!(s.due(now).is_none());
+        assert!(matches!(
+            s.choose(&[a], body, work, 1., prefs()),
+            Step::Idle
+        ));
+        s.turns = 14;
+        s.hold(1);
+        s.hold(1);
+        assert!(s.due(now).is_none());
+        assert!(matches!(
+            s.choose(&[a, b], body, work, 1., prefs()),
+            Step::Idle
+        ));
+        s.hold(1);
+        let Step::Move(jump) = s.choose(&[b], body, work, 1., prefs()) else {
+            panic!()
+        };
+        assert!(jump.jump);
+        assert_eq!(jump.ledge.surface, b);
+        s.hold(1);
+        assert!(matches!(
+            s.choose(&[], jump.foot, work, 1., prefs()),
+            Step::Lost
+        ));
+        assert!(matches!(
+            s.choose(&[], jump.foot, work, 1., prefs()),
+            Step::Idle
+        ));
+        s.choose(&[a], body, work, 1., prefs());
+        s.hold(2);
+        assert!(s.perch.is_none());
+        assert!(matches!(s.choose(&[], body, work, 1., prefs()), Step::Idle));
+    }
+
+    #[test]
+    fn only_a_confirmed_toss_hands_its_support_to_the_landing_feedback() {
+        use super::super::{Outcome, Ticket};
+        let work = rect(0., 0., 1200., 960.);
+        let body = rect(230., 200., 80., 60.);
+        let a = window(1, 200., 300., 160.);
+        let (_, landing) = Supports::new(&[a], body, work)
+            .crossing((0., 0.), (0., 100.), 0.)
+            .unwrap();
+        let sessions = Sessions::default();
+        let revoked = Ticket::default();
+        revoked.revoke();
+        landing.finish(&sessions, "a", 1, &revoked);
+        assert!(sessions.0.lock().unwrap().is_empty());
+        for visible in [false, true] {
+            let ticket = Ticket::default();
+            landing.finish(&sessions, "a", 1, &ticket);
+            assert_eq!(ticket.status(), Outcome::Completed);
+            let mut s = sessions.0.lock().unwrap().remove("a").unwrap();
+            s.hold(1);
+            assert_eq!(s.perch.unwrap().foot, landing.foot);
+            if visible {
+                assert!(matches!(
+                    s.choose(&[a], landing.foot, work, 1., prefs()),
+                    Step::Idle
+                ));
+                assert!(s.perch.is_some());
+            } else {
+                assert!(matches!(
+                    s.choose(&[], landing.foot, work, 1., prefs()),
+                    Step::Lost
+                ));
+                assert!(matches!(
+                    s.choose(&[], landing.foot, work, 1., prefs()),
+                    Step::Idle
+                ));
+            }
+            landing.finish(&sessions, "a", 1, &ticket);
+            assert!(sessions.0.lock().unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn dropped_support_is_one_shot_even_if_a_handle_is_reused() {
         let work = rect(-1200., 0., 1200., 960.);
