@@ -344,7 +344,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
         {loaded && packs.length > 0 && <p>{packs.length} 个本地副本 · 已用 {displaySize(used)}</p>}
         {!draft && <>
           <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>
-          <p>可选择 manifest.json 或包所在目录。也可转换旧包 fairy.json、CrossPet、AboutMe 和 dsh-pet。模型支持自包含的 GLB 和 VRM 1.0，无需封面。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
+          <p>可选择 manifest.json 或包所在目录。也可转换 CrossPet、AboutMe 和 dsh-pet。模型支持自包含的 GLB 和 VRM 1.0，无需封面。单图支持 PNG、WebP，视频配置请选择 *-config.json。</p>
           {packs.length > 0 &&
             <label className="wardrobe-list">已导入
               <select value={current?.packId ?? ''} onChange={event => select(event.target.value || null)}>

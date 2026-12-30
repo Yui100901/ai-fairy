@@ -129,9 +129,12 @@ pub(super) fn load(source: &Path, pack: &mut PackSpec) -> Result<(), String> {
         let mut entries = files(source)?
             .into_iter()
             .filter(|n| n.ends_with("-config.json"));
-        let file = entries
-            .next()
-            .ok_or("目录中缺少 character.json、manifest.json 或 *-config.json。")?;
+        let Some(file) = entries.next() else {
+            if super::optional(source, "fairy.json")? {
+                return Err(super::RETIRED.into());
+            }
+            return Err("目录中缺少 character.json、manifest.json 或 *-config.json。".into());
+        };
         if entries.next().is_some() {
             return Err("有多个角色，请用「选择视频配置」指定一个 *-config.json。".into());
         }

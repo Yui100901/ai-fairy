@@ -221,6 +221,10 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
         .unwrap();
     }
     image(&animation.join("idle.png"), 2, 11);
+    fs::write(root.join("fairy.json"), "ignored").unwrap();
+    let folder = store.stage(root, Kind::Folder).unwrap();
+    assert!(!folder.info.actions["idle"].is_empty());
+    store.finish(&folder.info.pack_id, false).unwrap();
     fs::write(root.join("星-config.json"), "{}").unwrap();
     assert!(store.stage(root, Kind::Folder).is_err());
     let preview = store.stage(&config, Kind::Dsh).unwrap();
@@ -409,6 +413,7 @@ fn crosspet_requires_idle_and_imports_only_picture_poses() {
 #[test]
 fn aboutme_follows_actual_path_merges_actions_and_crops_one_frame() {
     let root = tempdir().unwrap();
+    fs::write(root.path().join("fairy.json"), "ignored").unwrap();
     let folder = root.path().join("different-local-id");
     fs::create_dir(&folder).unwrap();
     fs::write(

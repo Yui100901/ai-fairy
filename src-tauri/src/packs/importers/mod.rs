@@ -24,6 +24,8 @@ use media::Media;
 use std::{collections::BTreeSet, path::Path};
 
 const LIMIT: usize = 256;
+const RETIRED: &str =
+    "已停止导入 fairy.json v1。请选择新版原生包的 manifest.json，已安装的角色不受影响。";
 
 pub(super) fn valid_name(name: &str) -> bool {
     name.chars().any(|c| !c.is_whitespace() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
@@ -154,10 +156,10 @@ pub(super) fn load(kind: Kind, path: &Path) -> Result<PackSpec, String> {
             media::scan(root)?;
             match path.file_name().and_then(|s| s.to_str()) {
                 Some("manifest.json") => manifest_entry(root, &mut pack)?,
-                Some("fairy.json") => native::load(root, &mut pack)?,
+                Some("fairy.json") => return Err(RETIRED.into()),
                 Some("character.json") => crosspet::load(root, &mut pack)?,
                 Some("pets.json") => indexed(root, &mut pack)?,
-                _ => return Err("请选择 manifest.json 或受支持的旧包入口。".into()),
+                _ => return Err("请选择 manifest.json 或受支持的第三方角色文件。".into()),
             }
         }
         Kind::Native | Kind::Folder => {
@@ -167,8 +169,6 @@ pub(super) fn load(kind: Kind, path: &Path) -> Result<PackSpec, String> {
             media::scan(path)?;
             if optional(path, "manifest.json")? {
                 manifest_entry(path, &mut pack)?;
-            } else if optional(path, "fairy.json")? {
-                native::load(path, &mut pack)?;
             } else if optional(path, "character.json")? {
                 crosspet::load(path, &mut pack)?;
             } else if optional(path, "pets.json")? {

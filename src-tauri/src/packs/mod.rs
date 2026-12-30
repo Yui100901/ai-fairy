@@ -211,7 +211,7 @@ pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Pr
                 .blocking_pick_file(),
             Kind::Folder => picker.blocking_pick_folder(),
             Kind::Native => picker
-                .add_filter("AI Fairy · manifest.json / fairy.json", &["json"])
+                .add_filter("AI Fairy · manifest.json", &["json"])
                 .blocking_pick_file(),
             Kind::Dsh => picker
                 .add_filter("dsh-pet · *-config.json", &["json"])
