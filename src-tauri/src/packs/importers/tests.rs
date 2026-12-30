@@ -7,15 +7,23 @@ use tempfile::tempdir;
 
 fn base() -> Value {
     json!({
-        "schemaVersion":1, "name":"小狐", "author":"Demo", "license":"MIT",
+        "schemaVersion":2, "name":"小狐", "author":"Demo", "license":"MIT",
         "assets":{"rest":{"type":"image","src":"idle.png"}},
         "actions":{"idle":["rest"]}
     })
 }
 
 fn read(root: &Path, manifest: &Value) -> Result<PackSpec, String> {
-    let path = root.join("fairy.json");
-    fs::write(&path, manifest.to_string()).unwrap();
+    let path = root.join("manifest.json");
+    let mut appearance = manifest.clone();
+    let mut main = json!({"format":"ai-fairy","appearance":"appearance.json"});
+    for field in ["name", "schemaVersion", "author", "license", "attribution"] {
+        if let Some(v) = appearance.as_object_mut().unwrap().remove(field) {
+            main[field] = v;
+        }
+    }
+    fs::write(root.join("appearance.json"), appearance.to_string()).unwrap();
+    fs::write(&path, main.to_string()).unwrap();
     load(Kind::Native, &path)
 }
 
@@ -34,7 +42,7 @@ fn mixed_pool_preserves_first_occurrence_and_only_keeps_used_assets() {
         fs::write(root.join("媒体").join(file), []).unwrap();
     }
     let manifest = json!({
-        "schemaVersion":1, "name":"星\n龙", "author":"A", "license":"MIT", "attribution":"B",
+        "schemaVersion":2, "name":"星龙", "author":"A", "license":"MIT", "attribution":"B",
         "poster":"idle.png",
         "regions":[{"id":"head","x":0.2,"y":0.05,"width":0.6,"height":0.45}],
         "assets":{
@@ -77,6 +85,9 @@ fn native_precedes_crosspet_and_never_falls_through_invalid_json() {
     )
     .unwrap();
     fs::write(root.join("idle.webp"), []).unwrap();
+    let old = root.join("fairy.json");
+    fs::write(&old, "ignored").unwrap();
+    assert_eq!(load(Kind::Native, &old).err().unwrap(), RETIRED);
     assert_eq!(load(Kind::Folder, root).unwrap().actions["idle"], ["idle"]);
     read(root, &base()).unwrap();
     assert_eq!(load(Kind::Folder, root).unwrap().actions["idle"], ["rest"]);
@@ -86,7 +97,7 @@ fn native_precedes_crosspet_and_never_falls_through_invalid_json() {
             .actions["idle"],
         ["idle"]
     );
-    let path = root.join("fairy.json");
+    let path = root.join("manifest.json");
     for invalid in [
         r#"{"schemaVersion":1,"schemaVersion":1}"#,
         r#"{"assets":{"a":0,"\u0061":1}}"#,
@@ -95,7 +106,7 @@ fn native_precedes_crosspet_and_never_falls_through_invalid_json() {
         r#"{/*comment*/"name":"test"}"#,
     ] {
         fs::write(&path, invalid).unwrap();
-        assert!(metadata(root, "fairy.json").is_err());
+        assert!(metadata(root, "manifest.json").is_err());
         assert!(load(Kind::Folder, root).is_err());
     }
     fs::File::create(&path)
@@ -109,7 +120,7 @@ fn native_precedes_crosspet_and_never_falls_through_invalid_json() {
 fn closed_native_schema_rejects_unknown_fields_unsafe_text_and_invalid_regions() {
     let tmp = image_pack();
     for patch in [
-        json!({"schemaVersion":2}),
+        json!({"schemaVersion":1}),
         json!({"schemaVersion":1.0}),
         json!({"name":" "}),
         json!({"author":"x".repeat(97)}),
@@ -213,4 +224,15 @@ fn source_budget_counts_distinct_media_once_including_posters_and_sound() {
     fs::write(root.join("one.webm"), [1]).unwrap();
     value["assets"]["rest"]["audio"] = json!("one.webm");
     assert!(read(root, &value).is_err());
+}
+
+#[test]
+fn retired_entry_never_installs_or_modifies_old_sources() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let old = root.join("fairy.json");
+    fs::write(&old, "unchanged").unwrap();
+    assert_eq!(load(Kind::Native, &old).err().unwrap(), RETIRED);
+    assert_eq!(load(Kind::Folder, root).err().unwrap(), RETIRED);
+    assert_eq!(fs::read_to_string(old).unwrap(), "unchanged");
 }

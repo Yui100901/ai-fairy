@@ -36,7 +36,7 @@
 
 ## 导入转换
 
-旧版 `fairy.json` 与相邻的 `fairy.lines.json`、第三方包只在导入时转换。直接选中某个入口只处理该来源。带原生标记的 `manifest.json` 无效时会报告原因，不会尝试使用附近的其他角色。
+旧版角色入口 `fairy.json` 已停用，不再自动拼接相邻台词。已安装的形象仍可用。第三方包在导入时转换。直接选中某个入口只处理该来源。带原生标记的 `manifest.json` 无效时会报告原因，不会尝试使用附近的其他角色。
 
 - [格式对照和完整示例](pack-format.md)列出各格式的识别条件、字段、回退表和媒体限制。[视频包说明](video-packs.md)单列 dsh-pet 的动作映射与平台差异。
 - CrossPet 固定文件中 `reset`、`sleeping`、`surprised`、`dragged`、`hum` 分别映射为 `restored`、`sleep`、`touched`、`dragging`、`playing`。不执行脚本或导入软件绑定。

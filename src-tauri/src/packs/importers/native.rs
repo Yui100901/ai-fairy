@@ -1,6 +1,6 @@
-//! Legacy entry conversion and the appearance reader shared by both formats.
+//! Appearance modules and explicit standalone line imports.
 use super::super::lines;
-use super::{info, metadata, text, Media, PackSpec, Region, Sheet, Source, LIMIT};
+use super::{metadata, Media, PackSpec, Region, Sheet, Source, LIMIT};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::path::Path;
@@ -124,48 +124,6 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-pub(super) fn load(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
-    let mut data = metadata(root, "fairy.json")?;
-    if data["schemaVersion"].as_u64() != Some(1) {
-        return Err("仅支持 schemaVersion 为整数 1 的 fairy.json。".into());
-    }
-    if !only(
-        &data,
-        &[
-            "schemaVersion",
-            "name",
-            "author",
-            "license",
-            "attribution",
-            "poster",
-            "regions",
-            "assets",
-            "actions",
-        ],
-    ) {
-        return Err("fairy.json 包含未声明的字段。".into());
-    }
-    if data["name"].as_str().is_none_or(|s| text(s).is_empty()) {
-        return Err("请填写角色名称。".into());
-    }
-    for key in ["name", "author", "license", "attribution"] {
-        if let Some(value) = data.get(key) {
-            let s = value.as_str().ok_or("角色名称与署名须为文本。")?;
-            if s.chars().filter(|c| !c.is_control()).count() > 96 {
-                return Err("角色名称及各署名字段最多支持 96 个字符。".into());
-            }
-        }
-    }
-    info(pack, &data);
-    pack.appearance_file = "fairy.json".into();
-    pack.lines_file = OLD_BOOK.into();
-    let used = appearance(root, &mut data, pack)?;
-    if super::optional(root, OLD_BOOK)? {
-        pack.lines = Some(old_book(root, used)?);
-    }
-    Ok(())
 }
 
 pub(super) const OLD_BOOK: &str = "fairy.lines.json";

@@ -295,17 +295,22 @@ fn marked_manifest_wins_and_broken_input_never_downgrades_to_a_neighbor() {
     }
     fs::write(root.join("manifest.json"), "{").unwrap();
     assert!(store.stage(root, Kind::Folder).is_err());
-    let legacy = store.stage(&root.join("fairy.json"), Kind::Native).unwrap();
-    assert_eq!(legacy.info.display_name, "旧入口");
-    let id = &legacy.info.pack_id;
-    store.finish(id, true).unwrap();
+    let legacy = root.join("fairy.json");
+    let original = fs::read(&legacy).unwrap();
+    for input in [&legacy, &root.join("fairy.lines.json")] {
+        assert!(store.stage(input, Kind::Native).is_err());
+    }
+    fs::remove_file(root.join("manifest.json")).unwrap();
+    assert!(store
+        .stage(root, Kind::Folder)
+        .err()
+        .unwrap()
+        .contains("manifest.json"));
+    assert_eq!(fs::read(&legacy).unwrap(), original);
     let independent = store
         .import_library(&root.join("fairy.lines.json"))
         .unwrap();
     assert_eq!(serde_json::to_value(independent).unwrap()["name"], "问候");
-    drop(src);
-    assert!(store.line_matches(id, "greet", "你好", true));
-    assert_eq!(export::roundtrip(&store, id)["lines"], "lines.json");
 }
 
 #[test]

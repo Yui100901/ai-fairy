@@ -144,7 +144,7 @@ export function migrationDocument() {
     '运行 `pnpm check:actions` 检查本文和当前目录。命令验证规范标识、入口、替代、角色槽位、分段和节拍。快捷玩法及剧目既能读取迁移前的字面量清单，也能读取迁移后的 JSON 目录。`pnpm check` 会在前端测试前运行该命令。',
     '运行 `node scripts/action-migration-check.mjs --write` 重新生成本文。含原始提交的完整仓库可运行 `node scripts/read-action-baseline.mts` 逐项核对归档。仅在重建测试数据时追加 `--write`。浅克隆只需已提交的数据即可测试。',
     '## 回滚演练',
-    '参考[野餐点心示例](action-catalog.md#用同一份配置核对小屋和桌面)及[三种档案的原生用例](../src-tauri/src/packs/catalog/shelf/patch/tests/picnic.rs)，分别准备干净档案和已有 v1、v2 测试档案。每轮只用 1 至 3 只精灵。记录候选提交、通过数、检查链接、跳过项和原因，手动 macOS 打包单列。',
+    '参考[野餐点心示例](action-catalog.md#用同一份配置核对小屋和桌面)及[档案升级的原生用例](../src-tauri/src/packs/catalog/shelf/patch/tests/picnic.rs)，分别准备干净档案和已有 v2、v3 测试档案。每轮只用 1 至 3 只精灵。记录候选提交、通过数、检查链接、跳过项和原因，手动 macOS 打包单列。',
     '1. 导入自制角色包。比对原目录摘要，确认旧素材和旧键可读。记录实例位置、服务授权和伙伴关系。\n' +
     '2. 绑定单宠动作和双宠组合，发布前检查依赖。记录来源、动作 ID、修订号、绑定、角色和替代原因，保留上一份已验证的快照。\n' +
     '3. 在小屋静音预演，然后仅为指定实例启用规则。触发同一事件，确认只抽取一次并只结算一次。停用后重启，核对规则保持关闭。\n' +

@@ -1,5 +1,5 @@
 //! Use the public author example unchanged. A "legacy" profile is a current
-//! profile already wearing an imported v1/v2 source, never a private cache.
+//! profile already wearing an imported v2 source, never a private cache.
 use super::*;
 use crate::{core::Position, packs::Kind};
 use ai_fairy::timeline::preview::{project, Material};
@@ -32,18 +32,11 @@ fn install(packs: &Packs, version: u8) -> (String, String) {
         let mut look: Value =
             serde_json::from_slice(&fs::read(kit.join("2d/appearance.json")).unwrap()).unwrap();
         look["actions"]["playing"] = json!(["cookie"]);
-        if version == 1 {
-            look["schemaVersion"] = json!(1);
-            look["name"] = json!("旧形象");
-            fs::write(root.join("fairy.json"), look.to_string()).unwrap();
-            root.join("fairy.json")
-        } else {
-            fs::write(root.join("appearance.json"), look.to_string()).unwrap();
-            fs::write(root.join("manifest.json"), json!({
+        fs::write(root.join("appearance.json"), look.to_string()).unwrap();
+        fs::write(root.join("manifest.json"), json!({
                 "schemaVersion":2, "format":"ai-fairy", "name":"旧形象", "appearance":"appearance.json"
             }).to_string()).unwrap();
-            root.join("manifest.json")
-        }
+        root.join("manifest.json")
     };
     let original = fs::read(&document).unwrap();
     let id = packs.stage(root, Kind::Folder).unwrap().info.pack_id;
@@ -246,11 +239,6 @@ fn lifecycle(version: u8) {
 #[test]
 fn picnic_on_a_fresh_profile() {
     lifecycle(3)
-}
-
-#[test]
-fn picnic_on_a_reopened_v1_import() {
-    lifecycle(1)
 }
 
 #[test]

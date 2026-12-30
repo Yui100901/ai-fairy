@@ -257,7 +257,7 @@ AboutMe 用动画 ID 精确匹配动作表里的中文别名，可带 `点击回
 
 ## 导入转换
 
-旧的 [fairy.json v1](fairy.schema.json) 和相邻可选 `fairy.lines.json` 只作为导入来源。旧台词库也可独立导入。其他输入进入同一安装流程，导出均使用本指南的主清单。源文件不会被改写。
+停止导入旧原生 `fairy.json` v1。请选择 `manifest.json`，或请作者提供新版角色包。不会自动读取相邻的 `fairy.lines.json`，仍可从独立台词库入口选取该文件。已安装的形象、绑定与台词不受影响。其他输入进入同一安装流程，导出均使用本指南的主清单。源文件不会被改写。
 
 | 输入 | 适合的场景 | AI Fairy 的处理 |
 | --- | --- | --- |
@@ -266,7 +266,7 @@ AboutMe 用动画 ID 精确匹配动作表里的中文别名，可带 `点击回
 | [AboutMe](https://github.com/hunmer/aboutme-pets) | 已有分帧参数、分类和热区的精灵图 | 读取 `manifest.json`，合并可选 `actions.json`。优先匹配待机与移动字段，再按名称和分类映射。同一动作按清单顺序保留候选，重复动画编号取首次出现 |
 | [dsh-pet](https://github.com/PC2005-cloud/dsh-pet/blob/main/CONFIG.md) | 透明视频，按状态或事件切换候选 | 导入同前缀的配置和动画目录，保留多个视频候选和可用海报。[事件映射表](video-packs.md)列出具体档位 |
 
-目录优先检查 `manifest.json`。带原生标记时严格按当前格式读取，错误会阻止导入。没有原生标记、含 `animations` 的同名清单按 AboutMe 解析。目录没有主清单才依次尝试 `fairy.json`、`character.json`、`pets.json` 和单一 `*-config.json`。直接选取旧入口只转换所选内容。AboutMe 单角色索引自动定位子目录，多角色索引会提示选择具体子目录。多个视频配置共存时通过“选择视频配置”指定。运行 `node scripts/generate-test-pack.mjs --aboutme` 可生成 AboutMe 样本。
+目录优先检查 `manifest.json`。带原生标记时严格按当前格式读取，错误会阻止导入。没有原生标记、含 `animations` 的同名清单按 AboutMe 解析。目录没有主清单才依次尝试 `character.json`、`pets.json` 和单一 `*-config.json`。直接选取旧主清单会提示更换文件，不会自动导入相邻角色。AboutMe 单角色索引自动定位子目录，多角色索引会提示选择具体子目录。多个视频配置共存时通过“选择视频配置”指定。运行 `node scripts/generate-test-pack.mjs --aboutme` 可生成 AboutMe 样本。
 
 ## 常见错误与验证
 

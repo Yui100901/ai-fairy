@@ -13,11 +13,14 @@ fn native_mixed_pool_survives_removal_of_originals_and_preserves_audio_boundarie
     image(&root.join("first.png"), 4, 13);
     image(&root.join("still.png"), 2, 17);
     image(&root.join("global.png"), 2, 29);
-    let fairy = root.join("fairy.json");
+    let fairy = root.join("manifest.json");
+    fs::write(&fairy,json!({
+      "format":"ai-fairy","schemaVersion":2,"name":"小云","author":"云","license":"示例","attribution":"原创",
+      "appearance":"appearance.json"
+    }).to_string()).unwrap();
     fs::write(
-        &fairy,
+        root.join("appearance.json"),
         json!({
-            "schemaVersion":1,"name":"小云","author":"云","license":"示例","attribution":"原创",
             "poster":"global.png",
             "regions":[{"id":"body","x":0,"y":0.1,"width":1,"height":0.8}],
             "assets":{
