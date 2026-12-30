@@ -1,3 +1,4 @@
+import { useReplyFrame } from './replyFrame'
 import { openChannel } from '../runtime/channel'
 import { useLife } from '../social/useLife'
 import { useFrameMeter } from '../appearance/frameMeter'
@@ -136,7 +137,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const stroking = kind === 'pat' || kind === 'tickle'
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const pins = usePublishedPins(visual, host, menu, occupied || failed || error)
-  const custom = pins.frame
+  const replyReserved = useRef(false)
+  const reply = useReplyFrame(visual, !host || menu || occupied || !!pins.frame || failed || error ||
+    (kind !== 'idle' && kind !== 'chat'), replyReserved)
+  const custom = pins.frame ?? reply
   const cue = usePaperCue(pet.id, menu || !!custom || hidden || (!stroking && kind !== 'idle'))
   const companionBusy = useRef(true)
   const live = useWindowReaction(visual, !host || menu || !!custom || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
@@ -168,12 +172,13 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [stroking, attention.caress, handFree, activity.play])
 
   useLayoutEffect(() => {
+    replyReserved.current = life.reserved || !!line || !!scene || !!origin.current || !!cue
     companionBusy.current = life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
   const toy = custom ?? line
   const frames = members.map(({ size }, index) => {
     if (custom && (!free || custom.member === index)) {
-      return { size, pose: actionPose(custom.action), action: custom.action, sourceId: custom.sourceId, round: custom.round }
+      return { size, pose: actionPose(custom.action), action: custom.action, sourceId: custom.sourceId, round: custom.round, gaze: reply?.gaze }
     }
     if (line && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }

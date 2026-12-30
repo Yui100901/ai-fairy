@@ -156,6 +156,7 @@ pub struct Access {
 
 pub enum Event {
     Text(String),
+    Staged { text: String, frame: String },
     Done,
 }
 
@@ -457,6 +458,11 @@ impl Sessions {
                     match event {
                         Event::Done if answer.trim().is_empty() => return Err(Fault::Invalid),
                         Event::Done => return Ok(()),
+                        Event::Staged { text, frame } => {
+                            if answer.len() + text.len() > 256 * 1024 { return Err(Fault::Invalid); }
+                            answer.push_str(&text);
+                            turn.deliver(|| emit(frame))?;
+                        }
                         Event::Text(part) => {
                             if part.is_empty() || answer.len()+part.len()>256*1024 { return Err(Fault::Invalid); }
                             answer.push_str(&part);

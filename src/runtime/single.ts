@@ -87,9 +87,10 @@ function track(item: CatalogItem) {
 
 export type SingleResolver = (pet: Visual, sourceId: string, id: ActionId) => Promise<ActionId | undefined>
 const standard = new Set(Object.values(LEGACY_ACTION_ALIASES).filter(id => id.startsWith('core:')))
-export const resolveSingle: SingleResolver = async (pet, sourceId, id) => {
+export async function resolveSingle(pet: Visual, sourceId: string, id: ActionId, revision?: number) {
   if (!pet.packId) return standard.has(id) ? id : undefined
   const plan = await resolveAction(pet.packId, id, { petId: pet.id, sourceId })
+  if (revision != null && plan.catalogRevision !== revision) return
   const mode = displayOrder(plan, pet.packId, pet.modelSettings ?? undefined)[0]
   if (mode === '3d' && plan.model && plan.modelBinding) {
     const actual = modelChoices(plan.model, plan.modelBinding, pet.modelSettings ?? undefined)?.action

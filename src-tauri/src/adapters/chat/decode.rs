@@ -10,6 +10,7 @@ const RECORD: usize = 2 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Decoder {
+    pub(super) script: Option<super::stage::Script>,
     json: bool,
     total: usize,
     size: usize,
@@ -139,8 +140,16 @@ impl Decoder {
             if self.size > ANSWER {
                 return Err(Fault::Protocol);
             }
-            self.visible |= !text.trim().is_empty();
-            self.events.push_back(Event::Text(text.to_owned()));
+            if let Some(script) = &mut self.script {
+                if let Some(event) = script.push(text) {
+                    self.visible |=
+                        matches!(&event, Event::Staged { text, .. } if !text.trim().is_empty());
+                    self.events.push_back(event);
+                }
+            } else {
+                self.visible |= !text.trim().is_empty();
+                self.events.push_back(Event::Text(text.to_owned()));
+            }
         }
         Ok(())
     }

@@ -19,6 +19,7 @@ export interface ChatTarget {
 
 export interface ChatRequest extends ChatTarget {
   requestId: string
+  replyActions?: string[]
   previewId?: string
   omitMemory?: boolean
 }
