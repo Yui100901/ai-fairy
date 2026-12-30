@@ -20,7 +20,7 @@
 ```json
 {
   "format": "ai-fairy",
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "name": "M05",
   "appearance": "appearance.json"
 }
