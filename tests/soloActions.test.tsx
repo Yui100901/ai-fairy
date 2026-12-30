@@ -34,7 +34,7 @@ it('shares the recipient catalog across shortcuts, idle rules and lines with no 
   const state: Info = {
     manifest: readSolo(JSON.stringify(manifest)), hostVersion: 'test', key: 'a'.repeat(64),
     preferences: { scale: 1, muted: false, topmost: true, through: false },
-    status: 'fresh', copies: { extra: 2, mode: 'sync' }, shown: true, tray: false, canThrough: false,
+    status: 'fresh', copies: { extra: 2, mode: 'sync' }, shown: true, tray: false, canThrough: false, canTopmost: true,
   }
   const pet = profile(state)
   const catalog: SoloCatalog = {

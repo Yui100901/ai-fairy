@@ -124,6 +124,7 @@ pub struct Info {
     pub shown: bool,
     pub tray: bool,
     pub can_through: bool,
+    pub can_topmost: bool,
 }
 
 pub struct Session {
@@ -163,6 +164,7 @@ impl Session {
             shown: self.shown,
             tray: self.tray,
             can_through: self.can_through(),
+            can_topmost: !self.compatible,
         }
     }
     pub fn change(&mut self, change: Change) -> Result<(), &'static str> {
@@ -185,6 +187,7 @@ impl Session {
             Change::Through(true) if !self.can_through() => return Err("当前桌面不支持穿透"),
             Change::Through(value) => prefs.through = value,
             Change::Muted(value) => prefs.muted = value,
+            Change::Topmost(_) if self.compatible => return Err("兼容窗口不支持置顶"),
             Change::Topmost(value) => prefs.topmost = value,
             Change::Scale(value) => prefs.scale = value,
         }

@@ -37,6 +37,22 @@ fn offline_fixture_starts_with_one_owner_and_no_house_or_services() {
 }
 
 #[test]
+fn compatibility_windows_reject_topmost_changes_without_erasing_the_normal_choice() {
+    let (bundle, scope) = embedded().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = launch(&scope, dir.path());
+    assert!(host.info(&bundle.manifest).can_topmost);
+    host.change(Change::Topmost(true)).unwrap();
+    host.compatible = true;
+    assert!(!host.info(&bundle.manifest).can_topmost);
+    assert!(host.change(Change::Topmost(false)).is_err());
+    host.compatible = false;
+    assert!(host.prefs().topmost);
+    host.change(Change::Topmost(false)).unwrap();
+    assert!(!host.prefs().topmost);
+}
+
+#[test]
 fn unknown_windows_foreign_origins_and_cross_window_commands_are_denied() {
     for url in ["tauri://localhost/", "http://tauri.localhost/index.html"] {
         let url = tauri::Url::parse(url).unwrap();
