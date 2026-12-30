@@ -30,9 +30,14 @@ function painter(ctx: RenderContext, plan: Plan) {
   }
 }
 
-function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate): Player {
+function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, modelFailure: string): Player {
   const { current, audioReady } = ctx
-  const notice = (message: string) => ctx.notice([plan.reason, message].filter(Boolean).join(' '))
+  let displayed: 'poster' | '2d' | undefined
+  const notice = (message: string) => {
+    const source = displayed === 'poster' ? '已使用静态封面。' : displayed === '2d' ? '已使用二维形象。' : ''
+    const detail = [plan.reason, message].filter(Boolean).join(' ')
+    ctx.notice(modelFailure ? modelFailure + source + detail : detail)
+  }
   const { assetId, hasAudio } = asset
   const paint = painter(ctx, plan)
   let stopClock: (() => void) | undefined
@@ -57,7 +62,10 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
         if (!current()) break
         const bitmap = await decode(png)
         try {
-          if (current()) paint(bitmap, 1, 0, true)
+          if (current()) {
+            paint(bitmap, 1, 0, true)
+            displayed = id === null ? 'poster' : '2d'
+          }
           return true
         } finally {
           bitmap.close()
@@ -123,12 +131,15 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate):
         fallback: reason => void fallback(reason, started ? undefined : poster),
         paint: frame => {
           paint(frame, 1, 0, !started)
+          displayed = '2d'
+          if (!started && modelFailure) notice('')
           started = true
         },
       })
     } else if (asset.kind === 'strip' && asset.frameCount > 1 && !ctx.reduced) {
       stopMotion = playStrips(packId, asset, (bitmap, frames, frame) => {
         paint(bitmap, frames, frame)
+        displayed = '2d'
         beginAudio()
       }, () => void fallback('精灵图分片不可用。'), ctx.track, finished)
     } else if (await still()) {
@@ -197,11 +208,8 @@ export const packAdapter: Adapter = {
         if (!ctx.current()) return
         const visual = { ...ctx, ...latest }
         if (currentPlan.candidates.length) {
-          if (reason) {
-            visual.notice = message => ctx.notice(reason + '已使用二维形象。' + message)
-            visual.notice('')
-          }
-          player = play(visual, packId, currentPlan, choose(ctx, currentPlan))
+          if (reason) ctx.notice(reason)
+          player = play(visual, packId, currentPlan, choose(ctx, currentPlan), reason)
           player.listen?.(listening)
         } else if (currentPlan.posterAvailable) {
           void poster(visual, packId, currentPlan, reason + (currentPlan.reason ?? ''))
