@@ -9,7 +9,7 @@ const codes = new Map([
   ['codex:waitingOnApproval', 'c-wait'], ['codex:systemError', 'c-error'],
   ['codex:idle', 'c-idle'], ['codex:Stop', 'c-idle'],
   ['agy:PreInvocation', 'a-invoke'], ['agy:PreToolUse', 'a-tool'], ['agy:Stop', 'a-stop'],
-  ...['thinking', 'busy', 'waiting', 'done', 'failed'].map(value => [value, value] as const),
+  ...['thinking', 'busy', 'waiting', 'done', 'failed', 'testing', 'compacting', 'workspace', 'assisting'].map(value => [value, value] as const),
 ])
 
 export function mark([code, slot, event, ...extra]: string[]) {

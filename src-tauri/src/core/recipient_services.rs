@@ -359,14 +359,14 @@ async fn test_chat(
 #[tauri::command]
 async fn send_chat(
     window: WebviewWindow,
-    request: Request,
+    request: bridge::ChatInput,
     text: String,
     stream: Channel<String>,
     preview_id: Option<String>,
     omit_memory: Option<bool>,
 ) -> Result<(), Fault> {
     settings(&window).map_err(|_| Fault::Restricted)?;
-    if request.target.direct.is_none() || request.target.runtime.is_some() {
+    if request.request.target.direct.is_none() || request.request.target.runtime.is_some() {
         return Err(Fault::Restricted);
     }
     bridge::send_direct(window, request, text, stream, preview_id, omit_memory).await

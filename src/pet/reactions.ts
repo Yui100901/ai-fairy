@@ -1,5 +1,6 @@
 import { openChannel } from '../runtime/channel'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
+import { validCue, withCue, type VisualCue } from '../work/visual'
 import { workPoses, type WorkAction } from '../work/model'
 import type { ChatActivity } from '../panels/chat/ChatPanel'
 import type { Level, QuotaItem } from '../quota/api'
@@ -10,6 +11,7 @@ import type { Pose } from '../appearance/actions'
 type Action = 'buddy-cheer' | 'buddy-comfort' | 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {
   action: Action
+  workCue?: VisualCue
   invite?: boolean
   percent?: number
   item?: QuotaItem
@@ -32,7 +34,7 @@ const reactions: Record<Action, Feedback> = {
 
 export function describe(reaction: Reaction) {
   const { action, percent, item } = reaction
-  const play = reactions[action]
+  const play = withCue(reactions[action], reaction.workCue)
   const amount = percent != null && (action === 'urgent' || action === 'low')
     ? '额度还剩 ' + percent.toLocaleString(undefined, { maximumSignificantDigits: 8 }) + '%' : play.message
   const reset = action !== 'restored' && item?.resetAt && item.resetAt > Date.now()
@@ -109,7 +111,7 @@ export function useReactionDisplay(
       if (!live || (result && delivered.has(current))) return
       if (result) delivered.add(current)
       sent = true
-      bus.postMessage(work ? { id, revision, action } : { id, revision, action, percent })
+      bus.postMessage(work ? { id, revision, action, ...(current.workCue ? { cue: current.workCue } : {}) } : { id, revision, action, percent })
     }
     // Let a synchronously retired effect (including Strict Mode) disappear
     // before consuming its only terminal notification.
@@ -152,7 +154,8 @@ export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?:
         if (data.action.startsWith('buddy-') && companionBusy?.current) return
         const percent = Number.isFinite(data.percent) && data.percent >= 0 && data.percent <= 100
           ? data.percent : undefined
-        setCurrent({ action: data.action, percent })
+        const workCue = data.action.startsWith('work-') && validCue(data.cue) ? data.cue : undefined
+        setCurrent({ action: data.action, percent, workCue })
       }
     }
     const ready = readiness()

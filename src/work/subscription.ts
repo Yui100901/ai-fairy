@@ -1,7 +1,8 @@
 import { useLayoutEffect, useState } from 'react'
 import type { Builtin, PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
-import { WorkBoard, type Phase } from './model'
+import { WorkBoard, type Phase, type WorkInput, type WorkFeed } from './model'
+import { cueFor, readMapping, type VisualCue } from './visual'
 import { localSignal } from '../runtime/signals'
 
 interface Binding { petId: PetId; runtime: Builtin; generation: number }
@@ -11,22 +12,26 @@ export interface WorkApi {
   close: (code: string) => Promise<void>
 }
 
+export type Observe = (id: PetId, feed?: WorkFeed) => void
 interface SessionProps {
+  observe?: Observe
   pet: Pick<Profile, 'id' | 'runtime' | 'generation'>
   api?: WorkApi
-  change: (id: PetId, phase?: Phase, invite?: boolean) => void
-  register: (id: PetId, run: (task: number, phase: Phase) => void) => () => void
+  change: (id: PetId, phase?: Phase, invite?: boolean, cue?: VisualCue) => void
+  register: (id: PetId, run: (task: number, phase: WorkInput) => void) => () => void
 }
 
-export function useSubscription({ pet, api, change, register, enabled, failed }: SessionProps & { enabled: boolean; failed: () => void }) {
+export function useSubscription({ pet, api, change, register, enabled, failed, observe }: SessionProps & { enabled: boolean; failed: () => void }) {
   const { id, runtime, generation } = pet
   const [code, opened] = useState('')
   const [received, seen] = useState(false)
   const [phase, show] = useState<Phase>()
+  const [count, total] = useState(0)
 
   useLayoutEffect(() => {
     opened('')
     seen(false)
+    total(0)
     show(undefined)
     if (!enabled) return
     const board = new WorkBoard(Date.now())
@@ -42,7 +47,10 @@ export function useSubscription({ pet, api, change, register, enabled, failed }:
     function publish() {
       if (closed) return
       const now = Date.now()
-      const next = board.current(now)
+      const snap = board.snapshot(now)
+      const next = { phase: snap.phase, expires: snap.expires ?? Infinity }
+      total(snap.active)
+      observe?.(id, { ...snap, runtime, generation, source: api ? 'local' : 'simulation' })
       const terminal = next.phase === 'done' || next.phase === 'failed'
       if (active !== next.phase || terminal) signal.end(now)
       active = next.phase
@@ -51,7 +59,10 @@ export function useSubscription({ pet, api, change, register, enabled, failed }:
       // Use the original event time. A visible but late completion, a
       // simulation or an unmasked older result cannot invite another pet.
       const at = api && terminal && active ? board.takeResultAt(active, now) : undefined
-      if (at !== undefined && signal.instant(at, now)) change(id, active, true)
+      const invite = at !== undefined && !!signal.instant(at, now)
+      const cue = active ? cueFor(snap, readMapping(id)) : undefined
+      if (cue && !(cue.slot === 'single' && cue.atom === 'thinking')) change(id, active, invite, cue)
+      else if (invite) change(id, active, true)
       else change(id, active)
       window.clearTimeout(expiry)
       due = next.expires
@@ -73,6 +84,7 @@ export function useSubscription({ pet, api, change, register, enabled, failed }:
       document.removeEventListener('visibilitychange', resume)
       window.removeEventListener('focus', resume)
       window.removeEventListener('pageshow', resume)
+      observe?.(id)
       change(id)
       if (channel) void api?.close(channel).catch(() => {})
     }
@@ -99,6 +111,7 @@ export function useSubscription({ pet, api, change, register, enabled, failed }:
     document.addEventListener('visibilitychange', resume)
     window.addEventListener('focus', resume)
     window.addEventListener('pageshow', resume)
+    observe?.(id, { ...board.snapshot(Date.now()), runtime, generation, source: api ? 'local' : 'simulation' })
     if (api && runtime !== 'unbound') {
       void api.open({ petId: id, runtime, generation }).then(value => {
         if (closed) return api.close(value)
@@ -115,7 +128,7 @@ export function useSubscription({ pet, api, change, register, enabled, failed }:
       })
     }
     return stop
-  }, [id, runtime, generation, api, change, failed, register, enabled])
+  }, [id, runtime, generation, api, change, failed, register, enabled, observe])
 
-  return { code, received, phase }
+  return { code, received, phase, count }
 }

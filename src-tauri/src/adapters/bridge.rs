@@ -128,14 +128,26 @@ pub(super) async fn prepare(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatInput {
+    #[serde(flatten)]
+    pub request: Request,
+    pub reply_actions: Option<Vec<String>>,
+}
+
 pub(crate) async fn send_direct(
     window: WebviewWindow,
-    request: Request,
+    input: ChatInput,
     text: String,
     stream: Channel<String>,
     preview_id: Option<String>,
     omit_memory: Option<bool>,
 ) -> Result<(), Fault> {
+    let ChatInput {
+        request,
+        reply_actions,
+    } = input;
     let profiles = window.state::<Profiles>();
     let sessions = window.state::<Sessions>();
     let current = |t: &Target| profiles.matches_chat_target(t);
@@ -155,7 +167,7 @@ pub(crate) async fn send_direct(
                 preview_id,
                 omit_memory.unwrap_or(false),
             )?;
-            Ok(Direct::new(service, key, context))
+            Direct::new(service, key, context).with_actions(reply_actions)
         })
         .await
         .map_err(|_| Fault::Failed)?
@@ -169,16 +181,20 @@ pub(crate) async fn send_direct(
 pub(crate) async fn send_chat(
     window: WebviewWindow,
     processes: State<'_, Processes>,
-    request: Request,
+    request: ChatInput,
     text: String,
     stream: Channel<String>,
     preview_id: Option<String>,
     omit_memory: Option<bool>,
 ) -> Result<(), Fault> {
     main_only(window.label())?;
-    if request.target.direct.is_some() {
+    if request.request.target.direct.is_some() {
         return send_direct(window, request, text, stream, preview_id, omit_memory).await;
     }
+    if request.reply_actions.is_some() {
+        return Err(Fault::Restricted);
+    }
+    let request = request.request;
     let profiles = window.state::<Profiles>();
     let sessions = window.state::<Sessions>();
     let current = |t: &Target| profiles.matches_chat_target(t);

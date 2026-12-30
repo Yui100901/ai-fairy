@@ -1,3 +1,4 @@
+import type { VisualCue } from '../work/visual'
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useMemo, useState } from 'react'
 import { usePublishQuota } from '../panels/quota/petQuota'
@@ -56,10 +57,11 @@ const noop = () => {}
 
 export function useLinks(pet: Profile, live: Surface | undefined, shown: boolean) {
   const [effect, set] = useState<Reaction>()
-  const change = useCallback((_id: PetId, phase?: Phase, invite?: boolean) => {
+  const change = useCallback((_id: PetId, phase?: Phase, invite?: boolean, workCue?: VisualCue) => {
     set(old => {
-      const next: Reaction | undefined = phase ? { action: `work-${phase}` } : undefined
-      return !invite && old?.action === next?.action ? old : next
+      const next: Reaction | undefined = phase ? { action: `work-${phase}`, workCue } : undefined
+      return !invite && old?.action === next?.action && old?.workCue?.atom === workCue?.atom &&
+        old?.workCue?.slot === workCue?.slot ? old : next
     })
   }, [])
   const binding = live?.work

@@ -1,3 +1,4 @@
+import type { ReplyStage } from './ReplyStage'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { MemoryUse } from './memory/Review'
 import type { ChatApi, ChatRequest, ChatTarget } from './api'
@@ -63,7 +64,8 @@ export function tooLong(draft: string) {
 // One hook per binding, independent of which transcript is visible. Only the
 // active request may change a turn. Retire it before asynchronous cancellation.
 export function useConversation(binding: ChatTarget, api?: ChatApi,
-  revoked?: (runtime: Exclude<ChatTarget['runtime'], 'unbound'>, reason: 'signedOut' | 'stale') => void) {
+  revoked?: (runtime: Exclude<ChatTarget['runtime'], 'unbound'>, reason: 'signedOut' | 'stale') => void,
+  stage?: Pick<ReplyStage, 'begin' | 'cancel'>) {
   const [sessionId, setSessionId] = useState(uniqueId)
   const target = { ...binding, sessionId }
   const [draft, setDraft] = useState('')
@@ -99,6 +101,7 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
   }
 
   function stop() {
+    stage?.cancel()
     const task = running.current
     if (!task) return
     retire(task)
@@ -157,6 +160,7 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     const request = voice?.request ?? requestFor(target)
     if (memory?.previewId) request.previewId = memory.previewId
     if (memory?.omitMemory) request.omitMemory = true
+    const stream = stage?.begin(request)
     const task = { request, client: api, timeout: 0 }
     owner.current = api
     running.current = task
@@ -168,6 +172,7 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
 
     function fail(reason: unknown) {
       if (running.current !== task) return
+      stage?.cancel()
       retire(task)
       if (reason !== 'cancelled') connected.current = false
       if (reason === 'stale' || reason === 'signedOut') {
@@ -199,7 +204,13 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
       await api.send(request, text, delta => {
         if (running.current !== task || !delta) return
         refresh()
-        update(task, turn => ({ ...turn, reply: turn.reply + delta }))
+        try {
+          const part = stream ? stream.append(delta) : delta
+          if (part) update(task, turn => ({ ...turn, reply: turn.reply + part }))
+        } catch {
+          fail('protocol')
+          void task.client.cancel(request).catch(() => {})
+        }
       })
       if (running.current === task) { connected.current = true; retire(task) }
     } catch (reason) {

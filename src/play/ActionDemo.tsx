@@ -1,3 +1,5 @@
+import { readMapping, selectCue } from '../work/visual'
+import type { Phase, Detail } from '../work/model'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { Fairy } from '../appearance/Fairy'
 import { actionNames, type Action } from '../appearance/actions'
@@ -76,7 +78,7 @@ const edgePreview = [
   { action: 'happy', message: '缺少挥手片段时回退到开心' },
   { action: 'moving', message: '退出并恢复自由位置' },
 ]
-type Take = { edge?: boolean; action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction }
+type Take = { edge?: boolean; action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction; work?: { phase: Phase; count: number; detail?: Detail } }
 
 export function ActionDemo({ pets, selection, previews, paper, cues, effects, onHead,
   disabled, unavailable, reduced, preview, open, link, work }: Props) {
@@ -140,7 +142,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
     const c = e.controller
     if (!c) return null
     if (c.kind === 'work') return <WorkDemo key={e.key} pets={cast} demo={work} disabled={locked || playing || asleep}
-      rehearse={link.active ? undefined : phase => run(describe({ action: `work-${phase}` }))} />
+      rehearse={link.active ? undefined : (phase, count, detail) => run({ ...describe({ action: `work-${phase}` }), work: { phase, count, detail } })} />
     if (c.kind === 'toy') return <button key={e.key} type="button"
       disabled={locked || (playing && c.id !== 'sleep') || (asleep && c.id !== 'sleep' && c.id !== 'head')}
       onClick={() => basic(c.id)}>{c.id === 'sleep' && asleep ? '叫醒' : e.label}</button>
@@ -195,7 +197,10 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         const muted = !pet.alerts && (state.reaction === 'low' || state.reaction === 'restored')
         const effect = effects[pet.id]
         const pass = paper.cue(pet.id)
-        const role = take?.edge ? edgePreview[phase] : take?.partner && pet === cast[1] ? describe(take.partner) : take
+        const role = take?.edge ? edgePreview[phase] : take?.work ? describe({
+          action: `work-${take.work.phase}`,
+          workCue: selectCue(take.work.phase, take.work.count, take.work.detail, readMapping(pet.id)),
+        }) : take?.partner && pet === cast[1] ? describe(take.partner) : take
         const cue = pass ? { action: 'playing', message: pass } : role ?? cues[pet.id] ??
           (!state.sleeping && !state.reaction && effect ? describe(effect) : undefined)
         const action = cue?.action ?? (muted ? 'idle' : state.reaction === 'pet' ? 'touched' : state.reaction)

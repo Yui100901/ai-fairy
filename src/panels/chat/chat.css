@@ -171,3 +171,11 @@
 .remember-fact label { display: block; margin: 6px 0; }
 .remember-fact input:not([type=checkbox]), .remember-fact textarea { width: 100%; padding: 6px; font: inherit; background: white; border: 1px solid #cfd9e5; border-radius: 8px; }
 .chat-facts { font-size: 12px; margin: 6px 0; color: #516884; }
+.reply-stage { display: flex; align-items: flex-start; padding: 3px 20px; gap: 10px; font-size: 13px; }
+.reply-stage details { flex: 1; max-height: min(22vh, 180px); overflow-y: auto; line-height: 1.8; }
+.reply-stage summary, .reply-stage button { color: var(--accent); cursor: pointer; }
+.reply-stage p { margin: 3px 0; color: #5d6c80; }
+.reply-stage-pet { position: relative; }
+.reply-stage-pet b { position: absolute; bottom: 0; right: 0; }
+.reply-option { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.reply-option small { color: #5d6c80; }

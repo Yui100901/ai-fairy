@@ -14,6 +14,10 @@ enum Kind {
     Begin,
     Thinking,
     Busy,
+    Testing,
+    Compacting,
+    Workspace,
+    Assisting,
     Waiting,
     Done,
     Failed,
@@ -55,6 +59,10 @@ fn parse(name: &str, runtime: Runtime) -> Option<Signal> {
         (Runtime::Codex, "c-idle") | (Runtime::Antigravity, "a-stop") => Kind::End,
         (_, "thinking") => Kind::Thinking,
         (_, "busy") => Kind::Busy,
+        (_, "testing") => Kind::Testing,
+        (_, "compacting") => Kind::Compacting,
+        (_, "workspace") => Kind::Workspace,
+        (_, "assisting") => Kind::Assisting,
         (_, "waiting") => Kind::Waiting,
         (_, "done") => Kind::Done,
         (_, "failed") => Kind::Failed,
@@ -423,5 +431,19 @@ mod tests {
             assert_eq!(parse(&file, Runtime::Antigravity).unwrap().kind, kind);
             assert!(parse(&file, Runtime::Codex).is_none());
         }
+    }
+
+    #[test]
+    fn details_require_explicit_codes() {
+        for (name, kind) in [
+            ("testing", Kind::Testing),
+            ("compacting", Kind::Compacting),
+            ("workspace", Kind::Workspace),
+            ("assisting", Kind::Assisting),
+        ] {
+            let file = format!("17.1800000000123.{name}.fairy");
+            assert_eq!(parse(&file, Runtime::Codex).unwrap().kind, kind);
+        }
+        assert!(parse("17.1800000000123.shell.fairy", Runtime::Codex).is_none());
     }
 }

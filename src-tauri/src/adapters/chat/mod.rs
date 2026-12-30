@@ -1,6 +1,7 @@
 //! A fresh text-only Chat Completions connection per turn. Only a native
 //! resolved Service enters this module. No cookies, redirects, proxies, or retry.
 mod decode;
+mod stage;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -28,6 +29,7 @@ pub(super) struct Direct {
     secret: Option<String>,
     context: Context,
     probe: bool,
+    directions: Option<String>,
     response: Option<Response>,
     decoder: Decoder,
     deadline: Instant,
@@ -40,10 +42,19 @@ impl Direct {
             secret,
             context,
             probe: false,
+            directions: None,
             response: None,
             decoder: Decoder::default(),
             deadline: Instant::now(),
         }
+    }
+
+    pub(super) fn with_actions(mut self, labels: Option<Vec<String>>) -> Result<Self, Fault> {
+        if let Some(names) = labels {
+            self.directions = Some(stage::instruction(&names)?);
+            self.decoder.script = Some(stage::Script::new(names.len()));
+        }
+        Ok(self)
     }
 
     fn messages(&self, history: &[Exchange], text: &str) -> Vec<Value> {
@@ -54,10 +65,19 @@ impl Direct {
         if !self.context.persona.is_empty() {
             messages.push(json!({"role":"system","content":self.context.persona}));
         }
+        if let Some(hint) = &self.directions {
+            messages.push(json!({"role":"system","content":hint}));
+        }
         // Local character budget, not an assertion about any model's tokenizer.
         // Preserve the question, response reserve and facts over old exchanges.
         let mut budget = 32_000_usize.saturating_sub(
             RULES.chars().count()
+                + self
+                    .directions
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .count()
                 + self.context.persona.chars().count()
                 + text.chars().count()
                 + self.service.max_tokens.unwrap_or(1024) as usize,

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { replyStream } from '../panels/chat/directions'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defaults, type Profile } from '../profiles/model'
@@ -524,4 +525,41 @@ it('does not upgrade missing original audio to a paid request in a recipient', a
   expect(load).not.toHaveBeenCalled()
   await act(async () => { result.current.line(pet, libraryId, sentence, load) })
   expect(api.synthesize).toHaveBeenCalledOnce()
+})
+
+it('uses actual utterance boundaries once, with no callbacks after stop or remote retry on failure', async () => {
+  const { api, speak, contexts } = audio()
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  const play = vi.fn()
+  const clear = vi.fn()
+  const make = () => {
+    const stream = replyStream(2, true, play, clear)
+    stream.append(JSON.stringify({ seq: 1, text: turn.reply, anchors: [[0, 1], [2, 0], [4, 1]] }))
+    stream.visible(turn.reply.length)
+    return stream.speech
+  }
+  act(() => result.current.read(localPet, turn, make()))
+  expect(play).not.toHaveBeenCalled()
+  const utterance = speak.mock.calls[0]![0]
+  expect(utterance.text).toBe(turn.reply)
+  const boundary = utterance.onboundary!.bind(utterance)
+  act(() => {
+    utterance.onstart!({} as SpeechSynthesisEvent)
+    boundary({ charIndex: 3 } as SpeechSynthesisEvent)
+    boundary({ charIndex: 2 } as SpeechSynthesisEvent)
+    result.current.stop()
+    boundary({ charIndex: 4 } as SpeechSynthesisEvent)
+  })
+  expect(clear).toHaveBeenCalledOnce()
+  expect(play.mock.calls).toEqual([[1], [0]])
+  await act(async () => result.current.read(remotePet, turn, make()))
+  expect(api.synthesize.mock.calls[0]![0].text).toBe(turn.reply)
+  expect(play.mock.calls).toEqual([[1], [0], [1]])
+  act(() => contexts[0]!.source.onended!())
+  expect(clear).toHaveBeenCalledTimes(2)
+  api.synthesize.mockRejectedValueOnce('ttsAudio')
+  await act(async () => result.current.read(remotePet, turn, make()))
+  expect(api.synthesize).toHaveBeenCalledTimes(2)
+  expect(clear).toHaveBeenCalledTimes(3)
+  expect(play).toHaveBeenCalledTimes(3)
 })
