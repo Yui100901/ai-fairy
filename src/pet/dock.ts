@@ -33,10 +33,19 @@ export function readDock(raw: string | null): Preference {
   } catch { return defaults }
 }
 
+const dockKey = (id: string) => 'ai-fairy:dock:v1:' + id
+
+// Explicit defaults also forget snap and side. Ordinary recall preserves them.
+export function resetDockSettings(id: string) {
+  const key = dockKey(id)
+  localStorage.removeItem(key)
+  window.dispatchEvent(new Event(key))
+}
+
 // Machine-local placement deliberately lives outside profile/export data.
 // Read fresh on each write so a settings edit can't lose the saved return point.
 export function useDockSettings(id: string) {
-  const key = 'ai-fairy:dock:v1:' + id
+  const key = dockKey(id)
   const subscribe = useCallback((notify: () => void) => {
     const changed = (event: StorageEvent) => { if (!event.key || event.key === key) notify() }
     window.addEventListener('storage', changed)
