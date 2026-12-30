@@ -1,3 +1,4 @@
+import { resetDockSettings } from '../pet/dock'
 import { DockSettings } from '../pet/DockSettings'
 import { useDiary } from '../calendar/runtime'
 import { CalendarPanel } from '../calendar/Calendar'
@@ -28,6 +29,11 @@ export function Settings({ state }: { state: Info }) {
     finally { setWaiting(false) }
   }
   const set = (value: Change) => void run(() => change(value))
+  async function restoreDefaults() {
+    await change({ restore: 'defaults' })
+    try { resetDockSettings(pet.id) }
+    catch { setError('其他桌面设置已恢复，但无法恢复屏幕边缘设置，请重试。') }
+  }
   function commitScale() {
     if (draftScale !== undefined && draftScale / 100 !== prefs.scale) set({ scale: draftScale / 100 })
     preview(undefined)
@@ -62,7 +68,7 @@ export function Settings({ state }: { state: Info }) {
         onChange={e => set({ through: e.target.checked })} />鼠标穿透</label>
       {prefs.through && <p>通过托盘的“找回精灵并解除穿透”恢复点击。</p>}
     </fieldset>
-    <DockSettings id={'pet-' + manifest.release} solo />
+    <DockSettings id={pet.id} solo />
     <fieldset disabled={waiting}>
       <legend>临时分身</legend>
       <div className="solo-switch" role="group" aria-label="分身数量">
@@ -93,7 +99,7 @@ export function Settings({ state }: { state: Info }) {
         <button onClick={() => setConfirm(false)}>取消</button>
         <button disabled={waiting || unavailable} onClick={() => {
           setConfirm(false)
-          set({ restore: 'defaults' })
+          void run(restoreDefaults)
         }}>确认恢复本只默认值</button>
       </div> : <button disabled={waiting || unavailable} onClick={() => setConfirm(true)}>恢复默认值</button>}
     </details>

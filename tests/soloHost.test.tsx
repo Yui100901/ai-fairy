@@ -21,7 +21,7 @@ function fixture(): Info {
   }
 }
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
 
 it('shows effective topmost state in a compatibility window without changing the saved choice', async () => {
   const state = fixture()
@@ -96,6 +96,56 @@ it.each(['sync', 'free'] as const)('uses one owner for two or three members in %
     expect(document.querySelectorAll('.fairy-toy')).toHaveLength(mode === 'sync' ? extra + 1 : 1)
   }
   expect(invoke.mock.calls.filter(([cmd]) => /chat|audio|tts|voice|quota|follow/i.test(cmd))).toHaveLength(0)
+})
+
+const dockKey = 'ai-fairy:dock:v1:' + profile(fixture()).id
+const customDock = JSON.stringify({
+  mode: 'peek', side: 'right', snap: 'edge',
+  free: { monitor: 'screen', x: 0.3, y: 0.5 },
+  position: { right: true, point: { monitor: 'screen', x: 1, y: 0.5 } },
+})
+
+async function resetDefaults() {
+  fireEvent.click(screen.getByText('恢复默认值'))
+  await act(async () => { fireEvent.click(screen.getByText('确认恢复本只默认值')) })
+}
+
+it('restores the current companion’s dock choices only on explicit confirmation', async () => {
+  localStorage.setItem(dockKey, customDock)
+  localStorage.setItem(dockKey + '-other', customDock)
+  render(<Settings state={fixture()} />)
+  const choices = () => ['驻留方式', '驻留侧边', '慢拖到外沿'].map(label =>
+    (screen.getByLabelText(label) as HTMLSelectElement).value)
+  expect(choices()).toEqual(['peek', 'right', 'edge'])
+  fireEvent.click(screen.getByText('恢复默认值'))
+  fireEvent.click(screen.getByText('取消'))
+  await act(async () => { fireEvent.click(screen.getByText('找回并重置位置')) })
+  expect(localStorage.getItem(dockKey)).toBe(customDock)
+  await resetDefaults()
+  expect(choices()).toEqual(['free', 'auto', 'free'])
+  expect(localStorage.getItem(dockKey)).toBeNull()
+  expect(localStorage.getItem(dockKey + '-other')).toBe(customDock)
+})
+
+it('keeps dock preferences when restoring the native defaults fails', async () => {
+  localStorage.setItem(dockKey, customDock)
+  render(<Settings state={fixture()} />)
+  invoke.mockRejectedValueOnce('保存失败')
+  await resetDefaults()
+  expect(screen.getByText('保存失败')).toBeTruthy()
+  expect(localStorage.getItem(dockKey)).toBe(customDock)
+})
+
+it('reports a partial reset if dock storage cannot be cleared', async () => {
+  localStorage.setItem(dockKey, customDock)
+  render(<Settings state={fixture()} />)
+  vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(() => { throw new Error() })
+  await resetDefaults()
+  expect(screen.getByText(/无法恢复屏幕边缘设置/)).toBeTruthy()
+  expect(localStorage.getItem(dockKey)).toBe(customDock)
+  await resetDefaults()
+  expect(screen.queryByText(/无法恢复屏幕边缘设置/)).toBeNull()
+  expect(localStorage.getItem(dockKey)).toBeNull()
 })
 
 it('provides a visible recovery route without a tray and keeps author attribution', async () => {
