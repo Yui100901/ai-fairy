@@ -17,11 +17,29 @@ function fixture(): Info {
     manifest: readSolo(readFileSync('docs/solo.sample.json', 'utf8')),
     hostVersion: 'test', key: 'a'.repeat(64),
     preferences: { scale: 1, muted: false, topmost: true, through: false },
-    status: 'fresh', copies: { extra: 0, mode: 'sync' }, shown: true, tray: false, canThrough: false,
+    status: 'fresh', copies: { extra: 0, mode: 'sync' }, shown: true, tray: false, canThrough: false, canTopmost: true,
   }
 }
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+it('shows effective topmost state in a compatibility window without changing the saved choice', async () => {
+  const state = fixture()
+  const panel = render(<Settings state={{ ...state, canTopmost: false }} />)
+  const topmost = () => screen.getByLabelText('置顶显示') as HTMLInputElement
+  expect(topmost().disabled).toBe(true)
+  expect(topmost().checked).toBe(false)
+  expect(screen.getByText(/兼容窗口不支持置顶/)).toBeTruthy()
+  topmost().click()
+  expect(invoke).not.toHaveBeenCalledWith('solo_change', expect.anything())
+
+  panel.rerender(<Settings state={state} />)
+  expect(topmost().disabled).toBe(false)
+  expect(topmost().checked).toBe(true)
+  expect(screen.queryByText(/兼容窗口不支持置顶/)).toBeNull()
+  await act(async () => { topmost().click() })
+  expect(invoke).toHaveBeenCalledWith('solo_change', { change: { topmost: false } })
+})
 
 it('starts once in the floating view with no house calls, hidden services or network', async () => {
   const fetch = vi.fn()

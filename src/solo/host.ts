@@ -30,6 +30,7 @@ export interface Info {
   shown: boolean
   tray: boolean
   canThrough: boolean
+  canTopmost: boolean
 }
 
 export type Change = Partial<Info['preferences'] & {
