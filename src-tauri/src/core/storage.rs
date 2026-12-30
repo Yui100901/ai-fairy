@@ -26,6 +26,7 @@ const LOCK: &str = "profiles.lock";
 // Cap allocation by serialized size, independent of the number of profiles.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const IO_ERROR: &str = "无法保存精灵设置，请检查目录权限和磁盘空间";
+const CHAT_ERROR: &str = "无法核实这只精灵的直连撤权记录，请检查设置目录并重新启动";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +90,37 @@ fn replace(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         .map_err(|_| IO_ERROR.into())
 }
 
+// Keep the minimum valid generation outside both restorable profile files.
+// PetId is validated before it can become part of a filename.
+fn revocation(id: PetId) -> String {
+    format!("chat-revoked-{}.json", id.as_str())
+}
+
+fn minimum_generation(dir: &Path, id: PetId) -> Result<u64, &'static str> {
+    let Some(bytes) = read(dir, &revocation(id)).map_err(|_| CHAT_ERROR)? else {
+        // Upgrades and pets that have never revoked a grant have no record.
+        return Ok(1);
+    };
+    serde_json::from_slice::<u64>(&bytes)
+        .ok()
+        .filter(|n| (2..=super::MAX_JS_INTEGER).contains(n))
+        .ok_or(CHAT_ERROR)
+}
+
+fn reconcile_grants(dir: &Path, config: &mut Config) {
+    for pet in &mut config.pets {
+        let binding = &mut pet.chat;
+        match minimum_generation(dir, pet.id) {
+            Ok(minimum) if binding.generation < minimum => {
+                binding.generation = minimum;
+                binding.authorized = false;
+            }
+            Err(_) => binding.authorized = false,
+            Ok(_) => {}
+        }
+    }
+}
+
 pub(super) struct Store {
     dir: PathBuf,
     pub(super) snapshot: Snapshot,
@@ -108,7 +140,10 @@ impl Store {
             _ => Err(Status::Unavailable),
         };
         let (config, status) = match result {
-            Ok(config) => (config, Status::Ready),
+            Ok(mut config) => {
+                reconcile_grants(&dir, &mut config);
+                (config, Status::Ready)
+            }
             Err(reason) => (Config::default(), reason),
         };
         let legacy_isolated = dir.file_name().is_some_and(|n| n == "v7")
@@ -226,7 +261,7 @@ impl Store {
         if self.snapshot.status != Status::Damaged {
             return Err("仅可恢复损坏的配置".into());
         }
-        let config = match source {
+        let mut config = match source {
             Recovery::Defaults => Config::default(),
             Recovery::Backup => read(&self.dir, BACKUP)
                 .ok()
@@ -234,6 +269,7 @@ impl Store {
                 .and_then(|bytes| decode(&bytes).ok())
                 .ok_or("没有可用的备份")?,
         };
+        reconcile_grants(&self.dir, &mut config);
         let next = Snapshot {
             groups: groups::defaults(&config),
             legacy_isolated: self.snapshot.legacy_isolated,
@@ -245,13 +281,13 @@ impl Store {
     }
 
     pub(super) fn commit(&mut self, next: Snapshot, recovering: bool) -> Result<Snapshot, String> {
-        self.commit_checked(next, recovering, || Ok(()))
+        self.commit_checked(next, recovering, || Ok(None))
     }
     pub(super) fn commit_checked(
         &mut self,
         mut next: Snapshot,
         recovering: bool,
-        before_publish: impl FnOnce() -> Result<(), String>,
+        before_publish: impl FnOnce() -> Result<Option<PetId>, String>,
     ) -> Result<Snapshot, String> {
         if recovering {
             next.config.roster_revision += 1;
@@ -303,13 +339,45 @@ impl Store {
             }
         }
         let staged = staged_file(&self.dir, ".profiles-pending-", &bytes).map_err(|_| IO_ERROR)?;
-        before_publish()?;
+        if let Some(retired) = before_publish()? {
+            // Only a committed identity tombstone makes this record redundant.
+            // A pet missing from an older backup has not necessarily been deleted.
+            let _ = fs::remove_file(self.dir.join(revocation(retired)));
+        }
+        self.commit_chat_grants(&next.config)?;
         staged
             .persist(self.dir.join(PRIMARY))
             .map_err(|_| IO_ERROR)?;
         self.original = Some(bytes);
         self.snapshot = next;
         Ok(self.snapshot.clone())
+    }
+
+    // Under profiles.lock, revoke before publishing the profile. If publishing
+    // fails, the old file and the running process must both reject the old grant.
+    fn commit_chat_grants(&mut self, next: &Config) -> Result<(), String> {
+        for pet in &mut self.snapshot.config.pets {
+            let Some(updated) = next.find(pet.id) else {
+                continue;
+            };
+            let binding = &updated.chat;
+            if pet.chat.authorized == binding.authorized {
+                continue;
+            }
+            if binding.generation < minimum_generation(&self.dir, pet.id)? {
+                return Err(CHAT_ERROR.into());
+            }
+            if !binding.authorized {
+                replace(
+                    &self.dir,
+                    &revocation(pet.id),
+                    binding.generation.to_string().as_bytes(),
+                )?;
+                pet.chat.authorized = false;
+                pet.chat.generation = binding.generation;
+            }
+        }
+        Ok(())
     }
 }
 

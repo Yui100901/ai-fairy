@@ -191,6 +191,35 @@ fn ordered_roster_roundtrips_without_windows_and_rejects_stale_or_malformed_edit
 }
 
 #[test]
+fn revocation_record_is_removed_only_after_the_identity_is_retired() {
+    let h = House::new();
+    let id = h.new_pet();
+    let record = h
+        .root
+        .path()
+        .join(format!("chat-revoked-{}.json", id.as_str()));
+    fs::write(&record, b"3").unwrap();
+    let file = h.root.path().join("profiles.json");
+    let original = fs::read(&file).unwrap();
+    fs::write(&file, b"another writer").unwrap();
+    assert!(h
+        .profiles
+        .change_roster(
+            h.current().config.roster_revision,
+            RosterEdit::Remove { pet_id: id },
+            &h.packs,
+            &h.memory,
+        )
+        .is_err());
+    assert!(!h.memory.retired().unwrap().contains(id.as_str()));
+    assert_eq!(fs::read(&record).unwrap(), b"3");
+    fs::write(&file, original).unwrap();
+    h.change(json!({"type":"remove","petId":id}));
+    assert!(h.memory.retired().unwrap().contains(id.as_str()));
+    assert!(!record.exists());
+}
+
+#[test]
 fn tombstones_win_over_a_restored_backup_or_an_interrupted_profile_publish() {
     let mut h = House::new();
     let id = h.new_pet();
