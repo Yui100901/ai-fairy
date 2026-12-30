@@ -1,3 +1,4 @@
+import { useDiary, useReminders } from '../calendar/runtime'
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useMemo } from 'react'
 import { bindActions } from './actions'
@@ -31,8 +32,10 @@ export function Companion({ state }: { state: Info }) {
   // settings panel. Original audio needs no voice discovery or service.
   const audio = [...state.manifest.required, ...state.manifest.optional].includes('audio')
   const speech = useSpeech(!muted && (audio || speechEnabled), snapshot?.tts, pets, tts, speechEnabled)
-  useSingleScene({ lineAction, speech, muted, busy: false, voiceRevision: snapshot?.tts?.revision ?? 0, api: content }, {
+  const diary = useDiary(state.key, pet.id)
+  const lines = useSingleScene({ reminders: diary.active, lineAction, speech, muted, busy: false, voiceRevision: snapshot?.tts?.revision ?? 0, api: content }, {
     pet, rules, open: state.shown && loaded, blocked: !state.shown || !loaded, libraryId: state.content?.libraryId ?? undefined,
   })
+  useReminders({ diary, pets: [pet], busy: muted || !loaded, celebrate: lines.celebrate })
   return state.shown ? <FloatingPet pet={pet} host={host} /> : null
 }

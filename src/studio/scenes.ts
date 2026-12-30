@@ -96,7 +96,7 @@ export function sceneHistory() {
 }
 
 export interface Cue { message: string; action: string; sourceId?: string; round?: number; prop?: SingleProp }
-export interface WindowCue extends Cue { member: number; expires: number }
+export interface WindowCue extends Cue { ornament?: import('../calendar/clock').Ornament; member: number; expires: number }
 
 // Only local gestures and presentation data cross this boundary. A gesture
 // never supplies a line ID, library, text, service or audio token to main.

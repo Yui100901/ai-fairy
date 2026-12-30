@@ -1,0 +1,11 @@
+.calendar { margin: 12px 0; padding: 12px; background: #ffffffa6; border: 1px solid #a5beb94d; border-radius: 14px; }
+.calendar summary { cursor: pointer; font-weight: 600; }
+.calendar p, .calendar small { font-size: 13px; line-height: 1.55; }
+.calendar fieldset, .calendar-entry, .calendar-stage, .calendar label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.calendar fieldset { padding: 12px 0; border: 0; }
+.calendar select, .calendar input { min-width: 0; max-width: 100%; padding: 4px; }
+.calendar-entry { padding: 8px 0; border-top: 1px solid #a5beb94d; }
+.calendar-entry span { flex: 1 1 160px; overflow-wrap: anywhere; }
+.calendar small { display: block; width: 100%; color: #475974; }
+.calendar-stage > div { position: relative; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; min-width: 0; }
+.calendar-stage i { font-style: normal; position: absolute; left: 32px; top: 0; }
