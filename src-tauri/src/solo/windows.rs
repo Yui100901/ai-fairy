@@ -17,10 +17,19 @@ const INVALID: &str = "需要未签名的 Windows x64 独立运行时模板。";
 const EXISTS: &str = "同名文件已存在，请更改程序名或输出文件夹。";
 const IO: &str = "无法写入目标文件夹，请检查权限和可用空间。";
 
+// Tauri patches the first bundle-type marker in the linked house. The nested
+// executable contains its own marker. Keep its actual bytes (not a pointer)
+// after the house's ordinary .rdata strings using COFF subsection ordering.
+// SAFETY: this is immutable byte data in a read-only data section.
+#[cfg(feature = "embed-solo")]
+#[unsafe(link_section = ".rdata$zzFairySolo")]
+static WINDOWS_HOST: [u8; include_bytes!("../../gen/solo-template/windows-x64.exe").len()] =
+    *include_bytes!("../../gen/solo-template/windows-x64.exe");
+
 #[cfg(feature = "embed-solo")]
 pub fn bundled() -> Template {
     Template {
-        bytes: include_bytes!("../../gen/solo-template/windows-x64.exe"),
+        bytes: &WINDOWS_HOST,
         sha256: env!("FAIRY_SOLO_SHA256"),
         build: super::BUILD,
         system: "windows",

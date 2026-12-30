@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { checkPortable, runtime, target, template } from './solo-template.mjs'
+import { checkPortable, runtime, template } from './solo-template.mjs'
 
 // Cargo exits successfully even when a filter matches no tests or the test is ignored.
 export function checkWindowsFixtures({ error, status, stdout }) {
@@ -32,12 +32,17 @@ function checkProgram(file, status) {
   assert.equal(result.status, status, 'unexpected offline self-check result')
 }
 
-export function checkSolo() {
+export function checkWindowsTemplate(house, bundled) {
+  const start = house.indexOf(bundled)
+  assert.ok(start > 0 && bundled.length > 0, 'missing or altered offline template in the NSIS payload')
+  assert.equal(house.indexOf(bundled, start + 1), -1, 'duplicate offline template in the NSIS payload')
+}
+
+export function checkSolo(house) {
   const source = readFileSync(runtime)
   const bundled = readFileSync(template)
   checkPortable(source)
-  const house = readFileSync(join(target, 'release', 'ai-fairy.exe'))
-  assert.ok(house.includes(bundled), 'missing offline template in the packaged house')
+  checkWindowsTemplate(house, bundled)
   assert.ok(source.equals(bundled), 'template differs from the compiled runtime')
   const base = resolve(tmpdir())
   const root = mkdtempSync(join(base, 'fairy-solo-'))
