@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { Workbench } from '../src/App'
+import { packAdapter } from '../src/appearance/packAdapter'
 import { ExportProgram } from '../src/solo/ExportDialog'
 import type { IconChoice, Preview, Saved, Selection, SoloApi } from '../src/solo/export'
 import { readSolo } from '../src/solo/manifest'
@@ -96,6 +97,34 @@ it('blocks review for an unsupported host and template combination', async () =>
 
 const modal = () => screen.getByRole('dialog', { name: '导出独立程序' })
 const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+it('reloads a failed source portrait on preflight retry but not when editing fields', async () => {
+  vi.stubGlobal('isTauri', true)
+  const solo = api()
+  solo.terms.mockRejectedValueOnce(new Error('无法读取文件'))
+  const portrait = vi.spyOn(packAdapter, 'start')
+    .mockImplementationOnce(ctx => {
+      ctx.fail('无法读取文件')
+      return { dispose: vi.fn() }
+    })
+    .mockImplementation(() => ({ dispose: vi.fn() }))
+  try {
+    const item = { ...work, packId: 'pack-portrait' }
+    render(<ExportProgram api={solo} item={item} kind="work" />)
+    await click('导出独立程序')
+    expect(screen.getByRole('alert').textContent).toBe('无法读取文件')
+    enter('程序名', '旅途中的小白')
+    await review()
+    expect(portrait).toHaveBeenCalledOnce()
+    await click('重新预检')
+    await review()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(portrait.mock.calls.map(([ctx]) => ctx.packId)).toEqual([item.packId, item.packId])
+    expect(screen.getByText('文件名 · 旅途中的小白.exe')).toBeTruthy()
+  } finally {
+    portrait.mockRestore()
+  }
+})
 
 it.each(['template', 'terms'] as const)('keeps a failed %s lookup retryable after edits and reviews the edited values', async lookup => {
   const solo = api()
