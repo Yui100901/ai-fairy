@@ -22,6 +22,10 @@ struct Change {
 }
 
 impl Packs {
+    pub(crate) fn current_catalog(&self, revision: u64) -> bool {
+        self.shelf().is_ok_and(|s| s.revision() == revision)
+    }
+
     pub(in crate::packs) fn shelf(&self) -> Result<MutexGuard<'_, Shelf>, String> {
         if self.exiting.load(Ordering::Acquire) {
             return Err(EXPIRED.into());

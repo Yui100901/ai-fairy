@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<title>AI Fairy · 透明舞台</title>
+<style>html,body,canvas{width:100%;height:100%;margin:0;display:block;background:transparent;overflow:hidden}</style>
+<canvas></canvas>
+<script>
+const canvas = document.querySelector('canvas')
+const context = canvas.getContext('2d')
+let last = 0
+function blank() {
+  context.clearRect(0, 0, canvas.width, canvas.height)
+  last = 0
+}
+setInterval(() => { if (last && performance.now() - last > 1200) blank() }, 200)
+async function pull() {
+  const start = performance.now()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 800)
+  let delay = {{period}}
+  try {
+    const response = await fetch('frame', { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' })
+    if (response.status !== 200) {
+      blank()
+      if (response.status !== 204) return
+      delay = 150
+    } else {
+      const frame = await createImageBitmap(await response.blob())
+      try {
+        if (canvas.width !== frame.width || canvas.height !== frame.height) {
+          canvas.width = frame.width
+          canvas.height = frame.height
+        }
+        blank()
+        if (!controller.signal.aborted) {
+          context.drawImage(frame, 0, 0)
+          last = performance.now()
+        }
+      } finally { frame.close() }
+    }
+  } catch { blank(); delay = 500 }
+  finally { clearTimeout(timer) }
+  setTimeout(pull, Math.max(1, delay - performance.now() + start))
+}
+pull()
+</script></html>

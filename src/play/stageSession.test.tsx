@@ -9,6 +9,7 @@ import type { Candidate, Plan } from '../appearance/pack'
 import { defaults } from '../profiles/model'
 import { inspectDemo } from './inspectDemo'
 import { ScorePreview } from './ScorePreview'
+import { arrange, boxes, compose, scene as broadcastScene } from './broadcast/compose'
 import { rehearsal, type Score } from './score'
 import { cueAt, stagePlan, type Media } from './stagePlan'
 import { propPosition, startStage, type Presented } from './stageSession'
@@ -412,3 +413,39 @@ it('keeps reduced-motion captions readable and waits for consent before a whole-
   expect(invoke).not.toHaveBeenCalled()
   expect(openScene).not.toHaveBeenCalled()
 })
+
+it.each<Format[][]>([[['strip', 'glb']], [['strip', 'glb', 'vrm']]])(
+  'projects the committed mixed tracks onto the OBS canvas at every handoff (%s)', async formats => {
+    const { cast, score } = fixture(...formats)
+    const program = arrange(score, cast)
+    expect(program.stage?.parts).toHaveLength(formats.length)
+    const { seek, frames, outputs, fail } = start(...formats)
+    await settle()
+    const canvas = document.createElement('canvas')
+    canvas.width = 640
+    canvas.height = 360
+    const calls: string[] = []
+    const drawImage = vi.fn(() => calls.push('actor'))
+    const scale = vi.fn()
+    const clearRect = vi.fn()
+    const fillText = vi.fn(() => calls.push('prop'))
+    const ctx = { drawImage, clearRect, scale, fillText, save() {}, restore() {} } as unknown as CanvasRenderingContext2D
+    Object.defineProperty(canvas, 'getContext', { value: () => ctx })
+    const starts = formats.length === 3 ? [400, 2400] : [400]
+    for (const start of starts) for (const ms of [start, start + 400, start + 800]) {
+      await seek(ms)
+      expect(fail).not.toHaveBeenCalled()
+      const frame = frames.at(-1)!
+      expect(frame.ms).toBe(ms)
+      const point = propPosition(frame, { left: 0, top: 0, width: 960, height: 540 }, boxes(cast.length), [])
+      expect(broadcastScene(program, ms, frame).prop).toMatchObject(point!)
+      calls.length = 0
+      compose(canvas, program, outputs, ms, false, frame)
+      expect(calls).toEqual([...formats.map(() => 'actor'), 'prop'])
+      expect(fillText).toHaveBeenLastCalledWith(expect.any(String), point!.x, point!.y)
+      expect(scale).toHaveBeenLastCalledWith(640 / 960, 360 / 540)
+      expect(clearRect).toHaveBeenLastCalledWith(0, 0, 640, 360)
+    }
+    expect(fail).not.toHaveBeenCalled()
+    expect(() => broadcastScene(program, 0, frames.at(-1)!)).toThrow('时钟')
+  })

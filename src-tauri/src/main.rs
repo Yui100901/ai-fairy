@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adapters;
+mod broadcast;
 mod core;
 mod credentials;
 mod desktop;
@@ -34,6 +35,7 @@ fn main() {
         .manage(core::chat::Keyring::default())
         .manage(core::chat::context::Previews::default())
         .manage(adapters::Processes::default())
+        .manage(broadcast::Broadcast::default())
         .manage(adapters::watch::Watches::default())
         .manage(adapters::work::Work::default())
         .setup(|app| {
@@ -60,6 +62,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            broadcast::start_broadcast,
+            broadcast::broadcast_status,
+            broadcast::broadcast_frame,
+            broadcast::stop_broadcast,
             voice::voice_status,
             voice::install_voice,
             voice::cancel_voice_install,
@@ -183,6 +189,7 @@ fn main() {
                 follow::activate(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<broadcast::Broadcast>().shutdown();
                 app.state::<ai_fairy::session::Sessions>().shutdown();
                 app.state::<adapters::watch::Watches>().clear(None);
                 app.state::<adapters::Processes>().shutdown();
