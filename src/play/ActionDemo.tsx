@@ -129,14 +129,16 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
 
   const roles: Roles = {}
   const touched = touch === 'sleep' ? asleep : touch === 'head' && cast.some(p => previews[p.id]!.state.reaction === 'pet')
-  const mirrored = take && !take.work && !take.edge && !take.partner ? take : undefined
+  const mirrored = take && !take.work && !take.edge ? take : undefined
   const roll = demoRoll(turn)
   const simulating = simulation && cast.every(p => work.targets[p.id] && effects[p.id])
   for (const { id } of cast) {
     const pass = paper.cue(id)
-    if (pass) roles[id] = { action: 'playing', message: pass, still }
-    else if (mirrored) roles[id] = { action: mirrored.action, message: mirrored.message, toy: mirrored.toy, still, roll }
-    else if (touched && touch) {
+    if (pass) roles[id] = { action: 'playing', message: pass, beat: pass, still }
+    else if (mirrored) {
+      const role = mirrored.partner && id === cast[1]?.id ? describe(mirrored.partner) : mirrored
+      roles[id] = { action: role.action, message: role.message, toy: mirrored.toy, still, roll }
+    } else if (touched && touch) {
       const { action, message } = feedback[touch]
       roles[id] = { action, message, still, roll }
     } else if (simulating) {
@@ -226,10 +228,10 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
       {!preview && <label><input type="checkbox" checked={link.active} disabled={!link.mayLink || (playing && !link.active)}
         aria-describedby="demo-impact" onChange={event => link.change(event.target.checked)} />联动桌面</label>}
       <small id="demo-impact">{preview || !count ? '仅在小屋中试演，退出后清空临时状态。' :
-        <>勾选后，<bdi>{cast.map(p => petLabel(p, pets)).join('、')}</bdi> 的摸头沿用已有语音授权，打盹影响小屋卡片。已召唤的小窗可同步标准动作、玩具、单宠节目、传纸团和单独授权的工作模拟。换人、隐藏或离开本页即取消授权。</>}</small>
+        <>勾选后，<bdi>{cast.map(p => petLabel(p, pets)).join('、')}</bdi> 的摸头沿用已有语音授权，打盹影响小屋卡片。已召唤的小窗可同步标准动作、玩具、传纸团、单宠和多人节目和单独授权的工作模拟。换人、隐藏或离开本页即取消授权。</>}</small>
       {link.paused.length > 0 && <small>{cast.filter(p => link.paused.includes(p.id)).map(p => petLabel(p, pets)).join('、')} 已暂停，请先恢复互动。</small>}
       {link.active && <>
-        <small>额度模拟、场地、飞行轨迹、贴边和移动窗口仅在小屋预演。联动不改变驻留、物理设置或网络权限。</small>
+        <small>额度模拟、场地背景、飞行轨迹、贴边和移动窗口仅在小屋预演。联动不改变驻留、物理设置或网络权限。</small>
         <small aria-live="polite">{cast.map(p => <span key={p.id}><bdi>{petLabel(p, pets)}</bdi> · {link.notices[p.id]}　</span>)}</small>
         <button type="button" disabled={!!session} onClick={link.retry}>重新检查小窗</button>
         {!!simulating && <button type="button" onClick={() => simulate(0)}>停止桌面演示</button>}
@@ -294,7 +296,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
       {tossing && count === 1 && ready && <TossPreview pet={cast[0]!} still={still} />}
       {take && <button type="button" className="demo-stop" onClick={() => perform(undefined)}>停止演示</button>}
       {score && score.actions.length === count &&
-        <ScorePreview cast={score.order?.map(i => cast[i]!) ?? cast} score={score} still={still} player={count === 1 ? link.player : undefined} notices={link.notices} close={() => stage(undefined)} />}
+        <ScorePreview cast={score.order?.map(i => cast[i]!) ?? cast} score={score} still={still} player={link.player} notices={link.notices} close={() => stage(undefined)} />}
       <p>{disabled ? '请等待当前操作结束，或检查勿扰和互动暂停设置。'
         : !count ? '先选择一至三只出场精灵。' : asleep ? '先叫醒打盹的精灵，再一起玩。'
         : unavailable || take ? '等选中的精灵都空闲后，就能开始互动。'

@@ -10,8 +10,8 @@ import type { Profile } from '../profiles/model'
 import type { Score } from './score'
 
 export interface Point { x: number; y: number }
-export type Media = { kind: 'strip'; asset: Candidate }
-  | { kind: 'glb' | 'vrm'; take: ModelTake; model: ModelInfo }
+export type Media = { kind: 'strip'; asset: Candidate; candidate: number }
+  | { kind: 'glb' | 'vrm'; take: ModelTake; model: ModelInfo; candidate: number }
 export interface Cue {
   action: ActionId
   atMs: number
@@ -64,12 +64,14 @@ function mediaFor(plan: Plan, part: Part, action: ActionId, timing: Timing, cont
   if (mode === '3d' && model && modelBinding?.packId === part.packId && modelBinding.revision) {
     const choices = modelChoices(model, modelBinding, part.settings)
     if (choices?.action === action) {
-      for (const clip of choices.clips) {
-        candidates.push({ kind: model.type, model, take: { action, revision: modelBinding.revision, clip } })
+      for (const [candidate, clip] of choices.clips.entries()) {
+        candidates.push({ kind: model.type, model, candidate, take: { action, revision: modelBinding.revision, clip } })
       }
     }
   } else if (mode === '2d') {
-    for (const asset of plan.candidates) if (asset.kind === 'strip') candidates.push({ kind: 'strip', asset })
+    for (const [candidate, asset] of plan.candidates.entries()) {
+      if (asset.kind === 'strip') candidates.push({ kind: 'strip', asset, candidate })
+    }
   }
   // Pick once from the authorized exact candidates. Validate every marker
   // again after trying an alternative; no video, poster or idle substitution.

@@ -393,3 +393,33 @@ it('matches a linked demo variant by weighted roll without passing an asset and 
   expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_still').map(([, q]) => q.assetId)).toEqual([2, 2, 1, 1])
   for (const canvas of ui.container.querySelectorAll('canvas')) expect(getFrame(canvas)?.fallback).toBe('静态图')
 })
+
+it('renders the calibrated desktop handoff from the chosen local strip and freezes a scrubbed frame', async () => {
+  vi.useFakeTimers()
+  const drawImage = vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage, clearRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 60, height: 12, close() {} }))
+  invoke.mockImplementation(async (cmd: string) => {
+    if (cmd === 'resolve_pack_action') return {
+      resolvedAction: 'duet-give', regions: [], candidates: [3, 8].map(assetId => ({
+        kind: 'strip', assetId, frameCount: 18, fps: 12, perStrip: 6, hasAudio: false, hasPoster: false,
+      })),
+    }
+    if (cmd === 'read_pack_strip') return { png: btoa('sample'), frames: 6 }
+    throw Error('unexpected command')
+  })
+  const show = (offset: number) => <Fairy purpose="desktop" target="desktop/1"
+    packId="demo" action="duet-give" pose="happy" appearance="codex" size={120} still round={offset}
+    demoTime={{ sent: Date.now(), durationMs: 2000, offset, paused: true, markers: [],
+      index: 1, cut: { first: 2, key: 13, last: 17 } }} />
+  const ui = render(show(1000))
+  await advance(2500)
+  expect(invoke).toHaveBeenLastCalledWith('read_pack_strip', { packId: 'demo', assetId: 8, index: 2 })
+  expect(drawImage).toHaveBeenCalledTimes(1)
+  expect(drawImage.mock.calls[0]?.[1]).toBe(10)
+  ui.rerender(show(0))
+  await advance()
+  expect(drawImage.mock.calls[1]?.[1]).toBe(20)
+})

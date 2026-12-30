@@ -38,7 +38,7 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback, playe
   const token = useRef(0)
   const ready = !!frame && !error
   const ms = frame?.ms ?? 0
-  useScorePlayback(player, cast, score, ms, !!run, round, ready)
+  useScorePlayback(player, cast, score, ms, !!run, round, ready, plan)
   useEffect(() => {
     const active = startStage(plan, actors.current, next => {
       // Keep captions and the single prop in the same paint as every actor.
@@ -141,7 +141,7 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback, playe
       </span>)}
       <button type="button" onClick={close}>停止预演</button>
     </div>
-    <p>静音同步预演 · 仅使用舞台坐标。{plan.flights.length > 0 && '道具沿当前形象接点移动。'}</p>
+    <p>静音同步预演 · {player ? '桌面按角色分工播放，交接轨迹仅在小屋显示。' : '仅使用舞台坐标。'}{plan.flights.length > 0 && '道具沿当前形象接点移动。'}</p>
     {frame && <details className="score-measure">
       <summary>临时镜像与采样记录</summary>
       {frame.poses.map(pose => <label key={pose.slot}>

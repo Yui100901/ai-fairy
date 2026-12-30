@@ -166,6 +166,7 @@ function Ordinary({ cast, score, still, close, autoPlay = true, draftSource, pla
         第 {index + 1} 次交接</button>)}
       <button type="button" onClick={close}>停止预演</button>
     </div>
-    <p>静音预演 · 仅在小屋内播放。道具按虚拟位置演示，画面依形象可用动作显示。</p>
+    <p>{player ? '静音演示 · 桌面按角色分工播放，背景和飞行轨迹仅在小屋显示。'
+      : '静音预演 · 仅在小屋内播放。'}道具按虚拟位置演示，画面依形象可用动作显示。</p>
   </>
 }
