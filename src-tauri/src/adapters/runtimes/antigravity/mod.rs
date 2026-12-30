@@ -97,11 +97,15 @@ pub(in crate::adapters) fn normalize_usage(
     bytes: Vec<u8>,
     version: &str,
 ) -> Result<Vec<u8>, Fault> {
-    let mut parts = version
+    // A prerelease precedes its own release, but 1.5.29-alpha.1 is
+    // still newer than 1.5.28. Keep its patch number when comparing.
+    let release = version.split_once('-').map_or(version, |(base, _)| base);
+    let mut parts = release
         .split('.')
         .map(|n| n.parse::<u32>().unwrap_or_default());
     let build = (parts.next(), parts.next(), parts.next());
-    if build >= (Some(1), Some(5), Some(28)) {
+    let fixed = (Some(1), Some(5), Some(28));
+    if build > fixed || (build == fixed && release == version) {
         return Ok(bytes);
     }
     let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Fault::Invalid)?;

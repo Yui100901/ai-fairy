@@ -13,8 +13,10 @@ pub(super) fn version(bytes: &[u8]) -> Checked<String> {
             !part.is_empty() && part.len() <= 5 && part.bytes().all(|c| c.is_ascii_digit())
         };
         if base.split('.').count() == 3 && base.split('.').all(number) {
-            if let Some(("alpha" | "beta" | "rc", n)) = suffix.split_once('.') {
-                if number(n) {
+            if let Some(("alpha" | "beta" | "rc", serial)) = suffix.split_once('.') {
+                // Codex also ships builds such as alpha.5.1. Apply the same
+                // numeric bound to both components and reject any extra text.
+                if serial.split('.').count() <= 2 && serial.split('.').all(number) {
                     return Ok(version.to_owned());
                 }
             }

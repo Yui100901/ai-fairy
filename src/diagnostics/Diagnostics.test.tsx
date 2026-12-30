@@ -17,7 +17,7 @@ it('does not access runtimes during preview or when expanded', () => {
 })
 
 it('requires separate opt-in and keeps desktop, quota and chat results independent', async () => {
-  const version = { cli: 'ready', version: '1.2.3', chat: 'unverified', quota: 'untested' }
+  const version = { cli: 'ready', version: '0.180.0-alpha.5.1', chat: 'unverified', quota: 'untested' }
   vi.mocked(invoke).mockResolvedValueOnce(version).mockResolvedValueOnce(
     { ...version, transport: 'ready', login: 'chatgpt', quota: 'ready' },
   ).mockResolvedValueOnce({ cli: 'missing' })
@@ -28,7 +28,7 @@ it('requires separate opt-in and keeps desktop, quota and chat results independe
   fireEvent.click(codex.getByText('检测登录与额度'))
   expect(invoke).not.toHaveBeenCalled()
   fireEvent.click(codex.getByText('检测版本'))
-  await codex.findByText('1.2.3')
+  await codex.findByText('0.180.0-alpha.5.1')
   fireEvent.click(codex.getByText('检测登录与额度'))
   await codex.findByText('ChatGPT')
   expect(codex.getAllByText('可用')).toHaveLength(2)

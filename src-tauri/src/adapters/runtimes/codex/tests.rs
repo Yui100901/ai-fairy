@@ -93,17 +93,19 @@ fn accounts_are_opaque_stable_and_runtime_scoped() {
 
 #[tokio::test]
 async fn unverified_build_never_launches_the_server() {
-    let probe = Probe {
-        help: Default::default(),
-        runtime: Runtime::Codex,
-        path: "never-execute".into(),
-        version: "0.172.0-alpha.2".into(),
-        cwd: Arc::new(tempfile::tempdir().unwrap()),
-    };
-    let processes = Processes::default();
-    let mut driver = Codex::new(&processes, probe, |_, _| panic!());
-    assert!(matches!(driver.open().await, Err(Fault::Restricted)));
-    assert!(driver.wire.is_none());
+    for build in ["0.172.0-alpha.2", "0.180.0-alpha.5.1"] {
+        let probe = Probe {
+            help: Default::default(),
+            runtime: Runtime::Codex,
+            path: "never-execute".into(),
+            version: protocol::version(build.as_bytes()).unwrap(),
+            cwd: Arc::new(tempfile::tempdir().unwrap()),
+        };
+        let processes = Processes::default();
+        let mut driver = Codex::new(&processes, probe, |_, _| panic!());
+        assert!(matches!(driver.open().await, Err(Fault::Restricted)));
+        assert!(driver.wire.is_none());
+    }
 }
 
 #[test]

@@ -151,7 +151,15 @@ fn counts_preserve_real_zero_but_exclude_disabled_and_legacy_placeholders() {
         {"id":"hidden","remaining_amount":40,"disabled":true},
         {"id":"fraction","remaining_fraction":0}
     ]}]));
-    for (version, expected) in [("1.5.27", None), ("1.5.28", Some(0.)), ("1.6.0", Some(0.))] {
+    for (version, expected) in [
+        ("1.5.27", None),
+        ("1.5.28-alpha.5.1", None),
+        ("1.5.28-rc.1", None),
+        ("1.5.28", Some(0.)),
+        ("1.5.29-alpha.5.1", Some(0.)),
+        ("1.5.29-beta.2", Some(0.)),
+        ("1.6.0", Some(0.)),
+    ] {
         let rows = usage(&normalize_usage(bytes.clone(), version).unwrap()).unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!((rows[0].unit, rows[0].remaining), ("count", expected));
