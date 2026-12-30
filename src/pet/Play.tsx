@@ -28,13 +28,15 @@ export const feedback: Record<Activity, Feedback> = {
 }
 
 // Move focus into each level, including when opened with Shift+F10.
-export function Menu({ label, close, back, children }: {
+export function Menu({ label, close, back, heading, children }: {
   back?: () => void
   label: string
   close: () => void
+  heading: React.ReactNode
   children: React.ReactNode
 }) {
   const group = useRef<HTMLDivElement>(null)
+  const items = useRef<HTMLDivElement>(null)
   const previous = useRef(label)
   const focused = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
@@ -44,7 +46,7 @@ export function Menu({ label, close, back, children }: {
     const target = (returning && panel.querySelector<HTMLButtonElement>('[data-manage]')) ||
       panel.querySelector<HTMLButtonElement>('button:not([disabled], .menu-close)') ||
       panel.querySelector('button')
-    panel.scrollTop = 0
+    items.current!.scrollTop = 0
     target?.focus()
   }, [label, !!back])
 
@@ -109,7 +111,8 @@ export function Menu({ label, close, back, children }: {
     }}>
       <div className="fairy-play-options" role="group" aria-label={label} ref={group} onKeyDown={navigate}
         onFocus={event => { if (event.target instanceof HTMLButtonElement) focused.current = event.target }}>
-        {children}
+        {heading}
+        <div className="fairy-menu-items" ref={items}>{children}</div>
       </div>
     </div>
   )

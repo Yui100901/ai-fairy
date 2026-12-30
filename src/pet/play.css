@@ -106,21 +106,26 @@
 }
 .fairy-play-options {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   width: min(190px, calc(100% - 8px));
   min-height: 0;
-  overscroll-behavior: contain;
-  scroll-padding-top: 30px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--accent) transparent;
   max-height: calc(100% - 6px);
-  overflow-y: auto;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   padding: 6px;
   border-radius: 16px;
   background: linear-gradient(170deg, color-mix(in srgb, var(--tint) 62%, white), white 42%);
   border: 1px solid var(--tint);
   box-shadow: 0 3px 8px #28365722;
+}
+.fairy-menu-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) transparent;
 }
 .fairy-play-options strong {
   grid-column: 1 / -1;
@@ -209,7 +214,7 @@
   color: var(--accent);
 }
 .fairy-pins button:last-child:nth-child(odd),
-.fairy-play-options > button:last-child:nth-child(odd of button:not(.fairy-model-retry)) {
+.fairy-menu-items > button:last-child:nth-child(odd of button:not(.fairy-model-retry)) {
   grid-column: 1 / -1;
 }
 .fairy-play-options .fairy-hide,
@@ -236,7 +241,7 @@
 }
 @media (max-width: 138px) {
   .fairy-action::before { display: none; }
-  .fairy-play-options, .fairy-pins { grid-template-columns: minmax(0, 1fr); }
+  .fairy-menu-items, .fairy-pins { grid-template-columns: minmax(0, 1fr); }
 }
 .fairy-play-options button:hover, .fairy-play-options button:focus-visible {
   outline-offset: -2px;
@@ -248,6 +253,8 @@
   grid-column: 1 / -1;
   align-items: center;
   gap: 2px;
+  background: color-mix(in srgb, var(--tint) 55%, white);
+  border-radius: 9px;
 }
 .fairy-menu-title strong {
   flex: 1;
@@ -260,8 +267,6 @@
 }
 .fairy-menu-title [title] { cursor: grab; }
 .fairy-menu-title button { font-size: 17px; min-height: 24px; width: 24px; padding: 0; background: #ffffffc9; }
-.fairy-menu-title { position: sticky; z-index: 1; top: 0; background: color-mix(in srgb, var(--tint) 55%, white); border-radius: 9px; }
-.fairy-play-options { scroll-padding-top: 28px; }
 .fairy-menu-title strong[title]:active { cursor: grabbing; }
 .editor .pet-shortcuts .shortcut-list {
   display: grid;
