@@ -191,6 +191,16 @@ pub fn pet_edge_near(window: WebviewWindow, right: bool, expanded: bool) -> Resu
     Ok(edge::near(&window, right, expanded))
 }
 
+fn peer(view: WebviewWindow, pet: &Pet) -> members::Peer {
+    let id = pet.id.as_str();
+    let scales = view.state::<Profiles>().group_scales(id);
+    members::Peer {
+        view,
+        id: id.to_owned(),
+        scales,
+    }
+}
+
 #[tauri::command]
 pub async fn pet_edge(
     window: WebviewWindow,
@@ -207,8 +217,8 @@ pub async fn pet_edge(
         .state::<Registry>()
         .all()
         .into_iter()
-        .filter(|p| p.label != window.label())
-        .filter_map(|p| app.get_webview_window(&p.label))
+        .filter(|p| matches!(request, edge::Request::Dock { .. }) && p.label != window.label())
+        .filter_map(|p| Some(peer(app.get_webview_window(&p.label)?, &p)))
         .collect();
     edge::apply(&window, request, &peers)
 }

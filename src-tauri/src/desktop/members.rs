@@ -129,7 +129,85 @@ impl Slot {
     }
 }
 
+pub(super) type Footprint = (PhysicalPosition<i32>, PhysicalSize<u32>);
+
+pub(super) struct Peer {
+    pub view: WebviewWindow,
+    pub id: String,
+    pub scales: Vec<f64>,
+}
+
+impl Peer {
+    pub(super) fn occupied(&self) -> Option<Vec<Footprint>> {
+        let window = (
+            self.view.outer_position().ok()?,
+            self.view.outer_size().ok()?,
+        );
+        if window.1.width == 0 || window.1.height == 0 {
+            return None;
+        }
+        if self.scales.len() < 2 {
+            return Some(vec![window]);
+        }
+        let scale = self.view.scale_factor().unwrap_or_default();
+        Some(
+            self.view
+                .state::<Positions>()
+                .occupied(&self.id, &self.scales, window, scale),
+        )
+    }
+}
+
 impl Positions {
+    // Use the same projection as the shared WebView, in physical pixels.
+    // Never open a gap against a stale, partial or not-yet-placed layout.
+    fn occupied(&self, id: &str, scales: &[f64], window: Footprint, scale: f64) -> Vec<Footprint> {
+        let all = self.0.lock().unwrap();
+        let Some(slots) = all.get(id) else {
+            return vec![window];
+        };
+        if scales.len() < 2 || slots.len() != scales.len() || !scale.is_finite() || scale <= 0. {
+            return vec![window];
+        }
+        let [left, top, width, height] = bounds(slots, scales);
+        let factor = scale / unit(scale);
+        let (origin, size) = window;
+        if [
+            (left * factor).round(),
+            (top * factor).round(),
+            (width * factor).round(),
+            (height * factor).round(),
+        ] != [
+            f64::from(origin.x),
+            f64::from(origin.y),
+            f64::from(size.width),
+            f64::from(size.height),
+        ] {
+            return vec![window];
+        }
+        slots
+            .iter()
+            .zip(scales)
+            .enumerate()
+            .map(|(i, (slot, &scale))| {
+                let m = slot.member(scale, i == 0);
+                let x = (m.left - left) * factor;
+                let y = (m.top - top) * factor;
+                let side = m.size * factor;
+                (
+                    PhysicalPosition::new(
+                        origin.x.saturating_add(x.floor() as i32),
+                        origin.y.saturating_add(y.floor() as i32),
+                    ),
+                    PhysicalSize::new(
+                        ((x + side).ceil() - x.floor()) as u32,
+                        ((y + side).ceil() - y.floor()) as u32,
+                    ),
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn retain(&self, keep: impl Fn(&str) -> bool) {
         self.0.lock().unwrap().retain(|id, _| keep(id));
     }
@@ -370,6 +448,38 @@ pub(super) fn update(
 }
 
 #[cfg(test)]
+pub(super) fn separated_members(scale: f64) -> Vec<Footprint> {
+    let window = (
+        PhysicalPosition::new(0, 0),
+        PhysicalSize::new((1920. * scale) as u32, (1040. * scale) as u32),
+    );
+    let area = Area {
+        name: "main".into(),
+        origin: window.0,
+        size: window.1,
+        scale,
+    };
+    let positions = Positions::default();
+    let original = Slot {
+        area,
+        x: 0.,
+        y: 0.,
+        fit: 1.,
+    };
+    let copy = Slot {
+        x: 1756.,
+        y: 840.,
+        ..original.clone()
+    };
+    positions
+        .0
+        .lock()
+        .unwrap()
+        .insert("a".into(), vec![original, copy]);
+    positions.occupied("a", &[1., 1.], window, scale)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -523,5 +633,55 @@ mod tests {
         assert_eq!(before, slots[63].point());
         arrange(&mut slots, &areas, &scales[..1], [0., 0.]);
         assert_eq!(slots[0].member(1., true).size, 164.);
+    }
+
+    #[test]
+    fn obstacles_match_rendered_members_across_dpi_and_reject_stale_layouts() {
+        for dpi in [1., 1.5, 2.] {
+            let actual = separated_members(dpi);
+            assert_eq!(actual.len(), 2);
+            let side = (164. * dpi) as u32;
+            assert_eq!(
+                actual[0],
+                (
+                    PhysicalPosition::new((6. * dpi) as i32, 0),
+                    PhysicalSize::new(side, side)
+                )
+            );
+            assert_eq!(
+                actual[1],
+                (
+                    PhysicalPosition::new((1756. * dpi) as i32, (840. * dpi) as i32),
+                    PhysicalSize::new(side, side)
+                )
+            );
+        }
+        let positions = Positions::default();
+        let scales = [1., 0.5];
+        let areas = [screen_at("secondary", -1920, 1.)];
+        let mut slots = vec![];
+        arrange(&mut slots, &areas, &scales, [-1920., 0.]);
+        move_to(&mut slots, &areas, &scales, &drag(Some(1)), [-400., 500.]).unwrap();
+        let [x, y, w, h] = bounds(&slots, &scales);
+        let window = (
+            PhysicalPosition::new(x as i32, y as i32),
+            PhysicalSize::new(w as u32, h as u32),
+        );
+        assert_eq!(positions.occupied("a", &scales, window, 1.), vec![window]);
+        positions.0.lock().unwrap().insert("a".into(), slots);
+        let moved = positions.occupied("a", &scales, window, 1.);
+        assert_eq!(
+            moved[1],
+            (PhysicalPosition::new(-441, 459), PhysicalSize::new(82, 82))
+        );
+        let stale = (PhysicalPosition::new(-1600, 0), window.1);
+        assert_eq!(positions.occupied("a", &scales, stale, 1.), vec![stale]);
+        assert_eq!(
+            positions.occupied("a", &[1., 1., 1.], window, 1.),
+            vec![window]
+        );
+        positions.truncate("a", 1);
+        assert_eq!(positions.occupied("a", &scales, window, 1.), vec![window]);
+        assert_eq!(positions.occupied("a", &[1.], window, 1.), vec![window]);
     }
 }
