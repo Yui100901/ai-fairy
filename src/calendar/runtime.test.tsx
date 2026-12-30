@@ -43,6 +43,35 @@ it('waits for idle, debounces wake-ups, claims one identity and never plays a st
   expect(again.result.current.book?.missed?.id).toBe('two')
   expect(play).toHaveBeenCalledTimes(1)
 })
+it('acknowledges only the latest eligible reminder after multiple expirations during one absence', async () => {
+  const before = Date.now()
+  const plans = ['private', 'old', 'latest'].map((id, i) => ({
+    ...plan(id), since: before - 180000 + i * 1000, window: 1, digest: id !== 'private',
+  }))
+  const future = { ...plan('next'), since: before, minutes: 2 }
+  localStorage.setItem(key, JSON.stringify({ plans: [...plans, future] }))
+  const celebrate = vi.fn((_: unknown, claim: () => boolean) => claim())
+  function useScene() {
+    const diary = useDiary()
+    useReminders({ diary, busy: false, pets, celebrate })
+    return diary
+  }
+  const first = renderHook(useScene)
+  await act(() => vi.advanceTimersByTimeAsync(10))
+  const diary = first.result.current
+  expect(diary.book?.missed?.id).toBe('latest')
+  act(() => { expect(diary.save({ ...diary.book!, missed: undefined })).toBe(true) })
+  await act(() => vi.advanceTimersByTimeAsync(15000))
+  expect(first.result.current.book?.missed).toBeUndefined()
+  expect(celebrate).not.toHaveBeenCalled()
+  first.unmount()
+  const reopened = renderHook(useScene)
+  // Flush each five-second tick separately so React commits a successful claim.
+  for (let tick = 0; tick < 24; tick++) await act(() => vi.advanceTimersByTimeAsync(5000))
+  expect(reopened.result.current.book?.missed).toBeUndefined()
+  expect(celebrate).toHaveBeenCalledTimes(1)
+})
+
 it('does not consume a program if the actor becomes unavailable during preflight', async () => {
   localStorage.setItem(key, JSON.stringify({ plans: [{ ...plan('one'), program: true, action: 'host/story:pause' }] }))
   let available = true

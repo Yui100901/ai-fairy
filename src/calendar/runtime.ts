@@ -69,8 +69,12 @@ export function useReminders(options: Runtime) {
       if (!book) return
       const now = Date.now()
       const items = due(book, now, settings)
-      const missed = items.find(i => i.expired)
-      if (missed) { diary.save(record(book, missed, now)); return }
+      const expired = items.filter(i => i.expired)
+      if (expired.length) {
+        // One acknowledgement covers the entire backlog from this wake-up.
+        diary.save(expired.reduce((next, item) => record(next, item, now), book))
+        return
+      }
       if (busy || (book.cooldown && now < book.cooldown && now >= book.cooldown - 15000)) return
       for (const item of items) {
         const plan = item.plan
