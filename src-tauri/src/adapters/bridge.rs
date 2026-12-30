@@ -6,7 +6,10 @@ use super::{
     quota::{QuotaAdapter, Snapshot},
     Probe, Processes, Query,
 };
-use crate::core::{chat::Keyring, Profiles};
+use crate::core::{
+    chat::{photo::Confirm, Keyring},
+    Profiles,
+};
 use crate::{core::chat::context::Previews, private_memory::Memory};
 use ai_fairy::session::{Fault, Request, Runtime, Sessions, Target};
 use std::process::{Command, Stdio};
@@ -134,6 +137,7 @@ pub(crate) struct ChatInput {
     #[serde(flatten)]
     pub request: Request,
     pub reply_actions: Option<Vec<String>>,
+    pub photo: Option<Confirm>,
 }
 
 pub(crate) async fn send_direct(
@@ -147,10 +151,27 @@ pub(crate) async fn send_direct(
     let ChatInput {
         request,
         reply_actions,
+        photo,
     } = input;
     let profiles = window.state::<Profiles>();
     let sessions = window.state::<Sessions>();
-    let current = |t: &Target| profiles.matches_chat_target(t);
+    let (scope, png) = match photo {
+        Some(confirmation) => {
+            if omit_memory != Some(true) || preview_id.is_some() {
+                return Err(Fault::Restricted);
+            }
+            let (scope, png) = window
+                .state::<Previews>()
+                .photos
+                .consume(&request.target, confirmation)?;
+            (Some(scope), Some(png))
+        }
+        None => (None, None),
+    };
+    let current = |t: &Target| match &scope {
+        Some(approved) => approved.current(&profiles, t),
+        None => profiles.matches_chat_target(t),
+    };
     let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
 
     let service = profiles.direct_service(&request.target)?;
@@ -167,7 +188,9 @@ pub(crate) async fn send_direct(
                 preview_id,
                 omit_memory.unwrap_or(false),
             )?;
-            Direct::new(service, key, context).with_actions(reply_actions)
+            Direct::new(service, key, context)
+                .with_actions(reply_actions)?
+                .with_photo(png)
         })
         .await
         .map_err(|_| Fault::Failed)?
@@ -191,7 +214,7 @@ pub(crate) async fn send_chat(
     if request.request.target.direct.is_some() {
         return send_direct(window, request, text, stream, preview_id, omit_memory).await;
     }
-    if request.reply_actions.is_some() {
+    if request.reply_actions.is_some() || request.photo.is_some() {
         return Err(Fault::Restricted);
     }
     let request = request.request;

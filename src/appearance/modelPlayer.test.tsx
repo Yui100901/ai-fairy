@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { drawActorFrame } from './actorFrame'
 import { Fairy, WardrobeFrame } from './Fairy'
 import type { Plan } from './pack'
 import { getFrame } from './frame'
@@ -233,4 +234,33 @@ it('repaints a still VRM only for changed gaze and never restarts its player', a
   expect(instance.draw).toHaveBeenLastCalledWith(150, 0, true, undefined)
   expect(reads()).toHaveLength(1)
   expect(instance.update).toHaveBeenCalledOnce()
+})
+
+it.each(['2d', 'glb', 'vrm', 'mixed'])('copies only a completed %s role surface to the transparent photo sheet', async type => {
+  const instance = scene()
+  openScene.mockResolvedValue(instance)
+  invoke.mockImplementation(async cmd => {
+    if (cmd === 'resolve_pack_action') return {
+      ...base, preferred: '3d', candidates: type === 'mixed' || type === '2d' ? [flat] : [],
+      model: type === '2d' ? undefined : { ...model, type: type === 'vrm' ? 'vrm' : 'glb' },
+    }
+    if (cmd === 'read_pack_model') return new ArrayBuffer(16)
+    if (cmd === 'read_pack_still') return btoa('image')
+    throw Error('unexpected resource')
+  })
+  const drawImage = vi.fn()
+  const copy = (canvas: HTMLCanvasElement) =>
+    drawActorFrame({ drawImage } as unknown as CanvasRenderingContext2D, canvas, 0, 0, 256, 256)
+  const view = render(<div style={{ background: 'red' }}>
+    <b>工作标记 · 不应进入照片</b>
+    <Fairy {...input} target="portrait" onPaint={copy} />
+    <canvas data-overlay="chat" />
+  </div>)
+  await run()
+  const actor = view.container.querySelector('canvas')!
+  expect(drawImage).toHaveBeenCalledExactlyOnceWith(actor, 0, 0, 256, 256)
+  expect(openScene).toHaveBeenCalledTimes(type === '2d' ? 0 : 1)
+  view.unmount()
+  expect(() => copy(actor)).toThrow('失效')
+  if (type !== '2d') expect(instance.dispose).toHaveBeenCalledOnce()
 })

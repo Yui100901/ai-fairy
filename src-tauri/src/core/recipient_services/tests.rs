@@ -46,6 +46,7 @@ fn solo_edition_command_routes_and_first_open_are_closed_by_default() {
             "save_chat",
             "test_chat",
             "send_chat",
+            "preview_photo",
             "edit_private",
             "synthesize_tts",
             "solo_grant",
@@ -56,6 +57,7 @@ fn solo_edition_command_routes_and_first_open_are_closed_by_default() {
         for command in [
             "solo_services",
             "send_chat",
+            "preview_photo",
             "test_chat",
             "solo_voice",
             "edit_private",

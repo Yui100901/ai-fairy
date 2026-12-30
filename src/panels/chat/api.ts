@@ -17,7 +17,10 @@ export interface ChatTarget {
   accountRef: string | null
 }
 
+export interface PhotoConfirm { png: string; token: string; confirmed: true }
+
 export interface ChatRequest extends ChatTarget {
+  photo?: PhotoConfirm
   requestId: string
   replyActions?: string[]
   previewId?: string

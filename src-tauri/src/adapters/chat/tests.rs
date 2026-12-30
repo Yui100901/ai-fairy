@@ -20,6 +20,7 @@ pub(crate) async fn local() -> (TcpListener, Service) {
         base_url: format!("http://{}/api/v1", server.local_addr().unwrap()),
         auth: Auth::None,
         enabled: true,
+        vision: false,
         default_model: "local-model".into(),
         max_tokens: Some(300),
         temperature: Some(0.5),
@@ -708,4 +709,57 @@ async fn reply_actions_use_clean_native_history_and_plain_turns_stay_literal() {
         json!({"role":"assistant","content":"你好"})
     );
     assert!(!body.to_string().contains('⟦'));
+}
+
+#[tokio::test]
+async fn photo_is_one_confirmed_user_part_and_never_rejoins_text_history() {
+    let (server, mut service) = local().await;
+    let sessions = Sessions::default();
+    let photo = || Some("Y2xlYW4tcGhvdG8=".to_owned());
+    let context = || Context {
+        omit_history: true,
+        ..Default::default()
+    };
+    assert!(Direct::new(service.clone(), None, context())
+        .with_photo(photo())
+        .is_err());
+    service.vision = true;
+    assert!(Direct::new(service.clone(), None, Context::default())
+        .with_photo(photo())
+        .is_err());
+    let driver = Direct::new(service.clone(), None, context())
+        .with_photo(photo())
+        .unwrap();
+    let run = sessions.run(
+        request("codex", 1),
+        "造型如何".into(),
+        driver,
+        |_| true,
+        |_| Ok(()),
+    );
+    let (result, (_, body)) = tokio::join!(run, reply(&server, 200, SSE, COMPLETE));
+    assert_eq!(result, Ok(()));
+    let parts = body["messages"][1]["content"].as_array().unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0], json!({"type":"text","text":"造型如何"}));
+    assert_eq!(
+        parts[1]["image_url"]["url"],
+        ["data:image/png", ";base64,", photo().as_deref().unwrap()].concat()
+    );
+    let plain = Direct::new(service, None, Context::default());
+    let run = sessions.run(
+        request("codex", 2),
+        "继续".into(),
+        plain,
+        |_| true,
+        |_| Ok(()),
+    );
+    let (result, (_, body)) = tokio::join!(run, reply(&server, 200, SSE, COMPLETE));
+    assert_eq!(result, Ok(()));
+    assert!(!body.to_string().contains("image_url"));
+    assert!(!body.to_string().contains(photo().as_deref().unwrap()));
+    assert_eq!(
+        body["messages"][2],
+        json!({"role":"assistant","content":"你好"})
+    );
 }

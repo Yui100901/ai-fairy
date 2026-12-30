@@ -69,7 +69,7 @@ impl Features {
         match command {
             "solo_services" => self.system || self.network || self.chat || self.memory,
             "save_chat" | "chat_status" | "test_chat" | "send_chat" | "cancel_chat"
-            | "reset_chat" | "preview_chat" => self.chat,
+            | "reset_chat" | "preview_chat" | "preview_photo" => self.chat,
             "private_profile" | "edit_private" => self.memory,
             "save_tts" | "solo_voice" => self.system || self.network,
             "tts_status" | "synthesize_tts" | "cancel_tts" | "solo_grant" => self.network,
@@ -219,6 +219,7 @@ pub fn handler(
         private_profile,
         edit_private,
         preview_chat,
+        preview_photo,
         save_tts,
         solo_voice,
         tts_status,
@@ -414,6 +415,21 @@ async fn edit_private(
     updated(&app);
     Ok(result)
 }
+#[tauri::command]
+async fn preview_photo(
+    window: WebviewWindow,
+    target: Target,
+    photo: chat::photo::Capture,
+) -> Result<chat::photo::Preview, Fault> {
+    chat::photo::prepare(
+        settings(&window).map_err(|_| Fault::Restricted)?,
+        target,
+        photo,
+        true,
+    )
+    .await
+}
+
 #[tauri::command]
 async fn preview_chat(
     window: WebviewWindow,

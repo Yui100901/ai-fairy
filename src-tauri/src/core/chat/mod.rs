@@ -71,6 +71,8 @@ pub(crate) struct Service {
     pub base_url: String,
     pub auth: Auth,
     pub enabled: bool,
+    #[serde(default)]
+    pub vision: bool,
     pub default_model: String,
     pub max_tokens: Option<u32>,
     pub temperature: Option<f64>,
@@ -295,6 +297,7 @@ mod tests;
 
 pub(crate) mod context;
 mod keyring;
+pub(crate) mod photo;
 pub(crate) use keyring::Keyring;
 mod manage;
 pub(crate) use manage::*;

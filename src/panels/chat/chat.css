@@ -179,3 +179,11 @@
 .reply-stage-pet b { position: absolute; bottom: 0; right: 0; }
 .reply-option { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
 .reply-option small { color: #5d6c80; }
+.portrait-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 0 22px 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.portrait-panel label { display: block; margin: 6px 0; }
+.portrait-panel p { font-size: 13px; color: #475d75; }
+.portrait-panel [role="alert"] { color: #a53134; }
+.portrait-panel img, .portrait-surface canvas { display: block; margin: auto; background: var(--tint); max-width: 100%; }
+.portrait-panel img { max-height: 200px; }
+.portrait-panel textarea { box-sizing: border-box; display: block; width: 100%; resize: vertical; }
+.portrait-panel .chat-tools { padding-inline: 0; }

@@ -1,7 +1,7 @@
 import type { ReplyStage } from './ReplyStage'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { MemoryUse } from './memory/Review'
-import type { ChatApi, ChatRequest, ChatTarget } from './api'
+import type { ChatApi, ChatRequest, ChatTarget, PhotoConfirm } from './api'
 
 const explanations = {
   missing: '未找到官方程序，请先安装对应的 CLI。',
@@ -44,6 +44,7 @@ export interface Turn {
   reply: string
   error?: string
   stopped?: boolean
+  portrait?: boolean
   usedFacts?: string[]
 }
 
@@ -153,7 +154,7 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     return true
   }
 
-  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string; preserveDraft?: boolean }, memory?: MemoryUse) {
+  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string; preserveDraft?: boolean }, memory?: MemoryUse, photo?: PhotoConfirm) {
     const text = voice?.text ?? retry?.prompt ?? draft
     if (!api || running.current || resettingNow.current || warning ||
       !text.trim() || tooLong(text)) return
@@ -168,7 +169,7 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     if (!voice?.preserveDraft && (!retry || draft === text)) setDraft('')
     setPending(true)
     const sessionId = session.current
-    setTurns(old => [...old, { id: request.requestId, session: sessionId, prompt: text, reply: '', usedFacts: memory?.usedFacts }])
+    setTurns(old => [...old, { id: request.requestId, session: sessionId, portrait: !!photo, prompt: text, reply: '', usedFacts: memory?.usedFacts }])
 
     function fail(reason: unknown) {
       if (running.current !== task) return
@@ -201,7 +202,7 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
 
     refresh()
     try {
-      await api.send(request, text, delta => {
+      await api.send(photo ? { ...request, photo } : request, text, delta => {
         if (running.current !== task || !delta) return
         refresh()
         try {
@@ -246,5 +247,9 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     }
   }
 
-  return { target, draft, write, turns, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice, submitAddress }
+  function sendPhoto(text: string, photo: PhotoConfirm) {
+    if (target.direct) void send(undefined, { request: requestFor(target), text }, { omitMemory: true }, photo)
+  }
+
+  return { target, draft, write, turns, sendPhoto, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice, submitAddress }
 }

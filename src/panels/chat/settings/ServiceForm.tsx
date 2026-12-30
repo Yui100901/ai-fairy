@@ -105,6 +105,8 @@ export function ServiceForm({ settings, initial, ready, lock, saved }: {
     </div>
     <label className="model-check"><input type="checkbox" checked={service.enabled}
       onChange={e => update({ enabled: e.target.checked })} />启用模型服务</label>
+    <label className="model-check"><input type="checkbox" checked={!!service.vision}
+      onChange={e => update({ vision: e.target.checked })} />此服务支持图片输入（每张照片另行确认）</label>
     {problem && <p className="model-warning">{problem}</p>}
     {settings.test && <div className="model-review">
       {review && <p>将向 <bdi>{url}</bdi> 的 {service.defaultModel} 发送一次「请只回复 OK」。不附带聊天、人设或记忆，可能产生费用。</p>}
