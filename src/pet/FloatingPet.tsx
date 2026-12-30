@@ -564,7 +564,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           {life.prefs && (['pause', 'fix', 'stop', 'home'] as const).map(action =>
             <button key={action} type="button" onClick={() => {
               setPanel(undefined)
-              if (action === 'home') dock.detach()
+              if (action === 'home' && (dock.active || dock.restoring)) return dock.select('free')
               void life.control(action).catch(fail)
             }}>{{ pause: life.prefs?.paused ? '恢复互动' : '暂停本只', fix: life.prefs?.fixed ? '允许移动' : '固定位置',
               stop: '结束互动', home: '回放置点' }[action]}</button>)}
