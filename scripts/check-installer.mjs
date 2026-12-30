@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkSolo } from './check-solo.mjs'
@@ -24,6 +24,17 @@ export function checkNsis(buffer) {
   assert.equal(buffer.subarray(offset, offset + 4).toString('hex'), '50450000')
   assert.ok(buffer.includes('NullsoftInst'), 'missing NSIS signature')
   assert.ok(buffer.length <= 15 * 1024 * 1024, 'Windows installer exceeds 15 MiB')
+}
+
+// Tauri restores the build-tree EXE after patching the copy sent to NSIS.
+// Read just the installed executable, without running the installer or writing files.
+export function readNsisApp(path, expectedBytes) {
+  const sevenZip = join(process.env.ProgramFiles || 'C:\\Program Files', '7-Zip', '7z.exe')
+  const app = execFileSync(existsSync(sevenZip) ? sevenZip : '7z',
+    ['e', '-so', '-bd', '-y', '--', path, 'ai-fairy.exe'],
+    { maxBuffer: expectedBytes + 1, windowsHide: true })
+  assert.equal(app.length, expectedBytes, 'unexpected NSIS application size')
+  return app
 }
 
 // Only publish results from a validated package. Build outputs, on-disk
@@ -64,13 +75,14 @@ function main(format) {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version
   const hash = createHash('sha256').update(bytes).digest('hex')
   const binary = join('src-tauri', 'target', 'release', format === 'nsis' ? 'ai-fairy.exe' : 'ai-fairy')
-  let arch
+  let arch, solo
   if (format === 'nsis') {
     checkNsis(bytes)
     // The installer stub may be 32-bit. Check the application payload separately.
-    const app = readFileSync(binary)
+    const app = readNsisApp(path, statSync(binary).size)
     assert.equal(app.readUInt16LE(app.readUInt32LE(60) + 4), 0x8664, 'x64 application expected')
     arch = 'x64'
+    if (process.argv.includes('--solo')) solo = checkSolo(app)
   } else if (format === 'deb') {
     const dpkg = (action, ...fields) => execFileSync('dpkg-deb', [action, path, ...fields],
       { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim()
@@ -86,7 +98,7 @@ function main(format) {
   }
   const record = { commit: process.env.GITHUB_SHA, version, format, bytes: bytes.length,
     sha256: hash, arch, appBytes: statSync(binary).size }
-  if (format === 'nsis' && process.argv.includes('--solo')) record.solo = checkSolo()
+  if (solo) record.solo = solo
   console.log(JSON.stringify(record))
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, buildSummary(record))
 }

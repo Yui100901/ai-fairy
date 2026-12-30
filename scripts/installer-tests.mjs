@@ -5,7 +5,7 @@ import test from 'node:test'
 import { checkPortable } from './solo-template.mjs'
 import { qaConfig, verifyQaIdentity } from './windows-qa.mjs'
 import { checkAppleRuntime } from './solo-macos.mjs'
-import { checkWindowsFixtures } from './check-solo.mjs'
+import { checkWindowsFixtures, checkWindowsTemplate } from './check-solo.mjs'
 
 const commands = 'Load command 12\n      cmd LC_BUILD_VERSION\n  platform MACOS\n     minos 13.0\n       sdk 15.5\n'
 const system = '/tmp/fairy-solo:\n\t/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit (compatibility version 1)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1)\n'
@@ -90,6 +90,18 @@ test('checks PE and NSIS signatures and the inclusive size ceiling', () => {
   checkNsis(ok)
   assert.throws(() => checkNsis(data))
   assert.throws(() => checkNsis(data.subarray(0, 8)))
+})
+
+test('the NSIS bundle marker must change in the house, never inside the embedded host', () => {
+  const marker = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+  const patch = bytes => Buffer.from(bytes.replace(marker, '__TAURI_BUNDLE_TYPE_VAR_NSS'))
+  const host = 'MZ-solo-' + marker
+  const original = Buffer.from(host)
+  checkWindowsTemplate(patch('MZ-house-' + marker + host), original)
+  // The restored build output still contains the original bytes in both layouts.
+  assert.throws(() => checkWindowsTemplate(patch('MZ-house-' + host + marker), original), /altered/)
+  assert.throws(() => checkWindowsTemplate(patch('MZ-house-' + marker), original), /missing/)
+  assert.throws(() => checkWindowsTemplate(patch('MZ-house-' + marker + host + host), original), /duplicate/)
 })
 
 test('portable applications need x64 GUI, icon and version resources and system dependencies', () => {
