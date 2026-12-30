@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { invoke } from '@tauri-apps/api/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Desktop } from '../desktop'
 import { pets } from '../preview/model'
+import { standard } from '../social/model'
 import { candidate, readDock, useDock, useDockSettings, usePeek, type EdgeReply, type EdgeRequest } from './dock'
 import { FloatingPet } from './FloatingPet'
 import { maskRows } from './hitMap'
+
+vi.mock('@tauri-apps/api/core', { spy: true })
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
 
 const desktop = { mode: 'desktop' as const, canPosition: true, tray: false }
 const before = { monitor: 'left', x: .3, y: .45 }
@@ -23,6 +28,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.useRealTimers()
+  vi.mocked(invoke).mockReset()
   vi.unstubAllGlobals()
 })
 
@@ -194,4 +200,59 @@ it('offers entry and exit via the keyboard menu without a tray', async () => {
   await act(async () => fireEvent.click(screen.getByRole('button', { name: '恢复自由位置' })))
   expect(screen.getByRole('main').dataset.peek).toBeUndefined()
   expect(host.edge).toHaveBeenLastCalledWith({ op: 'restore', point: before })
+})
+
+async function desktopMenu() {
+  vi.useFakeTimers()
+  vi.mocked(invoke).mockResolvedValue({
+    prefs: standard, ability: null, social: false, reduced: false, pauseUntil: 0,
+  })
+  const host = { ...makeHost(), life: true, petControl: async () => {} }
+  await act(async () => { render(<FloatingPet host={host} pet={pets[0]} />) })
+  const open = () => fireEvent.contextMenu(screen.getByLabelText('摸摸小白的头'))
+  const choose = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  const home = async () => {
+    open()
+    choose('桌面管理')
+    await act(async () => choose('回放置点'))
+  }
+  return { host, open, choose, home }
+}
+
+it.each(['贴边驻留', '边缘探头'])('restores the free position on desktop Home from %s even after a late edge check', async mode => {
+  const { host, open, choose, home } = await desktopMenu()
+  open()
+  await act(async () => choose(mode))
+  let finish!: (result: EdgeReply) => void
+  host.edge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await act(async () => vi.advanceTimersByTime(3000))
+  expect(finish).toBeDefined()
+  host.edge.mockClear()
+  await home()
+  await act(async () => finish({ ...reply, before: position }))
+  await act(async () => vi.advanceTimersByTime(4800))
+  expect(host.edge.mock.calls).toEqual([[{ op: 'restore', point: before }]])
+  expect(invoke).not.toHaveBeenCalledWith('life_control', { action: 'home' })
+  open()
+  expect(screen.queryByText('恢复自由位置')).toBeNull()
+})
+
+it('keeps native desktop Home for a freely placed pet', async () => {
+  const { host, home } = await desktopMenu()
+  await home()
+  expect(invoke).toHaveBeenCalledWith('life_control', { action: 'home' })
+  expect(host.edge).not.toHaveBeenCalled()
+})
+
+it('returns to the original point if Home is requested before the first docking reply', async () => {
+  const { host, open, choose, home } = await desktopMenu()
+  let finish!: (result: EdgeReply) => void
+  host.edge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  open()
+  await act(async () => choose('贴边驻留'))
+  await home()
+  await act(async () => finish(reply))
+  await act(async () => vi.advanceTimersByTime(4800))
+  expect(host.edge).toHaveBeenLastCalledWith({ op: 'restore', point: before })
+  expect(host.edge).toHaveBeenCalledTimes(2)
 })

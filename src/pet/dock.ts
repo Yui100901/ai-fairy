@@ -96,6 +96,7 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   const [armed, arm] = useState<boolean>()
   const generation = useRef(0)
   const start = useRef<Spot>(undefined)
+  const entering = useRef<{ restore: boolean }>(undefined)
   const pending = useRef(false)
   const released = useRef(true)
   const fastUntil = useRef(0)
@@ -168,32 +169,43 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     const place = async () => {
       if (busy || token !== generation.current) return
       busy = true
+      const first = active && !free ? { restore: false } : undefined
+      entering.current = first
       try {
         const result = await edge(active ? { op: 'dock', right, preferred: point ?? null, snap: pending.current }
           : { op: 'restore', point: free! })
         if (token !== generation.current) return
         explain('')
-        if (active) {
+        if (first?.restore) update({ ...reset, free: result.before })
+        else if (active) {
           update({ free: free ?? result.before, position: { right: result.right, point: result.point } })
         } else update(reset)
         pending.current = false
       } catch (error) {
-        if (token !== generation.current || error === 'edge-busy') return
+        if (token !== generation.current) return
+        if (error === 'edge-busy') {
+          if (first?.restore) clear()
+          return
+        }
         pending.current = false
         update(reset)
         explain(typeof error === 'string' ? error : '无法贴边，请换一侧或找回精灵')
-      } finally { busy = false }
+      } finally {
+        if (entering.current === first) entering.current = undefined
+        busy = false
+      }
     }
     void place()
     const timer = window.setInterval(place, 3000)
     window.addEventListener('focus', place)
     return () => {
       generation.current++
+      entering.current = undefined
       window.clearInterval(timer)
       window.removeEventListener('focus', place)
     }
   }, [enabled, host, hidden, dragging, active, right, point?.monitor, point?.x, point?.y,
-    free?.monitor, free?.x, free?.y, layout, update])
+    free?.monitor, free?.x, free?.y, layout, update, clear])
 
   function detach() {
     start.current = free
@@ -214,8 +226,17 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     update({ mode: snap, free: start.current, position: undefined })
     return true
   }
-  return { active, enabled, mode, armed, detach, tryDock,
-    select: (mode: Mode) => update({ mode }),
+  function select(mode: Mode) {
+    // The first native placement owns the only copy of the pre-dock point
+    // until its reply arrives. Keep that request alive when leaving early.
+    if (entering.current) {
+      entering.current.restore = mode === 'free'
+      if (mode === 'free') return
+    }
+    update({ mode })
+  }
+  return { active, enabled, mode, armed, detach, tryDock, select,
+    restoring: enabled && !active && !!free,
     peek: active && mode === 'peek' && position ? position.right ? 'right' : 'left' : undefined,
     reason: failed ? '无法保存本机贴边设置' : reason }
 }
