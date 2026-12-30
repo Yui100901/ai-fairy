@@ -9,6 +9,7 @@ const destinations = [
   ['play', '互动与旅行'],
   ['conversation', '对话设置'],
   ['voice', '语音设置'],
+  ['work', '工作概览'],
   ['alerts', '提醒与状态'],
   ['general', '通用设置'],
 ] as const

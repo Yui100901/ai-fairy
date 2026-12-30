@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { PetId } from '../preview/model'
@@ -46,7 +46,15 @@ function useDemo() {
     })
   }, [])
   const [feeds, update] = useState<Partial<Record<PetId, WorkFeed>>>({})
-  const observe = useCallback<Observe>((id, snapshot) => {
+  const [offline, disconnected] = useState<Partial<Record<PetId, boolean>>>({})
+  const observe = useCallback<Observe>((id, snapshot, failed) => {
+    disconnected(old => {
+      if (!!old[id] === !!failed) return old
+      const next = { ...old }
+      if (failed) next[id] = true
+      else delete next[id]
+      return next
+    })
     update(old => {
       const next = { ...old }
       if (snapshot) next[id] = snapshot
@@ -54,7 +62,7 @@ function useDemo() {
       return next
     })
   }, [])
-  return { targets, register, feeds, observe }
+  return { targets, register, feeds, offline, observe }
 }
 
 export function useWork() {
@@ -109,6 +117,7 @@ export function WorkDemo({ pets, demo, disabled, rehearse }: {
 
 interface SessionProps { pet: Profile; api?: WorkApi; change: Change; register: Demo['register']; observe: Observe }
 function WorkSession({ pet, api, change, register, element, observe }: SessionProps & { element?: HTMLElement }) {
+  useLayoutEffect(() => () => observe(pet.id), [observe, pet.id])
   const [enabled, toggle] = useState(false)
   const [demo, preview] = useState(!api)
   const [error, mark] = useState(false)
@@ -144,12 +153,16 @@ function WorkSession({ pet, api, change, register, element, observe }: SessionPr
   </section>, element)
 }
 
+export function supportsBridge(pet: Profile, api = native) {
+  return !!api && pet.runtime !== 'unbound' && (pet.runtime !== 'dsh' || pet.dshEnabled)
+}
+
 export function WorkPanel({ pets, epochs, api = native, change, demo, target }: {
   pets: Profile[]; epochs: Partial<Record<PetId, number>>; api?: WorkApi; change: Change; demo: Demo; target?: Target
 }) {
   const enabled = pets.filter(pet => pet.enabled)
   return enabled.map(pet => {
-    const source = pet.runtime === 'unbound' || (pet.runtime === 'dsh' && !pet.dshEnabled) ? undefined : api
+    const source = supportsBridge(pet, api) ? api : undefined
     const element = target?.id === pet.id ? target.element : undefined
     return <WorkSession key={[pet.id, pet.runtime, pet.generation, epochs[pet.runtime], !!source].join('/')}
       register={demo.register} observe={demo.observe} element={element} api={source} change={change}

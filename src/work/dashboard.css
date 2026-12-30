@@ -1,0 +1,54 @@
+.work-overview { display: grid; gap: 14px; color: #244b48; min-width: 0; }
+.work-overview h2, .work-overview h3, .work-overview p { margin: 0; }
+.work-overview h2 { font-size: 20px; }
+.work-overview h3 { font-size: 16px; }
+.work-overview p, .work-overview small, .work-overview caption {
+  color: #52657c;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.work-overview header, .work-filters, .work-filters label, .work-phase {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.work-overview button, .work-overview select {
+  border-radius: 9px;
+  padding: 7px 10px;
+  color: #216b5e;
+  background: #e4f1ec;
+  max-width: 100%;
+  font-size: 13px;
+}
+.work-overview select { border: 1px solid #d7dfeb; background: white; }
+.work-overview button:enabled:hover { background: #cce8df; }
+.work-overview button:disabled { opacity: .55; }
+.work-filters label { min-width: 0; }
+.work-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); }
+.work-overview section { display: grid; gap: 12px; min-width: 0; }
+.work-grid article, .work-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #e0e7ea;
+  border-radius: 16px;
+  min-width: 0;
+}
+.work-grid header > div { display: grid; flex: 1; overflow-wrap: anywhere; }
+.work-grid header > span { padding: 4px 8px; border-radius: 8px; color: #52657c; background: #edf1f5; font-size: 12px; }
+.work-grid [data-state="活动"] header > span { background: #dff5e8; color: #17654d; }
+.work-grid [data-phase="waiting"] .work-phase { color: #8d530c; }
+.work-grid [data-phase="failed"] .work-phase, .work-grid [data-state="已断开"] header > span { color: #a3362b; }
+.work-phase { justify-content: space-between; padding-block: 10px; border-block: 1px solid #edf1f5; }
+.work-grid button { margin-top: auto; align-self: start; }
+.work-history header h3 { margin-right: auto; }
+.work-history input { accent-color: #216b5e; }
+.work-table { overflow-x: auto; }
+.work-table table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.work-table :is(th, td) { padding: 8px; border-bottom: 1px solid #edf1f5; text-align: start; white-space: nowrap; }
+.work-table caption { text-align: start; margin-bottom: 6px; }
