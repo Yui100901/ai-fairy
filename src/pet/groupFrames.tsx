@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react'
 import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
 import { Fairy } from '../appearance/Fairy'
 import type { Gaze, Pose } from '../appearance/actions'
@@ -82,13 +82,17 @@ function Source({ visual, frame, slot, report }: {
   // The retry and revision belong to the player, even when its largest
   // member changes. Mirrors have no player and cannot register retries.
   const [revision, retry] = useReducer((value: number) => value + 1, 0)
-  const { size, pose, action, expression } = frame
+  const { size, pose, action, expression, paint } = frame
+  const painted = useCallback((canvas: HTMLCanvasElement) => {
+    slot.paint(canvas)
+    paint?.(canvas)
+  }, [slot, paint])
   return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId} modelSettings={visual.modelSettings ?? undefined}
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
     pose={pose} gaze={frame.gaze} action={action} still={frame.still}
-    onPaint={canvas => { slot.paint(canvas); frame.paint?.(canvas) }} onInvalidate={slot.reset} />
+    onPaint={painted} onInvalidate={slot.reset} />
 }
 
 // The key follows the player, not its current button. Moving the largest
