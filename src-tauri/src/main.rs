@@ -29,6 +29,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(tauri::async_runtime::Mutex::new(()))
         .manage(ai_fairy::session::Sessions::default())
+        .manage(desktop::life::story::Stories::default())
         .manage(core::solo_export::Jobs::default())
         .manage(tts::Tts::default())
         .manage(core::chat::Keyring::default())
@@ -169,6 +170,9 @@ fn main() {
             desktop::pet_edge,
             desktop::pet_edge_near,
             desktop::pet_control,
+            desktop::life::story::story_prepare,
+            desktop::life::story::story_begin,
+            desktop::life::story::story_poll,
             desktop::recall_pets,
             desktop::show_all_pets,
             desktop::hide_all_pets,

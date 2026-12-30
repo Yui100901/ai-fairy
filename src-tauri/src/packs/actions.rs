@@ -103,6 +103,149 @@ pub struct Segment {
     pub steps: Vec<Step>,
     #[serde(default)]
     pub next: Vec<Transition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<TimedChoice>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TimedChoice {
+    pub version: u8,
+    pub slot: u8,
+    pub question: String,
+    pub at_ms: u32,
+    pub duration_ms: u32,
+    pub options: Vec<Answer>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    pub id: String,
+    pub label: String,
+    pub target: String,
+}
+
+// Extend the existing event string with a closed, versioned grammar.
+// It is data, never evaluated as an expression or a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    Chance(u8),
+    Bond(u8, u8, u8),
+    Event,
+}
+
+pub fn condition(name: &str, slots: u8) -> Option<Condition> {
+    if valid_local(name) {
+        return Some(Condition::Event);
+    }
+    let number = |s: &str| s.parse::<u8>().ok().filter(|n| n.to_string() == s);
+    match name.split(':').collect::<Vec<_>>().as_slice() {
+        ["v1", "chance", p] => number(p)
+            .filter(|p| (1..=100).contains(p))
+            .map(Condition::Chance),
+        ["v1", "bond", a, b, level] => {
+            let (a, b, level) = (number(a)?, number(b)?, number(level)?);
+            (a != b && a < slots.min(3) && b < slots.min(3) && matches!(level, 3 | 6))
+                .then_some(Condition::Bond(a, b, level))
+        }
+        _ => None,
+    }
+}
+
+fn branch_targets(
+    part: &Segment,
+    group: &Composite,
+    path: &str,
+    out: &mut Vec<Diagnostic>,
+) -> Vec<String> {
+    let extended = part.choice.is_some()
+        || part
+            .next
+            .iter()
+            .any(|e| e.when.as_deref().is_some_and(|w| w.starts_with("v1:")));
+    let mut error = |field: &str, message: &str| {
+        diagnostic(out, "invalid-branch", format!("{path}.{field}"), message)
+    };
+    let mut targets = Vec::new();
+    let forward = |id: &str| {
+        group
+            .segments
+            .iter()
+            .any(|s| s.id == id && s.start_ms >= part.start_ms.saturating_add(part.duration_ms))
+    };
+    if extended && part.next.iter().filter(|e| e.when.is_none()).count() != 1 {
+        error("next", "互动分段必须有一个默认出口");
+    }
+    let mut seen = BTreeSet::new();
+    if part.next.len() > 16 {
+        error("next", "同一段最多 16 条分支");
+    }
+    for (i, edge) in part.next.iter().enumerate() {
+        targets.push(edge.id.clone());
+        if !valid_local(&edge.id) || (extended && !forward(&edge.id)) {
+            error(&format!("next[{i}].id"), "分支必须跳转到当前段结束后的分段");
+        }
+        if !seen.insert(&edge.when)
+            || edge
+                .when
+                .as_deref()
+                .is_some_and(|w| condition(w, group.slots).is_none())
+        {
+            error(&format!("next[{i}].when"), "分支条件无效或重复");
+        }
+    }
+    if let Some(q) = &part.choice {
+        let plain = |value: &str, length| {
+            let lower = value.to_ascii_lowercase();
+            label(value, length)
+                && ![
+                    "<",
+                    ">",
+                    "://",
+                    "www.",
+                    "javascript:",
+                    "data:",
+                    "mailto:",
+                    "file:",
+                ]
+                .iter()
+                .any(|x| lower.contains(x))
+        };
+        if q.version != 1 || !plain(&q.question, 96) {
+            error(
+                "choice.question",
+                "限时选择须使用版本 1 和 1–96 字公开纯文本问题",
+            );
+        }
+        if q.slot >= group.slots
+            || !part
+                .steps
+                .iter()
+                .any(|s| s.slot == Some(q.slot) && !s.optional)
+        {
+            error("choice.slot", "提问者须为本段出场的必选角色");
+        }
+        if q.duration_ms == 0 || q.at_ms.saturating_add(q.duration_ms) > part.duration_ms {
+            error("choice.durationMs", "选择时段必须在本段时长内");
+        }
+        let mut ids = BTreeSet::new();
+        if !(1..=3).contains(&q.options.len()) {
+            error("choice.options", "请选择 1–3 个选项");
+        }
+        for (i, choice) in q.options.iter().enumerate() {
+            targets.push(choice.target.clone());
+            if !valid_local(&choice.id)
+                || !ids.insert(&choice.id)
+                || !plain(&choice.label, 24)
+                || !forward(&choice.target)
+            {
+                error(
+                    &format!("choice.options[{i}]"),
+                    "选项须有唯一编号、1–24 字纯文本和有效的后继段",
+                );
+            }
+        }
+    }
+    targets
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -604,11 +747,7 @@ pub fn validate(library: Library) -> Result<Library, Vec<Diagnostic>> {
             end = end.max(segment.start_ms.saturating_add(segment.duration_ms));
             transitions.insert(
                 segment.id.clone(),
-                segment
-                    .next
-                    .iter()
-                    .map(|transition| transition.id.clone())
-                    .collect(),
+                branch_targets(segment, composite, &segment_path, &mut diagnostics),
             );
             for transition in &segment.next {
                 if !segment_ids.contains(&transition.id) {

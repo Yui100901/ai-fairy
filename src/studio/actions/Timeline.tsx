@@ -1,3 +1,4 @@
+import { Branches } from './Branches'
 import { useEffect, useState } from 'react'
 import type { ActionId, ActionLibrary, CompositeAction, Segment, Step } from '../../appearance/actionProtocol'
 import { nextKey } from './builder'
@@ -180,6 +181,7 @@ export function Timeline({ group, library, change, issue }: {
         <Branch parts={group.segments} part={part} near={false} change={update} />
         <Branch parts={group.segments} part={part} near={true} change={update} />
       </div>
+      <Branches group={group} part={part} change={update} />
       <div className="as-board">
         <div className="fs-row">
           <label>插入到<select value={role} onChange={event => setRole(Number(event.target.value))}>

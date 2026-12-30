@@ -4,6 +4,7 @@ mod relay;
 mod rhythm;
 pub(crate) mod runtime;
 mod settings;
+pub(crate) mod story;
 mod timing;
 pub(super) mod travel;
 use super::{motion, pet_id, MAIN};

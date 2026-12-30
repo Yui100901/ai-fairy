@@ -314,3 +314,123 @@ fn bundled_star_mail_uses_the_same_contract_and_cast_order() {
     assert_eq!(plan.parts()[1].slots, [1, 2]);
     assert_eq!(plan.parts()[2].slots, [0, 1, 2]);
 }
+
+fn story() -> Library {
+    validate_json(include_str!(
+        "../../../schemas/ai-fairy-actions-v1.story.json"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn first_valid_input_is_bound_to_question_window_round_and_deadline() {
+    let lib = story();
+    let live = actors();
+    for (at, accepted) in [
+        (499, false),
+        (500, true),
+        (4499, true),
+        (4500, false),
+        (5001, false),
+    ] {
+        let mut c = Coordinator::default();
+        let t = start(
+            &mut c,
+            inspect(&lib, "picnic:snack", &live[..1], &[], 1).unwrap(),
+            &live,
+        );
+        assert!(!c.answer(t, &live[0], Some("offer"), 500));
+        ack(&mut c, t, &live, 0, 0, Ack::Ready);
+        assert!(c.signal(t, "near", 1));
+        assert!(!c.answer(t, &live[1], Some("offer"), at));
+        let mut stale = live[0].clone();
+        stale.window.push('2');
+        assert!(!c.answer(t, &stale, Some("offer"), at));
+        assert!(!c.answer(Ticket { round: 2, ..t }, &live[0], Some("offer"), at));
+        assert!(!c.answer(t, &live[0], Some("missing"), at));
+        assert_eq!(c.answer(t, &live[0], Some("offer"), at), accepted);
+        assert!(!c.answer(t, &live[0], Some("hide"), at));
+        let Outcome::Finished(done) = ack(&mut c, t, &live, 0, 5100, Ack::Done) else {
+            panic!()
+        };
+        assert_eq!(done.next.unwrap().segment, if accepted { 1 } else { 2 });
+        assert!(!c.answer(t, &live[0], Some("offer"), 5150));
+        assert_eq!(ack(&mut c, t, &live, 0, 5200, Ack::Done), Outcome::Ignored);
+        assert!(c.cancel(done.next.unwrap(), Priority::Recall));
+    }
+}
+
+#[test]
+fn conditional_routes_observe_permission_and_seed_and_only_settle_a_completed_cast() {
+    let lib = story();
+    let live = actors();
+    for (id, score, seed, expected) in [
+        ("picnic:duet", None, 1, 2),
+        ("picnic:duet", Some(2), 1, 2),
+        ("picnic:duet", Some(3), 1, 1),
+        ("picnic:relay", None, 1, 1),
+        ("picnic:relay", None, 2, 2),
+    ] {
+        let n = if id == "picnic:duet" { 2 } else { 3 };
+        let end = if n == 2 { 5000 } else { 1500 };
+        let mut c = Coordinator::default();
+        let t = start(
+            &mut c,
+            inspect(&lib, id, &live[..n], &[], seed).unwrap(),
+            &live,
+        );
+        assert_eq!(ack(&mut c, t, &live, 0, 0, Ack::Ready), Outcome::Waiting);
+        assert_eq!(ack(&mut c, t, &live, 1, 0, Ack::Ready), Outcome::Started(0));
+        if n == 2 {
+            assert!(!c.answer(t, &live[0], Some("ask"), 600));
+            assert!(c.answer(t, &live[1], None, 600));
+            assert!(!c.answer(t, &live[1], Some("ask"), 601));
+        }
+        assert_eq!(ack(&mut c, t, &live, 0, end, Ack::Done), Outcome::Waiting);
+        let msg = Receipt {
+            ticket: t,
+            id: &live[1].id,
+            window: &live[1].window,
+            revision: live[1].revision,
+            ack: Ack::Done,
+        };
+        let Outcome::Finished(done) = c.ack_with_bonds(end, msg, &live, |a, b| {
+            assert_eq!((a, b), ("a", "b"));
+            score
+        }) else {
+            panic!()
+        };
+        assert!(done.cooperative);
+        assert_eq!(done.ids, ["a", "b"]);
+        assert_eq!(done.next.unwrap().segment, expected);
+        let mut changed = live.clone();
+        for actor in &mut changed {
+            actor.revision += 1;
+        }
+        assert_eq!(c.tick(end + 1, &changed), [done.next.unwrap()]);
+    }
+}
+
+#[test]
+fn interactive_validation_rejects_unbounded_invalid_and_executable_inputs() {
+    let raw = serde_json::to_value(story()).unwrap();
+    for (key, bad) in [
+        ("/choice/version", json!(2)),
+        ("/choice/slot", json!(1)),
+        ("/choice/atMs", json!(2000)),
+        ("/choice/options/1/id", json!("offer")),
+        ("/choice/options/0/target", json!("start")),
+        ("/choice/question", json!("https://invalid.test")),
+        ("/choice/options/0/label", json!("<script>")),
+        ("/next", json!([])),
+        ("/next/0/when", json!("v1:chance:101")),
+        ("/next/0/when", json!("v1:bond:0:1:6")),
+        ("/durationMs", json!(60001)),
+    ] {
+        let mut invalid = raw.clone();
+        *invalid["composites"][0]["segments"][0]
+            .pointer_mut(key)
+            .unwrap() = bad;
+        assert!(validate_json(&invalid.to_string()).is_err(), "{key}");
+    }
+}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Definition, Section } from './builder'
-import { addAtom, addGroup, addRule, definitions, kind, sections } from './builder'
+import { addAtom, addGroup, addRule, definitions, kind, sections, type Pattern } from './builder'
 import { category, versions, type Author } from './useAuthor'
 import type { Header } from './api'
 
@@ -22,7 +22,7 @@ export function LibraryPanel({ editor, canWrite }: { editor: Author; canWrite: b
     return [item.id, item.name, ...labels].join(' ').toLowerCase().includes(search.trim().toLowerCase())
   }) : []
   function clear() { setSearch(''); setFilter('all') }
-  function add(what: Section | 'bite' | 'snack' | 'duet') {
+  function add(what: Section | 'bite' | Pattern) {
     editor.edit(({ library }) => {
       const item: Definition = what === 'atoms' || what === 'bite' ? addAtom(library, what === 'bite') :
         what === 'rules' ? addRule(library, selected) : addGroup(library, what === 'composites' ? 'blank' : what, selected, swap)
@@ -66,6 +66,9 @@ export function LibraryPanel({ editor, canWrite }: { editor: Author; canWrite: b
           <button type="button" onClick={() => add('bite')}>咬一口</button>
           <button type="button" onClick={() => add('snack')}>单宠点心</button>
           <button type="button" onClick={() => add('duet')}>双宠偷吃</button>
+          <button type="button" onClick={() => add('choice')}>单宠限时选择</button>
+          <button type="button" onClick={() => add('cookies')}>双宠偷吃与分享</button>
+          <button type="button" onClick={() => add('relay')}>三宠接力</button>
         </div>
       </details>
     </>}

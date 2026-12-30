@@ -98,3 +98,24 @@ fn solo_rejects_a_hidden_second_slot_and_demo_only_action() {
     }
     assert!(single(&lib).unwrap_err().contains("一件手持道具"));
 }
+
+#[test]
+fn timed_choices_survive_the_solo_snapshot_with_both_reachable_targets() {
+    let mut lib = actions::validate_json(include_str!(
+        "../../../../../../schemas/ai-fairy-actions-v1.story.json"
+    ))
+    .unwrap();
+    assert!(single(&lib).unwrap_err().contains("永久角色"));
+    lib.composites.truncate(1);
+    let mut selected = empty(&lib);
+    compiler::include(&mut selected, &lib, "picnic:snack", &mut BTreeSet::new()).unwrap();
+    let loaded = actions::validate_json(&serde_json::to_string(&selected).unwrap()).unwrap();
+    single(&loaded).unwrap();
+    let parts = &loaded.composites[0].segments;
+    let options = &parts[0].choice.as_ref().unwrap().options;
+    assert_eq!(options.len(), 2);
+    assert_eq!(options[1].target, parts[2].id);
+    let mut failed = loaded;
+    failed.composites[0].segments[2].steps[0].action = Some("picnic:missing".into());
+    assert!(single(&failed).unwrap_err().contains("hidden → keep"));
+}

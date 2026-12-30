@@ -1,3 +1,4 @@
+import type { Question } from './StoryChoice'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CatalogItem } from '../appearance/catalog'
 import type { Desktop } from '../desktop'
@@ -8,7 +9,7 @@ import { beatAt, permitted, prepareSingle, reference, validReference, type Actio
 type Items = Map<ActionRef, CatalogItem | null>
 interface Take { sequence: SingleSequence; member: number; start: number; round: number }
 
-export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, menu: boolean, blocked: boolean) {
+export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, menu: boolean, blocked: boolean, hovered = false) {
   const env = useEnvironment()
   const key = JSON.stringify([visual.id, visual.revision, visual.packId, visual.modelSettings, visual.shortcuts])
   const [items, set] = useState<Items>(new Map())
@@ -108,6 +109,18 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
   const frame = current && beat && !menu && !blocked ? {
     ...beat, sourceId: current.sequence.sourceId, member: current.member, round: current.round,
   } : undefined
+  const elapsed = current ? clock - current.start : 0
+  const segment = current?.sequence.path?.find(s => elapsed >= s.start && elapsed < s.end)
+  function submit(input: { near: true } | { answer: string | null }) {
+    if (!current || !segment || blocked || menu) return
+    const sequence = current.sequence.respond?.(segment.id, env.now() - current.start, input)
+    if (sequence) play(previous => previous === current ? { ...current, sequence } : previous)
+  }
+  const choice = segment?.choice
+  const question: Question | undefined = current && segment && choice && frame && elapsed >= segment.start + choice.atMs &&
+    elapsed < segment.start + choice.atMs + choice.durationMs
+    ? { key: current.round + '/' + segment.id, choice, answer: answer => submit({ answer }) } : undefined
+  useEffect(() => { if (hovered) submit({ near: true }) }, [hovered, segment?.id, current?.round])
   const stop = useCallback(() => play(undefined), [])
-  return { frame, reading, issue, start, items, stop }
+  return { frame, reading, issue, start, items, stop, question }
 }

@@ -24,7 +24,7 @@ const labels = {
 
 const recent: Record<string, string> = {
   greet: '问好', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
-  mimic: '模仿', paper: '传纸团', carry: '搭乘', chase: '追逐', snuggle: '蹭蹭',
+  story: '合演剧情', mimic: '模仿', paper: '传纸团', carry: '搭乘', chase: '追逐', snuggle: '蹭蹭',
   fly: '伴飞', warn: '守窝', retreat: '让路', counter: '回敬', tease: '假动作',
 }
 

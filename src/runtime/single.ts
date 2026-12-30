@@ -1,3 +1,4 @@
+import { branchTarget, type TimedChoice } from '../appearance/actionProtocol'
 import { ACTION_ID, LEGACY_ACTION_ALIASES, type ActionId, type Step } from '../appearance/actionProtocol'
 import type { CatalogItem } from '../appearance/catalog'
 import { displayOrder, modelChoices } from '../appearance/model3d'
@@ -40,9 +41,12 @@ export interface SingleSequence {
   duration: number
   substitute: boolean
   beats: Beat[]
+  path?: { id: string; start: number; end: number; choice?: TimedChoice }[]
+  respond?: (segment: string, elapsed: number, input: { near: true } | { answer: string | null }) => SingleSequence | undefined
 }
 
-function track(item: CatalogItem) {
+function track(item: CatalogItem, seed?: number, answers = new Map<string, string | null>(), near = new Set<string>()) {
+  const path: NonNullable<SingleSequence['path']> = []
   const steps: Step[] = []
   const props: Step[] = []
   let duration = 0
@@ -67,7 +71,9 @@ function track(item: CatalogItem) {
         const length = Math.min(s.durationMs, segment.durationMs - s.atMs)
         if (length > 0) (prop ? props : steps).push({ ...s, atMs: segment.startMs + s.atMs, durationMs: length })
       }
-      const target = segment.next?.find(t => !t.when)?.id
+      path.push({ id: segment.id, start: segment.startMs, end: duration, choice: segment.choice })
+      const target = seed === undefined ? segment.next?.find(t => !t.when)?.id :
+        branchTarget(segment, segments.indexOf(segment), seed, answers.get(segment.id) ?? undefined, near.has(segment.id))
       segment = segments.find(s => s.id === target)
     }
   }
@@ -82,7 +88,7 @@ function track(item: CatalogItem) {
     }
     accepted.push(prop)
   }
-  return { duration, steps: steps.concat(accepted) }
+  return { duration, steps: steps.concat(accepted), path }
 }
 
 export type SingleResolver = (pet: Visual, sourceId: string, id: ActionId) => Promise<ActionId | undefined>
@@ -105,10 +111,17 @@ export async function resolveSingle(pet: Visual, sourceId: string, id: ActionId,
 export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule' | 'shortcut',
   allowFallback = false, resolve: SingleResolver = resolveSingle): Promise<SingleSequence> {
   if (!permitted(item, entry)) throw new Error('动作入口已停用')
-  const { duration, steps } = track(item)
+  const interactive = entry === 'shortcut' && item.composite?.segments.some(s => s.choice || s.next?.some(e => e.when?.startsWith('v1:')))
+  const seed = interactive ? Math.floor(Math.random() * 0x100000000) : undefined
+  const answers = new Map<string, string | null>()
+  const near = new Set<string>()
+  const initial = track(item, seed)
+  // Preflight every body before offering any answer. The receiver cannot
+  // fetch a missing branch from the publisher.
+  const candidates = interactive ? item.composite!.segments.flatMap(part => part.steps) : initial.steps
   const keys = new Map<ActionId, ActionId>()
   let substitute = false
-  for (const s of steps) {
+  for (const s of candidates) {
     if (s.kind !== 'body') continue
     if (!s.action || !ACTION_ID.test(s.action)) throw new Error('无效的动作编号')
     if (keys.has(s.action)) continue
@@ -118,17 +131,44 @@ export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule
     if (actual !== s.action) substitute = true
     keys.set(s.action, actual)
   }
-  const times = new Set([0, ...steps.flatMap(s => [s.atMs, s.atMs + s.durationMs])])
-  const beats = [...times].filter(t => t < duration).sort((a, b) => a - b).map(at => {
-    const current = steps.filter(s => s.atMs <= at && at < s.atMs + s.durationMs)
-    const body = current.find(s => s.kind === 'body')
-    const line = current.find(s => s.kind === 'dialogue')
-    const toy = current.find(s => s.kind === 'prop')
-    const symbol = toy?.prop ?? toy?.id
-    const prop = toy && propKind(symbol) ? { kind: symbol, at: toy.atMs, duration: toy.durationMs } : undefined
-    return { at, prop, action: body?.action && keys.get(body.action) || 'core:idle' as const, message: line?.text }
-  })
-  return { sourceId: item.sourceId, actionId: keys.get(item.actionId) ?? item.actionId, duration, substitute, beats }
+  function compose({ duration, steps, path }: ReturnType<typeof track>): SingleSequence {
+    const times = new Set([0, ...steps.flatMap(s => [s.atMs, s.atMs + s.durationMs])])
+    for (const part of path) {
+      times.add(part.start)
+      if (part.choice) {
+        times.add(part.start + part.choice.atMs)
+        times.add(part.start + part.choice.atMs + part.choice.durationMs)
+      }
+    }
+    const beats = [...times].filter(t => t < duration).sort((a, b) => a - b).map(at => {
+      const current = steps.filter(s => s.atMs <= at && at < s.atMs + s.durationMs)
+      const body = current.find(s => s.kind === 'body')
+      const line = current.find(s => s.kind === 'dialogue')
+      const toy = current.find(s => s.kind === 'prop')
+      const symbol = toy?.prop ?? toy?.id
+      const prop = toy && propKind(symbol) ? { kind: symbol, at: toy.atMs, duration: toy.durationMs } : undefined
+      return { at, prop, action: body?.action && keys.get(body.action) || 'core:idle' as const, message: line?.text }
+    })
+    const result: SingleSequence = { sourceId: item.sourceId, actionId: keys.get(item.actionId) ?? item.actionId, duration, substitute, beats }
+    if (!interactive) return result
+    result.path = path.map(p => answers.has(p.id) ? { ...p, choice: undefined } : p)
+    result.respond = (id, elapsed, input) => {
+      const part = path.find(p => p.id === id)
+      if (!part || elapsed < part.start || elapsed >= part.end) return
+      if ('near' in input) {
+        if (near.has(id)) return
+        near.add(id)
+      } else {
+        const q = part.choice
+        if (!q || answers.has(id) || elapsed < part.start + q.atMs || elapsed >= part.start + q.atMs + q.durationMs ||
+          (input.answer !== null && !q.options.some(o => o.id === input.answer))) return
+        answers.set(id, input.answer)
+      }
+      return compose(track(item, seed, answers, near))
+    }
+    return result
+  }
+  return compose(initial)
 }
 
 export function beatAt(sequence: SingleSequence, elapsed: number) {

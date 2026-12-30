@@ -1,0 +1,22 @@
+.companion .fairy-choice {
+  position: absolute;
+  z-index: 20;
+  inset: auto 3px 3px;
+  max-height: calc(100% - 6px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px;
+  border: 1px solid #b0d8d4;
+  border-radius: 13px;
+  background: #fcfffe;
+  color: #244a4c;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.fairy-choice strong { flex-basis: 100%; text-align: center; }
+.fairy-choice button { font: inherit; padding: 4px 7px; background: #daf2ed; color: #16514c; border-radius: 8px; }
+.fairy-choice button:focus-visible { outline: 2px solid #197367; }

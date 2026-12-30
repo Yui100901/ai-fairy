@@ -76,6 +76,6 @@ export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = f
     drag: () => invoke('solo_drag'),
     watchMove: moved => getCurrentWindow().onMoved(moved),
     setMask: rows => invoke('solo_hit_map', { rows }),
-    interaction: active => invoke('solo_interaction', { active }),
+    interaction: (active, choice) => invoke('solo_interaction', { active, choice }),
   }
 }

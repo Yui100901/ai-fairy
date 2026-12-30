@@ -1,3 +1,4 @@
+import { StoryChoice, useStory } from './StoryChoice'
 import { useReplyFrame } from './replyFrame'
 import { openChannel } from '../runtime/channel'
 import { useLife } from '../social/useLife'
@@ -140,28 +141,31 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const flight = useFlight(interaction)
   const flying = !!flight.frame
-  const pins = usePublishedPins(visual, host, menu, flying || occupied || failed || error)
+  const pins = usePublishedPins(visual, host, menu, flying || occupied || failed || error, hovered)
   const replyReserved = useRef(false)
   const reply = useReplyFrame(visual, flying || !host || menu || occupied || !!pins.frame || failed || error ||
     (kind !== 'idle' && kind !== 'chat'), replyReserved)
-  const custom = pins.frame ?? reply
-  const cue = usePaperCue(pet.id, flying || menu || !!custom || hidden || (!stroking && kind !== 'idle'))
+  const story = useStory(host?.story, visual.revision, root,
+    flying || menu || occupied || failed || error || !!pins.frame || !!reply || kind !== 'idle', hovered)
+  const question = story.question ?? pins.question
+  const custom = story.frame ?? pins.frame ?? reply
+  const cue = usePaperCue(pet.id, story.active || flying || menu || !!custom || hidden || (!stroking && kind !== 'idle'))
   const companionBusy = useRef(true)
-  const live = useWindowReaction(visual, flying || !host || menu || !!custom || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
-  const { cue: line, gesture } = useWindowLines(visual, !!host, flying || occupied || !!custom || menu || !!cue || !!live ||
+  const live = useWindowReaction(visual, story.active || flying || !host || menu || !!custom || hidden || !!cue || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
+  const { cue: line, gesture } = useWindowLines(visual, !!host, story.active || flying || occupied || !!custom || menu || !!cue || !!live ||
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const dock = useDock(pet.id, host, compatible ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
-    busy: dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
+    busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
-    menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
-  const wave = !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
-  useRandomActivity(members.length, free, dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved, activity.play)
+    story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
+  const wave = !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
+  useRandomActivity(members.length, free, story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
     owner: pet.id,
-    blocked: flying || dock.active || life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
+    blocked: story.active || flying || dock.active || life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
   const gravity = !!(life.gravity && attention.motion && !grouped && host?.grip && host.toss && host.interaction)
@@ -169,7 +173,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useLayoutEffect(() => {
     if (flying && !authorized) flight.stop()
   }, [authorized, flying, flight.stop])
-  const available = !flying && !menu && !custom && !hidden && !cue && !live && !line && !failed && !error
+  const available = !story.active && !flying && !menu && !custom && !hidden && !cue && !live && !line && !failed && !error
   const handFree = available && (!life.reserved || !!life.watch?.playing)
   const affection = useAffection({
     enabled: life.affection && attention.motion, revision: interaction,
@@ -185,8 +189,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [stroking, attention.caress, handFree, activity.play])
 
   useLayoutEffect(() => {
-    replyReserved.current = life.reserved || !!line || !!scene || !!origin.current || !!cue
-    companionBusy.current = life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
+    replyReserved.current = story.active || life.reserved || !!line || !!scene || !!origin.current || !!cue
+    companionBusy.current = story.active || life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
   const toy = custom ?? line
   const frames = members.map(({ size }, index) => {
@@ -225,7 +229,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     ? theme + ' · ' : ''
   const fail = useCallback(() => setError(true), [])
 
-  const mask = [collapsed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
+  const mask = [question?.key, collapsed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index) => {
@@ -257,13 +261,15 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [menu, occupied, selected])
 
   useLayoutEffect(() => {
-    if (hidden || (!menu && !recording) || !host?.interaction) return
-    void host.interaction(true).catch(fail)
+    if (hidden || (!menu && !recording && !question) || !host?.interaction) return
+    const choosing = !!question
+    void (choosing ? host.interaction(true, true) : host.interaction(true)).catch(fail)
     return () => {
       // A drag that started from the menu header now owns this lock.
-      if (!dragging.current) void host.interaction?.(false).catch(() => {})
+      if (choosing) void host.interaction?.(false, false).catch(() => {})
+      else if (!dragging.current) void host.interaction?.(false).catch(() => {})
     }
-  }, [menu, hidden, host, recording, fail])
+  }, [menu, hidden, host, recording, !!question, fail])
 
   useLayoutEffect(() => {
     const invalidate = () => {
@@ -489,6 +495,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             attention.escape?.struggling ? '扭一扭，想溜走…' : dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
       {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
+      {question && <StoryChoice key={question.key} question={question} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
         back={panel === 'desktop' ? () => setPanel('play') : undefined}
         close={() => setPanel(undefined)}>

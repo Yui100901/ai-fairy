@@ -1,3 +1,6 @@
+import { exits } from './Branches'
+import { startStory } from '../../play/story'
+import { reference } from '../../runtime/single'
 import { useEffect, useRef, useState } from 'react'
 import { validateActionLibrary, type ActionId, type ActionLibrary } from '../../appearance/actionProtocol'
 import { resolveAction } from '../../appearance/pack'
@@ -26,13 +29,13 @@ function localAtoms(library: ActionLibrary, target: ActionId) {
 }
 
 export async function inspectDocument(document: ActionDocument, target: ActionId, source: string,
-  cast: Profile[], near: boolean, drafts?: Pick<AuthorApi, 'rehearse'>): Promise<Inspection> {
+  cast: Profile[], near: boolean, drafts?: Pick<AuthorApi, 'rehearse'>, force?: Record<string, string>): Promise<Inspection> {
   const result = validateActionLibrary(document.library)
   if (!result.ok) {
     const problem = result.diagnostics[0]!
     throw new Error(problem.path + ' · ' + problem.message)
   }
-  const simulated = simulation(document.library, near)
+  const simulated = simulation(document.library, near, force)
   if (!drafts) return inspectDemo(simulated, target, cast, source)
   const packs = [...new Set(cast.map(p => p.packId).filter((id): id is string => !!id))]
   const atoms = localAtoms(simulated, target)
@@ -54,12 +57,15 @@ interface Props {
   action: Definition
   pets: Profile[]
   drafts?: AuthorApi
+  published?: boolean
 }
 
-export function Rehearsal({ document, source, action, pets, drafts }: Props) {
+export function Rehearsal({ document, source, action, pets, drafts, published }: Props) {
+  const [force, setForce] = useState<Record<string, string>>({})
   const active = pets.filter(p => p.enabled)
   const target = 'event' in action ? action.action : action.id
-  const slots = document.library.composites.find(c => c.id === target)?.slots ?? 1
+  const group = document.library.composites.find(c => c.id === target)
+  const slots = group?.slots ?? 1
   const [selection, select] = useState(() => active.slice(0, slots).map(p => p.id))
   const [near, setNear] = useState(false)
   const [preview, setPreview] = useState<Inspection>()
@@ -77,14 +83,14 @@ export function Rehearsal({ document, source, action, pets, drafts }: Props) {
     play(false)
     setPending(false)
     return () => { request.current++ }
-  }, [signature, near, document, target])
+  }, [signature, near, document, target, force])
   async function inspect() {
     const id = ++request.current
     setPending(true)
     setPreview(undefined)
     setError('')
     try {
-      const result = await inspectDocument(document, target, source, cast, near, drafts)
+      const result = await inspectDocument(document, target, source, cast, near, drafts, force)
       if (id === request.current) {
         setPreview(result)
         if (result.score && result.support === 'full') play(true)
@@ -110,6 +116,26 @@ export function Rehearsal({ document, source, action, pets, drafts }: Props) {
       })}
       {!active.length && <p>启用精灵后即可选择出场角色。</p>}
     </div>
+    {group?.segments.map(part => {
+      const routes = exits(part)
+      const key = target + '/' + part.id
+      return routes.length > 1 && <label key={key}>试走 {part.id}
+        <select value={force[key] ?? ''} onChange={event => setForce({ ...force, [key]: event.target.value })}>
+          <option value="">使用模拟条件或默认</option>
+          {routes.map((route, i) => <option key={i} value={route.target}>{route.label} → {route.target}</option>)}
+        </select>
+      </label>
+    })}
+    {published && group?.entries.includes('demo') && <button type="button" disabled={pending || cast.length !== slots}
+      onClick={async () => {
+        const id = ++request.current
+        setPending(true)
+        const started = await startStory(reference({ sourceId: source, actionId: target }), cast.map(p => p.id))
+        if (id === request.current) {
+          setPending(false)
+          setError(started ? '' : '无法开演。请先召唤所有角色，检查勿扰、忙碌、素材和出场顺序。')
+        }
+      }}>桌面演出已发布剧情</button>}
     {branch && <label className="fs-check"><input type="checkbox" checked={near}
       onChange={event => setNear(event.target.checked)} />模拟指针靠近</label>}
     <div className="fs-row">

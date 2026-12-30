@@ -91,7 +91,10 @@ fn single(l: &Library) -> Result<(), String> {
                 }
                 if step.kind == "body" {
                     if !l.atoms.iter().any(|a| Some(&a.id) == step.action.as_ref()) {
-                        return Err(format!("{} → {} 未找到身体动作原子", c.id, step.id));
+                        return Err(format!(
+                            "{} → {} → {} 未找到身体动作原子",
+                            c.id, segment.id, step.id
+                        ));
                     }
                     body = true
                 }

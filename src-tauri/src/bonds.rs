@@ -10,6 +10,7 @@ use std::{
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Event {
+    Story,
     Rest,
     Mimic,
     Paper,
@@ -58,6 +59,8 @@ pub struct Bond {
     // The coordinator emits strictly ordered scenes, then ordered segments.
     // A durable launch serial allows an independent counter after a restart.
     watermark: (i64, u64, u8),
+    #[serde(default)]
+    story_watermark: (i64, u64, u8),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -174,10 +177,15 @@ impl Book {
         let [a, b] = ids;
         let mut pair = self.get(a, b).cloned().unwrap_or_default();
         let receipt = (self.launch, scene, segment);
-        if a == b || pair.paused || receipt <= pair.watermark {
+        let watermark = if event == Event::Story {
+            &mut pair.story_watermark
+        } else {
+            &mut pair.watermark
+        };
+        if a == b || pair.paused || receipt <= *watermark {
             return Ok(false);
         }
-        pair.watermark = receipt;
+        *watermark = receipt;
         if clock.day > pair.day {
             pair.day = clock.day;
             pair.earned = 0;

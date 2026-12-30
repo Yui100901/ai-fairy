@@ -70,6 +70,19 @@ fn related(requested: &str) -> &'static [&'static str] {
     }
 }
 
+impl Packs {
+    pub(crate) fn story_atom(&self, look: &str, pet: &str, source: &str, id: &str) -> bool {
+        if !super::valid_id(look) {
+            return id.strip_prefix("core:").is_some_and(super::valid_action);
+        }
+        self.atomic_plan(look, id, false, Some(pet), Some(source))
+            .is_ok_and(|plan| {
+                plan.resolved_action == id
+                    && (!plan.candidates.is_empty() || plan.model_binding.is_some())
+            })
+    }
+}
+
 impl Candidate {
     fn new(id: u16, asset: &Asset) -> Self {
         let (frame_count, fps) = match asset {
