@@ -257,12 +257,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const lifeConfig = life.value?.config
   const paused = !!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now()
   const available = demo && !muted && !busy && !paused && !cast.some(p => lifeConfig?.pets[p.id]?.paused)
-  const link = useDemoLink(cast, available, !!host)
+  const link = useDemoLink(cast, available, !!host, windows.open, cast.filter(p => paused || lifeConfig?.pets[p.id]?.paused).map(p => p.id))
   const demoDisabled = !available || link.hidden
   const local = usePreviews(demo && !link.hidden && !link.active ? pets : [])
   const stage = link.active ? previews : local
   const idle = (pet: Profile) => {
-    if (link.active) return !occupied.includes(pet.id) && !work.effects[pet.id]
+    if (link.active) return !occupied.includes(pet.id) && (!work.effects[pet.id] || !!work.demo.targets[pet.id])
     const state = local[pet.id]?.state
     return !state?.sleeping && !state?.reaction
   }
@@ -276,7 +276,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   })
   const blocked = pets.filter(({ id }) => {
     const { state } = previews[id]!
-    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || companion?.id === id || work.effects[id] || speech.speaking === id
+    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || companion?.id === id || (work.effects[id] && !work.demo.targets[id]) || speech.speaking === id
   }).map(p => p.id)
   const playBlocked = demoDisabled || !!paper.ball
   useEffect(() => { if (playBlocked) setPlayPanel(undefined) }, [playBlocked])
@@ -347,7 +347,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                 balance={balance(pet)}
                 listening={receiving === pet.id} preview={previews[pet.id]!}
                 onChat={() => access.open(pet.id)} effect={speech.speaking === pet.id ? speaking : current[pet.id] ?? (muted ? undefined :
-                  work.effects[pet.id] ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
+                  (work.demo.targets[pet.id] ? undefined : work.effects[pet.id]) ?? (companion?.id === pet.id ? companion.effect : undefined))} clear={clear}
                 count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
                 visible={windows.open.includes(pet.id)} busy={busy}
                 onWallet={host?.profiles ? () => setEditor({ pet, initialPage: 'model' }) : undefined}

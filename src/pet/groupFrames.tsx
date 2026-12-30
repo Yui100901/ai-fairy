@@ -15,6 +15,8 @@ interface Frame {
   timeline?: number
   sourceId?: string
   round?: number
+  still?: boolean
+  paint?(canvas: HTMLCanvasElement): void
 }
 
 function clear(copy: HTMLCanvasElement | null) {
@@ -85,7 +87,8 @@ function Source({ visual, frame, slot, report }: {
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
-    pose={pose} gaze={frame.gaze} action={action} onPaint={slot.paint} onInvalidate={slot.reset} />
+    pose={pose} gaze={frame.gaze} action={action} still={frame.still}
+    onPaint={canvas => { slot.paint(canvas); frame.paint?.(canvas) }} onInvalidate={slot.reset} />
 }
 
 // The key follows the player, not its current button. Moving the largest

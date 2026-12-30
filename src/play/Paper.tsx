@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { PetId } from '../preview/model'
 import { petLabel, type Profile } from '../profiles/model'
-import { paperChannel, type Cue } from './paperCue'
 import './play.css'
 
 const duration = { throw: 320, fly: 680, catch: 520, return: 680, home: 700, drop: 860 }
@@ -64,9 +63,6 @@ function PaperBall({ phase, participants }: { phase: Stage; participants: Pair }
 export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop: boolean, occupied: PetId[] = [], active = true) {
   const [round, dispatch] = useReducer(playStep, null)
   const serial = useRef(0)
-  const live = useRef(round)
-  useLayoutEffect(() => { live.current = round }, [round])
-  const channel = useRef<BroadcastChannel | undefined>(undefined)
   const [chosen, choose] = useState<Pair>()
   const ids = pets.map(p => p.id)
   const participants: Pair = chosen?.every(id => ids.includes(id)) ? chosen : [ids[0] ?? '', ids[1] ?? '']
@@ -74,24 +70,6 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
     .map(p => [p.id, p.generation, p.appearance, p.packId])])
   const ready = active && !busy && pets.length >= 2 && participants.every(id => !occupied.includes(id))
   const lost = !ready || (round && (round.pair !== pair || round.open.some(id => !open.includes(id))))
-
-  useEffect(() => {
-    if (!desktop) return
-    const bus = paperChannel()
-    if (!bus) return
-    channel.current = bus
-    bus.onmessage = ({ data }) => {
-      if (data?.cue === 'busy') dispatch({ type: 'drop', id: data.round })
-    }
-    return () => {
-      const previous = live.current
-      if (previous && previous.stage !== 'drop') {
-        for (const pet of previous.open) bus.postMessage({ round: previous.id, pet, cue: 'clear' })
-      }
-      channel.current = undefined
-      bus.close()
-    }
-  }, [desktop])
 
   useEffect(() => {
     if (!round) return
@@ -102,31 +80,9 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
       drop()
       return
     }
-    const notify = (pet: PetId, cue: Cue) => {
-      if (round.open.includes(pet)) channel.current?.postMessage({ round: id, pet, cue })
-    }
-    const [first, second] = round.participants
-    switch (stage) {
-      case 'throw':
-        notify(first, 'check')
-        notify(second, 'check')
-        notify(first, 'throw')
-        break
-      case 'catch': notify(second, 'catch'); break
-      case 'return': notify(second, 'throw'); break
-      case 'home': notify(first, 'catch'); break
-      case 'drop':
-        notify(first, 'clear')
-        notify(second, 'clear')
-        break
-    }
     const timeout = window.setTimeout(() => dispatch({ type: 'tick', id }), duration[stage])
     if (stage !== 'drop') document.addEventListener('visibilitychange', drop)
     return () => {
-      if (stage === 'home') {
-        notify(first, 'clear')
-        notify(second, 'clear')
-      }
       window.clearTimeout(timeout)
       document.removeEventListener('visibilitychange', drop)
     }
@@ -163,5 +119,5 @@ export function usePaper(pets: Profile[], open: PetId[], busy: boolean, desktop:
     <i aria-hidden="true" />{message}
   </button></>
   const ball = playing && !lost && phase && round && <PaperBall phase={phase} participants={round.participants} />
-  return { button, ball, cue }
+  return { button, ball, cue, session: desktop && round && phase !== 'drop' && !lost ? round.id : undefined }
 }

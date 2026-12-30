@@ -322,6 +322,9 @@ it('never treats a live subscription as a simulation target', async () => {
 
 it('yields simulation to touch, drag and recording, then resumes only unexpired work', async () => {
   const channels = new Set<Bus>()
+  vi.stubGlobal('CanvasRenderingContext2D', class {})
+  const ctx = new Proxy({}, { get: () => () => ({ addColorStop() {} }) })
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as CanvasRenderingContext2D)
   const messages: unknown[] = []
   class Bus {
     constructor(readonly name: string) { channels.add(this) }
@@ -369,6 +372,9 @@ it('yields simulation to touch, drag and recording, then resumes only unexpired 
   expect(message()).toBe('飞起来啦！')
   await tick(360)
   await tick(950)
+  // Taking over the desktop retires the demo. Only a new request can replay it.
+  expect(message()).toBe('')
+  demoAction('忙碌')
   expect(message()).toContain('工作进行中')
   main.rerender(<Workbench host={host} recording />)
   expect(message()).toBe('')
