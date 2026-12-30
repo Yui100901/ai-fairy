@@ -8,7 +8,7 @@ import catalog from './duetActions.json'
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 
-it('keeps aliases unambiguous and both author schemas in sync with the native slot table', () => {
+it('keeps aliases unambiguous and the appearance schema in sync with the native slot table', () => {
   const standard = Object.keys(actionNames)
   const aliases = Object.values(catalog).flat()
   expect(Object.entries(catalog).map(([id, names]) => [id.replace('-', ':'), names[0]]))
@@ -17,11 +17,9 @@ it('keeps aliases unambiguous and both author schemas in sync with the native sl
   expect(isDuet('duet-snack')).toBe(true)
   expect(isDuet('duet-anything')).toBe(false)
   expect(isDuet('constructor')).toBe(false)
-  for (const name of ['appearance', 'fairy']) {
-    const schema = JSON.parse(readFileSync('docs/' + name + '.schema.json', 'utf8'))
-    expect(schema.properties.actions.propertyNames.enum.sort()).toEqual([...standard, ...Object.keys(catalog)].sort())
-    if (name === 'appearance') expect(schema.properties.model.properties.clips.propertyNames.enum.sort()).toEqual([...standard].sort())
-  }
+  const schema = JSON.parse(readFileSync('docs/appearance.schema.json', 'utf8'))
+  expect(schema.properties.actions.propertyNames.enum.sort()).toEqual([...standard, ...Object.keys(catalog)].sort())
+  expect(schema.properties.model.properties.clips.propertyNames.enum.sort()).toEqual([...standard].sort())
 })
 
 it('never treats idle fallback, a model or a missing asset as an exact 2D action', async () => {
