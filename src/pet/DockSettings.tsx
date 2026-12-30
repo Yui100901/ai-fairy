@@ -8,7 +8,7 @@ const modes = { free: '自由放置', edge: '贴边驻留', peek: '边缘探头'
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 
 export function DockSettings({ id, solo }: { id: string; solo?: boolean }) {
-  const { value, update, failed } = useDockSettings(id)
+  const { value, update, failed, offer } = useDockSettings(id)
   const [enabled, enable] = useState(false)
   useEffect(() => {
     if (!isTauri()) return
@@ -35,6 +35,10 @@ export function DockSettings({ id, solo }: { id: string; solo?: boolean }) {
     </select></label>
     <p>{enabled ? '仅本机，立即保存。探头时靠近展开，拖走解除驻留。按住 Shift 拖动可避免吸附。'
       : '当前窗口无法可靠定位或裁剪，请使用自由放置。'}</p>
+    {enabled && offer && <p>已保留旧设置「不吸附」。慢拖到外沿时要自动探头吗？
+      <button type="button" onClick={() => update({ snap: 'peek' })}>开启探头</button>
+      <button type="button" onClick={() => update({ snap: 'free' })}>保持不吸附</button>
+    </p>}
     {failed && <p role="alert">无法保存本机贴边设置</p>}
   </fieldset>
 }

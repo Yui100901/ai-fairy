@@ -32,6 +32,8 @@ pub enum Request {
 #[derive(Serialize)]
 pub struct Reply {
     gap: f64,
+    joined: bool,
+    display: String,
     before: Spot,
     point: Spot,
     right: bool,
@@ -209,10 +211,19 @@ pub(super) fn apply(
         old.left - work.left
     } as f64
         / area.scale;
+    let display = Rect::new(*target.position(), *target.size());
+    let display_key = format!("{},{}", display.left, display.top);
     let (point, right) = match request {
         Request::Read => {
             return Ok(Reply {
                 gap,
+                joined: monitors.iter().any(|m| {
+                    let other = Rect::new(*m.position(), *m.size());
+                    other.across(display, nearest)
+                        && old.top < other.bottom
+                        && old.bottom > other.top
+                }),
+                display: display_key,
                 point: before.clone(),
                 before,
                 right: nearest,
@@ -220,7 +231,6 @@ pub(super) fn apply(
         }
         Request::Restore { .. } => (wanted, nearest),
         Request::Dock { right, snap, .. } => {
-            let display = Rect::new(*target.position(), *target.size());
             let side = right.unwrap_or(nearest);
             let pick = |side: bool| {
                 if snap {
@@ -277,6 +287,8 @@ pub(super) fn apply(
     }
     Ok(Reply {
         gap,
+        joined: false,
+        display: display_key,
         before,
         point: spot(&area, size, point),
         right,

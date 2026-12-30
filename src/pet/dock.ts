@@ -7,13 +7,14 @@ type Spot = { monitor: string; x: number; y: number }
 type Position = { point: Spot; right: boolean }
 type Preference = {
   mode: Mode; side: Side; snap: Mode
+  decided?: true
   position?: Position
   free?: Spot
 }
 export type EdgeRequest = { op: 'read' }
   | { op: 'dock'; right: boolean | null; preferred: Spot | null; snap: boolean }
   | { op: 'restore'; point: Spot }
-export type EdgeReply = Position & { before: Spot; gap: number }
+export type EdgeReply = Position & { before: Spot; gap: number; joined?: boolean; display?: string }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 export const supported = (status?: Status) => status?.mode === 'desktop' && status.canPosition
 const defaults: Preference = { mode: 'free', side: 'auto', snap: 'free' }
@@ -23,11 +24,11 @@ const validPoint = (value?: Spot) => value && typeof value.monitor === 'string' 
   [value.x, value.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
 
 export function readDock(raw: string | null): Preference {
-  if (!raw) return defaults
+  if (raw === null) return { ...defaults, snap: 'peek' }
   try {
-    const { mode, side, snap, position, free } = JSON.parse(raw)
+    const { mode, side, snap, position, free, decided } = JSON.parse(raw)
     if (!validMode(mode) || !validMode(snap) || !['auto', 'left', 'right'].includes(side)) return defaults
-    return { mode, side, snap,
+    return { mode, side, snap, ...(snap === 'free' && decided === true && { decided: true as const }),
       position: validPoint(position?.point) && typeof position.right === 'boolean' ? position : undefined,
       free: validPoint(free) ? free : undefined }
   } catch { return defaults }
@@ -63,7 +64,7 @@ export function useDockSettings(id: string) {
   const update = useCallback((patch: Partial<Preference>) => {
     try {
       const current = read()
-      const value = JSON.stringify({ ...readDock(current), ...patch })
+      const value = JSON.stringify({ ...readDock(current), ...patch, ...(patch.snap === 'free' && { decided: true }) })
       if (value !== current) {
         localStorage.setItem(key, value)
         window.dispatchEvent(new Event(key))
@@ -71,7 +72,8 @@ export function useDockSettings(id: string) {
       fail(false)
     } catch { fail(true) }
   }, [key, read])
-  return { value: readDock(raw), update, failed }
+  const value = readDock(raw)
+  return { value, update, failed, offer: value !== defaults && value.snap === 'free' && !value.decided }
 }
 
 const reset = { mode: 'free' as const, position: undefined, free: undefined }
@@ -91,7 +93,7 @@ export function useEdgeRecall(host: Desktop | undefined, clear: () => void) {
 // Gap in logical pixels, measured on the current monitor. Hysteresis prevents
 // a few pixels of hand tremor from repeatedly arming and disarming the edge.
 export function candidate(sample: EdgeReply, side: Side, previous?: boolean) {
-  if (side !== 'auto' && sample.right !== (side === 'right')) return
+  if (sample.joined || (side !== 'auto' && sample.right !== (side === 'right'))) return
   if (sample.gap <= (sample.right === previous ? 32 : 20)) return sample.right
 }
 
@@ -104,15 +106,16 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   const [reason, explain] = useState('')
   const [armed, arm] = useState<boolean>()
   const generation = useRef(0)
-  const start = useRef<Spot>(undefined)
+  const gesture = useRef<{ start: Promise<EdgeReply | undefined>; free?: Spot; released: boolean }>(undefined)
+  const measure = useRef<() => void>(undefined)
+  useLayoutEffect(() => () => { gesture.current = undefined }, [id, host, enabled, hidden, layout, side, snap])
   const entering = useRef<{ restore: boolean }>(undefined)
   const pending = useRef(false)
-  const released = useRef(true)
   const fastUntil = useRef(0)
   const clear = useCallback(() => {
     generation.current++
     pending.current = false
-    released.current = true
+    gesture.current = undefined
     update(reset)
     explain('')
   }, [update])
@@ -141,7 +144,7 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
       } finally { loading = false }
     }
     let last = { x: window.screenX, y: window.screenY, at: performance.now() }
-    const moved = () => {
+    measure.current = () => {
       // Hosts using OS drag (including solo) have no throw velocity. A
       // recent fast window movement still disqualifies a release there.
       const next = { x: window.screenX, y: window.screenY, at: performance.now() }
@@ -152,6 +155,10 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
         }
         last = next
       }
+    }
+    const moved = () => {
+      if (!active) return
+      measure.current?.()
       if (timer !== undefined) return
       timer = window.setTimeout(() => { timer = undefined; void inspect() }, 48)
     }
@@ -161,6 +168,7 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
       active = false
       stop?.()
       window.clearTimeout(timer)
+      measure.current = undefined
       target.current = undefined
       arm(undefined)
     }
@@ -217,25 +225,43 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     free?.monitor, free?.x, free?.y, layout, update, clear])
 
   function detach() {
-    start.current = free
     if (active || free) clear()
     else explain('')
-    const token = ++generation.current
-    released.current = false
+    target.current = undefined
     fastUntil.current = 0
-    if (enabled && snap !== 'free' && !free) void host?.edge?.({ op: 'read' }).then(result => {
-      if (generation.current === token) start.current = result.point
-    }).catch(() => {})
+    gesture.current = enabled && snap !== 'free' && host?.edge
+      ? { start: host.edge({ op: 'read' }).catch(() => undefined), free, released: false }
+      : undefined
   }
-  function tryDock() {
-    if (!enabled || released.current || snap === 'free' || target.current === undefined ||
-        performance.now() < fastUntil.current) return false
-    released.current = true
-    pending.current = true
-    update({ mode: snap, free: start.current, position: undefined })
-    return true
+  // The hint is throttled. Use a fresh read even if no move notification
+  // arrived. A newer gesture, recall or preference change revokes this one.
+  async function tryDock() {
+    const current = gesture.current
+    if (!current || !host?.edge) return false
+    if (current.released) return
+    current.released = true
+    measure.current?.()
+    if (performance.now() < fastUntil.current) return false
+    const previous = target.current
+    let timer: number | undefined
+    try {
+      const samples = await Promise.race([
+        Promise.all([current.start, host.edge({ op: 'read' })]),
+        new Promise<undefined>(resolve => { timer = window.setTimeout(resolve, 350) }),
+      ])
+      if (gesture.current !== current) return
+      if (!samples) return false
+      const [start, end] = samples
+      if (!start || start.point.monitor !== end.point.monitor || start.display !== end.display ||
+          candidate(end, side, previous) === undefined) return false
+      pending.current = true
+      update({ mode: snap, free: current.free ?? start.point, position: undefined })
+      return true
+    } catch { return gesture.current === current ? false : undefined }
+    finally { window.clearTimeout(timer) }
   }
   function select(mode: Mode) {
+    gesture.current = undefined
     // The first native placement owns the only copy of the pre-dock point
     // until its reply arrives. Keep that request alive when leaving early.
     if (entering.current) {
