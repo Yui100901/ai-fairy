@@ -201,7 +201,8 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
       </> : <>
         {step === 1 && <>
           <div className="solo-origin">
-            <Fairy target="solo-export" appearance={item.appearance} packId={item.packId} modelSettings={item.modelSettings ?? undefined} size={94} pose="idle" still />
+            <Fairy target="solo-export" revision={retry} appearance={item.appearance} packId={item.packId}
+              modelSettings={item.modelSettings ?? undefined} size={94} pose="idle" still />
             <div><strong>{kind === 'work' ? '已保存作品' : '当前精灵'} · {item.name}</strong><p>{item.id}</p>
               <small>只包含一个永久身份。{target?.dependency}</small></div>
           </div>
