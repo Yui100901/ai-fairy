@@ -1,4 +1,5 @@
 import { buildSummary, checkDeb, checkNsis } from './check-installer.mjs'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkPortable } from './solo-template.mjs'
@@ -7,6 +8,24 @@ import { checkAppleRuntime } from './solo-macos.mjs'
 
 const commands = 'Load command 12\n      cmd LC_BUILD_VERSION\n  platform MACOS\n     minos 13.0\n       sdk 15.5\n'
 const system = '/tmp/fairy-solo:\n\t/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit (compatibility version 1)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1)\n'
+
+test('the DMG embeds the solo host and macOS CI verifies the resulting apps', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const { scripts } = JSON.parse(read('../package.json'))
+  assert.equal(scripts['build:solo-macos'], 'pnpm build:solo && node scripts/solo-macos.mjs build')
+  const [prepare, build] = scripts['package:dmg'].split(/\s*&&\s*/)
+  assert.equal(prepare, 'pnpm build:solo-macos')
+  assert.match(build, /^tauri build\b.*--bundles dmg\b.*--features embed-solo\b/)
+  assert.equal(scripts['check:solo-macos'], 'node scripts/solo-macos.mjs check')
+
+  // Ordinary PRs run this contract even when no Apple runner is scheduled.
+  const steps = read('../.github/workflows/desktop.yml').split(/^      - /m)
+  const pack = steps.findIndex(step => step.includes('run: pnpm run package:${{ matrix.format }}'))
+  const verify = steps.findIndex(step => step.includes("if: runner.os == 'macOS'")
+    && /^\s*run: pnpm check:solo-macos\s*$/m.test(step))
+  const upload = steps.findIndex(step => step.startsWith('uses: actions/upload-artifact@'))
+  assert.ok(pack >= 0 && pack < verify && verify < upload, 'verify the Mac export after packaging and before upload')
+})
 
 test('macOS templates require a single native arm64 host targeted at macOS 13.0', () => {
   checkAppleRuntime('arm64', commands, system)
