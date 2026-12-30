@@ -5,6 +5,19 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { checkPortable, runtime, target, template } from './solo-template.mjs'
 
+// Cargo exits successfully even when a filter matches no tests or the test is ignored.
+export function checkWindowsFixtures({ error, status, stdout }) {
+  if (error) throw error
+  assert.equal(status, 0, 'Windows house export or self-check failed')
+  const completed = stdout.split(/\r?\n/).filter(line => line.startsWith('solo-windows-fixture-ok '))
+  assert.deepEqual(completed, [
+    'solo-windows-fixture-ok pet offline',
+    'solo-windows-fixture-ok work offline',
+    'solo-windows-fixture-ok pet ai',
+    'solo-windows-fixture-ok work full',
+  ], 'missing or unexpected Windows export self-checks')
+}
+
 function checkProgram(file, status) {
   // No project directory or developer-tool search path reaches the receiver.
   const cwd = dirname(file)
@@ -33,8 +46,11 @@ export function checkSolo() {
     execFileSync('cargo', ['run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
       '--example', 'solo_windows', '--features', 'embed-solo', '--', out], { stdio: 'inherit' })
     assert.deepEqual(readdirSync(out), ['测试小白.exe'])
-    execFileSync('cargo', ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
-      '--bin', 'ai-fairy', '--features', 'embed-solo', 'solo_selected_programs_run_without_the_house'], { stdio: 'inherit' })
+    const fixtures = spawnSync('cargo', ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
+      '--bin', 'ai-fairy', '--features', 'embed-solo', 'core::solo_export::tests::solo_selected_programs_run_without_the_house',
+      '--', '--exact', '--nocapture'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+    if (fixtures.stdout) process.stdout.write(fixtures.stdout)
+    checkWindowsFixtures(fixtures)
     const destination = join(root, '独立 测试')
     mkdirSync(destination)
     const file = join(destination, '测试小白.exe')
