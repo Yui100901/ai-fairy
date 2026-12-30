@@ -311,7 +311,7 @@ it('navigates desktop settings using focus and explains degraded desktop capabil
   const nav = within(screen.getByRole('tablist', { name: '小屋设置' }))
   for (const [name, id] of [
     ['我的精灵', 'companions'], ['动作演示', 'demo'], ['互动与旅行', 'play'],
-    ['对话设置', 'conversation'], ['语音设置', 'voice'], ['提醒与状态', 'alerts'], ['通用设置', 'general'],
+    ['对话设置', 'conversation'], ['语音设置', 'voice'], ['提醒设置', 'alerts'], ['通用设置', 'general'],
   ] as const) {
     const tab = nav.getByRole('tab', { name })
     expect(tab.getAttribute('aria-controls')).toBe(id)
@@ -366,7 +366,7 @@ it('moves DSH and wallet opt-ins to the matching card and never queries a draft 
   const read = vi.fn()
   render(<Workbench host={{ ...host, quota: { read } }} />)
   const settings = await screen.findByLabelText('设置小鲸 · dsh')
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
   expect(screen.queryByLabelText('启用 DSH 精灵')).toBeNull()
   expect(screen.queryByText('工作状态联动')).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))

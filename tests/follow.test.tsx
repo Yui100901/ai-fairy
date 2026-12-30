@@ -78,7 +78,7 @@ it('selects by application only and keeps private native failures out of the dra
 
 it('reflects tray mute without echo, allows manual chat and rolls back rejected changes', async () => {
   const { follow, tray } = await mount()
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
   const box = screen.getByLabelText('本次勿扰') as HTMLInputElement
   await tray(true)
   expect(box.checked).toBe(true)
@@ -92,7 +92,7 @@ it('reflects tray mute without echo, allows manual chat and rolls back rejected 
   fireEvent.change(screen.getByLabelText('写给小白'), { target: { value: '继续' } })
   expect(screen.getByText('模拟发送').hasAttribute('disabled')).toBe(false)
   fireEvent.click(screen.getByLabelText('关闭对话'))
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
   fireEvent.click(box)
   // The tray request starts before React applies native confirmation.
   await waitFor(() => expect(box.checked).toBe(false))

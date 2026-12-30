@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isBuiltin, type PetId, type Builtin } from '../../preview/model'
 import type { Profile } from '../../profiles/model'
 import { isRuntime, sourceNames, type SourceId, type Level, type QuotaApi, type QuotaItem, type Snapshot } from '../../quota/api'
@@ -10,6 +10,7 @@ import { QuotaSettings, type Routing } from './routing'
 import './quota.css'
 
 interface Props {
+  target?: ReactNode
   pets: Profile[]
   routing?: Routing
   loading?: boolean
@@ -139,7 +140,7 @@ function Source(props: Props & { runtime: SourceId; api: QuotaApi }) {
   </section>
 }
 
-export function QuotaPanel({ pets, api, epochs, routing, loading, muted, quiet: controlled, onQuiet, ...callbacks }: Props) {
+export function QuotaPanel({ target, pets, api, epochs, routing, loading, muted, quiet: controlled, onQuiet, ...callbacks }: Props) {
   const [localQuiet, setQuiet] = useState(false)
   const quiet = controlled ?? localQuiet
   const assigned = (id: SourceId) => pets.filter(p => (routing ? routing.source(p) : p.runtime) === id)
@@ -157,15 +158,18 @@ export function QuotaPanel({ pets, api, epochs, routing, loading, muted, quiet: 
 
   const runtimes = !api || !pets.length ? [] : routing?.active ?? [...new Set(pets.map(p => p.runtime).filter(isBuiltin))]
   return <section className={'balance-panel' + (routing ? ' automatic' : '')} aria-label="官方额度">
-    {routing && <QuotaSettings routing={routing} />}
     <div className="balance-heading">
     <div className="balance-line">
-      <h2>官方额度</h2>
+      <h2>通用提醒与勿扰</h2>
       <label><input type="checkbox" checked={quiet} onChange={e => {
         if (controlled == null) setQuiet(e.target.checked)
         onQuiet?.(e.target.checked)
       }} />本次勿扰</label>
     </div>
+    <p>{quiet ? '本次勿扰中，自动提醒与自动朗读已暂停。' : '勿扰已关闭。'}不影响手动查询，重启后恢复正常。</p>
+    <h2>额度提醒</h2>
+    {target}
+    {routing && <QuotaSettings routing={routing} />}
     {!api || !pets.length ? <p>{!api ? '桌面版可查看官方额度。' : '启用精灵后可查看额度。'}本次勿扰会暂停自动提醒与朗读。</p>
       : <p>{routing ? '可见时每 5 分钟刷新，Claude Code 每 30 秒检查本地状态。' : '启用后通过本机官方运行时联网查询，窗口可见时每 5 分钟刷新。'}剩余 20%、10% 和用尽时提醒。</p>}
     {runtimes.includes('codex') && <p>Codex 的最近一次通用额度会在本机保留 24 小时，仅在确认同一账号后显示。停用即清除。</p>}

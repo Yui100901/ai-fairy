@@ -96,7 +96,7 @@ it('distinguishes opt-in, waiting for source and receipt, with no approval or in
     { task: 3, at: t, kind: 'failed', text: 'RAW_CONTENT' },
   ]).mockImplementationOnce(() => new Promise(done => { finish = done })).mockResolvedValueOnce(undefined)
   render(<Workbench />)
-  fireEvent.click(screen.getByRole('tab', { name: '提醒与状态' }))
+  fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
   expect(screen.queryByText('工作状态联动')).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: '我的精灵' }))
   edit()
