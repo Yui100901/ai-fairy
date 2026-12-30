@@ -4,7 +4,11 @@ use super::path::{Rect, Route, Stage};
 use super::{
     layout, platform, Kind, Outcome, Profiles, Receipt, Registry, Rejection, State, Ticket, Track,
 };
-use crate::desktop::life::travel::{Opening, Travel};
+use crate::desktop::{
+    life::travel::{Opening, Travel},
+    members::Footprint,
+    peer,
+};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -77,6 +81,22 @@ fn read(app: &AppHandle, label: &str, screen: &Screen) -> Option<(WebviewWindow,
     Some((view, area))
 }
 
+fn bystanders(stage: &mut Stage, occupied: Vec<Footprint>, same_screen: bool, visit: bool) {
+    for (i, (p, s)) in occupied.into_iter().enumerate() {
+        // Visits target the original. Every member still blocks the sweep.
+        stage.bystander(
+            Rect {
+                x: p.x.into(),
+                y: p.y.into(),
+                w: s.width.into(),
+                h: s.height.into(),
+            },
+            same_screen,
+            visit && i == 0,
+        );
+    }
+}
+
 fn stage(
     app: &AppHandle,
     screen: &Screen,
@@ -108,9 +128,11 @@ fn stage(
         if !view.is_visible().ok()? || view.is_minimized().ok()? {
             continue;
         }
-        stage.bystander(
-            bounds(&view)?,
-            &Screen::at(&view)? == screen,
+        let same_screen = &Screen::at(&view)? == screen;
+        bystanders(
+            &mut stage,
+            peer(view, &pet).occupied()?,
+            same_screen,
             visit == Some(pet.label.as_str()),
         );
     }
@@ -532,6 +554,46 @@ fn next_fraction(sent: f64, elapsed: f64, lift: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_and_a_sweep_can_cross_a_group_gap_but_not_a_member() {
+        use super::super::toss::{plan, Launch, Preset};
+        let mut stage = Stage {
+            work: Rect {
+                x: 0.,
+                y: 0.,
+                w: 1920.,
+                h: 1040.,
+            },
+            obstacles: vec![],
+            scale: 1.,
+            visit: None,
+        };
+        bystanders(
+            &mut stage,
+            crate::desktop::members::separated_members(1.),
+            true,
+            true,
+        );
+        let body = Rect {
+            x: 850.,
+            y: 300.,
+            w: 176.,
+            h: 200.,
+        };
+        let launch = Launch {
+            velocity: [0., 0.],
+            preset: Preset::Normal,
+            silhouette: None,
+        };
+        let route = plan(&stage, body, launch).unwrap();
+        assert_eq!(route.sample(1.)[0], (0., 540.));
+        assert_eq!(stage.visit, Some(stage.obstacles[0]));
+        assert!(stage.clear(body.at((-850., 0.)), body.at((894., 0.))));
+        assert!(!stage.clear(body, body.at((-850., -300.))));
+        assert!(!stage.clear(body, body.at((894., 540.))));
+        assert!(plan(&stage, body.at((894., 0.)), launch).is_none());
+    }
 
     fn interrupted() -> (Track, Rollback) {
         let ticket = Arc::new(Ticket::default());

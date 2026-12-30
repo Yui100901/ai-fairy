@@ -1,6 +1,6 @@
 //! The webview chooses a side, never a screen coordinate. Work in physical
 //! pixels, converting saved offsets only within a uniquely matched display.
-use super::{platform, surface::Area};
+use super::{members::Peer, platform, surface::Area};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
@@ -102,7 +102,7 @@ fn restore(area: &Area, size: Size, saved: &Spot) -> Point {
 
 // Try the requested ordinate first, then each maximal free interval's
 // endpoints. A touching monitor blocks only the shared seam, not the
-// rest of a taller display. A copy group appears as one native rectangle.
+// rest of a taller display. Each visible copy reserves only its own span.
 fn slot(work: Rect, size: Size, wanted: Point, right: bool, obstacles: &[Rect]) -> Option<Point> {
     let width = i64::from(size.width);
     let height = i64::from(size.height);
@@ -161,7 +161,7 @@ pub(super) fn near(view: &WebviewWindow, right: bool, expanded: bool) -> bool {
 pub(super) fn apply(
     view: &WebviewWindow,
     request: Request,
-    peers: &[WebviewWindow],
+    peers: &[Peer],
 ) -> Result<Reply, String> {
     let app = view.app_handle();
     if platform::compatible(app, view.label()) {
@@ -261,12 +261,12 @@ pub(super) fn apply(
                     return None;
                 }
                 for other in peers {
-                    if !other.is_visible().unwrap_or(false) {
+                    if !other.view.is_visible().unwrap_or(false)
+                        || other.view.is_minimized().unwrap_or(false)
+                    {
                         continue;
                     }
-                    if let (Ok(p), Ok(s)) = (other.outer_position(), other.outer_size()) {
-                        obstacles.push(Rect::new(p, s));
-                    }
+                    obstacles.extend(other.occupied()?.into_iter().map(|(p, s)| Rect::new(p, s)));
                 }
                 slot(work, size, wanted, side, &obstacles).map(|p| (p, side))
             };
@@ -389,6 +389,28 @@ mod tests {
         assert_eq!(
             restore(&smaller, Size::new(880, 856), &saved),
             Point::new(-1340, 172)
+        );
+    }
+
+    #[test]
+    fn copy_group_leaves_transparent_spans_available_at_both_screen_edges() {
+        let work = rect(0, 0, 1920, 1040);
+        let size = Size::new(176, 200);
+        let peers: Vec<_> = super::super::members::separated_members(1.)
+            .into_iter()
+            .map(|(p, s)| Rect::new(p, s))
+            .collect();
+        for (right, x) in [(false, 0), (true, 1744)] {
+            let wanted = Point::new(x, 420);
+            assert_eq!(slot(work, size, wanted, right, &peers), Some(wanted));
+        }
+        assert_eq!(
+            slot(work, size, Point::new(0, 0), false, &peers),
+            Some(Point::new(0, 164))
+        );
+        assert_eq!(
+            slot(work, size, Point::new(1744, 840), true, &peers),
+            Some(Point::new(1744, 640))
         );
     }
 }
