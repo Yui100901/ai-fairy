@@ -657,3 +657,55 @@ pub(crate) async fn captured_turn(
     assert_eq!(result, Ok(()));
     body
 }
+
+#[tokio::test]
+async fn reply_actions_use_clean_native_history_and_plain_turns_stay_literal() {
+    let (server, service) = local().await;
+    let sessions = Sessions::default();
+    let mut payload = json!(request("codex", 1).target);
+    payload["requestId"] = json!("req-1");
+    payload["replyActions"] = json!(["开心"]);
+    let input: crate::adapters::bridge::ChatInput = serde_json::from_value(payload).unwrap();
+    assert_eq!(input.request, request("codex", 1));
+    let driver = Direct::new(service.clone(), None, Context::default())
+        .with_actions(input.reply_actions)
+        .unwrap();
+    let run = sessions.run(
+        input.request,
+        "甲".into(),
+        driver,
+        |_| true,
+        |frame| {
+            let packet: Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(packet, json!({"seq":1,"text":"你好","anchors":[[0,0]]}));
+            Ok(())
+        },
+    );
+    let tagged = COMPLETE.replace("你好", "⟦1⟧你好");
+    let (result, (_, body)) = tokio::join!(run, reply(&server, 200, SSE, &tagged));
+    assert_eq!(result, Ok(()));
+    assert!(body["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("⟦1⟧ 开心"));
+    assert!(body.get("tools").is_none());
+
+    let plain = Direct::new(service, None, Context::default());
+    let run = sessions.run(
+        request("codex", 2),
+        "乙".into(),
+        plain,
+        |_| true,
+        |text| {
+            assert_eq!(text, "⟦1⟧你好");
+            Ok(())
+        },
+    );
+    let (result, (_, body)) = tokio::join!(run, reply(&server, 200, SSE, &tagged));
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        body["messages"][2],
+        json!({"role":"assistant","content":"你好"})
+    );
+    assert!(!body.to_string().contains('⟦'));
+}

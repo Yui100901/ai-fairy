@@ -28,7 +28,13 @@ interface Context {
   pets?: Profile[]
   api?: TtsApi
 }
+interface SpeechSync {
+  start(): void
+  boundary(offset: number): void
+  finish(): void
+}
 type Entry = {
+  sync?: SpeechSync
   key: string
   name: string
   owner?: PetId
@@ -113,6 +119,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
 
   function retire(task: Task, cancel: boolean) {
     active = undefined
+    task.entry.sync?.finish()
     env.cancel(task.timer)
     try { task.release?.(cancel) } catch { /* A closed audio device cannot block the queue. */ }
   }
@@ -151,6 +158,8 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
         task.phase = 'playing'
         publish()
       },
+      started() { if (active === task) task.entry.sync?.start() },
+      boundary(offset) { if (active === task) task.entry.sync?.boundary(offset) },
       finish: message => done(false, message),
     }
     active = task
@@ -251,7 +260,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     next()
   }
 
-  function enqueue(text: string, pet?: Profile, preview?: PreviewRequest, key?: string) {
+  function enqueue(text: string, pet?: Profile, preview?: PreviewRequest, key?: string, sync?: SpeechSync) {
     function reject(message: string) {
       failure = { message, owner: pet?.id, preview: !!preview }
       publish()
@@ -280,7 +289,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     }
     const saved = preview && context.pets ? context.pets.find(p => p.id === pet?.id) : pet
     const entry: Entry = {
-      kind: preview ? 'preview' : 'chat', request, local, key: key ?? requestId, owner: pet?.id, name: pet?.name ?? service.name,
+      kind: preview ? 'preview' : 'chat', sync, request, local, key: key ?? requestId, owner: pet?.id, name: pet?.name ?? service.name,
       standalone: context.pets ? undefined : pet,
       volume: capabilities.serverVolume ? 100 : params.volume,
       stamp: stamp(context.config, preview ? saved : pet, preview && service.serviceId),
@@ -289,9 +298,9 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     manual(entry)
   }
 
-  function read(pet: Profile, turn: Turn) {
+  function read(pet: Profile, turn: Turn, sync?: SpeechSync) {
     if (turn.error || turn.stopped || !turn.reply.trim()) return
-    enqueue(turn.reply, pet, undefined, JSON.stringify([pet.id, pet.generation, turn.session, turn.id]))
+    enqueue(turn.reply, pet, undefined, JSON.stringify([pet.id, pet.generation, turn.session, turn.id]), sync)
   }
   function preview(draft: PreviewRequest) {
     enqueue(draft.text, draft.pet, draft)

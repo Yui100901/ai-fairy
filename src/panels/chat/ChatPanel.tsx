@@ -1,3 +1,5 @@
+import { useReplyStage, type ReplyStage } from './ReplyStage'
+import type { CatalogSnapshot } from '../../appearance/catalog'
 import { Review } from './memory/Review'
 import { destination, TargetNotice, type Destination } from './Target'
 import type { ModelSettings } from './settings/model'
@@ -19,6 +21,7 @@ interface Focus { petId: PetId; serial: number }
 export type ChatActivity = 'thinking' | 'done' | 'failed' | 'clear'
 
 interface Controls {
+  replyCatalog?: CatalogSnapshot | null
   configure?: (petId: PetId) => void
   modelSettings?: ModelSettings
   revoked?: (runtime: Builtin, reason: 'signedOut' | 'stale') => void
@@ -170,7 +173,9 @@ function Conversation({
 }) {
   const [demo, setDemo] = useState(false)
   const [local] = useState(createDemo)
-  const live = useConversation(target, api, controls.revoked)
+  const stage = useReplyStage(pet, !!api && route.kind === 'direct', visible && !mic.view,
+    controls.modelSettings?.solo ? controls.replyCatalog ?? null : undefined)
+  const live = useConversation(target, api, controls.revoked, stage)
   const practicing = demo && !api
   const rehearsal = useConversation(target, practicing ? local : undefined)
   useLayoutEffect(() => {
@@ -199,18 +204,20 @@ function Conversation({
     return () => onActivity(pet.id, 'clear')
   }, [onActivity, pet.id, phase, last?.id])
 
+  useLayoutEffect(() => { stage.displayed(last?.id, last?.reply.length) })
   if (!visible) return null
   if (address.review) return <AddressDraft pet={pet} review={address.review} thread={live}
     label={route.label} ready={!!api} cancel={address.dismiss} sent={onAddressSent} />
   return <Thread key={practicing ? 'demo' : 'live'} pet={pet}
-    thread={thread} route={route} demo={practicing} mic={mic} speech={speech} {...controls}
+    stage={stage} thread={thread} route={route} demo={practicing} mic={mic} speech={speech} {...controls}
     toggle={api ? undefined : () => setDemo(!demo)} />
 }
 
 function Thread({
-  pet, thread, demo, route, modelSettings, configure, toggle, diagnose, openOfficial, notices, mic, speech,
+  pet, thread, stage, demo, route, modelSettings, configure, toggle, diagnose, openOfficial, notices, mic, speech,
 }: Controls & AudioControls & {
   pet: Profile
+  stage: ReplyStage
   thread: ReturnType<typeof useConversation>
   demo: boolean
   route: Destination
@@ -271,6 +278,7 @@ function Thread({
         </button>
       </div>
       {!demo && <TargetNotice route={route} settings={modelSettings} pet={pet} />}
+      {stage.controls}
       {confirm ? (
         <div className="chat-notice" role="alert">
           <span>清空与{pet.name}的本地历史并停止回复？未发草稿会保留，长期记忆和服务端记录不受影响。</span>
@@ -293,7 +301,7 @@ function Thread({
       <History pet={pet} turns={turns} boundaries={thread.boundaries} pending={pending}
         disabled={disabled} retry={canSend ? submit : undefined}
         remember={!!direct && !disabled && !!modelSettings && !modelSettings.preview}
-        read={reading?.available ? turn => speech.read(pet, turn) : undefined} />
+        read={reading?.available ? turn => speech.read(pet, turn, stage.reader(turn.id)) : undefined} />
       {review && !disabled && !confirm && <Review target={thread.target} prompt={review.text}
         cancel={() => reviewFor(undefined)}
         confirm={use => {

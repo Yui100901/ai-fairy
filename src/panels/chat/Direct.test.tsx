@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { builtinSnapshot } from '../../appearance/catalog'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defaults, type Profile } from '../../profiles/model'
@@ -199,4 +200,62 @@ it('keeps same-name owners on one direct service unbound to official tools throu
   send('再来一次')
   expect(requests[2]!.request.sessionId).toBe(second!.request.sessionId)
   await act(async () => requests[2]!.resolve())
+})
+
+it('sends only opted-in descriptions, renders held props and drops stopped or old frames', async () => {
+  const { requests, props, rerender } = mount()
+  const pets = props.pets.map(p => ({ ...p, name: '月亮' }))
+  rerender(<ChatPanel {...props} pets={pets} />)
+  send('普通模式')
+  expect(requests[0]!.request.replyActions).toBeUndefined()
+  await act(async () => { requests[0]!.delta('⟦1⟧原样'); requests[0]!.resolve() })
+  expect(transcript()).toContain('⟦1⟧原样')
+  fireEvent.click(screen.getByText(/回复动作 · 关闭/))
+  fireEvent.click(screen.getByLabelText(/允许这只精灵/))
+  const star = await screen.findByLabelText('送一颗星星')
+  await act(async () => { fireEvent.click(star) })
+  click('试演')
+  expect(screen.getByLabelText('回复动作').textContent).toContain('⭐')
+  send('测试')
+  expect(screen.queryByLabelText('回复动作')).toBeNull()
+  const reply = requests[1]!
+  expect(reply.request.replyActions).toEqual(['送一颗星星'])
+  const frame = JSON.stringify({ seq: 1, text: '送你🌙', anchors: [[0, 0]] })
+  act(() => { reply.delta(frame); reply.delta(frame) })
+  expect(transcript()?.split('送你🌙')).toHaveLength(2)
+  expect(transcript()).not.toContain('anchors')
+  expect(screen.getByLabelText('回复动作').textContent).toContain('⭐')
+  click('停止回复')
+  expect(screen.queryByLabelText('回复动作')).toBeNull()
+  rerender(<ChatPanel {...props} pets={pets} focus={{ petId: pets[1]!.id, serial: 2 }} />)
+  send('另一只')
+  expect(requests[2]!.request.replyActions).toBeUndefined()
+  act(() => reply.delta(JSON.stringify({ seq: 2, text: '过期', anchors: [[4, 0]] })))
+  expect(transcript()).not.toContain('过期')
+  expect(screen.queryByLabelText('回复动作')).toBeNull()
+})
+
+it('limits a solo recipient to the exported catalog and revokes in-flight actions on revision changes', async () => {
+  const { requests, props, rerender } = mount()
+  const settings = { ...props.modelSettings, solo: true }
+  const solo = { ...props, modelSettings: settings }
+  rerender(<ChatPanel {...solo} replyCatalog={null} />)
+  fireEvent.click(screen.getByText(/回复动作 · 关闭/))
+  fireEvent.click(screen.getByLabelText(/允许这只精灵/))
+  expect(screen.getByText(/当前没有可用的单宠动作/)).toBeTruthy()
+  const only = builtinSnapshot({ actionId: 'core:happy' })
+  rerender(<ChatPanel {...solo} replyCatalog={only} />)
+  expect(screen.queryByLabelText('送一颗星星')).toBeNull()
+  await act(async () => { fireEvent.click(screen.getByLabelText('开心')) })
+  send('测试')
+  expect(requests[0]!.request.replyActions).toEqual(['开心'])
+  rerender(<ChatPanel {...solo} replyCatalog={{ ...only, revision: only.revision + 1 }} />)
+  await act(async () => {
+    requests[0]!.delta(JSON.stringify({ seq: 1, text: '文字', anchors: [[0, 0]] }))
+    requests[0]!.resolve()
+  })
+  expect(transcript()).toContain('文字')
+  expect(screen.queryByLabelText('回复动作')).toBeNull()
+  send('再次')
+  expect(requests[1]!.request.replyActions).toBeUndefined()
 })

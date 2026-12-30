@@ -94,7 +94,7 @@ export function ServicesPanel({ state }: { state: Info }) {
       {message && <p role="status">{message}</p>}
       {problem && <p role="alert">{problem}</p>}
     </section>
-    {model && <ChatPanel pets={pets} modelSettings={settings} api={chat} speech={speech}
+    {model && <ChatPanel pets={pets} replyCatalog={content?.catalog ?? null} modelSettings={settings} api={chat} speech={speech}
       focus={focus ? { petId: pet.id, serial: 1 } : undefined} onClose={() => open(false)}
       configure={() => open(false)} />}
   </>

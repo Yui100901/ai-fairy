@@ -63,6 +63,8 @@ export function ttsFailure(error: unknown): string {
 export interface Events {
   current: () => boolean
   playing: () => void
+  started?: () => void
+  boundary?: (offset: number) => void
   finish: (error?: string) => void
   release?: (cancel: boolean) => void
 }
@@ -80,11 +82,13 @@ export function speakLocal(text: string, params: Required<Params>, events: Event
     utterance.rate = params.speed
     utterance.pitch = params.pitch
     utterance.volume = params.volume / 100
+    utterance.onstart = () => events.started?.()
+    utterance.onboundary = e => events.boundary?.(e.charIndex)
     utterance.onend = () => events.finish()
     utterance.onerror = failed
     events.release = cancel => {
       // Some platforms signal completion during cancel or again afterward.
-      utterance.onend = utterance.onerror = () => {}
+      utterance.onstart = utterance.onboundary = utterance.onend = utterance.onerror = () => {}
       if (cancel) window.speechSynthesis.cancel()
     }
     events.playing()
@@ -142,6 +146,7 @@ export async function playAudio(load: () => Promise<ArrayBuffer>, volume: number
     source.onended = () => events.finish()
     source.start()
     events.playing()
+    events.started?.()
   } catch {
     if (events.current()) events.finish(reason)
   }
