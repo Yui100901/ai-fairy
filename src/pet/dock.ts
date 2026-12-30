@@ -225,7 +225,9 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     free?.monitor, free?.x, free?.y, layout, update, clear])
 
   function detach() {
-    if (active || free) clear()
+    // A member may be dragged with docking suspended. Forget the old
+    // dock here too so cancelling the copies preserves the original's spot.
+    if (mode !== 'free' || free) clear()
     else explain('')
     target.current = undefined
     fastUntil.current = 0

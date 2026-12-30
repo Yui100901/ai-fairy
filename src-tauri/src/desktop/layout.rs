@@ -1,4 +1,4 @@
-use super::{Pet, Platform, Registry, MAIN};
+use super::{members::Positions, Pet, Platform, Registry, MAIN};
 use crate::core::{Position, Profiles};
 use std::{
     sync::{Arc, Mutex},
@@ -344,7 +344,17 @@ pub(super) fn place(window: &WebviewWindow, pet: &Pet, saved: Option<&Position>)
     let Some(slot) = pets.iter().position(|entry| entry == pet) else {
         return;
     };
-    if let Some(layout) = Layout::capture(window.app_handle(), &pets) {
+    if let Some(mut layout) = Layout::capture(window.app_handle(), &pets) {
+        // A saved origin belongs to the original. Clamping it to a new
+        // group's grid first would move a pet parked near the right edge.
+        if let Some(position) = saved {
+            let scales = window.state::<Profiles>().group_scales(pet.id.as_str());
+            if scales.len() > 1 && !super::platform::compatible(window.app_handle(), window.label())
+            {
+                let area = layout.areas.iter().find(|a| a.name == position.monitor);
+                layout.sizes[slot] = grid_size(&scales[..1], area);
+            }
+        }
         let _ = window.set_position(layout.destination(slot, saved));
     }
 }
@@ -353,14 +363,19 @@ pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
     if !window.state::<Platform>().can_position {
         return;
     }
-    let (Ok(Some(area)), Ok(point)) = (live_area(window), window.outer_position()) else {
-        return;
-    };
-    let dimensions = outer_size(window).unwrap_or_else(|| size(window.app_handle(), pet));
-    if !area.intersects(dimensions, point) || !super::motion::may_save(window, point) {
-        return;
-    }
-    let position = area.logical(point);
+    let position =
+        if let Some((area, point)) = window.state::<Positions>().original(pet.id.as_str()) {
+            area.logical(point)
+        } else {
+            let (Ok(Some(area)), Ok(point)) = (live_area(window), window.outer_position()) else {
+                return;
+            };
+            let dimensions = outer_size(window).unwrap_or_else(|| size(window.app_handle(), pet));
+            if !area.intersects(dimensions, point) || !super::motion::may_save(window, point) {
+                return;
+            }
+            area.logical(point)
+        };
     let profiles = window.state::<Profiles>();
     if profiles.position(pet.id.as_str()).as_ref() != Some(&position) {
         let _ = profiles.save_position(pet.id.as_str(), Some(position));
@@ -421,6 +436,17 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
                 continue;
             };
             let pet = &owner;
+            // A spread group may span multiple displays. Clamping its
+            // bounding rectangle would pull ungrabbed members along.
+            if target
+                .state::<Positions>()
+                .original(pet.id.as_str())
+                .is_some()
+            {
+                remember(&target, pet);
+                last_saved = Some(timestamp);
+                continue;
+            }
             match live_area(&target) {
                 Ok(Some(area)) => {
                     // Refit singles and groups on a smaller display and

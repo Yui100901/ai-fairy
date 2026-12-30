@@ -1,3 +1,4 @@
+import type { PlaceMembers } from './pet/memberPlacement'
 import { storyApi, type StoryApi } from './play/story'
 import type { EdgeRequest, EdgeReply } from './pet/dock'
 import { listRules, onCatalogChanged, type CatalogItem } from './appearance/catalog'
@@ -54,6 +55,7 @@ export interface Desktop {
   showAll?: () => Promise<void>
   recall?: () => Promise<void>
   resize?: () => Promise<void>
+  placeMembers?: PlaceMembers
   setMask?: (rows: number[][]) => Promise<void>
   interaction?: (active: boolean, choice?: boolean) => Promise<void>
 }
@@ -98,6 +100,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   showAll: () => invoke('show_all_pets'),
   recall: () => invoke('recall_pets'),
   resize: () => invoke('resize_pet'),
+  placeMembers: drag => invoke('place_members', { drag }),
   setMask: rows => invoke('set_pet_hit_map', { rows }),
   interaction: (active, choice) => invoke('set_pet_interaction', { active, choice }),
   follow: {

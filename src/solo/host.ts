@@ -75,6 +75,7 @@ export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = f
     show: (id, shown) => id === pet.id && !shown ? action('hide') : Promise.reject(new Error('本窗口没有此权限')),
     petControl: action,
     drag: () => invoke('solo_drag'),
+    placeMembers: drag => invoke('solo_members', { drag }),
     watchMove: moved => getCurrentWindow().onMoved(moved),
     setMask: rows => invoke('solo_hit_map', { rows }),
     interaction: (active, choice) => invoke('solo_interaction', { active, choice }),

@@ -47,6 +47,11 @@ it('combines and clips transparent spans after scaling without capturing gaps', 
     querySelectorAll: () => [canvas(7, 8), canvas(-1, 4), canvas(2, 2)],
   } as unknown as HTMLElement)
   expect(rows).toEqual([[0, 1, 2, 4, 7, 11], []])
+  const spread = readMask({
+    clientWidth: 5500, clientHeight: 2,
+    querySelectorAll: () => [canvas(5000, 4), canvas(4999, 4), canvas(5001, 4), canvas(6, 4)],
+  } as unknown as HTMLElement)
+  expect(spread).toEqual([[6, 8, 9, 10, 4999, 5005], []])
 })
 
 it('fits a single pet to the current window without changing the selected 50–500% scale', () => {
