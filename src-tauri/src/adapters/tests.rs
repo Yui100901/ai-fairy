@@ -29,8 +29,17 @@ fn handshake(runtime: Runtime, messages: Vec<Value>) -> (Report, Checked<()>, Ve
 fn version_never_returns_an_arbitrary_cli_line() {
     for (raw, expected) in [
         ("codex-cli 0.172.0-alpha.2", "0.172.0-alpha.2"),
+        ("codex-cli 0.180.0-alpha.5.1", "0.180.0-alpha.5.1"),
+        ("v0.1.0-beta.2.3\nprivate path", "0.1.0-beta.2.3"),
+        ("1.2.3-rc.0.1", "1.2.3-rc.0.1"),
         ("agy v1.5.22\nprivate path", "1.5.22"),
         ("1.2.3-private", "1.2.3"),
+        ("1.2.3-alpha.1.private", "1.2.3"),
+        ("1.2.3-alpha.1.2+private", "1.2.3"),
+        ("1.2.3-beta..1", "1.2.3"),
+        ("1.2.3-beta.2.", "1.2.3"),
+        ("1.2.3-rc.1.123456", "1.2.3"),
+        ("1.2.3-rc.1.2.3", "1.2.3"),
     ] {
         assert_eq!(protocol::version(raw.as_bytes()).unwrap(), expected);
     }
