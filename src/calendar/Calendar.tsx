@@ -3,7 +3,7 @@ import { actionNames, actionPose } from '../appearance/actions'
 import { Fairy } from '../appearance/Fairy'
 import { queryCatalog, type CatalogItem } from '../appearance/catalog'
 import { beatAt, permitted as playable, reference } from '../runtime/single'
-import { petLabel, type Profile } from '../profiles/model'
+import { petLabel, shortId, type Profile } from '../profiles/model'
 import type { Settings } from '../social/model'
 import { cards, edit, fresh, occurrence, ornaments, permitted, schedules, valid, type Plan } from './clock'
 import { resolve, type Calendar } from './runtime'
@@ -71,6 +71,17 @@ export function CalendarPanel({ diary, pets, settings, program }: {
     }).catch(() => {})
     return () => { active = false }
   }, [!!draft, solo])
+  const enabled = pets.filter(p => p.enabled)
+  const present = (id: string) => enabled.some(p => p.id === id)
+  const missingTarget = draft && !present(draft.target)
+  const choices = draft && cards(settings, draft.target).filter(c => present(c.partner))
+  const missingCard = draft?.partner && !choices?.some(c => c.partner === draft.partner && c.event === draft.event)
+  const available = plays.filter(p => p.slots === (draft?.partner ? 2 : 1))
+  const ready = draft && !missingTarget && !missingCard && valid(draft, solo) && permitted(draft, settings) &&
+    (!draft.program || available.some(p => reference(p) === draft.action))
+  useEffect(() => {
+    if (!ready) show(undefined)
+  }, [ready])
   if (!book) return <p role="status">本机日历不可读取或保存，提醒已暂停。请检查本地存储。</p>
   const missed = book.plans.find(p => p.id === book.missed?.id)
   function change(diff: Partial<Plan>) {
@@ -85,13 +96,9 @@ export function CalendarPanel({ diary, pets, settings, program }: {
     notify('')
   }
   function name(id: string) {
-    const pet = pets.find(p => p.id === id)
-    return pet ? petLabel(pet, pets) : '未在场'
+    const pet = enabled.find(p => p.id === id)
+    return pet ? petLabel(pet, enabled) : '精灵不可用 · ' + shortId(id)
   }
-  const choices = draft && cards(settings, draft.target)
-  const available = plays.filter(p => p.slots === (draft?.partner ? 2 : 1))
-  const ready = draft && valid(draft, solo) && permitted(draft, settings) &&
-    (!draft.program || available.some(p => reference(p) === draft.action))
   return <details className="calendar">
     <summary>精灵日历 · {book.plans.length} 项{missed && ' · 有错过的提醒'}</summary>
     <p>只保存在本机。按本地时间安排，倒计时从保存起算。不会唤起已收回的精灵，错过的演出不会补播。</p>
@@ -104,13 +111,14 @@ export function CalendarPanel({ diary, pets, settings, program }: {
       <button onClick={() => finish(p.id, { ...p, enabled: !p.enabled, since: Date.now() })}>{p.enabled ? '停用' : '启用'}</button>
       <button onClick={() => finish(p.id)}>删除</button>
     </div>)}
-    {!draft && <button disabled={!pets.length || book.plans.length >= 64} onClick={() => set({
-      ...fresh(pets[0]!.id, Date.now()), id: crypto.randomUUID(),
+    {!draft && <button disabled={!enabled.length || book.plans.length >= 64} onClick={() => set({
+      ...fresh(enabled[0]!.id, Date.now()), id: crypto.randomUUID(),
     })}>新建安排</button>}
     {draft && <fieldset>
       <legend>本机安排</legend>
       <label>精灵<select value={draft.target} onChange={e => change({ target: e.target.value, partner: '', event: '' })}>
-        {pets.map(p => <option key={p.id} value={p.id}>{name(p.id)}</option>)}</select></label>
+        {missingTarget && <option disabled value={draft.target}>{name(draft.target)}</option>}
+        {enabled.map(p => <option key={p.id} value={p.id}>{name(p.id)}</option>)}</select></label>
       <label>周期<select value={draft.kind} onChange={e => change({ kind: e.target.value as Plan['kind'],
         date: e.target.value === 'birthday' ? '' : draft.date || fresh(draft.target, Date.now()).date, partner: '', event: '' })}>
         {Object.entries(schedules).map(([id, text]) => (!solo || id !== 'bond') && <option key={id} value={id}>{text}</option>)}</select></label>
@@ -118,6 +126,7 @@ export function CalendarPanel({ diary, pets, settings, program }: {
         const c = choices?.find(v => v.partner + '/' + v.event === e.target.value)
         change({ partner: c?.partner ?? '', event: c?.event ?? '' })
       }}><option value="/">请选择获准保存的纪念卡</option>
+        {missingCard && <option disabled value={draft.partner + '/' + draft.event}>原纪念卡不可用</option>}
         {choices?.map(c => <option key={c.partner + c.event} value={c.partner + '/' + c.event}>
           {name(c.partner)} · {labels[c.event as keyof typeof labels] ?? c.event} · {c.date}</option>)}</select></label>}
       {['once', 'holiday', 'birthday', 'yearly'].includes(draft.kind) && <label>{draft.kind === 'once' ? '日期' : '日期（每年取月日）'}
@@ -142,12 +151,14 @@ export function CalendarPanel({ diary, pets, settings, program }: {
         {Object.entries(ornaments).map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label>
       }
       <label><input type="checkbox" checked={draft.digest} onChange={e => change({ digest: e.target.checked })} />保留最近一次错过提醒</label>
-      <small>{ready ? nextTime(draft, settings) : '请填入台词并核对对象、时间和范围。'}</small>
+      {missingTarget ? <small role="status">原精灵不可用，请重新启用或选择其他精灵。</small>
+        : missingCard ? <small role="status">伙伴或纪念卡不可用，请恢复后重试或另选纪念卡。</small>
+          : <small>{ready ? nextTime(draft, settings) : '请填入台词并核对对象、时间和范围。'}</small>}
       <button disabled={!ready} onClick={() => show({ ...draft })}>预演安排</button>
       <button disabled={!ready} onClick={() => finish(draft.id, { ...draft, since: Date.now() })}>保存安排</button>
       <button onClick={() => { show(undefined); set(undefined) }}>取消</button>
     </fieldset>}
-    {preview && (preview.program ? program?.(preview, () => show(undefined)) : <Preview plan={preview} pets={pets} />)}
+    {ready && preview && (preview.program ? program?.(preview, () => show(undefined)) : <Preview plan={preview} pets={pets} />)}
     {message && <p role="alert">{message}</p>}
   </details>
 }
