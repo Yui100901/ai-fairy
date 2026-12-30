@@ -84,9 +84,45 @@ fn windows() -> Option<Vec<Surface>> {
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ledge {
+    surface: Surface,
+    edge: Edge,
+}
+
+impl Ledge {
+    fn height(self) -> f64 {
+        let r = self.surface.rect;
+        match self.edge {
+            Edge::Top => r.y,
+            Edge::Bottom => r.y + r.h,
+        }
+    }
+
+    fn supports(self, all: &[Surface], foot: Rect, work: Rect) -> bool {
+        let Some(index) = all.iter().position(|s| s.id == self.surface.id) else {
+            return false;
+        };
+        let current = Ledge {
+            surface: all[index],
+            ..self
+        };
+        (current.height() - foot.y - foot.h).abs() <= 1.
+            && spans(all, index, self.edge, foot, work)
+                .iter()
+                .any(|(l, h)| *l <= foot.x && *h >= foot.x + foot.w)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Perch {
-    surface: Surface,
+    ledge: Ledge,
     pub(super) point: (f64, f64),
     pub(crate) jump: bool,
     pub(crate) climb: bool,
@@ -97,15 +133,25 @@ pub(crate) struct Perch {
 
 // Top to bottom in z order. Any covering window (even one that cannot
 // support a pet) removes its span, including the space needed above it.
-fn spans(all: &[Surface], index: usize, body: Rect, work: Rect) -> Vec<(f64, f64)> {
+fn spans(all: &[Surface], index: usize, edge: Edge, body: Rect, work: Rect) -> Vec<(f64, f64)> {
     let Surface { rect: r, land, .. } = all[index];
-    if !land || r.h < 32. || r.y - body.h < work.y || r.y >= work.y + work.h {
+    let y = Ledge {
+        surface: all[index],
+        edge,
+    }
+    .height();
+    if !land
+        || r.h < 32.
+        || y - body.h < work.y
+        || y >= work.y + work.h
+        || (edge == Edge::Bottom && r.h < body.h)
+    {
         return vec![];
     }
     let mut free = vec![(r.x.max(work.x), (r.x + r.w).min(work.x + work.w))];
     for cover in &all[..index] {
         let c = cover.rect;
-        if c.y > r.y || c.y + c.h <= r.y - body.h {
+        if c.y > y || c.y + c.h <= y - body.h {
             continue;
         }
         free = free
@@ -122,7 +168,7 @@ fn spans(all: &[Surface], index: usize, body: Rect, work: Rect) -> Vec<(f64, f64
 // entire trajectory instead of querying the desktop on every physics step.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Landing {
-    surface: Surface,
+    ledge: Ledge,
     foot: Rect,
     work: Rect,
 }
@@ -130,17 +176,12 @@ pub(super) struct Landing {
 impl Landing {
     pub(super) fn live(self) -> bool {
         let Some(all) = windows() else { return false };
-        let Some(i) = all.iter().position(|v| *v == self.surface) else {
-            return false;
-        };
-        spans(&all, i, self.foot, self.work)
-            .iter()
-            .any(|(l, h)| *l <= self.foot.x && *h >= self.foot.x + self.foot.w)
+        self.ledge.supports(&all, self.foot, self.work)
     }
 }
 
 pub(super) struct Supports {
-    visible: Vec<(Surface, f64, f64)>,
+    visible: Vec<(Ledge, f64, f64)>,
     body: Rect,
     work: Rect,
 }
@@ -159,12 +200,15 @@ impl Supports {
 
     fn new(all: &[Surface], body: Rect, work: Rect) -> Self {
         let mut visible = Vec::new();
-        for (i, &s) in all.iter().enumerate() {
-            for (l, h) in spans(all, i, body, work) {
-                visible.push((s, l, h));
+        for (i, &surface) in all.iter().enumerate() {
+            for edge in [Edge::Top, Edge::Bottom] {
+                let ledge = Ledge { surface, edge };
+                for (l, h) in spans(all, i, edge, body, work) {
+                    visible.push((ledge, l, h));
+                }
             }
         }
-        visible.sort_by(|a, b| a.0.rect.y.total_cmp(&b.0.rect.y));
+        visible.sort_by(|a, b| a.0.height().total_cmp(&b.0.height()));
         Self {
             visible,
             body,
@@ -183,8 +227,8 @@ impl Supports {
         if dy <= 0. && gentle == 0. {
             return None;
         }
-        for &(surface, l, h) in &self.visible {
-            let y = surface.rect.y - base;
+        for &(ledge, l, h) in &self.visible {
+            let y = ledge.height() - base;
             if y < from.1 - gentle || y > to.1 + gentle {
                 continue;
             }
@@ -201,7 +245,7 @@ impl Supports {
                 return Some((
                     offset,
                     Landing {
-                        surface,
+                        ledge,
                         foot,
                         work: self.work,
                     },
@@ -222,6 +266,9 @@ struct Session {
     revision: u64,
     generation: u64,
     turns: u8,
+    interrupted: bool,
+    remeasure: bool,
+    avoid: Option<(usize, Instant)>,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Options {
@@ -238,6 +285,7 @@ pub(crate) enum Step {
 
 impl Session {
     fn lose(&mut self) -> Step {
+        self.avoid = None;
         self.turns = 0;
         if self.perch.take().is_some() {
             Step::Lost
@@ -245,6 +293,42 @@ impl Session {
             Step::Idle
         }
     }
+    fn interrupt(&mut self) {
+        self.perch = None;
+        self.last = None;
+        self.interrupted = true;
+        self.remeasure = false;
+        self.turns = 0;
+    }
+
+    fn missed(&mut self, p: Perch, moved: bool) {
+        if self
+            .perch
+            .is_none_or(|v| v.generation != p.generation || v.ledge != p.ledge)
+        {
+            return;
+        }
+        if moved && !p.jump && !p.climb {
+            // A second resize during a short correction is common. Keep the
+            // relative contact, then plan from the actual intermediate frame.
+            self.remeasure = true;
+        } else {
+            self.interrupt();
+        }
+    }
+
+    fn due(&mut self, now: Instant) -> Option<Step> {
+        if self
+            .last
+            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(500))
+        {
+            return Some(Step::Idle);
+        }
+        self.last = Some(now);
+        std::mem::take(&mut self.interrupted).then_some(Step::Lost)
+    }
+
+    #[cfg(test)]
     fn choose(
         &mut self,
         all: &[Surface],
@@ -253,66 +337,132 @@ impl Session {
         scale: f64,
         prefs: Options,
     ) -> Step {
+        self.choose_safe(all, body, work, scale, prefs, |_, _, _| true)
+    }
+
+    fn choose_safe(
+        &mut self,
+        all: &[Surface],
+        body: Rect,
+        work: Rect,
+        scale: f64,
+        prefs: Options,
+        safe: impl Fn((f64, f64), bool, bool) -> bool,
+    ) -> Step {
+        let remeasure = std::mem::take(&mut self.remeasure);
         let old = self.perch;
+        let mut lost = false;
         if let Some(previous) = old {
-            let Some(i) = all.iter().position(|s| s.id == previous.surface.id) else {
-                return self.lose();
-            };
-            let r = all[i].rect;
-            let dx = r.x - previous.surface.rect.x;
-            let dy = r.y - previous.surface.rect.y;
             if work != previous.work
                 || self.revision != prefs.revision
-                || dx.hypot(dy) > 32. * scale
-                || (body.x - previous.foot.x).hypot(body.y - previous.foot.y) > 12. * scale
-                || (!prefs.follow && (dx != 0. || dy != 0.))
+                || (!remeasure
+                    && (body.x - previous.foot.x).hypot(body.y - previous.foot.y) > 12. * scale)
                 || (body.w - previous.foot.w).abs() > 8. * scale
-                || !spans(all, i, body, work)
-                    .iter()
-                    .any(|(l, h)| *l <= body.x + dx && *h >= body.x + dx + body.w)
+                || (body.h - previous.foot.h).abs() > 8. * scale
             {
                 return self.lose();
             }
-            self.turns = self.turns.saturating_add(1);
-            if dx != 0. || dy != 0. {
-                return self.attach(all[i], body, work, (dx, dy), false, false);
+            let last = previous.ledge;
+            let r = last.surface.rect;
+            let mut nearby = None;
+            if let Some(i) = all.iter().position(|s| s.id == last.surface.id) {
+                let now = Ledge {
+                    surface: all[i],
+                    edge: last.edge,
+                };
+                let next = now.surface.rect;
+                // Preserve the horizontal fraction of the usable width.
+                // The bottom contact follows a height change, the top does not.
+                let fraction =
+                    ((previous.foot.x - r.x) / (r.w - previous.foot.w).max(1.)).clamp(0., 1.);
+                let x = next.x + fraction * (next.w - body.w);
+                let dy = now.height() - body.y - body.h;
+                let resized = r.w != next.w || r.h != next.h;
+                let limit = if resized { 168. } else { 32. };
+                let mut distance = f64::MAX;
+                for (l, h) in spans(all, i, last.edge, body, work) {
+                    let left = x.clamp(l, (h - body.w).max(l));
+                    let dx = left - body.x;
+                    let correction = (x - left).abs();
+                    if (!resized && correction > 1.)
+                        || dx.hypot(dy) > limit * scale
+                        || (!prefs.follow && dx.hypot(dy) > 0.5)
+                        || correction >= distance
+                        || !safe((dx, dy), false, false)
+                    {
+                        continue;
+                    }
+                    distance = correction;
+                    nearby = Some((now, (dx, dy)));
+                }
             }
-            if !prefs.jump || self.turns < 15 {
-                return Step::Idle;
+            if let Some((ledge, (dx, dy))) = nearby {
+                if dx.abs() > 0.5 || dy.abs() > 0.5 {
+                    self.turns = 0;
+                    return self.attach(ledge, body, work, (dx, dy), false, false);
+                }
+                self.perch = Some(Perch {
+                    ledge,
+                    foot: body,
+                    ..previous
+                });
+                if ledge != last {
+                    self.turns = 0;
+                }
+                self.turns = self.turns.saturating_add(1);
+                if !prefs.jump || self.turns < 15 {
+                    return Step::Idle;
+                }
+                self.turns = 0;
+            } else {
+                if !prefs.jump {
+                    return self.lose();
+                }
+                lost = true;
             }
-            self.turns = 0;
         }
         let mut best = None;
         let mut nearest = f64::MAX;
-        for (i, window) in all.iter().enumerate() {
-            if old.is_some_and(|p| p.surface.id == window.id) {
+        let supports = Supports::new(all, body, work);
+        for (ledge, l, h) in supports.visible {
+            let handle = ledge.surface.id.0;
+            // A replacement window that recycled this handle must not
+            // inherit the previous window's state or be its own rescue.
+            if old.is_some_and(|p| p.ledge.surface.id.0 == handle)
+                || self
+                    .avoid
+                    .is_some_and(|(id, at)| id == handle && at.elapsed() < Duration::from_secs(3))
+            {
                 continue;
             }
-            for (l, h) in spans(all, i, body, work) {
-                let dx = body.x.clamp(l, (h - body.w).max(l)) - body.x;
-                let dy = window.rect.y - body.y - body.h;
-                let distance = dx.hypot(dy) / scale;
-                let climb = old.is_none() && dy < -24. * scale;
-                if (climb && (!prefs.climb || dx.abs() > 36. * scale))
-                    || (old.is_none() && !climb && distance > 28.)
-                    || distance > if old.is_some() { 168. } else { 112. }
-                    || distance >= nearest
-                {
-                    continue;
-                }
-                nearest = distance;
-                best = Some((*window, (dx, dy), climb));
+            let dx = body.x.clamp(l, (h - body.w).max(l)) - body.x;
+            let dy = ledge.height() - body.y - body.h;
+            let distance = dx.hypot(dy) / scale;
+            let climb = old.is_none() && dy < -24. * scale;
+            if (climb && (!prefs.climb || dx.abs() > 36. * scale))
+                || (old.is_none() && !climb && distance > 28.)
+                || distance > if old.is_some() { 168. } else { 112. }
+                || distance >= nearest
+                || !safe((dx, dy), old.is_some(), climb)
+            {
+                continue;
             }
+            nearest = distance;
+            best = Some((ledge, (dx, dy), climb));
         }
-        let Some((surface, delta, climb)) = best else {
-            return Step::Idle;
+        let Some((ledge, delta, climb)) = best else {
+            return if lost { self.lose() } else { Step::Idle };
         };
+        if let Some(p) = old {
+            self.avoid = Some((p.ledge.surface.id.0, Instant::now()));
+            self.turns = 0;
+        }
         self.revision = prefs.revision;
-        self.attach(surface, body, work, delta, old.is_some(), climb)
+        self.attach(ledge, body, work, delta, old.is_some(), climb)
     }
     fn attach(
         &mut self,
-        surface: Surface,
+        ledge: Ledge,
         body: Rect,
         work: Rect,
         point: (f64, f64),
@@ -321,7 +471,7 @@ impl Session {
     ) -> Step {
         self.generation = self.generation.wrapping_add(1);
         let p = Perch {
-            surface,
+            ledge,
             foot: body.at(point),
             work,
             point,
@@ -338,6 +488,20 @@ impl Session {
         }
     }
 }
+// Mark just the current opening. A subsequent user takeover clears this
+// record before a new move can consume it.
+pub(super) fn interrupted(app: &AppHandle, label: &str, perch: Option<Perch>, moved: bool) {
+    let sessions = app.state::<Sessions>();
+    let mut guard = sessions.0.lock().unwrap();
+    if let Some(p) = perch {
+        if let Some(s) = guard.get_mut(label) {
+            s.missed(p, moved);
+        }
+    } else {
+        guard.entry(label.into()).or_default().interrupt();
+    }
+}
+
 pub(crate) fn clear(app: &AppHandle, label: &str) {
     if let Some(s) = app.try_state::<Sessions>() {
         s.0.lock().unwrap().remove(label);
@@ -351,20 +515,31 @@ pub(crate) fn sample(
     scale: f64,
     prefs: Options,
 ) -> Step {
+    let space = super::native::perch_space(app, label);
     let sessions = app.state::<Sessions>();
     let mut guard = sessions.0.lock().unwrap();
     let s = guard.entry(label.into()).or_default();
-    if s.last
-        .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
-    {
-        return Step::Idle;
+    if let Some(step) = s.due(Instant::now()) {
+        return step;
     }
-    s.last = Some(Instant::now());
     let Some(all) = windows() else {
         return s.lose();
     };
     let rect = |[x, y, w, h]: [f64; 4]| Rect { x, y, w, h };
-    s.choose(&all, rect(body), rect(work), scale, prefs)
+    let Some((stage, actor)) = space else {
+        return s.lose();
+    };
+    if stage.work != rect(work) || stage.scale != scale {
+        return s.lose();
+    }
+    s.choose_safe(
+        &all,
+        rect(body),
+        rect(work),
+        scale,
+        prefs,
+        |delta, jump, climb| stage.perch_route(delta, jump, climb).safe(&stage, &[actor]),
+    )
 }
 impl Perch {
     pub(super) fn live(self, app: &AppHandle, label: &str, final_frame: bool) -> bool {
@@ -374,7 +549,7 @@ impl Perch {
             return false;
         };
         if s.perch
-            .is_none_or(|p| p.generation != self.generation || p.surface != self.surface)
+            .is_none_or(|p| p.generation != self.generation || p.ledge != self.ledge)
         {
             return false;
         }
@@ -386,12 +561,7 @@ impl Perch {
         }
         s.checked = Some(Instant::now());
         let Some(all) = windows() else { return false };
-        let Some(i) = all.iter().position(|v| *v == self.surface) else {
-            return false;
-        };
-        spans(&all, i, self.foot, self.work)
-            .iter()
-            .any(|(l, h)| *l <= self.foot.x && *h >= self.foot.x + self.foot.w)
+        self.ledge.supports(&all, self.foot, self.work)
     }
 }
 
@@ -427,10 +597,10 @@ mod tests {
             window(4, -780., 30., 200.),
         ];
         assert_eq!(
-            spans(&windows, 2, body, work),
+            spans(&windows, 2, Edge::Top, body, work),
             vec![(-1200., -1040.), (-690., -400.)]
         );
-        assert!(spans(&windows, 3, body, work).is_empty());
+        assert!(spans(&windows, 3, Edge::Top, body, work).is_empty());
     }
     #[test]
     fn dropped_support_is_one_shot_even_if_a_handle_is_reused() {
@@ -605,5 +775,182 @@ mod tests {
                 assert!(ordinary.sample(1.)[0].1 > end.1);
             }
         }
+    }
+
+    #[test]
+    fn height_changes_keep_top_and_move_bottom_while_width_keeps_relative_place() {
+        let work = rect(0., 0., 1200., 960.);
+        let a = window(1, 100., 320., 440.);
+        let mut taller = a;
+        taller.rect.h += 30.;
+        for edge in [Edge::Top, Edge::Bottom] {
+            let y = Ledge { surface: a, edge }.height();
+            let body = rect(280., y - 60., 80., 60.);
+            let mut s = Session::default();
+            s.choose(&[a], body, work, 1., prefs());
+            let original = s.perch.unwrap();
+            assert_eq!(original.ledge.edge, edge);
+            assert_eq!(
+                original.ledge.supports(&[taller], body, work),
+                edge == Edge::Top
+            );
+            match (edge, s.choose(&[taller], body, work, 1., prefs())) {
+                (Edge::Top, Step::Idle) => {}
+                (Edge::Bottom, Step::Move(p)) => assert_eq!(p.point, (0., 30.)),
+                _ => panic!("wrong vertical anchor"),
+            }
+            let foot = s.perch.unwrap().foot;
+            let mut narrower = taller;
+            narrower.rect.w -= 100.;
+            let Step::Move(p) = s.choose(&[narrower], foot, work, 1., prefs()) else {
+                panic!()
+            };
+            assert_eq!(p.point, (-50., 0.));
+            assert!(!p.jump && !p.climb);
+        }
+    }
+
+    #[test]
+    fn resize_projects_to_nearest_uncovered_segment_or_loses_support() {
+        let work = rect(0., 0., 1200., 960.);
+        let body = rect(280., 260., 80., 60.);
+        let mut s = Session::default();
+        s.choose(&[window(1, 100., 320., 440.)], body, work, 1., prefs());
+        let cover = Surface {
+            land: false,
+            ..window(2, 100., 230., 160.)
+        };
+        let Step::Move(p) = s.choose(
+            &[cover, window(1, 100., 320., 340.)],
+            body,
+            work,
+            1.,
+            prefs(),
+        ) else {
+            panic!()
+        };
+        assert_eq!(p.point, (-20., 0.));
+        assert!(!p.jump);
+        assert!(matches!(
+            s.choose(&[window(1, 100., 320., 60.)], p.foot, work, 1., prefs()),
+            Step::Lost
+        ));
+    }
+
+    #[test]
+    fn losing_support_checks_real_jump_sweeps_and_skips_blocked_or_removed_windows() {
+        use super::super::path::Stage;
+        let work = rect(0., 0., 1200., 960.);
+        let body = rect(230., 240., 80., 60.);
+        let a = window(1, 200., 300., 160.);
+        let close = window(2, 340., 300., 160.);
+        let clear = window(3, 20., 300., 160.);
+        let stage = Stage {
+            work,
+            scale: 1.,
+            obstacles: vec![rect(340., 225., 20., 50.)],
+            visit: None,
+        };
+        let safe = |p, j, c| stage.perch_route(p, j, c).safe(&stage, &[body]);
+        let mut s = Session::default();
+        s.choose(&[a], body, work, 1., prefs());
+        let Step::Move(jump) = s.choose_safe(&[close, clear], body, work, 1., prefs(), safe) else {
+            panic!()
+        };
+        assert!(jump.jump);
+        assert_eq!(jump.ledge.surface.id, clear.id);
+        assert!(jump.ledge.supports(&[clear], jump.foot, work));
+        assert!(!jump.ledge.supports(&[], jump.foot, work));
+        assert!(!jump
+            .ledge
+            .supports(&[window(3, 20., 350., 160.)], jump.foot, work));
+        assert!(matches!(
+            s.choose(&[a], jump.foot, work, 1., prefs()),
+            Step::Lost
+        ));
+    }
+
+    #[test]
+    fn only_transfer_to_reachable_visible_window_when_granted() {
+        let work = rect(0., 0., 1200., 960.);
+        let body = rect(230., 240., 80., 60.);
+        let a = window(1, 200., 300., 160.);
+        let b = window(2, 340., 300., 160.);
+        for (allow, other) in [
+            (false, b),
+            (true, window(2, 420., 300., 160.)),
+            (true, window(2, 340., 300., 40.)),
+        ] {
+            let mut s = Session::default();
+            s.choose(&[a], body, work, 1., prefs());
+            assert!(matches!(
+                s.choose(
+                    &[other],
+                    body,
+                    work,
+                    1.,
+                    Options {
+                        jump: allow,
+                        ..prefs()
+                    }
+                ),
+                Step::Lost
+            ));
+            assert!(s.perch.is_none());
+        }
+        let mut s = Session::default();
+        s.choose(&[a], body, work, 1., prefs());
+        let blocker = Surface {
+            land: false,
+            ..window(3, 205., 230., 130.)
+        };
+        let Step::Move(p) = s.choose(&[blocker, a, b], body, work, 1., prefs()) else {
+            panic!()
+        };
+        assert_eq!(p.ledge.surface.id, b.id);
+        assert!(p.jump);
+    }
+
+    #[test]
+    fn interrupted_jump_hands_off_once_without_waiting_for_the_idle_clock() {
+        let mut s = Session::default();
+        let now = Instant::now();
+        assert!(s.due(now).is_none());
+        assert!(matches!(
+            s.due(now + Duration::from_millis(499)),
+            Some(Step::Idle)
+        ));
+        s.interrupt();
+        assert!(matches!(
+            s.due(now + Duration::from_millis(499)),
+            Some(Step::Lost)
+        ));
+        assert!(matches!(
+            s.due(now + Duration::from_millis(500)),
+            Some(Step::Idle)
+        ));
+        assert!(s.due(now + Duration::from_millis(999)).is_none());
+    }
+
+    #[test]
+    fn continuous_resize_replans_from_the_intermediate_frame_and_ignores_stale_misses() {
+        let work = rect(0., 0., 1200., 960.);
+        let body = rect(280., 260., 80., 60.);
+        let mut s = Session::default();
+        s.choose(&[window(1, 100., 320., 440.)], body, work, 1., prefs());
+        let Step::Move(first) = s.choose(&[window(1, 100., 320., 340.)], body, work, 1., prefs())
+        else {
+            panic!()
+        };
+        s.missed(first, true);
+        let midway = body.at((-25., 0.));
+        let Step::Move(next) = s.choose(&[window(1, 100., 320., 300.)], midway, work, 1., prefs())
+        else {
+            panic!()
+        };
+        assert_eq!(next.point, (-45., 0.));
+        s.missed(first, false);
+        assert!(!s.interrupted);
+        assert_eq!(s.perch.unwrap().generation, next.generation);
     }
 }

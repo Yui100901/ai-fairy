@@ -227,6 +227,12 @@ impl Travel {
         scale: f64,
         start: bool,
     ) -> bool {
+        if (matches!(self.kind, Kind::Perch(_))
+            || matches!(self.kind, Kind::Toss(t) if t.silhouette.is_some()))
+            && crate::follow::muted(app)
+        {
+            return false;
+        }
         if self
             .openings
             .iter()

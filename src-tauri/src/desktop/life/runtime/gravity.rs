@@ -71,6 +71,7 @@ pub(crate) async fn toss_pet(
                 .social_identity(owner)
                 .ok_or("精灵已失效")?;
             let g = geometry(&window, false).ok_or("桌面无法定位")?;
+            let terrain = cfg!(windows) && !crate::follow::muted(app);
             let state = window.state::<Life>();
             let (member, launch) = {
                 let s = state.lock().unwrap();
@@ -93,7 +94,7 @@ pub(crate) async fn toss_pet(
                     Launch {
                         velocity,
                         preset: p.physics,
-                        silhouette: if p.perch && cfg!(windows) {
+                        silhouette: if p.perch && terrain {
                             s.local_bodies
                                 .get(id)
                                 .copied()
