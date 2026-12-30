@@ -235,7 +235,7 @@ impl Profiles {
                 memory.retire(id.as_str())?;
                 retired = true;
             }
-            Ok(())
+            Ok(remove)
         });
         if retired {
             let ids = store

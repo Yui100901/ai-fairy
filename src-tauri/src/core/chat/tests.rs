@@ -1,7 +1,8 @@
 use super::*;
-use crate::core::{Recovery, Status, Store};
+use crate::core::{Profiles, Recovery, Status, Store};
+use ai_fairy::session::Sessions;
 use serde_json::json;
-use std::fs;
+use std::{fs, path::Path};
 use tempfile::tempdir;
 
 fn service(id: &str) -> Service {
@@ -148,4 +149,186 @@ fn private_handles_are_not_ipc_data_and_oversize_or_stale_writes_are_rejected() 
         Store::open(dir.path().into()).snapshot.status,
         Status::Unavailable
     );
+}
+
+fn authorize(profiles: &Profiles, allow: bool) -> Result<crate::core::Snapshot, String> {
+    let config = profiles.store()?.snapshot.config.clone();
+    profiles.save(
+        &Keyring::default(),
+        &Sessions::default(),
+        config.chat.revision,
+        Edit::Authorize {
+            pet_id: PetId::Codex,
+            generation: config.require(PetId::Codex)?.chat.generation,
+            allow,
+        },
+    )
+}
+
+fn shared_grants(dir: &Path) -> Profiles {
+    let profiles = Profiles::open(dir.into());
+    {
+        let mut store = profiles.store().unwrap();
+        let mut next = store.snapshot.clone();
+        next.config.chat.services.push(service("a"));
+        next.config.chat.default_service_id = Some("a".into());
+        for pet in &mut next.config.pets[..2] {
+            pet.chat.choice.mode = Mode::Inherit;
+        }
+        let mut bound = store.commit(next, false).unwrap();
+        bound.config.pets[1].chat.authorized = true;
+        store.commit(bound, false).unwrap();
+    }
+    authorize(&profiles, true).unwrap();
+    profiles
+}
+
+#[test]
+fn restoring_a_valid_old_profile_cannot_undo_either_revocation() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("profiles.json");
+    let mut profiles = shared_grants(root);
+    let first = fs::read(&file).unwrap();
+    let initial = profiles.store().unwrap().snapshot.config.pets[0]
+        .chat
+        .generation;
+    let original = serde_json::from_value(json!({
+        "petId":"codex","runtime":"codex","sessionId":"test","generation":initial,
+        "direct":{"serviceId":"a","revision":1,"model":"one","personaRevision":0,"memoryRevision":0}
+    }))
+    .unwrap();
+    assert!(profiles.matches_chat_target(&original));
+    for round in 1..=2 {
+        let previous = fs::read(&file).unwrap();
+        authorize(&profiles, false).unwrap();
+        assert!(!profiles.matches_chat_target(&original));
+        for old in [&previous, &first] {
+            fs::write(&file, old).unwrap();
+            profiles = Profiles::open(root.into());
+            profiles.sync_private(&crate::private_memory::Memory::new(root.into()));
+            assert!(!profiles.matches_chat_target(&original));
+            let store = profiles.store().unwrap();
+            let pets = &store.snapshot.config.pets;
+            assert!(!pets[0].chat.authorized);
+            assert_eq!(pets[0].chat.generation, initial + round);
+            assert!(pets[1].chat.authorized);
+            assert_eq!(fs::read(&file).unwrap(), *old);
+        }
+        authorize(&profiles, true).unwrap();
+        profiles = Profiles::open(root.into());
+        assert!(
+            profiles.store().unwrap().snapshot.config.pets[0]
+                .chat
+                .authorized
+        );
+    }
+    fs::write(root.join("profiles.backup.json"), first).unwrap();
+    fs::write(&file, b"broken").unwrap();
+    let recovered = Profiles::open(root.into());
+    let restored = recovered
+        .store()
+        .unwrap()
+        .recover(Recovery::Backup)
+        .unwrap();
+    assert!(!restored.config.pets[0].chat.authorized);
+    assert!(restored.config.pets[0].chat.generation >= initial + 2);
+    authorize(&recovered, true).unwrap();
+    assert!(
+        Store::open(root.into()).snapshot.config.pets[0]
+            .chat
+            .authorized
+    );
+}
+
+#[test]
+fn a_stale_writer_cannot_reauthorize_below_the_recorded_generation() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("profiles.json");
+    let current = shared_grants(dir.path());
+    authorize(&current, false).unwrap();
+    let stale = Profiles::open(dir.path().into());
+    let old = fs::read(&file).unwrap();
+    authorize(&current, true).unwrap();
+    authorize(&current, false).unwrap();
+    fs::write(&file, &old).unwrap();
+    assert!(authorize(&stale, true).is_err());
+    assert_eq!(fs::read(&file).unwrap(), old);
+    assert!(
+        !Store::open(dir.path().into()).snapshot.config.pets[0]
+            .chat
+            .authorized
+    );
+}
+
+#[test]
+fn unreadable_revocation_blocks_only_that_binding_and_keeps_preferences_editable() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("profiles.json");
+    let record = root.join("chat-revoked-codex.json");
+    let _ = shared_grants(root);
+    let granted = fs::read(&file).unwrap();
+    assert!(!record.exists());
+    assert!(
+        Store::open(root.into()).snapshot.config.pets[0]
+            .chat
+            .authorized
+    );
+    for malformed in [Some("not-json"), Some("0"), Some("9007199254740992"), None] {
+        fs::write(&file, &granted).unwrap();
+        if let Some(value) = malformed {
+            fs::write(&record, value).unwrap();
+        } else {
+            fs::remove_file(&record).unwrap();
+            fs::create_dir(&record).unwrap();
+        }
+        let profiles = Profiles::open(root.into());
+        assert!(authorize(&profiles, true).is_err());
+        let mut store = profiles.store().unwrap();
+        assert_eq!(store.snapshot.status, Status::Ready);
+        assert!(!store.snapshot.config.pets[0].chat.authorized);
+        assert!(store.snapshot.config.pets[1].chat.authorized);
+        store
+            .edit(PetId::Codex, None, |pet| {
+                pet.name = "新名字".into();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            Store::open(root.into()).snapshot.config.pets[0].name,
+            "新名字"
+        );
+        if let Some(value) = malformed {
+            assert_eq!(fs::read_to_string(&record).unwrap(), value);
+        } else {
+            assert!(record.is_dir());
+        }
+    }
+}
+
+#[test]
+fn failed_profile_publish_after_revoking_also_blocks_the_live_owner() {
+    let dir = tempdir().unwrap();
+    let profiles = shared_grants(dir.path());
+    let file = dir.path().join("profiles.json");
+    let saved = dir.path().join("still-current");
+    let mut store = profiles.store().unwrap();
+    let mut next = store.snapshot.clone();
+    let chat = &mut next.config.pets[0].chat;
+    chat.generation += 1;
+    chat.authorized = false;
+    // Interpose a failed final rename after staging the candidate.
+    let result = store.commit_checked(next, false, || {
+        fs::rename(&file, &saved).unwrap();
+        fs::create_dir(&file).unwrap();
+        Ok(None)
+    });
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&saved, &file).unwrap();
+    assert!(result.is_err());
+    assert!(!store.snapshot.config.pets[0].chat.authorized);
+    let reopened = Store::open(dir.path().into());
+    assert!(!reopened.snapshot.config.pets[0].chat.authorized);
+    assert!(reopened.snapshot.config.pets[1].chat.authorized);
 }
