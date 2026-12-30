@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Editor } from '../src/profiles/Editor'
 import { defaults } from '../src/profiles/model'
@@ -220,6 +220,8 @@ it('navigates the four interaction tabs independently and disables hidden fields
 it('shares one draft, covers an inactive anchor and returns to its invalid field group', async () => {
   const initial = props()
   const life = interactionLife()
+  let finishSave!: () => void
+  life.save.mockImplementationOnce(() => new Promise<void>(resolve => { finishSave = resolve }))
   render(<Editor {...initial} life={life} />)
   go('互动')
   expect(screen.queryByRole('tab', { name: '工作联动' })).toBeNull()
@@ -243,11 +245,16 @@ it('shares one draft, covers an inactive anchor and returns to its invalid field
   edit('三维节点名', 'top')
   go('用户互动')
   fireEvent.click(button('保存互动偏好'))
-  await waitFor(() => expect(button('保存').matches(':disabled')).toBe(false))
+  expect(button('保存中…').matches(':disabled')).toBe(true)
   expect(life.save).toHaveBeenCalledExactlyOnceWith({
     ...life.value.config,
     pets: { antigravity: standard, codex: { ...standard, gaze: true, temperament: 'shy' } },
     abilities: { codex: { ...abilityFor(initial.original), node: 'top' } },
   })
+  await act(async () => finishSave())
+  const user = within(screen.getByRole('region', { name: '用户互动偏好' }))
+  expect(user.getByRole('status').textContent).toBe('已保存互动偏好')
+  expect(button('保存').matches(':disabled')).toBe(false)
+  expect(life.save).toHaveBeenCalledOnce()
   expect(initial.onSave).not.toHaveBeenCalled()
 })
