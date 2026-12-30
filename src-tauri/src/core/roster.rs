@@ -37,6 +37,15 @@ impl PetId {
             Self::Instance(v) => std::str::from_utf8(v).expect("validated ASCII"),
         }
     }
+    pub(super) fn short_id(&self) -> &str {
+        let id = self.as_str();
+        if matches!(self, Self::Instance(_)) {
+            &id[id.len() - 8..]
+        } else {
+            id
+        }
+    }
+
     fn fresh() -> Result<Self, String> {
         let mut v = [0u8; 16];
         getrandom::fill(&mut v).map_err(|_| "无法生成精灵编号")?;

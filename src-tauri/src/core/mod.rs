@@ -436,6 +436,21 @@ impl Default for Config {
 }
 
 impl Config {
+    // Match petLabel() on the enabled cards without sharing the roster with a pet window.
+    fn display_id<'a>(&self, pet: &'a Profile) -> Option<&'a str> {
+        let short = pet.id.short_id();
+        let mut display = None;
+        for other in &self.pets {
+            if other.enabled && other.id != pet.id && other.name == pet.name {
+                if other.id.short_id() == short {
+                    return Some(pet.id.as_str());
+                }
+                display = Some(short);
+            }
+        }
+        display
+    }
+
     fn find(&self, id: PetId) -> Option<&Profile> {
         self.pets.iter().find(|p| p.id == id)
     }
@@ -486,6 +501,8 @@ pub enum Recovery {
 #[serde(rename_all = "camelCase")]
 pub struct Visual {
     id: PetId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display_id: Option<String>,
     group: Group,
     name: String,
     appearance: Provider,
@@ -622,7 +639,13 @@ impl Profiles {
                     .pets
                     .iter()
                     .filter(|p| p.enabled)
-                    .map(|p| (p.id, p.name.clone()))
+                    .map(|p| {
+                        let name = match s.snapshot.config.display_id(p) {
+                            Some(id) => format!("{} · {id}", p.name),
+                            None => p.name.clone(),
+                        };
+                        (p.id, name)
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -704,6 +727,7 @@ impl Profiles {
             id,
             group: store.snapshot.groups[&id].clone(),
             name: profile.name.clone(),
+            display_id: store.snapshot.config.display_id(profile).map(str::to_owned),
             appearance: profile.appearance,
             pack_id: profile.pack_id.clone(),
             model_settings: profile.model_settings.clone(),
