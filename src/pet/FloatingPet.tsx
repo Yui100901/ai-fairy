@@ -336,10 +336,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     play('drag')
     setError(false)
     const escape = pointerId === undefined || fromMenu ? undefined : attention.escape
-    const finish = (ok: boolean, confirmed: boolean, velocity?: Vector) => {
+    const finish = async (ok: boolean, confirmed: boolean, velocity?: Vector) => {
+      const owner = dragging.current
+      const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !velocity?.some(Boolean) &&
+        !life.prefs?.fixed && !life.prefs?.paused && await dock.tryDock()
+      if (dragging.current !== owner) return
       dragging.current = undefined
       if (!ok && !grip) fail()
-      const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !velocity?.some(Boolean) && dock.tryDock()
+      if (snapped === undefined) return play('idle')
       const away = escape?.release(ok && confirmed && !snapped)
       if (snapped) return play('idle')
       if (away) return play('escape', undefined, member)
