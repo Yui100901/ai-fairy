@@ -19,7 +19,7 @@ pub(crate) struct Launch {
     pub preset: Preset,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Flight {
     pub ms: u64,
     pub impacts: Vec<u64>,

@@ -14,6 +14,8 @@ interface Props {
 }
 
 const labels = {
+  perch: '允许停在窗沿', followEdge: '跟随窗沿小步移动', leap: '允许跨窗短跳', climb: '允许沿边攀爬',
+  catch: '允许接住与避让', returnThrow: '允许反抛一次', rescue: '允许飞行救援',
   paused: '暂停这只的互动', fixed: '固定位置', initiate: '主动邀请', respond: '回应伙伴',
   move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
   desktopRhythm: '在 Windows 桌面估算打字节奏',
@@ -109,7 +111,7 @@ export type LifePage = 'user' | 'social'
 
 const pointer = ['gaze', 'caress', 'flee', 'escape', 'gravity'] as const
 const keyboard = ['typing', 'desktopRhythm'] as const
-const personal = [...pointer, ...keyboard, 'physics'] as const
+const personal = [...pointer, ...keyboard, 'physics', 'perch', 'followEdge', 'leap', 'climb'] as const
 
 function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
   page: LifePage
@@ -129,6 +131,13 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
   if (page === 'user') return <>
     <h3>鼠标与拖动</h3>
     {toggles(...pointer)}
+    <details>
+      <summary>窗口地形 · Windows</summary>
+      <p>开启后只在本机读取可见窗口的几何和遮挡顺序。将单只精灵放在窗沿附近即可尝试停靠。固定、兼容窗口、降低动态效果或不支持定位时保持原位。其他平台仅可预演。</p>
+      {toggles('perch')}
+      {pref.perch && toggles('followEdge', 'climb', 'leap')}
+      <TerrainDemo />
+    </details>
     {pref.gravity && <>
       <label>抛掷预设<select value={pref.physics ?? 'normal'} onChange={e =>
         update({ physics: e.target.value as Preferences['physics'] })}>
@@ -158,6 +167,8 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
     <p>固定位置会停用自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
     <h3 className="life-divider">伙伴互动</h3>
     {toggles('initiate', 'respond', 'contact', 'lift', 'threat', 'affection')}
+    {toggles('catch', 'returnThrow', 'rescue')}
+    {(pref.catch || pref.returnThrow || pref.rescue) && <p>双方都要允许社交移动并开启对应玩法。实际接住需要双方同意接触、设置形象接点。双方允许反抛时最多回抛一次。救援还需开启互动记忆、低空搭乘实验和双方离地许可，熟悉的伙伴必须会飞且承重足够。被抛的一方还需在用户互动开启重力。</p>}
     {pref.affection && <p>社交开启时，看到伙伴被摸头可能会撒娇。摸摸它就能哄好，忙着没回应也会自己消气。</p>}
     {children}
   </>
@@ -368,4 +379,21 @@ export function DesktopLifeSettings({ pets, value, save, pair, refreshTimings }:
           void apply(() => pair(pet.id, other, action), '已更新伙伴关系')} />}
     </fieldset>
   </section>
+}
+
+
+function TerrainDemo() {
+  const [step, seek] = useState(0)
+  const poses = [[43, 74], [43, 42], [56, 42], [107, 10], [145, 54], [145, 88]]
+  const [x, y] = poses[step]!
+  return <div>
+    <div role="img" aria-label="只用模拟矩形的窗沿预演" style={{ position: 'relative', width: 220, height: 100 }}>
+      <span style={{ position: 'absolute', left: step >= 2 ? 42 : 29, top: 42, width: 58, height: 54, borderRadius: 3, background: '#a4c9cc' }} />
+      {step !== 5 && <span style={{ position: 'absolute', left: 130, top: 54, width: 76, height: 42, borderRadius: 3, background: '#e4caab' }} />}
+      <span style={{ position: 'absolute', left: x! - 8, top: y! - 16, width: 16, height: 16, borderRadius: '50%', background: '#315771' }} />
+    </div>
+    <label>模拟窗口预演 · {['靠近', '攀爬停靠', '跟随', '跨窗跳跃', '着陆', '窗口消失'][step]}
+      <input type="range" min="0" max="5" value={step} onChange={e => seek(Number(e.target.value))} />
+    </label>
+  </div>
 }

@@ -87,6 +87,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(Platform::startup());
     app.manage(input::Masks::default());
     app.manage(motion::State::default());
+    app.manage(motion::terrain::Sessions::default());
     life::setup(app);
     // Tray availability must never determine whether the app can start or quit.
     #[cfg(not(target_os = "linux"))]

@@ -4,6 +4,8 @@
 mod library;
 mod play;
 mod proximity;
+mod relay;
+pub use relay::{Relay, Response};
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -193,7 +195,8 @@ impl Engine {
         let Some(start) = scene.start else {
             return false;
         };
-        if scene.action != Action::Carry
+        if p.relay.is_some()
+            || scene.action != Action::Carry
             || p.barrier.any_done()
             || !self.history.can_repeat_pair(
                 start,
@@ -218,7 +221,11 @@ impl Engine {
             return false;
         };
         let scene = &mut p.scene;
-        if scene.start.is_none() || !scene.action.moves() || p.barrier.any_done() {
+        if p.relay.is_some()
+            || scene.start.is_none()
+            || !scene.action.moves()
+            || p.barrier.any_done()
+        {
             return false;
         }
         scene.action = if scene.action.warning() {
@@ -296,7 +303,7 @@ impl Engine {
                 let result = p.settlement();
                 // A and B already completed their segment. Reserve B and C
                 // independently, never award A/C or roll back the first pass.
-                if result.action == Action::Paper && result.segment == 0 {
+                if p.relay.is_none() && result.action == Action::Paper && result.segment == 0 {
                     if let Some(c) = self
                         .history
                         .receiver(now, limits, owners, members, affinity)

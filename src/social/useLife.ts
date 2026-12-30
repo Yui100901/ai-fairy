@@ -8,7 +8,7 @@ import { perform } from './scene'
 import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
-type Reply = ClockedCue & { beat?: boolean; walking: boolean; pointer: [number, number] | null }
+type Reply = ClockedCue & { fall?: boolean; beat?: boolean; walking: boolean; pointer: [number, number] | null }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix'
 const evade = async (reason: 'flee' | 'escape') => {
@@ -144,7 +144,7 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
   const prefs = settings?.prefs
   const on = !!settings && !settings.prefs.paused && settings.pauseUntil * 1000 <= Date.now()
   const physical = on && !compatible && !settings.reduced
-  const sampling = on && !compatible && (settings.social || (physical && (prefs?.gravity || prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
+  const sampling = on && !compatible && (settings.social || (physical && (prefs?.gravity || prefs?.perch || prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
   const active = !busy && sampling && reply
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
     !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
@@ -169,7 +169,7 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
         if (!frame && !blocked.current && !flight.current && !previous?.cue) body = undefined
         else if (frame && !body && !blocked.current && frame.rect.width && frame.rect.height)
           body = bodyBox(frame, size, left, top)
-        const point = frame && settings.ability && settings.prefs.lift && contactPoint(frame, settings.ability)
+        const point = frame && settings.ability && (settings.prefs.lift || settings.prefs.catch) && contactPoint(frame, settings.ability)
         const receipt = receiptFor(previous, blocked.current || !body, !!frame)
         const busy = blocked.current || !body || receipt?.[2] === 'refuse'
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
@@ -180,7 +180,7 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
         const result = { ...data, received: performance.now() }
         if (!live) return
         previous = result
-        set(old => old && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
+        set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
           old.pointer?.[0] === result.pointer?.[0] && old.pointer?.[1] === result.pointer?.[1] ? old : result)
       } catch {
         previous = undefined
@@ -211,6 +211,6 @@ export function useLife({ enabled, root, visual, busy, flying, hidden, compatibl
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
+  return { scene, assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
     watch, affection, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

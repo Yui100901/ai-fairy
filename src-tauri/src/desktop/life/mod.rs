@@ -1,5 +1,6 @@
 //! One coordinator for all registered openings. The workbench edits preferences,
 //! but closing or hiding it has no effect on the lifetime of an encounter.
+mod relay;
 mod rhythm;
 pub(crate) mod runtime;
 mod settings;
@@ -43,6 +44,7 @@ struct State {
     next_walk: BTreeMap<String, u64>,
     evaded: BTreeMap<String, u64>,
     moving: Option<motion::Receipt>,
+    relay: Option<relay::Reservation>,
     next_tick: u64,
     rhythm: BTreeMap<String, rhythm::Rhythm>,
     hidden_by_user: bool,
@@ -52,11 +54,13 @@ type Life = Mutex<State>;
 impl State {
     fn clear(&mut self, app: &AppHandle) {
         self.engine.clear();
+        self.relay = None;
         if let Some(ticket) = self.moving.take() {
             ticket.cancel();
         }
         self.dock = None;
         for m in self.samples.values() {
+            motion::terrain::clear(app, &m.label);
             motion::cancel(app, &m.label);
         }
         self.samples.clear();
@@ -65,14 +69,21 @@ impl State {
         self.rhythm.clear();
     }
     fn retire(&mut self, app: &AppHandle, id: &str) {
+        if self.engine.scene().is_some_and(|s| s.ids[1] == id) {
+            if let Some(relay) = self.relay.take() {
+                relay.resolve(false);
+            }
+        }
         self.engine.cancel(id);
         if let Some(member) = self.samples.remove(id) {
+            motion::terrain::clear(app, &member.label);
             motion::cancel(app, &member.label);
         }
         self.anchors.remove(id);
         self.next_walk.remove(id);
         self.rhythm.remove(id);
         if self.engine.scene().is_none() {
+            self.relay = None;
             self.dock = None;
             if let Some(ticket) = self.moving.take() {
                 ticket.cancel();
@@ -132,6 +143,7 @@ pub(super) fn setup(app: &AppHandle) {
         next_walk: BTreeMap::new(),
         evaded: BTreeMap::new(),
         moving: None,
+        relay: None,
         next_tick: 0,
         rhythm: BTreeMap::new(),
         hidden_by_user: false,
@@ -288,6 +300,7 @@ pub(crate) async fn manage_pair(
         .is_some_and(|s| s.ids.contains(&a) && s.ids.contains(&b))
     {
         state.engine.cancel(&a);
+        state.relay = None;
         state.dock = None;
         if let Some(ticket) = state.moving.take() {
             ticket.cancel();
@@ -323,6 +336,7 @@ pub(crate) fn my_life(window: WebviewWindow) -> Result<Mine, String> {
     Ok(Mine {
         muted,
         prefs: Preferences {
+            perch: cfg!(windows) && c.prefs(id).perch,
             desktop_rhythm: cfg!(target_os = "windows") && c.prefs(id).desktop_rhythm,
             ..c.prefs(id)
         },
@@ -408,12 +422,7 @@ pub(super) fn keep_pets(app: &AppHandle) -> bool {
     let c = &state.config;
     let enabled = app.state::<super::Registry>().all().iter().any(|pet| {
         let p = c.prefs(pet.id.as_str());
-        c.mode != Mode::Off
-            || p.gaze
-            || p.flee
-            || p.typing
-            || p.escape
-            || (cfg!(target_os = "windows") && p.desktop_rhythm)
+        c.mode != Mode::Off || p.personal_activity(cfg!(windows))
     });
     state.hidden_by_user = enabled;
     enabled

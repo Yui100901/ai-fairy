@@ -7,7 +7,7 @@ import type { Support } from './inspectDemo'
 import { starMail } from './score'
 
 export type Controller = { kind: 'toy'; id: Shortcut }
-  | { kind: 'sling' | 'pass' | 'clap' | 'comfort' | 'gather' | 'work' | 'quota' | 'toss' }
+  | { kind: 'sling' | 'pass' | 'clap' | 'comfort' | 'gather' | 'work' | 'quota' | 'toss' | 'relay' }
   | { kind: 'duet'; story?: number }
 export const kinds = { atom: '原子动作', composite: '组合剧目', controller: '互动玩法' }
 export const sources = { builtin: '内置', pack: '角色包', library: '动作库', studio: '工作台' }
@@ -25,6 +25,7 @@ function host(id: string, label: string, slots: number, max: number, controller:
 export const registered = [
   ...shortcutCatalog.map(row => host(row.id, row.name, row.slots, 3, { kind: 'toy', id: row.key }, ['基础', '快捷'])),
   host('quota', '模拟低额', 1, 3, { kind: 'quota' }, ['额度', '提醒', '恢复']),
+  host('relay', '伙伴接救', 2, 2, { kind: 'relay' }, ['抛掷', '救援', '接住', '反抛', '躲避']),
   host('toss', '重力试抛', 1, 1, { kind: 'toss' }, ['拖动', '重力', '弹跳', '滑翔']),
   host('sling', '抛纸团', 1, 1, { kind: 'sling' }, ['投掷', '小游戏']),
   host('pass', '传纸团', 2, 2, { kind: 'pass' }, ['传球', '双宠']),

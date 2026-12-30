@@ -29,11 +29,36 @@ pub(super) struct Preferences {
     #[serde(default)]
     pub gravity: bool,
     #[serde(default)]
+    pub perch: bool,
+    #[serde(default)]
+    pub follow_edge: bool,
+    #[serde(default)]
+    pub leap: bool,
+    #[serde(default)]
+    pub climb: bool,
+    #[serde(default)]
+    pub catch: bool,
+    #[serde(default)]
+    pub return_throw: bool,
+    #[serde(default)]
+    pub rescue: bool,
+    #[serde(default)]
     pub physics: super::motion::toss::Preset,
     #[serde(default)]
     pub caress: bool,
     #[serde(default)]
     pub affection: bool,
+}
+
+impl Preferences {
+    pub(super) fn personal_activity(&self, windows: bool) -> bool {
+        self.gaze
+            || self.flee
+            || self.typing
+            || self.escape
+            || self.gravity
+            || (windows && (self.desktop_rhythm || self.perch))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -141,6 +166,18 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn only_supported_personal_activity_keeps_the_house_alive() {
+        let mut p = Preferences::default();
+        assert!(!p.personal_activity(true));
+        p.perch = true;
+        assert!(!p.personal_activity(false));
+        assert!(p.personal_activity(true));
+        p.perch = false;
+        p.gravity = true;
+        assert!(p.personal_activity(false));
+    }
+
+    #[test]
     fn editing_a_bystander_keeps_the_other_two_performing() {
         let base = Config {
             mode: Mode::Daily,
@@ -170,11 +207,15 @@ mod tests {
     #[test]
     fn legacy_pets_do_not_enable_strokes() {
         let mut value = serde_json::to_value(Preferences::default()).unwrap();
+        for key in ["catch", "returnThrow", "rescue"] {
+            value.as_object_mut().unwrap().remove(key);
+        }
         value.as_object_mut().unwrap().remove("gravity");
         value.as_object_mut().unwrap().remove("physics");
         value.as_object_mut().unwrap().remove("caress");
         value.as_object_mut().unwrap().remove("affection");
         let old: Preferences = serde_json::from_value(value.clone()).unwrap();
+        assert!(!old.catch && !old.return_throw && !old.rescue);
         assert!(!old.caress && !old.affection && !old.gravity);
         value["caress"] = true.into();
         assert!(serde_json::from_value::<Preferences>(value).unwrap().caress);

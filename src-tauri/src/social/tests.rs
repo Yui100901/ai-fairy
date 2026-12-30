@@ -534,3 +534,88 @@ fn snack_is_an_approach_choice_and_respects_reduced_motion() {
     }
     assert!(found);
 }
+
+#[test]
+fn relay_reserves_one_pair_and_never_repeats_or_hands_off_to_a_third_pet() {
+    let mut members = [pet("a", 0.), pet("b", 700.), pet("c", 650.)];
+    for member in &mut members {
+        member.mobile = true;
+        member.contact = true;
+    }
+    let cue = Relay {
+        response: Response::Return,
+        meet: 300,
+        release: 600,
+        duration: 1000,
+    };
+    let mut engine = Engine::new(42);
+    let [a, b, c] = &members;
+    let bond = Affinity::default();
+    let id = engine
+        .reserve_relay(0, Mode::Daily, [a, b], bond, cue)
+        .unwrap();
+    assert!(engine
+        .reserve_relay(0, Mode::Daily, [a, c], bond, cue)
+        .is_none());
+    assert!(engine.cue(c).is_none());
+    assert_eq!(
+        engine.cue(b).unwrap().relay.unwrap().response,
+        Response::Return
+    );
+    engine.ack(0, a, id, 0, Ack::Done);
+    engine.ack(0, a, id, 0, Ack::Ready);
+    engine.ack(0, c, id, 0, Ack::Ready);
+    assert!(engine.scene().unwrap().start.is_none());
+    engine.ack(25, b, id, 0, Ack::Ready);
+    engine.ack(25, b, id, 0, Ack::Done);
+    engine.ack(1025, a, id, 0, Ack::Done);
+    engine.ack(1025, a, id, 0, Ack::Done);
+    engine.ack(1025, b, id + 1, 0, Ack::Done);
+    assert!(engine
+        .tick(1025, Mode::Daily, &members, |_, _| bond)
+        .is_none());
+    engine.ack(1030, b, id, 0, Ack::Done);
+    let settled = engine
+        .tick(1030, Mode::Daily, &members, |_, _| bond)
+        .unwrap();
+    assert_eq!(settled.interaction, id);
+    assert_eq!(settled.action, Action::Paper);
+    assert!(engine.scene().is_none());
+    engine.ack(1040, b, id, 0, Ack::Done);
+    assert!(engine
+        .tick(1040, Mode::Daily, &members, |_, _| bond)
+        .is_none());
+}
+
+#[test]
+fn relay_requires_fresh_matching_openings_and_both_receipts() {
+    for change in ["busy", "look", "screen", "timeout", "decline"] {
+        let mut m = [pet("a", 0.), pet("b", 400.)];
+        for p in &mut m {
+            p.mobile = true;
+        }
+        let cue = Relay {
+            response: Response::Startle,
+            meet: 300,
+            release: 600,
+            duration: 1000,
+        };
+        let mut engine = Engine::new(42);
+        let id = engine
+            .reserve_relay(0, Mode::Daily, [&m[0], &m[1]], Affinity::default(), cue)
+            .unwrap();
+        engine.ack(1, &m[0], id, 0, Ack::Ready);
+        let mut now = 5;
+        match change {
+            "busy" => m[1].busy = true,
+            "look" => m[1].revision += 1,
+            "screen" => m[1].screen = "other".into(),
+            "timeout" => now = 1500,
+            _ => engine.ack(1, &m[1], id, 0, Ack::Refuse),
+        }
+        assert!(engine
+            .tick(now, Mode::Daily, &m, |_, _| Affinity::default())
+            .is_none());
+        assert!(engine.scene().is_none());
+    }
+}

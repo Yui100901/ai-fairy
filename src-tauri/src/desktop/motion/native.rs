@@ -117,6 +117,19 @@ fn stage(
     Some(stage)
 }
 
+pub(in crate::desktop) fn predict(
+    app: &AppHandle,
+    labels: [&str; 2],
+    intent: super::relay::Intent,
+) -> Option<super::relay::Proposal> {
+    let screen = Screen::at(&app.get_webview_window(labels[0])?)?;
+    let zones = app.state::<State>().1.lock().unwrap().clone();
+    let stage = stage(app, &screen, &labels, None, &zones)?;
+    let a = read(app, labels[0], &screen)?.1;
+    let b = read(app, labels[1], &screen)?.1;
+    super::relay::predict(&stage, [a, b], intent)
+}
+
 pub(in crate::desktop) fn start(app: &AppHandle, travel: Travel) -> Result<Receipt, Rejection> {
     let labels = travel.labels();
     if !(600..=10_000).contains(&travel.ms)
@@ -300,7 +313,19 @@ impl Performance {
             now.saturating_duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64(),
             self.route.lift,
         );
+        if let Kind::Perch(p) = &self.travel.kind {
+            if !p.live(app, labels[0], next >= 1.) {
+                return None;
+            }
+        }
+        let relay = if let Kind::Relay(proposal) = &self.travel.kind {
+            Some(proposal)
+        } else {
+            None
+        };
+        let next = relay.map_or(next, |p| p.step(self.sent, next));
         let positions = self.route.sample(next);
+        let mut first: Option<Rect> = None;
         let mut writes = Vec::new();
         let mut errors = [(0., 0.); 2];
         for (i, &label) in labels.iter().enumerate() {
@@ -315,11 +340,21 @@ impl Performance {
             if !stage.clear(current, target) {
                 return None;
             }
+            if relay.is_some_and(|p| !p.cue.response.attached()) {
+                let sweep = current.sweep(target);
+                if first.is_some_and(|r| r.intersects(sweep)) {
+                    return None;
+                }
+                first = Some(sweep);
+            }
             if target.point() != current.point() {
                 writes.push((view, target));
             }
         }
-        if !confirmed(errors, self.screen.scale, self.sent, self.route.lift) {
+        let [a, b] = errors;
+        let drift = relay.is_some_and(|p| p.attached(self.sent))
+            && (a.0 - b.0).hypot(a.1 - b.1) > 8. * self.screen.scale;
+        if drift || !confirmed(errors, self.screen.scale, self.sent, self.route.lift) {
             if self.retry {
                 return None;
             }

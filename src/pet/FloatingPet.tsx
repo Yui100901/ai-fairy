@@ -176,7 +176,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     available: available && kind === 'idle' && (!life.reserved || !!life.watch),
     watch: life.watch, temperament: life.prefs?.temperament,
   })
-  const scene = flight.frame ?? affection.reaction ?? (life.watch ? undefined : life.scene)
+  const scene = life.assisting ? life.scene : flight.frame ?? affection.reaction ?? (life.watch ? undefined : life.scene)
   const message = affection.soothed && (kind === 'pat' || kind === 'head') && plays[0]!.kind === kind
     ? '好啦，不生气啦！' : feedback[kind].message
   const caress = useCaress(attention.caress && handFree && kind === 'idle' && plays[0]!.kind === 'idle', interaction)
@@ -239,6 +239,15 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     activity.play(next, index)
     setPanel(undefined)
   }, [activity.play, gesture, life.head, affection.head, pins.stop, flight.stop])
+
+  const lastLoss = useRef<number>(undefined)
+  useLayoutEffect(() => {
+    if (life.lost === undefined || lastLoss.current === life.lost) return
+    lastLoss.current = life.lost
+    if (authorized && !origin.current && !dragging.current && !dock.active && host?.toss) {
+      flight.launch(host.toss, [0, 0], visual.revision, hard => play(hard ? 'dizzy' : 'land'))
+    }
+  }, [life.lost, authorized, dock.active, host, flight.launch, visual.revision, play])
 
   useLayoutEffect(() => {
     if (!menu && keyboard.current) {

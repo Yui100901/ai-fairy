@@ -113,7 +113,14 @@ impl History {
             .count()
     }
 
-    fn eligible(&self, now: u64, limits: Limits, a: &Member, b: &Member, relay: bool) -> bool {
+    pub(super) fn eligible(
+        &self,
+        now: u64,
+        limits: Limits,
+        a: &Member,
+        b: &Member,
+        relay: bool,
+    ) -> bool {
         let ids = super::proximity::pair(&a.id, &b.id);
         !self.refused.iter().any(|(_, p)| p == &ids)
             && !self.played.iter().any(|e| {

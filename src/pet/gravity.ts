@@ -132,10 +132,14 @@ export function useFlight(identity: string) {
     const id = token.current
     let received: Flight | undefined
     set({ action: 'dragging', message: '起飞啦！' })
-    timers.current.push(window.setTimeout(stop, 5000))
+    const waiting = window.setTimeout(stop, 5000)
+    timers.current.push(waiting)
     void toss(speed, revision, flight => {
       if (token.current !== id || received) return
       received = flight
+      window.clearTimeout(waiting)
+      // The paired receipt barrier follows the last physical frame.
+      timers.current.push(window.setTimeout(stop, flight.ms + 1700))
       const air: Frame = { action: 'moving', message: flight.glide ? '滑翔中…' : '腾空啦！', flight }
       set(air)
       for (const ms of flight.impacts) {

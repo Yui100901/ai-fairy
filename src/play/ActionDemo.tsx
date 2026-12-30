@@ -14,6 +14,7 @@ import type { usePaper } from './Paper'
 import { fits, mail, registered, type DemoEntry } from './demoCatalog'
 import { DemoLibrary, useDemoDirectory } from './DemoLibrary'
 import { legacyKeys, mailScore, type Score } from './score'
+import { relayScore, relayLabels, type Response } from '../social/relay'
 import { TossPreview } from './TossPreview'
 import { ScorePreview } from './ScorePreview'
 import './demo.css'
@@ -84,6 +85,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   disabled, unavailable, reduced, preview, open, link, work }: Props) {
   const { cast, toggle } = selection
   const [take, perform] = useState<Take>()
+  const [response, respond] = useState<Response>('catch')
   const [tossing, toss] = useState(false)
   const [phase, step] = useState(0)
   const [score, stage] = useState<Score>()
@@ -153,6 +155,12 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
     if (c.kind === 'pass') return <fieldset key={e.key} className="demo-pass"
       disabled={!!take || (unavailable && !playing)}>{paper.button}</fieldset>
     const blocked = !ready || !fits(e, count)
+    if (c.kind === 'relay') return <span key={e.key}>
+      <select aria-label="伙伴接救预演" value={response} disabled={blocked} onChange={e => respond(e.target.value as Response)}>
+        {Object.entries(relayLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <button type="button" disabled={blocked} onClick={() => stage(relayScore(response))}>{e.label}</button>
+    </span>
     if (c.kind === 'toss') return <button key={e.key} type="button" disabled={blocked}
       aria-expanded={tossing} onClick={() => toss(!tossing)}>{e.label}</button>
     if (c.kind === 'clap' || c.kind === 'comfort') return <button key={e.key} type="button" disabled={blocked}

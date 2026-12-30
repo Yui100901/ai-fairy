@@ -329,3 +329,13 @@ it('samples a gravity-only pet without social mode and retains the body across a
   hook.rerender({ ...hook.options, compatible: true })
   expect(hook.result.current.gravity).toBe(false)
 })
+
+it('emits the single loss of support even when all other presentation fields are unchanged', async () => {
+  const result = vi.fn().mockReturnValueOnce(empty).mockReturnValueOnce({ ...empty, fall: true, now: 123 }).mockReturnValue(empty)
+  const hook = await mount(() => ({ ...mine, social: false, prefs: { ...standard, gravity: true, perch: true } }), result)
+  expect(hook.result.current.lost).toBeUndefined()
+  await nextPoll()
+  expect(hook.result.current.lost).toBe(123)
+  await nextPoll()
+  expect(hook.result.current.lost).toBeUndefined()
+})

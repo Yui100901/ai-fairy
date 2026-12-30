@@ -11,6 +11,9 @@ use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
 mod native;
 mod path;
+pub(super) mod relay;
+pub(crate) mod terrain;
+pub(super) use native::predict;
 pub(super) mod toss;
 pub(super) use native::start;
 type Point = PhysicalPosition<i32>;
@@ -21,6 +24,8 @@ pub(crate) enum Kind {
     Flee { x: f64, y: f64 },
     Escape,
     Toss(toss::Launch),
+    Perch(terrain::Perch),
+    Relay(Box<relay::Proposal>),
     Retreat,
     Chase,
     Nuzzle,
@@ -250,6 +255,9 @@ pub(super) fn may_save(window: &WebviewWindow, point: Point) -> bool {
 }
 
 pub(super) fn interaction(window: &WebviewWindow, active: bool) {
+    if active {
+        terrain::clear(window.app_handle(), window.label());
+    }
     let point = window.outer_position().ok();
     let state = window.state::<State>();
     let mut tracks = state.0.lock().unwrap();
@@ -267,12 +275,14 @@ pub(super) fn interaction(window: &WebviewWindow, active: bool) {
 }
 
 pub(super) fn forget(app: &AppHandle, label: &str) {
+    terrain::clear(app, label);
     if let Some(mut track) = app.state::<State>().0.lock().unwrap().remove(label) {
         track.interrupt();
     }
 }
 
 pub(crate) fn home(app: &AppHandle, label: &str) {
+    terrain::clear(app, label);
     let registry = app.state::<Registry>();
     let Some(pet) = registry.owner(label).and_then(|id| registry.lookup(id)) else {
         return;

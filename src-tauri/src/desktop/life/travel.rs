@@ -14,7 +14,7 @@ pub(super) struct Anchor {
     pub point: Point,
     baseline: Point,
     since: u64,
-    sampled_at: u64,
+    pub(super) sampled_at: u64,
 }
 
 impl Anchor {
@@ -141,16 +141,20 @@ impl State {
     // measured in the corresponding windows' logical coordinates.
     pub(super) fn plan(&self, scene: &Scene) -> Option<Travel> {
         let [a, b] = &scene.ids;
-        let kind = match scene.action {
-            Action::Counter | Action::Retreat => Kind::Retreat,
-            Action::Snuggle => Kind::Nuzzle,
-            Action::Chase => Kind::Chase,
-            Action::Fly => Kind::Fly,
-            Action::Carry => Kind::Lift {
-                from: self.anchors.get(a)?.point,
-                to: self.anchors.get(b)?.point,
-            },
-            _ => return None,
+        let kind = if let Some(r) = self.relay.as_ref().filter(|r| r.id == scene.interaction) {
+            Kind::Relay(Box::new(r.proposal.clone()))
+        } else {
+            match scene.action {
+                Action::Counter | Action::Retreat => Kind::Retreat,
+                Action::Snuggle => Kind::Nuzzle,
+                Action::Chase => Kind::Chase,
+                Action::Fly => Kind::Fly,
+                Action::Carry => Kind::Lift {
+                    from: self.anchors.get(a)?.point,
+                    to: self.anchors.get(b)?.point,
+                },
+                _ => return None,
+            }
         };
         // Resolve relationship state before entering the native render loop.
         // Pair edits cancel the scene, so a 30 Hz frame never queries SQLite.
@@ -167,7 +171,7 @@ impl State {
             openings: vec![self.samples.get(a)?.into(), self.samples.get(b)?.into()],
             segment: Some(Segment::active(scene)?),
             kind,
-            ms: scene.action.duration(),
+            ms: scene.duration,
         })
     }
 }
@@ -259,6 +263,12 @@ impl Travel {
                 }
                 Kind::Flee { .. } => prefs.flee,
                 Kind::Escape => prefs.escape,
+                Kind::Perch(p) => {
+                    prefs.perch
+                        && (!p.jump || prefs.leap)
+                        && (!p.climb || prefs.climb)
+                        && !prefs.fixed
+                }
                 Kind::Toss(toss) => prefs.gravity && prefs.physics == toss.preset,
                 _ => false,
             };
@@ -273,6 +283,9 @@ impl Travel {
             || scene.duration != self.ms
         {
             return false;
+        }
+        if let Kind::Relay(proposal) = &self.kind {
+            return state.relay_valid(m, peer, self.bond, proposal, now);
         }
         if segment.action == Action::Carry
             && scene.ids.iter().any(|id| {

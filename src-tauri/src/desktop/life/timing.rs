@@ -114,6 +114,7 @@ mod tests {
             segment: 0,
             start: Some(1000),
             duration: 2400,
+            relay: None,
             spotted: false,
         }
     }
