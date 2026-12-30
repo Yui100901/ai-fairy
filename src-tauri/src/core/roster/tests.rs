@@ -54,6 +54,62 @@ impl House {
 }
 
 #[test]
+fn desktop_names_match_active_card_ids_across_moves_and_disabling() {
+    let h = House::new();
+    let a = h.new_pet();
+    let title = |id| {
+        h.profiles
+            .desktop_pets()
+            .into_iter()
+            .find(|(i, _)| *i == id)
+            .unwrap()
+            .1
+    };
+    let visual = |id| serde_json::to_value(h.profiles.visual(id).unwrap()).unwrap();
+    assert_eq!(title(a), "同名");
+    assert!(visual(a).get("displayId").is_none());
+    let b = h.new_pet();
+    let id = a.as_str();
+    let suffix = &id[id.len() - 8..];
+    assert_eq!(title(a), format!("同名 · {suffix}"));
+    assert_eq!(visual(a)["displayId"], suffix);
+    assert_eq!(visual(a)["name"], "同名");
+    assert_ne!(title(a), title(b));
+    let previous = title(a);
+    h.change(json!({"type":"move","petId":b,"index":0}));
+    assert_eq!(title(a), previous);
+    h.change(json!({"type":"enable","petId":b,"enabled":false}));
+    assert_eq!(title(a), "同名");
+    assert!(visual(a).get("displayId").is_none());
+    h.change(json!({"type":"enable","petId":b,"enabled":true}));
+    assert_eq!(title(a), previous);
+    h.change(json!({"type":"remove","petId":b}));
+    assert_eq!(title(a), "同名");
+}
+
+#[test]
+fn desktop_names_resolve_matching_suffixes_and_keep_builtin_ids() {
+    let h = House::new();
+    let a = PetId::parse("pet-111111111111111111111111abcd1234").unwrap();
+    let b = PetId::parse("pet-222222222222222222222222abcd1234").unwrap();
+    {
+        let mut store = h.profiles.store().unwrap();
+        let pets = &mut store.snapshot.config.pets;
+        let mut copy = pets[0].clone();
+        for id in [a, b] {
+            copy.id = id;
+            pets.push(copy.clone());
+        }
+    }
+    let names = h.profiles.desktop_pets();
+    let find = |id| names.iter().find(|(i, _)| *i == id).unwrap().1.as_str();
+    assert_eq!(find(PetId::Codex), "小白 · codex");
+    for id in [a, b] {
+        assert_eq!(find(id), format!("小白 · {}", id.as_str()));
+    }
+}
+
+#[test]
 fn ordered_roster_roundtrips_without_windows_and_rejects_stale_or_malformed_edits() {
     let mut h = House::new();
     for id in PetId::TEMPLATES {

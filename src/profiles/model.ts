@@ -21,6 +21,7 @@ export type GroupEdit =
 
 export interface Visual {
   group?: Group
+  displayId?: string
   id: PetId
   name: string
   appearance: Builtin

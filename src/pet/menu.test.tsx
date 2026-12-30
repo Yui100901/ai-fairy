@@ -87,6 +87,39 @@ async function withShortcuts(ids: string[], shortcut?: Desktop['shortcut'],
   return { host, touch: screen.getByLabelText('摸摸小白的头') }
 }
 
+it('keeps the stable ID visible on the nameplate and uses the underlying pet ID for actions', async () => {
+  const view = { ...defaults().pets[0]!, name: '爱喝茶的同名精灵', displayId: 'deadbeef', revision: 2 }
+  let refresh: (() => void) | undefined
+  let unique = false
+  const host = {
+    ...desktop(),
+    profiles: {
+      list: async () => defaults(),
+      watch: async (listener: () => void) => { refresh = listener; return () => {} },
+      update: async () => defaults(),
+      recover: async () => defaults(),
+      visual: async () => unique ? { ...view, displayId: undefined } : view,
+    },
+  }
+  render(<FloatingPet host={host} pet={pets[0]} />)
+  await act(async () => {})
+  const label = view.name + ' · deadbeef'
+  const touch = screen.getByLabelText('摸摸' + label + '的头')
+  vi.mocked(usePetQuota).mockReturnValue([{ label: '5 小时', value: '86%', low: false }])
+  fireEvent.mouseEnter(touch)
+  expect(screen.getByRole('group', { name: label + '的剩余额度' })).toBeTruthy()
+  fireEvent.contextMenu(touch)
+  const title = screen.getByTitle('按住名牌拖动')
+  expect(title.textContent).toContain(view.name)
+  expect(title.textContent).toContain(view.displayId)
+  fireEvent.click(screen.getByLabelText('收起' + label))
+  expect(host.show).toHaveBeenCalledWith(pets[0].id, false)
+  // A different pet was renamed. This one's own revision did not change.
+  unique = true
+  await act(async () => { refresh?.() })
+  expect(screen.getByLabelText('摸摸' + view.name + '的头')).toBe(touch)
+})
+
 const custom: CatalogItem = {
   sourceId: 'tea', sourceKind: 'library', actionId: 'tea:drink', version: 0, name: '喝杯茶',
   entries: ['shortcut'], tags: [], kind: 'composite', slots: 1, broadcast: false,

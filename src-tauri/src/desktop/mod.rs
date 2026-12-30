@@ -61,7 +61,12 @@ pub(crate) fn reconcile(app: &AppHandle) {
         let view = app.get_webview_window(&pet.label);
         if let Some((_, name)) = pets.iter().find(|(id, _)| *id == pet.id) {
             if let Some(view) = view {
-                let _ = view.set_title(&title(name));
+                let next = title(name);
+                if view.title().ok().as_deref() != Some(next.as_str()) {
+                    let _ = view.set_title(&next);
+                    // A change to another pet can add or remove this window's ID badge.
+                    let _ = app.emit_to(pet.label.as_str(), "profiles-changed", ());
+                }
             }
         } else {
             unregister(app, &pet.label);

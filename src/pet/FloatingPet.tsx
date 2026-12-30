@@ -106,6 +106,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   visual: Visual; failed: boolean; status?: Status
 }) {
   const { name, appearance, packId, app, group } = visual
+  const displayName = visual.displayId ? name + ' · ' + visual.displayId : name
   const [viewport, setViewport] = useState(() => [window.innerWidth, window.innerHeight])
   useLayoutEffect(() => {
     const resize = () => setViewport([window.innerWidth, window.innerHeight])
@@ -389,7 +390,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   return (
     <main className={'companion ' + appearance + (compatible ? ' compatible' : '') + (grouped ? ' grouped' : '')}
-      aria-label={name} ref={root} data-peek={collapsed}
+      aria-label={displayName} ref={root} data-peek={collapsed}
       onContextMenu={event => { event.preventDefault(); toggle() }}
       style={{ width, height, '--member-x': anchor.left + anchor.size / 2 + 'px',
         '--member-y': anchor.top + anchor.size / 2 + 'px' } as CSSProperties}>
@@ -399,7 +400,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             data-spin={!!flight.frame?.flight?.spin || undefined}
             style={{ left, top, width: size, height: size,
               '--flight-turn': (flight.frame?.flight?.spin ?? 0) + 'deg', '--flight-time': (flight.frame?.flight?.ms ?? 0) + 'ms' } as CSSProperties}
-            aria-label={'摸摸' + name + (index ? '副本 ' + index : '') + '的头'}
+            aria-label={'摸摸' + displayName + (index ? '副本 ' + index : '') + '的头'}
             onContextMenu={event => {
               event.preventDefault()
               event.stopPropagation()
@@ -498,7 +499,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
             attention.escape?.struggling ? '扭一扭，想溜走…' : dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
-      {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} show={hovered && !menu && !occupied && !failed} />}
+      {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} label={displayName} show={hovered && !menu && !occupied && !failed} />}
       {question && <StoryChoice key={question.key} question={question} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
         back={panel === 'desktop' ? () => setPanel('play') : undefined}
@@ -507,7 +508,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           <div className="fairy-menu-title">
             <strong title={host ? '按住名牌拖动' : undefined} onMouseDown={event => {
               if (event.button === 0) { event.preventDefault(); drag(true) }
-            }}>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name}{!host?.solo && ' · ' + appNames[visual.runtime ?? app]}</strong>
+            }}>
+              <span>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name}{!host?.solo && ' · ' + appNames[visual.runtime ?? app]}</span>
+              {visual.displayId && <bdi title={visual.id}>{visual.displayId}</bdi>}
+            </strong>
             <button type="button" className="menu-close" title="关闭快捷菜单 (Esc)" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
           </div>
         ) : <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>}>
@@ -552,7 +556,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             <button type="button" data-manage onClick={() => manage('settings')}>本只设置</button>
             <button type="button" onClick={() => void host.solo!.exit().catch(fail)}>退出本只</button>
           </> : host?.petControl && <button type="button" data-manage onClick={() => setPanel('desktop')}>桌面管理</button>}
-          {host && <button type="button" className="fairy-hide" aria-label={grouped ? '收起整组 · ' + name : '收起' + name} onClick={() => {
+          {host && <button type="button" className="fairy-hide" aria-label={grouped ? '收起整组 · ' + displayName : '收起' + displayName} onClick={() => {
             setPanel(undefined)
             void host.show(pet.id, false).catch(fail)
           }}>{grouped ? '收起整组' : '收起'}</button>}
@@ -575,11 +579,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   )
 }
 
-function PetQuota({ visual, show }: { visual: Visual; show: boolean }) {
+function PetQuota({ visual, label, show }: { visual: Visual; label: string; show: boolean }) {
   // Only the workbench performs queries. Hover changes presentation alone.
   const rows = usePetQuota(visual)
   if (!show || !rows.length) return null
-  return <div className="pet-quota" role="group" aria-label={visual.name + '的剩余额度'}>
+  return <div className="pet-quota" role="group" aria-label={label + '的剩余额度'}>
     {rows.slice(0, 2).map(({ label, value, low }, index) =>
       <div key={index} data-low={low || undefined}>
         <span>{label}</span><strong>余 {value}</strong>
