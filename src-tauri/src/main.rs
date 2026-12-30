@@ -183,6 +183,7 @@ fn main() {
             desktop::show_all_pets,
             desktop::hide_all_pets,
             desktop::resize_pet,
+            desktop::place_members,
             desktop::set_pet_hit_map,
             desktop::set_pet_interaction,
             desktop::list_visible_pets,

@@ -7,9 +7,25 @@ import { getFrame, hitThreshold } from '../appearance/frame'
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
 interface Box { left: number; top: number; width: number; height: number }
 
-// Composite in CSS pixels and scan the union once. Reading the entire window
-// once per copy would make the work grow quadratically with group size.
-function addCanvas(mask: Uint8Array, width: number, height: number, canvas: Box,
+// A group can span displays. Only rasterize occupied canvases and merge
+// half-open spans in each row, never allocate a desktop-sized bitmap.
+function merge(row: number[], left: number, right: number) {
+  if (!row.length || row[row.length - 1]! < left) {
+    row.push(left, right)
+    return
+  }
+  let start = 0
+  while (start < row.length && row[start + 1]! < left) start += 2
+  let end = start
+  while (end < row.length && row[end]! <= right) {
+    left = Math.min(left, row[end]!)
+    right = Math.max(right, row[end + 1]!)
+    end += 2
+  }
+  row.splice(start, end - start, left, right)
+}
+
+function addCanvas(mask: number[][], width: number, height: number, canvas: Box,
   image?: Pixels, frame?: RenderFrame) {
   if (!canvas.width || !canvas.height) return
   const rect = frame?.rect
@@ -19,41 +35,30 @@ function addCanvas(mask: Uint8Array, width: number, height: number, canvas: Box,
     const v = (y + 0.5 - canvas.top) / canvas.height
     if (v < 0 || v >= 1) continue
     const row = image ? Math.floor(v * image.height) * image.width : 0
+    let start = -1
     for (let x = Math.max(0, Math.floor(canvas.left)); x < right; x++) {
       const u = (x + 0.5 - canvas.left) / canvas.width
-      if (u < 0 || u >= 1 || (rect && !inside(rect, u, v))) continue
-      const alpha = image ? image.data[(row + Math.floor(u * image.width)) * 4 + 3]! : frame!.alphaAt(u, v)
-      if (alpha >= hitThreshold) mask[y * width + x] = 1
+      const hit = u >= 0 && u < 1 && (!rect || inside(rect, u, v)) &&
+        (image ? image.data[(row + Math.floor(u * image.width)) * 4 + 3]! : frame!.alphaAt(u, v)) >= hitThreshold
+      if (hit && start < 0) start = x
+      if (!hit && start >= 0) {
+        merge(mask[y]!, start, x)
+        start = -1
+      }
     }
+    if (start >= 0) merge(mask[y]!, start, right)
   }
 }
 
-// Only [start, end) spans cross IPC. The mask excludes text, toys and quota.
-function spans(mask: Uint8Array, width: number, height: number) {
-  return Array.from({ length: height }, (_, y) => {
-    const row: number[] = []
-    let inSpan = false
-    for (let x = 0; x < width; x++) {
-      const hit = mask[y * width + x] === 1
-      if (hit !== inSpan) {
-        row.push(x)
-        inSpan = hit
-      }
-    }
-    if (inSpan) row.push(width)
-    return row
-  })
-}
-
 export function maskRows(width: number, height: number, image: ImageData, canvas: Box) {
-  const mask = new Uint8Array(width * height)
+  const mask = Array.from({ length: height }, (): number[] => [])
   addCanvas(mask, width, height, canvas, image)
-  return spans(mask, width, height)
+  return mask
 }
 
 export function readMask(element: HTMLElement) {
   const { clientWidth: width, clientHeight: height } = element
-  const mask = new Uint8Array(width * height)
+  const mask = Array.from({ length: height }, (): number[] => [])
   const cache = new Map<RenderFrame, Pixels>()
   for (const canvas of element.querySelectorAll('canvas')) {
     const box = canvas.getBoundingClientRect()
@@ -66,7 +71,7 @@ export function readMask(element: HTMLElement) {
     if (pixels) cache.set(frame, pixels)
     addCanvas(mask, width, height, box, pixels, frame)
   }
-  return spans(mask, width, height)
+  return mask
 }
 
 // Keep one native write in flight per window. A slow update from a previous

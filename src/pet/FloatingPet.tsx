@@ -21,6 +21,7 @@ import { useAttention, type AttentionHost } from './attention'
 import { useAffection } from './affection'
 import { useCaress } from './caress'
 import { beginDrag } from './drag'
+import { useMemberPlacement } from './memberPlacement'
 import { beginGrip, useFlight, type Grip, type Vector } from './gravity'
 import { useDock, usePeek } from './dock'
 import { zoneAt, type Zone } from './gesture'
@@ -34,7 +35,7 @@ const dragDistance = 6
 interface Props { pet: Pet; host?: Desktop; recording?: boolean }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 type Panel = 'play' | 'desktop'
-type Pointer = { pointerId: number; clientX: number; clientY: number; shiftKey?: boolean }
+type Pointer = { member?: number; pointerId: number; clientX: number; clientY: number; shiftKey?: boolean }
 
 // No audio, transcripts or account data cross window boundaries. A crashed
 // recorder must never leave this pet permanently locked in listening mode.
@@ -113,8 +114,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
-  const { members, width, height } = groupLayout(visual, ...viewport)
-  const grouped = members.length > 1
+  const grid = groupLayout(visual, ...viewport)
+  const grouped = grid.members.length > 1
+  const placement = useMemberPlacement(host, grouped && status?.mode === 'desktop' && status.canPosition,
+    [visual.revision, visual.scale, group?.copies.join(',')].join('/'))
+  const { members, width, height } = placement.layout?.members.length === grid.members.length ? placement.layout : grid
   const free = grouped && group?.mode === 'free'
   const [selection, setSelected] = useState(0)
   const selected = members[selection] ? selection : 0
@@ -159,7 +163,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const live = useWindowReaction(visual, story.active || flying || !host || menu || !!custom || hidden || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
   const { cue: line, gesture } = useWindowLines(visual, !!host, story.active || flying || occupied || !!custom || menu || !!cue || !!live ||
     kind === 'chat' || kind === 'body' || kind === 'sleep')
-  const dock = useDock(pet.id, host, compatible ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
+  const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
     busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
@@ -240,7 +244,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     ? theme + ' · ' : ''
   const fail = useCallback(() => setError(true), [])
 
-  const mask = [question?.key, collapsed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
+  const positions = members.map(m => [m.left, m.top, m.size].join(',')).join(';')
+  const mask = [positions, question?.key, collapsed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index) => {
@@ -337,13 +342,29 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
   }, [interaction])
 
-  function drag(fromMenu = false, member = selected, pointerId?: number, grip?: Grip) {
+  function drag(fromMenu = false, member = selected, pointerId?: number, grip?: Grip, start?: Pointer) {
     if (!host || occupied || (menu && !fromMenu) || dragging.current) return
+    if (grouped && host.placeMembers && !placement.start && !fromMenu) return
     dock.detach()
     setHovered(false)
     firstClick.current = null
-    play('drag')
     setError(false)
+    if (placement.start && start) {
+      const space = members[member]!
+      const fraction = (n: number) => Math.max(0, Math.min(n, 1))
+      const target = fromMenu ? undefined : member
+      play('drag', target)
+      dragging.current = placement.start(start.pointerId, root.current, {
+        member: target,
+        anchor: fromMenu ? [fraction(start.clientX / width), fraction(start.clientY / height)]
+          : [fraction((start.clientX - space.left) / space.size), fraction((start.clientY - space.top) / space.size)],
+      }, ok => {
+        dragging.current = undefined
+        play(ok ? 'land' : 'idle', target)
+      })
+      return
+    }
+    play('drag')
     const escape = pointerId === undefined || fromMenu ? undefined : attention.escape
     const finish = async (ok: boolean, confirmed: boolean, velocity?: Vector) => {
       const owner = dragging.current
@@ -394,8 +415,16 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }
 
   function hit(event: { currentTarget: HTMLButtonElement; clientX: number; clientY: number }) {
-    const canvas = event.currentTarget.querySelector('canvas')
-    return canvas ? zoneAt(canvas, event.clientX, event.clientY) : null
+    // A transparent pixel in the front button can cover a painted member.
+    // Walk the same stacking order as the canvas painter, ignoring labels.
+    const index = Number(event.currentTarget.dataset.member)
+    for (let i = index; i >= 0; i--) {
+      const button = i === index ? event.currentTarget : root.current?.querySelector(`[data-member="${i}"]`)
+      const canvas = button?.querySelector('canvas')
+      const zone = canvas && zoneAt(canvas, event.clientX, event.clientY)
+      if (zone) return { member: i, zone }
+    }
+    return null
   }
 
   function moved(event: Pointer) {
@@ -420,11 +449,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             onContextMenu={event => {
               event.preventDefault()
               event.stopPropagation()
-              if (event.button === 2 && !hit(event)) return
-              toggle(index)
+              if (event.button !== 2) return toggle(index)
+              const point = hit(event)
+              if (point) toggle(point.member)
             }}
-            disabled={(occupied && !(capture && kind === 'drag')) || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
-            aria-description={host?.solo && !host.openChat
+            disabled={(occupied && !((capture || placement.start) && kind === 'drag')) || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
+            aria-description={grouped && placement.start
+              ? '按住这只单独拖动，右键打开快捷菜单，按住菜单名牌拖动整组'
+              : host?.solo && !host.openChat
               ? '拖动移动，双击身体打开本只设置，右键或按 Shift+F10 打开快捷菜单'
               : '拖动移动，按住 Shift 拖动不会挣脱。双击身体聊天，右键或按 Shift+F10 打开快捷菜单'}
             onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
@@ -433,7 +465,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             onPointerDown={event => {
               caress.reset()
               if (event.button !== 0 || !event.isPrimary || occupied) return
-              suppressed.current = !hit(event)
+              const point = hit(event)
+              suppressed.current = !point
               origin.current = null
               if (suppressed.current) {
                 firstClick.current = null
@@ -444,7 +477,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 void life.control('stop').catch(() => {})
               }
               const { clientX, clientY, pointerId } = event
-              origin.current = { clientX, clientY, pointerId, shiftKey: event.shiftKey }
+              origin.current = { member: point?.member, clientX, clientY, pointerId, shiftKey: event.shiftKey }
               event.currentTarget.setPointerCapture?.(pointerId)
             }}
             onPointerMove={event => {
@@ -459,7 +492,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 ? { anchor: [start.clientX, start.clientY], first: event.nativeEvent } : undefined
               origin.current = null
               suppressed.current = true
-              drag(false, index, force ? undefined : event.pointerId, grip)
+              drag(false, start.member ?? index, force ? undefined : event.pointerId, grip, start)
             }}
             onPointerCancel={() => {
               caress.reset()
@@ -482,18 +515,20 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             onClick={event => {
               if (suppressed.current || occupied || menu) return
               if (!event.detail) return play('head', index)
-              const zone = hit(event)
+              const point = hit(event)
               if (event.detail === 1) {
-                firstClick.current = zone
-                firstMember.current = index
+                firstClick.current = point?.zone ?? null
+                firstMember.current = point?.member
               }
-              if (zone) play(zone, index)
+              if (point) play(point.zone, point.member)
             }}
             onDoubleClick={event => {
-              if (occupied || menu || suppressed.current || hit(event) !== 'body') return
-              if (firstClick.current !== undefined && (firstClick.current !== 'body' || firstMember.current !== index)) return
+              if (occupied || menu || suppressed.current) return
+              const point = hit(event)
+              if (point?.zone !== 'body') return
+              if (firstClick.current !== undefined && (firstClick.current !== 'body' || firstMember.current !== point.member)) return
               firstClick.current = null
-              chat(index)
+              chat(point.member)
             }}>
             {images[index]}
             {!menu && !index && line?.ornament && line.ornament !== 'none' && Object.hasOwn(ornaments, line.ornament) &&
@@ -524,8 +559,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         close={() => setPanel(undefined)}
         heading={panel === 'play' ? (
           <div className="fairy-menu-title">
-            <strong title={host ? '按住名牌拖动' : undefined} onMouseDown={event => {
-              if (event.button === 0) { event.preventDefault(); drag(true) }
+            <strong title={host ? placement.start ? '按住名牌拖动整组' : '按住名牌拖动' : undefined} onPointerDown={event => {
+              if (event.button !== 0 || !placement.start) return
+              event.preventDefault()
+              drag(true, selected, undefined, undefined, event)
+            }} onMouseDown={event => {
+              if (event.button === 0 && !placement.start) { event.preventDefault(); drag(true) }
             }}>
               <span>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name}{!host?.solo && ' · ' + appNames[visual.runtime ?? app]}</span>
               {visual.displayId && <bdi title={visual.id}>{visual.displayId}</bdi>}
@@ -569,7 +608,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {dock.mode !== 'edge' && <button type="button" onClick={() => { dock.select('edge'); setPanel(undefined) }}>贴边驻留</button>}
             {dock.mode !== 'peek' && <button type="button" onClick={() => { dock.select('peek'); setPanel(undefined) }}>边缘探头</button>}
             {dock.active && <button type="button" onClick={() => { dock.select('free'); setPanel(undefined) }}>恢复自由位置</button>}
-          </> : <span className="fairy-pin-error">无法可靠定位，贴边不可用</span>)}
+          </> : <span className="fairy-pin-error">{placement.start ? '分身独立摆放时暂停贴边' : '无法可靠定位，贴边不可用'}</span>)}
           {host?.solo ? <>
             <button type="button" data-manage onClick={() => manage('settings')}>本只设置</button>
             <button type="button" onClick={() => void host.solo!.exit().catch(fail)}>退出本只</button>

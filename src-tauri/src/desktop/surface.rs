@@ -12,7 +12,7 @@ pub(super) fn dimensions(scale: f64) -> LogicalSize<f64> {
     )
 }
 
-// Keep one bounded hit map per window, regardless of how many copies share it.
+// Compact grid before any members are moved, also used in compatibility mode.
 pub(super) const MAX_WIDTH: u16 = 1024;
 pub(super) const MAX_HEIGHT: u16 = 856; // 164 × 500% plus the 36px status strip.
 
@@ -38,12 +38,20 @@ pub(super) fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64>
             size.height.min(height).max(1.),
         );
     }
+    let (columns, side) = grid_cells(scales, width, height);
+    LogicalSize::new(
+        columns as f64 * side,
+        scales.len().div_ceil(columns) as f64 * side + 36.,
+    )
+}
+
+pub(super) fn grid_cells(scales: &[f64], width: f64, height: f64) -> (usize, f64) {
     let edge = (164. * scales.iter().copied().fold(0.5, f64::max)).round() + 8.;
     // Same cell pitch as groupLayout.ts. Reflow first, then reduce every
     // member proportionally only when its requested size cannot fit.
     let count = scales.len();
     let mut best = (0., f64::INFINITY);
-    let mut size = LogicalSize::new(1., 1.);
+    let mut cells = (1, 1.);
     for n in 1..=count {
         let cols = n as f64;
         let rows = count.div_ceil(n) as f64;
@@ -55,10 +63,10 @@ pub(super) fn grid_size(scales: &[f64], area: Option<&Area>) -> LogicalSize<f64>
         let cost = cols * rows + (cols - 1.5 * rows).abs() / count as f64;
         if side > best.0 || (side == best.0 && cost < best.1) {
             best = (side, cost);
-            size = LogicalSize::new(cols * side, rows * side + 36.);
+            cells = (n, side);
         }
     }
-    size
+    cells
 }
 
 #[derive(Clone, PartialEq)]

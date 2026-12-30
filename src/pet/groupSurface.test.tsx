@@ -2,7 +2,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { drawFairy } from '../appearance/drawFairy'
-import { getFrame } from '../appearance/frame'
+import { getFrame, setFrame } from '../appearance/frame'
+import type { Desktop } from '../desktop'
+import type { MemberDrag } from './memberPlacement'
 import { autoView } from '../appearance/model3d'
 import { pets } from '../preview/model'
 import { defaults, type Group, type Visual } from '../profiles/model'
@@ -42,10 +44,11 @@ const pick = (index: number, label: string) => {
 }
 
 async function setup(mode: Group['mode'], copies = [1], packId: string | null = null,
-  modelSettings?: Visual['modelSettings']) {
+  modelSettings?: Visual['modelSettings'], extra?: Pick<Desktop, 'status' | 'placeMembers' | 'interaction'>) {
   let visual: Visual = { ...defaults().pets[0]!, group: { mode, copies }, packId, modelSettings }
   let changed!: () => void
   const host = {
+    ...extra,
     list: async () => [], show: vi.fn(async () => {}), watch: async () => () => {},
     drag: vi.fn(async () => {}), resize: vi.fn(async () => {}), openChat: vi.fn(async () => {}),
     profiles: {
@@ -452,4 +455,76 @@ it('retries a failed source once when effective lightweight mode changes and upd
   expect(recovered.update).toHaveBeenLastCalledWith('idle', normal, true)
   expect(recovered.dispose).not.toHaveBeenCalled()
   expect(openScene).toHaveBeenCalledTimes(2)
+})
+
+async function spread(mode: Group['mode']) {
+  const members = [
+    { left: 6, top: 0, size: 164 },
+    { left: 240, top: 0, size: 120 },
+    { left: 240, top: 0, size: 200 },
+  ]
+  const interaction = vi.fn(async (_active: boolean) => {})
+  const placeMembers = vi.fn(async (drag?: MemberDrag) => {
+    if (drag?.member !== undefined) members[drag.member]!.top = 220
+    return { width: 500, height: 460, members: members.map(item => ({ ...item })) }
+  })
+  const group = await setup(mode, [0.75, 1.25], null, undefined, {
+    status: async () => ({ mode: 'desktop', tray: true, canPosition: true }),
+    placeMembers, interaction,
+  })
+  const paint = (index: number, alpha = 255) => {
+    const canvas = member(index).querySelector('canvas')!
+    const { left, top, size } = members[index]!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, top, size, size))
+    setFrame(canvas, { aspect: 1, regions: [], rect: { x: 0, y: 0, width: 1, height: 1 },
+      alphaAt: () => alpha, copyTo: () => {} }, false)
+  }
+  return { ...group, interaction, placeMembers, paint }
+}
+
+const press = { pointerId: 3, button: 0, buttons: 1, isPrimary: true, clientX: 300, clientY: 60 }
+
+it.each(['sync', 'free'] as const)('moves the painted member under transparent overlap in %s mode', async mode => {
+  const { placeMembers, paint, host, ui, interaction, change } = await spread(mode)
+  paint(1)
+  paint(2, 0)
+  fireEvent.contextMenu(member(2), { ...press, button: 2 })
+  expect(member(1).getAttribute('aria-expanded')).toBe('true')
+  fireEvent.keyDown(window, { key: 'Escape' })
+  fireEvent.pointerDown(member(2), press)
+  fireEvent.pointerMove(member(2), { ...press, clientX: 315 })
+  expect(placeMembers).toHaveBeenLastCalledWith({ member: 1, anchor: [0.5, 0.5] })
+  expect(host.drag).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.pointerUp(window, press) })
+  expect(interaction).toHaveBeenLastCalledWith(false)
+  expect([0, 1, 2].map(i => member(i).style.top)).toEqual(['0px', '220px', '0px'])
+  await change({ copies: [0.75, 1.25], mode: mode === 'sync' ? 'free' : 'sync' })
+  expect(member(1).style.top).toBe('220px')
+  paint(0)
+  fireEvent.pointerDown(member(0), { ...press, clientX: 88, clientY: 82 })
+  fireEvent.pointerMove(member(0), { ...press, shiftKey: true })
+  expect(placeMembers).toHaveBeenLastCalledWith({ member: 0, anchor: [0.5, 0.5] })
+  expect(host.openChat).not.toHaveBeenCalled()
+  ui.unmount()
+  expect(interaction).toHaveBeenLastCalledWith(false)
+  const count = placeMembers.mock.calls.length
+  fireEvent.pointerMove(window, press)
+  advance(31_000)
+  expect(placeMembers.mock.calls.length).toBe(count)
+  expectTimers(0)
+})
+
+it('uses the nameplate to move the entire group and cancels the capture on hide', async () => {
+  const { placeMembers, host, interaction } = await spread('free')
+  fireEvent.contextMenu(member(1))
+  fireEvent.pointerDown(screen.getByTitle('按住名牌拖动整组'), { ...press, clientX: 250, clientY: 230 })
+  expect(placeMembers).toHaveBeenLastCalledWith({ member: undefined, anchor: [0.5, 0.5] })
+  expect(host.drag).not.toHaveBeenCalled()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(interaction).toHaveBeenLastCalledWith(false)
+  const count = placeMembers.mock.calls.length
+  fireEvent.pointerMove(window, press)
+  fireEvent.pointerUp(window, press)
+  expect(placeMembers.mock.calls.length).toBe(count)
 })

@@ -46,6 +46,13 @@ fn screens(app: &AppHandle) -> Vec<Area> {
 fn place(view: &WebviewWindow, saved: Option<[i32; 2]>) -> Result {
     let app = view.app_handle();
     let scales = app.state::<Host>().session().scales();
+    if !platform::compatible(app, MAIN)
+        && (scales.len() > 1 || app.state::<members::Positions>().original(MAIN).is_some())
+    {
+        return members::update(view, MAIN, &scales, None)
+            .map(|_| ())
+            .map_err(|_| WINDOW_ERROR);
+    }
     let areas = screens(app);
     let point = saved
         .filter(|_| app.state::<Platform>().can_position)
@@ -93,7 +100,11 @@ fn position(view: &WebviewWindow) -> Option<[i32; 2]> {
     if !view.state::<Platform>().can_position {
         return None;
     }
-    view.outer_position().ok().map(|p| [p.x, p.y])
+    view.state::<members::Positions>()
+        .original(MAIN)
+        .map(|(_, p)| p)
+        .or_else(|| view.outer_position().ok())
+        .map(|p| [p.x, p.y])
 }
 
 fn apply(app: &AppHandle, view: &WebviewWindow, restore: bool) -> Result {
@@ -123,6 +134,7 @@ pub(super) fn change(app: &AppHandle, change: Change) -> Result {
     let view = app.get_webview_window(MAIN).ok_or(WINDOW_ERROR)?;
     if restore {
         edge::reset(&view);
+        app.state::<members::Positions>().retain(|_| false);
     }
     let result = apply(app, &view, restore);
     notify(app);
@@ -145,6 +157,21 @@ fn perform(app: &AppHandle, action: Action, manual: bool) -> Result {
         Action::Show | Action::Recall => {
             if action == Action::Recall {
                 edge::reset(&view);
+                app.state::<members::Positions>().truncate(MAIN, 0);
+                let scales = host.session().scales();
+                if scales.len() > 1 {
+                    if let Some(area) = app
+                        .primary_monitor()
+                        .ok()
+                        .flatten()
+                        .as_ref()
+                        .map(Area::from)
+                    {
+                        let point = area.center(grid_size(&scales, Some(&area)));
+                        view.set_position(area.native(point))
+                            .map_err(|_| WINDOW_ERROR)?;
+                    }
+                }
                 place(&view, None)?;
                 // Recall also clears a saved preference masked by compatibility mode.
                 if host.session().instance.preferences().through {

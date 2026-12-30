@@ -6,6 +6,8 @@ mod edge;
 #[path = "../desktop/input.rs"]
 mod input;
 mod media;
+#[path = "../desktop/members.rs"]
+mod members;
 #[path = "../desktop/platform.rs"]
 mod platform;
 mod session;
@@ -141,6 +143,21 @@ fn solo_drag(window: WebviewWindow) -> Result {
 }
 
 #[tauri::command]
+async fn solo_members(
+    window: WebviewWindow,
+    drag: Option<members::Drag>,
+) -> std::result::Result<members::Projection, String> {
+    let host = window.state::<Host>();
+    let _guard = host.changes.lock().await;
+    owner(&window)?.require(Role::Pet)?;
+    let scales = host.session().scales();
+    if scales.len() < 2 || platform::compatible(window.app_handle(), MAIN) {
+        return Err(DENIED.into());
+    }
+    members::update(&window, MAIN, &scales, drag)
+}
+
+#[tauri::command]
 fn solo_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> std::result::Result<(), String> {
     owner(&window)?.require(Role::Pet)?;
     input::set_rows(&window, rows)
@@ -198,6 +215,7 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
     app.manage(media::Media::new(media));
     app.manage(platform::Platform::startup());
     app.manage(input::Masks::default());
+    app.manage(members::Positions::default());
     app.manage(Host {
         manifest: bundle.manifest,
         content,
@@ -271,6 +289,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_edge_near,
             solo_drag,
             solo_hit_map,
+            solo_members,
             solo_interaction,
             media::solo_book,
             media::solo_audio,

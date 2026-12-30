@@ -2,6 +2,7 @@ mod edge;
 mod input;
 mod layout;
 pub(crate) mod life;
+mod members;
 pub(crate) mod motion;
 mod platform;
 mod registry;
@@ -38,6 +39,23 @@ fn pet_window(window: &WebviewWindow) -> Result<Pet, String> {
     })
 }
 
+pub(crate) fn group_changed(app: &AppHandle, id: PetId) {
+    let count = app.state::<Profiles>().group_scales(id.as_str()).len();
+    let positions = app.state::<members::Positions>();
+    if count == 1 && positions.original(id.as_str()).is_some() {
+        if let Some(view) = app
+            .state::<Registry>()
+            .lookup(id)
+            .and_then(|pet| app.get_webview_window(&pet.label))
+        {
+            let _ = resize(&view, id);
+            return;
+        }
+    }
+    // Hidden groups have no WebView to process a profile notification.
+    positions.truncate(id.as_str(), count);
+}
+
 pub(crate) fn notify_profile(app: &AppHandle, id: PetId) {
     if let Some(pet) = app.state::<Registry>().lookup(id) {
         let _ = app.emit_to(pet.label.as_str(), "profiles-changed", ());
@@ -57,6 +75,8 @@ fn unregister(app: &AppHandle, label: &str) {
 // access first. Even a failed OS close cannot keep an old IPC grant alive.
 pub(crate) fn reconcile(app: &AppHandle) {
     let pets = app.state::<Profiles>().desktop_pets();
+    app.state::<members::Positions>()
+        .retain(|id| pets.iter().any(|(p, _)| p.as_str() == id));
     for pet in app.state::<Registry>().all() {
         let view = app.get_webview_window(&pet.label);
         if let Some((_, name)) = pets.iter().find(|(id, _)| *id == pet.id) {
@@ -91,6 +111,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(Registry::default());
     app.manage(Platform::startup());
     app.manage(input::Masks::default());
+    app.manage(members::Positions::default());
     app.manage(motion::State::default());
     app.manage(motion::terrain::Sessions::default());
     life::setup(app);
@@ -154,6 +175,7 @@ pub async fn pet_control(
             edge::reset(&window);
             motion::forget(app, &pet.label);
             input::interact(&window, false)?;
+            reset_group(&window, &pet);
             layout::place(&window, &pet, None);
             if platform::compatible(app, window.label()) {
                 let _ = window.set_focus();
@@ -215,13 +237,57 @@ pub fn set_pet_interaction(
     input::interact(&window, active)
 }
 
+fn reset_group(view: &WebviewWindow, pet: &Pet) {
+    let state = view.state::<members::Positions>();
+    if state.original(pet.id.as_str()).is_some() {
+        state.truncate(pet.id.as_str(), 0);
+        let _ = view.set_size(layout::size(view.app_handle(), pet));
+    }
+}
+
 #[tauri::command]
-pub async fn resize_pet(window: WebviewWindow) -> Result<(), String> {
-    let pet = pet_window(&window)?;
+pub async fn place_members(
+    window: WebviewWindow,
+    changes: State<'_, Mutex<()>>,
+    drag: Option<members::Drag>,
+) -> Result<members::Projection, String> {
+    let _guard = changes.lock().await;
+    let id = pet_id(&window)?;
+    let scales = window.state::<Profiles>().group_scales(id.as_str());
+    if scales.len() < 2 || platform::compatible(window.app_handle(), window.label()) {
+        return Err("当前窗口不支持分身定位".into());
+    }
+    members::update(&window, id.as_str(), &scales, drag)
+}
+
+fn resize(window: &WebviewWindow, id: PetId) -> Result<(), String> {
+    let pet = Pet {
+        id,
+        label: window.label().to_owned(),
+    };
     motion::cancel(window.app_handle(), &pet.label);
+    let scales = window.state::<Profiles>().group_scales(id.as_str());
+    if !platform::compatible(window.app_handle(), window.label())
+        && (scales.len() > 1
+            || window
+                .state::<members::Positions>()
+                .original(id.as_str())
+                .is_some())
+    {
+        return members::update(window, id.as_str(), &scales, None).map(|_| ());
+    }
     window
         .set_size(layout::size(window.app_handle(), &pet))
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn resize_pet(
+    window: WebviewWindow,
+    changes: State<'_, Mutex<()>>,
+) -> Result<(), String> {
+    let _guard = changes.lock().await;
+    resize(&window, pet_id(&window)?)
 }
 
 fn build_pet(app: &AppHandle, pet: &Pet, name: &str, compat: bool) -> tauri::Result<WebviewWindow> {
@@ -368,6 +434,14 @@ fn recall_visible<W>(
 
 fn recall(app: &AppHandle) -> tauri::Result<()> {
     let pets = app.state::<Registry>().all();
+    for pet in &pets {
+        if let Some(view) = app
+            .get_webview_window(&pet.label)
+            .filter(|w| w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
+        {
+            reset_group(&view, pet);
+        }
+    }
     let layout = layout::Layout::capture(app, &pets);
     let result = recall_visible(
         &pets,

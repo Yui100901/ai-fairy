@@ -775,9 +775,12 @@ pub async fn update_group(
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let id = PetId::parse(&pet_id)?;
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
     let (snapshot, changed) = profiles.store()?.edit_group(id, revision, edit)?;
     if !changed.is_empty() {
         for affected in changed {
+            crate::desktop::group_changed(window.app_handle(), affected);
             crate::desktop::notify_profile(window.app_handle(), affected);
         }
         let _ = window.emit_to("main", "profiles-changed", ());

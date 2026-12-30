@@ -1,6 +1,6 @@
 // The renderer reports a compact snapshot on pose/layout changes. The OS owns
 // pointer routing: never synthesize clicks or forward them to another process.
-use super::surface::{MAX_HEIGHT, MAX_WIDTH};
+use super::members::MAX_SPAN;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -46,11 +46,13 @@ impl Masks {
 // Rows use half-open [start,end) spans in CSS pixels. Leave a small margin
 // above the largest supported size for rounding under fractional scaling.
 fn valid(rows: &Rows) -> bool {
-    rows.len() <= usize::from(MAX_HEIGHT) + 1
+    // Bound the number of GTK rectangles independently of desktop size.
+    rows.len() <= usize::from(MAX_SPAN) + 1
+        && rows.iter().map(Vec::len).sum::<usize>() <= 1_048_576
         && rows.iter().all(|row| {
-            row.len() <= usize::from(MAX_WIDTH) + 2
+            row.len() <= usize::from(MAX_SPAN) + 2
                 && row.len().is_multiple_of(2)
-                && row.last().is_none_or(|&x| x <= MAX_WIDTH + 1)
+                && row.last().is_none_or(|&x| x <= MAX_SPAN + 1)
                 && row.windows(2).all(|pair| pair[0] <= pair[1])
                 && row.as_chunks::<2>().0.iter().all(|pair| pair[0] < pair[1])
         })
@@ -289,6 +291,20 @@ mod tests {
     }
 
     #[test]
+    fn spread_group_gaps_pass_through_across_display_boundaries() {
+        let mut rows = vec![vec![]; 2160];
+        rows[1700] = vec![4, 150, 4000, 4246];
+        assert!(valid(&rows));
+        let mask = Mask {
+            rows: Arc::new(rows),
+            ..Mask::default()
+        };
+        assert!(!mask.transparent(35., 1700.));
+        assert!(mask.transparent(2600., 1700.));
+        assert!(!mask.transparent(4200., 1700.));
+    }
+
+    #[test]
     fn only_ordered_complete_spans_inside_the_viewport_are_accepted() {
         assert!(valid(&vec![vec![], vec![1, 3, 9, 14]]));
         assert!(valid(&vec![vec![4, 140, 176, 325, 344, 508]]));
@@ -297,11 +313,11 @@ mod tests {
             vec![2, 1],
             vec![2, 2],
             vec![1, 8, 7, 14],
-            vec![0, MAX_WIDTH + 2],
+            vec![0, MAX_SPAN + 2],
         ] {
             assert!(!valid(&vec![row]));
         }
-        assert!(!valid(&vec![vec![]; usize::from(MAX_HEIGHT) + 2]));
+        assert!(!valid(&vec![vec![]; usize::from(MAX_SPAN) + 2]));
     }
 
     #[test]
