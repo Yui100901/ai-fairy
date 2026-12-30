@@ -107,6 +107,7 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
     void api.watch(session => {
       if (!live || !Number.isSafeInteger(session) || current?.ticket.session === session) return
       current = null
+      draw(undefined)
       queue = undefined
       void run(session, ++generation)
     }).then(off => { if (live) stop = off; else off() }).catch(() => {})

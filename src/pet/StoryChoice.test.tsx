@@ -88,3 +88,36 @@ it('does not transfer a stale answer to a replacement session and refuses when i
   await act(async () => vi.advanceTimersByTime(5000))
   expect(poll).toHaveBeenCalledTimes(3)
 })
+
+it('clears the previous choice immediately while the next session is loading', async () => {
+  vi.useFakeTimers()
+  let wake = (_session: number) => {}
+  const segment = single().composite.segments[0]!
+  const frame = (session: number): StoryFrame => ({
+    ticket: { session, segment: 0, round: 1 }, source: 'picnic', revision: 1, slot: 0, elapsed: 1000, segment,
+  })
+  let release!: (value: StoryFrame) => void
+  const loading = new Promise<StoryFrame>(resolve => { release = resolve })
+  const poll = vi.fn<StoryApi['poll']>(async session => session === 2 ? loading : frame(session))
+  const api: StoryApi = { watch: async start => { wake = start; return () => {} }, poll }
+  const root = { current: null }
+  const hook = renderHook(() => useStory(api, 1, root, false, false))
+  await act(async () => wake(1))
+  const old = hook.result.current.question!
+  expect(old.key).toBe('1/1')
+  act(() => wake(1))
+  expect(hook.result.current.question?.key).toBe(old.key)
+  expect(poll).toHaveBeenCalledOnce()
+
+  act(() => wake(2))
+  expect(hook.result.current.question).toBeUndefined()
+  expect(hook.result.current.frame).toBeUndefined()
+  act(() => old.answer('hide'))
+  expect(poll).toHaveBeenCalledTimes(2)
+  await act(async () => release(frame(2)))
+  expect(hook.result.current.question?.key).toBe('2/1')
+  await act(async () => hook.result.current.question!.answer('hide'))
+  expect(poll).toHaveBeenLastCalledWith(2, {
+    ticket: { session: 2, segment: 0, round: 1 }, input: { kind: 'answer', id: 'hide' },
+  })
+})
