@@ -313,6 +313,16 @@ impl Performance {
             now.saturating_duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64(),
             self.route.lift,
         );
+        if next >= 1.
+            && self
+                .route
+                .flight
+                .as_ref()
+                .and_then(|f| f.landing)
+                .is_some_and(|p| !p.live())
+        {
+            return None;
+        }
         if let Kind::Perch(p) = &self.travel.kind {
             if !p.live(app, labels[0], next >= 1.) {
                 return None;

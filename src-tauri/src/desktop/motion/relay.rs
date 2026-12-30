@@ -63,6 +63,10 @@ pub(super) fn predict(stage: &Stage, [a, b]: [Rect; 2], intent: Intent) -> Optio
     let scale = stage.scale;
     let solo = toss::plan(stage, a, launch)?;
     let mut flight = solo.flight.clone()?;
+    // A paired suffix must not bypass or outlive a reserved window landing.
+    if flight.landing.is_some() {
+        return None;
+    }
     let contact = response.attached();
     let [first, second] = if contact {
         anchors?.map(|p| mul(p, scale))
@@ -227,6 +231,7 @@ mod tests {
                 launch: Launch {
                     velocity,
                     preset: Preset::Normal,
+                    silhouette: None,
                 },
                 anchors: Some([(50., 80.), (40., 55.)]),
             },

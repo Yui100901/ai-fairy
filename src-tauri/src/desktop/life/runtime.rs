@@ -18,6 +18,8 @@ pub(crate) struct Sample {
     anchor: Option<[f64; 2]>,
     touch: u64,
     busy: bool,
+    #[serde(default)]
+    precise: bool,
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
     first_frame: Option<super::timing::FirstFrame>,
@@ -441,6 +443,11 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         let (capacity, mass) = capability
             .filter(|_| stable && lift)
             .map_or((0, 0), |(_, capacity, mass)| (capacity, mass));
+        // The last sampled desktop position may predate the final grip move.
+        // Keep the validated window-relative silhouette for native releases.
+        if let Some(local) = sample.body {
+            s.local_bodies.insert(id.into(), local);
+        }
         let member = Member {
             id: id.into(),
             label: label.into(),
@@ -483,7 +490,8 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     };
     let mut fall = false;
     let mut travel = travel;
-    let terrain = prefs.perch && !prefs.fixed && !reduce && single && cfg!(windows);
+    let terrain =
+        !sample.precise && prefs.perch && !prefs.fixed && !reduce && single && cfg!(windows);
     if !terrain || sample.busy || travel.is_some() || motion::controlled(&window) {
         motion::terrain::clear(app, label);
     } else if !moving

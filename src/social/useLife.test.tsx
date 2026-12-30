@@ -339,3 +339,15 @@ it('emits the single loss of support even when all other presentation fields are
   await nextPoll()
   expect(hook.result.current.lost).toBeUndefined()
 })
+
+it('keeps precise placement through idle terrain passes until a normal drag', async () => {
+  const hook = await mount(() => ({ ...mine, social: false, prefs: { ...standard, perch: true } }), () => empty)
+  expect(hook.result.current.perch).toBe(true)
+  hook.result.current.precise.current = true
+  await nextPoll()
+  await nextPoll()
+  expect(hook.samples().slice(1)).toEqual([expect.objectContaining({ precise: true }), expect.objectContaining({ precise: true })])
+  hook.result.current.precise.current = false
+  await nextPoll()
+  expect(hook.samples().at(-1)).not.toHaveProperty('precise')
+})

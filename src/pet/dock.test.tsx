@@ -65,7 +65,7 @@ it('restores the pre-drag location after a confirmed snap, including after a res
   view.rerender(true)
   await act(async () => {})
   expect(view.result.current.armed).toBe(false)
-  act(() => { expect(view.result.current.tryDock()).toBe(true) })
+  await act(async () => { expect(await view.result.current.tryDock()).toBe(true) })
   view.rerender(false)
   await act(async () => {})
   expect(host.edge).toHaveBeenCalledWith({ op: 'dock', right: null, preferred: null, snap: true })
@@ -136,7 +136,7 @@ it('ignores a strong throw even on the OS drag path', async () => {
   vi.stubGlobal('screenX', 110)
   act(move)
   expect(hook.result.current.armed).toBe(false)
-  expect(hook.result.current.tryDock()).toBe(false)
+  expect(await hook.result.current.tryDock()).toBe(false)
 })
 
 it('debounces approaching and leaving, pausing during user interactions and suppressing reminders in quiet mode', () => {
@@ -255,4 +255,61 @@ it('returns to the original point if Home is requested before the first docking 
   await act(async () => vi.advanceTimersByTime(4800))
   expect(host.edge).toHaveBeenLastCalledWith({ op: 'restore', point: before })
   expect(host.edge).toHaveBeenCalledTimes(2)
+})
+
+it('defaults to peek for new pets only and remembers declining the legacy offer per pet', () => {
+  localStorage.setItem('ai-fairy:dock:v1:old', JSON.stringify({ mode: 'free', side: 'left', snap: 'free' }))
+  const old = renderHook(() => useDockSettings('old'))
+  expect(old.result.current.offer).toBe(true)
+  expect(old.result.current.value.snap).toBe('free')
+  act(() => old.result.current.update({ snap: 'free' }))
+  old.unmount()
+  const saved = renderHook(() => useDockSettings('old')).result.current
+  expect(saved.offer).toBe(false)
+  expect(saved.value).toMatchObject({ side: 'left', snap: 'free' })
+  expect(renderHook(() => useDockSettings('new')).result.current.value.snap).toBe('peek')
+  expect(readDock('{').snap).toBe('free')
+})
+
+it('checks a final sample even before the hint, consuming each release exactly once', async () => {
+  vi.useFakeTimers()
+  const host = makeHost()
+  const view = renderHook(() => useDock('new', host, desktop, false, true, 'layout'))
+  await act(async () => {})
+  act(() => view.result.current.detach())
+  host.edge.mockResolvedValueOnce({ ...reply, right: true, gap: 20 })
+  await act(async () => {
+    const snap = view.result.current.tryDock()
+    expect(await view.result.current.tryDock()).toBeUndefined()
+    expect(await snap).toBe(true)
+  })
+  expect(view.result.current.mode).toBe('peek')
+})
+
+it.each([{ gap: 33 }, { joined: true }, { display: '1920,0' }, { point: { ...before, monitor: 'other' } }])(
+  'does not trust an armed hint after a final move to %o', async last => {
+    const host = makeHost()
+    const view = renderHook(() => useDock('new', host, desktop, false, true, 'layout'))
+    act(() => view.result.current.detach())
+    await act(async () => {})
+    expect(view.result.current.armed).toBe(false)
+    host.edge.mockResolvedValueOnce({ ...reply, ...last })
+    expect(await view.result.current.tryDock()).toBe(false)
+  })
+
+it('bounds a stalled final read and invalidates late releases when the gesture changes', async () => {
+  vi.useFakeTimers()
+  const host = makeHost()
+  const view = renderHook(() => useDock('new', host, desktop, false, true, 'layout'))
+  await act(async () => {})
+  act(() => view.result.current.detach())
+  host.edge.mockImplementationOnce(() => new Promise(() => {}))
+  const pending = view.result.current.tryDock()
+  await act(async () => vi.advanceTimersByTime(350))
+  expect(await pending).toBe(false)
+  act(() => view.result.current.detach())
+  const late = view.result.current.tryDock()
+  act(() => view.result.current.detach())
+  expect(await late).toBeUndefined()
+  expect(view.result.current.mode).toBe('free')
 })

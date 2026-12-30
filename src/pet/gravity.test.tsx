@@ -19,6 +19,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  localStorage.clear()
   vi.restoreAllMocks()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -120,7 +121,7 @@ it('rehearses locally with a still result for reduced motion and no desktop gest
   }
 })
 
-it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group'])('arbitrates one release for %s drag', async mode => {
+it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge', 'fast edge'])('arbitrates one release for %s drag', async mode => {
   vi.spyOn(Math, 'random').mockReturnValue(0)
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: mode === 'reduced' }))
   const visual = defaults().pets[0]!
@@ -134,16 +135,30 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group'])('arbitrates one 
     host.solo = { visual, exit: vi.fn() }
     if (mode === 'solo') delete host.toss
   }
-  render(<FloatingPet pet={pets[0]} host={host} />)
+  if (mode.endsWith('edge')) {
+    const point = { monitor: 'one', x: 0, y: .4 }
+    host.edge = vi.fn(async () => ({ point, before: point, right: false, gap: 6 }))
+    host.status = async () => ({ mode: 'desktop', canPosition: true, tray: false })
+  }
+  await act(async () => { render(<FloatingPet pet={pets[0]} host={host} />) })
   const touch = screen.getByLabelText('摸摸小白的头')
   Object.assign(touch, { hasPointerCapture: () => true })
   fireEvent(touch, pointer('pointerdown', 10, { clientX: 80, clientY: 80, shiftKey: mode === 'shift' }))
   fireEvent(touch, pointer('pointermove', 20, { clientX: 102, clientY: 80 }))
   await act(async () => { await vi.advanceTimersByTimeAsync(mode === 'long' ? 1250 : 20) })
-  fireEvent(touch, pointer('pointerup', 65, { screenX: 62 }))
+  fireEvent(touch, pointer('pointerup', 65, { screenX: ['gentle', 'edge'].includes(mode) ? 8 : 62 }))
   await act(async () => { await vi.advanceTimersByTimeAsync(400) })
-  expect(host.drag).toHaveBeenCalledTimes(mode === 'long' || mode === 'quick' ? 0 : 1)
+  expect(host.drag).toHaveBeenCalledTimes(['long', 'quick', 'gentle', 'edge', 'fast edge'].includes(mode) ? 0 : 1)
   expect(evade).toHaveBeenCalledTimes(mode === 'long' ? 1 : 0)
-  if (host.toss) expect(host.toss).toHaveBeenCalledTimes(mode === 'quick' ? 1 : 0)
+  if (host.toss) expect(host.toss).toHaveBeenCalledTimes(['quick', 'gentle', 'fast edge'].includes(mode) ? 1 : 0)
+  if (mode === 'gentle') expect(host.toss).toHaveBeenCalledWith([0, 0], expect.any(Number), expect.any(Function))
+  if (mode === 'edge') expect(screen.getByRole('main').dataset.peek).toBe('left')
+  if (mode === 'fast edge') expect(screen.getByRole('main').dataset.peek).toBeUndefined()
   if (mode === 'quick') expect(screen.getByText('晕乎乎的…')).toBeTruthy()
+})
+
+it('uses the recent direction after a turn, and forgets speed after settling or jitter', () => {
+  expect(velocity([sample(0, 0), sample(60, 100)], sample(100, 52, 16))).toEqual([-1200, 400])
+  expect(velocity([sample(0, 0), sample(35, 100)], sample(95, 101))).toEqual([0, 0])
+  expect(velocity([sample(0, 30), sample(48, 31)], sample(50, 29))).toEqual([0, 0])
 })
