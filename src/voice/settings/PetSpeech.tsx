@@ -73,7 +73,7 @@ export function PetSpeech({ config, pet, speech, grouped, network, change, visib
       <button type="button" onClick={() => change({})}>恢复全部继承</button>
     </div>
     {mode === 'off' ? <p>这只精灵将停止朗读，文字聊天不受影响。</p> : <>
-      {!service?.enabled && <p className="tts-warning">请在「语音设置」中启用服务，或为这只精灵重新选择。</p>}
+      {!service?.enabled && <p className="tts-warning">请在「对话设置 → 语音模型与朗读」中启用服务，或为这只精灵重新选择。</p>}
       <p>点击下方「保存」后生效。未自定义的项目跟随全局或服务默认值。</p>
       {service?.enabled && service.kind !== 'system' && <>
         <Destination service={service} />

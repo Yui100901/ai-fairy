@@ -50,7 +50,7 @@ const errors = {
   ttsInvalid: '语音服务拒绝了请求，请检查模型和参数。',
   ttsUnconfirmed: '请先确认语音服务和发送目标。',
   ttsStale: '服务或精灵配置已变更，原请求已失效。',
-  ttsDisabled: '语音服务已停用，请在语音设置中检查。',
+  ttsDisabled: '语音服务已停用，请在「对话设置 → 语音模型与朗读」中检查。',
   ttsVoice: '音色无效或缺失，请重新选择。',
   ttsTooLong: '朗读内容超出长度限制，请缩短文本。',
 }

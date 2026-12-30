@@ -55,3 +55,19 @@
 .follow-programs select { color: inherit; background: white; border: 1px solid #d7dfeb; }
 .follow-programs button { color: #216b5e; background: #e4f1ec; }
 .address-settings input { margin: 0; accent-color: #216b5e; width: 16px; height: 16px; }
+
+.conversation-target {
+  padding: 14px 18px; background: #f7fbfa; border: 1px solid #dce8e4; border-radius: 16px;
+  color: #304c50; overflow-wrap: anywhere; font-size: 14px;
+}
+.conversation-target :is(label, div) {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+}
+.conversation-target label { font-weight: 600; }
+.conversation-target select { max-width: 100%; padding: 6px; color: inherit; border-radius: 8px; border: 1px solid #c4dcd6; }
+.conversation-target div { margin-top: 10px; }
+.conversation-target p { color: #526675; font-size: 13px; line-height: 1.6; margin: 12px 0 0; }
+.conversation-target button, .conversation-link { color: #205e53; background: #e5f3ef; padding: 7px 10px; border-radius: 9px; }
+.conversation-link { font-size: 13px; }
+.conversation-tabs { position: static; }
+.conversation-tabs button { flex-basis: auto; }

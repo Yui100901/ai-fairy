@@ -287,7 +287,7 @@ it('shows a disabled or removed assignment without silently routing to the defau
     const dialog = await editPet(pet, config)
     expect(input('指定语音服务').value).toBe(serviceId)
     expect((screen.getByRole('option', { name: /已停用/ }) as HTMLOptionElement).disabled).toBe(true)
-    expect(screen.getByText(/请在「语音设置」中启用服务/)).toBeTruthy()
+    expect(screen.getByText(/请在「对话设置 → 语音模型与朗读」中启用服务/)).toBeTruthy()
     expect(screen.queryByText('试听')?.matches(':enabled')).not.toBe(true)
     expect(dialog.api.synthesize).not.toHaveBeenCalled()
     expect(dialog.save).not.toHaveBeenCalled()
