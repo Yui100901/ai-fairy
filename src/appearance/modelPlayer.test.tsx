@@ -7,6 +7,7 @@ import type { Plan } from './pack'
 import { getFrame } from './frame'
 import { autoView } from './model3d'
 import { finishDiagnostics, startDiagnostics } from './diagnostics'
+import * as video from './video'
 
 const openScene = vi.hoisted(() => vi.fn())
 const invoke = vi.hoisted(() => vi.fn())
@@ -157,6 +158,52 @@ it.each(['both', 'cover', 'p'])('invalidates a lost frame, uses a bounded fallba
   await run()
   expect(openScene).toHaveBeenCalledTimes(2)
   expect(notice.mock.calls.at(-1)![0]).toContain('WebGL')
+})
+
+it.each([
+  { available: 1, reads: [1], result: '已使用二维形象。' },
+  { available: null, reads: [1, null], result: '已使用静态封面。' },
+  { available: undefined, reads: [1, null], result: '无法读取静态图，已显示内置形象。' },
+])('reports the actual mixed pack fallback: $result', async ({ available, reads, result }) => {
+  const reason = '当前环境没有 WebGL 2。'
+  openScene.mockRejectedValue(new Error(reason))
+  const stills: (number | null)[] = []
+  invoke.mockImplementation(async (cmd, { assetId }) => {
+    if (cmd === 'resolve_pack_action') return {
+      ...base, preferred: '3d', candidates: [flat], idleStillId: 1, posterAvailable: true,
+    }
+    if (cmd === 'read_pack_model') return new ArrayBuffer(16)
+    if (cmd !== 'read_pack_still') throw Error('unexpected call')
+    stills.push(assetId)
+    if (assetId !== available) throw Error('unreadable')
+    return btoa('image')
+  })
+  const notice = vi.fn()
+  const view = render(<Fairy {...input} onNotice={notice} />)
+  await run()
+  expect(stills).toEqual(reads)
+  const canvas = view.container.querySelector('canvas')!
+  expect(canvas.title).toBe(available === undefined ? result : reason + result)
+  if (available !== 1) expect(notice).not.toHaveBeenCalledWith(expect.stringContaining('已使用二维形象'))
+})
+
+it.each([false, true])('only announces a video fallback after its first frame (poster: %s)', async posterAvailable => {
+  const reason = '当前环境没有 WebGL 2。'
+  openScene.mockRejectedValue(new Error(reason))
+  invoke.mockResolvedValueOnce({
+    ...base, preferred: '3d', candidates: [{ ...flat, kind: 'video', hasPoster: false }], posterAvailable,
+  })
+  const play = vi.spyOn(video, 'playVideo').mockReturnValue(() => {})
+  const view = render(<Fairy {...input} />)
+  await run()
+  const canvas = view.container.querySelector('canvas')!
+  const preview = posterAvailable ? '已使用静态封面。' : ''
+  expect(canvas.title).toBe(reason + preview + '正在检查视频首帧和透明背景…')
+  const playback = play.mock.calls[0]![0]
+  act(() => playback.paint(document.createElement('canvas')))
+  expect(canvas.title).toBe(reason + '已使用二维形象。')
+  act(() => playback.ready(document.createElement('video')))
+  expect(canvas.title).toContain(reason + '已使用二维形象。')
 })
 
 it('drops a late scene on unmount without publishing a frame', async () => {
