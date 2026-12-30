@@ -1,11 +1,12 @@
 import type { Builtin } from '../preview/model'
-import type { Pose, Gaze } from './actions'
+import type { Pose, Gaze, Action } from './actions'
 
 export interface FairyProps {
   appearance: Builtin
   pose: Pose
   size: number
   gaze?: Gaze
+  activity?: Action
 }
 
 type Paint = string | CanvasGradient
@@ -15,7 +16,7 @@ type Segment = [number, number] | [number, number, number, number] |
 /** A deterministic, transparent frame. Coordinates in the illustration use a 240-unit square. */
 export function drawFairy(
   ctx: CanvasRenderingContext2D,
-  { appearance, pose, size, gaze }: FairyProps,
+  { appearance, pose, size, gaze, activity }: FairyProps,
   elapsedSeconds = 0,
 ) {
   const dragon = appearance === 'codex'
@@ -468,5 +469,14 @@ export function drawFairy(
   }
   ctx.restore()
   accents()
+  if (activity === 'thinking') {
+    const shift = Math.sin(t * 3) * 3
+    oval(168, 55 + shift, 5, 5, '#fff', '#416f91', 2)
+    oval(183, 42 + shift, 8, 7, '#fff', '#416f91', 2)
+    oval(203, 24 + shift, 26, 15, '#fff', '#416f91', 2)
+    for (let i = 0; i < 3; i++) oval(193 + 10 * i, 24 + shift - Math.sin(t * 6 - i) * 2, 2.6, 2.6, '#416f91')
+  } else if (activity === 'playing') {
+    star(194 + Math.sin(t * 4) * 13, 76 - Math.abs(Math.sin(t * 5)) * 44, 17, t * 3)
+  }
   ctx.restore()
 }

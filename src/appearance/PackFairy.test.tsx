@@ -370,3 +370,26 @@ it('requests only a known duet slot and resolves the normal pose on a miss', asy
   await advance()
   expect(invoke).not.toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'duet-unknown' })
 })
+
+it('matches a linked demo variant by weighted roll without passing an asset and reports the actual still', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(), clearRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 24, height: 24, close() {} }))
+  invoke.mockImplementation(async (command: string) => command === 'resolve_pack_action' ? {
+    resolvedAction: 'playing', regions: [], candidates: [1, 2].map(assetId => ({
+      assetId, weight: assetId, kind: 'still', frameCount: 1, hasAudio: false,
+    })),
+  } : btoa('still'))
+  const pair = (roll: number) => <>
+    <Fairy target="home" packId="demo" demoRoll={roll} appearance="codex" pose="happy" action="playing" size={96} />
+    <Fairy target="desktop" purpose="desktop" packId="demo" demoRoll={roll} appearance="codex" pose="happy" action="playing" size={140} />
+  </>
+  const ui = render(pair(.85))
+  await advance()
+  ui.rerender(pair(.05))
+  await advance()
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_still').map(([, q]) => q.assetId)).toEqual([2, 2, 1, 1])
+  for (const canvas of ui.container.querySelectorAll('canvas')) expect(getFrame(canvas)?.fallback).toBe('静态图')
+})

@@ -121,7 +121,8 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   async function load() {
     ctx.notice('正在加载本地三维形象…')
     if (plan.modelBinding) {
-      take = ctx.selection.take ?? selectModelTake(plan, packId, settings.modelSettings, ctx.selection.history, ctx.candidate)
+      take = ctx.selection.take ?? selectModelTake(plan, packId, settings.modelSettings, ctx.selection.history, ctx.candidate,
+        ctx.selection.roll === undefined ? undefined : () => ctx.selection.roll!)
       ctx.selection.take = take
     }
     const revision = plan.modelBinding?.revision

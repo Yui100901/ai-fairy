@@ -16,6 +16,7 @@ interface Frame {
   sourceId?: string
   round?: number
   still?: boolean
+  demoRoll?: number
   paint?(canvas: HTMLCanvasElement): void
 }
 
@@ -91,7 +92,7 @@ function Source({ visual, frame, slot, report }: {
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
-    pose={pose} gaze={frame.gaze} action={action} still={frame.still}
+    pose={pose} gaze={frame.gaze} action={action} still={frame.still} demoRoll={frame.demoRoll}
     onPaint={painted} onInvalidate={slot.reset} />
 }
 

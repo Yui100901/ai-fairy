@@ -10,7 +10,7 @@ import { petLabel, type Profile } from '../profiles/model'
 import { actionPose, type Cue } from '../studio/scenes'
 import { WorkDemo, type useWork } from '../work/WorkPanel'
 import { useStill } from './Playroom'
-import { useDesktopSession, useDemoPlayback, type Roles } from './desktopDemo'
+import { demoRoll, useDesktopSession, useDemoPlayback, type Roles } from './desktopDemo'
 import type { usePaper } from './Paper'
 import { fits, mail, registered, type DemoEntry } from './demoCatalog'
 import { DemoLibrary, useDemoDirectory } from './DemoLibrary'
@@ -86,6 +86,7 @@ type Take = { edge?: boolean; action: string; message: string; toy?: Shortcut; m
 export function ActionDemo({ pets, selection, previews, paper, cues, effects, onHead,
   disabled, unavailable, reduced, preview, open, link, work }: Props) {
   const { cast, toggle } = selection
+  const [touch, gesture] = useState<'head' | 'sleep'>()
   const [simulation, simulate] = useState(0)
   const [take, perform] = useState<Take>()
   const [response, respond] = useState<Response>('catch')
@@ -108,9 +109,10 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const locked = disabled || !count
   const playing = !!paper.ball || !!paper.session
   const ready = !locked && !playing && !unavailable && !take
-  useLayoutEffect(() => { simulate(0); perform(undefined); stage(undefined); toss(false) }, [link.identity, link.active, disabled, playing])
+  useLayoutEffect(() => { gesture(undefined); simulate(0); perform(undefined); stage(undefined); toss(false) }, [link.identity, link.active, disabled, playing])
   useLayoutEffect(() => { if (unavailable || directory.loading || directory.failed) stage(undefined) }, [unavailable, directory.loading, directory.failed])
   useLayoutEffect(() => { stage(undefined) }, [directory.snapshot.revision])
+  useLayoutEffect(() => { if (score) { simulate(0); gesture(undefined) } }, [score])
   useEffect(() => {
     if (!take) return
     const stop = () => perform(undefined)
@@ -126,19 +128,27 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   }, [take])
 
   const roles: Roles = {}
+  const touched = touch === 'sleep' ? asleep : touch === 'head' && cast.some(p => previews[p.id]!.state.reaction === 'pet')
+  const mirrored = take && !take.work && !take.edge && !take.partner ? take : undefined
+  const roll = demoRoll(turn)
   const simulating = simulation && cast.every(p => work.targets[p.id] && effects[p.id])
   for (const { id } of cast) {
     const pass = paper.cue(id)
     if (pass) roles[id] = { action: 'playing', message: pass, still }
-    else if (simulating) {
+    else if (mirrored) roles[id] = { action: mirrored.action, message: mirrored.message, toy: mirrored.toy, still, roll }
+    else if (touched && touch) {
+      const { action, message } = feedback[touch]
+      roles[id] = { action, message, still, roll }
+    } else if (simulating) {
       const { action, message } = describe(effects[id]!)
       roles[id] = { action, message, still }
     }
   }
-  const session = paper.session ?? (simulating ? 'work/' + simulation : undefined)
+  const session = score ? undefined : paper.session ?? (simulating ? 'work/' + simulation : mirrored || touched ? 'take/' + turn : undefined)
   useDemoPlayback(link.player, session, roles)
 
   function run(next: Take) {
+    gesture(undefined)
     simulate(0)
     step(0)
     perform(next)
@@ -147,6 +157,9 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   function basic(id: Shortcut) {
     perform(undefined)
     if (id === 'sleep' || id === 'head') {
+      if (id === 'sleep') simulate(0)
+      gesture(id === 'sleep' && asleep ? undefined : id)
+      advance(n => n + 1)
       for (const pet of cast) {
         const { state, send } = previews[pet.id]!
         if (id === 'head') {
@@ -160,7 +173,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   function control(e: DemoEntry) {
     const c = e.controller
     if (!c) return null
-    if (c.kind === 'work') return <WorkDemo onSimulation={() => { perform(undefined); simulate(n => n + 1) }} key={e.key} pets={cast} demo={work} disabled={locked || playing || asleep}
+    if (c.kind === 'work') return <WorkDemo onSimulation={() => { gesture(undefined); perform(undefined); simulate(n => n + 1) }} key={e.key} pets={cast} demo={work} disabled={locked || playing || asleep}
       rehearse={link.active ? undefined : (phase, count, detail) => run({ ...describe({ action: `work-${phase}` }), work: { phase, count, detail } })} />
     if (c.kind === 'toy') return <button key={e.key} type="button"
       disabled={locked || (playing && c.id !== 'sleep') || (asleep && c.id !== 'sleep' && c.id !== 'head')}
@@ -213,9 +226,10 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
       {!preview && <label><input type="checkbox" checked={link.active} disabled={!link.mayLink || (playing && !link.active)}
         aria-describedby="demo-impact" onChange={event => link.change(event.target.checked)} />联动桌面</label>}
       <small id="demo-impact">{preview || !count ? '仅在小屋中试演，退出后清空临时状态。' :
-        <>勾选后，<bdi>{cast.map(p => petLabel(p, pets)).join('、')}</bdi> 的摸头可触发语音，打盹影响小屋卡片，传纸团与工作模拟会通知已召唤的小窗。换人、隐藏或离开本页即取消授权。</>}</small>
+        <>勾选后，<bdi>{cast.map(p => petLabel(p, pets)).join('、')}</bdi> 的摸头沿用已有语音授权，打盹影响小屋卡片。已召唤的小窗可同步标准动作、玩具、单宠节目、传纸团和单独授权的工作模拟。换人、隐藏或离开本页即取消授权。</>}</small>
       {link.paused.length > 0 && <small>{cast.filter(p => link.paused.includes(p.id)).map(p => petLabel(p, pets)).join('、')} 已暂停，请先恢复互动。</small>}
       {link.active && <>
+        <small>额度模拟、场地、飞行轨迹、贴边和移动窗口仅在小屋预演。联动不改变驻留、物理设置或网络权限。</small>
         <small aria-live="polite">{cast.map(p => <span key={p.id}><bdi>{petLabel(p, pets)}</bdi> · {link.notices[p.id]}　</span>)}</small>
         <button type="button" disabled={!!session} onClick={link.retry}>重新检查小窗</button>
         {!!simulating && <button type="button" onClick={() => simulate(0)}>停止桌面演示</button>}
@@ -239,7 +253,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
           <div className="meadow" data-edge-demo={take?.edge ? phase : undefined}>
             <div className="identity"><strong>{label}</strong>{!link.active && <small>{state.remaining}%</small>}</div>
             <div className="touch">
-              <Fairy target="home" instanceId={pet.id} revision={pet.generation}
+              <Fairy target="home" instanceId={pet.id} demoRoll={mirrored || touched ? roll : undefined} revision={pet.generation}
                 packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
                 pose={take?.edge && phase === 2 ? 'happy' : action ? actionPose(action) : pose} action={action} still={still} size={152} />
               {!still && take?.toy && <i key={turn} className={'fairy-toy fairy-' + take.toy} aria-hidden="true" />}
@@ -280,7 +294,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
       {tossing && count === 1 && ready && <TossPreview pet={cast[0]!} still={still} />}
       {take && <button type="button" className="demo-stop" onClick={() => perform(undefined)}>停止演示</button>}
       {score && score.actions.length === count &&
-        <ScorePreview cast={score.order?.map(i => cast[i]!) ?? cast} score={score} still={still} close={() => stage(undefined)} />}
+        <ScorePreview cast={score.order?.map(i => cast[i]!) ?? cast} score={score} still={still} player={count === 1 ? link.player : undefined} notices={link.notices} close={() => stage(undefined)} />}
       <p>{disabled ? '请等待当前操作结束，或检查勿扰和互动暂停设置。'
         : !count ? '先选择一至三只出场精灵。' : asleep ? '先叫醒打盹的精灵，再一起玩。'
         : unavailable || take ? '等选中的精灵都空闲后，就能开始互动。'

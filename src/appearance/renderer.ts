@@ -30,6 +30,8 @@ export interface VisualInput {
   instanceId?: PetId
   sourceId?: string
   round?: number
+  /** Matching, weighted selection for an explicitly linked demo. */
+  demoRoll?: number
   target: string
   purpose: 'preview' | 'wardrobe' | 'desktop' | 'group'
   appearance: Builtin
@@ -53,6 +55,7 @@ export interface Viewport {
 
 export interface Selection {
   history: Map<string, number>
+  roll?: number
   selected?: Candidate
   modelFailure?: string
   take?: ModelTake
@@ -241,7 +244,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
-      const newRound = input?.round !== next.round || input?.sourceId !== next.sourceId
+      const newRound = input?.round !== next.round || input?.demoRoll !== next.demoRoll || input?.sourceId !== next.sourceId
       const atomicChange = !!(input?.action && ACTION_ID.test(input.action)) || !!(next.action && ACTION_ID.test(next.action))
       const mappingChanged = atomicChange && (input?.modelSettings?.clips !== next.modelSettings?.clips
         || input?.modelSettings?.previewClip !== next.modelSettings?.previewClip)
@@ -273,7 +276,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         modelSample: next.purpose === 'wardrobe' ? next.modelSample : undefined,
       })) return
       if (resourceChanged || actionChanged) {
-        selection = { history: resourceChanged ? new Map() : selection.history,
+        selection = { roll: next.demoRoll, history: resourceChanged || next.demoRoll !== undefined ? new Map() : selection.history,
           modelFailure: selection.modelFailure }
       }
       refresh()

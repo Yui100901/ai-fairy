@@ -205,7 +205,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
     }
     if (cue?.frame) return { size, pose: actionPose(cue.frame.action), action: cue.frame.action,
-      still: life.reduced || cue.frame.still, round: cue.round, paint: cue.paint }
+      sourceId: cue.frame.sourceId, still: life.reduced || cue.frame.still || cue.frame.paused,
+      demoRoll: cue.frame.roll, round: cue.round, paint: cue.paint }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     if (wave) return { size, pose: 'happy' as const, action: 'duet-wave' }
     const play = plays[index]!
@@ -489,6 +490,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 {ornaments[line.ornament]}</span>}
             {attention.typing && (!free || index === 0) && plays[index]!.kind === 'idle' &&
               <span aria-hidden="true" className="fairy-keyboard" />}
+            {!menu && cue?.frame?.toy && !cue.frame.still && !cue.frame.paused && !life.reduced &&
+              <i key={cue.round} aria-hidden="true" className={'fairy-toy fairy-' + cue.frame.toy} />}
             {!menu && toy?.prop && (!free || toy.member === index) &&
               <i key={String(toy.round) + '/' + toy.prop.at} aria-hidden="true"
                 style={{ animationDuration: toy.prop.duration + 'ms', animationIterationCount: 1 }}

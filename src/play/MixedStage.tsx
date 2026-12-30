@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { petLabel, type Profile } from '../profiles/model'
 import { sample, type Score } from './score'
+import type { DemoPlayer } from './desktopDemo'
+import { useScorePlayback } from './desktopScore'
 import type { StagePlan } from './stagePlan'
 import { propPosition, startStage, type Presented } from './stageSession'
 
@@ -9,6 +11,7 @@ interface Props {
   score: Score
   cast: Profile[]
   plan: StagePlan
+  player?: DemoPlayer
   autoPlay: boolean
   close: () => void
   fallback: () => void
@@ -22,7 +25,7 @@ export function StageFailure({ message, fallback }: { message: string; fallback:
   </div>
 }
 
-export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Props) {
+export function MixedStage({ score, cast, plan, autoPlay, close, fallback, player }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const prop = useRef<HTMLSpanElement>(null)
   const actors = useRef<HTMLCanvasElement[]>([])
@@ -31,9 +34,11 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Pro
   const [error, reject] = useState('')
   const [mirror, setMirror] = useState(() => cast.map(() => false))
   const [run, play] = useState<{ from: number } | undefined>(() => autoPlay ? { from: 0 } : undefined)
+  const [round, replay] = useState(0)
   const token = useRef(0)
   const ready = !!frame && !error
   const ms = frame?.ms ?? 0
+  useScorePlayback(player, cast, score, ms, !!run, round, ready)
   useEffect(() => {
     const active = startStage(plan, actors.current, next => {
       // Keep captions and the single prop in the same paint as every actor.
@@ -98,7 +103,7 @@ export function MixedStage({ score, cast, plan, autoPlay, close, fallback }: Pro
     const id = ++token.current
     play(undefined)
     await session.current?.seek(at)
-    if (id === token.current && resume) play({ from: at })
+    if (id === token.current && resume) { replay(n => n + 1); play({ from: at }) }
   }
 
   if (error) return <StageFailure message={error} fallback={fallback} />
