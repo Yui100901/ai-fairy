@@ -42,11 +42,14 @@ pub(super) fn review(doc: &Document) -> Result<Vec<String>, String> {
             let mut conditions = BTreeSet::new();
             for (k, edge) in part.next.iter().enumerate() {
                 let route = format!("{path}.next[{k}]");
-                if edge.when.as_deref().is_some_and(|value| value != "near")
+                if edge
+                    .when
+                    .as_deref()
+                    .is_some_and(|value| value != "near" && !value.starts_with("v1:"))
                     || !conditions.insert(&edge.when)
                 {
                     return Err(format!(
-                        "{route}.when · 仅支持一条默认分支和一条指针靠近分支"
+                        "{route}.when · 仅支持默认、指针靠近、概率和关系分支，条件不能重复"
                     ));
                 }
                 if group.segments.iter().any(|s| {

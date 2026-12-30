@@ -1,3 +1,4 @@
+import { storyApi, type StoryApi } from './play/story'
 import type { EdgeRequest, EdgeReply } from './pet/dock'
 import { listRules, onCatalogChanged, type CatalogItem } from './appearance/catalog'
 import type { Flight, Vector } from './pet/gravity'
@@ -21,6 +22,7 @@ export interface Desktop {
   resolveSingle?: SingleResolver
   watchCatalog?: typeof onCatalogChanged
   solo?: { visual: Visual; quota?: boolean; quiet?: boolean; exit(): Promise<void> }
+  story?: StoryApi
   life?: boolean
   welcome?: boolean
   status?: () => Promise<{
@@ -53,12 +55,13 @@ export interface Desktop {
   recall?: () => Promise<void>
   resize?: () => Promise<void>
   setMask?: (rows: number[][]) => Promise<void>
-  interaction?: (active: boolean) => Promise<void>
+  interaction?: (active: boolean, choice?: boolean) => Promise<void>
 }
 
 export const desktop: Desktop | undefined = isTauri() ? {
   shortcut: (key, revision) => invoke('get_pet_shortcut', { key, revision }),
   watchCatalog: onCatalogChanged,
+  story: storyApi,
   welcome: true,
   life: true,
   studio: studioApi,
@@ -96,7 +99,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   recall: () => invoke('recall_pets'),
   resize: () => invoke('resize_pet'),
   setMask: rows => invoke('set_pet_hit_map', { rows }),
-  interaction: active => invoke('set_pet_interaction', { active }),
+  interaction: (active, choice) => invoke('set_pet_interaction', { active, choice }),
   follow: {
     status: () => invoke('get_follow_state'),
     watch: notify => listen('follow-changed', notify),

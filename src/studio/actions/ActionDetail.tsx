@@ -105,6 +105,6 @@ export function ActionDetail({ api, editor, item, pets, packs, confirm }: Props)
         </>}
     </> : <Attributes item={item} />}
     <Rehearsal key={'segments' in item ? item.slots : item.id}
-      document={document} source={source} action={item} pets={pets} drafts={author} />
+      document={document} source={source} action={item} pets={pets} drafts={author} published={category === 'studio' || category === 'library'} />
   </>
 }

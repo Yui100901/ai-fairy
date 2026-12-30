@@ -211,6 +211,22 @@ impl Trace<'_> {
         }
         let mut playable = empty(linked);
         compiler::include(&mut playable, &subset, id, &mut BTreeSet::new())?;
+        // A dependency may be present in the library yet unavailable for
+        // the retained model. Surface the exact branch before freezing it.
+        for group in &playable.composites {
+            for part in &group.segments {
+                for cue in &part.steps {
+                    if let Some(Err(reason)) =
+                        cue.action.as_ref().and_then(|action| checked.get(action))
+                    {
+                        return Err(format!(
+                            "{} → {} → {} · {reason}",
+                            group.id, part.id, cue.id
+                        ));
+                    }
+                }
+            }
+        }
         single(&playable)?;
         let mut layers = vec![];
         for atom in &playable.atoms {

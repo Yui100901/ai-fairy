@@ -125,8 +125,34 @@ export function addRule(library: ActionLibrary, target?: ActionId) {
   return rule
 }
 
-export type Pattern = 'blank' | 'snack' | 'duet'
+export type Pattern = 'blank' | 'snack' | 'duet' | 'choice' | 'relay' | 'cookies'
 export function addGroup(library: ActionLibrary, pattern: Pattern, selected?: ActionId, swap = false) {
+  if (pattern === 'choice' || pattern === 'relay' || pattern === 'cookies') {
+    const slots = pattern === 'choice' ? 1 : pattern === 'relay' ? 3 : 2
+    useBuiltin(library, 'core:playing')
+    useBuiltin(library, 'core:happy')
+    const part = (id: string, startMs: number, roles: number[], text: string): Segment => ({
+      id, startMs, durationMs: startMs === 0 ? 6000 : 1800,
+      steps: [...roles.map((slot): Step => ({ id: 'act' + slot, slot, kind: 'body', atMs: 0,
+        durationMs: startMs === 0 ? 6000 : 1800, action: startMs === 0 ? 'core:playing' : 'core:happy' })),
+      { id: 'say', slot: roles[0]!, kind: 'dialogue', atMs: 0, durationMs: 1400, text }],
+    })
+    const all = Array.from({ length: slots }, (_, n) => n)
+    const intro = part('start', 0, slots === 3 ? [0, 1] : all, slots === 3 ? '接力开始！' : '饼干被发现啦！')
+    intro.next = [{ id: 'share' }, { when: 'near', id: 'hide' }]
+    intro.choice = { version: 1, slot: 0, question: slots === 3 ? '交给谁？' : '饼干怎么办？',
+      atMs: 1400, durationMs: 4600, options: [
+        { id: 'give', label: slots === 3 ? '交给第三棒' : '分享', target: 'share' },
+        { id: 'hold', label: slots === 3 ? '自己留下' : '藏好', target: 'hide' },
+      ] }
+    const group: CompositeAction = { id: actionId(library, pattern), slots,
+      name: { choice: '单宠限时选择', cookies: '双宠偷吃与分享', relay: '三宠接力' }[pattern],
+      entries: slots === 1 ? ['demo', 'shortcut'] : ['demo'], tags: ['互动剧情'],
+      segments: [intro, part('share', 6000, slots === 3 ? [1, 2] : all, slots === 3 ? '接住啦！' : '分你一半！'),
+        part('hide', 6000, [0], '先收好吧！')] }
+    library.composites.push(group)
+    return group
+  }
   const atom = library.atoms.find(a => a.id === selected) ?? library.atoms[0] ?? addAtom(library, true)
   const duet = pattern === 'duet'
   const lead = duet && swap ? 1 : 0
@@ -170,14 +196,17 @@ export function addGroup(library: ActionLibrary, pattern: Pattern, selected?: Ac
 }
 
 // Work on a copy for the dry run. Keep every branch in the draft and on disk.
-export function simulation(library: ActionLibrary, near: boolean): ActionLibrary {
+export function simulation(library: ActionLibrary, near: boolean, force: Record<string, string> = {}): ActionLibrary {
   const copy = structuredClone(library)
   for (const group of copy.composites) {
     const path: Segment[] = []
     let segment = group.segments[0]
     while (segment && !path.includes(segment)) {
       path.push(segment)
-      const edge = (near && segment.next?.find(e => e.when === 'near')) || segment.next?.find(e => !e.when)
+      const forced = force[group.id + '/' + segment.id]
+      const edge: { id: string } | undefined = forced ? { id: forced } :
+        (near && segment.next?.find(e => e.when === 'near')) || segment.next?.find(e => !e.when)
+      delete segment.choice
       segment.next = edge ? [{ id: edge.id }] : []
       segment = group.segments.find(part => part.id === edge?.id)
     }

@@ -59,6 +59,39 @@ impl Packs {
             .ok_or_else(|| "快捷动作已缺失、已停用或不适用于单只精灵".into())
     }
 
+    pub(crate) fn story_revision(&self) -> Result<u64, String> {
+        Ok(self.shelf()?.revision())
+    }
+
+    pub(crate) fn story_library(
+        &self,
+        key: &str,
+    ) -> Result<(u64, Library, String, String), String> {
+        let (source, action) = super::action_reference(key)?;
+        let shelf = self.shelf()?;
+        let filter = CatalogFilter {
+            source_id: Some(source.into()),
+            action_id: Some(action.into()),
+            entry: Some("demo".into()),
+            ..Default::default()
+        };
+        if !shelf
+            .compiled
+            .query(shelf.revision(), filter)
+            .items
+            .iter()
+            .any(|i| i.reason.is_none() && i.composite.is_some())
+        {
+            return Err("请先发布可演示的组合动作".into());
+        }
+        Ok((
+            shelf.revision(),
+            shelf.library(source)?.clone(),
+            source.into(),
+            action.into(),
+        ))
+    }
+
     pub(crate) fn action_library(&self, source_id: &str) -> Result<Library, String> {
         self.shelf()?.library(source_id).cloned()
     }

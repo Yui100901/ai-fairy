@@ -1,6 +1,7 @@
 //! Window-independent coordinator. All times are supplied by the same host clock.
 mod plan;
 pub mod preview;
+use crate::actions::{condition, Condition};
 use crate::social::Ack;
 pub use plan::{inspect, Actor, Choice, Cue, Error, Part, Plan};
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,7 +54,8 @@ pub enum Priority {
     Recall,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ticket {
     pub session: u64,
     pub segment: usize,
@@ -92,6 +94,7 @@ struct Run {
     reserved: u64,
     priority: Priority,
     events: BTreeSet<String>,
+    answer: Option<Option<String>>,
 }
 
 impl Run {
@@ -111,11 +114,36 @@ impl Run {
         now <= deadline.saturating_add(GRACE)
             && self.participants().all(|a| live.iter().any(|b| a == b))
     }
-    fn next(&self) -> Option<usize> {
+    fn next(&self, score: impl Fn(&str, &str) -> Option<u8>) -> Option<usize> {
+        if let Some(Some(id)) = &self.answer {
+            return self.plan.parts.iter().position(|p| p.segment.id == *id);
+        }
         let edges = &self.part().segment.next;
         let edge = edges
             .iter()
-            .find(|t| t.when.as_ref().is_some_and(|w| self.events.contains(w)))
+            .enumerate()
+            .find(|(index, t)| {
+                let Some(when) = t.when.as_deref() else {
+                    return false;
+                };
+                match condition(when, self.plan.actors.len() as u8) {
+                    Some(Condition::Event) => self.events.contains(when),
+                    Some(Condition::Chance(percent)) => {
+                        let draw = (self.plan.seed as u32
+                            ^ (self.ticket.segment * 257 + index) as u32)
+                            .wrapping_mul(1_664_525)
+                            .wrapping_add(1_013_904_223);
+                        draw % 100 < u32::from(percent)
+                    }
+                    Some(Condition::Bond(a, b, level)) => score(
+                        &self.plan.actors[a as usize].id,
+                        &self.plan.actors[b as usize].id,
+                    )
+                    .is_some_and(|value| value >= level),
+                    None => false,
+                }
+            })
+            .map(|(_, edge)| edge)
             .or_else(|| edges.iter().find(|t| t.when.is_none()))?;
         self.plan.parts.iter().position(|p| p.segment.id == edge.id)
     }
@@ -200,6 +228,7 @@ impl Coordinator {
                 reserved: now,
                 priority,
                 events: BTreeSet::new(),
+                answer: None,
             },
             live,
         )
@@ -215,6 +244,47 @@ impl Coordinator {
         }
         false
     }
+    /// An explicit cancellation consumes the choice too. The 3 s grace
+    /// period for frame receipts never extends the public input deadline.
+    pub fn answer(&mut self, t: Ticket, actor: &Actor, answer: Option<&str>, now: u64) -> bool {
+        let Some(r) = self.runs.get_mut(&t.session) else {
+            return false;
+        };
+        let (Some(start), Some(question)) = (r.barrier.start, r.part().segment.choice.as_ref())
+        else {
+            return false;
+        };
+        let open = start.saturating_add(question.at_ms.into());
+        if r.ticket != t
+            || r.answer.is_some()
+            || now < open
+            || now - open >= u64::from(question.duration_ms)
+            || r.plan.actors.get(usize::from(question.slot)) != Some(actor)
+        {
+            return false;
+        }
+        let target = if let Some(id) = answer {
+            let Some(option) = question.options.iter().find(|option| option.id == id) else {
+                return false;
+            };
+            Some(option.target.clone())
+        } else {
+            None
+        };
+        r.answer = Some(target);
+        true
+    }
+    pub fn accepting(&self, t: Ticket) -> bool {
+        self.runs
+            .get(&t.session)
+            .is_some_and(|r| r.ticket == t && r.answer.is_none())
+    }
+    pub fn reserved(&self, t: Ticket) -> Option<u64> {
+        self.runs
+            .get(&t.session)
+            .filter(|r| r.ticket == t)
+            .map(|r| r.reserved)
+    }
     pub fn signal(&mut self, t: Ticket, event: &str, now: u64) -> bool {
         let Some(r) = self.runs.get_mut(&t.session) else {
             return false;
@@ -226,10 +296,20 @@ impl Coordinator {
         r.ticket == t
             && now >= start
             && now - start < u64::from(s.duration_ms)
+            && condition(event, 3) == Some(Condition::Event)
             && s.next.iter().any(|e| e.when.as_deref() == Some(event))
             && r.events.insert(event.into())
     }
     pub fn ack(&mut self, now: u64, msg: Receipt<'_>, live: &[Actor]) -> Outcome {
+        self.ack_with_bonds(now, msg, live, |_, _| None)
+    }
+    pub fn ack_with_bonds(
+        &mut self,
+        now: u64,
+        msg: Receipt<'_>,
+        live: &[Actor],
+        score: impl Fn(&str, &str) -> Option<u8>,
+    ) -> Outcome {
         let t = msg.ticket;
         let Some(run) = self.runs.get_mut(&t.session) else {
             return Outcome::Ignored;
@@ -263,7 +343,7 @@ impl Coordinator {
         let mut run = self.runs.remove(&t.session).expect("active receipt");
         let ids: Vec<_> = run.participants().map(|a| a.id.clone()).collect();
         let cooperative = ids.len() > 1 && !run.plan.broadcast;
-        let next = run.next().and_then(|segment| {
+        let next = run.next(score).and_then(|segment| {
             let prev = &run.part().segment;
             let gap = run.plan.parts[segment].segment.start_ms - (prev.start_ms + prev.duration_ms);
             run.ticket = Ticket {
@@ -273,6 +353,7 @@ impl Coordinator {
             };
             run.reserved = now.saturating_add(gap.into());
             run.events.clear();
+            run.answer = None;
             run.barrier = Barrier::new(run.part().slots.len());
             self.reserve(run, live).ok()
         });

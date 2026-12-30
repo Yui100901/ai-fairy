@@ -147,8 +147,19 @@ fn solo_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> std::result::Resu
 }
 
 #[tauri::command]
-fn solo_interaction(window: WebviewWindow, active: bool) -> std::result::Result<(), String> {
+fn solo_interaction(
+    window: WebviewWindow,
+    active: bool,
+    choice: Option<bool>,
+) -> std::result::Result<(), String> {
     owner(&window)?.require(Role::Pet)?;
+    // Allow keyboard focus during the question without stealing it from the
+    // active application. Compatibility windows already accept focus.
+    if let Some(choosing) = choice {
+        if !platform::compatible(window.app_handle(), window.label()) {
+            let _ = window.set_focusable(choosing);
+        }
+    }
     input::interact(&window, active)
 }
 

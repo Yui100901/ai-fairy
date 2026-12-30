@@ -252,6 +252,7 @@ fn segments(lib: &Library, id: &str, n: usize) -> Result<Vec<Segment>, Error> {
         start_ms: 0,
         duration_ms: a.duration_ms,
         next: vec![],
+        choice: None,
         steps: (0..n)
             .map(|i| Step {
                 id: format!("actor{i}"),

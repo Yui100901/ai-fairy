@@ -1,0 +1,141 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import type { TimedChoice } from '../appearance/actionProtocol'
+import type { StoryApi, StoryFrame, Input, Ticket } from '../play/story'
+import { visibleFrame } from '../social/firstFrame'
+import './story.css'
+
+export interface Question { key: string; choice: TimedChoice; answer: (id: string | null) => void }
+export function StoryChoice({ question }: { question: Question }) {
+  const { choice, answer } = question
+  const locked = useRef(false)
+  const group = useRef<HTMLDivElement>(null)
+  const [done, setDone] = useState(false)
+  function submit(id: string | null) {
+    if (locked.current) return
+    locked.current = true
+    setDone(true)
+    answer(id)
+  }
+  useLayoutEffect(() => { group.current?.querySelector('button')?.focus() }, [])
+  return <div className="fairy-choice" role="group" aria-label={choice.question} ref={group}
+    onKeyDown={event => {
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return
+      const option = choice.options[Number(event.key) - 1]
+      if (event.key === 'Escape') submit(null)
+      else if (option) submit(option.id)
+      else return
+      event.preventDefault()
+      event.stopPropagation()
+    }}>
+    <strong>{choice.question}</strong>
+    {choice.options.map((option, index) => <button type="button" key={option.id} aria-keyshortcuts={String(index + 1)}
+      disabled={done} onClick={() => submit(option.id)}>{index + 1} · {option.label}</button>)}
+    <button type="button" disabled={done} aria-keyshortcuts="Escape" onClick={() => submit(null)}>跳过</button>
+  </div>
+}
+
+// Idle windows have one wake listener and no timer. Each receipt carries the
+// exact ticket of the rendered frame. Busy windows refuse, including when
+// another cast member is still preparing or this role is between relay legs.
+export function useStory(api: StoryApi | undefined, revision: number, root: RefObject<HTMLElement | null>,
+  blocked: boolean, hovered: boolean) {
+  const [frame, draw] = useState<StoryFrame>()
+  const input = useRef<(msg: Input, ticket?: Ticket) => void>(() => {})
+  const busy = useRef(blocked)
+  const near = useRef(hovered)
+  useLayoutEffect(() => {
+    busy.current = blocked
+    near.current = hovered
+    if (blocked) input.current({ kind: 'refuse' })
+  }, [blocked, hovered])
+  useEffect(() => {
+    if (!api) return
+    let live = true
+    let generation = 0
+    let stop: (() => void) | undefined
+    let timer: number | undefined
+    let current: StoryFrame | null = null
+    let running = false
+    let queue: Input | undefined
+    let shown = false
+    let approached = false
+    const submit = (msg: Input, ticket?: Ticket) => {
+      if (!current || (ticket && (ticket.session !== current.ticket.session || ticket.segment !== current.ticket.segment ||
+        ticket.round !== current.ticket.round))) return
+      if (msg.kind === 'refuse') {
+        const { ticket } = current
+        generation++
+        current = null
+        window.clearTimeout(timer)
+        void api.poll(ticket.session, { ticket, input: msg }).catch(() => {})
+        draw(undefined)
+        return
+      }
+      if (!queue) queue = msg
+      if (!running) void run(current.ticket.session, generation)
+    }
+    input.current = submit
+    async function run(session: number, version: number) {
+      if (!live || version !== generation) return
+      window.clearTimeout(timer)
+      running = true
+      let action = queue
+      queue = undefined
+      if (!action && current?.segment) {
+        const visible = !!visibleFrame(root.current)
+        const elapsed = current.elapsed
+        if (elapsed === null && visible) action = { kind: 'ready' }
+        if (elapsed !== null) {
+          if (elapsed < current.segment.durationMs && visible) shown = true
+          if (elapsed >= current.segment.durationMs) action = { kind: shown && visible ? 'done' : 'refuse' }
+          else if (near.current && !approached) { approached = true; action = { kind: 'near' } }
+        }
+      }
+      const next = await api!.poll(session, action && current ? { ticket: current.ticket, input: action } : undefined)
+        .catch(() => null)
+      if (!live || version !== generation) return
+      running = false
+      if (next?.ticket.round !== current?.ticket.round) {
+        shown = approached = false
+        queue = undefined
+      }
+      current = next
+      if (next && (next.revision !== revision || busy.current || document.hidden)) return submit({ kind: 'refuse' })
+      draw(next ?? undefined)
+      if (next) timer = window.setTimeout(() => void run(session, version), queue ? 0 : 80)
+    }
+    void api.watch(session => {
+      if (!live || !Number.isSafeInteger(session) || current?.ticket.session === session) return
+      current = null
+      queue = undefined
+      void run(session, ++generation)
+    }).then(off => { if (live) stop = off; else off() }).catch(() => {})
+    return () => {
+      live = false
+      stop?.()
+      window.clearTimeout(timer)
+      if (current) void api.poll(current.ticket.session, { ticket: current.ticket, input: { kind: 'refuse' } }).catch(() => {})
+      input.current = () => {}
+      draw(undefined)
+    }
+  }, [api, revision, root])
+
+  const current = blocked ? undefined : frame
+  const part = current?.segment
+  if (!part || !current) return { active: !!current }
+  const elapsed = current.elapsed ?? 0
+  const active = part.steps.filter(s => elapsed >= s.atMs && elapsed < s.atMs + s.durationMs)
+  const choice = part.choice
+  const { session, round } = current.ticket
+  const question: Question | undefined = choice && current.elapsed !== null &&
+    choice.atMs <= elapsed && elapsed < choice.atMs + choice.durationMs
+    ? { key: session + '/' + round, choice, answer: id => input.current({ kind: 'answer', id }, current.ticket) }
+    : undefined
+  const prop = active.find(s => s.kind === 'prop' && s.prop)
+  const frameProp = prop?.prop && { kind: prop.prop, at: prop.atMs, duration: prop.durationMs }
+  return { active: true, question, frame: {
+    action: active.find(s => s.kind === 'body')?.action ?? 'core:idle' as const,
+    message: active.find(s => s.kind === 'dialogue')?.text,
+    sourceId: current.source, member: 0, round, prop: frameProp,
+  } }
+}

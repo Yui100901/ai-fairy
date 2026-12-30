@@ -1,0 +1,426 @@
+//! Published interactive plays. The workbench may select a key and cast, but
+//! only the original, registered actor window can acknowledge or answer.
+use super::{main_only, pet_id, random, unix, Event, Life, Profiles, MAIN};
+use crate::{core::PetId, desktop::Registry, packs::Packs};
+use ai_fairy::{
+    actions::Segment,
+    social::Ack,
+    timeline::{inspect, Actor, Coordinator, Outcome, Plan, Priority, Receipt, Ticket},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+    time::Instant,
+};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+struct Pending {
+    plan: Plan,
+    source: String,
+    catalog: u64,
+    until: u64,
+}
+#[derive(Clone)]
+struct Show {
+    ticket: Ticket,
+    source: String,
+    catalog: u64,
+    cast: Vec<Actor>,
+}
+#[derive(Default)]
+struct Stage {
+    clock: Option<Instant>,
+    coordinator: Coordinator,
+    sequence: u64,
+    pending: BTreeMap<u64, Pending>,
+    shows: BTreeMap<u64, Show>,
+}
+#[derive(Default)]
+pub(crate) struct Stories(Mutex<Stage>);
+
+impl Stage {
+    fn now(&mut self) -> u64 {
+        self.clock
+            .get_or_insert_with(Instant::now)
+            .elapsed()
+            .as_millis() as u64
+    }
+    fn sweep(&mut self, now: u64) {
+        self.pending.retain(|_, ready| ready.until > now);
+        let roster = self
+            .shows
+            .values()
+            .flat_map(|s| s.cast.iter().cloned())
+            .collect::<Vec<_>>();
+        for t in self.coordinator.tick(now, &roster) {
+            self.shows.remove(&t.session);
+        }
+    }
+    fn occupied(&self, cast: &[Actor]) -> bool {
+        self.shows
+            .values()
+            .any(|show| show.cast.iter().any(|a| cast.iter().any(|b| b.id == a.id)))
+    }
+    fn stop(&mut self, ticket: Ticket) {
+        self.coordinator.cancel(ticket, Priority::Recall);
+        self.shows.remove(&ticket.session);
+    }
+}
+
+const CHANGED: &str = "角色、窗口或动作库已变化，请重新选择";
+fn current(app: &AppHandle, actor: &Actor) -> bool {
+    let Ok(id) = PetId::parse(&actor.id) else {
+        return false;
+    };
+    app.state::<Registry>().owner(&actor.window) == Some(id)
+        && app
+            .state::<Profiles>()
+            .social_identity(id)
+            .is_some_and(|(r, _, _)| r == actor.revision)
+        && app.get_webview_window(&actor.window).is_some_and(|w| {
+            w.is_visible().unwrap_or(false)
+                && !w.is_minimized().unwrap_or(true)
+                && !w.is_fullscreen().unwrap_or(true)
+        })
+}
+fn available(app: &AppHandle, cast: &[Actor], catalog: u64) -> bool {
+    if crate::follow::muted(app)
+        || app.state::<Packs>().story_revision().ok() != Some(catalog)
+        || !cast.iter().all(|actor| current(app, actor))
+    {
+        return false;
+    }
+    let life = app.state::<Life>();
+    let state = life.lock().unwrap();
+    state.config.pause_until <= unix() && cast.iter().all(|a| !state.config.prefs(&a.id).paused)
+}
+
+#[tauri::command]
+pub(crate) async fn story_prepare(
+    window: WebviewWindow,
+    key: String,
+    cast: Vec<PetId>,
+) -> Result<u64, String> {
+    main_only(&window)?;
+    if !(1..=3).contains(&cast.len()) {
+        return Err("请选择 1–3 只精灵".into());
+    }
+    let app = window.app_handle();
+    let packs = app.state::<Packs>();
+    let (catalog, library, source, action) = packs.story_library(&key)?;
+    let play = library
+        .composites
+        .iter()
+        .find(|c| c.id == action)
+        .ok_or(CHANGED)?;
+    if usize::from(play.slots) != cast.len() {
+        return Err("角色数与剧目不符".into());
+    }
+    let mut actors = vec![];
+    for (slot, id) in cast.iter().enumerate() {
+        let pet = app
+            .state::<Registry>()
+            .lookup(*id)
+            .ok_or("请先召唤所有角色")?;
+        let (revision, look, _) = app
+            .state::<Profiles>()
+            .social_identity(*id)
+            .ok_or(CHANGED)?;
+        let mut variants = BTreeMap::new();
+        for segment in &play.segments {
+            for step in segment.steps.iter().filter(|s| s.slot == Some(slot as u8)) {
+                if !matches!(step.kind.as_str(), "body" | "dialogue" | "prop") && !step.optional {
+                    return Err(format!("{} → {} 需要额外舞台能力", segment.id, step.id));
+                }
+                let Some(atom) = &step.action else { continue };
+                if !variants.contains_key(atom)
+                    && packs.story_atom(&look, id.as_str(), &source, atom)
+                {
+                    variants.insert(atom.clone(), 1);
+                }
+            }
+        }
+        actors.push(Actor {
+            id: id.as_str().into(),
+            window: pet.label,
+            revision,
+            permitted: true,
+            busy: false,
+            capabilities: ["body", "dialogue", "prop"]
+                .map(String::from)
+                .into_iter()
+                .collect(),
+            variants,
+            contacts: BTreeSet::new(),
+        });
+    }
+    if !available(app, &actors, catalog) {
+        return Err(CHANGED.into());
+    }
+    {
+        let life = app.state::<Life>();
+        let state = life.lock().unwrap();
+        if actors
+            .iter()
+            .any(|a| state.samples.get(&a.id).is_some_and(|sample| sample.busy))
+        {
+            return Err("有角色正在忙，请稍后再试".into());
+        }
+    }
+    let locked: Vec<_> = (0..actors.len()).collect();
+    let plan = inspect(&library, &action, &actors, &locked, random())
+        .map_err(|_| "请检查所有可达分段的角色、时长、动作与能力")?;
+    if plan.needs_confirmation() {
+        return Err("请先解决缺失素材，或在工作台确认替代后重新发布".into());
+    }
+    let stories = app.state::<Stories>();
+    let mut stage = stories.0.lock().unwrap();
+    let now = stage.now();
+    stage.sweep(now);
+    if stage.occupied(&actors) || stage.pending.len() >= 16 {
+        return Err("有角色已在合演".into());
+    }
+    stage.sequence += 1;
+    let token = stage.sequence;
+    stage.pending.insert(
+        token,
+        Pending {
+            plan,
+            catalog,
+            source,
+            until: now + 4000,
+        },
+    );
+    Ok(token)
+}
+
+#[tauri::command]
+pub(crate) async fn story_begin(window: WebviewWindow, token: u64) -> Result<(), String> {
+    main_only(&window)?;
+    let app = window.app_handle();
+    let stories = app.state::<Stories>();
+    let mut stage = stories.0.lock().unwrap();
+    let now = stage.now();
+    stage.sweep(now);
+    let Pending {
+        plan,
+        source,
+        catalog,
+        ..
+    } = stage.pending.remove(&token).ok_or(CHANGED)?;
+    let cast = plan.roles().to_vec();
+    if !available(app, &cast, catalog) || stage.occupied(&cast) {
+        return Err(CHANGED.into());
+    }
+    let mut roster: Vec<_> = stage
+        .shows
+        .values()
+        .flat_map(|s| s.cast.iter().cloned())
+        .collect();
+    roster.extend(cast.iter().cloned());
+    let revision = plan.revision();
+    let ticket = stage
+        .coordinator
+        .start(plan, revision, false, Priority::Manual, now, &roster)
+        .map_err(|_| CHANGED)?;
+    stage.shows.insert(
+        ticket.session,
+        Show {
+            ticket,
+            source,
+            catalog,
+            cast: cast.clone(),
+        },
+    );
+    drop(stage);
+    for actor in cast {
+        let _ = app.emit_to(actor.window.as_str(), "story-wake", ticket.session);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum Input {
+    Ready,
+    Done,
+    Refuse,
+    Near,
+    Answer { id: Option<String> },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Message {
+    ticket: Ticket,
+    input: Input,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Frame {
+    ticket: Ticket,
+    slot: usize,
+    source: String,
+    revision: u64,
+    elapsed: Option<u64>,
+    segment: Option<Segment>,
+}
+
+fn settle(app: &AppHandle, ids: &[String], ticket: Ticket) {
+    let life = app.state::<Life>();
+    let mut state = life.lock().unwrap();
+    if !state.config.memory {
+        return;
+    }
+    let Some(book) = state.book.as_mut() else {
+        return;
+    };
+    let Ok(clock) = book.clock() else { return };
+    let mut changed = false;
+    for (i, a) in ids.iter().enumerate() {
+        for b in &ids[i + 1..] {
+            changed |= book
+                .complete(
+                    clock,
+                    [a, b],
+                    ticket.session,
+                    ticket.round as u8,
+                    Event::Story,
+                )
+                .unwrap_or(false);
+        }
+    }
+    drop(state);
+    if changed {
+        let _ = app.emit_to(MAIN, "partners-changed", ());
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn story_poll(
+    window: WebviewWindow,
+    session: u64,
+    message: Option<Message>,
+) -> Result<Option<Frame>, String> {
+    let id = pet_id(&window)?;
+    let app = window.app_handle();
+    let stories = app.state::<Stories>();
+    let mut stage = stories.0.lock().unwrap();
+    let now = stage.now();
+    stage.sweep(now);
+    let Some(show) = stage.shows.get(&session).cloned() else {
+        return Ok(None);
+    };
+    let slot = show
+        .cast
+        .iter()
+        .position(|p| p.id == id.as_str() && p.window == window.label())
+        .ok_or(CHANGED)?;
+    if !available(app, &show.cast, show.catalog) {
+        stage.stop(show.ticket);
+        return Ok(None);
+    }
+    let actor = &show.cast[slot];
+    let mut ticket = show.ticket;
+    if let Some(msg) = message.filter(|msg| msg.ticket == ticket) {
+        match msg.input {
+            Input::Refuse => {
+                stage.stop(ticket);
+                return Ok(None);
+            }
+            Input::Answer { id } => {
+                stage.coordinator.answer(ticket, actor, id.as_deref(), now);
+            }
+            Input::Near => {
+                if stage
+                    .coordinator
+                    .current(ticket)
+                    .is_some_and(|(part, _)| part.slots.contains(&slot))
+                {
+                    stage.coordinator.signal(ticket, "near", now);
+                }
+            }
+            Input::Ready | Input::Done => {
+                let ack = if matches!(msg.input, Input::Ready) {
+                    Ack::Ready
+                } else {
+                    Ack::Done
+                };
+                let msg = Receipt {
+                    ticket,
+                    id: &actor.id,
+                    window: &actor.window,
+                    revision: actor.revision,
+                    ack,
+                };
+                let outcome = stage
+                    .coordinator
+                    .ack_with_bonds(now, msg, &show.cast, |a, b| {
+                        let life = app.state::<Life>();
+                        let state = life.lock().ok()?;
+                        if !state.config.memory {
+                            return None;
+                        }
+                        state
+                            .book
+                            .as_ref()?
+                            .get(a, b)
+                            .filter(|p| !p.paused)
+                            .map(|p| p.score)
+                    });
+                match outcome {
+                    Outcome::Finished(done) => {
+                        if done.cooperative {
+                            settle(app, &done.ids, done.ticket);
+                        }
+                        let Some(next) = done.next else {
+                            stage.shows.remove(&session);
+                            return Ok(None);
+                        };
+                        ticket = next;
+                        if let Some(show) = stage.shows.get_mut(&session) {
+                            show.ticket = next;
+                        }
+                    }
+                    Outcome::Cancelled => {
+                        stage.shows.remove(&session);
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let Some((part, start)) = stage.coordinator.current(ticket) else {
+        return Ok(None);
+    };
+    let segment = (part.slots.contains(&slot)
+        && stage.coordinator.reserved(ticket).is_some_and(|t| now >= t))
+    .then(|| {
+        let mut segment = part.segment.clone();
+        segment.next.clear();
+        segment.steps = part
+            .cues
+            .iter()
+            .filter(|c| c.step.slot == Some(slot as u8))
+            .map(|cue| cue.step.clone())
+            .collect();
+        if !stage.coordinator.accepting(ticket)
+            || segment
+                .choice
+                .as_ref()
+                .is_some_and(|c| c.slot as usize != slot)
+        {
+            segment.choice = None;
+        }
+        segment
+    });
+    Ok(Some(Frame {
+        ticket,
+        slot,
+        source: show.source,
+        revision: actor.revision,
+        elapsed: start.map(|s| now.saturating_sub(s)),
+        segment,
+    }))
+}

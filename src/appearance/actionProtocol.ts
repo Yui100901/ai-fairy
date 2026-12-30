@@ -36,9 +36,19 @@ export interface Step {
   action?: ActionId; marker?: string; slot?: number; optional?: boolean
   text?: string; prop?: 'star' | 'plane' | 'cookie'; route?: 'arc' | 'line'
 }
+export interface TimedChoice {
+  version: 1
+  slot: number
+  question: string
+  atMs: number
+  durationMs: number
+  options: { id: string; label: string; target: string }[]
+}
+
 export interface Segment {
   id: string; startMs: number; durationMs: number; steps: Step[]
   next?: { id: string; when?: string }[]
+  choice?: TimedChoice
 }
 export interface CompositeAction {
   id: ActionId; name: string; tags: string[]; entries: EntryPoint[]
@@ -188,7 +198,7 @@ export function validateActionLibrary(input: unknown): ActionValidation {
     for (const [segmentIndex, segment] of segments.entries()) {
       const segmentPath = `${path}.segments[${segmentIndex}]`
       if (!object(segment)) { issue(diagnostics, 'not-object', segmentPath, '分段必须是对象'); continue }
-      keys(segment, ['id', 'startMs', 'durationMs', 'steps', 'next'], segmentPath, diagnostics)
+      keys(segment, ['id', 'startMs', 'durationMs', 'steps', 'next', 'choice'], segmentPath, diagnostics)
       if (!string(segment.id) || !/^[a-z][a-z0-9_-]{0,31}$/.test(segment.id)) issue(diagnostics, 'invalid-segment', segmentPath + '.id', '分段 ID 不合法')
       else if (segmentIds.has(segment.id)) issue(diagnostics, 'duplicate-id', segmentPath + '.id', '分段 ID 已存在')
       else segmentIds.add(segment.id)
@@ -197,8 +207,8 @@ export function validateActionLibrary(input: unknown): ActionValidation {
       total = Math.max(total, Number(segment.startMs) + Number(segment.durationMs))
       const steps = array(segment.steps) ? segment.steps : []
       if (!array(segment.steps) || steps.length > LIMITS.steps) issue(diagnostics, 'limit', segmentPath + '.steps', '分段步骤数量超限')
-      if (array(segment.next)) transitionTargets.set(String(segment.id), segment.next.map(item => object(item) ? String(item.id) : ''))
-      else if (segment.next !== undefined) issue(diagnostics, 'invalid-list', segmentPath + '.next', '分支必须是数组')
+      transitionTargets.set(String(segment.id), checkBranches(segment, segments, Number(raw.slots), segmentPath, diagnostics))
+      if (segment.next !== undefined && !array(segment.next)) issue(diagnostics, 'invalid-list', segmentPath + '.next', '分支必须是数组')
       for (const [stepIndex, step] of steps.entries()) {
         const stepPath = `${segmentPath}.steps[${stepIndex}]`
         if (!object(step)) { issue(diagnostics, 'not-object', stepPath, '步骤必须是对象'); continue }
@@ -289,4 +299,91 @@ export function validateActionLibrary(input: unknown): ActionValidation {
   }
   for (const source of references.keys()) visit(source)
   return diagnostics.length ? { ok: false, diagnostics } : { ok: true, value: input as unknown as ActionLibrary }
+}
+
+const local = /^[a-z][a-z0-9_-]{0,31}$/
+const plain = (value: unknown, limit: number) => typeof value === 'string' && value.trim() &&
+  [...value].length <= limit && !/[\u0000-\u001f\u007f-\u009f<>]|:\/\/|www\.|(?:javascript|data|mailto|file):/i.test(value)
+const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
+const identifier = (x: unknown): x is string => typeof x === 'string' && local.test(x)
+const number = (x: unknown, min: number, max: number): x is number =>
+  typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max
+const chance = /^v1:chance:([1-9][0-9]?|100)$/
+const bond = /^v1:bond:([0-2]):([0-2]):([36])$/
+
+export function checkBranches(part: Record<string, unknown>, parts: unknown[], slots: number,
+  path: string, diagnostics: ActionDiagnostic[]) {
+  const targets: string[] = []
+  const error = (field: string, message: string) => diagnostics.push({ code: 'invalid-branch', path: path + '.' + field, message })
+  const choice = part.choice
+  const edges = Array.isArray(part.next) ? part.next : []
+  const extended = choice !== undefined || edges.some(e => record(e) && typeof e.when === 'string' && e.when.startsWith('v1:'))
+  const target = (id: unknown, field: string) => {
+    if (!identifier(id)) return error(field, '请指定目标分段')
+    targets.push(id)
+    const next = parts.find(s => record(s) && s.id === id)
+    if (extended && (!record(next) || Number(next.startMs) < Number(part.startMs) + Number(part.durationMs))) {
+      error(field, '分支必须跳转到当前段结束后的分段')
+    }
+  }
+  if (extended && edges.filter(e => record(e) && e.when === undefined).length !== 1) error('next', '互动分段必须有一个默认出口')
+  if (edges.length > 16) error('next', '同一段最多 16 条分支')
+  const seen = new Set<unknown>()
+  edges.forEach((e, i) => {
+    const field = 'next[' + i + ']'
+    if (!record(e) || Object.keys(e).some(k => k !== 'id' && k !== 'when')) return error(field, '无效分支')
+    target(e.id, field + '.id')
+    const rule = e.when
+    if (seen.has(rule)) error(field + '.when', '分支条件重复')
+    seen.add(rule)
+    if (rule === undefined || identifier(rule)) return
+    const pair = typeof rule === 'string' && bond.exec(rule)
+    if (!(typeof rule === 'string' && chance.test(rule)) &&
+        !(pair && pair[1] !== pair[2] && Number(pair[1]) < slots && Number(pair[2]) < slots)) {
+      error(field + '.when', '条件版本、概率或关系角色无效')
+    }
+  })
+  if (choice === undefined) return targets
+  if (!record(choice) || choice.version !== 1 ||
+    Object.keys(choice).some(k => !['version', 'slot', 'question', 'atMs', 'durationMs', 'options'].includes(k))) {
+    error('choice', '无效的限时选择或不支持的版本')
+    return targets
+  }
+  if (!number(choice.slot, 0, slots - 1) || !Array.isArray(part.steps) ||
+    !part.steps.some(step => record(step) && step.slot === choice.slot && !step.optional))
+    error('choice.slot', '提问者须为本段出场的必选角色')
+  if (!plain(choice.question, 96)) error('choice.question', '问题须为 1–96 字公开纯文本')
+  if (!number(choice.atMs, 0, 60_000) || !number(choice.durationMs, 1, 60_000) ||
+      choice.atMs + choice.durationMs > Number(part.durationMs)) error('choice.durationMs', '选择时段必须在本段时长内')
+  if (!Array.isArray(choice.options) || !number(choice.options.length, 1, 3)) error('choice.options', '请选择 1–3 个选项')
+  else {
+    const ids = new Set<string>()
+    choice.options.forEach((option, i) => {
+      const field = 'choice.options[' + i + ']'
+      if (!record(option) || Object.keys(option).some(k => !['id', 'label', 'target'].includes(k)) ||
+          !identifier(option.id) || ids.has(option.id) || !plain(option.label, 24)) return error(field, '选项须有唯一编号和 1–24 字纯文本')
+      ids.add(option.id)
+      target(option.target, field + '.target')
+    })
+  }
+  return targets
+}
+
+// The same small deterministic draw is used by the native coordinator.
+// No relationship history is ever present in a solo package or rehearsal.
+export function branchTarget(part: Segment, index: number, seed: number, answer?: string,
+  near = false, score?: (a: number, b: number) => number | undefined) {
+  const chosen = part.choice?.options.find(x => x.id === answer)
+  if (chosen) return chosen.target
+  const next = part.next?.find(({ when }, i) => {
+    if (!when) return false
+    if (when === 'near') return near
+    const pair = bond.exec(when)
+    if (pair) return (score?.(Number(pair[1]), Number(pair[2])) ?? 0) >= Number(pair[3])
+    const percent = chance.exec(when)
+    if (!percent) return false
+    const draw = (Math.imul((seed ^ (index * 257 + i)) >>> 0, 1664525) + 1013904223) >>> 0
+    return draw % 100 < Number(percent[1])
+  })
+  return (next ?? part.next?.find(edge => !edge.when))?.id
 }

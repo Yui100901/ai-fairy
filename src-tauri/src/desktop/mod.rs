@@ -192,8 +192,19 @@ pub fn set_pet_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> Result<(),
 }
 
 #[tauri::command]
-pub fn set_pet_interaction(window: WebviewWindow, active: bool) -> Result<(), String> {
+pub fn set_pet_interaction(
+    window: WebviewWindow,
+    active: bool,
+    choice: Option<bool>,
+) -> Result<(), String> {
     pet_window(&window)?;
+    // Allow keyboard focus during the question without stealing it from the
+    // active application. Compatibility windows already accept focus.
+    if let Some(choosing) = choice {
+        if !platform::compatible(window.app_handle(), window.label()) {
+            let _ = window.set_focusable(choosing);
+        }
+    }
     motion::interaction(&window, active);
     input::interact(&window, active)
 }
