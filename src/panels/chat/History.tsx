@@ -38,8 +38,8 @@ export function History({ remember, pet, turns, boundaries, pending, disabled, r
       {turns.map(turn => {
         const streaming = pending && turn === latest
         return <Fragment key={turn.id}>
-          <p className="chat-question" dir="auto">{turn.prompt}</p>
-          {remember && readable(turn, streaming) && !pending && <Remember pet={pet} prompt={turn.prompt} />}
+          <p className="chat-question" dir="auto">{turn.portrait && '〔本轮照片〕'}{turn.prompt}</p>
+          {remember && !turn.portrait && readable(turn, streaming) && !pending && <Remember pet={pet} prompt={turn.prompt} />}
           {readable(turn, streaming) && !!turn.usedFacts?.length && <details className="chat-facts">
             <summary>已采用 {turn.usedFacts.length} 条记忆</summary>
             {turn.usedFacts.map((text, i) => <p key={i}>{text}</p>)}
@@ -50,7 +50,7 @@ export function History({ remember, pet, turns, boundaries, pending, disabled, r
           {turn.stopped && <p className="chat-progress">已停止回复</p>}
           {turn.error && <p className="chat-failure">
             {turn.error}
-            {turn === latest && !boundaries.has(turn.id) && retry &&
+            {!turn.portrait && turn === latest && !boundaries.has(turn.id) && retry &&
               <button onClick={() => retry(turn)}>重试</button>}
           </p>}
           {boundaries.has(turn.id) && <p className="chat-divider">新会话</p>}

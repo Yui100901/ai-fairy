@@ -1,3 +1,4 @@
+import { Portrait } from './Portrait'
 import { useReplyStage, type ReplyStage } from './ReplyStage'
 import type { CatalogSnapshot } from '../../appearance/catalog'
 import { Review } from './memory/Review'
@@ -224,6 +225,7 @@ function Thread({
   toggle?: () => void
 }) {
   const [review, reviewFor] = useState<{ text: string; retry?: Turn }>()
+  const [portrait, camera] = useState<'self' | 'group'>()
   const [confirm, setConfirm] = useState(false)
   const [automatic, setAutomatic] = useState(false)
   const [launch, setLaunch] = useState<'busy' | 'failed'>()
@@ -254,6 +256,16 @@ function Thread({
   const official = route.kind === 'official' && isBuiltin(runtime) && (runtime !== 'dsh' || pet.dshEnabled)
   const canSend = !disabled && !pending && !resetting && !warning && !confirm && !review
   const direct = !demo && route.kind === 'direct' && route.target.direct
+  const canShoot = direct && canSend && !mic.view && modelSettings && !modelSettings.preview
+  if (portrait && canShoot && modelSettings) {
+    const { pets, chat } = modelSettings.snapshot
+    const version = JSON.stringify([thread.target, chat?.revision, chat?.services.find(s => s.serviceId === direct.serviceId),
+      pets.map(p => [p.id, p.enabled, p.revision, p.appearance, p.packId, p.modelSettings])])
+    return <Portrait key={version} group={portrait === 'group'} pet={pet} settings={modelSettings}
+      target={thread.target} route={route} draft={draft} cancel={() => camera(undefined)}
+      plain={text => { camera(undefined); write(text) }}
+      send={(text, photo) => { camera(undefined); thread.sendPhoto(text, photo) }} />
+  }
   const allowSend = canSend && !!(direct || pet.accountRef) && !demo && !draft
   const submit = (retry?: Turn) => {
     const text = retry?.prompt ?? draft
@@ -269,6 +281,10 @@ function Thread({
           : pet.accountRef ? '已绑定账号' : '当前 CLI 登录'}
           {official && !demo && !disabled && <small>{pet.accountRef ? ' · 最多附带最近 6 轮' : ' · 每条独立发送'}</small>}
         </span>
+        {canShoot && <>
+          <button onClick={() => camera('self')}>看看我</button>
+          {!modelSettings?.solo && <button onClick={() => camera('group')}>和伙伴合影</button>}
+        </>}
         {configure && !demo && <button disabled={!!mic.view} onClick={() => configure(pet.id)}>设置聊天模型</button>}
         <button disabled={disabled || resetting || confirm} onClick={() => void reset(false)}>
           新建会话

@@ -221,6 +221,7 @@ struct Ticket {
 }
 #[derive(Default)]
 pub(crate) struct Previews {
+    pub(crate) photos: super::photo::Approvals,
     pending: Mutex<BTreeMap<String, Ticket>>,
     pub(crate) edits: Mutex<()>,
 }

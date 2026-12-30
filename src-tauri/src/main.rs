@@ -150,6 +150,7 @@ fn main() {
             core::chat::context::private_profile,
             core::chat::context::edit_private,
             core::chat::context::preview_chat,
+            core::chat::photo::preview_photo,
             core::speech::save_tts,
             core::speech::tts_status,
             core::speech::synthesize_tts,

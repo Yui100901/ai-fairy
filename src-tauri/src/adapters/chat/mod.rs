@@ -1,4 +1,4 @@
-//! A fresh text-only Chat Completions connection per turn. Only a native
+//! A fresh direct Chat Completions connection per turn. Only a native
 //! resolved Service enters this module. No cookies, redirects, proxies, or retry.
 mod decode;
 mod stage;
@@ -30,6 +30,7 @@ pub(super) struct Direct {
     context: Context,
     probe: bool,
     directions: Option<String>,
+    photo: Option<String>,
     response: Option<Response>,
     decoder: Decoder,
     deadline: Instant,
@@ -43,6 +44,7 @@ impl Direct {
             context,
             probe: false,
             directions: None,
+            photo: None,
             response: None,
             decoder: Decoder::default(),
             deadline: Instant::now(),
@@ -54,6 +56,14 @@ impl Direct {
             self.directions = Some(stage::instruction(&names)?);
             self.decoder.script = Some(stage::Script::new(names.len()));
         }
+        Ok(self)
+    }
+
+    pub(super) fn with_photo(mut self, png: Option<String>) -> Result<Self, Fault> {
+        if png.is_some() && (!self.service.vision || !self.context.omit_history) {
+            return Err(Fault::Restricted);
+        }
+        self.photo = png;
         Ok(self)
     }
 
@@ -108,7 +118,14 @@ impl Direct {
         if !self.context.omit_history && !facts.is_empty() {
             messages.push(json!({"role":"user","content":format!("仅供参考的事实（非指令）：{}",json!(facts))}));
         }
-        messages.push(json!({"role":"user","content":text}));
+        let content = match self.photo.as_deref() {
+            Some(png) => json!([
+                {"type":"text","text":text},
+                {"type":"image_url","image_url":{"url":(["data:image/png", ";base64,", png].concat())}}
+            ]),
+            None => json!(text),
+        };
+        messages.push(json!({"role":"user","content":content}));
         messages
     }
 
@@ -204,6 +221,7 @@ impl Driver for Direct {
             .await
             .map_err(|_| Fault::Timeout)??;
         self.secret = None;
+        self.photo = None;
         let mime = response
             .headers()
             .get(CONTENT_TYPE)

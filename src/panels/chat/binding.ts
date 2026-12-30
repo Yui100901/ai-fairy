@@ -9,6 +9,7 @@ export interface ChatParams {
 // Main-window data only. Neither credentials nor their storage references are
 // part of this contract. A resolved summary is not permission to send.
 export interface ChatService extends ChatParams {
+  vision?: boolean
   serviceId: string
   revision: number
   targetRevision: number
