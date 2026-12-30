@@ -183,6 +183,157 @@ fn shared_grants(dir: &Path) -> Profiles {
     profiles
 }
 
+#[cfg(test)]
+mod private_versions {
+    use super::*;
+    use crate::private_memory::{
+        model::{Persona, Source},
+        Edit as Change, Memory, Snapshot,
+    };
+
+    fn apply(p: &Profiles, memory: &Memory, id: PetId, temporary: bool, edit: Change) -> Snapshot {
+        let rev = memory.load(id.as_str(), temporary).unwrap().revision;
+        let saved = memory.edit(id.as_str(), temporary, rev, edit).unwrap();
+        p.publish_private_edit(id, &saved).unwrap();
+        saved
+    }
+    fn drink(id: Option<String>, text: &str) -> Change {
+        Change::Put {
+            enable: Some(true),
+            id,
+            topic: "测试偏好".into(),
+            text: text.into(),
+            tags: vec![],
+            source: Source::User,
+            pinned: false,
+            expires_at: None,
+        }
+    }
+    fn grant(p: &Profiles, id: PetId) -> bool {
+        p.store()
+            .unwrap()
+            .snapshot
+            .config
+            .require(id)
+            .unwrap()
+            .chat
+            .authorized
+    }
+    fn reopen(dir: &Path, memory: &Memory) -> Profiles {
+        let profiles = Profiles::open(dir.into());
+        profiles.sync_private(memory);
+        profiles
+    }
+    #[test]
+    fn either_pet_can_be_the_last_editor_before_restart() {
+        let dir = tempdir().unwrap();
+        let memory = Memory::isolated_for_test(dir.path().into());
+        let mut p = shared_grants(dir.path());
+        let a = PetId::Codex;
+        let b = p.store().unwrap().snapshot.config.pets[1].id;
+        let first = apply(&p, &memory, a, false, drink(None, "合成桂花茶"));
+        apply(&p, &memory, b, false, drink(None, "合成酸梅汤"));
+        let fact = first.facts[0].id.clone();
+        for change in [
+            Change::Persona {
+                persona: Persona {
+                    address: "合成航海员".into(),
+                    ..Persona::default()
+                },
+            },
+            drink(Some(fact.clone()), "合成白开水"),
+            Change::Delete { id: fact },
+        ] {
+            p = reopen(dir.path(), &memory);
+            assert!(grant(&p, a) && grant(&p, b));
+            apply(&p, &memory, a, false, change);
+        }
+        let p = reopen(dir.path(), &memory);
+        assert!(grant(&p, a) && grant(&p, b));
+        assert!(memory.load(a.as_str(), false).unwrap().facts.is_empty());
+        assert_eq!(memory.load(b.as_str(), false).unwrap().facts.len(), 1);
+        for file in ["profiles.json", "profiles.backup.json"] {
+            let contents = fs::read_to_string(dir.path().join(file)).unwrap();
+            assert!(!contents.contains("合成"));
+        }
+    }
+
+    #[test]
+    fn projecting_an_edit_after_restoring_stale_settings_cannot_grant_access() {
+        let dir = tempdir().unwrap();
+        let memory = Memory::isolated_for_test(dir.path().into());
+        let p = shared_grants(dir.path());
+        let file = dir.path().join("profiles.json");
+        let before = fs::read(&file).unwrap();
+        let a = PetId::Codex;
+        apply(&p, &memory, a, false, drink(None, "合成薄荷茶"));
+        fs::write(&file, before).unwrap();
+        let p = reopen(dir.path(), &memory);
+        assert!(!grant(&p, a));
+        apply(&p, &memory, a, false, Change::Clear {});
+        assert!(!grant(&reopen(dir.path(), &memory), a));
+        assert!(memory.load(a.as_str(), false).unwrap().facts.is_empty());
+    }
+
+    #[test]
+    fn a_writer_conflict_keeps_the_private_edit_without_overwriting_external_settings() {
+        let dir = tempdir().unwrap();
+        let memory = Memory::isolated_for_test(dir.path().into());
+        let p = shared_grants(dir.path());
+        let a = PetId::Codex;
+        let file = dir.path().join("profiles.json");
+        let mut elsewhere = fs::read(&file).unwrap();
+        elsewhere.push(b' ');
+        fs::write(&file, &elsewhere).unwrap();
+        let data = apply(&p, &memory, a, false, drink(None, "合成花茶"));
+        assert_eq!(data.facts.len(), 1);
+        assert_eq!(memory.load(a.as_str(), false).unwrap().revision, 1);
+        assert_eq!(fs::read(&file).unwrap(), elsewhere);
+        assert!(!grant(&p, a));
+        assert!(!grant(&reopen(dir.path(), &memory), a));
+    }
+
+    #[test]
+    fn a_later_private_edit_keeps_an_explicit_revocation() {
+        let dir = tempdir().unwrap();
+        let memory = Memory::isolated_for_test(dir.path().into());
+        let p = shared_grants(dir.path());
+        authorize(&p, false).unwrap();
+        apply(&p, &memory, PetId::Codex, false, drink(None, "合成红茶"));
+        assert!(!grant(&reopen(dir.path(), &memory), PetId::Codex));
+    }
+
+    #[test]
+    fn a_temporary_peer_is_never_mirrored_by_an_unrelated_save() {
+        let dir = tempdir().unwrap();
+        let memory = Memory::isolated_for_test(dir.path().into());
+        let p = shared_grants(dir.path());
+        let a = PetId::Codex;
+        let b = p.store().unwrap().snapshot.config.pets[1].id;
+        let file = dir.path().join("profiles.json");
+        let before = fs::read(&file).unwrap();
+        apply(&p, &memory, a, true, drink(None, "临时绿茶"));
+        assert_eq!(fs::read(&file).unwrap(), before);
+        apply(&p, &memory, b, false, drink(None, "合成咖啡"));
+        assert_eq!(
+            p.store()
+                .unwrap()
+                .snapshot
+                .config
+                .require(a)
+                .unwrap()
+                .chat
+                .memory_revision,
+            1
+        );
+        let reopened = reopen(dir.path(), &Memory::new(dir.path().into()));
+        assert!(grant(&reopened, a) && grant(&reopened, b));
+        let disk = Store::open(dir.path().into()).snapshot.config;
+        assert_eq!(disk.require(a).unwrap().chat.memory_revision, 0);
+        assert_eq!(disk.require(b).unwrap().chat.memory_revision, 1);
+    }
+}
+
 #[test]
 fn restoring_a_valid_old_profile_cannot_undo_either_revocation() {
     let dir = tempdir().unwrap();

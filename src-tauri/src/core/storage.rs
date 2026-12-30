@@ -3,6 +3,8 @@ use super::{
 };
 use serde::Deserialize;
 use std::{
+    borrow::Cow,
+    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
@@ -126,6 +128,9 @@ pub(super) struct Store {
     pub(super) snapshot: Snapshot,
     // Compare the exact original bytes under a process lock, even for damaged files.
     original: Option<Vec<u8>>,
+    // These owners have no persistent private space. Keep their live revision
+    // for routing, without writing it during unrelated settings changes.
+    pub(super) temporary_private: BTreeSet<PetId>,
 }
 
 impl Store {
@@ -153,6 +158,7 @@ impl Store {
         Self {
             dir,
             original: original.unwrap_or_default(),
+            temporary_private: BTreeSet::new(),
             snapshot: Snapshot {
                 groups: groups::defaults(&config),
                 legacy_isolated,
@@ -296,7 +302,16 @@ impl Store {
         next.config.validate_chat()?;
         next.config.refresh_grants(recovering);
         next.config.validate_studio()?;
-        let bytes = serde_json::to_vec_pretty(&next.config).map_err(|_| IO_ERROR)?;
+        let mut disk = Cow::Borrowed(&next.config);
+        if !self.temporary_private.is_empty() {
+            for p in &mut disk.to_mut().pets {
+                if self.temporary_private.contains(&p.id) {
+                    p.chat.persona_revision = 0;
+                    p.chat.memory_revision = 0;
+                }
+            }
+        }
+        let bytes = serde_json::to_vec_pretty(disk.as_ref()).map_err(|_| IO_ERROR)?;
         if bytes.len() as u64 > MAX_BYTES {
             return Err("配置超过 16 MiB，请精简模板或减少服务、作品数量".into());
         }
@@ -306,7 +321,7 @@ impl Store {
         for p in &next.config.pets {
             p.tts.validate(&next.config.tts)?;
         }
-        if decode(&bytes).as_ref() != Ok(&next.config) {
+        if decode(&bytes).as_ref() != Ok(disk.as_ref()) {
             return Err("无法回读精灵配置，请检查语音设置".into());
         }
         fs::create_dir_all(&self.dir).map_err(|_| IO_ERROR)?;

@@ -43,6 +43,15 @@ fn open(root: &TempDir, keys: &FakeKeys) -> Memory {
         ..Memory::new(root.path().into())
     }
 }
+impl Memory {
+    pub(crate) fn isolated_for_test(directory: std::path::PathBuf) -> Self {
+        Self {
+            keyring: Box::<FakeKeys>::default(),
+            ..Self::new(directory)
+        }
+    }
+}
+
 fn sql(root: &TempDir) -> Connection {
     Connection::open(root.path().join("chat.sqlite3")).unwrap()
 }

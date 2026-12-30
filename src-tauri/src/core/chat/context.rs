@@ -14,6 +14,26 @@ use std::{
 use tauri::{Emitter, Manager, WebviewWindow};
 
 impl Profiles {
+    // SQLite owns the content. A settings conflict must never replay an edit
+    // that already committed, or leave the old authorization usable.
+    pub(super) fn publish_private_edit(&self, id: PetId, updated: &Snapshot) -> Result<(), String> {
+        let mut store = self.store()?;
+        let binding = &mut store.snapshot.config.require_mut(id)?.chat;
+        binding.persona_revision = updated.persona_revision;
+        binding.memory_revision = updated.memory_revision;
+        if updated.session_only {
+            store.temporary_private.insert(id);
+        } else {
+            let next = store.snapshot.clone();
+            if next.status != Status::Ready || store.commit(next, false).is_err() {
+                // The content was saved. Return it and refresh the UI with
+                // consent cleared, just as sync_private does after interruption.
+                store.snapshot.config.require_mut(id)?.chat.authorized = false;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn sync_private(&self, memory: &Memory) {
         let Ok(mut store) = self.store() else { return };
         let Ok(retired) = memory.retired() else {
@@ -141,11 +161,7 @@ pub(crate) async fn run_edit_private(
         if template {
             updated.facts.clear();
         }
-        let mut store = profiles.store()?;
-        let b = &mut store.snapshot.config.require_mut(pet_id)?.chat;
-        b.persona_revision = updated.persona_revision;
-        b.memory_revision = updated.memory_revision;
-        drop(store);
+        profiles.publish_private_edit(pet_id, &updated)?;
         gate.pending
             .lock()
             .map_err(|_| "请刷新对话预览")?
