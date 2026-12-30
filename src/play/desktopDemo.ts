@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { getFrame } from '../appearance/frame'
+import { isShortcut, type Shortcut } from '../pet/shortcutCatalog'
 import type { Visual } from '../profiles/model'
 import { openChannel } from '../runtime/channel'
 
@@ -9,6 +10,11 @@ export interface DemoFrame {
   action: string
   message: string
   still?: boolean
+  paused?: boolean
+  sourceId?: string
+  toy?: Shortcut
+  roll?: number
+  beat?: string
 }
 export type Roles = Record<string, DemoFrame | undefined>
 type Report = 'alive' | 'ready' | 'busy' | 'paused' | 'changed' | 'paint'
@@ -22,6 +28,9 @@ type Signal = {
   fallback?: string
 }
 type Notices = Record<string, string>
+// Choose the same weighted variant in both windows without sharing renderer
+// history or accepting an asset identifier from another window.
+export const demoRoll = (turn: number) => ((turn + 1) * 0.61803398875) % 1
 const channelName = 'ai-fairy:demo:v1'
 const problem = { busy: '正在忙，请结束当前互动', paused: '已暂停，请恢复互动', changed: '形象已变，请重新选择' }
 const waiting = '正在检查'
@@ -46,7 +55,7 @@ function session(cast: Visual[], open: string[], publish: (notices: Notices) => 
   let lease: number | undefined
   const ready = new Set<string>()
   const awaiting = new Set<string>()
-  const paints = new Map<string, { seq: number; at: number; timer: number }>()
+  const paints = new Map<string, { seq: number; at: number; timer: number; paused?: boolean }>()
   const last = new Map<string, string>()
   function send(actor: typeof actors[number], cue: Signal['cue'], frame?: DemoFrame) {
     try {
@@ -88,12 +97,17 @@ function session(cast: Visual[], open: string[], publish: (notices: Notices) => 
       if (last.get(pet) === key || (!frame && !last.has(pet))) continue
       last.set(pet, key)
       // Missing a whole beat is a failed performance, not a late success.
-      if (paints.has(pet)) return stop('未收到上一步画面', pet)
+      const previous = paints.get(pet)
+      if (previous) {
+        if (!previous.paused && !frame?.paused) return stop('未收到上一步画面', pet)
+        window.clearTimeout(previous.timer)
+        paints.delete(pet)
+      }
       seq++
       if (frame) {
         status[pet] = rendering
         const timer = window.setTimeout(() => stop('未收到画面，请重试', pet), 1500)
-        paints.set(pet, { seq, at: Date.now(), timer })
+        paints.set(pet, { seq, at: Date.now(), timer, paused: frame.paused })
       }
       if (!send(actor, 'show', frame)) return stop('通道不可用', pet)
       if (!performing) return
@@ -127,7 +141,7 @@ function session(cast: Visual[], open: string[], publish: (notices: Notices) => 
       window.clearTimeout(item.timer)
       paints.delete(pet)
       const lag = Math.max(0, Date.now() - item.at)
-      status[pet] = (data.fallback ? '动作回退 · ' + data.fallback : '已播放') + ' · 首帧 ' + lag + ' ms'
+      status[pet] = (item.paused ? '已暂停' : data.fallback ? '动作回退 · ' + data.fallback : '已播放') + ' · 首帧 ' + lag + ' ms'
     } else return
     publish({ ...status })
   }
@@ -237,7 +251,10 @@ export function useDesktopCue(visual: Visual, blocked: boolean) {
       if (cue !== 'show' || typeof data.seq !== 'number' || data.seq <= seq) return
       if (document.hidden || unavailable.current) return clear('busy')
       if (frame && (typeof frame.action !== 'string' || frame.action.length > 180 ||
-        typeof frame.message !== 'string' || frame.message.length > 300)) return clear('busy')
+        typeof frame.message !== 'string' || frame.message.length > 300 ||
+        (frame.sourceId !== undefined && (typeof frame.sourceId !== 'string' || frame.sourceId.length > 180)) ||
+        (frame.toy !== undefined && !isShortcut(frame.toy)) ||
+        (frame.roll !== undefined && (!Number.isFinite(frame.roll) || frame.roll < 0 || frame.roll >= 1)))) return clear('busy')
       seq = data.seq
       renew()
       let painted = false
@@ -247,7 +264,8 @@ export function useDesktopCue(visual: Visual, blocked: boolean) {
         if (!actual || actual.placeholder) return
         painted = true
         const reduced = frame?.still || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-        const fallback = reduced ? '减动静帧' : actual.fallback || (canvas.title && '内置形象')
+        const fallback = frame?.paused ? '暂停静帧' : reduced ? '减动静帧' : actual.fallback ||
+          (canvas.title && '替代形象')
         report(data, 'paint', fallback)
       } })
     }

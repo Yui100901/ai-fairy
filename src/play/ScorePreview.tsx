@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Fairy, WardrobeFrame } from '../appearance/Fairy'
 import { petLabel, type Profile } from '../profiles/model'
 import { actionPose } from '../studio/scenes'
+import { demoRoll, type DemoPlayer } from './desktopDemo'
+import { useScorePlayback } from './desktopScore'
 import { sample, type Score } from './score'
 import { MixedStage, StageFailure } from './MixedStage'
 import { stagePlan } from './stagePlan'
@@ -14,9 +16,11 @@ interface Props {
   close: () => void
   autoPlay?: boolean
   draftSource?: string
+  player?: DemoPlayer
+  notices?: Record<string, string>
 }
 
-export function ScorePreview({ cast, score, still, close, autoPlay = true, draftSource }: Props) {
+export function ScorePreview({ cast, score, still, close, autoPlay = true, draftSource, player, notices }: Props) {
   const modal = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = modal.current!
@@ -45,8 +49,10 @@ export function ScorePreview({ cast, score, still, close, autoPlay = true, draft
       <h2 id="score-title">{score.title}</h2>
       <button type="button" aria-label="关闭预演" onClick={close}>×</button>
     </div>
+    {player && <small aria-live="polite">{still ? '减动模式，仅小屋展示说明。' :
+      cast.map(p => <span key={p.id}><bdi>{petLabel(p, cast)}</bdi> · {notices?.[p.id]}　</span>)}</small>}
     <PreviewBody key={key} cast={cast} score={score} still={still} close={close} autoPlay={autoPlay}
-      draftSource={draftSource} />
+      draftSource={draftSource} player={draftSource ? undefined : player} />
   </dialog>
 }
 
@@ -82,15 +88,15 @@ function PreviewBody(props: Props) {
       <button type="button" onClick={close}>停止预演</button>
     </div>
   }
-  if (simple) return <Ordinary {...props} autoPlay={false} score={{ ...score, seekable: false }}
+  if (simple) return <Ordinary {...props} player={undefined} autoPlay={false} score={{ ...score, seekable: false }}
     cast={cast.map(p => ({ ...p, packId: null, modelSettings: null }))} />
   if (!prepared) return <Ordinary {...props} />
   const fallback = () => confirm(true)
   return prepared instanceof Error ? <StageFailure message={prepared.message} fallback={fallback} />
-    : <MixedStage plan={prepared} score={score} cast={cast} autoPlay={autoPlay} close={close} fallback={fallback} />
+    : <MixedStage player={props.player} plan={prepared} score={score} cast={cast} autoPlay={autoPlay} close={close} fallback={fallback} />
 }
 
-function Ordinary({ cast, score, still, close, autoPlay = true, draftSource }: Props) {
+function Ordinary({ cast, score, still, close, autoPlay = true, draftSource, player }: Props) {
   const [ms, seek] = useState(0)
   const [origin, setOrigin] = useState(() => autoPlay && !still ? performance.now() : undefined)
   const [round, replay] = useState(0)
@@ -116,6 +122,7 @@ function Ordinary({ cast, score, still, close, autoPlay = true, draftSource }: P
     replay(r => r + 1)
     setOrigin(performance.now())
   }
+  useScorePlayback(player, cast, score, ms, playing, round)
   const frame = sample(score, ms)
   const { prop } = frame
   const stops = score.seekable === false ? [] : score.steps.filter(s => s.kind === 'prop' && s.slot === undefined)
@@ -135,6 +142,7 @@ function Ordinary({ cast, score, still, close, autoPlay = true, draftSource }: P
             size={156} revision={pet.generation} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
             still={still || !playing} /> :
             <Fairy key={round} instanceId={pet.id} round={round}
+            demoRoll={player ? demoRoll(round + (role.body?.atMs ?? 0)) : undefined}
             sourceId={sourceId} target="home" size={156} revision={pet.generation}
             packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
             still={still || !playing} appearance={pet.appearance} pose={actionPose(role.action)} action={role.action} />}

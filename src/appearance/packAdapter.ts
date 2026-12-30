@@ -15,7 +15,8 @@ function choose(ctx: RenderContext, plan: Plan) {
   const { candidate, selection } = ctx
   const asset = candidate === undefined
     ? plan.candidates.find(item => item.assetId === selection.selected?.assetId && item.variant === selection.selected.variant)
-      ?? selectAsset(plan, selection.history, ctx.modelSettings?.mode ?? 'auto')
+      ?? selectAsset(plan, selection.history, ctx.modelSettings?.mode ?? 'auto',
+        selection.roll === undefined ? undefined : () => selection.roll!)
     : plan.candidates[candidate]
   if (!asset || !['still', 'strip', 'video'].includes(asset.kind)
     || !Number.isInteger(asset.assetId) || asset.assetId < 0) throw new Error('素材不可用')

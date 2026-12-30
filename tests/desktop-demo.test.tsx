@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as catalog from '../src/appearance/catalog'
+import type { AtomicAction } from '../src/appearance/actionProtocol'
 import { Workbench } from '../src/App'
 import { getFrame } from '../src/appearance/frame'
 import { FloatingPet } from '../src/pet/FloatingPet'
@@ -23,6 +25,10 @@ class Bus {
 }
 beforeEach(() => {
   vi.useFakeTimers()
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
   vi.stubGlobal('BroadcastChannel', Bus)
   vi.stubGlobal('CanvasRenderingContext2D', class {})
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
@@ -107,4 +113,81 @@ it('does not count ready messages or an empty canvas as successful playback', as
   advance(680)
   expect(b!.bubble()).toBe('')
   expect(messages.filter(m => m.cue === 'paint')).toEqual([])
+})
+
+it('mirrors standard and toy takes, supersedes old timers, and keeps nap and touch state local to the cast', async () => {
+  const [a, other] = await setup()
+  openDemo()
+  demoAction('吃零食')
+  expect(a!.container.querySelector('.fairy-snack')).toBeNull()
+  demoAction('停止演示')
+  link()
+  const poses = screen.getByRole('combobox', { name: '标准动作' })
+  fireEvent.change(poses, { target: { value: 'thinking' } })
+  demoAction('开始演示')
+  expect(a!.bubble()).toBe('思考')
+  advance(1200)
+  demoAction('吃零食')
+  expect(a!.container.querySelector('.fairy-snack')).toBeTruthy()
+  expect(a!.bubble()).toBe('真好吃！')
+  advance(1500)
+  expect(a!.bubble()).toBe('真好吃！')
+  demoAction('停止演示')
+  expect(a!.container.querySelector('.fairy-snack')).toBeNull()
+  expect(a!.bubble()).toBe('')
+  demoAction('打个盹')
+  expect(a!.bubble()).toBe('呼噜呼噜…')
+  demoAction('叫醒')
+  expect(a!.bubble()).toBe('')
+  demoAction('摸摸头')
+  expect(a!.bubble()).toBe('再摸一下！')
+  advance(2300)
+  expect(a!.bubble()).toBe('')
+  expect(other!.bubble()).toBe('')
+  expect(messages.filter(m => m.cue === 'show').map(m => m.frame?.action))
+    .toEqual(['thinking', 'playing', 'sleep', 'touched'])
+})
+
+it('shows reduced playback per actor and clears the entire cast when either window is occupied', async () => {
+  const media = Object.assign(new EventTarget(), { matches: true })
+  vi.stubGlobal('matchMedia', () => media)
+  const [a, b] = await setup()
+  openDemo('星星')
+  link()
+  demoAction('吃零食')
+  expect(a!.container.querySelector('.fairy-snack')).toBeNull()
+  expect(within(panel()).getAllByText(/减动静帧/)).toHaveLength(2)
+  fireEvent.contextMenu(within(b!.container).getByRole('main'))
+  expect(a!.bubble()).toBe('')
+  expect(panel().textContent).toContain('正在忙')
+  demoAction('同步演示')
+  expect(a!.bubble()).toBe('')
+  expect(messages.filter(m => m.cue === 'paint')).toHaveLength(2)
+})
+
+it('rechecks a published single-actor action, plays it only for its owner and releases it when stopped', async () => {
+  const atom: AtomicAction = {
+    id: 'core:happy', name: '试演开心', tags: [], entries: ['demo'], durationMs: 900, markers: [],
+  }
+  vi.spyOn(catalog, 'queryCatalog').mockResolvedValue({ revision: 11, items: [{
+    sourceId: 'sample', sourceKind: 'library', version: 2, actionId: atom.id, name: atom.name,
+    tags: [], entries: atom.entries, slots: 1, broadcast: false, kind: 'atom', atom,
+  }] })
+  vi.spyOn(catalog, 'readLibrary').mockResolvedValue({
+    format: 'ai-fairy-actions', version: 1, revision: 2, id: 'sample', atoms: [atom], composites: [], rules: [],
+  })
+  const [a, b] = await setup()
+  await act(async () => openDemo())
+  link()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: atom.name } })
+  await act(async () => demoAction(atom.name))
+  await act(async () => demoAction('开始预演'))
+  expect(messages.find(m => m.cue === 'show')).toMatchObject({
+    pet: 'codex', frame: { action: 'happy', sourceId: 'sample' },
+  })
+  expect(a!.frame()).toBeTruthy()
+  expect(b!.bubble()).toBe('')
+  expect(screen.getByRole('dialog').textContent).toContain('已播放')
+  fireEvent.click(screen.getByText('停止预演'))
+  expect(messages.at(-1)?.cue).toBe('clear')
 })
