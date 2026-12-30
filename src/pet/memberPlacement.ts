@@ -41,6 +41,7 @@ export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, 
     return () => {
       live = false
       generation.current++
+      abortActive.current?.()
       window.clearInterval(timer)
       window.removeEventListener('resize', refresh)
       document.removeEventListener('visibilitychange', refresh)
@@ -49,6 +50,7 @@ export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, 
   }, [place, host, revision])
 
   function start(pointerId: number, surface: HTMLElement | null, drag: MemberDrag, finish: (ok: boolean) => void) {
+    abortActive.current?.()
     const token = ++generation.current
     // A player can switch buttons on a free action or a DPI transition.
     // Keep capture on the persistent surface, including for the menu handle.
@@ -65,14 +67,15 @@ export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, 
   return { layout: place ? layout : undefined, start: place ? start : undefined }
 }
 
-// A single pending cursor sample suffices, even if the native window is
-// moving between displays. Always flush the last sample before unlocking.
+// Each native call samples the current desktop cursor. Only coalesce moves
+// during a live grab. A pending request at release is the last valid sample
+// and must never trigger another read.
 function trackMember(pointerId: number, surface: HTMLElement | null, drag: MemberDrag, place: PlaceMembers,
   interaction: Desktop['interaction'], show: (layout: Layout) => void, finish: (ok: boolean) => void,
   unlock: () => void) {
   let active = true
   let pending = false
-  let requested = true
+  let requested = false
   let released = false
   const timeout = window.setTimeout(() => end(false), 30000)
   function cancel() {
@@ -97,29 +100,31 @@ function trackMember(pointerId: number, surface: HTMLElement | null, drag: Membe
     if (!active || pending) return
     pending = true
     try {
-      while (active && requested) {
+      do {
         requested = false
         const next = await place(drag)
-        if (active) show(next)
-      }
-      if (released) end(true)
+        // A confirmed release unlocks input immediately. The generation
+        // check in show rejects its receipt after a new drag or revision.
+        if (active || released) show(next)
+      } while (active && requested)
     } catch { end(false) }
     finally { pending = false }
   }
   function move(event: PointerEvent) {
-    if (released || event.pointerId !== pointerId) return
+    if (!active || event.pointerId !== pointerId) return
+    if (!(event.buttons & 1)) return end(false)
     requested = true
     void flush()
   }
   function release(event: PointerEvent) {
-    if (released || event.pointerId !== pointerId || event.button !== 0) return
+    if (!active || event.pointerId !== pointerId || event.button !== 0) return
     released = true
-    requested = true
-    void flush()
+    if (!pending) void flush()
+    end(true)
   }
   function abort(event: PointerEvent) {
     if (event.type === 'lostpointercapture' && event.target !== surface) return
-    if (!released && event.pointerId === pointerId) end(false)
+    if (event.pointerId === pointerId) end(false)
   }
   function blur() { end(false) }
   window.addEventListener('pointermove', move)
