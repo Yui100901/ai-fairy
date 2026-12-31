@@ -112,8 +112,18 @@ fn standalone_app_owned_model_has_no_2d_assets_and_never_grants_sibling_access()
         summary["model"]
     );
     assert_eq!(reopened.model(id, 0, false).unwrap(), data);
+    let profiles = Profiles::open(home.path().into());
+    let inventory = json!(reopened.inventory(&profiles).unwrap());
+    let revision = inventory[0]["modelRevision"].as_str().unwrap();
+    assert_eq!(summary["modelRevision"], revision);
+    assert_eq!(
+        reopened.bound_model(id, 0, true, Some(revision)).unwrap(),
+        data
+    );
+    assert!(reopened.bound_model(id, 0, true, Some("17")).is_err());
     fs::write(reopened.dir.join(id).join(FILE), b"changed").unwrap();
     assert!(reopened.model(id, 0, false).is_err());
+    assert!(reopened.bound_model(id, 0, true, Some(revision)).is_err());
 }
 
 #[test]
@@ -244,7 +254,9 @@ fn v3_binds_clip_zero_and_rejects_a_stale_model_handle_after_reinstallation() {
     let packs = Packs::new(home.path().into());
     let mut previous = None;
     for _ in 0..2 {
-        let id = packs.stage(root, Kind::Folder).unwrap().info.pack_id;
+        let preview = packs.stage(root, Kind::Folder).unwrap();
+        let summary = json!(preview);
+        let id = preview.info.pack_id;
         packs.finish(&id, true).unwrap();
         let plan = serde_json::to_value(
             packs
@@ -263,11 +275,15 @@ fn v3_binds_clip_zero_and_rejects_a_stale_model_handle_after_reinstallation() {
         assert_eq!(clip["cut"]["markers"][0]["node"], "hand");
         assert!(clip["cut"]["markers"][1].get("node").is_none());
         let revision = model["revision"].as_str().unwrap();
+        assert_eq!(summary["modelRevision"], revision);
         assert_eq!(
             packs.bound_model(&id, 0, false, Some(revision)).unwrap(),
             data
         );
         if previous.is_some() {
+            assert!(packs
+                .bound_model(&id, 0, true, previous.as_deref())
+                .is_err());
             assert!(packs
                 .bound_model(&id, 0, false, previous.as_deref())
                 .is_err())

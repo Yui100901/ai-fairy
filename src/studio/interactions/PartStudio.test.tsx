@@ -23,7 +23,8 @@ vi.mock('./InstalledFrames', () => ({
   </>,
 }))
 vi.mock('../spatial/SpatialEditor', () => ({
-  SpatialEditor: ({ zones, annotations, onHit, onPendingChange }: SpatialEditorProps) => <>
+  SpatialEditor: ({ zones, annotations, onHit, onPendingChange, revision }: SpatialEditorProps) => <>
+    <output aria-label="模型版本">{revision}</output>
     <button onClick={() => onHit?.(zones[0])}>点节点</button>
     <button onClick={() => annotations!.lock(zones[0]!.id, true)}>锁住节点</button>
     <button onClick={() => onPendingChange?.(true)}>手工新增</button>
@@ -41,6 +42,7 @@ const pack: Pack = {
   hotspots: [{ id: 'visor', action: 'core:idle', base: 'head', priority: 4, accepts: ['touch'],
     x: .1, y: .1, width: .3, height: .3, shape: 'rect' }],
   model: { assetId: 0, type: 'glb', view: autoView, clips: {}, expressions: [], animations: [] },
+  modelRevision: 'installed-model-r1',
   interactionActions: ['custom:ears'],
   interactions: { zones: { visor: 'ear-left' }, rules: [
     { id: 'tickle', partId: 'ear-left', gesture: 'tap', line: '作者原句' },
@@ -147,4 +149,18 @@ it('does not open a model-only pack on the flat view or bind to a different owne
   ui.rerender(<PartStudio {...props} pet={{ ...pet, packId: 'other' }} />)
   expect(screen.getByRole('alert').textContent).toContain('重新选择')
   expect(previewPartReply).not.toHaveBeenCalled()
+})
+
+it('reads the native model handle independently of owner edits and refuses an unbound read', () => {
+  const modelOnly: Pack = { ...pack, kinds: [] }
+  const ui = render(<PartStudio {...props} pack={modelOnly} />)
+  const version = () => screen.getByLabelText('模型版本').textContent
+  expect(version()).toBe('installed-model-r1')
+  ui.rerender(<PartStudio {...props} pack={modelOnly} pet={{ ...pet, revision: pet.revision + 1 }} />)
+  expect(version()).toBe('installed-model-r1')
+  ui.rerender(<PartStudio {...props} pack={{ ...modelOnly, modelRevision: 'next-model' }} />)
+  expect(version()).toBe('next-model')
+  ui.rerender(<PartStudio {...props} pack={{ ...modelOnly, modelRevision: undefined }} />)
+  expect(screen.queryByText('点节点')).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('重新选择')
 })

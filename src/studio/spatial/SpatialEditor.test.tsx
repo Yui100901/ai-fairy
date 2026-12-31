@@ -358,6 +358,15 @@ it('marks stale references, makes root volume mandatory and enforces the 64 bind
   expect(change.mock.lastCall![0][0].target).toBe('root')
 })
 
+it('distinguishes a rejected native model handle from WebGL failures', async () => {
+  vi.mocked(loadModel).mockRejectedValueOnce('模型已更换，请重新预检。')
+  render(<Host />)
+  await ready()
+  expect(screen.getByRole('alert').textContent).toContain('模型已更换')
+  expect(screen.getByRole('alert').textContent).not.toContain('WebGL')
+  expect(change).not.toHaveBeenCalled()
+})
+
 it('sanitizes load errors, waits for explicit retry and keeps read-only configuration intact', async () => {
   vi.mocked(loadModel).mockRejectedValueOnce(Error('private-model-path'))
   render(<Host zones={[hand]} disabled />)

@@ -29,7 +29,7 @@ export interface PartStudioProps {
 export function PartStudio(props: PartStudioProps) {
   const { pet, pack } = props
   if (pet.packId !== pack.packId || !pet.enabled) return <p role="alert">当前精灵或形象已更换，请重新选择。</p>
-  return <Editor key={JSON.stringify([pet.id, pet.revision, pack.packId])} {...props} />
+  return <Editor key={JSON.stringify([pet.id, pet.revision, pack.packId, pack.modelRevision])} {...props} />
 }
 
 function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packNames }: PartStudioProps) {
@@ -143,7 +143,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
         <InstalledFrames {...flat} pack={pack} petId={pet.id} revision={pet.revision}
           reservedIds={spatialIds} partOptions={options} onFrames={capture} onHit={z => select(z?.id)}
           onChange={(zones, parts, notes) => apply(updateFlat(present, packId, { zones, parts, notes }))} />
-        : model && <SpatialEditor model={model} packId={packId} revision={String(pet.revision)}
+        : model && pack.modelRevision ? <SpatialEditor model={model} packId={packId} revision={pack.modelRevision}
           visionOwner={pet.id} visionRevision={version} onVisionChange={setSession} zones={spatial}
           partOptions={options} reservedIds={flat.zones.map(z => z.id)} disabled={locked || pendingRule || pendingReuse}
           onPendingChange={setZone} onHit={z => select(z?.id)}
@@ -152,7 +152,8 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
             locks,
             lock: (id, locked) => apply(updateSpatial(present, packId, spatial, id, { locked })),
             commit: (zones, id, source) => apply(updateSpatial(present, packId, zones, id, { source })),
-          }} />}
+          }} />
+        : <p role="alert">缺少模型版本，请重新选择形象。</p>}
     </fieldset>
     <PartRehearsal pet={pet} design={design} parts={parts} dimension={dimension} hit={hit}
       disabled={locked || pending || !!problemDraft} />

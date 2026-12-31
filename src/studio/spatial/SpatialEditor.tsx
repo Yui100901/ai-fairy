@@ -194,6 +194,10 @@ function ModelSession(props: SpatialEditorProps) {
       if (!picker) { fail('当前模型无法标定三维部位。'); return }
       setState({ scene, picker, fail })
     }).catch(error => {
+      if (error === '模型已更换，请重新预检。') {
+        fail('模型已更换，请关闭工作台并重新选择形象。')
+        return
+      }
       const known = error instanceof Error && /^(当前窗口的三维画布已满|当前环境无法创建 WebGL)/.test(error.message)
       fail(known ? error.message : '三维模型加载失败，请检查模型或 WebGL 2 支持。')
     })
