@@ -692,9 +692,28 @@ it('offers only real visible geometry to an authorized quota strip, freezing it 
   setFrame(hook.canvas, null)
   hook.rerender({ ...pinned, flying: true })
   await nextPoll()
-  expect(hook.samples().at(-1).quotaBody).toEqual([5, 10, 200, 200])
+  expect(hook.samples().at(-1)).toMatchObject({ quotaBody: [5, 10, 200, 200], busy: false })
+  // Real takeovers still revoke a flight even when its quota contact was
+  // already measured and the strip retains a valid publication.
+  hook.rerender({ ...pinned, flying: true, busy: true })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ quotaBody: [5, 10, 200, 200], busy: true })
   hook.rerender({ ...pinned, pinSummary: false })
   expect(hook.result.current.quota).toBeUndefined()
   await nextPoll()
   expect(hook.samples().at(-1).quotaBody).toBeUndefined()
+})
+
+it('sends a revision-scoped regrab while keeping full retirement for a hidden opening', async () => {
+  const settings = { ...mine, prefs: { ...standard, gravity: true, pinQuota: true } }
+  const hook = await mount(() => settings, () => empty)
+  const regrab = { regrab: { revision: visual.revision } }
+  invoke.mockResolvedValueOnce(undefined)
+  await hook.result.current.control(regrab)
+  expect(invoke).toHaveBeenLastCalledWith('life_control', { action: regrab })
+  expect(invoke).not.toHaveBeenCalledWith('life_control', { action: 'stop' })
+  invoke.mockResolvedValueOnce(undefined)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  hook.rerender({ ...hook.options, hidden: true })
+  expect(invoke).toHaveBeenLastCalledWith('life_control', { action: 'stop' })
 })

@@ -359,13 +359,19 @@ pub(crate) fn my_life(window: WebviewWindow) -> Result<Mine, String> {
 }
 
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Control {
     Pause,
     Fix,
     Stop,
     Home,
+    Regrab { revision: u64 },
 }
+
+fn regrab_matches(member: Option<&Member>, label: &str, revision: u64) -> bool {
+    member.is_some_and(|m| m.label == label && m.revision == revision)
+}
+
 #[tauri::command]
 pub(crate) async fn life_control(window: WebviewWindow, action: Control) -> Result<(), String> {
     let gate = window.state::<tauri::async_runtime::Mutex<()>>();
@@ -374,6 +380,41 @@ pub(crate) async fn life_control(window: WebviewWindow, action: Control) -> Resu
     let id = owner.as_str();
     let app = window.app_handle();
     let state = window.state::<Life>();
+    if let Control::Regrab { revision } = action {
+        // A pointer regrab ends the release, not the opening. Keep its
+        // measured body and fixed strip until the owner actually retires.
+        let current = window.state::<Profiles>().social_identity(owner);
+        if !matches!(current, Some((rev, _, true)) if rev == revision) {
+            return Err("拖动的精灵已变化".into());
+        }
+        let mut state = state.lock().unwrap();
+        let label = window.label();
+        if !regrab_matches(state.samples.get(id), label, revision) {
+            return Err("拖动的窗口已变化".into());
+        }
+        if state.engaged(id) {
+            // Dropping the sender tells a pending relay that this gesture
+            // has ended. A normal decline would retry its solo throw.
+            if !state.engine.scene().is_some_and(|scene| {
+                scene.ids[0] == id
+                    && state
+                        .relay
+                        .as_ref()
+                        .is_some_and(|r| r.id == scene.interaction)
+            }) {
+                return Ok(());
+            }
+            state.engine.cancel(id);
+            state.relay = None;
+            state.dock = None;
+            if let Some(ticket) = state.moving.take() {
+                ticket.cancel();
+            }
+        } else if motion::outcome(app, label) == Some(motion::Outcome::Running) {
+            motion::cancel(app, label);
+        }
+        return Ok(());
+    }
     {
         let mut state = state.lock().unwrap();
         if matches!(action, Control::Fix | Control::Pause) {
@@ -423,4 +464,31 @@ pub(super) fn tray(app: &AppHandle, action: &str) {
         }
     }
     changed(app);
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn regrab_requires_the_same_revision_and_opening_and_keeps_stop_distinct() {
+        let member = Member {
+            label: "fairy-view-4".into(),
+            revision: 9,
+            ..Default::default()
+        };
+        let regrab = serde_json::json!({"regrab":{"revision":9}});
+        let Control::Regrab { revision } = serde_json::from_value(regrab).unwrap() else {
+            panic!();
+        };
+        assert!(regrab_matches(Some(&member), "fairy-view-4", revision));
+        assert!(!regrab_matches(Some(&member), "fairy-view-5", revision));
+        assert!(!regrab_matches(Some(&member), "fairy-view-4", 8));
+        assert!(!regrab_matches(None, "fairy-view-4", revision));
+        assert!(serde_json::from_str::<Control>(r#""regrab""#).is_err());
+        assert!(matches!(
+            serde_json::from_str::<Control>(r#""stop""#),
+            Ok(Control::Stop)
+        ));
+    }
 }

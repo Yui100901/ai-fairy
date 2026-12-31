@@ -21,7 +21,7 @@ type Reply = ClockedCue & {
   ledge?: { anchor?: number; walk?: boolean; climb: boolean; side: 'left' | 'right' | null }
 }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
-type Action = 'stop' | 'pause' | 'home' | 'fix'
+type Action = 'stop' | 'pause' | 'home' | 'fix' | { regrab: { revision: number } }
 const evade = async (reason: 'flee' | 'escape') => {
   if (reason === 'escape') await invoke('set_pet_interaction', { active: false })
   await invoke<void>('evade', { reason })

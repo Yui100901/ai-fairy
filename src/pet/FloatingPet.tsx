@@ -162,7 +162,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const flying = !!flight.frame
   const settings = useMyLife(visual, !!host?.life && !hidden)
   const muted = !!(settings?.muted || settings?.prefs.paused || settings && settings.pauseUntil * 1000 > Date.now())
-  const lift = useLift(interaction, kind === 'drag', flying || !!flight.landing || kind === 'land')
+  const lift = useLift(interaction, kind === 'drag', flying || (kind === 'land' && !flight.landing))
   // Incoming work must be able to retire even an active question.
   const companionBusy = useRef(true)
   const live = useWindowReaction(visual, flying || !host || menu || hidden ||
@@ -179,7 +179,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const cue = demo.display
   const blockLines = story.active || hidden || !!custom || menu || !!cue || !!live || recording || muted
   const stage = flight.frame?.phase ? { stage: flight.frame.phase, round: flight.frame.round }
-    : lift.pose ? { stage: lift.pose.phase, round: lift.pose.round } : activity.sleepEvent
+    : lift.pose && !flight.landing ? { stage: lift.pose.phase, round: lift.pose.round } : activity.sleepEvent
   const { cue: line, gesture, detail } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
     kind === 'chat' || kind === 'body' || kind === 'sleep', stage, blockLines)
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
@@ -194,7 +194,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     holdPerch: !dock.active && !hidden && !failed && !error &&
       (menu || ((!!cue || !!live || !!line) && kind === 'idle') ||
         (!story.active && !custom && !['idle', 'drag', 'escape', 'record'].includes(kind))),
-    busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
+    // A phase caption belongs to the flight. Marking it busy would revoke
+    // the same native ticket before the next bounce or landing.
+    busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live ||
+      (!!line && !(flying && line.textOnly && line.interactionId)) || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
@@ -279,7 +282,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     // The line still owns its bubble and sound. An ordinary line's generic
     // pose must not displace an acknowledged landing or start a second one.
     if (mapped && authorized && flight.landing && (!line?.sourceId || line.textOnly) && (kind === 'land' || kind === 'dizzy')) {
-      return { size, pose: feedback[kind].pose, action: interactionId(flight.landing.phase), sourceId: 'builtin', round: flight.landing.round, lift: lift.pose }
+      return { size, pose: feedback[kind].pose, action: interactionId(flight.landing.phase), sourceId: 'builtin', round: flight.landing.round }
     }
     const sleeper = plays[index]!
     if (sleeper.nap && !live && !recording) {
@@ -614,7 +617,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               if (flying || flight.landing) {
                 lift.clear()
                 flight.stop()
-                void life.control('stop').catch(() => {})
+                if (flying) void life.control({ regrab: { revision: visual.revision } }).catch(() => {})
               }
               const { clientX, clientY, pointerId } = event
               origin.current = { member: point.member, at: performance.now(), candidate: point, clientX, clientY, pointerId, shiftKey: event.shiftKey }
@@ -717,7 +720,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>
         ))}
-        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || (life.goodnight && '晚安，做个好梦。') || scene?.message || (knocking && '叩叩！') || (line ? line.message :
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || (life.goodnight && '晚安，做个好梦。') ||
+          (flying && line?.textOnly && line.interactionId && line.message) || scene?.message || (knocking && '叩叩！') || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
             attention.escape?.struggling ? '扭一扭，想溜走…' : offers.guarding ? '让我先护好它…' :
