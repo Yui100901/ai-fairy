@@ -99,6 +99,20 @@ it('reports missing WebGL 2 without touching a 2D context', async () => {
   expect(getContext.mock.calls[0]).toContain('webgl2')
 })
 
+it('uses the latest local framing after decoding and before allocating WebGL', async () => {
+  const getContext = vi.fn(() => null)
+  vi.stubGlobal('document', { createElement: () => ({ getContext, removeEventListener: vi.fn() }) })
+  const edge = { ...autoView, yaw: 90 }
+  let view = autoView
+  const opening = openScene(triangle(), info, vi.fn(), undefined, () => ({ packId: 'test', view }))
+  view = edge
+  await expect(opening).rejects.toThrow('比例过于极端')
+  expect(getContext).not.toHaveBeenCalled()
+  await expect(openScene(triangle(), { ...info, view: edge }, vi.fn(), undefined, () => ({ packId: 'test', view: autoView })))
+    .rejects.toThrow('WebGL 2')
+  expect(getContext).toHaveBeenCalledOnce()
+})
+
 it('plays a raw clip from the start, restores the rest pose on stop and respects reduced motion', async () => {
   const { gltf, close } = await loadGlb(triangle(undefined, {
     nodes: [{ mesh: 0, name: 'first' }, { mesh: 0, name: 'other' }], scenes: [{ nodes: [0, 1] }],

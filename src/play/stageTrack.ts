@@ -62,7 +62,7 @@ export function stageTrack(part: Part, output: HTMLCanvasElement, signal: AbortS
       }
     } else {
       if (!scene) {
-        scene = await loadModel(part.packId, media.model, media.take.revision, fail, signal)
+        scene = await loadModel(part.packId, media.model, media.take.revision, fail, signal, () => part.settings)
         if (signal.aborted) { scene.dispose(); signal.throwIfAborted() }
         resourceSnapshot(output, { ...scene.stats(), clocks: 0, animations: 0 })
       }

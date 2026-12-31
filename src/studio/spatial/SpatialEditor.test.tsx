@@ -32,12 +32,12 @@ beforeEach(() => {
     beginPath: vi.fn(), stroke: vi.fn(), fill: vi.fn(), setLineDash: vi.fn(),
     arc: vi.fn(), ellipse, rect, moveTo: vi.fn(), lineTo,
   } as unknown as CanvasRenderingContext2D)
-  vi.mocked(loadModel).mockImplementation(async (_pack, _model, _revision, _fail, signal) => {
+  vi.mocked(loadModel).mockImplementation(async (_pack, _model, _revision, _fail, signal, opening) => {
     const palm = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ side: DoubleSide }))
     palm.name = 'LeftHand'
     const scene = new Group().add(palm)
     const animations = [new AnimationClip('Wave', 1, [new NumberKeyframeTrack('LeftHand.position[x]', [0, 1], [0, .4])])]
-    const subject = stage({ scene, animations } as GLTF, model)
+    const subject = stage({ scene, animations } as GLTF, model, undefined, opening === 'inspect' ? 'inspect' : opening?.()?.view)
     signal.addEventListener('abort', () => {
       subject.dispose()
       palm.geometry.dispose()
@@ -77,7 +77,7 @@ it('reviews a local suggestion, trials without committing, locks and edits only 
   const pending = vi.fn()
   const view = render(<Host onPendingChange={pending} />)
   await ready()
-  expect(loadModel).toHaveBeenCalledWith('demo', model, 'model-r1', expect.any(Function), expect.any(AbortSignal))
+  expect(loadModel).toHaveBeenCalledWith('demo', model, 'model-r1', expect.any(Function), expect.any(AbortSignal), 'inspect')
   click('离线识别')
   click(/核对 左手/)
   expect(pending).toHaveBeenLastCalledWith(true)

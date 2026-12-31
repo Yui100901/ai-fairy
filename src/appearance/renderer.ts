@@ -2,7 +2,7 @@ import { ACTION_ID, type ActionId } from './actionProtocol'
 import type { DemoTime } from './demoTime'
 import type { Track } from './duetClock'
 import { isDuet, mappedDuet, type DuetAction } from './duetCatalog'
-import type { ModelSample, ModelTake, PlaybackSettings } from './model3d'
+import { framingFailure, invisibleModelFrame, type ModelSample, type ModelTake, type PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
 import { canvasFrame, type RenderFrame } from './frame'
@@ -137,6 +137,13 @@ function playbackSettings({ packId, purpose, modelSettings }: VisualInput) {
   if (purpose === 'preview' || purpose === 'wardrobe' || !('previewClip' in modelSettings)) return modelSettings
   const { previewClip, ...settings } = modelSettings
   return settings
+}
+
+function canRetry(reason: string, before?: PlaybackSettings, after?: PlaybackSettings) {
+  if (!!before?.lightweight !== !!after?.lightweight) return true
+  if (reason !== framingFailure && reason !== invisibleModelFrame) return false
+  const a = before?.view, b = after?.view
+  return a?.yaw !== b?.yaw || a?.zoom !== b?.zoom || a?.x !== b?.x || a?.y !== b?.y
 }
 
 // One controller per display target. No global state keyed by pack or appearance.
@@ -280,10 +287,10 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || input?.modelSettings?.previewClip !== next.modelSettings?.previewClip)
       const actionChanged = !input || mappingChanged || newRound || modeChanged || (next.action ?? next.pose) !== (input.action ?? input.pose)
         || next.candidate !== input.candidate || next.plan !== input.plan || next.track !== input.track
-      // A different quality budget can rescue a failed model. Healthy
+      // A different budget or a corrected view can rescue a failed model. Healthy
       // scenes still switch quality in place without losing their clock.
-      const retryModel = selection.modelFailure && input &&
-        !!playbackSettings(input)?.lightweight !== !!playbackSettings(next)?.lightweight
+      const retryModel = selection.modelFailure && input
+        && canRetry(selection.modelFailure, playbackSettings(input), playbackSettings(next))
       if (resourceChanged || retryModel || input?.modelSettings?.mode !== next.modelSettings?.mode) modelFailure()
       const changed = resourceChanged || actionChanged || (presentationChanged && !shared)
         || input?.modelSample !== next.modelSample
