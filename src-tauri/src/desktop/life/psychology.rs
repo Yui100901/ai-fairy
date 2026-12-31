@@ -55,15 +55,31 @@ pub(crate) async fn save_psychology(
     local: Option<Value>,
 ) -> Result<Snapshot, String> {
     main_only(&window)?;
-    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
-    let _guard = gate.lock().await;
+    let _guard = crate::core::RECIPE_WRITES
+        .try_lock()
+        .map_err(|_| "正在更新配方或精灵名单，请稍后保存")?;
     require_pet(&window, &id)?;
+    let mut writer = window
+        .state::<Life>()
+        .lock()
+        .unwrap()
+        .psychology
+        .as_ref()
+        .ok_or(STORAGE)?
+        .writer(Some(&id));
+    let owner = id.clone();
+    let (writer, result) = tauri::async_runtime::spawn_blocking(move || {
+        let saved = writer.save(&owner, expected_revision, enabled, module, local)?;
+        Ok::<_, String>((writer, saved))
+    })
+    .await
+    .map_err(|_| STORAGE)??;
     let result = {
         let state = window.state::<Life>();
         let mut state = state.lock().unwrap();
         let store = state.psychology.as_mut().ok_or(STORAGE)?;
         let was_enabled = store.active(&id).is_some();
-        let result = store.save(&id, expected_revision, enabled, module, local)?;
+        store.publish(writer, Some(&id))?;
         if was_enabled || enabled {
             state.retire(window.app_handle(), &id);
         }
@@ -88,13 +104,28 @@ pub(crate) async fn save_psychology_presets(
     presets: Vec<Preset>,
 ) -> Result<Library, String> {
     main_only(&window)?;
-    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
-    let _guard = gate.lock().await;
-    let state = window.state::<Life>();
-    let mut state = state.lock().unwrap();
-    state
+    let _guard = crate::core::RECIPE_WRITES
+        .try_lock()
+        .map_err(|_| "正在更新配方或精灵名单，请稍后保存")?;
+    let life = window.state::<Life>();
+    let mut writer = life
+        .lock()
+        .unwrap()
+        .psychology
+        .as_ref()
+        .ok_or(STORAGE)?
+        .writer(None);
+    let (writer, result) = tauri::async_runtime::spawn_blocking(move || {
+        let saved = writer.save_presets(expected_revision, presets)?;
+        Ok::<_, String>((writer, saved))
+    })
+    .await
+    .map_err(|_| STORAGE)??;
+    life.lock()
+        .unwrap()
         .psychology
         .as_mut()
         .ok_or(STORAGE)?
-        .save_presets(expected_revision, presets)
+        .publish(writer, None)?;
+    Ok(result)
 }

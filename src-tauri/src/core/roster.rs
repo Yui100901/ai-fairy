@@ -280,6 +280,7 @@ pub(crate) async fn edit_roster(
     let app = window.app_handle().clone();
     let gate = app.state::<tauri::async_runtime::Mutex<()>>();
     let _guard = gate.lock().await;
+    let _recipe_guard = super::RECIPE_WRITES.lock().await;
     let affected = match &edit {
         RosterEdit::Remove { pet_id }
         | RosterEdit::Enable {
