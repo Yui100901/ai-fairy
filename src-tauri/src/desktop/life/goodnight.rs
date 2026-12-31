@@ -286,6 +286,72 @@ mod tests {
     }
 
     #[test]
+    fn three_originals_choose_one_by_permission_then_score_gap_and_stable_id() {
+        for (x, score, paused, avoiding, expected) in [
+            (90., 0, false, false, "c"),  // no cooperation score: smaller gap
+            (120., 0, false, false, "b"), // tie: independent of arrival order
+            (144., 8, false, false, "c"), // exactly at the near threshold
+            (145., 8, false, false, "b"), // one pixel beyond the threshold
+            (90., 8, true, false, "b"),
+            (90., 8, false, true, "b"),
+        ] {
+            let mut d = Desk::default();
+            d.members.insert("c".into(), member("c", x));
+            d.poll("c", 0, None);
+            d.poll("b", 1, None);
+            let mut a = member("a", 0.);
+            a.busy = true;
+            a.sampled_at = 2;
+            d.night.observe(
+                &a,
+                Some(&Signal {
+                    turn: Some(1),
+                    enter: true,
+                }),
+                &d.members,
+                |_| true,
+                |_, peer| Affinity {
+                    score: if peer == "c" { score } else { 0 },
+                    paused: peer == "c" && paused,
+                    avoiding: peer == "c" && avoiding,
+                    ..Affinity::default()
+                },
+            );
+            assert!(d.night.reserved(expected));
+            assert_ne!(d.night.reserved("b"), d.night.reserved("c"));
+        }
+    }
+
+    #[test]
+    fn work_on_either_side_does_not_transfer_a_visit_to_the_other_awake_original() {
+        for setup in [Desk::pending, Desk::playing] {
+            for target in ["a", "b"] {
+                let mut d = setup();
+                let shown = d.night.show("b", 1100).is_some();
+                d.poll("c", 1100, None);
+                let mut interrupted = d.members[target].clone();
+                interrupted.sampled_at = 1110;
+                interrupted.busy = true;
+                d.members.insert(target.into(), interrupted.clone());
+                // Work is busy without a deep-sleep turn. Do not treat it as
+                // another sleeper, or send the greeting to the spare peer.
+                d.night
+                    .observe(&interrupted, None, &d.members, |_| true, |_, _| panic!());
+                assert!(d.night.visit.is_none());
+                d.poll("b", 1200, None);
+                for round in [3, 2, 3] {
+                    d.poll("a", 1210, Some(round));
+                    assert!(d.night.visit.is_none());
+                }
+                // Only a greeting that actually started consumes the cooldown.
+                d.poll("a", 1220, Some(4));
+                assert_eq!(d.night.reserved("b"), !shown);
+                assert!(!d.night.reserved("c"));
+            }
+        }
+    }
+
+    #[test]
     fn wake_departure_mute_or_revoke_retire_in_either_phase_without_retry() {
         for phase in [Desk::pending, Desk::playing] {
             for interruption in 0..6 {
