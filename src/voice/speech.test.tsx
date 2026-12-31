@@ -3,6 +3,8 @@ import { replyStream } from '../panels/chat/directions'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defaults, type Profile } from '../profiles/model'
+import { useWindowLines } from '../pet/lines'
+import { useSingleScene } from '../runtime/presenter'
 import type { Line } from '../studio/model'
 import { ChatPanel } from '../panels/chat/ChatPanel'
 import type { ChatApi } from '../panels/chat/api'
@@ -313,6 +315,61 @@ const sentence: Line = {
   id: 'hello', scene: 'summon', text: '我来啦！', priority: 0, weight: 1, cooldown: 0,
   voice: 'preferTts', audio: 'installed-token',
 }
+
+it.each(['silent', 'no audio', 'read failure', 'decode failure', 'no grant', 'legacy'] as const)(
+  'keeps interaction captions on both surfaces without a speech request: %s', async reason => {
+    vi.useFakeTimers()
+    const peers = new Set<Channel>()
+    class Channel {
+      constructor() { peers.add(this) }
+      onmessage?: (e: MessageEvent) => void
+      postMessage(data: unknown) {
+        for (const peer of peers) if (peer !== this) peer.onmessage?.(new MessageEvent('message', { data }))
+      }
+      close() { peers.delete(this) }
+    }
+    vi.stubGlobal('BroadcastChannel', Channel)
+    const { api, contexts, decode, speak } = audio()
+    const original = vi.fn(async () => new ArrayBuffer(20))
+    if (reason === 'read failure') original.mockRejectedValueOnce(new Error('file unavailable'))
+    if (reason === 'decode failure') decode.mockRejectedValueOnce(new Error('unsupported audio'))
+    const pet = { ...remotePet, grant: reason === 'no grant' ? undefined : grant }
+    const line: Line = { ...sentence, scene: 'land', text: '信还在！',
+      stage: reason === 'legacy' ? undefined : 'collision',
+      voice: reason === 'silent' || reason === 'legacy' ? 'silent' : reason === 'no grant' ? 'tts' : 'preferAudio',
+      audio: reason === 'no audio' ? undefined : sentence.audio }
+    const book = { loadBook: async () => ({ name: '星邮', id: libraryId, lines: [line] }), readAudio: original }
+    const { result, rerender } = renderHook((paused: boolean) => {
+      const speech = useSpeech(true, config, [pet], api)
+      const host = useSingleScene({ api: book, speech, muted: false, busy: false, voiceRevision: 1 },
+        { pet, open: true, blocked: false, libraryId })
+      const surface = useWindowLines(pet, true, paused, undefined, paused)
+      return { speech, host, surface }
+    }, { initialProps: false })
+    await act(async () => { result.current.surface.detail('collision', 1) })
+    if (reason === 'legacy') {
+      expect(result.current.surface.cue).toBeUndefined()
+      await act(async () => result.current.surface.gesture('land'))
+    }
+    expect(result.current.host.cue?.message).toBe(line.text)
+    expect(result.current.surface.cue?.message).toBe(line.text)
+    expect(result.current.speech.phase).toBe('idle')
+    expect(original).toHaveBeenCalledTimes(reason === 'read failure' || reason === 'decode failure' ? 1 : 0)
+    expect(decode).toHaveBeenCalledTimes(reason === 'decode failure' ? 1 : 0)
+    rerender(true)
+    await act(async () => { result.current.surface.detail('collision', 2) })
+    rerender(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(result.current.surface.cue).toBeUndefined()
+    expect(result.current.host.cue).toBeUndefined()
+    expect(api.synthesize).not.toHaveBeenCalled()
+    expect(speak).not.toHaveBeenCalled()
+    for (const context of contexts) {
+      expect(context.source.start).not.toHaveBeenCalled()
+      expect(context.close).toHaveBeenCalledOnce()
+    }
+  },
+)
 
 it('never sends an imported line to a network service without its current saved grant', async () => {
   const { api, contexts } = audio()
