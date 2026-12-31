@@ -540,15 +540,26 @@ impl Session {
                 let x = next.x + fraction * (next.w - body.w);
                 let dy = now.height() - body.y - body.h * previous.contact;
                 let resized = r.w != next.w || r.h != next.h;
-                let limit = if resized { 168. } else { 32. };
+                // Interrupting an in-place sit/stand transition must not require
+                // window-follow
+                // permission. Never enlarge its approved displacement.
+                let local_correction =
+                    remeasure && last == now && self.manual && previous.point.0.abs() <= 0.5;
+                let limit = if local_correction {
+                    previous.point.1.abs() + 1.
+                } else if resized {
+                    168. * scale
+                } else {
+                    32. * scale
+                };
                 let mut distance = f64::MAX;
                 for (l, h) in spans_at(all, i, last.edge, body, work, previous.contact) {
                     let left = x.clamp(l, (h - body.w).max(l));
                     let dx = left - body.x;
                     let correction = (x - left).abs();
                     if (!resized && correction > 1.)
-                        || dx.hypot(dy) > limit * scale
-                        || (!prefs.follow && dx.hypot(dy) > 0.5)
+                        || dx.hypot(dy) > limit
+                        || (!prefs.follow && !local_correction && dx.hypot(dy) > 0.5)
                         || correction >= distance
                         || !safe((dx, dy), false, false)
                     {
@@ -1563,7 +1574,17 @@ mod tests {
             panic!()
         };
         s.suspend(true);
-        let Step::Move(resume) = s.choose(&[a], body.at((0., 7.)), work, 1., prefs()) else {
+        let Step::Move(resume) = s.choose(
+            &[a],
+            body.at((0., 7.)),
+            work,
+            1.,
+            Options {
+                follow: false,
+                jump: false,
+                ..prefs()
+            },
+        ) else {
             panic!()
         };
         assert_eq!(resume.foot, p.foot);

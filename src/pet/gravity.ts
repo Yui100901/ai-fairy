@@ -50,7 +50,7 @@ export function velocity(samples: Sample[], end: Sample): Vector | undefined {
 // Keep pointer capture in the webview only on capable hosts. OS title-bar
 // dragging may swallow pointerup, so it never enters this path.
 export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: number,
-  done: (ok: boolean, confirmed: boolean, velocity?: Vector) => void, attempt?: () => void) {
+  done: (ok: boolean, confirmed: boolean, velocity?: Vector) => void, attempt?: () => void, precise?: () => void) {
   const samples: Sample[] = [first]
   const scale = window.devicePixelRatio
   let active = true
@@ -100,10 +100,14 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     }
   }
   let pending = host.interaction!(true).then(follow).catch(abort)
+  function force() {
+    if (!forced) precise?.()
+    forced = true
+  }
   function move(e: PointerEvent) {
     if (e.pointerId !== first.pointerId || e === first) return
     if (!(e.buttons & 1)) return abort()
-    forced ||= e.shiftKey || scale !== window.devicePixelRatio
+    if (e.shiftKey || scale !== window.devicePixelRatio) force()
     samples.push(e)
     if (samples.length > 32) samples.shift()
     moved = true
@@ -122,6 +126,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     }).catch(abort)
   }
   const { signal } = listeners
+  window.addEventListener('keydown', e => { if (e.key === 'Shift') force() }, { signal })
   window.addEventListener('pointermove', move, { signal })
   window.addEventListener('pointerup', release, { signal })
   window.addEventListener('pointercancel', lost, { signal })

@@ -172,7 +172,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
     holdPerch: !dock.active && !hidden && !failed && !error &&
-      (menu || ((!!cue || !!live || !!line) && kind === 'idle') || kind === 'land' || kind === 'dizzy'),
+      (menu || ((!!cue || !!live || !!line) && kind === 'idle') ||
+        (!story.active && !custom && !['idle', 'drag', 'escape', 'record'].includes(kind))),
     busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
@@ -418,7 +419,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         flight.launch(host.toss, velocity, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped))
       }
     }
-    dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt)
+    dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false))
       : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt })
   }
 

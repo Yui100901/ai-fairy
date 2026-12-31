@@ -60,9 +60,10 @@ async function start() {
   } satisfies Desktop
   const done = vi.fn()
   const attempt = vi.fn()
-  const cancel = beginGrip(host, { anchor: [12, 10], first: pointer('pointermove', 10) }, 42, done, attempt)
+  const precise = vi.fn()
+  const cancel = beginGrip(host, { anchor: [12, 10], first: pointer('pointermove', 10) }, 42, done, attempt, precise)
   await vi.advanceTimersByTimeAsync(0)
-  return { host, done, attempt, cancel }
+  return { host, done, attempt, cancel, precise }
 }
 
 it('waits for the captured primary pointer, drops the native lock, then emits just one release', async () => {
@@ -258,4 +259,15 @@ it.each(['soft', 'hard', 'grab'] as const)('renders the selected pack on a nativ
   expect(screen.getByText('落地啦')).toBeTruthy()
   expect(key()).toBe('idle')
   expect(lands()).toHaveLength(1)
+})
+
+
+it('retires a placement hint when the user switches to precision during a captured drag', async () => {
+  const { precise, done } = await start()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }))
+  window.dispatchEvent(pointer('pointermove', 40, { shiftKey: true }))
+  expect(precise).toHaveBeenCalledOnce()
+  window.dispatchEvent(pointer('pointerup', 60, { screenX: 60 }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(done).toHaveBeenCalledWith(true, false, undefined)
 })
