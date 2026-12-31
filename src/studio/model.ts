@@ -1,6 +1,7 @@
 import { semanticId } from '../appearance/hotspots'
 import type { AuthorApi } from './actions/api'
 import type { ModelSettings } from '../appearance/model3d'
+import type { PartDesign } from '../appearance/partBindings'
 import { actionNames } from '../appearance/actions'
 import type { PetId, Builtin } from '../preview/model'
 export type { Rule, Behavior } from '../wardrobe/Preview'
@@ -74,6 +75,7 @@ export interface Work extends PublicModules {
   appearance: Builtin
   packId: string | null
   modelSettings?: ModelSettings
+  partDesign?: PartDesign
   scale: number
   shortcuts: string[]
   dialogue: Dialogue
@@ -87,7 +89,7 @@ export type StudioEdit =
   | { type: 'save'; work: Work }
   | { type: 'delete'; id: string }
   | { type: 'default'; key: string; libraryId?: string }
-  | { type: 'apply'; id: string; petId: PetId; revision: number; grant?: Grant; details?: boolean; dialogue?: boolean; behavior?: boolean }
+  | { type: 'apply'; id: string; petId: PetId; revision: number; grant?: Grant; details?: boolean; dialogue?: boolean; behavior?: boolean; parts?: boolean }
   | { type: 'revoke'; petId: PetId; revision: number }
 export interface StudioApi {
   author?: AuthorApi

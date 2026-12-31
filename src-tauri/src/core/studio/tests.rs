@@ -20,6 +20,114 @@ fn work(id: &str) -> Value {
 }
 
 #[test]
+fn part_work_preserves_local_design_until_explicit_apply_and_isolates_new_owners() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let packs = Packs::new(dir.path().into());
+    let pack = packs.fixture_id();
+    let other = packs.fixture_id();
+    assert_ne!(pack, other);
+    let design = |key: &str, part: &str| -> PartDesign {
+        serde_json::from_value(json!({"packId":key,"interactions":{"rules":[
+            {"id":"disabled","partId":part,"gesture":"tap","disabled":true}
+        ]}}))
+        .unwrap()
+    };
+    let old = design(&pack, "head");
+    let unrelated = design(&other, "head");
+    let saved = design(&pack, "body");
+    let target = PetId::Codex;
+    let second = PetId::Antigravity;
+    let prior = profiles
+        .store()
+        .unwrap()
+        .edit(target, Some(0), |pet| {
+            pet.pack_id = Some(other.clone());
+            pet.part_designs.insert(pack.clone(), old.clone());
+            pet.part_designs.insert(other.clone(), unrelated.clone());
+            pet.tts.speed = Some(1.25);
+            Ok(())
+        })
+        .unwrap();
+    let mut item = work("parts");
+    item["packId"] = json!(pack);
+    item["partDesign"] = json!(saved);
+    let edit = |rev, value| change(&profiles, &packs, rev, value);
+    let stored = edit(0, json!({"type":"save","work":item})).unwrap();
+    assert_eq!(stored.config.pets, prior.config.pets);
+    assert_eq!(
+        Profiles::open(dir.path().into()).store().unwrap().snapshot,
+        stored
+    );
+
+    let mut fresh = Profile::new(target);
+    stored
+        .config
+        .apply_new_work(&mut fresh, "parts", Some(1), &packs)
+        .unwrap();
+    assert_eq!(fresh.part_designs.len(), 1);
+    assert_eq!(fresh.part_designs[&pack], saved);
+    assert!(fresh.grant.is_none() && fresh.account_ref.is_none());
+    let worn = edit(
+        1,
+        json!({"type":"apply","id":"parts","petId":"codex","revision":1,
+        "details":true,"dialogue":true,"behavior":true}),
+    )
+    .unwrap();
+    assert_eq!(worn.config.pet(target).pack_id.as_ref(), Some(&pack));
+    assert_eq!(worn.config.pet(target).part_designs[&pack], old);
+    let apply = |pet, revision| {
+        json!({"type":"apply","id":"parts","petId":pet,
+        "revision":revision,"parts":true})
+    };
+    assert!(edit(2, apply("codex", 1)).is_err());
+    assert_eq!(profiles.store().unwrap().snapshot, worn);
+    let applied = edit(2, apply("codex", 2)).unwrap();
+    let owner = applied.config.pet(target);
+    assert_eq!(owner.part_designs[&pack], saved);
+    assert_eq!(owner.part_designs[&other], unrelated);
+    assert_eq!(owner.tts, prior.config.pet(target).tts);
+    assert_eq!(applied.config.pet(second), prior.config.pet(second));
+    let both = edit(3, apply("antigravity", 0)).unwrap();
+    assert_eq!(both.config.pet(second).part_designs[&pack], saved);
+    assert_eq!(both.config.pet(second).part_designs.len(), 1);
+
+    item.as_object_mut().unwrap().remove("partDesign");
+    let legacy = edit(4, json!({"type":"save","work":item})).unwrap();
+    assert!(json!(legacy.config.studio.works[0])
+        .get("partDesign")
+        .is_none());
+    assert!(edit(5, apply("codex", 3)).is_err());
+    assert_eq!(profiles.store().unwrap().snapshot, legacy);
+    assert_eq!(legacy.config.pets, both.config.pets);
+}
+
+#[test]
+fn part_work_rejects_unrelated_invalid_or_private_data_before_publishing() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let packs = Packs::new(dir.path().into());
+    let pack = packs.fixture_id();
+    let other = packs.fixture_id();
+    let initial = profiles.store().unwrap().snapshot.clone();
+    for invalid in [
+        json!({"packId":other,"interactions":{}}),
+        json!({"packId":pack,"interactions":{},"grant":{"revision":1}}),
+        json!({"packId":pack,"interactions":{},"unconfirmed":[1]}),
+        json!({"packId":pack,"interactions":{},"notes":{"missing":{"source":"manual","locked":true}}}),
+        json!({"packId":pack,"interactions":{"rules":[
+            {"id":"unknown","partId":"head","gesture":"tap","action":"external:gone"}
+        ]}}),
+    ] {
+        let mut item = work("parts");
+        item["packId"] = json!(pack);
+        item["partDesign"] = invalid;
+        assert!(change(&profiles, &packs, 0, json!({"type":"save","work":item})).is_err());
+    }
+    assert_eq!(profiles.store().unwrap().snapshot, initial);
+}
+
+#[test]
 fn reopening_retains_per_pet_tts_and_only_writes_on_explicit_edits() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("profiles.json");

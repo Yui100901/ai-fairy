@@ -547,6 +547,56 @@ it('handles missing sources, stale writes, duplicate names, rename and deletion 
   expect(edit.mock.calls.some(([op]) => op.type === 'apply')).toBe(false)
 })
 
+it('copies the selected saved design into a work and requires a separate per-target choice to overwrite it', async () => {
+  const { state, edit, refresh, reopen } = await mount(work)
+  const source = state().pets[0]!
+  const design = { packId: pack, interactions: {}, hotspots: [] }
+  source.packId = pack
+  source.partDesigns = { [pack]: design }
+  state().pets[1]!.partDesigns = { [pack]: { packId: pack, interactions: {} } }
+  refresh()
+  set('目标精灵', 'antigravity')
+  expect(screen.queryByText('将部位设计加入作品')).toBeNull()
+  set('目标精灵', 'codex')
+  click('将部位设计加入作品')
+  expect(edit).not.toHaveBeenCalled()
+  await submit('保存作品')
+  expect(state().studio!.works[0]!.partDesign).toEqual(design)
+  expect(state().studio!.works[0]!.partDesign).not.toBe(design)
+  await reopen()
+  click('应用与导出')
+  expect(screen.getByText(/新精灵会带入作品中已保存的部位设计/)).toBeTruthy()
+  set('目标精灵', 'antigravity')
+  const option = () => screen.getByLabelText(/同时应用作品的部位互动/) as HTMLInputElement
+  expect(screen.getByText(/替换本只在此形象已保存的部位设计/)).toBeTruthy()
+  expect(option().checked).toBe(false)
+  fireEvent.click(option())
+  set('目标精灵', 'codex')
+  set('目标精灵', 'antigravity')
+  expect(option().checked).toBe(false)
+  await submit('仅应用')
+  expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: work.id, petId: 'antigravity', revision: 0 })
+  fireEvent.click(option())
+  await submit('仅应用')
+  expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: work.id, petId: 'antigravity', revision: 1, parts: true })
+  expect(option().checked).toBe(false)
+})
+
+it('only removes an attached part design from the work after confirming an outfit change', async () => {
+  const { state, edit } = await mount({ ...work, partDesign: { packId: pack, interactions: {} } })
+  set('形象', 'codex')
+  expect(screen.getByText(/移除作品草稿中的部位设计/)).toBeTruthy()
+  click('取消')
+  expect(field('形象').value).toBe(pack)
+  expect(screen.getByText('从作品移除部位设计')).toBeTruthy()
+  set('形象', 'codex')
+  await submit('切换形象')
+  expect(edit).not.toHaveBeenCalled()
+  expect(screen.queryByText('从作品移除部位设计')).toBeNull()
+  await submit('保存作品')
+  expect(state().studio!.works[0]!.partDesign).toBeUndefined()
+})
+
 it('prevents a concurrent deletion from recreating the old ID and allows an explicit new copy', async () => {
   const { state, refresh } = await mount(work)
   set('作品名称', '我的修改')
