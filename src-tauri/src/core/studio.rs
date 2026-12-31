@@ -96,7 +96,7 @@ pub struct Work {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_settings: Option<ModelSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    part_design: Option<PartDesign>,
+    part_design: Option<Box<PartDesign>>,
     scale: f64,
     shortcuts: Vec<Shortcut>,
     dialogue: Dialogue,
@@ -129,7 +129,7 @@ impl Work {
     // Keep this out of look_patch: a wardrobe change alone must preserve
     // the target's own overlay, even when the work contains a design.
     fn apply_parts(&self, pet: &mut Profile) -> Result<(), String> {
-        let design = self.part_design.as_ref().ok_or("作品没有保存部位设计")?;
+        let design = self.part_design.as_deref().ok_or("作品没有保存部位设计")?;
         pet.apply(ProfilePatch {
             part_design: Some(Some(design.clone())),
             ..Default::default()
