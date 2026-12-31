@@ -36,6 +36,7 @@ interface Props {
   onPsychologyDirty: (dirty: boolean) => void
   shortcuts: ReactNode
   work?: ReactNode
+  reminderSettings?: ReactNode
   rules?: (scenes?: readonly Scene[]) => ReactNode
 }
 
@@ -51,7 +52,7 @@ function Section({ active, visible, children }: { active: boolean; visible: bool
 }
 
 export function InteractionSettings({ prefix, page, select, visible, pet, life, onPending, onBusy,
-  shortcuts, work, rules, draft, group, roster, studio, change, reveal, onPsychologyDirty }: Props) {
+  shortcuts, work, reminderSettings, rules, draft, group, roster, studio, change, reveal, onPsychologyDirty }: Props) {
   const [lastLife, rememberLife] = useState(life?.value)
   useEffect(() => { if (life?.value) rememberLife(life.value) }, [life?.value])
   const preferences = life?.value ?? lastLife
@@ -113,6 +114,7 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
             category={category} roster={roster} onPending={onPending} onBusy={onBusy}>{preferencePanels}</PetLifeSettings>
         : preferencePanels()}
       {visible && showWork && available.work && work}
+      {reminderSettings && <Section active={active === 'notices'} visible={visible}>{reminderSettings}</Section>}
       {rules && <Section active={showRules} visible={visible}>{rules(scope)}</Section>}
       {(['traits', 'debug'] as const).map(mode => <Section key={mode} active={active === mode} visible={visible}>
         <PsychologyPanel pet={pet} mode={mode} temperament={preferences?.config.pets[pet.id]?.temperament}

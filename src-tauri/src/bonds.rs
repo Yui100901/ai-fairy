@@ -42,6 +42,12 @@ pub struct Keepsake {
     reversed: bool,
 }
 
+impl Keepsake {
+    pub fn anniversary(&self, event: &str) -> Option<i64> {
+        (serde_json::to_value(self.event).ok()?.as_str()? == event).then_some(self.day)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bond {

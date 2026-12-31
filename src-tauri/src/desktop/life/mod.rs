@@ -128,6 +128,37 @@ impl State {
     }
 }
 
+// Calendar preflight reads only the requested pair and pause flags.
+pub(crate) fn calendar_access(
+    app: &AppHandle,
+    target: &str,
+    partner: &str,
+    event: &str,
+) -> Option<(Option<i64>, bool)> {
+    let state = app.try_state::<Life>()?;
+    let state = state.lock().ok()?;
+    let config = &state.config;
+    let paused = config.pause_until > unix()
+        || config.prefs(target).paused
+        || (!partner.is_empty() && config.prefs(partner).paused);
+    if partner.is_empty() {
+        return Some((None, paused));
+    }
+    if !config.memory {
+        return None;
+    }
+    let pair = state.book.as_ref()?.get(target, partner)?;
+    if pair.paused {
+        return None;
+    }
+    let first = pair.cards.iter().find_map(|card| card.anniversary(event))?;
+    Some((Some(first), paused))
+}
+
+pub(crate) fn calendar_label(app: &AppHandle, id: crate::core::PetId) -> Option<String> {
+    Some(app.state::<super::Registry>().lookup(id)?.label)
+}
+
 pub(super) fn setup(app: &AppHandle) {
     let directory = app
         .path()
@@ -211,6 +242,13 @@ pub(super) fn remove(app: &AppHandle, label: &str) {
 fn changed(app: &AppHandle) {
     let _ = app.emit("desktop-life-changed", ());
 }
+pub(crate) fn quota_blocked(app: &AppHandle, id: &str) -> bool {
+    let life = app.state::<Life>();
+    life.lock()
+        .map(|s| s.config.pause_until > unix() || s.config.prefs(id).paused || s.engaged(id))
+        .unwrap_or(true)
+}
+
 fn main_only(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == MAIN {
         Ok(())

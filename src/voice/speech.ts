@@ -41,7 +41,7 @@ type Entry = {
   standalone?: Profile
   stamp: string
   volume: number
-} & ({ kind: 'preview' | 'chat' } | { kind: 'line'; idle: boolean; expires: number })
+} & ({ kind: 'preview' | 'chat' } | { kind: 'line'; idle: boolean; expires: number; reminder?: boolean })
   & ({ load: () => Promise<ArrayBuffer> } | { request: Request; local: boolean })
 interface Task extends Events {
   entry: Entry
@@ -201,7 +201,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     remove(e => e.kind === 'chat' && (!id || e.owner === id), !failure?.preview && (!id || failure?.owner === id))
   }
   const stopPreview = () => remove(e => e.kind === 'preview', failure?.preview)
-  const stopLine = (id?: PetId) => remove(e => e.kind === 'line' && (!id || e.owner === id))
+  const stopLine = (id?: PetId) => remove(e => e.kind === 'line' && (!id || (!e.reminder && e.owner === id)))
   function interrupt() {
     recording = true
     stop()
@@ -262,6 +262,26 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     next()
   }
 
+  // Only fixed local phrases, no account labels, balances or remote service.
+  // Reminders never queue behind another utterance or replay after expiry.
+  function remind(pet: Profile, text: string, expires: number) {
+    if (waiting.length || recording || active || !context.enabled || !env.visible() ||
+      context.synthesis === false || expires <= env.now()) return
+    const saved = context.pets?.find(p => p.id === pet.id)
+    if (!saved?.enabled || saved.revision !== pet.revision || saved.generation !== pet.generation ||
+      saved.dialogue?.voice === 'silent') return
+    const { service, params, error } = resolveSpeech(context.config, saved)
+    if (error || service?.kind !== 'system' || !params.volume || voiceProblem(localVoices(), params.voice, params.language)) return
+    const key = newKey()
+    waiting.push({
+      key, kind: 'line', idle: false, reminder: true, expires, local: true, name: pet.name, owner: pet.id,
+      stamp: lineStamp(context.config, saved), volume: params.volume,
+      request: { requestId: key, serviceId: service.serviceId, revision: service.revision, text, params },
+    })
+    next()
+    return () => remove(e => e.key === key)
+  }
+
   function enqueue(text: string, pet?: Profile, preview?: PreviewRequest, key?: string, sync?: SpeechSync) {
     function reject(message: string) {
       failure = { message, owner: pet?.id, preview: !!preview }
@@ -307,7 +327,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
   function preview(draft: PreviewRequest) {
     enqueue(draft.text, draft.pet, draft)
   }
-  return { configure, controls: { stop, stopChat, stopPreview, stopLine, interrupt, read, preview, sample, line } }
+  return { configure, controls: { stop, stopChat, stopPreview, stopLine, interrupt, read, preview, sample, line, remind } }
 }
 
 export function useSpeech(enabled: boolean, config: TtsConfig = fallback, pets?: Profile[], api?: TtsApi, synthesis = true) {

@@ -15,6 +15,7 @@ import { CloseNotice } from './profiles/HouseClose'
 import { FollowPrograms } from './profiles/FollowPrograms'
 import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
+import { MetricSettings } from './metrics/Settings'
 import { Dashboard, useReview } from './work/Dashboard'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
@@ -27,11 +28,10 @@ import { VoiceComponents } from './voice/components'
 import { ChatPanel } from './panels/chat/ChatPanel'
 import { QuotaPanel } from './panels/quota/QuotaPanel'
 import { CardQuota, CardQuotaButton, type CardBalance } from './panels/quota/CardQuota'
+import { useQuotaReminders } from './reminders/dispatch'
+import { ReminderOverview, type Focus } from './reminders/Settings'
 import { ReminderTarget } from './panels/quota/ReminderTarget'
-import { useRouting } from './panels/quota/routing'
 import { usePublishQuota } from './panels/quota/petQuota'
-import type { SourceId } from './quota/api'
-import type { View } from './quota/monitor'
 import { useAccess } from './diagnostics/useAccess'
 import { describe, useReactionDisplay, useReactions, type Reaction } from './pet/reactions'
 import type { AttentionHost } from './pet/attention'
@@ -67,7 +67,8 @@ export { FloatingPet } from './pet/FloatingPet'
 const speaking: Reaction = { action: 'talking' }
 const emptyStudio = defaultStudio()
 
-function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
+function PetCard({ pet, label, remind, children, showAlerts, onWallet, cue, count, balance, listening, onToggle, onEdit, onChat, visible, busy, preview, effect, clear }: {
+  remind: ReturnType<typeof useSpeech>['remind']
   children?: ReactNode
   cue?: import('./studio/scenes').Cue
   showAlerts: (target: HTMLElement | null) => void
@@ -90,6 +91,10 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
   const { state, pose, message } = preview
   const playing = state.sleeping || state.reaction || listening
   useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
+  useEffect(() => {
+    if (!effect?.alert?.voiceUntil) return
+    return remind(pet, describe({ action: effect.action }).message, effect.alert.voiceUntil)
+  }, [effect, remind, pet.id, pet.revision])
   const response = effect && !state.sleeping && !state.reaction ? describe(effect) : undefined
   const bubble = useRef<HTMLDivElement>(null)
 
@@ -202,7 +207,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       document.getElementById('tab-chat-' + section)?.focus()
     }
   }, [tabs.active, section])
-  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' | 'voice' | 'work' | 'actions'; actionJump?: number; requested?: string }>()
+  const [editor, setEditor] = useState<{
+    pet: Profile
+    initialPage?: 'model' | 'voice' | 'work' | 'actions' | 'notices'
+    actionJump?: number
+    requested?: string
+    reminderFocus?: Focus
+  }>()
   const editing = editor?.pet
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
@@ -241,16 +252,6 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       .then(off => { if (live) dispose = off; else off() }).catch(() => {})
     return () => { live = false; dispose?.() }
   }, [host])
-  const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
-  const routing = useRouting(host?.quota, pets, canEdit, windows.open, access.quotaEpochs, roster)
-  const assigned = (pet: Profile) => routing ? routing.source(pet)
-    : pet.runtime === 'unbound' || pet.runtime === 'dsh' ? undefined : pet.runtime
-  function balance(pet: Profile): CardBalance | undefined {
-    if (!host) return
-    const source = assigned(pet)
-    return { automatic: !!routing || !host.quota, available: !!source && !!host.quota,
-      source, view: source && balances[source] }
-  }
   const [alertPet, selectAlertPet] = useState<PetId>()
   const [localQuiet, setQuiet] = useState(false)
   const quiet = host?.follow?.setQuiet ? !!follow.quiet : localQuiet
@@ -261,26 +262,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   useEffect(() => {
     if (tabs.active === 'conversation' && section === 'speech') return speech.stopPreview
   }, [tabs.active, section, speech.stopPreview])
-  const { current, chat, quota, clear } = useReactions()
-  function clearAlert(runtime: SourceId) {
-    for (const pet of pets) {
-      const effect = current[pet.id]
-      if (assigned(pet) === runtime && effect?.item) clear(pet.id, effect)
-    }
-  }
+  const { current, chat, quota, clearQuota, clear } = useReactions()
   const work = useWork()
   const review = useReview({ pets, feeds: work.demo.feeds, offline: work.demo.offline, epochs: access.epochs, ready: canEdit })
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
   const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
     recording || thinking || studioOpen || rosterWizard
-  useEffect(() => {
-    for (const pet of pets) {
-      const effect = current[pet.id]
-      if (effect?.item && (muted || !pet.alerts || (document.hidden && !windows.open.includes(pet.id)))) {
-        clear(pet.id, effect)
-      }
-    }
-  }, [muted, pets, current, clear, windows.open])
   const previews = usePreviews(pets)
   const occupied = pets.filter(({ id }) => {
     const { state } = previews[id]!
@@ -335,6 +322,24 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   useReminders({ diary, pets, settings: life.value, celebrate: lines.celebrate, story: startStory,
     eligible: id => windows.open.includes(id) && !blocked.includes(id) && !occupied.includes(id) && !lines.cues[id],
     busy: !remindersReady || muted || busy || paused || !!paper.ball || !!playPanel || duetOpen || profiles.loading || packs.loading })
+  const alertBlocked = pets.filter(({ id }) => {
+    const preview = previews[id]?.state
+    return !preview || preview.sleeping || preview.reaction || (current[id] && !current[id]?.item) ||
+      lines.cues[id] || speech.speaking === id || companion?.id === id ||
+      (work.effects[id] && !work.demo.targets[id]) || lifeConfig?.pets[id]?.paused
+  }).map(p => p.id)
+  const alertsMuted = muted || paused || busy || !!paper.ball || !!playPanel || duetOpen
+  const { routing, prefs, balances, receipts } = useQuotaReminders(canEdit ? host?.quota?.reminders : undefined, {
+    pets, open: windows.open, busy: alertsMuted || !remindersReady, blocked: alertBlocked,
+    account: access.account, show: quota, clear: clearQuota,
+  })
+  function balance(pet: Profile): CardBalance | undefined {
+    if (!host) return
+    const source = routing?.source(pet)
+    return { automatic: !!host.quota?.reminders || !host.quota, available: !!source, source, view: source && balances[source] }
+  }
+  const center = { roster, prefs, views: balances, receipts, quiet, open: windows.open, settings: life.value,
+    blocked: alertBlocked, diary, routing }
   const travel = useTravel({
     roster, roomHidden: away, open: windows.open, enabled: canEdit, desktop: !!host?.life, settings: life.value,
     busy: muted || busy || (link.active && (!!paper.ball || !!playPanel)), blocked: [...occupied, ...blocked, ...Object.keys(lines.cues)],
@@ -353,6 +358,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       }} />
       {house && <CloseNotice api={house} />}
       <ConfigNotice {...profiles} />
+      {away && !alertsMuted && pets.map(pet => {
+        const effect = current[pet.id]
+        return effect?.alert &&
+          <p className="reminder-note" role="status" key={pet.id}>
+            {petLabel(pet, pets)} · {describe({ action: effect.action, percent: effect.percent }).message}
+          </p>
+      })}
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       {follow.error && <p role="alert" className="error">{follow.error}</p>}
       <HousePanel id="companions" active={tabs.active}>
@@ -382,7 +394,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
           <section className="room" aria-label="我的精灵">
             {pets.map(pet => (
-              <PetCard showAlerts={target => { selectAlertPet(pet.id); tabs.showAlerts(target) }} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
+              <PetCard remind={speech.remind} showAlerts={target => { selectAlertPet(pet.id); tabs.showAlerts(target) }} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
                 cue={lines.cues[pet.id] ?? travel.cue(pet.id)}
                 balance={balance(pet)}
                 listening={receiving === pet.id} preview={previews[pet.id]!}
@@ -464,29 +476,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           : <p>精灵配置暂不可用。</p>}
       </HousePanel>
       <HousePanel id="alerts" active={tabs.active}>
-        <QuotaPanel target={canEdit && <ReminderTarget pets={pets} routing={routing} selected={alertPet}
+        <QuotaPanel overview={canEdit && <ReminderOverview center={center}
+          edit={(pet, reminderFocus) => setEditor({ pet, initialPage: 'notices', reminderFocus })} />}
+          target={canEdit && <ReminderTarget center={center} pets={pets} routing={routing} selected={alertPet}
           select={selectAlertPet} save={profiles.save} saving={profiles.saving} views={balances} />}
-          routing={routing} loading={profiles.loading} pets={routing ? pets : pets.filter(p => p.runtime !== 'dsh')} epochs={access.quotaEpochs} api={host?.quota} muted={muted}
-          quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet}
-          onView={(runtime, view) => {
-            setBalances(old => ({ ...old, [runtime]: view }))
-            if (!view || view.error) clearAlert(runtime)
-          }}
-          onAccount={(runtime, ref) => {
-            clearAlert(runtime)
-            access.account(runtime, ref)
-          }}
-          onAlert={(id, level, item) => {
-            const preview = previews[id]?.state
-            if (!preview || muted || document.querySelector('dialog[open]') ||
-              (link.active && paper.ball) || preview.sleeping || preview.reaction) return false
-            if (document.hidden && (!remindersReady || !windows.open.includes(id) || busy ||
-              paused || lifeConfig?.pets[id]?.paused ||
-              blocked.includes(id) || lines.cues[id] || playPanel || duetOpen ||
-              typeof window.BroadcastChannel !== 'function')) return false
-            quota(id, level, item)
-            return true
-          }} />
+          routing={routing} views={balances} pets={pets}
+          quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet} />
         <h2 className="calendar-heading" id="calendar-heading" tabIndex={-1}>日历与定时提醒</h2>
         <CoveredPreviews.Provider value={tabs.active !== 'alerts' || !!editing || !!access.focus}>
           {canEdit && <CalendarPanel diary={diary} pets={pets} settings={life.value}
@@ -505,6 +500,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         )}
         {host?.follow?.setExecutable && <FollowPrograms follow={follow} />}
         {host && (host.status || house) && <SystemInfo host={host} house={tabs.visitedGeneral ? house : undefined} />}
+        {host && isTauri() && tabs.active === 'general' && <MetricSettings />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
       {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
@@ -537,6 +533,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         life={host?.life && host.profiles ? life : undefined} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
         group={profiles.snapshot.groups?.[editing.id]} canScaleGroups={!!profiles.saveGroup} persistent={!!host?.profiles}
         workTarget={canEdit && <WorkTarget id={editing.id} setTarget={work.setTarget} />}
+        reminders={center} reminderFocus={editor.reminderFocus}
         routing={routing} quota={host?.quota} walletEpoch={access.quotaEpochs.dsh}
         addressPrefs={addressPrefs}
         studio={host?.studio && host.profiles?.editStudio ?

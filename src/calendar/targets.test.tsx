@@ -1,25 +1,28 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { defaults, type Profile } from '../profiles/model'
 import type { Settings } from '../social/model'
 import { CalendarPanel } from './Calendar'
-import { decode, fresh, type Plan } from './clock'
-import { useDiary } from './runtime'
+import { fresh, type Plan } from './clock'
+import type { Calendar } from './runtime'
 
-const key = 'ai-fairy:calendar:v1:target-test'
+let stored: Plan
 const [first, second] = defaults().pets as [Profile, Profile, ...Profile[]]
 const plan: Plan = { ...fresh(second.id, Date.now()), id: 'plan', kind: 'delay', message: '晚安' }
 const target = () => screen.getByRole<HTMLSelectElement>('combobox', { name: '精灵' })
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
-const saved = () => decode(localStorage.getItem(key)).plans[0]!
+const saved = () => stored
 
 function Panel({ pets, settings }: { pets: Profile[]; settings?: Settings }) {
-  return <CalendarPanel diary={useDiary('target-test')} pets={pets} settings={settings} />
+  const diary: Calendar = { book: { revision: 1, plans: [stored] }, solo: undefined,
+    active: true, failed: false, native: true, fail: () => {}, dismiss: async () => true,
+    save: async (_, value) => { if (value) stored = value; return true } }
+  return <CalendarPanel diary={diary} pets={pets} settings={settings} />
 }
 
 function open(pets: Profile[], entry = plan, settings?: Settings) {
-  localStorage.setItem(key, JSON.stringify({ plans: [entry] }))
+  stored = entry
   const view = render(<Panel pets={pets} settings={settings} />)
   fireEvent.click(screen.getByText(/精灵日历/))
   fireEvent.click(button('修改'))
@@ -31,9 +34,9 @@ function blocked(expected: boolean) {
   expect(button('保存安排').disabled).toBe(expected)
 }
 
-afterEach(() => { cleanup(); localStorage.removeItem(key) })
+afterEach(cleanup)
 
-it('retains an unavailable ID until an explicit replacement is saved, even with a namesake', () => {
+it('retains an unavailable ID until an explicit replacement is saved, even with a namesake', async () => {
   const namesake = { ...first, name: second.name }
   open([namesake])
   expect(target().value).toBe(second.id)
@@ -42,7 +45,7 @@ it('retains an unavailable ID until an explicit replacement is saved, even with 
   blocked(true)
   fireEvent.change(screen.getByLabelText('台词'), { target: { value: '另一个提醒' } })
   blocked(true)
-  fireEvent.click(button('保存安排'))
+  await act(async () => { fireEvent.click(button('保存安排')) })
   expect(saved()).toEqual(plan)
   fireEvent.change(target(), { target: { value: namesake.id } })
   blocked(false)
@@ -51,7 +54,7 @@ it('retains an unavailable ID until an explicit replacement is saved, even with 
   fireEvent.click(button('修改'))
   expect(target().value).toBe(second.id)
   fireEvent.change(target(), { target: { value: namesake.id } })
-  fireEvent.click(button('保存安排'))
+  await act(async () => { fireEvent.click(button('保存安排')) })
   expect(saved().target).toBe(namesake.id)
 })
 
@@ -67,11 +70,11 @@ it('stops preview when the recipient disappears and does not replay on reactivat
   blocked(false)
   expect(target().value).toBe(second.id)
   expect(screen.queryByText('晚安')).toBeNull()
-  fireEvent.click(button('保存安排'))
+  await act(async () => { fireEvent.click(button('保存安排')) })
   expect(saved().target).toBe(second.id)
 })
 
-it('does not silently substitute a different anniversary partner while the selected one is unavailable', () => {
+it('does not silently substitute a different anniversary partner while the selected one is unavailable', async () => {
   const other = { ...first, id: 'pet-' + 'a'.repeat(32) }
   const settings = { storage: true, config: { memory: true }, pairs: [first, other].map(p => ({
     a: second.id, b: p.id, paused: false, cards: [{ event: 'paper', day: 20241001, reversed: false }],
@@ -88,6 +91,6 @@ it('does not silently substitute a different anniversary partner while the selec
   update([second, other])
   fireEvent.change(card(), { target: { value: other.id + '/paper' } })
   blocked(false)
-  fireEvent.click(button('保存安排'))
+  await act(async () => { fireEvent.click(button('保存安排')) })
   expect(saved()).toMatchObject({ target: second.id, partner: other.id, event: 'paper' })
 })

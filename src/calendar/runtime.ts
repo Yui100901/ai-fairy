@@ -4,43 +4,62 @@ import type { ActionRef } from '../runtime/single'
 import type { Occasion } from '../runtime/presenter'
 import type { Settings } from '../social/model'
 import { permitted, prepareSingle, reference, validReference } from '../runtime/single'
+import { claim, draftOf, editDiary, nativeCalendar, onChange, openDiary, watch, type Offer } from './client'
 import { queryCatalog } from '../appearance/catalog'
-import { decode, due, permitted as permittedPlan, record, type Diary, type Plan } from './clock'
+import { permitted as permittedPlan, type Diary, type Plan } from './clock'
 
 export function useDiary(key = 'house', solo?: string) {
-  const storage = 'ai-fairy:calendar:v1:' + key
-  const read = () => {
-    try {
-      const raw = localStorage.getItem(storage)
-      return { raw, book: decode(raw, solo) }
-    } catch { return undefined }
+  const native = nativeCalendar()
+  const [book, update] = useState<Diary | undefined>(native ? undefined : { revision: 0, plans: [] })
+  const [failed, fail] = useState(false)
+  const latest = useRef(0)
+  const apply = (next: Diary) => {
+    if (next.revision < latest.current) return
+    latest.current = next.revision
+    update(next)
+    fail(false)
   }
-  const [snapshot, update] = useState(read)
   useEffect(() => {
-    function refresh(e: StorageEvent) { if (!e.key || e.key === storage) update(read()) }
-    window.addEventListener('storage', refresh)
-    return () => window.removeEventListener('storage', refresh)
-  }, [storage, solo])
-  function save(value: Diary) {
+    if (!native) return
+    let live = true
+    latest.current = 0
+    update(undefined)
+    const refresh = (revision: number) => {
+      if (live && revision > latest.current) void openDiary().then(next => {
+        if (live) apply(next)
+      }, () => { if (live) fail(true) })
+    }
+    const listener = onChange(refresh)
+    void listener.then(async () => {
+      if (!live) return
+      const initial = await openDiary(key)
+      if (live) apply(initial)
+    }).catch(() => { if (live) fail(true) })
+    return () => {
+      live = false
+      void listener.then(stop => stop()).catch(() => {})
+    }
+  }, [key, native])
+  async function change(command: Parameters<typeof editDiary>[1]) {
+    if (!native || !book) return false
     try {
-      if (snapshot && localStorage.getItem(storage) === snapshot.raw) {
-        const raw = JSON.stringify(value)
-        const book = decode(raw, solo)
-        localStorage.setItem(storage, raw)
-        update({ raw, book })
-        return true
-      }
-      update(read())
-    } catch { update(undefined) }
-    return false
+      apply(await editDiary(book.revision, command))
+      return true
+    } catch {
+      try { apply(await openDiary()) } catch { fail(true) }
+      return false
+    }
   }
-  return { book: snapshot?.book, save, solo, active: !!snapshot?.book.plans.some(p => p.enabled) }
+  return { book, solo, native, failed, fail,
+    save: (id: string, plan?: Plan) => change(plan ? { type: 'put', entry: draftOf(plan) } : { type: 'delete', id }),
+    dismiss: () => change({ type: 'dismiss' }),
+    active: native && !failed && !!book?.plans.some(p => p.enabled) }
 }
 export type Calendar = ReturnType<typeof useDiary>
 
 // Editing a plan changes "since". Recording its occurrence changes only
 // "through", so a successful claim cannot revoke its own running sequence.
-const reminderKey = (plan: Plan) => JSON.stringify([plan.id, plan.since])
+const reminderKey = (plan: Plan) => JSON.stringify([plan.id, plan.since, plan.action])
 
 export function reminderTargets(diary: Calendar, settings?: Settings) {
   const targets = new Map<string, string[]>()
@@ -68,67 +87,56 @@ interface Runtime {
   pets: Profile[]
   settings?: Settings
   busy: boolean
-  story?: (key: ActionRef, ids: string[], claim: () => boolean) => Promise<boolean>
+  story?: (key: ActionRef, ids: string[], claim: () => Promise<boolean>) => Promise<boolean>
   eligible?: (id: string) => boolean
-  celebrate(event: Occasion, claim: () => boolean): boolean
+  celebrate(event: Occasion, claim: () => Promise<boolean>): boolean | Promise<boolean>
 }
+
+// The only input here is a versioned native offer, after original-window
+// acceptance. No clock, catch-up, routing or delivery ledger in this hook.
 export function useReminders(options: Runtime) {
   const current = useRef(options)
   useLayoutEffect(() => { current.current = options })
   useEffect(() => {
     if (!options.diary.active) return
-    let live = true, pending = false
-    async function tick() {
-      if (pending || !live) return
-      const { diary, pets, settings, busy } = current.current
-      const { book } = diary
-      if (!book) return
-      const now = Date.now()
-      const items = due(book, now, settings)
-      const expired = items.filter(i => i.expired)
-      if (expired.length) {
-        // One acknowledgement covers the entire backlog from this wake-up.
-        diary.save(expired.reduce((next, item) => record(next, item, now), book))
-        return
-      }
-      if (busy || (book.cooldown && now < book.cooldown && now >= book.cooldown - 15000)) return
-      for (const item of items) {
-        const plan = item.plan
+    let live = true
+    async function present(offer: Offer) {
+      const { pets, diary } = current.current
+      const plan = diary.book?.plans.find(p => p.id === offer.id)
+      let replied = false
+      try {
+        if (!plan) return
         const ids = [plan.target, plan.partner].filter(Boolean)
-        if (ids.some(id => settings?.config.pets[id]?.paused || current.current.eligible?.(id) === false)) continue
-        pending = true
-        try {
-          function claim() {
-            const latest = current.current
-            const at = Date.now()
-            if (!live || latest.busy || latest.diary.book !== book ||
-              !due(book!, at, latest.settings).some(i => i.key === item.key && !i.expired) ||
-              ids.some(id => latest.eligible?.(id) === false || latest.settings?.config.pets[id]?.paused ||
-                latest.pets.find(p => p.id === id)?.revision !== pets.find(p => p.id === id)?.revision)) return false
-            return latest.diary.save(record(book!, item, at))
-          }
-          if (plan.program) {
-            if (validReference(plan.action) && await current.current.story?.(plan.action, ids, claim)) return
-            continue
-          }
-          const cast = await resolve(plan, pets)
+        const ready = () => {
           const latest = current.current
-          if (live && latest.celebrate({ cast, action: plan.action, message: plan.message, ornament: plan.ornament,
-            reminder: reminderKey(plan) }, claim)) return
-        } catch { /* Missing or revoked actions expire under the same missed policy. */ }
-        finally { pending = false }
+          return live && !latest.busy && latest.diary.book?.revision === offer.revision &&
+            ids.length === offer.actors.length && ids.every((id, index) =>
+              latest.pets.some(p => p.id === id && p.enabled && p.revision === offer.actors[index]) &&
+              latest.eligible?.(id) !== false)
+        }
+        async function accept() {
+          if (replied || !ready()) return false
+          replied = true
+          const committed = await claim(offer.ticket, true)
+          return live && committed
+        }
+        if (!ready()) return
+        if (plan.program) {
+          if (validReference(plan.action)) await current.current.story?.(plan.action, ids, accept)
+          return
+        }
+        let action = plan.action
+        const cast = await resolve(plan, pets).catch(() => {
+          action = 'idle'
+          return ids.map(id => ({ id }))
+        })
+        if (ready()) await current.current.celebrate({ cast, action, message: plan.message,
+          ornament: plan.ornament, reminder: reminderKey(plan) }, accept)
+      } finally {
+        if (live && !replied) await claim(offer.ticket, false)
       }
     }
-    const wake = () => void tick()
-    const timer = window.setInterval(wake, 5000)
-    window.addEventListener('focus', wake)
-    document.addEventListener('visibilitychange', wake)
-    queueMicrotask(wake)
-    return () => {
-      live = false
-      window.clearInterval(timer)
-      window.removeEventListener('focus', wake)
-      document.removeEventListener('visibilitychange', wake)
-    }
+    const stop = watch(offer => { void present(offer).catch(() => {}) }, () => current.current.diary.fail(true))
+    return () => { live = false; stop() }
   }, [options.diary.active])
 }

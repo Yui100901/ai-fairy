@@ -401,31 +401,42 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     const slot = slots.get(id)
     if (slot) void show(slot, scene)
   }
-  // Claim all roles on the same turn. Write the occurrence before the first
-  // frame, never from a window acknowledgement or a preview.
-  function celebrate({ cast, action, message, ornament, reminder }: Occasion, claim: () => boolean) {
-    if (!context.reminders || context.busy || context.muted || context.speech.phase !== 'idle') return false
-    if (context.reminderTargets) {
-      const ids = reminder && allowed.get(reminder)
-      if (!ids || ids.length !== cast.length || !ids.every((id, i) => cast[i]?.id === id)) return false
-    } else if (!env.visible()) return false
+  // Recheck presentation slots after the native transaction. The host
+  // alone accepts a calendar ticket and records its occurrence.
+  function celebrate({ cast, action, message, ornament, reminder }: Occasion, claim: () => boolean | Promise<boolean>) {
+    function available() {
+      if (!context.reminders || context.busy || context.muted || context.speech.phase !== 'idle') return false
+      if (context.reminderTargets) {
+        const ids = reminder && allowed.get(reminder)
+        if (!ids || ids.length !== cast.length || !ids.every((id, i) => cast[i]?.id === id)) return false
+      } else if (!env.visible()) return false
+      return cast.length > 0 && cast.every(({ id }) => {
+        const slot = slots.get(id)
+        return slot?.bus && !slot.blocked && !slot.hardBlocked && !slot.cue
+      })
+    }
+    if (!available()) return false
     const actors = cast.map(({ id }) => slots.get(id))
-    if (!actors.length || actors.some(slot => !slot?.bus || slot.blocked || slot.hardBlocked || slot.cue) || !claim()) return false
-    const start = env.now()
-    cast.forEach(({ sequence }, index) => {
-      const slot = actors[index]!
-      slot.reminder = context.reminderTargets ? reminder : undefined
-      slot.turn++
-      slot.since = start
-      schedule(slot)
-      if (sequence) return playSequence(slot, sequence, 0, start, message, ornament)
-      const duration = lineDuration(message)
-      slot.cue = { member: 0, action, message, ornament, expires: start + duration }
-      slot.expiry = env.delay(() => dismiss(slot), duration)
-      slot.bus?.postMessage({ type: 'show', ...slot.cue })
-    })
-    publish()
-    return true
+    function show(accepted: boolean) {
+      if (!accepted || !available() || actors.some((actor, i) => actor !== slots.get(cast[i]!.id))) return false
+      const start = env.now()
+      cast.forEach(({ sequence }, index) => {
+        const slot = actors[index]!
+        slot.reminder = context.reminderTargets ? reminder : undefined
+        slot.turn++
+        slot.since = start
+        schedule(slot)
+        if (sequence) return playSequence(slot, sequence, 0, start, message, ornament)
+        const duration = lineDuration(message)
+        slot.cue = { member: 0, action, message, ornament, expires: start + duration }
+        slot.expiry = env.delay(() => dismiss(slot), duration)
+        slot.bus?.postMessage({ type: 'show', ...slot.cue })
+      })
+      publish()
+      return true
+    }
+    const accepted = claim()
+    return typeof accepted === 'boolean' ? show(accepted) : accepted.then(show)
   }
   return { configure, connect, trigger, celebrate }
 }

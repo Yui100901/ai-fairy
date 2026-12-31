@@ -580,3 +580,27 @@ it('keeps a missing interaction sound local even with an existing remote reading
   await act(async () => { result.current.line(pet, libraryId, { ...item, voice: 'tts' }, load) })
   expect(api.synthesize).toHaveBeenCalledOnce()
 })
+
+it('speaks one authorized local reminder without queueing, replays, or sending anything remotely', () => {
+  const { api, speak, cancel } = audio()
+  const { result, rerender } = renderHook((enabled: boolean) => useSpeech(enabled, config, pets, api), { initialProps: true })
+  const announce = (pet: Profile, expires = Date.now() + 2000) => {
+    act(() => { result.current.remind(pet, '额度不多啦', expires) })
+  }
+  announce(remotePet)
+  announce(localPet, Date.now())
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(speak).not.toHaveBeenCalled()
+  announce(localPet)
+  announce(localPet)
+  expect(speak).toHaveBeenCalledOnce()
+  expect(result.current.waiting).toBe(0)
+  rerender(false)
+  expect(cancel).toHaveBeenCalledOnce()
+  announce(localPet)
+  rerender(true)
+  const resume = result.current.interrupt()
+  announce(localPet)
+  resume()
+  expect(speak).toHaveBeenCalledOnce()
+})

@@ -34,8 +34,8 @@ export function DshPanel({ profile, canQuery, change, api }: Props) {
     {enabled && <>
       <label>允许使用 DeepSeek 余额插件<input type="checkbox" checked={!!profile.dshBalance}
         onChange={e => change({ dshBalance: e.target.checked })} /></label>
-      <p className="follow-note">需单独安装插件。{api?.sources ? '保存授权后按全局额度设置自动查询。' : '保存授权后可手动查询。'}</p>
-      {profile.dshBalance && canQuery && api && !api.sources &&
+      <p className="follow-note">需单独安装插件。{api?.reminders ? '保存授权后按全局额度设置自动查询。' : '保存授权后可手动查询。'}</p>
+      {profile.dshBalance && canQuery && api && !api.reminders &&
         <Wallet api={api} petId={profile.id} key={profile.id + '/' + profile.generation} />}
     </>}
   </section>
