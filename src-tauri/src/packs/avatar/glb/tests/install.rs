@@ -3,6 +3,7 @@ use crate::{
     core::{PetId, Position, Profiles},
     packs::{avatar::install::FILE, bound, Kind, Packs},
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::fs;
 use tempfile::tempdir;
@@ -82,7 +83,10 @@ fn vrm_thumbnail_is_a_cover_and_terms_survive_restart() {
         .as_str()
         .unwrap()
         .contains("allowRedistribution = false"));
-    assert_eq!(reopened.still(id, None, false).unwrap(), preview.preview);
+    assert_eq!(
+        STANDARD.encode(reopened.still(id, None, false).unwrap()),
+        preview.preview
+    );
     assert_eq!(reopened.model(id, 0, false).unwrap(), data);
     reopened.remove(id).unwrap();
     assert!(!reopened.contains(id));
@@ -482,7 +486,7 @@ pub(super) fn round_trip_matrix(source: tempfile::TempDir, folder: &std::path::P
         let image_id = flat.then_some(0);
         if !preview.preview.is_empty() {
             assert!(
-                packs.still(id, image_id, true).unwrap() == preview.preview,
+                STANDARD.encode(packs.still(id, image_id, true).unwrap()) == preview.preview,
                 "{name}"
             );
         }
@@ -517,7 +521,7 @@ pub(super) fn round_trip_matrix(source: tempfile::TempDir, folder: &std::path::P
         }
         if !image.is_empty() {
             assert!(
-                reopened.still(&id, image_id, false).unwrap() == image,
+                STANDARD.encode(reopened.still(&id, image_id, false).unwrap()) == image,
                 "{name}"
             );
         }

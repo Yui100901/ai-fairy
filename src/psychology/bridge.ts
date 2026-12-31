@@ -38,6 +38,7 @@ export interface Plan {
   reason:string; chosen?:{intentId:string; variant:Variant; target:{sourceId:string;actionId:ActionId}}
   voice?:FrozenVoice
   single?:{
+    textOnly?: boolean
     touch?:{round:number;count:number;quick:number;mood?:string;remainingMs:number;announce:boolean}
     avoid?:boolean; watch?:{requestMs:number;sulkMs:number}; line?:Line; libraryId?:string
     action?:string; member?:number; soothed?:boolean; shortcut?:{id:string;durationMs:number}

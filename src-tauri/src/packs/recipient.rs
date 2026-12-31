@@ -2,6 +2,8 @@
 //! files into a fresh per-run directory. Reuse the normal importer, model
 //! validator and renderer, without opening an installation or user catalog.
 use super::catalog::shelf::solo::Program;
+#[cfg(feature = "solo-host")]
+pub use super::playback::png_slot;
 use super::*;
 use ai_fairy::solo::content::Bundle;
 use serde_json::Value;
@@ -192,6 +194,27 @@ impl Content {
             .map(|(packs, _)| packs)
             .ok_or_else(|| BROKEN.into())
     }
+    /// The optional instance ID is an assertion, never a selector. Use only
+    /// this release's verified owner, installed drawings and frozen catalog.
+    pub fn window_plan(
+        &self,
+        id: &str,
+        action: &str,
+        pet: Option<&str>,
+        source: Option<&str>,
+        pose: Option<&str>,
+    ) -> Result<Value, String> {
+        if pet.is_some_and(|p| p != self.owner) {
+            return Err(BROKEN.into());
+        }
+        if let (None | Some("builtin"), Some(pose)) = (source, pose) {
+            if let Some(plan) = self.pack(id)?.desktop_pose(id, &self.owner, action, pose)? {
+                return encode(plan);
+            }
+        }
+        self.plan(id, action, source)
+    }
+
     pub fn plan(&self, id: &str, action: &str, source: Option<&str>) -> Result<Value, String> {
         let packs = self.pack(id)?;
         if self.summary.catalog.is_some() && action.contains(':') && source.is_some() {
@@ -206,11 +229,26 @@ impl Content {
             encode(packs.plan(id, action, false)?)
         }
     }
-    pub fn still(&self, id: &str, asset: Option<u16>) -> Result<String, String> {
-        self.pack(id)?.still(id, asset, false)
+    pub fn still(
+        &self,
+        id: &str,
+        asset: Option<u16>,
+        revision: Option<u64>,
+    ) -> Result<Vec<u8>, String> {
+        let pack = self.pack(id)?;
+        pack.bound_png(id, false, revision, || pack.still(id, asset, false))
     }
-    pub fn strip(&self, id: &str, asset: u16, index: u32) -> Result<Value, String> {
-        encode(self.pack(id)?.strip(id, asset, index, false)?)
+    pub fn strip(
+        &self,
+        id: &str,
+        asset: u16,
+        index: u32,
+        revision: Option<u64>,
+    ) -> Result<Vec<u8>, String> {
+        let pack = self.pack(id)?;
+        pack.bound_png(id, false, revision, || {
+            Ok(pack.strip(id, asset, index, false)?.packet())
+        })
     }
     pub fn media(&self, id: &str, asset: u16, audio: bool) -> Result<Vec<u8>, String> {
         self.pack(id)?.media(id, asset, audio, false)
@@ -218,4 +256,100 @@ impl Content {
     pub fn model(&self, id: &str, asset: u16, revision: Option<&str>) -> Result<Vec<u8>, String> {
         self.pack(id)?.bound_model(id, asset, false, revision)
     }
+}
+
+#[test]
+fn binary_playback_matches_the_approved_house_pixels_across_tail_seek_and_loop() {
+    use image::{Rgba, RgbaImage};
+    use serde_json::json;
+    let home = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let source = RgbaImage::from_fn(22, 2, |x, y| {
+        if y == 0 {
+            Rgba([x as u8, 52, 43, 255])
+        } else {
+            Rgba([0; 4])
+        }
+    });
+    source.save(src.path().join("dance.png")).unwrap();
+    let cover = image::imageops::crop_imm(&source, 0, 0, 2, 2).to_image();
+    cover.save(src.path().join("cover.png")).unwrap();
+    let manifest = src.path().join("manifest.json");
+    fs::write(
+        &manifest,
+        json!({
+            "format":"ai-fairy","schemaVersion":2,"name":"测试","appearance":"appearance.json"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        src.path().join("appearance.json"),
+        json!({
+            "regions":[{"id":"head","x":0.1,"y":0.2,"width":0.5,"height":0.4}],
+            "poster":"cover.png",
+            "assets":{
+              "cover":{"type":"image","src":"cover.png"},
+              "sheet":{"type":"spritesheet","src":"dance.png","frameWidth":2,"frameHeight":2,
+                       "columns":11,"rows":1,"frameCount":11,"fps":12}
+            },
+            "actions":{"idle":["cover"],"happy":["sheet"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let packs = Packs::new(home.path().to_owned());
+    let id = packs.stage(&manifest, Kind::Native).unwrap().info.pack_id;
+    packs.finish(&id, true).unwrap();
+    let content = Content {
+        summary: Summary {
+            pack_id: Some(id.clone()),
+            ..Default::default()
+        },
+        owner: "test".into(),
+        install: Some((packs, home)),
+        book: None,
+        clips: BTreeMap::new(),
+    };
+    let house = content.pack(&id).unwrap();
+    let plan = content.plan(&id, "happy", None).unwrap();
+    assert_eq!(plan["regions"][0]["id"], "head");
+    assert_eq!(plan, json!(house.plan(&id, "happy", false).unwrap()));
+    let sheet = plan["candidates"][0]["assetId"].as_u64().unwrap() as u16;
+    let still = house.plan(&id, "idle", false).unwrap().candidates[0].asset_id;
+    let rev = Some(house.shelf().unwrap().revision());
+    for key in [None, Some(still)] {
+        let png = content.still(&id, key, rev).unwrap();
+        assert_eq!(png, house.still(&id, key, false).unwrap());
+        assert_eq!(image::load_from_memory(&png).unwrap().to_rgba8(), cover);
+    }
+    for index in [1, 0, 1, 0] {
+        let data = content.strip(&id, sheet, index, rev).unwrap();
+        assert_eq!(
+            data,
+            house.strip(&id, sheet, index, false).unwrap().packet()
+        );
+        let frames = 6 - index;
+        assert_eq!(&data[..6], b"AFSP\x01\x00");
+        assert_eq!(
+            u16::from_le_bytes(data[6..8].try_into().unwrap()),
+            frames as u16
+        );
+        assert_eq!(
+            u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize,
+            data.len() - 12
+        );
+        let expected = image::imageops::crop_imm(&source, index * 12, 0, frames * 2, 2).to_image();
+        assert_eq!(
+            image::load_from_memory(&data[12..]).unwrap().to_rgba8(),
+            expected
+        );
+    }
+    assert!(content.strip(&id, sheet, 2, rev).is_err());
+    assert!(content.strip(&id, still, 0, rev).is_err());
+    assert!(content.strip(&id, sheet, 0, Some(u64::MAX)).is_err());
+    assert!(content.still("foreign", None, rev).is_err());
+    let file = house.dir.join(&id).join(format!("asset-{sheet}-1.png"));
+    fs::write(&file, b"bad png").unwrap();
+    assert!(content.strip(&id, sheet, 1, rev).is_err());
 }

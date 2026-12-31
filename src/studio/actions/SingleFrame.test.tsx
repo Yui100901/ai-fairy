@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from '../../appearance/pngFixture'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { exactStrip, type Contact } from '../../appearance/atomic'
@@ -33,8 +34,8 @@ async function show(action: string, markers: Contact[], first = 0, fail?: 'idle'
   vi.stubGlobal('createImageBitmap', async () => ({ width: count * 100, height: 100, close() {} }))
   invoke.mockImplementation(async (cmd, { assetId }) => {
     if (fail && assetId === 5) throw Error('missing')
-    if (cmd === 'read_pack_still') return btoa('image')
-    if (cmd === 'read_pack_strip') return { png: btoa('sheet'), frames: count }
+    if (cmd === 'read_pack_still') return testPng('image')
+    if (cmd === 'read_pack_strip') return testPng('sheet', count)
     throw Error(cmd)
   })
   const review = inspect(plan, target, row.id)

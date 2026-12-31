@@ -51,10 +51,11 @@ export interface Plan extends ModelSource {
   candidates: Candidate[]
 }
 
-export interface ActionSource { petId?: string; sourceId?: string }
+export interface ActionSource { petId?: string; sourceId?: string; localPose?: string }
 
 export function resolveAction(packId: string, action: string, source?: ActionSource) {
-  return invoke<Plan>('resolve_pack_action', { packId, action, ...source })
+  const { petId, sourceId, localPose } = source ?? {}
+  return invoke<Plan>('resolve_pack_action', { packId, action, petId, sourceId, localPose })
 }
 
 // Keep this history local to a single renderer. Two pets wearing the same
@@ -75,13 +76,4 @@ export function selectAsset(plan: Plan, history: Map<string, number>, mode = '2d
     }
   }
   throw new Error('没有可用的动作素材')
-}
-
-// The native normalizer returns only approved PNG data. No path or URL from
-// an imported manifest reaches a browser decoder.
-export async function decode(payload: string) {
-  const raw = atob(payload)
-  const bytes = new Uint8Array(raw.length)
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-  return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
 }

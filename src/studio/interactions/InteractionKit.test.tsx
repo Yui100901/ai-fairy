@@ -13,6 +13,10 @@ vi.mock('./paint', () => ({
   inspect: vi.fn(async (file: File) => ({ file, width: 14, height: 4 })),
   rasterize: async () => new Uint8Array([1, 2, 3]),
   preview: () => () => {},
+  openFrames: (_canvas: unknown, _art: unknown, _report: unknown, ready: (draw: () => object) => void) => {
+    ready(() => ({}))
+    return () => {}
+  },
 }))
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
@@ -136,10 +140,12 @@ it('edits and undoes an idle hotspot, steps a virtual clock, and exports no rehe
   try {
     fireEvent.click(button('播放手势'))
     act(() => vi.advanceTimersByTime(400))
-    expect(screen.getByText(/可签收 star/)).toBeTruthy()
+    expect(screen.getByText(/未设置道具热区/)).toBeTruthy()
+    expect(screen.getByText(/800 毫秒 · 待机 · 接收时段/)).toBeTruthy()
+    expect(screen.queryByText(/可签收/)).toBeNull()
     fireEvent.click(button('暂停试演'))
     act(() => vi.advanceTimersByTime(6000))
-    expect(screen.getByText(/可签收 star/)).toBeTruthy()
+    expect(screen.getByText(/800 毫秒 · 待机 · 接收时段/)).toBeTruthy()
     fireEvent.click(button('播放手势'))
     unmount()
     expect(vi.getTimerCount()).toBe(0)

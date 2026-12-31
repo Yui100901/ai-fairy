@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { testPng } from './pngFixture'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { drawFairy } from './drawFairy'
 import { Fairy } from './Fairy'
-import type { Plan } from './pack'
+import { resolveAction, type Plan } from './pack'
 import { packAdapter } from './packAdapter'
 import { RenderSurface } from './RenderSurface'
 import { getFrame } from './frame'
@@ -18,6 +19,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.clearAllMocks()
+})
+
+it('keeps the legacy action request and sends only declared drawing fields', async () => {
+  await resolveAction('demo', 'idle')
+  const source = { petId: 'codex', sourceId: 'builtin', localPose: 'goodnight-left',
+    action: 'ignored', packId: 'other', extra: 'ignored' }
+  await resolveAction('demo', 'interaction:goodnight', source)
+  // Tauri serializes the object and omits absent optional fields.
+  expect(JSON.parse(JSON.stringify(invoke.mock.calls))).toEqual([
+    ['resolve_pack_action', { packId: 'demo', action: 'idle' }],
+    ['resolve_pack_action', { packId: 'demo', action: 'interaction:goodnight',
+      petId: 'codex', sourceId: 'builtin', localPose: 'goodnight-left' }],
+  ])
 })
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
@@ -55,10 +69,10 @@ function setup(total = 13, reduced = false) {
         hasAudio: true, hasPoster: false }],
     }
     if (options.assetId !== 3) throw new Error('wrong asset')
-    if (command === 'read_pack_still') return btoa('static')
+    if (command === 'read_pack_still') return testPng('static')
     if (command !== 'read_pack_strip') throw new Error('unexpected command')
     reads.push(options.index)
-    return { png: btoa('strip'), frames: Math.min(6, total - options.index * 6) }
+    return testPng('strip', Math.min(6, total - options.index * 6))
   })
   const view = render(<Fairy target="test" packId="demo" appearance="codex" pose="idle" action="playing" size={100} />)
   return {
@@ -177,8 +191,8 @@ it('alternates candidates per resolved slot, keeping the selection across visibi
         candidates: idle ? [{ ...still, assetId: 2 }] : [still, strip] }
     }
     chosen.push(args.assetId)
-    if (name === 'read_pack_still') return btoa('still')
-    if (name === 'read_pack_strip') return { png: btoa('strip'), frames: 2 }
+    if (name === 'read_pack_still') return testPng('still')
+    if (name === 'read_pack_strip') return testPng('strip', 2)
     throw new Error()
   })
   vi.spyOn(Math, 'random').mockReturnValue(0)
@@ -211,7 +225,7 @@ it('selects an individual weighted cut once, then restarts the same asset on a n
     }
     if (name !== 'read_pack_strip') throw new Error()
     reads.push(args.index)
-    return { png: btoa('strip'), frames: 6 }
+    return testPng('strip', 6)
   })
   const change = async (round: number, size: number) => {
     view.rerender(<Fairy instanceId="codex" target="test" packId="picnic" appearance="codex"
@@ -244,7 +258,7 @@ it('a canonical forced 2D request cannot launch a model, even if its last strip 
       requestedAction: args.action, resolvedAction: 'core:playing', regions: [], candidates: [],
       preferred: '3d', model: { type: 'glb', assetId: 100 }, posterAvailable: true,
     }
-    if (name === 'read_pack_still') return btoa('poster')
+    if (name === 'read_pack_still') return testPng('poster')
     throw new Error()
   })
   view.rerender(<Fairy target="test" packId="mix" appearance="codex" pose="idle" action="picnic:bite"
@@ -289,7 +303,7 @@ it('pins a wardrobe asset across DPR, size and visibility changes and invalidate
     drawImage, clearRect: vi.fn(),
   } as unknown as CanvasRenderingContext2D)
   vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 20, height: 10, close })))
-  invoke.mockResolvedValue(btoa('still'))
+  invoke.mockResolvedValue(testPng('still'))
   const registry = { pack: packAdapter }
   const plan: Plan = {
     posterAvailable: false, idleStillId: null, resolvedAction: 'idle', regions: [],
@@ -381,7 +395,7 @@ it('matches a linked demo variant by weighted roll without passing an asset and 
     resolvedAction: 'playing', regions: [], candidates: [1, 2].map(assetId => ({
       assetId, weight: assetId, kind: 'still', frameCount: 1, hasAudio: false,
     })),
-  } : btoa('still'))
+  } : testPng('still'))
   const pair = (roll: number) => <>
     <Fairy target="home" packId="demo" demoRoll={roll} appearance="codex" pose="happy" action="playing" size={96} />
     <Fairy target="desktop" purpose="desktop" packId="demo" demoRoll={roll} appearance="codex" pose="happy" action="playing" size={140} />
@@ -390,7 +404,7 @@ it('matches a linked demo variant by weighted roll without passing an asset and 
   await advance()
   ui.rerender(pair(.05))
   await advance()
-  expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_still').map(([, q]) => q.assetId)).toEqual([2, 2, 1, 1])
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_still').map(([, q]) => q.assetId)).toEqual([2, 1])
   for (const canvas of ui.container.querySelectorAll('canvas')) expect(getFrame(canvas)?.fallback).toBe('静态图')
 })
 
@@ -407,7 +421,7 @@ it('renders the calibrated desktop handoff from the chosen local strip and freez
         kind: 'strip', assetId, frameCount: 18, fps: 12, perStrip: 6, hasAudio: false, hasPoster: false,
       })),
     }
-    if (cmd === 'read_pack_strip') return { png: btoa('sample'), frames: 6 }
+    if (cmd === 'read_pack_strip') return testPng('sample', 6)
     throw Error('unexpected command')
   })
   const show = (offset: number) => <Fairy purpose="desktop" target="desktop/1"
@@ -436,8 +450,8 @@ it('uses the wearing pet’s duet binding and never reuses stale desktop cuts on
       return { resolvedAction: args.action === 'duet:wave' ? 'core:idle' : 'happy', regions,
         candidates: [{ assetId: 1, kind: 'still', frameCount: 1 }] }
     }
-    if (cmd === 'read_pack_strip') return { png: btoa('part'), frames: 6 }
-    if (cmd === 'read_pack_still') return btoa('still')
+    if (cmd === 'read_pack_strip') return testPng('part', 6)
+    if (cmd === 'read_pack_still') return testPng('still')
     throw Error(cmd)
   })
   const show = (action: string, first: number) => <Fairy purpose="desktop" target="desktop/1"
@@ -462,6 +476,57 @@ it('uses the wearing pet’s duet binding and never reuses stale desktop cuts on
   expect(invoke.mock.calls.filter(([cmd, args]) => cmd === 'resolve_pack_action' && args.action === 'happy')).toHaveLength(2)
 })
 
+it('requests optional drawings only for the moving original and clears them on a generic frame', async () => {
+  const { view } = setup(6)
+  const show = (localPose?: string, still = false) => <Fairy purpose="desktop" target="desktop/1"
+    packId="demo" instanceId="codex" action="idle" localPose={localPose} still={still}
+    appearance="codex" pose="idle" size={120} />
+  const last = () => invoke.mock.calls.filter(([name]) => name === 'resolve_pack_action').at(-1)![1]
+  view.rerender(show('touch:tail'))
+  await advance()
+  expect(last()).toMatchObject({ action: 'idle', localPose: 'touch:tail' })
+  view.rerender(show('touch:ear-left'))
+  await advance()
+  expect(last().localPose).toBe('touch:ear-left')
+  view.rerender(show())
+  await advance()
+  expect(last().localPose).toBeUndefined()
+  view.rerender(show('touch:tail', true))
+  await advance()
+  expect(last().localPose).toBeUndefined()
+})
+
+it('uses only the current touch drawing’s own zones and returns control at its real cut end', async () => {
+  const { view } = setup(6)
+  const ended = vi.fn()
+  const zone = { shape: 'rect', base: 'head', accepts: ['touch'], priority: 5,
+    x: 0, y: 0, width: 1, height: 1 }
+  invoke.mockImplementation(async command => {
+    if (command === 'resolve_pack_action') return {
+      requestedAction: 'art:ear', resolvedAction: 'art:ear', regions, idleStillId: 1,
+      hotspots: [{ ...zone, id: 'wrong', action: 'core:idle' },
+        { ...zone, id: 'ear', action: 'art:ear', firstFrame: 1, lastFrame: 2 }],
+      candidates: [{ kind: 'strip', assetId: 2, frameCount: 6, fps: 10, perStrip: 6,
+        cut: { firstFrame: 0, lastFrame: 3, mode: 'once', markers: [] } }],
+    }
+    if (command === 'read_pack_strip') return testPng('cells', 6)
+    throw Error(command)
+  })
+  view.rerender(<Fairy purpose="desktop" target="desktop/1" packId="demo" instanceId="codex"
+    action="touched" localPose="touch:ear" onPoseEnd={ended} appearance="codex" pose="happy" size={120} />)
+  const hit = () => getFrame(view.container.querySelector('canvas')!)?.hotspotAt?.(.5, .5)?.id
+  await advance()
+  expect(hit()).toBeUndefined()
+  await advance(150)
+  expect(hit()).toBe('ear')
+  await advance(200)
+  expect(hit()).toBeUndefined()
+  expect(ended).not.toHaveBeenCalled()
+  await advance(60)
+  expect(ended).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.some(([cmd]) => cmd === 'read_pack_still')).toBe(false)
+})
+
 it('publishes the active edge strip grip and clears it on a static substitute', async () => {
   const { view } = setup(6)
   view.unmount()
@@ -472,8 +537,8 @@ it('publishes the active edge strip grip and clears it on a static substitute', 
       candidates: [{ kind: 'strip', assetId: 7, frameCount: 6, fps: 12, perStrip: 6,
         cut: { firstFrame: 0, lastFrame: 5, mode: 'hold', markers } }],
     }
-    if (cmd === 'read_pack_strip') return { png: btoa('part'), frames: 6 }
-    if (cmd === 'read_pack_still') return btoa('still')
+    if (cmd === 'read_pack_strip') return testPng('part', 6)
+    if (cmd === 'read_pack_still') return testPng('still')
     throw Error(cmd)
   })
   const show = (still: boolean) => <Fairy purpose="desktop" target="desktop/1" packId="demo" instanceId="codex"
@@ -486,4 +551,17 @@ it('publishes the active edge strip grip and clears it on a static substitute', 
   await advance()
   expect(current()?.media).toBe('静态图')
   expect(current()?.markers).toBeUndefined()
+})
+
+it('loops an 11-frame strip without interpreting the padding as a sixth tail frame', async () => {
+  const { view, paint, reads, released } = setup(11)
+  const atob = vi.spyOn(window, 'atob')
+  await advance(1100)
+  expect(reads).toEqual([0, 1])
+  expect(paint.mock.calls[10]?.slice(1, 5)).toEqual([80, 0, 20, 10])
+  expect(paint.mock.calls[11]?.slice(1, 5)).toEqual([0, 0, 20, 10])
+  expect(atob).not.toHaveBeenCalled()
+  view.unmount()
+  await advance()
+  expect(released.sort()).toEqual([0, 1])
 })

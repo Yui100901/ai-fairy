@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { decode } from '../appearance/pack'
 import { Fairy } from '../appearance/Fairy'
 import { drawFairy } from '../appearance/drawFairy'
 import type { Work } from '../studio/model'
@@ -43,12 +42,18 @@ function portrait(item: Source): IconChoice {
   return { kind: 'portrait', builtin: canvas.toDataURL('image/png').split(',')[1] }
 }
 
+// Installer preview icons are small inline thumbnails in the export DTO.
+async function decodeIcon(png: string) {
+  const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0))
+  return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+}
+
 function FinalIcon({ png }: { png: string }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     let stale = false
     if (!window.createImageBitmap) return
-    void decode(png).then(image => {
+    void decodeIcon(png).then(image => {
       if (!stale) ref.current?.getContext('2d')?.drawImage(image, 0, 0, 88, 88)
       image.close()
     }).catch(() => {})

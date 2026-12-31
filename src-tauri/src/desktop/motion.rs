@@ -552,6 +552,36 @@ mod tests {
     }
 
     #[test]
+    fn manual_position_wins_after_an_ordinary_drag_or_midair_regrab() {
+        let end = Point::new(815, 160);
+        for midair in [false, true] {
+            for intermediate in [0, 10] {
+                let old = Arc::new(Ticket::default());
+                let mut track = Track {
+                    temporary: midair,
+                    issued: midair.then_some(Point::new(578, 129)),
+                    ticket: midair.then(|| old.clone()),
+                    ..Track::default()
+                };
+                track.interact(true, Point::new(578, 129));
+                for i in 1..=intermediate {
+                    assert!(track.may_save(Point::new(578 + i, 129)));
+                }
+                track.interact(false, end);
+                old.finish(Outcome::Completed);
+                if midair {
+                    assert_eq!(old.status(), Outcome::Cancelled);
+                }
+                // Immediate recall, settled debounce and subsequent exit flush.
+                for _ in 0..3 {
+                    assert!(track.may_save(end));
+                    assert_eq!(track.home(), Home::Remember);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn manual_takeover_wins_even_on_exit_before_pointer_release() {
         let a = Point::new(400, 100);
         let b = Point::new(483, 221);

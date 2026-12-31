@@ -8,6 +8,7 @@ import * as calendarClient from '../calendar/client'
 import { reminderTargets, useDiary, useReminders } from '../calendar/runtime'
 import { standard, type Settings } from '../social/model'
 import { FloatingPet } from '../pet/FloatingPet'
+import { useWindowLines } from '../pet/lines'
 import { Workbench } from '../App'
 import { pets } from '../preview/model'
 import { defaults, type Group } from '../profiles/model'
@@ -591,7 +592,7 @@ it('routes the same visible hotspot to independent libraries and ignores a stale
   report.mockImplementation(async(owner,kind,id)=>{
     if (kind!=='pet.head') return
     const libraryId=owner.id===pet.id?library.id:'other'
-    return proposal(id,'head',{libraryId,line:phrase('head',{hotspot:'ear',text:libraryId})})
+    return proposal(id,'head',{action:'idle',textOnly:true,libraryId,line:phrase('head',{hotspot:'ear',text:libraryId})})
   })
   const view = setup({ ...options, pets: [pet, other], open: [pet.id, other.id] })
   const a = pageEnvironment.channel(pet.id, pet.revision)!
@@ -602,7 +603,8 @@ it('routes the same visible hotspot to independent libraries and ignores a stale
     a.postMessage(touched)
     b.postMessage(touched)
   })
-  expect(view.result.current.cues[pet.id]?.message).toBe(library.id)
+  expect(view.result.current.cues[pet.id]).toMatchObject({ message: library.id, action: 'idle' })
+  expect(Channel.sent).toContainEqual(expect.objectContaining({ type: 'show', message: library.id, textOnly: true }))
   expect(view.result.current.cues[other.id]?.message).toBe('other')
   view.rerender({ ...options, pets: [{ ...pet, revision: 9 }], open: [pet.id] })
   await act(async () => a.postMessage({ ...touched, eventId: 'old' }))
@@ -610,4 +612,147 @@ it('routes the same visible hotspot to independent libraries and ignores a stale
   expect(view.result.current.cues[pet.id]).toBeUndefined()
   a.close()
   b.close()
+})
+
+it('keeps the first painted caption with its voice when a second poke is rejected during a slow plan', async () => {
+  Channel.paint = false // The actual window hook confirms the caption.
+  const { pet, setup, line, loadBook } = fixture()
+  const { report, receipt } = nativeScene()
+  const text = '袖口沾了颗星。'
+  const result = (id: string) => proposal(id,'play',{action:'idle',textOnly:true,
+    line:phrase('play',{stage:'body',hotspot:'sleeve',voice:'audio',text})})
+  let release!: () => void
+  let seen = 0
+  report.mockImplementation(async (_pet, kind, id) => {
+    if (kind !== 'pet.interaction') return
+    if (++seen === 1) return new Promise<Plan>(resolve => { release = () => resolve(result(id)) })
+    if (seen === 2 || seen === 4) return
+    return result(id)
+  })
+  const house = setup()
+  const surface = renderHook(() => useWindowLines(pet, true, false))
+  await advance()
+  const poke = () => act(() => surface.result.current.gesture('body', 0, false, 'sleeve'))
+  poke()
+  await advance(100)
+  poke()
+  await advance()
+  expect(seen).toBe(2)
+  expect(line).not.toHaveBeenCalled()
+  await act(async () => release())
+  expect(line).toHaveBeenCalledTimes(1)
+  expect(house.result.current.cues[pet.id]?.message).toBe(text)
+  expect(surface.result.current.cue?.message).toBe(text)
+  await advance(550)
+  poke()
+  await advance()
+  expect(line).toHaveBeenCalledTimes(2)
+  expect(receipt.mock.calls.filter(call=>call[2]==='playing')).toHaveLength(2)
+  poke()
+  await advance()
+  expect(surface.result.current.cue?.message).toBe(text)
+  surface.unmount()
+  await advance()
+  expect(house.result.current.cues[pet.id]).toBeUndefined()
+  expect(receipt.mock.calls.at(-1)?.[2]).toBe('cancelled')
+  expect(loadBook).not.toHaveBeenCalled()
+})
+
+it.each(['head', 'body'] as const)('keeps a native %s reply on rejected repeats and sends each member and hotspot', async kind => {
+  Channel.paint = false
+  const { options, pet, setup, line } = fixture()
+  const {report} = nativeScene()
+  const visual = { ...pet, group: { mode: 'free' as const, copies: [1] } }
+  const scene = kind === 'head' ? 'head' : 'play'
+  // The native test covers the clock boundary. Every pointer fact goes to Rust.
+  const accepted = [true,false,true,false,false,true,false]
+  report.mockImplementation(async (_pet, event, id, detail) => {
+    if (event !== (kind === 'head' ? 'pet.head' : 'pet.interaction') || !accepted.shift()) return
+    return proposal(id,scene,{action:'idle',textOnly:true,member:detail?.member,
+      line:phrase(scene,{stage:kind,hotspot:detail?.hotspot,voice:'audio',text:detail?.hotspot})})
+  })
+  setup({ ...options, pets: [visual] })
+  const surface = renderHook(() => useWindowLines(visual, true, false))
+  await advance()
+  const tap = async (member: number, hotspot='star', shown=member, message=hotspot) => {
+    await act(async () => surface.result.current.gesture(kind, member, false, hotspot))
+    await advance(100)
+    expect(surface.result.current.cue).toMatchObject({ member: shown, message })
+    expect(report.mock.calls.at(-1)?.[3]).toMatchObject({member,hotspot,stage:kind})
+  }
+  await tap(0)
+  await tap(0)
+  expect(line).toHaveBeenCalledTimes(1)
+  await tap(1)
+  await tap(1)
+  expect(line).toHaveBeenCalledTimes(2)
+  await tap(0,'star',1) // Rejected even though another member spoke in between.
+  expect(line).toHaveBeenCalledTimes(2)
+  await tap(0,'ear')
+  await tap(0,'star',0,'ear')
+  expect(line).toHaveBeenCalledTimes(3)
+  expect(accepted).toEqual([])
+})
+
+it('keeps a delayed body caption when a rejected head tap follows on another member', async () => {
+  Channel.paint = false
+  const { options, pet, setup, line } = fixture()
+  const { report, receipt } = nativeScene()
+  const visual = { ...pet, group: { mode: 'free' as const, copies: [1] } }
+  let release!: () => void
+  let heads = 0
+  report.mockImplementation(async (_pet, kind, id) => {
+    if (kind === 'pet.head' && ++heads === 1) {
+      return proposal(id,'head',{action:'idle',textOnly:true,member:0,line:phrase('head',{hotspot:'ear'})})
+    }
+    if (kind === 'pet.interaction') return new Promise<Plan>(resolve => {
+      release = () => resolve(proposal(id,'play',{action:'idle',member:1,
+        line:phrase('play',{stage:'body',hotspot:'star',voice:'audio'})}))
+    })
+  })
+  setup({ ...options, pets: [visual] })
+  const surface = renderHook(() => useWindowLines(visual, true, false))
+  await advance()
+  const tap = (kind: 'head' | 'body', member: number, hotspot: string) =>
+    act(async () => surface.result.current.gesture(kind, member, false, hotspot))
+  await tap('head',0,'ear')
+  await tap('body',1,'star')
+  await tap('head',0,'ear')
+  expect(heads).toBe(2)
+  expect(surface.result.current.cue).toMatchObject({ member: 0, message: 'head 台词' })
+  expect(receipt.mock.calls.map(call=>call[2])).toEqual(['playing'])
+  await act(async () => release())
+  expect(surface.result.current.cue).toMatchObject({ member: 1, message: 'play 台词' })
+  expect(receipt.mock.calls.map(call=>call[2])).toEqual(['playing','cancelled','playing'])
+  expect(line).toHaveBeenCalledTimes(2)
+})
+
+it.each(['head', 'land'] as const)('retires a slow %s plan even if the busy interval ends before it resolves', async scene => {
+  const { pet, options, setup, line } = fixture()
+  const {report,receipt} = nativeScene()
+  let release!: () => void
+  let first = true
+  report.mockImplementation(async (_pet, kind, id) => {
+    if (kind !== 'pet.' + scene) return
+    const next = proposal(id,scene,{line:phrase(scene,{stage:scene,voice:'audio',cooldown:10})})
+    if (!first) return next
+    first = false
+    return new Promise<Plan>(resolve => { release = () => resolve(next) })
+  })
+  const view = setup()
+  const surface = renderHook(() => useWindowLines(pet, true, false))
+  await advance()
+  const touch = () => act(() => surface.result.current.gesture(scene, 0, scene === 'land'))
+  touch()
+  view.rerender({ ...options, busy: true })
+  await advance(60)
+  view.rerender(options)
+  await act(async () => release())
+  expect(receipt.mock.calls.map(call=>call[2])).toEqual(['cancelled'])
+  expect(line).not.toHaveBeenCalled()
+  expect(surface.result.current.cue).toBeUndefined()
+  touch()
+  await advance()
+  expect(line).toHaveBeenCalledTimes(1)
+  expect(surface.result.current.cue?.message).toBe(scene + ' 台词')
 })

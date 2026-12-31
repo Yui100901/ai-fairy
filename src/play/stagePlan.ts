@@ -13,6 +13,7 @@ export interface Point { x: number; y: number }
 export type Media = { kind: 'strip'; asset: Candidate; candidate: number }
   | { kind: 'glb' | 'vrm'; take: ModelTake; model: ModelInfo; candidate: number }
 export interface Cue {
+  stepId: string
   action: ActionId
   atMs: number
   timing: Timing
@@ -21,6 +22,7 @@ export interface Cue {
 export interface Part {
   slot: number
   packId: string
+  catalogRevision?: number
   settings?: ModelSettings
   cues: Cue[]
 }
@@ -115,7 +117,10 @@ export function stagePlan(score: Score, cast: Profile[]): StagePlan {
       const atom = action && score.atoms?.get(action)
       const plan = action && score.plans?.[slot]?.get(action)
       if (!action || !atom || !plan) throw Error('缺少经过预检的角色动作，请重新选择形象。')
-      if (plan.catalogRevision !== undefined) revisions.add(plan.catalogRevision)
+      if (plan.catalogRevision !== undefined) {
+        revisions.add(plan.catalogRevision)
+        part.catalogRevision = plan.catalogRevision
+      }
       const markers = atom.markers.map(m => ({ id: m.id,
         atMs: projectClipMarker(m.atMs, atom.durationMs, 0, step.durationMs) }))
       const timing = { durationMs: step.durationMs, markers }
@@ -129,7 +134,7 @@ export function stagePlan(score: Score, cast: Profile[]): StagePlan {
       const first = part.cues[0]?.media
       if (first && (first.kind !== media.kind || (first.kind !== 'strip' && media.kind !== 'strip'
         && first.take.revision !== media.take.revision))) throw Error('同一演员的形象或模型修订发生变化，请重新预检。')
-      part.cues.push({ atMs: step.atMs, action, timing, media })
+      part.cues.push({ stepId: step.id, atMs: step.atMs, action, timing, media })
     }
     if (!part.cues.length) throw Error('有演员缺少可定位的动作轨道。')
     return part

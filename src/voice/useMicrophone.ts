@@ -4,6 +4,7 @@ import type { PetId } from '../preview/model'
 import { limitSeconds, type Transcript, type Uncertainty, type VoiceApi } from './api'
 
 const errors = {
+  capture: '录音数据不完整，已停止录音，请重试。',
   denied: '麦克风权限被拒绝，请检查系统设置。',
   lost: '麦克风不可用或已断开。',
   empty: '没有听清，请再试一次。',
@@ -30,6 +31,7 @@ interface Task extends Destination {
   hold: Hold
   controller: AbortController
   automatic: boolean
+  capped?: boolean
   start: number
   wallStart: number
   timer: number
@@ -40,7 +42,8 @@ interface Task extends Destination {
 // A sleeping WebView can pause both performance.now() and scheduled callbacks.
 function expiredSince(task: Task, limit: number) {
   const elapsed = Date.now() - task.wallStart
-  return elapsed < 0 || elapsed >= limit || performance.now() - task.start >= limit
+  const monotonic = performance.now() - task.start
+  return !(elapsed >= 0 && elapsed < limit && monotonic >= 0 && monotonic < limit)
 }
 
 export function useMicrophone(
@@ -71,7 +74,7 @@ export function useMicrophone(
   const release = useCallback(async (task: Task, expired = false) => {
     if (current.current !== task || task.phase === 'transcribing') return
     if (!task.finish || document.hidden) return cancel()
-    const timeout = expired || expiredSince(task, limitSeconds * 1000)
+    const expiredAtRelease = expired || expiredSince(task, limitSeconds * 1000)
     task.phase = 'transcribing'
     task.wallStart = Date.now()
     task.start = performance.now()
@@ -94,6 +97,7 @@ export function useMicrophone(
         task.deliver(text, false, uncertain)
         return
       }
+      const timeout = expiredAtRelease || task.capped
       const sent = task.deliver(text, task.automatic && !uncertain && !timeout && navigator.onLine !== false)
       notify(sent ? '已发送给' + task.label
         : (timeout ? '已到 60 秒上限或计时中断，' : '') + '已写入' + task.label + '的草稿。')
@@ -120,8 +124,9 @@ export function useMicrophone(
     try {
       const recording = await api.start(task.request, task.controller.signal, reason => {
         if (current.current !== task) return
-        if (reason === 'limit') void release(task, true)
-        else cancel(undefined, reason)
+        if (reason !== 'limit') return cancel(undefined, reason)
+        task.capped = true
+        void release(task, true)
       })
       if (current.current !== task) return
       if (document.hidden) return cancel()

@@ -15,6 +15,7 @@ export interface SceneFacts {
 export interface NativePlan {
   ticket: {
     single?: {
+      textOnly?: boolean
       action?: string
       line?: Line
       libraryId?: string

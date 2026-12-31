@@ -9,14 +9,17 @@ impl Packs {
         let first = &plan.candidates[0];
         if first.kind == "video" && !first.has_poster {
             if plan.poster_available {
-                return self.still(id, None, main);
+                return self.still(id, None, main).map(|b| STANDARD.encode(b));
             }
             if plan.idle_still_id.is_none() {
                 return Ok(String::new());
             }
-            return self.still(id, plan.idle_still_id, main);
+            return self
+                .still(id, plan.idle_still_id, main)
+                .map(|b| STANDARD.encode(b));
         }
         self.still(id, Some(first.asset_id), main)
+            .map(|b| STANDARD.encode(b))
     }
 }
 
@@ -561,7 +564,10 @@ fn animation_strips_keep_row_order_partial_tail_and_original_fps() {
     assert!(store.strip(id, 0, 0, false).is_err());
     let preview = store.strip(id, 0, 0, true).unwrap().png;
     assert!(!preview.is_empty());
-    assert_eq!(store.still(id, Some(0), true).unwrap(), staged.preview);
+    assert_eq!(
+        STANDARD.encode(store.still(id, Some(0), true).unwrap()),
+        staged.preview
+    );
     let temp = store
         .pending
         .lock()
@@ -582,7 +588,7 @@ fn animation_strips_keep_row_order_partial_tail_and_original_fps() {
         assert_eq!(data["candidates"][0]["fps"], 12.5);
         assert_eq!(data["candidates"][0]["frameCount"], 13);
         assert_eq!(data["regions"][0]["id"], "head");
-        let image = image::load_from_memory(&STANDARD.decode(strip.png).unwrap()).unwrap();
+        let image = image::load_from_memory(&strip.png).unwrap();
         assert_eq!(image.width(), 2 * strip.frames);
         for local in 0..strip.frames {
             values.push(image.get_pixel(local * 2, 0)[0]);
@@ -726,7 +732,7 @@ fn a20_smoke_import_generated_256px_animation() {
             &serde_json::to_value(store.plan(&id, "idle", true).unwrap()).unwrap()["candidates"][0];
         assert_eq!(data["frameCount"], 12);
         assert_eq!(data["fps"].as_f64(), Some(12.));
-        let frame = image::load_from_memory(&STANDARD.decode(chunk.png).unwrap()).unwrap();
+        let frame = image::load_from_memory(&chunk.png).unwrap();
         assert_eq!(frame.dimensions(), (6 * 256, 256));
     }
     store.finish(&id, true).unwrap();

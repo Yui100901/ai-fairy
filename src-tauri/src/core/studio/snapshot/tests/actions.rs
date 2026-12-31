@@ -101,8 +101,26 @@ fn solo_frozen_catalog_keeps_a_custom_only_sheet_lines_and_rules_after_uninstall
     assert_eq!(view["catalog"]["items"], info["catalog"]["items"]);
     assert_eq!(view["libraryId"], info["libraryId"]);
     assert!(content.book(view["libraryId"].as_str().unwrap()).is_ok());
+    let owner = format!("pet-{}", bundle.manifest.release);
+    let pose = Some("touch:ear");
+    assert!(content
+        .window_plan(id, "idle", Some("other"), None, pose)
+        .is_err());
+    assert!(content
+        .window_plan("other", "idle", Some(&owner), None, pose)
+        .is_err());
+    assert_eq!(
+        content.window_plan(id, "idle", None, None, pose).unwrap(),
+        content.plan(id, "idle", None).unwrap()
+    );
     for source in [id, "cafe", "oven"] {
         let plan = content.plan(id, "picnic:bite", Some(source)).unwrap();
+        assert_eq!(
+            content
+                .window_plan(id, "picnic:bite", Some(&owner), Some(source), pose)
+                .unwrap(),
+            plan
+        );
         assert_eq!(plan["resolvedAction"], "picnic:bite");
         assert_eq!(plan["candidates"][0]["cut"]["lastFrame"], 23);
     }

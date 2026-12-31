@@ -7,7 +7,7 @@ import { Review, type MemoryUse } from './memory/Review'
 import { SentimentReview } from './SentimentReview'
 import { destination, TargetNotice, type Destination } from './Target'
 import type { ModelSettings } from './settings/model'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isBuiltin, type Builtin, type PetId } from '../../preview/model'
 import { appNames, petLabel, type Profile } from '../../profiles/model'
 import { Fairy } from '../../appearance/Fairy'
@@ -197,7 +197,7 @@ function Conversation({
   }, [live.warning, stopChat, pet.id])
 
   const thread = practicing ? rehearsal : live
-  const last = thread.turns.at(-1)
+  const last = thread.latest
   const phase = thread.pending ? 'thinking' : !last || last.stopped || thread.boundaries.has(last.id)
     ? 'clear' : last.error ? 'failed' : 'done'
   const [edges] = useState(chatEdges)
@@ -262,7 +262,8 @@ function Thread({
     reviewFor(undefined)
     return thread.reset(clear)
   }
-  const reading = !mic.view && !resetting && turns.some((turn, i) => readable(turn, pending && i === turns.length - 1))
+  const canRead = useMemo(() => turns.some(turn => readable(turn, false)), [turns])
+  const reading = !mic.view && !resetting && canRead
     ? speech.options(pet) : undefined
   const oversize = tooLong(draft)
   const disabled = !!toggle && !demo
@@ -310,7 +311,7 @@ function Thread({
         <button disabled={disabled || resetting || confirm} onClick={() => void reset(false)}>
           新建会话
         </button>
-        <button disabled={resetting || confirm || !turns.length} onClick={() => { mic.cancel(pet.id); setConfirm(true) }}>
+        <button disabled={resetting || confirm || !thread.latest} onClick={() => { mic.cancel(pet.id); setConfirm(true) }}>
           清空本地历史
         </button>
       </div>
@@ -335,7 +336,7 @@ function Thread({
       ) : null}
       {reading?.hint && (reading.available || !speech.chatError) &&
         <div className="chat-notice"><span>{reading.hint}</span></div>}
-      <History pet={pet} turns={turns} boundaries={thread.boundaries} pending={pending}
+      <History pet={pet} turns={turns} boundaries={thread.boundaries} active={thread.active}
         disabled={disabled} retry={canSend ? submit : undefined}
         remember={!!direct && !disabled && !!modelSettings && !modelSettings.preview}
         read={reading?.available ? turn => speech.read(pet, turn, stage.reader(turn.id)) : undefined} />

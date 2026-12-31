@@ -17,6 +17,8 @@ interface Frame {
   expression?: string
   timeline?: number
   sourceId?: string
+  localPose?: string
+  onPoseEnd?: () => void
   round?: number
   still?: boolean
   demoRoll?: number
@@ -96,8 +98,9 @@ function Source({ visual, frame, slot, report }: {
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
-    pose={pose} gaze={frame.gaze} lift={frame.lift} action={action} still={frame.still} demoRoll={frame.demoRoll} demoTime={frame.demoTime}
-    onPaint={painted} onInvalidate={slot.reset} />
+    pose={pose} gaze={frame.gaze} lift={frame.lift} action={action} localPose={frame.localPose}
+    still={frame.still} demoRoll={frame.demoRoll} demoTime={frame.demoTime}
+    onPaint={painted} onInvalidate={slot.reset} onPoseEnd={frame.onPoseEnd} />
 }
 
 // The key follows the player, not its current button. Moving the largest
@@ -108,8 +111,8 @@ export function useGroupFrames(visual: Visual, frames: Frame[], root?: RefObject
   const active = useRef(new Map<string, Channel>())
   const pool = useRef<Channel[]>([])
   const sources = new Map<string, number>()
-  const keys = frames.map(({ action, pose, size, expression, timeline, sourceId, round }, index) => {
-    const key = JSON.stringify([action, pose, expression, timeline, sourceId, round])
+  const keys = frames.map(({ action, pose, size, expression, timeline, sourceId, round, localPose }, index) => {
+    const key = JSON.stringify([action, pose, expression, timeline, sourceId, round, localPose])
     const previous = sources.get(key)
     if (previous === undefined || (!hidden.has(index) &&
         (hidden.has(previous) || frames[previous]!.size < size))) sources.set(key, index)

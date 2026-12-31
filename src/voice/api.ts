@@ -5,7 +5,7 @@ import worklet from './capture.js?url&no-inline'
 
 export const limitSeconds = 60
 const rate = 16_000
-type Interrupt = 'lost' | 'denied' | 'limit' | 'cancelled'
+type Interrupt = 'capture' | 'lost' | 'denied' | 'limit' | 'cancelled'
 
 // The current native engine returns plain text. A source that actually
 // reports uncertainty can require manual selection without invented scores.
@@ -39,7 +39,12 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
     let permission: PermissionStatus | undefined
     let context: AudioContext | undefined
     let processor: AudioWorkletNode | undefined
-    let samples: DataView | undefined
+    const id = request.requestId
+    let samples: Uint8Array<ArrayBuffer> | undefined
+    let seq = 0
+    let tail = false
+    let complete = false
+    let waiting: { resolve(): void; reject(reason: string): void; timer: number; deadline: number } | undefined
     let length = 0
     const lost = () => interrupt('lost')
     let granted = false
@@ -52,20 +57,34 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       else if (permission?.state === 'granted') granted = true
     }
 
-    function stopAudio() {
-      if (processor) {
-        processor.onprocessorerror = null
-        processor.port.onmessage = null
-        processor.port.close()
-        processor.disconnect()
-        processor = undefined
-      }
-      for (const track of stream?.getTracks() ?? []) {
+    function stopDevice() {
+      const tracks = stream?.getTracks() ?? []
+      stream = undefined
+      for (const track of tracks) {
         track.removeEventListener('ended', lost)
         track.removeEventListener('mute', lost)
         track.stop()
       }
-      stream = undefined
+    }
+
+    function closeProcessor() {
+      if (waiting) {
+        window.clearTimeout(waiting.timer)
+        waiting.reject('cancelled')
+        waiting = undefined
+      }
+      if (processor) {
+        const { port } = processor
+        processor.onprocessorerror = null
+        port.onmessage = null
+        port.onmessageerror = null
+        if (!complete) {
+          try { port.postMessage({ kind: 'cancel', id }) } catch { /* port already unavailable */ }
+        }
+        port.close()
+        processor.disconnect()
+        processor = undefined
+      }
       void context?.close().catch(() => {})
       context = undefined
     }
@@ -77,14 +96,68 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       unsubscribe = undefined
       permission?.removeEventListener('change', changed)
       permission = undefined
-      stopAudio()
-      if (samples) new Uint8Array(samples.buffer).fill(0)
+      stopDevice()
+      closeProcessor()
+      samples?.fill(0)
       samples = undefined
       signal.removeEventListener('abort', dispose)
       if (reserved) {
         reserved = false
         void invoke('cancel_voice', { request }).catch(() => {})
       }
+    }
+
+    function incomplete() {
+      if (!samples) return
+      waiting?.reject('capture')
+      interrupt('capture')
+      dispose()
+    }
+
+    // Transfer ownership back after one bounded copy. The stream is valid
+    // only if every sequence number and the final sample count agree.
+    function receive({ data }: MessageEvent) {
+      const pcm = data?.pcm
+      if (!samples || !processor || complete || data?.id !== id || data.seq !== seq) {
+        if (pcm instanceof ArrayBuffer) new Uint8Array(pcm).fill(0)
+        return incomplete()
+      }
+      if (data.kind === 'block' && pcm instanceof ArrayBuffer) {
+        const block = new Uint8Array(pcm)
+        if (!block.length || block.length % 2 || block.length > 2048 || tail || length + block.length > samples.length) {
+          block.fill(0)
+          return incomplete()
+        }
+        samples.set(block, length)
+        length += block.length
+        tail = block.length !== 2048
+        block.fill(0)
+        seq++
+        if (!tail) {
+          try { processor.port.postMessage({ kind: 'recycle', id, seq: data.seq, pcm }, [pcm]) }
+          catch { incomplete() }
+        }
+        return
+      }
+      if (data.kind !== 'done' || data.samples !== length / 2 ||
+          (waiting && performance.now() >= waiting.deadline) ||
+          (!finished && length !== samples.length)) return incomplete()
+      complete = true
+      if (waiting) {
+        window.clearTimeout(waiting.timer)
+        waiting.resolve()
+        waiting = undefined
+      }
+      if (length === samples.length) interrupt('limit')
+    }
+
+    function drain() {
+      return new Promise<void>((resolve, reject) => {
+        const timeout = 1000
+        waiting = { resolve, reject, timer: window.setTimeout(incomplete, timeout), deadline: performance.now() + timeout }
+        try { processor!.port.postMessage({ kind: 'finish', id }) }
+        catch { incomplete() }
+      })
     }
 
     function check() {
@@ -129,21 +202,12 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       await invoke('arm_voice', { request })
       check()
       processor = new AudioWorkletNode(context, 'fairy-mono', {
-        numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
+        processorOptions: { id }, numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
       })
       processor.onprocessorerror = lost
-      samples = new DataView(new ArrayBuffer(rate * 2 * limitSeconds))
-      processor.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
-        if (!samples || finished || length === samples.byteLength) return
-        for (const sample of data) {
-          samples.setInt16(length, Math.max(-32768, Math.min(32767, Math.round(sample * 32768))), true)
-          length += 2
-          if (length >= samples.byteLength) {
-            interrupt('limit')
-            return
-          }
-        }
-      }
+      samples = new Uint8Array(rate * 2 * limitSeconds)
+      processor.port.onmessage = receive
+      processor.port.onmessageerror = incomplete
       context.createMediaStreamSource(stream).connect(processor)
     } catch (error) {
       dispose()
@@ -156,9 +220,13 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
         finished = true
         try {
           check()
-          stopAudio()
+          stopDevice()
+          if (!complete) await drain()
+          check()
+          if (!complete || !samples) throw 'cancelled'
+          closeProcessor()
           if (!length) throw 'empty'
-          const pcm = new Uint8Array(samples.buffer, 0, length)
+          const pcm = samples.subarray(0, length)
           const text = await invoke<string>('transcribe_voice', pcm, {
             headers: { 'x-fairy-id': request.requestId },
           })

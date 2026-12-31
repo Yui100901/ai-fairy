@@ -112,8 +112,10 @@ function replay() {
         login: !args.metadata ? 'unknown' : id === 'codex' ? 'chatgpt' : 'signedIn',
         chat: args.metadata ? chat[id] : 'unverified',
       } satisfies Report
-      case 'send_chat': return new Promise<void>((finish, fail) => {
-        turns.push({ ...args, finish, fail })
+      case 'send_chat': return new Promise((resolve, fail) => {
+        let batches = 0
+        const stream = { onmessage(text: string) { batches++; args.stream.onmessage([text]) } }
+        turns.push({ ...args, stream, finish: () => resolve({ batches, fault: null }), fail })
       })
       case 'cancel_chat': return
       default: throw new Error('Unexpected command ' + command)

@@ -54,6 +54,7 @@ interface Slot {
   hardBlocked?: boolean
   awake?: string
   interaction?: string
+  touch?: { accepted: number }
   phases?: Map<LineStage, number>
   bus?: BroadcastChannel
   turn: number
@@ -120,6 +121,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   function stop(slot: Slot) {
     slot.turn++
     slot.interaction = undefined
+    slot.touch = undefined
     env.cancel(slot.idle)
     dismiss(slot)
     context.speech.stopLine(slot.pet.id)
@@ -153,11 +155,14 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     // A detail can speak during a physical pose without releasing its lock
     // or starting an ambient action. Multiple canvases share one round.
     const specific = signal?.specific
+    // Rust may reject a contact even after a different member or hotspot.
+    // Keep all outstanding touch reads until a newer plan can be displayed.
+    const contact = signal?.hotspot && (signal.stage === 'head' || signal.stage === 'body')
     if (specific && signal.stage && signal.round !== undefined) {
       const phases = slot.phases ??= new Map()
       if (phases.get(signal.stage) === signal.round) return
       phases.set(signal.stage, signal.round)
-      if (signal.stage === 'collision' || slot.cue?.sourceId) stop(slot)
+      if (signal.stage === 'collision' || (!contact && slot.cue?.sourceId)) stop(slot)
     }
     if (!specific && gesture && slot.blocked) {
       slot.blocked = false
@@ -165,16 +170,23 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     }
     if (!specific && slot.blocked) return
     if (!specific && scene === 'idle' && !slot.idleMs) return
-    if (specific) {
+    if (contact) {
+      slot.touch ??= { accepted: 0 }
+      // A body pose soft-locks the window before the plan can arrive.
+      if (specific) slot.interaction ??= event.eventId
+    } else if (specific) {
       ++slot.turn
+      slot.touch = undefined
       slot.interaction = event.eventId
     } else {
       stop(slot)
       schedule(slot)
     }
     const turn = slot.turn
-    const current = () => slot.turn === turn && env.visible() && !context.busy && !slot.hardBlocked &&
-      (specific || !slot.blocked) && env.now() < event.expires
+    const touch = slot.touch
+    const request = touch ? ++serial : 0
+    const current = () => (touch ? slot.touch === touch && request > touch.accepted : slot.turn === turn) &&
+      env.visible() && !context.busy && !slot.hardBlocked && (specific || !slot.blocked) && env.now() < event.expires
     const plan = await planScene(slot.pet,slot.mind,event,{
       scene,member:event.member,stage:signal?.stage,hotspot:signal?.hotspot,
       ...(scene === 'idle' && slot.awake && { awake: slot.awake }),
@@ -205,7 +217,12 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         token=>api.readAudio(token),shown+lineDuration(message),ticket.voice)
       else ticket.voice?.report?.(sequence?.beats.some(b=>b.message) ? 'voice-script':'voice-no-line')
     }}
-    if (specific) {
+    if (touch) {
+      touch.accepted = request
+      ++slot.turn
+      slot.interaction = specific ? event.eventId : undefined
+    }
+    if (specific || touch) {
       dismiss(slot)
       context.speech.stopLine(slot.pet.id)
     }
@@ -216,7 +233,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     slot.cue={message,action:action!,member,round,confirm:true,expires:shown+duration,
       ...(shortcut && {shortcut:shortcut.id}),
       ...(specific && {interactionId:event.eventId,textOnly:true}),
-      ...(signal?.mapped && {textOnly:true}),
+      ...((signal?.mapped || ticket.single?.textOnly) && {textOnly:true}),
       ...(!specific && scene==='land' && gesture && {landingEventId:gesture.eventId})}
     slot.expiry=env.delay(()=>{dismiss(slot,true);schedule(slot)},duration)
     publish()
@@ -326,6 +343,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   }
 
   function configure(next: Playback, bindings: readonly SceneTarget[]) {
+    // Retire outstanding reads on the transition, even before a cue exists.
+    const becameBusy = next.busy && !context?.busy
     context = next
     targets = bindings
     const { api, busy, muted, voiceRevision } = next
@@ -368,7 +387,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         slots.set(id, slot)
         if (visible) connectWindow(slot)
         schedule(slot)
-      } else if (busy && (slot.cue || slot.interaction || slot.mind)) {
+      } else if (becameBusy) {
         stop(slot)
         schedule(slot)
       } else if (slot.reminder && !allowed.has(slot.reminder)) {
@@ -426,6 +445,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       cast.forEach(({ sequence }, index) => {
         const slot = actors[index]!
         slot.reminder = context.reminderTargets ? reminder : undefined
+        slot.interaction = undefined
+        slot.touch = undefined
         slot.turn++
         schedule(slot)
         if (sequence) return playSequence(slot, sequence, 0, start, message, ornament)

@@ -41,3 +41,50 @@ it('emits once per stage and ignores a previous throw, stale revision, expired o
   respond(impact)
   expect(render.result.current.cue).toBeUndefined()
 })
+
+it('keeps body replies pending across hotspots until a newer reply is displayed', () => {
+  const pet = { ...defaults().pets[0]!, group: { mode: 'free' as const, copies: [1] } }
+  const bus = { onmessage: (_event: { data: unknown }) => {}, postMessage: vi.fn(), close: vi.fn() }
+  const env = { ...pageEnvironment, now: () => 100, channel: () => bus as unknown as BroadcastChannel }
+  const { result, rerender } = renderHook((blocked: boolean) => useWindowLines(pet, true, blocked), {
+    initialProps: false,
+    wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
+  })
+  const poke = (member = 0, hotspot = 'sleeve') => {
+    act(() => result.current.gesture('body', member, false, hotspot))
+    return bus.postMessage.mock.calls.at(-1)![0].eventId as string
+  }
+  const reply = (interactionId: string, member = 0, round = 1) => act(() => bus.onmessage({data:{
+    type: 'show', interactionId, member, round, action: 'idle', textOnly: true, confirm: true,
+    message: interactionId, expires: 600,
+  }}))
+  const painted = () => bus.postMessage.mock.calls.filter(([msg]) => msg.type === 'painted')
+  const first = poke()
+  const second = poke()
+  expect(first).not.toBe(second)
+  reply(first, 1)
+  expect(result.current.cue).toBeUndefined()
+  reply(first)
+  expect(result.current.cue?.message).toBe(first)
+  reply(second, 0, 2)
+  reply(first, 0, 3)
+  expect(result.current.cue?.message).toBe(second)
+  expect(painted()).toHaveLength(2)
+  const priorMember = poke()
+  const priorSpot = poke(1)
+  const pending = poke(1, 'tail')
+  reply(priorSpot, 1, 4)
+  expect(result.current.cue?.message).toBe(priorSpot)
+  reply(priorMember, 0, 5)
+  expect(result.current.cue?.message).toBe(priorSpot)
+  expect(painted()).toHaveLength(3)
+  rerender(true)
+  rerender(false)
+  reply(pending, 1)
+  expect(result.current.cue).toBeUndefined()
+  const overflow = poke()
+  for (let i=0; i<32; i++) poke()
+  reply(overflow)
+  expect(result.current.cue).toBeUndefined()
+  expect(painted()).toHaveLength(3)
+})

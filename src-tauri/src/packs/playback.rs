@@ -54,10 +54,23 @@ pub(super) struct Candidate {
     pub has_poster: bool,
 }
 
-#[derive(Serialize)]
-pub struct Strip {
-    pub(super) png: String,
+pub(super) struct Strip {
+    pub(super) png: Vec<u8>,
     pub(super) frames: u32,
+}
+
+impl Strip {
+    /// AFSP v1. Little-endian u16 version, u16 actual frames and u32 PNG length.
+    pub(super) fn packet(self) -> Vec<u8> {
+        // Asset::strip and png already cap the payload at six 1 MiB frames.
+        let mut out = Vec::with_capacity(12 + self.png.len());
+        out.extend_from_slice(b"AFSP");
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&(self.frames as u16).to_le_bytes());
+        out.extend_from_slice(&(self.png.len() as u32).to_le_bytes());
+        out.extend_from_slice(&self.png);
+        out
+    }
 }
 
 fn related(requested: &str) -> &'static [&'static str] {
@@ -175,16 +188,32 @@ impl Info {
             .and_then(Asset::still)
             .or(self.poster.as_deref())
             .or_else(|| self.idle_still().and_then(|id| self.assets[&id].still()));
-        name.map_or_else(|| Ok(String::new()), |name| png(dir, name, 1))
+        name.map_or_else(
+            || Ok(String::new()),
+            |name| png(dir, name, 1).map(|bytes| STANDARD.encode(bytes)),
+        )
     }
 }
 
-fn png(dir: &Path, name: &str, frames: u32) -> Result<String, String> {
+// Combined limit for all windows of this host. Queue only ids, never media.
+// Move the permit into the worker so cancelling the future cannot bypass it.
+pub async fn png_slot() -> Result<tokio::sync::SemaphorePermit<'static>, String> {
+    use tokio::sync::Semaphore;
+    static QUEUE: Semaphore = Semaphore::const_new(64);
+    static READS: Semaphore = Semaphore::const_new(4);
+    let _queued = QUEUE.try_acquire().map_err(|_| super::BUSY)?;
+    READS.acquire().await.map_err(|_| super::BUSY.into())
+}
+
+fn png(dir: &Path, name: &str, frames: u32) -> Result<Vec<u8>, String> {
+    if !(1..=PER_STRIP).contains(&frames) {
+        return Err(BROKEN.into());
+    }
     let data = bytes(&child(dir, name)?, FRAME_BYTES * u64::from(frames))?;
     if !decode::valid_strip(&data, frames) {
         return Err(BROKEN.into());
     }
-    Ok(STANDARD.encode(data))
+    Ok(data)
 }
 
 impl Packs {
@@ -217,12 +246,38 @@ impl Packs {
     pub(super) fn plan(&self, id: &str, action: &str, main: bool) -> Result<Plan, String> {
         self.read(id, main, |info, _| info.plan(action))
     }
+    // A pack id names an immutable installation. Atomic plans also carry a
+    // catalog revision. Never retain the shelf or pending lock across I/O.
+    pub(super) fn bound_png<T>(
+        &self,
+        id: &str,
+        main: bool,
+        revision: Option<u64>,
+        read: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let valid = || {
+            !self.exiting.load(std::sync::atomic::Ordering::Acquire)
+                && revision.is_none_or(|n| self.current_catalog(n))
+        };
+        if !valid() {
+            return Err(BROKEN.into());
+        }
+        let result = read()?;
+        // Recheck publication after a pinned draft is released or an installed
+        // pack is removed. Committing the same immutable draft stays valid.
+        self.read(id, main, |_, _| Ok(()))?;
+        if !valid() {
+            return Err(BROKEN.into());
+        }
+        Ok(result)
+    }
+
     pub(super) fn still(
         &self,
         id: &str,
         asset_id: Option<u16>,
         main: bool,
-    ) -> Result<String, String> {
+    ) -> Result<Vec<u8>, String> {
         self.read(id, main, |info, dir| {
             let name = match asset_id {
                 Some(id) => info.assets.get(&id).and_then(Asset::still),
@@ -328,18 +383,23 @@ fn concurrent_preview_reads_are_independent_and_cancel_revokes_new_reads() {
         let (resume, paused) = channel();
         let packs = &store;
         let first = scope.spawn(move || {
-            packs.read(id, true, |_, dir| {
-                started.send(dir.to_owned()).unwrap();
-                paused.recv().unwrap();
-                png(dir, "asset-0.png", 1)
+            packs.bound_png(id, true, None, || {
+                packs.read(id, true, |_, dir| {
+                    started.send(dir.to_owned()).unwrap();
+                    paused.recv().unwrap();
+                    png(dir, "asset-0.png", 1)
+                })
             })
         });
         let preview_dir = ready.recv().unwrap();
-        assert_eq!(store.still(id, Some(0), true).unwrap(), draft.preview);
+        assert_eq!(
+            STANDARD.encode(store.still(id, Some(0), true).unwrap()),
+            draft.preview
+        );
         store.finish(id, false).unwrap();
         assert!(store.plan(id, "idle", true).is_err());
         resume.send(()).unwrap();
-        assert_eq!(first.join().unwrap().unwrap(), draft.preview);
+        assert!(first.join().unwrap().is_err());
         assert!(!preview_dir.exists());
     });
 }

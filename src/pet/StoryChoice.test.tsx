@@ -161,3 +161,72 @@ it('clears the previous choice immediately while the next session is loading', a
     ticket: { session: 2, segment: 0, round: 1 }, input: { kind: 'answer', id: 'hide' },
   })
 })
+
+it.each(['brief interruption', 'busy on wake', 'outfit change'] as const)(
+  'refuses the first poll when its ticket arrives after interruption (%s)', async reason => {
+    vi.useFakeTimers()
+    let wake = (_session: number) => {}
+    const segment = single().composite.segments[0]!
+    const frame = (session: number, revision: number): StoryFrame => ({
+      ticket: { session, segment: 0, round: 1 }, source: 'picnic', revision, slot: 0, elapsed: 1000, segment,
+    })
+    const old = { ...frame(1, 1), elapsed: null }
+    const revision = reason === 'outfit change' ? 2 : 1
+    let release!: (value: StoryFrame) => void
+    const loading = new Promise<StoryFrame>(resolve => { release = resolve })
+    const poll = vi.fn<StoryApi['poll']>(async (session, message) =>
+      message ? null : session === 1 ? loading : frame(session, revision))
+    const api: StoryApi = { watch: async start => { wake = start; return () => {} }, poll }
+    const root = { current: null }
+    const hook = renderHook(state => useStory(api, state.revision, root, state.busy, false), {
+      initialProps: { revision: 1, busy: reason === 'busy on wake' },
+    })
+    act(() => wake(1))
+    if (reason === 'brief interruption') hook.rerender({ revision, busy: true })
+    await act(async () => vi.advanceTimersByTime(60))
+    hook.rerender({ revision, busy: false })
+    if (reason === 'outfit change') await act(async () => wake(2))
+    else act(() => wake(1)) // A duplicate wake must not erase the interruption.
+    await act(async () => release(old))
+    expect(poll).toHaveBeenLastCalledWith(1, { ticket: old.ticket, input: { kind: 'refuse' } })
+    if (reason !== 'outfit change') {
+      expect(hook.result.current).toEqual({ active: false })
+      await act(async () => vi.advanceTimersByTime(160))
+      expect(poll).toHaveBeenCalledTimes(2)
+      await act(async () => wake(2))
+    }
+    const question = hook.result.current.question!
+    expect(question.key).toBe('2/1')
+    await act(async () => {
+      question.answer('offer')
+      question.answer('hide')
+    })
+    expect(poll).toHaveBeenCalledTimes(4)
+    expect(poll).toHaveBeenLastCalledWith(2, {
+      ticket: frame(2, revision).ticket, input: { kind: 'answer', id: 'offer' },
+    })
+  },
+)
+
+it('does not refuse twice when the pending poll already carried an answer', async () => {
+  vi.useFakeTimers()
+  let wake = (_session: number) => {}
+  const frame: StoryFrame = {
+    ticket: { session: 9, segment: 0, round: 1 }, source: 'picnic', revision: 1, slot: 0, elapsed: 1000,
+    segment: single().composite.segments[0]!,
+  }
+  let release!: (value: StoryFrame) => void
+  const loading = new Promise<StoryFrame>(resolve => { release = resolve })
+  const poll = vi.fn<StoryApi['poll']>(async (_, message) =>
+    !message ? frame : message.input.kind === 'answer' ? loading : null)
+  const api: StoryApi = { watch: async start => { wake = start; return () => {} }, poll }
+  const root = { current: null }
+  const hook = renderHook((blocked: boolean) => useStory(api, 1, root, blocked, false), { initialProps: false })
+  await act(async () => wake(9))
+  act(() => hook.result.current.question!.answer('hide'))
+  hook.rerender(true)
+  hook.rerender(false)
+  await act(async () => release({ ...frame, segment: { ...frame.segment!, choice: undefined } }))
+  expect(hook.result.current).toEqual({ active: false })
+  expect(poll.mock.calls.map(([, message]) => message?.input.kind)).toEqual([undefined, 'answer', 'refuse'])
+})
