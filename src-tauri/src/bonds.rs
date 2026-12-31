@@ -3,6 +3,7 @@
 mod attitude;
 mod growth;
 pub use attitude::{Attitude, Experience, Policy};
+pub(crate) use growth::Simulation;
 pub use growth::{GrowthUpdate, GrowthView, GrowthWrite};
 use rusqlite::{params, Connection, Result};
 use serde::{Deserialize, Serialize};

@@ -224,6 +224,13 @@ impl Bond {
         Some(view)
     }
 
+    /// Seeds a detached synthetic pair only. Never exposed by Book.
+    pub(crate) fn seed_trust(&mut self, owner: &str, other: &str, trust: f64) {
+        let mut attitude = Attitude::new(Event::Paper);
+        attitude.trust = Some(trust);
+        self.directions[usize::from(owner > other)] = Some(Record::Current(attitude));
+    }
+
     pub(crate) fn update_attitudes(
         &mut self,
         clock: Clock,

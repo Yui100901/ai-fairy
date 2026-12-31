@@ -1,5 +1,6 @@
 //! Data-only, versioned psychology recipes. The public document and local
 //! instance settings use different roots of the same embedded schema.
+pub mod replay;
 pub mod scene;
 mod schema;
 pub mod state;
