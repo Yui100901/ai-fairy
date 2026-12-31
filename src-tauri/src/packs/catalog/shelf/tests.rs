@@ -83,7 +83,14 @@ fn read_only_builtin_and_independent_entry_revisions() {
         entries.iter().filter(|s| s.starts_with("social:")).count(),
         15
     );
-    assert_eq!(entries.len(), 41 + 15);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|s| s.starts_with("interaction:"))
+            .count(),
+        14 + 12
+    );
+    assert_eq!(entries.len(), 41 + 15 + 14 + 12);
     assert!(shelf.draft(single("builtin", 1)).is_err());
     assert!(shelf.draft(single("../escape", 1)).is_err());
     let base = shelf.revision();

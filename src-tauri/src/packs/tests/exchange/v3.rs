@@ -282,3 +282,68 @@ fn public_export_is_always_v3_and_keeps_optional_modules_independent() {
         receiver.finish(&preview.info.pack_id, true).unwrap();
     }
 }
+
+#[test]
+fn offline_interaction_kit_roundtrips_without_an_embedded_action_library() {
+    let source = tempdir().unwrap();
+    let root = source.path();
+    let docs: Value = serde_json::from_str(include_str!(
+        "../../../../../src/studio/interactions/fixture.json"
+    ))
+    .unwrap();
+    for (file, data) in docs.as_object().unwrap() {
+        write(root, file, data);
+    }
+    let art = root.join("art");
+    fs::create_dir(&art).unwrap();
+    image(&art.join("idle.png"), 2, 10);
+    image(&art.join("edge-peek-left.png"), 2, 20);
+    RgbaImage::from_fn(14, 4, |x, y| Rgba([x as u8, y as u8, 20, 255]))
+        .save(art.join("land-soft.png"))
+        .unwrap();
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(root, Kind::Folder).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    let dest = tempdir().unwrap();
+    let out = dest.path().join(store.export(&id, dest.path()).unwrap());
+    let manifest = read(&out, "manifest.json");
+    assert_eq!(manifest["schemaVersion"], 3);
+    assert_eq!(manifest["author"], "AI Fairy");
+    assert_eq!(manifest["license"], "CC0");
+    assert!(manifest.get("actionLibrary").is_none());
+    let other = tempdir().unwrap();
+    let receiver = Packs::new(other.path().into());
+    let copy = receiver.stage(&out, Kind::Folder).unwrap().info.pack_id;
+    receiver.finish(&copy, true).unwrap();
+    drop(dest);
+    for (key, start, end, ms) in [("land-soft", 0, 5, 0), ("land-hard", 6, 13, 300)] {
+        let action = format!("interaction:{key}");
+        let plan = receiver
+            .atomic_plan(&copy, &action, false, None, Some("builtin"))
+            .unwrap();
+        assert_eq!(plan.resolved_action, action);
+        let data = serde_json::to_value(plan).unwrap();
+        let cut = &data["candidates"][0]["cut"];
+        assert_eq!(cut["firstFrame"], start);
+        assert_eq!(cut["lastFrame"], end);
+        assert_eq!(cut["markers"][0]["id"], "ground");
+        assert_eq!(cut["markers"][0]["atMs"], ms);
+    }
+    let resolve = |key| {
+        receiver
+            .atomic_plan(&copy, key, false, None, None)
+            .unwrap()
+            .resolved_action
+    };
+    assert_eq!(
+        resolve("interaction:edge-peek-left"),
+        "interaction:edge-peek-left"
+    );
+    assert_eq!(resolve("interaction:edge-peek-right"), "core:idle");
+    let mut invalid = docs["bindings.json"].clone();
+    invalid["interaction:land-hard"][0]["lastFrame"] = json!(14);
+    write(root, "bindings.json", &invalid);
+    let problem = store.stage(root, Kind::Folder).err().unwrap();
+    assert!(problem.contains("interaction:land-hard[0]"), "{problem}");
+}

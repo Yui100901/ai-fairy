@@ -445,6 +445,52 @@ pub fn default_shortcuts() -> impl Iterator<Item = &'static str> {
         .filter_map(|row| row.id.strip_prefix("shortcut:"))
 }
 
+// Only the bundled catalog supplies interaction phases. A pack may bind the
+// stable IDs to media, never register a new event or choose a window target.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Interaction {
+    key: String,
+    name: String,
+    duration_ms: u32,
+    fallback: String,
+    directional: bool,
+}
+
+fn interaction_atoms() -> Vec<Atom> {
+    let rows: Vec<Interaction> = serde_json::from_str(include_str!(
+        "../../../src/appearance/interactionCatalog.json"
+    ))
+    .expect("bundled interaction phases");
+    let mut atoms = Vec::new();
+    for row in rows {
+        let base = Atom {
+            id: format!("interaction:{}", row.key),
+            name: row.name,
+            duration_ms: row.duration_ms,
+            fallback: Some(row.fallback),
+            entries: vec!["demo".into()],
+            tags: vec!["互动".into()],
+            broadcast: false,
+            markers: vec![],
+            capabilities: vec![],
+            required_slots: None,
+        };
+        atoms.push(base.clone());
+        if row.directional {
+            for (side, suffix) in [("left", "左"), ("right", "右")] {
+                atoms.push(Atom {
+                    id: format!("{}-{side}", base.id),
+                    name: format!("{} · {suffix}", base.name),
+                    fallback: Some(base.id.clone()),
+                    ..base.clone()
+                });
+            }
+        }
+    }
+    atoms
+}
+
 /// Both the native scheduler and the detached catalog see the same immutable
 /// build data. Installed libraries never supply encounter timing or movement.
 pub fn builtin() -> &'static Library {
@@ -459,6 +505,7 @@ pub fn builtin() -> &'static Library {
         let encounters: Encounters =
             serde_json::from_str(include_str!("../../../src/social/library.json"))
                 .expect("bundled social scores");
+        base.atoms.extend(interaction_atoms());
         base.composites.extend(encounters.composites);
         validate(base).expect("invalid bundled actions")
     });

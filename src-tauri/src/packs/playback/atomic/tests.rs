@@ -134,3 +134,59 @@ fn canonical_commands_reject_unknown_atoms_and_keep_legacy_fallback_non_recursiv
     assert!(data.get("requestedAction").is_none());
     assert!(data["candidates"][0].get("cut").is_none());
 }
+
+#[test]
+fn interaction_directions_fall_back_without_mirroring_or_losing_overrides() {
+    let mut info = fixture();
+    let library = actions::builtin();
+    let mut sample = crop(0);
+    sample.markers = serde_json::from_value(json!([
+        {"id":"left-hand","atMs":10,"x":0.25,"y":0.1},
+        {"id":"right-hand","atMs":20,"x":0.75,"y":0.1}
+    ]))
+    .unwrap();
+    for atom in library
+        .atoms
+        .iter()
+        .filter(|a| a.id.starts_with("interaction:"))
+    {
+        let id = atom.id.as_str();
+        let plan = info
+            .atomic(id, Some(library), |_| Ok([None, None]))
+            .unwrap();
+        assert_ne!(plan.resolved_action, id);
+        assert!(plan.reason.is_some());
+        assert!(!plan.candidates.is_empty());
+        let direct = info
+            .atomic(id, Some(library), |key| {
+                Ok([None, (key == id).then(|| Some(vec![sample.clone()]))])
+            })
+            .unwrap();
+        assert_eq!(direct.resolved_action, id);
+        let skipped = info
+            .atomic(id, Some(library), |key| {
+                Ok([
+                    (key == id).then_some(None),
+                    Some(Some(vec![sample.clone()])),
+                ])
+            })
+            .unwrap();
+        assert_eq!(Some(&skipped.resolved_action), atom.fallback.as_ref());
+    }
+    let pack = info.action_pack.as_mut().unwrap();
+    pack.bindings
+        .insert("interaction:edge-hide-left".into(), vec![crop(0)]);
+    pack.bindings
+        .insert("interaction:ledge-hang".into(), vec![crop(0)]);
+    let resolve = |key| {
+        info.atomic(key, Some(library), |_| Ok([None, None]))
+            .unwrap()
+    };
+    assert_eq!(
+        resolve("interaction:edge-hide-right").resolved_action,
+        "core:idle"
+    );
+    let hanging = resolve("interaction:ledge-hang");
+    assert_eq!(hanging.resolved_action, "core:idle");
+    assert!(hanging.reason.unwrap().contains("双手接点"));
+}

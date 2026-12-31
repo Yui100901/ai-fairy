@@ -6,6 +6,18 @@
 
 原生和浏览器共同读取[基础动作](../src/appearance/builtinActions.json)与[相遇场景](../src/social/library.json)。基础动作包括 15 个通用动作和 26 个双宠片段。15 个相遇场景使用这些原子编排组合。浏览器只提供离线预演。桌面程序通过 `queryCatalog` 读取当前快照，支持按来源、动作、入口、标签、人数和事件筛选。列表查询不解码模型、音频或图片。`readLibrary` 返回当前可以运行的定义，已补齐依赖。发布、回滚或卸载后，订阅 `onCatalogChanged` 的窗口重新查询，卸载时按 `removed` 来源取消会话。
 
+## 互动阶段与角色映射
+
+[互动清单](../src/appearance/interactionCatalog.json)由前端与原生共同读取。内置库修订 3 增加 14 个 `interaction:*` 原子，保留已有 `core:*` 与 `duet:*`。每个阶段的起止条件由宿主判断。建议帧数和帧率仅用于创作，不能据此推断窗口碰撞或落地。绑定文件沿用 v3 的 `actionBindings`，无需复制内置动作库，也不会授予桌面移动权限。
+
+| 模块 | 阶段 | 方向与接点 |
+| --- | --- | --- |
+| 屏边 | edge-hide、edge-peek、edge-show | 按屏幕所在侧选图，角色朝屏内，使用头部热区保护脸部 |
+| 腾空与落地 | airborne、falling、collision、land-soft、land-hard、dizzy | 同一帧表可以给轻落和重落选不同帧段，触地用 ground 标记 |
+| 窗沿 | ledge-sit、ledge-walk、ledge-jump、ledge-climb、ledge-hang | 走、跳、攀按运动方向取图。悬挂须有可定位的 left-hand 和 right-hand 接点，缺失时跳过 |
+
+六个有方向的动作另有 12 个方向键。例如左侧按 `interaction:edge-peek-left` → `interaction:edge-peek` → `core:idle` 查找，绝不自动翻用右侧图。每一层分别按本只覆盖、作品映射、角色包绑定选择。跳过直接映射时继续检查下一个动作。静图可作姿态，不能提供精确接点。旧作品依然可以使用已有素材。
+
 ## 在工作台制作点心小剧场
 
 在桌面版打开「精灵工作台 → 动作库」。已安装的角色包和内置定义可以浏览、搜索、试演。选「复制为自定义」会重新分配动作 ID 并同步更新库内引用。「继续编辑」保留已发布本机库的 ID。重命名不会改变引用。

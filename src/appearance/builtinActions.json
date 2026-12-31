@@ -1,5 +1,5 @@
 {
-  "format": "ai-fairy-actions", "version": 1, "id": "builtin", "revision": 2,
+  "format": "ai-fairy-actions", "version": 1, "id": "builtin", "revision": 3,
   "atoms": [
     {"id":"core:idle","name":"待机","tags":["基础"],"entries":["demo","shortcut","rule"],"broadcast":true,"durationMs":1200,"markers":[]},
     {"id":"core:happy","name":"开心","tags":["基础"],"entries":["demo","shortcut","rule"],"broadcast":true,"durationMs":1200,"markers":[]},
