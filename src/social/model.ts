@@ -3,7 +3,7 @@ import type { RenderFrame } from '../appearance/frame'
 
 export type Mode = 'off' | 'quiet' | 'daily' | 'lively'
 export interface Preferences {
-  perch?: boolean; followEdge?: boolean; leap?: boolean; climb?: boolean
+  perch?: boolean; followEdge?: boolean; walkEdge?: boolean; leap?: boolean; climb?: boolean
   catch?: boolean; returnThrow?: boolean; rescue?: boolean
   gravity?: boolean; physics?: import('./physics').Physics
   paused: boolean; fixed: boolean; initiate: boolean; respond: boolean

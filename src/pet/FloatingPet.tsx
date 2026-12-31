@@ -181,7 +181,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const resting = !!life.support && !dock.active && !story.active && !custom && !cue && !live && !line && kind === 'idle' && !life.ledge
   const seated = resting && life.support?.pose === 'sit' && life.support.anchor < 1
-  usePerchAlignment(root, resting ? life.baseline : undefined, members[0]!.size, seated)
+  const strideHint = usePerchAlignment(root, resting || life.stride ? life.baseline : undefined,
+    members[0]!.size, seated, life.stride, mapped)
   const edge = useEdgeStage(mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
   usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
@@ -583,7 +584,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || scene?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
-            attention.escape?.struggling ? '扭一扭，想溜走…' : perchHint(life.target) || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
+            attention.escape?.struggling ? '扭一扭，想溜走…' : perchHint(life.target) || strideHint ||
+            (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
       {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} label={displayName} show={hovered && !menu && !occupied && !failed} />}
       {question && <StoryChoice key={question.key} question={question} />}

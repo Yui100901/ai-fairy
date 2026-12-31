@@ -6,12 +6,13 @@ import type { Visual } from '../profiles/model'
 import { bodyBox } from './model'
 
 export type Edge = 'top' | 'bottom'
-export type PerchAction = 'sit' | 'stand' | 'leave'
+export type PerchAction = 'sit' | 'stand' | 'leave' | 'left' | 'right' | 'stop'
 export interface Support {
   edge: Edge
   pose: 'sit' | 'stand'
   anchor: number
   blocked?: boolean
+  walkBlocked?: boolean
 }
 export const seat = 'interaction:ledge-sit'
 export const seatedRatio = .72
@@ -43,4 +44,14 @@ export function seatChoice(visual: Visual, plan?: Plan) {
 export function perchHint(target?: Edge | 'none') {
   return target === 'top' ? '轻放到窗口上沿' : target === 'bottom' ? '轻放到窗口下沿' :
     target === 'none' ? '附近没有可用窗沿' : ''
+}
+
+export function walkingHint(direction: 'left' | 'right', mapped: boolean, frame?: RenderFrame) {
+  const label = direction === 'left' ? '← 左行' : '右行 →'
+  const shown = frame?.interaction
+  const action = 'interaction:ledge-walk-' + direction
+  if (!mapped) return label + ' · 通用动作'
+  if (!shown || frame.placeholder || shown.request !== action) return label
+  if (shown.media.includes('静态')) return label + ' · 静态替代'
+  return shown.selected === action ? label : label + ' · 通用步态'
 }

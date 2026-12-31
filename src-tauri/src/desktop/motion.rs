@@ -47,6 +47,7 @@ pub(crate) enum Outcome {
 /// Presentation only. Keep the actual window, trajectory, and position native.
 #[derive(Clone, Copy, serde::Serialize)]
 pub(crate) struct LedgeCue {
+    pub(super) walk: bool,
     climb: bool,
     side: Option<&'static str>,
 }
@@ -56,7 +57,8 @@ impl LedgeCue {
         let Kind::Perch(p) = kind else {
             return None;
         };
-        (p.jump || p.climb).then_some(Self {
+        (p.jump || p.climb || p.walking()).then_some(Self {
+            walk: p.walking(),
             climb: p.climb,
             side: if p.point.0 < 0. {
                 Some("left")
