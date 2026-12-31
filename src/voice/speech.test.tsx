@@ -192,13 +192,121 @@ it.each(['ttsAuth', 'ttsRateLimit', 'not-safe-to-display', 'decode'])('keeps the
     result.current.read(remotePet, turn)
     result.current.read(localPet, turn)
   })
-  expect(result.current.chatError).toMatch(/认证失败|已限流|合成失败|无法解码/)
+  expect(result.current.chatError(remotePet.id)).toMatch(/认证失败|已限流|合成失败|无法解码/)
+  expect(result.current.chatError(localPet.id)).toBe('')
   expect(result.current.previewError).toBe('')
-  expect(result.current.error).not.toMatch(/private|not-safe-to-display/)
+  expect(result.current.chatError(remotePet.id)).not.toMatch(/private|not-safe-to-display/)
   expect(contexts[0]!.close).toHaveBeenCalledOnce()
   expect(api.cancel).not.toHaveBeenCalled()
   expect(api.synthesize).toHaveBeenCalledOnce()
   expect(speak).toHaveBeenCalledOnce()
+})
+
+it('keeps a failed read with its original even when a namesake has reading switched off', async () => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  })
+  const { api } = audio()
+  api.synthesize.mockRejectedValueOnce('ttsAuth')
+  const chat: ChatApi = {
+    async send(_, _text, delta) { delta(turn.reply) },
+    async reset() {}, async cancel() {},
+  }
+  const other = { ...localPet, name: remotePet.name, appearance: remotePet.appearance, tts: { disabled: true } }
+  function Cabin({ pet, roster }: { pet: Profile; roster: Profile[] }) {
+    const speech = useSpeech(true, config, roster, api)
+    return <ChatPanel api={chat} pets={roster} speech={speech} enabled={{ codex: true, antigravity: true }}
+      onClose={vi.fn()} focus={{ petId: pet.id, serial: 1 }} />
+  }
+  async function send() {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: turn.prompt } })
+    await act(async () => { fireEvent.click(screen.getByText('发送')) })
+  }
+  const roster = [other, remotePet]
+  const { rerender } = render(<Cabin roster={roster} pet={other} />)
+  await send()
+  expect(screen.getByText('已关闭本只精灵的朗读')).toBeTruthy()
+  rerender(<Cabin roster={roster} pet={remotePet} />)
+  await send()
+  await act(async () => { fireEvent.click(screen.getByText('朗读')) })
+  expect(screen.getByText(/语音认证失败/)).toBeTruthy()
+  rerender(<Cabin roster={[remotePet, other]} pet={other} />)
+  expect(screen.queryByText(/语音认证失败/)).toBeNull()
+  expect(screen.getByText('已关闭本只精灵的朗读')).toBeTruthy()
+  expect(screen.queryByText('朗读')).toBeNull()
+  rerender(<Cabin roster={roster} pet={remotePet} />)
+  expect(screen.getByText(/语音认证失败/)).toBeTruthy()
+  const muted = { ...remotePet, tts: { disabled: true } }
+  rerender(<Cabin roster={[other, muted]} pet={muted} />)
+  expect(screen.queryByText(/语音认证失败/)).toBeNull()
+  expect(screen.getByText('已关闭本只精灵的朗读')).toBeTruthy()
+  rerender(<Cabin roster={roster} pet={remotePet} />)
+  expect(screen.queryByText(/语音认证失败/)).toBeNull()
+  expect(api.synthesize).toHaveBeenCalledOnce()
+})
+
+it('keeps failed replies and auditions independent through retry, cancellation and reordering', async () => {
+  const { api } = audio()
+  const twin = { ...remotePet, id: localPet.id }
+  const { result, rerender } = renderHook((roster: Profile[]) => useSpeech(true, config, roster, api),
+    { initialProps: [remotePet, twin] })
+  api.synthesize.mockRejectedValueOnce('ttsAuth').mockRejectedValueOnce('ttsRateLimit').mockRejectedValueOnce('ttsAudio')
+  await act(async () => {
+    result.current.read(remotePet, turn)
+    result.current.read(twin, turn)
+    result.current.preview(preview)
+  })
+  rerender([twin, remotePet])
+  expect(result.current.chatError(remotePet.id)).toContain('认证失败')
+  expect(result.current.chatError(twin.id)).toContain('限流')
+  expect(result.current.previewError).toContain('无法解码')
+  await act(async () => result.current.read(remotePet, turn))
+  expect(result.current.chatError(remotePet.id)).toBe('')
+  expect(result.current.chatError(twin.id)).toContain('限流')
+  expect(result.current.previewError).toContain('无法解码')
+  act(() => result.current.stopPreview())
+  expect(result.current.previewError).toBe('')
+  expect(result.current.chatError(twin.id)).toContain('限流')
+  act(() => result.current.stopChat(twin.id))
+  expect(result.current.chatError(twin.id)).toBe('')
+  expect(result.current.speaking).toBe(remotePet.id)
+  expect(api.synthesize).toHaveBeenCalledTimes(4)
+})
+
+it.each(['revision', 'revoke', 'delete', 'cancel'])('drops old failure callbacks after %s', async change => {
+  const { api, decode } = audio()
+  const owner = { ...remotePet, chat: { mode: 'inherit' as const, serviceId: null, generation: 2,
+    model: null, authorized: true, personaRevision: 4, memoryRevision: 2 } }
+  const initial = { settings: config, roster: [owner, localPet] }
+  const { result, rerender } = renderHook(({ settings, roster }) => useSpeech(true, settings, roster, api),
+    { initialProps: initial })
+  const invalidate = () => {
+    if (change === 'cancel') return act(() => result.current.stopChat(owner.id))
+    const changed = structuredClone(initial)
+    if (change === 'revision') changed.settings.services[1]!.revision++
+    if (change === 'revoke') changed.roster[0] = { ...owner, chat: { ...owner.chat, authorized: false } }
+    if (change === 'delete') changed.roster.shift()
+    rerender(changed)
+  }
+  api.synthesize.mockRejectedValueOnce('ttsAuth')
+  await act(async () => result.current.read(owner, turn))
+  rerender({ settings: { ...config, revision: config.revision + 1 }, roster: initial.roster })
+  expect(result.current.chatError(owner.id)).toContain('认证失败')
+  invalidate()
+  rerender(initial)
+  expect(result.current.chatError(owner.id)).toBe('')
+  let reject!: (message: string) => void
+  api.synthesize.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+  act(() => result.current.read(owner, turn))
+  invalidate()
+  rerender(initial)
+  await act(async () => reject('ttsRateLimit'))
+  expect(api.cancel).toHaveBeenCalledExactlyOnceWith(api.synthesize.mock.calls[1]![0].requestId)
+  expect(result.current.chatError(owner.id)).toBe('')
+  expect(result.current.chatError(localPet.id)).toBe('')
+  expect(decode).not.toHaveBeenCalled()
+  expect(JSON.stringify(result.current)).not.toMatch(/private-ref|voice\.example|这次的回复/)
 })
 
 it('times out a stuck synthesis and never retries it', async () => {
@@ -211,7 +319,7 @@ it('times out a stuck synthesis and never retries it', async () => {
     result.current.read(localPet, turn)
     vi.advanceTimersByTime(90_000)
   })
-  expect(result.current.error).toContain('超时')
+  expect(result.current.chatError(remotePet.id)).toContain('超时')
   expect(api.cancel).toHaveBeenCalledOnce()
   expect(api.synthesize).toHaveBeenCalledOnce()
   expect(speak).toHaveBeenCalledOnce()
@@ -412,7 +520,8 @@ it('rejects invalid inline text, and never replays after takeover, expiry or wit
   expect(cancel).toHaveBeenCalledTimes(3)
   expect(speak).toHaveBeenCalledTimes(3)
   expect(api.synthesize).not.toHaveBeenCalled()
-  expect(result.current).toMatchObject({ phase: 'idle', waiting: 0, error: '' })
+  expect(result.current).toMatchObject({ phase: 'idle', waiting: 0, previewError: '' })
+  expect(result.current.chatError(localPet.id)).toBe('')
 })
 
 it.each(['silent', 'no audio', 'read failure', 'decode failure', 'no grant', 'legacy'] as const)(
@@ -539,7 +648,7 @@ it('gives a saved work voice choice precedence and selects one playable source b
   await play({ ...sentence, voice: 'preferAudio', audio: undefined })
   expect(api.synthesize).toHaveBeenCalledOnce()
   expect(load).toHaveBeenCalledTimes(2)
-  expect(result.current.chatError).toBe('')
+  expect(result.current.chatError(remotePet.id)).toBe('')
   expect(result.current.phase).toBe('idle')
   act(() => result.current.line(localPet, libraryId, sentence, load))
   expect(speak).toHaveBeenCalledOnce()
