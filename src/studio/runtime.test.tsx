@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react'
+import { setFrame } from '../appearance/frame'
+import { hotspotAt, type Hotspot } from '../appearance/hotspots'
+import { localDeadlineCases } from '../../tests/support/localDeadline'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { demoAction, openDemo } from '../../tests/demoHelpers'
@@ -9,6 +12,7 @@ import { reminderTargets, useDiary, useReminders } from '../calendar/runtime'
 import { standard, type Settings } from '../social/model'
 import { FloatingPet } from '../pet/FloatingPet'
 import { useWindowLines } from '../pet/lines'
+import { useWindowReaction } from '../pet/reactions'
 import { Workbench } from '../App'
 import { pets } from '../preview/model'
 import { defaults, type Group } from '../profiles/model'
@@ -508,12 +512,13 @@ it('uses the floating owner visibility, deduplicates delivery and releases the l
   })
   await advance()
   expect(line).toHaveBeenCalledOnce()
-  const head = { type: 'gesture', scene: 'head', member: 0, eventId: 'event-1' }
+  const head = { type: 'gesture', scene: 'head', stage: 'head', member: 0, eventId: 'event-1',
+    at: env.now(), expires: env.now() + 3000 }
   await act(async () => window.postMessage(head))
   await act(async () => window.postMessage(head))
   await act(async () => window.postMessage({ ...head, member: 1 }))
   await act(async () => window.postMessage({ ...head, eventId: 'expired', at: env.now() - 4000, expires: env.now() - 1000 }))
-  await act(async () => window.postMessage({ ...head, eventId: 'future', at: env.now() + 10 }))
+  await act(async () => window.postMessage({ ...head, eventId: 'future', at: env.now() + 17 }))
   expect(line).toHaveBeenCalledTimes(2)
   visible = false
   act(() => listeners.forEach(fn => fn()))
@@ -597,7 +602,8 @@ it('routes the same visible hotspot to independent libraries and ignores a stale
   const view = setup({ ...options, pets: [pet, other], open: [pet.id, other.id] })
   const a = pageEnvironment.channel(pet.id, pet.revision)!
   const b = pageEnvironment.channel(other.id, other.revision)!
-  const touched = { type: 'gesture', scene: 'head', stage: 'head', hotspot: 'ear', member: 0, eventId: 'tap' }
+  const touched = { type: 'gesture', scene: 'head', stage: 'head', hotspot: 'ear', member: 0, eventId: 'tap',
+    at: Date.now() + 4, expires: Date.now() + 3004 }
   await advance()
   await act(async () => {
     a.postMessage(touched)
@@ -613,6 +619,181 @@ it('routes the same visible hotspot to independent libraries and ignores a stale
   a.close()
   b.close()
 })
+
+for (const [kind, scene, event, ttl] of [
+  ['head', 'head', 'pet.head', 3000], ['body', 'play', 'pet.interaction', 1200],
+] as const) {
+  const spot: Hotspot = { id: kind === 'head' ? 'ear' : 'tail', base: kind, action: 'core:idle',
+    x: .3, y: kind === 'head' ? .2 : .7, width: .3, height: .2, firstFrame: 1, lastFrame: 1,
+    shape: 'rect', accepts: ['touch'], priority: 1 }
+  const selected = (id: string) => proposal(id, scene, { action: 'idle', textOnly: true, member: 0,
+    line: phrase(scene, { stage: kind, hotspot: spot.id, voice: 'audio', text: '一颗星' }) })
+  async function receiver() {
+    Channel.paint = false // Only a committed window caption may acknowledge the proposal.
+    const { pet, line, options } = fixture()
+    const { mind, report, receipt } = nativeScene(0)
+    const dispatch = vi.spyOn(window, 'dispatchEvent')
+    const results = () => dispatch.mock.calls.flatMap(([entry]) => entry.type === 'ai-fairy:touch-check'
+      ? [(entry as CustomEvent<{ serial: number; result: string; offsetMs?: number }>).detail] : [])
+    const target = { pet, mind, open: true, blocked: false, libraryId: library.id }
+    const speech = { phase: 'idle' as const, line, stopLine: vi.fn() }
+    const house = renderHook(({ busy, muted }) => useSingleScene({
+      api: options.api, speech, muted, busy, voiceRevision: 1,
+    }, target), { initialProps: { busy: false, muted: false } })
+    report.mockImplementation(async (_, name, id, detail) =>
+      name === event && detail?.hotspot === spot.id && detail.stage === kind ? selected(id) : undefined)
+    await advance()
+    report.mockClear()
+    return { pet, report, line, receipt, house, results }
+  }
+
+  it.each(localDeadlineCases)(kind + ' pointer-to-paint at sender offset %i ms', async (delta, accepted) => {
+    const { pet, report, line, receipt, results } = await receiver()
+    const host = { list: vi.fn(), show: vi.fn(), watch: vi.fn(), drag: vi.fn(),
+      profiles: { list: vi.fn(), update: vi.fn(), recover: vi.fn(),
+        visual: async () => pet, watch: async () => () => {} } }
+    const windowEnv = { ...pageEnvironment, now: () => Date.now() + delta }
+    const view = render(<RuntimeEnvironment.Provider value={windowEnv}>
+      <FloatingPet pet={pets[0]} host={host} />
+    </RuntimeEnvironment.Provider>)
+    await advance()
+    const button = view.container.querySelector<HTMLButtonElement>('[data-member="0"]')!
+    const canvas = button.querySelector('canvas')!
+    Object.defineProperties(button, { clientWidth: { value: 100 }, clientHeight: { value: 100 } })
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
+    const pixels = new Uint8ClampedArray(10 * 4).fill(255, 4 * 4)
+    const paint = (frame: number) => setFrame(canvas, {
+      aspect: 1, regions: [], rect: { x: 0, y: 0, width: 1, height: 1 },
+      hotspotAt: (x, y) => hotspotAt([spot], x, y, 'core:idle', frame),
+      alphaAt: x => x < .4 ? 0 : 255, mask: () => ({ width: 10, height: 1, data: pixels }), copyTo() {},
+    })
+    const tap = (clientX: number, end = 1) => {
+      paint(1)
+      const mouse = { pointerType: 'mouse', pointerId: 1, button: 0, isPrimary: true, detail: 1,
+        clientX, clientY: kind === 'head' ? 30 : 80 }
+      fireEvent.pointerDown(button, { ...mouse, buttons: 1 })
+      paint(end)
+      fireEvent.pointerUp(button, mouse)
+      fireEvent.click(button, mouse)
+    }
+    tap(35)
+    tap(45, 2)
+    await advance()
+    expect(report, 'transparent hole or changed hotspot').not.toHaveBeenCalled()
+    expect(results().map(e => e.result)).toEqual(['miss', 'miss'])
+    tap(45)
+    await advance()
+    const messages = (type: string) => Channel.sent.filter(m => (m as { type: string }).type === type)
+    const incoming = messages(kind === 'head' ? 'gesture' : 'interaction')
+    expect(incoming).toHaveLength(1)
+    expect(incoming[0]).toMatchObject({ at: Date.now() + delta, expires: Date.now() + delta + ttl,
+      hotspot: spot.id, stage: kind, member: 0 })
+    const count = accepted ? 1 : 0
+    expect(report).toHaveBeenCalledTimes(count)
+    expect(messages('show')).toHaveLength(count)
+    expect(messages('painted')).toHaveLength(count)
+    expect(receipt.mock.calls.map(c => c[2])).toEqual(accepted ? ['playing'] : [])
+    expect(line).toHaveBeenCalledTimes(count)
+    const [, , sent, ...house] = results()
+    expect(sent).toEqual({ serial: expect.any(Number), result: 'sent', offsetMs: undefined })
+    expect(house).toEqual((accepted ? ['received', 'shown', 'painted'] : ['future'])
+      .map(result => ({ serial: sent!.serial, result, offsetMs: delta })))
+    if (accepted) {
+      expect(report.mock.calls[0]?.[2]).toBe((incoming[0] as { eventId: string }).eventId)
+      expect(within(view.container).getByRole('status').textContent).toBe('一颗星')
+    }
+  })
+
+  it(kind + ' refuses missing clocks, other members, duplicates and late paints without a second decision', async () => {
+    const { pet, report, receipt, line, house, results } = await receiver()
+    const bus = pageEnvironment.channel(pet.id, pet.revision)!
+    const at = Date.now() + 4
+    const data = { type: kind === 'head' ? 'gesture' : 'interaction', stage: kind,
+      ...(kind === 'head' ? { scene } : { round: 1 }), hotspot: spot.id, member: 0,
+      eventId: 'once', at, expires: at + ttl }
+    await act(async () => {
+      for (const patch of [{ at: undefined }, { expires: undefined }, { revision: pet.revision - 1 },
+        { source: 'house' }, { phase: 'renew' }, { member: 1 }, { hotspot: 'bad key' },
+        { expires: at + ttl + 1 }, { at: Date.now() - ttl, expires: Date.now() }]) {
+        bus.postMessage({ ...data, ...patch })
+      }
+    })
+    expect(report).not.toHaveBeenCalled()
+    await act(async () => { bus.postMessage(data); bus.postMessage(data) })
+    expect(report).toHaveBeenCalledTimes(1)
+    const cue = house.result.current.cue!
+    expect(cue.message).toBe('一颗星')
+    expect(results().map(entry => entry.result)).toContain('duplicate')
+    await advance(ttl)
+    expect(house.result.current.cue).toBeUndefined()
+    const shown = Channel.sent.find(m => (m as { type: string }).type === 'show') as { round: number }
+    await act(async () => bus.postMessage({ type: 'painted', round: shown.round, action: 'idle' }))
+    expect(receipt.mock.calls.map(c => c[2])).toEqual(['cancelled'])
+    expect(line).not.toHaveBeenCalled()
+    house.rerender({ busy: false, muted: true })
+    await act(async () => bus.postMessage({ ...data, at: Date.now(), expires: Date.now() + ttl, eventId: 'muted', round: 2 }))
+    expect(report).toHaveBeenCalledTimes(1)
+    bus.close()
+  })
+
+  it(kind + ' rejects a late selection, a short work interruption and a reply for a different member', async () => {
+    const { pet, report, line, receipt, results } = await receiver()
+    const env = { ...pageEnvironment, now: () => Date.now() + 16 }
+    const surface = renderHook(() => {
+      const work = useWindowReaction(pet, false)
+      return useWindowLines(pet, true, !!work)
+    }, { wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider> })
+    const tap = () => act(async () => surface.result.current.gesture(kind, 0, false, spot.id))
+    const work = new BroadcastChannel('ai-fairy:reactions:v1')
+    const update = (action: string) => act(() => work.postMessage({ id: pet.id, revision: pet.revision, action }))
+    for (const cause of ['expired', 'work', 'member']) {
+      let resolve!: () => void
+      report.mockImplementationOnce(async (_, __, id) => new Promise(done => {
+        const choice = selected(id)
+        if (cause === 'member') choice.single!.member = 1
+        resolve = () => done(choice)
+      }))
+      await tap()
+      if (cause === 'expired') await advance(ttl)
+      if (cause === 'work') {
+        update('work-thinking')
+        await advance(60)
+        update('clear')
+      }
+      await act(async () => resolve())
+      expect(surface.result.current.cue).toBeUndefined()
+    }
+    work.close()
+    expect(results().map(e => e.result)).toEqual(['sent', 'received', 'expired',
+      'sent', 'received', 'cancelled', 'sent', 'received', 'cancelled'])
+    expect(receipt.mock.calls.map(c => c[2])).toEqual(['cancelled', 'cancelled', 'cancelled'])
+    expect(line).not.toHaveBeenCalled()
+  })
+
+  it(kind + ' cancels a slow native selection at the adjusted deadline and never clears the next caption', async () => {
+    const { pet, report, line, receipt, results } = await receiver()
+    let resolve!: () => void
+    report.mockImplementationOnce(async (_, __, id) =>
+      new Promise(done => { resolve = () => done(selected(id)) }))
+    const env = { ...pageEnvironment, now: () => Date.now() + 16 }
+    const surface = renderHook(() => useWindowLines(pet, true, false), {
+      wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
+    })
+    const tap = () => act(async () => surface.result.current.gesture(kind, 0, false, spot.id))
+    await tap()
+    await advance(ttl - 1)
+    await tap()
+    expect(surface.result.current.cue?.message).toBe('一颗星')
+    await advance(1)
+    await act(async () => resolve())
+    report.mockResolvedValueOnce(undefined)
+    await tap()
+    expect(results().map(e => e.result)).toEqual(['sent', 'received', 'sent', 'received', 'shown', 'painted', 'expired', 'sent', 'received', 'unselected'])
+    expect(surface.result.current.cue?.message).toBe('一颗星')
+    expect(line).toHaveBeenCalledTimes(1)
+    expect(receipt.mock.calls.map(c => c[2])).toEqual(['playing', 'cancelled'])
+  })
+}
 
 it('keeps the first painted caption with its voice when a second poke is rejected during a slow plan', async () => {
   Channel.paint = false // The actual window hook confirms the caption.

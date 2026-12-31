@@ -5,6 +5,7 @@ import { actions, newId, type LineStage } from '../studio/model'
 import { validProp, validReference } from '../runtime/single'
 import type { WindowCue } from '../studio/scenes'
 import { useEnvironment } from '../runtime/environment'
+import { touchTrace } from '../runtime/touchTrace'
 import { feedback, type Activity } from './Play'
 import { isShortcut } from './shortcutCatalog'
 
@@ -132,6 +133,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       touch.current = undefined
       interaction.current = eventId
     }
+    if (stage === 'body') touchTrace(eventId)?.('sent')
     bus.current.postMessage({ type: 'interaction', stage, round, hotspot, member, eventId, at, expires: at + 1200 })
     return eventId
   }, [env])
@@ -172,10 +174,14 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       stage, hotspot: kind === 'head' ? hotspot : undefined, mapped: scene === 'land' && mapped }
     // Selecting a menu item closes that menu in the same React commit.
     // Deliver after its unlock and discard if any other lock is still live.
+    const send = () => {
+      if (scene === 'head') touchTrace(eventId)?.('sent')
+      channel.postMessage(message)
+    }
     if (silent.current) queueMicrotask(() => {
-      if (bus.current === channel && !silent.current && env.visible()) channel.postMessage(message)
+      if (bus.current === channel && !silent.current && env.visible()) send()
     })
-    else channel.postMessage(message)
+    else send()
   }, [env, detail])
   const painted = useRef<number>(undefined)
   const paint = useCallback((canvas: HTMLCanvasElement) => {
