@@ -1,18 +1,17 @@
 //! Opt-in work status. Accept empty markers in a private per-subscription
 //! directory. Never open a marker, an agent log, or a workspace.
+mod registry;
+mod source;
 use crate::core::Profiles;
-pub(crate) use ai_fairy::session::work::Signal;
+use ai_fairy::session::work::Signal;
 use ai_fairy::session::{
-    work::{Kind, Observed, Stages},
+    work::{Kind, Update},
     Runtime, Sessions, Target,
 };
-use std::{
-    collections::HashMap,
-    fs,
-    path::Path,
-    sync::{Arc, Mutex},
-};
-use tauri::{Manager, State, WebviewWindow};
+pub(crate) use registry::Work;
+use source::Source;
+use std::{fs, sync::Arc};
+use tauri::{ipc::Channel, Manager, State, WebviewWindow};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -64,7 +63,6 @@ fn parse(name: &str, runtime: Runtime) -> Option<Signal> {
 }
 
 struct Inbox {
-    stages: Mutex<Stages>,
     target: Target,
     dir: tempfile::TempDir,
     active: Option<fs::File>,
@@ -91,7 +89,6 @@ impl Inbox {
         Ok((
             code,
             Self {
-                stages: Mutex::new(Stages::new(now())),
                 target,
                 dir,
                 active: Some(active),
@@ -99,67 +96,82 @@ impl Inbox {
         ))
     }
 
-    fn take(&self) -> Result<Vec<Signal>> {
-        // Only refresh the file we created. A crashed or suspended client must
-        // not let the hook keep filling an abandoned directory indefinitely.
+    fn active_file(&self) -> Result<&fs::File> {
+        let dir = self.dir.path();
+        if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && !m.is_symlink()) {
+            return Err("closed");
+        }
+        let path = dir.join(".active");
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+            return Err("closed");
+        }
         let active = self.active.as_ref().ok_or("closed")?;
-        let last = active
-            .metadata()
-            .and_then(|m| m.modified())
+        let held = active
+            .try_clone()
+            .and_then(same_file::Handle::from_file)
             .map_err(|_| "closed")?;
-        if !last.elapsed().is_ok_and(|age| age.as_secs() < 20) {
-            active
-                .set_modified(std::time::SystemTime::now())
-                .map_err(|_| "closed")?;
+        let live = same_file::Handle::from_path(path).map_err(|_| "closed")?;
+        if held != live {
+            return Err("closed");
         }
-        drain(
-            self.dir.path(),
-            self.target.runtime.ok_or("restricted")?,
-            false,
-        )
+        Ok(active)
     }
-}
 
-fn drain(dir: &Path, runtime: Runtime, closing: bool) -> Result<Vec<Signal>> {
-    let own = fs::symlink_metadata(dir).map_err(|_| "closed")?;
-    if !own.is_dir() || own.is_symlink() {
-        return Err("closed");
+    fn renew(&self) -> Result<()> {
+        self.active_file()?
+            .set_modified(std::time::SystemTime::now())
+            .map_err(|_| "closed")
     }
-    // Foreign entries can keep the directory alive after close. Revoke its
-    // code first, without removing anything outside our zero-byte markers.
-    let active = dir.join(".active");
-    if fs::symlink_metadata(&active).is_ok_and(|info| info.is_file() && info.len() == 0) {
-        if closing {
-            let _ = fs::remove_file(active);
+
+    fn marker(&self, item: fs::DirEntry) -> Option<Signal> {
+        let signal = parse(item.file_name().to_str()?, self.target.runtime?)?;
+        let info = fs::symlink_metadata(item.path()).ok()?;
+        (info.is_file() && info.len() == 0 && fs::remove_file(item.path()).is_ok())
+            .then_some(signal)
+    }
+
+    // Limit both accepted events and visited entries. Keep a single cursor
+    // across turns, so a directory full of unrelated files cannot starve work.
+    fn scan(&self, cursor: &mut Option<fs::ReadDir>) -> Result<Vec<Signal>> {
+        self.active_file()?;
+        if cursor.is_none() {
+            *cursor = Some(fs::read_dir(self.dir.path()).map_err(|_| "closed")?);
         }
-    } else if !closing {
-        return Err("closed");
-    }
-    let mut batch = Vec::new();
-    for item in fs::read_dir(dir).map_err(|_| "closed")?.flatten() {
-        let Some(signal) = item.file_name().to_str().and_then(|s| parse(s, runtime)) else {
-            continue;
-        };
-        let Ok(info) = fs::symlink_metadata(item.path()) else {
-            continue;
-        };
-        if info.is_file() && info.len() == 0 && fs::remove_file(item.path()).is_ok() && !closing {
-            batch.push(signal);
-            if batch.len() == 64 {
+        let mut batch = Vec::new();
+        for _ in 0..256 {
+            let Some(item) = cursor.as_mut().unwrap().next() else {
+                *cursor = None;
                 break;
+            };
+            if let Some(signal) = item.ok().and_then(|item| self.marker(item)) {
+                batch.push(signal);
+                if batch.len() == 64 {
+                    break;
+                }
             }
         }
+        Ok(batch)
     }
-    Ok(batch)
+
+    #[cfg(test)]
+    fn take(&self) -> Result<Vec<Signal>> {
+        self.scan(&mut None)
+    }
 }
 
 // Never recursively delete foreign entries placed in a live directory.
 impl Drop for Inbox {
     fn drop(&mut self) {
-        drop(self.active.take());
         self.dir.disable_cleanup(true);
-        if let Some(runtime) = self.target.runtime {
-            let _ = drain(self.dir.path(), runtime, true);
+        let owned = self.active_file().is_ok();
+        drop(self.active.take());
+        if owned {
+            let _ = fs::remove_file(self.dir.path().join(".active"));
+            if let Ok(entries) = fs::read_dir(self.dir.path()) {
+                for item in entries.flatten() {
+                    self.marker(item);
+                }
+            }
         }
         let _ = fs::remove_dir(self.dir.path());
     }
@@ -173,40 +185,49 @@ pub(crate) struct SoloWork {
     pub(crate) code: String,
     pub(crate) runtime: Runtime,
     pub(crate) generation: u64,
-    inbox: Inbox,
+    source: Source,
 }
 #[cfg(any(test, feature = "solo-host"))]
 #[allow(dead_code)]
 impl SoloWork {
     pub(crate) fn new(pet_id: &str, runtime: Runtime, generation: u64) -> Result<Self> {
-        let (code, inbox) = Inbox::new(Target {
-            pet_id: pet_id.to_owned(),
-            runtime: Some(runtime),
-            generation,
-            account_ref: None,
-            session_id: None,
-            direct: None,
-        })?;
+        let source = Source::new(
+            Target {
+                pet_id: pet_id.to_owned(),
+                runtime: Some(runtime),
+                generation,
+                account_ref: None,
+                session_id: None,
+                direct: None,
+            },
+            Arc::new(|| true),
+        )?;
         Ok(Self {
-            code,
-            inbox,
+            code: source.code.clone(),
+            source,
             runtime,
             generation,
         })
     }
-    pub(crate) fn read(&self) -> Result<Vec<Signal>> {
-        self.inbox.take()
+
+    pub(crate) fn watch(&self, consumer: String, stream: Channel<Update>) -> Result<()> {
+        self.source.watch("solo", consumer, stream, || true)
     }
-}
 
-#[derive(Default)]
-pub(crate) struct Work(Mutex<HashMap<String, Arc<Inbox>>>);
+    pub(crate) fn unwatch(&self, consumer: &str) {
+        self.source.unwatch("solo", Some(consumer))
+    }
 
-impl Work {
-    pub(crate) fn shutdown(&self) {
-        if let Ok(mut links) = self.0.lock() {
-            links.clear()
-        }
+    pub(crate) fn invalidate(&self) {
+        self.source.invalidate();
+    }
+
+    pub(crate) fn live(&self) -> bool {
+        self.source.live()
+    }
+
+    pub(crate) fn close(&self) {
+        self.source.close();
     }
 }
 
@@ -219,13 +240,12 @@ fn main_only(window: &WebviewWindow) -> Result<()> {
 }
 
 #[tauri::command]
-pub(crate) fn open_work(
+pub(crate) async fn open_work(
     window: WebviewWindow,
-    work: State<'_, Work>,
     pet_id: String,
     runtime: Runtime,
     generation: u64,
-) -> Result<String> {
+) -> Result<registry::Opened> {
     main_only(&window)?;
     let target = Target {
         session_id: None,
@@ -235,53 +255,50 @@ pub(crate) fn open_work(
         generation,
         account_ref: None,
     };
-    if !window.state::<Profiles>().matches_target(&target) {
-        return Err("stale");
-    }
-    let mut links = work.0.lock().map_err(|_| "closed")?;
-    if links.len() >= 8 {
-        return Err("busy");
-    }
-    let (code, inbox) = Inbox::new(target)?;
-    links.insert(code.clone(), Arc::new(inbox));
-    Ok(code)
+    let binding = target.clone();
+    let app = window.app_handle().clone();
+    let current = Arc::new(move || app.state::<Profiles>().matches_target(&binding));
+    tauri::async_runtime::spawn_blocking(move || window.state::<Work>().open(target, current))
+        .await
+        .map_err(|_| "closed")?
 }
 
 #[tauri::command]
-pub(crate) fn poll_work(
+pub(crate) fn watch_work(
     window: WebviewWindow,
     work: State<'_, Work>,
-    code: String,
-) -> Result<Vec<Observed>> {
+    lease: String,
+    consumer: String,
+    stream: Channel<Update>,
+) -> Result<()> {
     main_only(&window)?;
-    let inbox = work
-        .0
-        .lock()
-        .map_err(|_| "closed")?
-        .get(&code)
-        .cloned()
-        .ok_or("closed")?;
-    let profiles = window.state::<Profiles>();
-    if !profiles.matches_target(&inbox.target) {
-        work.0.lock().map_err(|_| "closed")?.remove(&code);
-        return Err("stale");
-    }
-    let batch = inbox.take()?;
-    if !profiles.matches_target(&inbox.target)
-        || !work
-            .0
-            .lock()
-            .map_err(|_| "closed")?
-            .get(&code)
-            .is_some_and(|current| Arc::ptr_eq(current, &inbox))
+    let owner = work.get(&lease)?;
+    if !window
+        .state::<Profiles>()
+        .matches_target(&owner.source.target)
     {
         return Err("stale");
     }
-    let mut stages = inbox.stages.lock().map_err(|_| "closed")?;
-    Ok(stages.observe(batch, now()))
+    owner
+        .source
+        .watch(&lease, consumer, stream, || owner.valid())
 }
 
-/// Validate main-window observations against a native poll or session lease
+#[tauri::command]
+pub(crate) fn unwatch_work(
+    window: WebviewWindow,
+    work: State<'_, Work>,
+    lease: String,
+    consumer: String,
+) -> Result<()> {
+    main_only(&window)?;
+    if let Ok(owner) = work.get(&lease) {
+        owner.source.unwatch(&lease, Some(&consumer));
+    }
+    Ok(())
+}
+
+/// Validate main-window observations against a native source or session lease
 /// and replace the transport proof before it reaches the psychology engine.
 pub(crate) fn claim_phase(
     window: &WebviewWindow,
@@ -300,18 +317,14 @@ pub(crate) fn claim_phase(
         }
     } else if kind.starts_with("work.") {
         let service = window.state::<Work>();
-        let links = service.0.lock().map_err(|_| "closed")?;
-        for inbox in links.values().filter(|i| i.target.pet_id == id) {
-            let Some(pose) = inbox
-                .stages
-                .lock()
-                .map_err(|_| "closed")?
-                .claim(kind, proof, now())
-            else {
+        for owner in service.sources(id) {
+            if !owner.valid() || !profiles.matches_target(&owner.source.target) {
                 continue;
-            };
-            if profiles.matches_target(&inbox.target) {
-                return Ok((proof.into(), pose && !sessions.busy(id)));
+            }
+            if let Some(pose) = owner.source.claim(kind, proof) {
+                if owner.valid() {
+                    return Ok((proof.into(), pose && !sessions.busy(id)));
+                }
             }
         }
     }
@@ -319,15 +332,17 @@ pub(crate) fn claim_phase(
 }
 
 #[tauri::command]
-pub(crate) fn close_work(window: WebviewWindow, work: State<'_, Work>, code: String) -> Result<()> {
+pub(crate) async fn close_work(window: WebviewWindow, lease: String) -> Result<()> {
     main_only(&window)?;
-    work.0.lock().map_err(|_| "closed")?.remove(&code);
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || window.state::<Work>().close(&lease))
+        .await
+        .map_err(|_| "closed")?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn target() -> Target {
         Target {
@@ -402,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn abandoned_inbox_expires_and_only_an_active_poll_can_renew_it() {
+    fn abandoned_inbox_expires_and_independent_renewal_reopens_delivery() {
         let (code, inbox) = Inbox::new(target()).unwrap();
         inbox
             .active
@@ -424,6 +439,7 @@ mod tests {
         };
         send();
         assert!(inbox.take().unwrap().is_empty());
+        inbox.renew().unwrap();
         send();
         assert_eq!(inbox.take().unwrap()[0].kind, Kind::Waiting);
     }

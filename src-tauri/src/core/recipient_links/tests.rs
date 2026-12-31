@@ -24,9 +24,9 @@ fn solo_links_are_present_only_on_advertised_full_editions() {
     let mut live = Live::new();
     assert!(!live.chat && live.follow.is_none() && live.work.is_none() && live.quota.is_none());
     assert!(live.work(1).is_err());
-    live.work = Some(SoloWork::new("codex", Runtime::Codex, 2).unwrap());
+    live.work = Some(Arc::new(SoloWork::new("codex", Runtime::Codex, 2).unwrap()));
     assert!(live.work(1).is_err());
-    assert_eq!(live.work(2).unwrap().len(), 0);
+    assert_eq!(live.work(2).unwrap().generation, 2);
     assert!(!serde_json::to_string(&live.surface())
         .unwrap()
         .contains(&live.work.as_ref().unwrap().code));
