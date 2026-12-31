@@ -118,7 +118,7 @@ it('reviews uncertain drafts, rejects, undoes and validates bounds before adding
   expect(screen.queryByText(/加入编辑草稿/)).toBeNull()
 })
 
-it('keeps multi-view results as projections, with missing views and optional suggestions independent', async () => {
+it.each([true, false])('keeps multi-view results as projections, with optional notes (%s)', async keepNote => {
   const views: VisionFrame[] = [ { action: 'clip-2', frame: 210, view: 'front', capture },
     { action: 'clip-2', frame: 210, view: 'left', capture } ]
   const projected = { ...candidate, view: 'left', action: 'clip-2', frame: 210 }
@@ -132,11 +132,15 @@ it('keeps multi-view results as projections, with missing views and optional sug
   send()
   await screen.findByText(/未返回有效候选/)
   expect(screen.getByAltText('左耳范围对比').getAttribute('src')).toContain('left-png')
+  const note = screen.getByLabelText(/仅在投影旁显示建议，不加入规则/)
+  expect(screen.queryByLabelText(/一并保留建议/)).toBeNull()
+  if (keepNote) fireEvent.click(note)
   click('保留投影供核验')
   click(/带到三维核验/)
   const result = onApply.mock.calls[0]![0][0]
   expect(result).toMatchObject({ view: 'left', action: 'clip-2', frame: 210 })
-  expect(result).not.toHaveProperty('suggestion')
+  if (keepNote) expect(result).toMatchObject({ suggestion: projected.suggestion })
+  else expect(result).not.toHaveProperty('suggestion')
   expect(result).not.toHaveProperty('node')
 })
 

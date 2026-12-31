@@ -7,6 +7,10 @@ import { capacity, freeId, inFrame, noteFor } from './zoneDraft'
 // This editor-only flag distinguishes a still from a strip cut at frame 0.
 // Vision sampling serializes only action, frame and view from the source.
 export type InstalledFrame = VisionFrame & { frameScoped?: boolean }
+export type RuleSuggestion = VisionCandidate & {
+  zoneId: string
+  suggestion: NonNullable<VisionCandidate['suggestion']>
+}
 
 function sameArea(a: Hotspot, b: VisionCandidate) {
   return a.shape === b.shape && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
@@ -19,7 +23,7 @@ export function adoptVision(draft: InstalledDraft, accepted: readonly VisionCand
   const zones = [...draft.zones], parts = { ...draft.parts }
   const notes = zones.map((z, i) => draft.notes[i] ?? noteFor(z, undefined, parts))
   const used = [...zones.map(z => z.id), ...Object.keys(parts), ...spatialIds]
-  const suggestions: VisionCandidate[] = []
+  const suggestions: RuleSuggestion[] = []
   for (const item of accepted) {
     if (zones.length >= capacity || Object.keys(parts).length >= capacity) break
     const { action, frame, view, partId, base, shape, x, y, width, height } = item
@@ -42,7 +46,7 @@ export function adoptVision(draft: InstalledDraft, accepted: readonly VisionCand
     zones.push(zone)
     parts[id] = partId
     notes.push({ partId, source: 'ai', locked: false })
-    if (item.suggestion) suggestions.push({ ...item, suggestion: { ...item.suggestion } })
+    if (item.suggestion) suggestions.push({ ...item, zoneId: id, suggestion: { ...item.suggestion } })
   }
   const applied = zones.length - draft.zones.length
   return { draft: applied ? { zones, notes, parts } : draft, applied, skipped: accepted.length - applied, suggestions }

@@ -37,7 +37,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
   const [saved, remember] = useState(() => sheet(pack, pet.partDesigns?.[packId] ?? null))
   const [history, change] = useReducer(changeSheet, { past: [], present: saved, future: [], version: 0 })
   const { present, version } = history
-  const { flat, spatial, design } = present
+  const { flat, spatial, design, suggestions } = present
   const [saving, wait] = useState(false)
   const active = useRef(false)
   const [pendingRule, setRule] = useState(false)
@@ -53,7 +53,8 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
     model && (!hasFlat || pet.modelSettings?.mode === '3d') ? '3d' : '2d')
   const locked = saving || !!disabled
   const pending = pendingRule || pendingZone || pendingReuse
-  const dirty = present.design !== saved.design || pending
+  const awaiting = suggestions.length > 0
+  const dirty = present.design !== saved.design || pending || awaiting
   const problemDraft = draftError(present)
   const parts = useMemo(() => partCatalog(pack.interactions ?? {}, design?.interactions ?? {}), [pack, design])
   const options = useMemo(() => [...parts.values()], [parts])
@@ -74,12 +75,12 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
   function accept(items: VisionCandidate[]) {
     if (locked || pending) return
     const result = adoptVision(flat, items, frames, spatialIds)
-    const message = '已采纳 ' + result.applied + ' 处，跳过 ' + result.skipped + ' 处。保留原有标注，建议台词和动作需另行设置。'
-    if (result.applied) apply(updateFlat(present, packId, result.draft), message)
+    const message = '已采纳 ' + result.applied + ' 处，跳过 ' + result.skipped + ' 处。保留原有标注。'
+    if (result.applied) apply(updateFlat(present, packId, result.draft, result.suggestions), message)
     else tell(message)
   }
   async function save() {
-    if (active.current || locked || pending || !dirty || problemDraft) return
+    if (active.current || locked || pending || awaiting || !dirty || problemDraft) return
     active.current = true
     wait(true)
     tell('')
@@ -118,10 +119,11 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
           onClick={() => apply(sheet(pack, null), '已恢复作者原稿，保存后清除本只覆盖。仍可撤销。')}>恢复作者设置</button>
         <button type="button" disabled={locked || pending || !dirty} onClick={() =>
           apply(saved, '已回到上次保存的设置。')}>放弃草稿</button>
-        <button type="button" className="part-save" disabled={locked || pending || !dirty || !!problemDraft}
+        <button type="button" className="part-save" disabled={locked || pending || awaiting || !dirty || !!problemDraft}
           onClick={() => void save()}>{saving ? '正在保存…' : '保存部位互动'}</button>
       </div>
       {pending && <span role="status">请先应用或放弃正在编辑的{pendingZone ? '三维绑定' : '规则或部位'}。</span>}
+      {!pending && awaiting && <span role="status">请先复核或放弃 {suggestions.length} 条待选反馈建议。</span>}
       {notice && <span role="status">{notice}</span>}
       {(problemDraft || problem) && <span role="alert">{problemDraft || problem}</span>}
     </div>
@@ -160,6 +162,11 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
       : session && <PartVision {...session} pet={pet} chat={chat} partName={id => parts.get(id)?.name} />)}
     <PartRules value={design?.interactions ?? {}} author={pack.interactions}
       disabled={locked || pendingZone || pendingReuse || !!problemDraft} onPendingChange={setRule}
+      suggestions={{ items: suggestions, resolve: (item, table) => {
+        const next = table ? updateTable(present, packId, table) : present
+        apply({ ...next, suggestions: suggestions.filter(s => s !== item) },
+          table ? '已将建议追加到规则草稿，保存后生效。' : '已放弃建议，保留对应热区。')
+      } }}
       onChange={table => apply(updateTable(present, packId, table))}
       actions={actions} lines={lines} partIds={marked} />
     <ReusePartRules pet={pet} pack={pack} value={design?.interactions ?? {}} packNames={packNames}

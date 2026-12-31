@@ -3,6 +3,7 @@ import type { Hotspot } from '../../appearance/hotspots'
 import type { SpatialZone } from '../../appearance/spatial'
 import type { Pack } from '../../wardrobe/Preview'
 import { changeSheet, draftError, sheet, updateFlat, updateSpatial, updateTable, type History } from './designDraft'
+import { adoptVision } from './installedVision'
 
 const zone: Hotspot = { id: 'left', action: 'core:idle', base: 'head', priority: 4, accepts: ['touch'],
   x: .1, y: .1, width: .3, height: .3, shape: 'rect' }
@@ -51,6 +52,26 @@ it('blocks duplicate IDs between dimensions, invalid geometry and malformed fram
     expect(draftError(edited)).toBeTruthy()
   }
   expect(draftError(start)).toBeUndefined()
+})
+
+it('tracks retargeted suggestions independently of other edits without leaking pending feedback to the design', () => {
+  const start = sheet(pack, null)
+  const pose = { action: 'core:idle', frame: 0, view: 'flat' as const }
+  const first = { ...zone, ...pose, x: .5, partId: 'ear-right', confidence: .92, uncertain: false,
+    suggestion: { line: '待复核' } }
+  const result = adoptVision(start.flat, [first, { ...first, partId: 'crown', y: .5 }],
+    [{ ...pose, capture: () => { throw Error('unexpected capture') } }])
+  const marked = updateFlat(start, pack.packId, result.draft, result.suggestions)
+  const moved = updateSpatial(marked, pack.packId, [ear])
+  const edited = updateTable(moved, pack.packId, moved.design!.interactions)
+  expect(edited.suggestions.map(s => s.partId)).toEqual(['ear-right', 'crown'])
+  expect(JSON.stringify(edited.design)).not.toMatch(/待复核|suggestion/)
+  const target = edited.suggestions[0]!.zoneId
+  const retargeted = updateFlat(edited, pack.packId, {
+    ...edited.flat, parts: { ...edited.flat.parts, [target]: 'head' },
+  })
+  expect(retargeted.suggestions).toEqual([edited.suggestions[1]])
+  expect(sheet(pack, retargeted.design).suggestions).toEqual([])
 })
 
 it('keeps at most 40 undo points, invalidates redo on a branch and retires late work on every change', () => {

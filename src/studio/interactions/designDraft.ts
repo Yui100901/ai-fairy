@@ -3,13 +3,16 @@ import type { Interactions, PartDesign } from '../../appearance/partBindings'
 import type { SpatialZone } from '../../appearance/spatial'
 import type { Pack } from '../../wardrobe/Preview'
 import type { InstalledDraft } from './installedDraft'
-import { noteFor } from './zoneDraft'
+import type { RuleSuggestion } from './installedVision'
+import { inFrame, noteFor } from './zoneDraft'
 
 type Notes = NonNullable<PartDesign['notes']>
 export interface Sheet {
   design: PartDesign | null
   flat: InstalledDraft
   spatial: SpatialZone[]
+  // Undoable editor state only. Never part of a trial, save or export.
+  suggestions: RuleSuggestion[]
 }
 
 // Keep per-row annotations until IDs are valid. A temporary duplicate while
@@ -19,14 +22,14 @@ export function sheet(pack: Pack, design: PartDesign | null): Sheet {
   const parts = (design?.hotspots ? design.interactions.zones : pack.interactions?.zones) ?? {}
   const spatial = (design?.replaceSpatial ? design.interactions.spatial : pack.interactions?.spatial) ?? []
   const notes = zones.map(z => noteFor(z, design?.notes?.[z.id], parts))
-  return { design, flat: { zones, parts, notes }, spatial }
+  return { design, flat: { zones, parts, notes }, spatial, suggestions: [] }
 }
 
 export function updateTable(current: Sheet, packId: string, interactions: Interactions): Sheet {
   return { ...current, design: { ...current.design, packId, interactions } }
 }
 
-export function updateFlat(current: Sheet, packId: string, flat: InstalledDraft): Sheet {
+export function updateFlat(current: Sheet, packId: string, flat: InstalledDraft, added: RuleSuggestion[] = []): Sheet {
   const notes: Notes = Object.fromEntries(flat.zones.map((z, i) => {
     const { source, locked } = noteFor(z, flat.notes[i])
     return [z.id, { source, locked }]
@@ -37,7 +40,10 @@ export function updateFlat(current: Sheet, packId: string, flat: InstalledDraft)
   }
   const design = { ...current.design, packId, hotspots: flat.zones, notes,
     interactions: { ...current.design?.interactions, zones: flat.parts } }
-  return { design, flat, spatial: current.spatial }
+  const suggestions = [...current.suggestions, ...added].filter(item => flat.zones.some(z =>
+    z.id === item.zoneId && flat.parts[z.id] === item.partId && inFrame(z, item.action, item.frame) &&
+    z.accepts.includes('touch')))
+  return { design, flat, spatial: current.spatial, suggestions }
 }
 
 export function updateSpatial(current: Sheet, packId: string, spatial: SpatialZone[],
@@ -52,7 +58,7 @@ export function updateSpatial(current: Sheet, packId: string, spatial: SpatialZo
   }
   const design = { ...current.design, packId, notes, replaceSpatial: true,
     interactions: { ...current.design?.interactions, spatial } }
-  return { design, flat: current.flat, spatial }
+  return { ...current, design, spatial }
 }
 
 export function draftError(current: Sheet) {
