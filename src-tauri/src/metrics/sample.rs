@@ -187,13 +187,21 @@ pub(super) enum Raw {
     Network(Counters),
     #[cfg(any(target_os = "linux", target_os = "macos", test))]
     Gpu(u64),
-    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    // Global running times in node order. Overlapping engines must not be added.
+    #[cfg(any(windows, test))]
+    GpuEngines(Vec<u64>),
     Vram {
         used: u64,
         total: u64,
     },
     #[cfg(target_os = "linux")]
     DiskBusy(u64),
+    // PhysicalDisk precision timer. Both ticks come from the same provider.
+    #[cfg(any(windows, test))]
+    DiskIdle {
+        idle: u64,
+        query: u64,
+    },
     // Physical memory and user-available capacity are instantaneous.
     Capacity {
         available: u64,
@@ -232,7 +240,6 @@ impl Baseline {
                     Err(Status::Missing)
                 }
             }
-            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             Raw::Vram { used, total } => {
                 if total == 0 {
                     return Err(Status::Unsupported);
@@ -257,7 +264,44 @@ impl Baseline {
         {
             return Err(Status::Warming);
         }
+        #[cfg(any(windows, test))]
+        const TICKS_PER_MS: u64 = 10_000;
         match (&self.0.as_ref().unwrap().0, before) {
+            #[cfg(any(windows, test))]
+            (Raw::GpuEngines(now), Raw::GpuEngines(old))
+                if !now.is_empty() && now.len() == old.len() =>
+            {
+                // Validate every node, even when a different node is busiest.
+                let mut peak = 0;
+                for (ticks, prior) in now.iter().zip(old) {
+                    peak = peak.max(ticks.checked_sub(prior).ok_or(Status::Warming)?);
+                }
+                let window = elapsed * TICKS_PER_MS;
+                if peak > window + 50 * TICKS_PER_MS {
+                    return Err(Status::Warming);
+                }
+                Ok((peak.min(window) as f64 * 100. / window as f64, 0.))
+            }
+            #[cfg(any(windows, test))]
+            (
+                Raw::DiskIdle { idle, query },
+                Raw::DiskIdle {
+                    idle: old,
+                    query: start,
+                },
+            ) => {
+                let total = query.checked_sub(start).ok_or(Status::Warming)?;
+                let free = idle.checked_sub(old).ok_or(Status::Warming)?;
+                // Use PDH's own clock as denominator. Reject stale or reset
+                // clocks even if the idle delta alone would look plausible.
+                if total == 0
+                    || free > total
+                    || total.abs_diff(elapsed * TICKS_PER_MS) > 1_000 * TICKS_PER_MS
+                {
+                    return Err(Status::Warming);
+                }
+                Ok(((total - free) as f64 * 100. / total as f64, 0.))
+            }
             (
                 Raw::Cpu { busy, total },
                 Raw::Cpu {

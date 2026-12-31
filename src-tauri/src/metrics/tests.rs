@@ -508,3 +508,78 @@ fn instant_graphics_readings_distinguish_zero_from_bad_percentages_and_limits() 
     assert_eq!(vram(101, 100), Err(Status::Missing));
     assert_eq!(vram(0, u64::MAX), Err(Status::Missing));
 }
+
+#[test]
+fn busiest_engine_is_not_a_sum_and_all_nodes_need_consecutive_counters() {
+    let mut baseline = Baseline::default();
+    let mut next =
+        |ms, nodes: &[u64]| baseline.update(Kind::Gpu, Ok(Raw::GpuEngines(nodes.to_vec())), ms, ms);
+    let warm = Err(Status::Warming);
+    assert_eq!(next(0, &[0, 0]), warm);
+    assert_eq!(next(5000, &[40_000_000, 30_000_000]), Ok((80., 0.)));
+    assert_eq!(next(9000, &[40_000_000, 68_000_000]), Ok((95., 0.)));
+    assert_eq!(next(14000, &[0, 118_000_000]), warm); // non-peak engine reset
+    assert_eq!(next(19000, &[50_000_000]), warm); // topology changed
+    assert_eq!(next(24000, &[50_000_000]), Ok((0., 0.)));
+    assert_eq!(next(29000, &[110_000_000]), warm); // invalid >100%
+    assert_eq!(next(34000, &[]), warm);
+    assert_eq!(next(39000, &[]), warm);
+    assert_eq!(next(44000, &[0]), warm);
+    assert_eq!(next(65000, &[10_000_000]), warm);
+    assert_eq!(next(70000, &[60_000_000]), Ok((100., 0.)));
+}
+
+#[test]
+fn physical_idle_deltas_follow_the_provider_clock_and_reject_discontinuities() {
+    let mut baseline = Baseline::default();
+    let mut next = |ms, idle, query| {
+        baseline.update(Kind::DiskBusy, Ok(Raw::DiskIdle { idle, query }), ms, ms)
+    };
+    let warm = Err(Status::Warming);
+    assert_eq!(next(0, 0, 1), warm);
+    assert_eq!(next(5000, 2_400_000, 48_000_001), Ok((95., 0.)));
+    assert_eq!(next(10000, 52_400_000, 98_000_001), Ok((0., 0.)));
+    assert_eq!(next(15000, 52_400_000, 148_000_001), Ok((100., 0.)));
+    assert_eq!(next(20000, 52_400_000, 148_000_001), warm);
+    assert_eq!(next(25000, 1, 198_000_001), warm);
+    assert_eq!(next(30000, 2, 3), warm);
+    assert_eq!(next(35000, 2, 10), warm);
+    assert_eq!(next(40000, 51_000_000, 50_000_010), warm);
+    assert_eq!(
+        baseline.update(Kind::DiskBusy, Err(Status::Denied), 45000, 45000),
+        Err(Status::Denied)
+    );
+    assert_eq!(
+        baseline.update(
+            Kind::DiskBusy,
+            Ok(Raw::DiskIdle { idle: 1, query: 2 }),
+            50000,
+            50000
+        ),
+        warm
+    );
+}
+
+// Feed the same cumulative-counter aggregation as a five-second WDDM or
+// PDH probe into the real alert evaluator, without accessing the host.
+pub(crate) fn synthetic_windows_time(metric: Metric) -> impl FnMut(u64, bool) -> Reading {
+    let mut baseline = Baseline::default();
+    let mut busy = 0;
+    let mut clock = 0;
+    move |now, high| {
+        if now != 0 {
+            clock += 50_000_000;
+            busy += if high { 47_500_000 } else { 42_500_000 };
+        }
+        let raw = match metric {
+            Metric::Gpu => Raw::GpuEngines(vec![clock / 2, busy]),
+            Metric::DiskBusy => Raw::DiskIdle {
+                idle: clock - busy,
+                query: clock + 1,
+            },
+            _ => unreachable!(),
+        };
+        let values = baseline.update(metric.kind(), Ok(raw), now, now);
+        Reading::new(metric, Some(&"b".repeat(64)), now, values)
+    }
+}

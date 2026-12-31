@@ -330,20 +330,46 @@ fn synthetic_drm_counter_to_one_high_and_one_recovery_with_real_dispatch() {
     let card = dir.path().join("drm/card0/device");
     fs::create_dir_all(&card).unwrap();
     fs::write(card.join("unique_id"), "cafe").unwrap();
+    fs::write(card.join("gpu_busy_percent"), "95").unwrap();
+    let scope = synthetic_gpu(dir.path(), 0).scope;
+    one_high_and_recovery(Metric::Gpu, scope, |sec| {
+        if sec == 75 {
+            fs::write(card.join("gpu_busy_percent"), "85").unwrap()
+        }
+        synthetic_gpu(dir.path(), sec * 1000)
+    });
+}
+
+#[test]
+fn windows_engine_and_idle_timers_each_dispatch_one_high_and_one_recovery() {
+    for metric in [Metric::Gpu, Metric::DiskBusy] {
+        let mut sample = crate::metrics::synthetic_windows_time(metric);
+        let first = sample(0, true);
+        assert!(first.value.is_none());
+        one_high_and_recovery(metric, first.scope, |sec| {
+            sample((sec + 5) * 1000, sec < 75)
+        });
+    }
+}
+
+fn one_high_and_recovery(metric: Metric, scope: String, mut sample: impl FnMut(u64) -> Reading) {
     let (mut engine, mut book, w, out) = setup();
     book.0.clear();
     engine.active.truncate(1);
-    fs::write(card.join("gpu_busy_percent"), "95").unwrap();
-    let scope = synthetic_gpu(dir.path(), 0).scope;
+    let key = if metric == Metric::Gpu {
+        "gpu"
+    } else {
+        "diskBusy"
+    };
     engine.grants = Some(
         serde_json::from_value(
-            json!({"cpu":false,"network":false,"memory":false,"volume":null,"gpu":scope}),
+            json!({"cpu":false,"network":false,"memory":false,"volume":null,(key):scope}),
         )
         .unwrap(),
     );
     book.edit(
         A,
-        Metric::Gpu,
+        metric,
         Some(Rule {
             scope,
             high: 95.,
@@ -363,11 +389,8 @@ fn synthetic_drm_counter_to_one_high_and_one_recovery_with_real_dispatch() {
     };
     let mut serial = 0;
     for sec in (0..=110).step_by(5) {
-        if sec == 75 {
-            fs::write(card.join("gpu_busy_percent"), "85").unwrap()
-        }
-        let now = sec * 1000;
-        let reading = synthetic_gpu(dir.path(), now);
+        let reading = sample(sec);
+        let now = reading.sampled_at;
         let transition = engine.read(&w, &mut book, 7, false, &[reading], now);
         assert_eq!(transition, sec == 60 || sec == 105);
         engine.advance(&w, &mut book, &facts, &mut serial, now);

@@ -57,7 +57,7 @@ function Devices({ grants, change }: { grants: Permissions; change: (next: Permi
   return <>
     <div><button type="button" disabled={busy} onClick={() => void refresh()}>{items ? '刷新扩展设备' : '列出扩展设备'}</button></div>
     {error && <p role="alert">无法读取设备列表，请稍后重试。</p>}
-    {(items || extra.some(k => grants[k])) && <p>GPU 使用驱动的整卡利用率。显存只统计有明确容量的本地 VRAM 池，可能含集成显卡的固定预留，不含动态共享内存。磁盘繁忙度是物理设备正在处理 I/O 的时间比例。</p>}
+    {(items || extra.some(k => grants[k])) && <p>Windows 显示所选 GPU 最忙引擎的使用率，Linux 和 macOS 使用驱动报告的整卡利用率。显存只统计有明确容量的本地显存，Linux 可能含固定预留，不含动态共享内存或统一内存。物理磁盘繁忙度按处理 I/O 的时间计算，与卷剩余空间无关。</p>}
     {extra.map(key => {
       if (!items && !grants[key]) return null
       const devices = items?.filter(d => d.metric === key) ?? []

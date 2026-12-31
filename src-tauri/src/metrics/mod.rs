@@ -6,6 +6,8 @@ mod platform;
 mod sample;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::synthetic_windows_time;
 
 use platform::Volume;
 use sample::{Baseline, Kind, Raw, Status};
@@ -499,7 +501,6 @@ impl Hub {
             if cancel.has_changed().is_err() {
                 return;
             }
-            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             let bytes = match &result {
                 Ok(Raw::Vram { used, total }) => Some((*used, *total)),
                 _ => None,
@@ -533,7 +534,6 @@ impl Hub {
             ] {
                 if metric.kind() == kind {
                     let reading = Reading::new(metric, volume.as_deref(), at, values);
-                    #[cfg(any(target_os = "linux", target_os = "macos", test))]
                     let reading = if let (Some((used, total)), Ok(_)) = (bytes, values) {
                         Reading {
                             used_bytes: Some(used),

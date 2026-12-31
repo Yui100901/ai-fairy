@@ -6,6 +6,10 @@ use serde::Serialize;
 mod linux;
 #[cfg(any(target_os = "macos", test))]
 mod mac;
+#[cfg(any(windows, test))]
+mod win_disk;
+#[cfg(any(windows, test))]
+mod win_gpu;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::synthetic_gpu;
 pub(super) const EXTENSIONS: [Metric; 3] = [Metric::Gpu, Metric::Vram, Metric::DiskBusy];
@@ -40,17 +44,13 @@ pub(super) fn list(requested: &[Metric]) -> Vec<Device> {
     {
         catalog(requested, mac::list, mac_disk)
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     {
-        requested
-            .iter()
-            .copied()
-            .map(|metric| Device::absent(metric, Status::Unsupported))
-            .collect()
+        catalog(requested, win_gpu::list, win_disk::list)
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn catalog(
     requested: &[Metric],
     graphics: impl FnOnce(&[Metric]) -> Vec<Device>,
@@ -121,9 +121,13 @@ pub(super) fn probe(kind: Kind, id: &str) -> Result<Raw, Status> {
         _ => Err(Status::Unsupported),
     }
 }
-#[cfg(target_os = "windows")]
-pub(super) fn probe(_kind: Kind, _id: &str) -> Result<Raw, Status> {
-    Err(Status::Unsupported)
+#[cfg(windows)]
+pub(super) fn probe(kind: Kind, id: &str) -> Result<Raw, Status> {
+    match kind {
+        Kind::Gpu | Kind::Vram => win_gpu::probe(kind, id),
+        Kind::DiskBusy => win_disk::probe(id),
+        _ => Err(Status::Unsupported),
+    }
 }
 
 #[cfg(test)]
