@@ -1,7 +1,17 @@
 //! The house and the standalone player share this single-actor selector.
 //! Input tables are built from trusted manifests, never from an event body.
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
+
+// The appearance controller and the native fallback share a single list.
+// Only non-interactive toy shortcuts enter the automatic pool.
+static TOYS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    serde_json::from_str::<Vec<Value>>(include_str!("../../../src/pet/shortcuts.json"))
+        .expect("bundled shortcuts")
+        .into_iter()
+        .filter(|item| item["toy"] == true && item["slots"] == 1)
+        .collect()
+});
 
 #[derive(Default)]
 pub struct SceneIndex {
@@ -68,7 +78,8 @@ impl SceneIndex {
                 other => other,
             })
             .min();
-        let active = !self.field("idle", "action").is_null()
+        let active = !list(&self.profile["group"]["copies"]).is_empty()
+            || !self.field("idle", "action").is_null()
             || list(&self.lines)
                 .iter()
                 .any(|l| l["scene"] == "idle" && l["stage"].is_null())
@@ -99,10 +110,12 @@ pub struct Scenes {
     rules: BTreeMap<String, u64>,
     tickets: BTreeMap<String, Ticket>,
     eligible: Vec<Value>,
+    hotspot: Option<(String, u64)>,
 }
 
 struct Ticket {
     scene: String,
+    member: u64,
     line: Option<(String, u64)>,
     rule: Option<String>,
     expires: u64,
@@ -145,6 +158,7 @@ impl Scenes {
             || self.index.profile.is_null()
         {
             self.tickets.clear();
+            self.hotspot = None;
             self.next = now + interval;
             self.since = now;
         }
@@ -152,6 +166,23 @@ impl Scenes {
         self.interval = interval;
         self.index = index;
         interval
+    }
+
+    /// A standalone release can resize its group without reinstalling
+    /// content. Preserve the original clock and cooldowns across reopens.
+    pub fn group(&mut self, mode: &str, extra: u8, now: u64) -> u64 {
+        let group = json!({"mode":mode,"copies":vec![1;extra as usize]});
+        if self.index.profile["group"] != group {
+            self.index.profile["group"] = group;
+            self.tickets.clear();
+            let interval = self.index.interval(&Value::Null, self.rate);
+            if self.interval != interval {
+                self.interval = interval;
+                self.next = now + interval;
+                self.since = now;
+            }
+        }
+        self.interval
     }
 
     fn pool(&self, kind: &str, now: u64, alone: bool) -> Option<Vec<Value>> {
@@ -211,8 +242,35 @@ impl Scenes {
         if !self.index.enabled(scene) || self.scenes.get(scene).is_some_and(|until| now < *until) {
             return Err("场景已关闭或正在冷却".into());
         }
-        if ms(&detail["member"]) > list(&self.index.profile["group"]["copies"]).len() as u64 {
+        let group = &self.index.profile["group"];
+        let count = list(&group["copies"]).len() + 1;
+        if ms(&detail["member"]) >= count as u64 {
             return Err("分身已失效".into());
+        }
+        // A renderer may only remove occupied members from the current
+        // group. It cannot grow the group or advance the shared cursor.
+        if let Some(awake) = detail["awake"].as_str() {
+            if kind != "pet.idle"
+                || group["mode"] != "free"
+                || awake.len() != count
+                || !awake.contains('1')
+                || !awake.bytes().all(|b| matches!(b, b'0' | b'1'))
+            {
+                return Err("分身占用状态已失效".into());
+            }
+        }
+        if let Some(key) = detail["hotspot"]
+            .as_str()
+            .filter(|_| matches!(detail["stage"].as_str(), Some("body" | "head")))
+        {
+            if self
+                .hotspot
+                .as_ref()
+                .is_some_and(|(last, until)| last == key && now < *until)
+            {
+                return Err("部位重复触摸".into());
+            }
+            self.hotspot = Some((key.into(), now + 650));
         }
         self.eligible.clear();
         self.tickets.retain(|_, p| p.expires > now);
@@ -357,10 +415,21 @@ impl Scenes {
         };
         let explicit = self.index.field(scene, "action").as_str();
         let specific = detail["specific"] == true || kind == "pet.interaction";
-        if line.is_none() && plan["chosen"].is_null() && (specific || explicit.is_none()) {
-            return;
-        }
-        let action = if specific || detail["mapped"] == true {
+        let group_toy =
+            if line.is_none() && plan["chosen"].is_null() && (specific || explicit.is_none()) {
+                if specific
+                    || kind != "pet.idle"
+                    || list(&self.index.profile["group"]["copies"]).is_empty()
+                {
+                    return;
+                }
+                TOYS.get((draw() * TOYS.len() as f64) as usize)
+            } else {
+                None
+            };
+        let action = if let Some(toy) = group_toy {
+            toy["action"].as_str().unwrap().trim_start_matches("core:")
+        } else if specific || detail["mapped"] == true {
             "idle"
         } else {
             explicit
@@ -373,11 +442,23 @@ impl Scenes {
                 })
         };
         let member = if kind == "pet.idle" && self.index.profile["group"]["mode"] == "free" {
-            self.member % (1 + list(&self.index.profile["group"]["copies"]).len() as u64)
+            let count = 1 + list(&self.index.profile["group"]["copies"]).len() as u64;
+            let awake = detail["awake"].as_str();
+            let Some(member) = (0..count)
+                .map(|offset| (self.member + offset) % count)
+                .find(|&i| awake.is_none_or(|mask| mask.as_bytes().get(i as usize) == Some(&b'1')))
+            else {
+                return;
+            };
+            member
         } else {
             ms(&detail["member"])
         };
         let mut single = json!({"action":action,"member":member});
+        if let Some(toy) = group_toy {
+            single["shortcut"] = json!({"id":toy["id"].as_str().unwrap().trim_start_matches("shortcut:"),
+                "durationMs":toy["durationMs"]});
+        }
         if let Some(l) = line {
             single["line"] = l.clone();
             single["libraryId"] = self.index.profile["library"].clone();
@@ -404,6 +485,7 @@ impl Scenes {
             key.into(),
             Ticket {
                 scene: scene.into(),
+                member,
                 line: selected,
                 rule: plan["chosen"]["intentId"]
                     .as_str()
@@ -430,7 +512,7 @@ impl Scenes {
                 t.expires = now + 63_000;
                 self.since = now;
                 if t.scene == "idle" {
-                    self.member += 1;
+                    self.member = t.member + 1;
                 }
                 let cooldown = ms(self.index.field(&t.scene, "cooldown")) * 1000;
                 self.scenes.insert(t.scene.clone(), now + cooldown);
@@ -576,6 +658,66 @@ mod tests {
     }
 
     #[test]
+    fn automatic_toys_share_the_original_clock_and_only_rotate_after_paint() {
+        let mut i = index();
+        i.profile["group"] = json!({"mode":"free","copies":[1]});
+        let mut s = Scenes::default();
+        assert_eq!(s.install(i, &Value::Null, 0), 90_000);
+        let idle = |s: &mut Scenes, at| select(s, "pet.idle", at, &Value::Null, 0.);
+        assert!(idle(&mut s, 89_999).is_null());
+        let first = idle(&mut s, 90_000);
+        assert_eq!(
+            first["single"],
+            json!({"member":0,"action":"playing","shortcut":{"id":"ball","durationMs":2700}})
+        );
+        assert!(s.receipt(first["decisionId"].as_str().unwrap(), "cancelled", 90_010));
+        let next = idle(&mut s, 180_000);
+        assert_eq!(next["single"]["member"], 0);
+        confirm(&mut s, &next, 180_000);
+        assert_eq!(idle(&mut s, 270_001)["single"]["member"], 1);
+    }
+
+    #[test]
+    fn free_group_skips_sleeping_members_within_one_turn_and_rejects_stale_masks() {
+        let mut s = Scenes::default();
+        s.install(index(), &Value::Null, 0);
+        s.group("free", 2, 0);
+        let idle =
+            |s: &mut Scenes, at, mask| select(s, "pet.idle", at, &json!({"awake": mask}), 0.);
+        for stale in ["000", "0001", "01", "11x"] {
+            assert!(idle(&mut s, 90_000, stale).is_null());
+        }
+        let first = idle(&mut s, 90_000, "011");
+        assert_eq!(first["single"]["member"], 1);
+        assert!(idle(&mut s, 90_000, "111").is_null());
+        confirm(&mut s, &first, 90_000);
+        assert_eq!(idle(&mut s, 180_001, "011")["single"]["member"], 2);
+        s.group("sync", 2, 200_000);
+        assert!(idle(&mut s, 270_002, "011").is_null());
+    }
+
+    #[test]
+    fn hotspot_delay_is_bound_to_the_original_and_uses_host_time() {
+        let mut i = index();
+        i.lines = json!([line("hello", 1)]);
+        i.profile["group"] = json!({"mode":"free","copies":[1]});
+        let mut s = Scenes::default();
+        s.install(i, &Value::Null, 0);
+        let head = |s: &mut Scenes, at, member: u8| {
+            select(
+                s,
+                "pet.head",
+                at,
+                &json!({"stage":"head","hotspot":"ear","member":member}),
+                0.,
+            )
+        };
+        assert_eq!(head(&mut s, 0, 1)["single"]["line"]["id"], "hello");
+        assert!(head(&mut s, 649, 0).is_null());
+        assert_eq!(head(&mut s, 650, 0)["single"]["line"]["id"], "hello");
+    }
+
+    #[test]
     fn one_clock_with_clamps_zero_wait_and_no_remount_draw() {
         assert_eq!(delay(90_000, 0.75), 120_000);
         assert_eq!(delay(90_000, 1.5), 60_000);
@@ -629,16 +771,19 @@ mod tests {
         };
         let cancel = head(&mut s, 1);
         assert!(s.receipt(cancel["decisionId"].as_str().unwrap(), "cancelled", 2));
-        let p = head(&mut s, 10);
+        // Gesture de-duplication still applies to the cancelled input.
+        // It does not consume the two-second scene or three-second line delay.
+        assert!(head(&mut s, 650).is_null());
+        let p = head(&mut s, 651);
         assert_eq!(p["single"]["line"]["id"], "pair");
-        confirm(&mut s, &p, 10);
-        assert!(head(&mut s, 2_009).is_null());
-        assert_eq!(head(&mut s, 2_010)["single"]["line"]["id"], "ear");
-        assert_eq!(head(&mut s, 3_010)["single"]["line"]["id"], "pair");
+        confirm(&mut s, &p, 651);
+        assert!(head(&mut s, 2_650).is_null());
+        assert_eq!(head(&mut s, 2_651)["single"]["line"]["id"], "ear");
+        assert_eq!(head(&mut s, 3_651)["single"]["line"]["id"], "pair");
         let miss = select(
             &mut s,
             "pet.interaction",
-            3_011,
+            3_652,
             &json!({"scene":"head","stage":"soothed","specific":true}),
             0.,
         );

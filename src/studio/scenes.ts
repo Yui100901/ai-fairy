@@ -112,6 +112,8 @@ export interface WindowCue extends Cue {
   ornament?: import('../calendar/clock').Ornament
   member: number
   expires: number
+  confirm?: boolean
+  shortcut?: string
   landingEventId?: string
   interactionId?: string
   textOnly?: boolean

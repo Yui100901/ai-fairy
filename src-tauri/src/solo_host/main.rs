@@ -15,6 +15,7 @@ mod media;
 mod members;
 #[path = "../desktop/platform.rs"]
 mod platform;
+mod scene;
 mod session;
 #[cfg(all(windows, test))]
 mod smoke;
@@ -223,6 +224,7 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
         let shown = w.state::<Host>().session().shown;
         Some((view, shown))
     });
+    app.manage(scene::Player::new(&media, bundle.manifest.pet.idle_seconds));
     app.manage(media::Media::new(media));
     app.manage(platform::Platform::startup());
     app.manage(input::Masks::default());
@@ -319,6 +321,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_members,
             solo_interaction,
             media::solo_book,
+            scene::solo_scene,
             media::solo_audio,
             media::resolve_pack_action,
             media::read_pack_still,
