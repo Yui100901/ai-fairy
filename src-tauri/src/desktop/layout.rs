@@ -62,7 +62,7 @@ impl Area {
             .cloned()
     }
 
-    fn logical(&self, point: PhysicalPosition<i32>) -> Position {
+    pub(super) fn logical(&self, point: PhysicalPosition<i32>) -> Position {
         Position {
             monitor: self.name.clone(),
             x: (f64::from(point.x) - f64::from(self.origin.x)) / self.scale,
@@ -71,7 +71,11 @@ impl Area {
     }
 
     // Scale only the offset within the display, never its virtual desktop origin.
-    fn restore(&self, size: LogicalSize<f64>, saved: &Position) -> PhysicalPosition<i32> {
+    pub(super) fn restore(
+        &self,
+        size: LogicalSize<f64>,
+        saved: &Position,
+    ) -> PhysicalPosition<i32> {
         let size = size.to_physical::<u32>(self.scale);
         let offset = |extent: u32, length: u32, saved: f64| {
             (saved * self.scale)
@@ -410,17 +414,28 @@ pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
             }
             placement
         };
-    let profiles = window.state::<Profiles>();
-    if profiles.position(pet.id.as_str()).as_ref() == Some(&position) {
-        return;
-    }
-    if let Err(reason) = profiles.save_position(pet.id.as_str(), Some(position)) {
+    if let Err(reason) = persist(&window.state::<Profiles>(), pet.id.as_str(), position) {
         match reason.as_str() {
             crate::core::READBACK_ERROR => PositionNotice::Readback,
             _ => PositionNotice::Write,
         }
         .report();
     }
+}
+
+pub(super) fn persist(profiles: &Profiles, id: &str, position: Position) -> Result<bool, String> {
+    if profiles.position(id).as_ref() == Some(&position) {
+        return Ok(false);
+    }
+    profiles.save_position(id, Some(position))?;
+    Ok(true)
+}
+
+pub(super) const WATCH_INTERVAL: Duration = Duration::from_millis(450);
+
+pub(super) fn watch_due(now: Instant, moved: Instant, changed: bool, last_check: Instant) -> bool {
+    now.duration_since(moved) >= Duration::from_millis(350)
+        && (changed || now.duration_since(last_check) >= Duration::from_secs(4))
 }
 
 // A single timer for each open desktop pet. Never write once per drag event.
@@ -443,18 +458,15 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
         let mut last_saved = None;
         let mut last_check = Instant::now();
         loop {
-            tokio::time::sleep(Duration::from_millis(450)).await;
+            tokio::time::sleep(WATCH_INTERVAL).await;
             if target.state::<Registry>().owner(target.label()) != Some(owner.id) {
                 break;
             }
             let Some(timestamp) = *activity.lock().unwrap() else {
                 break;
             };
-            if timestamp.elapsed() < Duration::from_millis(350) {
-                continue;
-            }
             let changed = Some(timestamp) != last_saved;
-            if !changed && last_check.elapsed() < Duration::from_secs(4) {
+            if !watch_due(Instant::now(), timestamp, changed, last_check) {
                 continue;
             }
             // A delayed move must never undo a newer recall or hide.
@@ -529,6 +541,23 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn movement_watch_waits_for_quiet_and_rechecks_even_if_unchanged() {
+        let start = Instant::now();
+        let due = |elapsed, changed| {
+            watch_due(
+                start + Duration::from_millis(elapsed),
+                start,
+                changed,
+                start,
+            )
+        };
+        assert!(!due(349, true));
+        assert!(due(350, true));
+        assert!(!due(3999, false));
+        assert!(due(4000, false));
+    }
 
     #[test]
     fn single_size_tracks_the_work_area_without_losing_the_requested_scale() {
@@ -768,66 +797,6 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:?}");
-    }
-
-    #[test]
-    fn positions_survive_fresh_processes_at_150_percent() {
-        // Each reader starts with no shared profile, window or in-memory cache.
-        // Include both regrabs, the Shift placement and the two-pet control.
-        let points = [(815, 160), (815, 163), (775, 157), (894, 230)];
-        let other = PhysicalPosition::new(1539, 652);
-        let area = Area {
-            origin: PhysicalPosition::new(0, 0),
-            size: PhysicalSize::new(2160, 1440),
-            name: "primary".into(),
-            scale: 1.5,
-        };
-        let size = LogicalSize::new(176.0, 200.0);
-        const READER: &str = "AI_FAIRY_TEST_POSITION_READER";
-        if let Some(root) = std::env::var_os(READER) {
-            for (i, (x, y)) in points.into_iter().enumerate() {
-                let profiles = Profiles::open(std::path::Path::new(&root).join(i.to_string()));
-                let restore = |id| area.restore(size, &profiles.position(id).unwrap());
-                assert_eq!(restore("codex"), PhysicalPosition::new(x, y));
-                assert_eq!(restore("antigravity"), other);
-            }
-            println!("verified all fractional positions");
-            return;
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        for round in 0..10 {
-            for (i, (x, y)) in points.into_iter().enumerate() {
-                let profiles = Profiles::open(dir.path().join(i.to_string()));
-                if round == 0 {
-                    profiles
-                        .save_position("antigravity", Some(area.logical(other)))
-                        .unwrap();
-                }
-                let save = |point| {
-                    profiles
-                        .save_position("codex", Some(area.logical(point)))
-                        .unwrap()
-                };
-                save(PhysicalPosition::new(578, 129));
-                save(PhysicalPosition::new(x, y));
-            }
-            let reader = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "desktop::layout::tests::positions_survive_fresh_processes_at_150_percent",
-                    "--nocapture",
-                ])
-                .env(READER, dir.path())
-                .output()
-                .unwrap();
-            assert!(
-                reader.status.success()
-                    && String::from_utf8_lossy(&reader.stdout)
-                        .contains("verified all fractional positions"),
-                "round {round}: {reader:?}"
-            );
-        }
     }
 
     #[test]

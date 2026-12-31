@@ -232,6 +232,65 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   if (mode === 'quick') expect(screen.getByText('晕乎乎的…')).toBeTruthy()
 })
 
+it.each([false, true].flatMap(regrab => [230, 1800].flatMap(ms =>
+  [false, true].map(swallowed => ({ regrab, ms, swallowed })))))
+('keeps Shift placement after a late receipt (regrab $regrab, $ms ms, swallowed up $swallowed)', async ({ regrab, ms, swallowed }) => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
+  const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+  let complete: (() => void) | undefined
+  const stop = vi.fn()
+  const watchMove = vi.fn(async (_moved: () => void) => stop)
+  const host: Desktop = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(), watchMove, drag: vi.fn(async () => {}),
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    releaseGrip: vi.fn(async (_speed, revision) => grant(revision, false)),
+    toss: vi.fn<NonNullable<Desktop['toss']>>(async (_grant, _revision, started) => {
+      started({ ...flight, progress: { falling: true, hits: 0, step: 1 } })
+      return new Promise(resolve => { complete = () => resolve({ status: 'landed' }) })
+    }),
+  }
+  const send = vi.fn()
+  const env = { ...pageEnvironment, channel: () => ({ postMessage: send, close() {} }) as unknown as BroadcastChannel }
+  render(<RuntimeEnvironment.Provider value={env}><FloatingPet pet={pets[0]} host={host} /></RuntimeEnvironment.Provider>)
+  const button = screen.getByLabelText('摸摸小白的头')
+  Object.assign(button, { hasPointerCapture: () => true })
+  const input = (type: string, clientX: number, shiftKey = false) =>
+    fireEvent(button, pointer(type, performance.now(), { clientX, clientY: 80, shiftKey, screenX: clientX }))
+  if (regrab) {
+    input('pointerdown', 50)
+    input('pointermove', 118)
+    await advance(170)
+    input('pointerup', 118)
+    await advance(230)
+    expect(host.toss).toHaveBeenCalledOnce()
+  }
+  // On regrab Shift is pressed *after* catching the falling pet, before moving.
+  input('pointerdown', 50, !regrab)
+  await advance(120)
+  input('pointermove', 63, true)
+  await advance(0)
+  expect(control).toHaveBeenCalledTimes(Number(regrab))
+  expect(host.drag).toHaveBeenCalledOnce()
+  // Windows sends move notifications while it owns the drag. Keep the
+  // placement lock through the slow path, even when startDragging resolved.
+  for (let i = 0; i < 10; i++) {
+    await advance(ms / 10)
+    watchMove.mock.calls[0]![0]()
+  }
+  await advance(180)
+  expect(host.interaction).toHaveBeenLastCalledWith(true)
+  if (!swallowed) input('pointerup', 63, true)
+  await advance(swallowed ? 170 : 0)
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+  expect(stop).toHaveBeenCalledOnce()
+  await act(async () => complete?.())
+  await advance(6300)
+  expect(host.releaseGrip).toHaveBeenCalledTimes(Number(regrab))
+  expect(host.toss).toHaveBeenCalledTimes(Number(regrab))
+  expect(send.mock.calls.filter(([msg]) => msg.scene === 'land')).toHaveLength(0)
+  expect(evade).not.toHaveBeenCalled()
+})
+
 it('uses the recent direction after a turn, and forgets speed after settling or jitter', () => {
   expect(velocity([sample(0, 0), sample(60, 100)], sample(100, 52, 16))).toEqual([-1200, 400])
   expect(velocity([sample(0, 0), sample(35, 100)], sample(95, 101))).toEqual([0, 0])
