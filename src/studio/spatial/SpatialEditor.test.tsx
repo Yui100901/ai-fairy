@@ -107,6 +107,14 @@ it('reviews a local suggestion, trials without committing, locks and edits only 
   expect(loadModel).toHaveBeenCalledOnce()
 })
 
+it('keeps generated zone IDs unique across flat and spatial bindings', async () => {
+  render(<Host zones={[{ ...hand, id: 'spatial-2' }]} reservedIds={['spatial-1', 'spatial-3']} />)
+  await ready()
+  click('手工新增')
+  click('加入草稿')
+  expect(change.mock.lastCall![0].map((z: SpatialZone) => z.id)).toEqual(['spatial-2', 'spatial-4'])
+})
+
 it('discards transparent picks and binds a local capsule from a visible point', async () => {
   const view = render(<Host />)
   await ready()
