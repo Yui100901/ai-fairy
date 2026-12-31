@@ -128,6 +128,17 @@ it('edits a single PNG from scratch, clamps movement, resizes, mirrors and edits
   expect(mapped).toHaveBeenLastCalledWith({})
 })
 
+it('does not implicitly bind a part when editing an id or locking an existing trigger', () => {
+  render(<Editor initial={[{ ...old, id: 'head' }]} />)
+  fireEvent.click(screen.getByLabelText('锁定热区'))
+  expect(mapped).toHaveBeenLastCalledWith({})
+  fireEvent.click(screen.getByLabelText('锁定热区'))
+  change('热区编号', 'ear-left')
+  change('热区编号', 'ear-left-clip')
+  expect(value('部位编号')).toBe('')
+  expect(mapped).toHaveBeenLastCalledWith({})
+})
+
 it('keeps low-confidence guesses unchecked, invalidates them when the source changes, and enforces whole-pack capacity', () => {
   const reserved = Array.from({ length: 63 }, (_, i) => 'elsewhere-' + i)
   const { rerender } = render(<Editor reserved={reserved} />)

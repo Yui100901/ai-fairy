@@ -44,8 +44,7 @@ export function ZoneFields({ zone, note, frame, first, last, problem,
         </select></label>
         <label>部位编号<input maxLength={64} value={note.partId ?? ''} placeholder="可留空"
           onChange={e => update({}, { partId: e.target.value || undefined })} /></label>
-        <label>热区编号<input maxLength={64} value={zone.id} onChange={e => update({ id: e.target.value },
-          note.partId ? undefined : { partId: partById(e.target.value)?.id })} /></label>
+        <label>热区编号<input maxLength={64} value={zone.id} onChange={e => update({ id: e.target.value })} /></label>
         <label>形状<select value={zone.shape} onChange={e => update({ shape: e.target.value as Hotspot['shape'] })}>
           <option value="ellipse">椭圆</option><option value="rect">矩形</option></select></label>
         <label>基础分区<select value={zone.base} onChange={e => update({ base: e.target.value as Hotspot['base'] })}>

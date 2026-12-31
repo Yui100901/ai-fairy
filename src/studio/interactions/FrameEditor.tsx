@@ -40,6 +40,7 @@ interface Props extends CopyTargets {
   frame: number
   first: number
   last: number
+  frameScoped?: boolean
   head?: Bounds
   mirrored?: boolean
   zones: readonly Hotspot[]
@@ -52,7 +53,7 @@ interface Props extends CopyTargets {
 
 // The caller decodes and paints the clean current frame on this canvas.
 // Outlines are DOM siblings. Neither sampling nor export can include them.
-export function FrameEditor({ canvasRef, ready, action, frame, first, last, head, mirrored, zones,
+export function FrameEditor({ canvasRef, ready, action, frame, first, last, frameScoped, head, mirrored, zones,
   notes: saved, parts, reserved = [], onChange, onParts, targets, onCopy }: Props) {
   const [selection, choose] = useState(0)
   const [mode, setMode] = useState<Mode>('draw')
@@ -68,7 +69,7 @@ export function FrameEditor({ canvasRef, ready, action, frame, first, last, head
   const available = capacity - used.length
   const active = (z: Hotspot) => inFrame(z, action, frame)
   const existing = new Set(zones.flatMap((z, i) => active(z) ? [notes[i]!.partId ?? z.id] : []))
-  const single = first === last
+  const single = !(frameScoped ?? (first !== last || first !== 0))
   const recognition = useRecognition({ canvasRef, ready, action, frame, mirrored, existing, available, accept: choices => {
     const accepted = adopt(choices, action, used, single ? undefined : frame)
     commit([...zones, ...accepted.zones], [...notes, ...accepted.notes], zones.length)
