@@ -13,6 +13,7 @@ export interface Point { x: number; y: number }
 export type Media = { kind: 'strip'; asset: Candidate; candidate: number }
   | { kind: 'glb' | 'vrm'; take: ModelTake; model: ModelInfo; candidate: number }
 export interface Cue {
+  stepId: string
   action: ActionId
   atMs: number
   timing: Timing
@@ -133,7 +134,7 @@ export function stagePlan(score: Score, cast: Profile[]): StagePlan {
       const first = part.cues[0]?.media
       if (first && (first.kind !== media.kind || (first.kind !== 'strip' && media.kind !== 'strip'
         && first.take.revision !== media.take.revision))) throw Error('同一演员的形象或模型修订发生变化，请重新预检。')
-      part.cues.push({ atMs: step.atMs, action, timing, media })
+      part.cues.push({ stepId: step.id, atMs: step.atMs, action, timing, media })
     }
     if (!part.cues.length) throw Error('有演员缺少可定位的动作轨道。')
     return part
