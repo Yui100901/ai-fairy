@@ -72,11 +72,13 @@ it('routes six categories by keyboard and reuses one draft through old and new d
   expect(screen.getByLabelText<HTMLInputElement>('行为空闲间隔').value).toBe('75')
   click('按六类动作设置')
   go('提醒与监控')
+  expect(screen.getByLabelText<HTMLSelectElement>('网速').value).toBe('off')
+  set('网速', 'always')
   click('前往本只额度设置')
   expect(screen.getByRole('tab', { name: '基础设置', selected: true })).toBeTruthy()
   click('保存')
   expect(props.onSave).toHaveBeenCalledExactlyOnceWith(target, {
-    behavior: { events: { head: { enabled: false } }, idleSeconds: 75 },
+    networkStrip: 'always', behavior: { events: { head: { enabled: false } }, idleSeconds: 75 },
   })
 })
 

@@ -38,7 +38,7 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
         0,
         json!({
             "name": " 雪球 ", "appearance":"antigravity", "voice":" 柔和 ",
-            "alerts":false, "mode":"resident", "scale":1.25
+            "networkStrip":"hover", "alerts":false, "mode":"resident", "scale":1.25
         }),
     )
     .unwrap();
@@ -54,6 +54,21 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
     drop(store);
     let reopened = Profiles::open(dir.path().into());
     assert_eq!(reopened.store().unwrap().snapshot, b);
+    assert_eq!(
+        reopened.visual(id).unwrap().network_strip,
+        NetworkStrip::Hover
+    );
+    assert_eq!(
+        reopened.visual(other).unwrap().network_strip,
+        NetworkStrip::Off
+    );
+    assert!(change(
+        &mut reopened.store().unwrap(),
+        id,
+        1,
+        json!({"networkStrip":"grant"})
+    )
+    .is_err());
     assert_eq!(reopened.position("codex"), Some(location()));
     assert_eq!(reopened.position("antigravity"), None);
     assert_eq!(reopened.group_scales("codex"), [1.25]);
@@ -110,6 +125,7 @@ fn visual_projection_exposes_runtime_and_shortcuts_but_no_account_data() {
         serde_json::to_value(visual).unwrap(),
         json!({
             "name":"星星", "id":"antigravity", "appearance":"antigravity",
+            "networkStrip":"off",
             "scale":1.0,"app":"antigravity","revision":0,"packId":null,
             "group":{"mode":"sync","copies":[]},
             "runtime":"antigravity","shortcuts":["ball","snack","sleep"]
