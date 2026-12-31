@@ -41,6 +41,7 @@ fn main() {
         .manage(tts::Tts::default())
         .manage(core::chat::Keyring::default())
         .manage(core::chat::context::Previews::default())
+        .manage(core::chat::vision::Jobs::default())
         .manage(adapters::Processes::default())
         .manage(broadcast::Broadcast::default())
         .manage(adapters::watch::Watches::default())
@@ -49,6 +50,10 @@ fn main() {
             let profiles = core::Profiles::open(app.path().app_config_dir()?.join("v7"));
             let memory = private_memory::Memory::new(app.path().app_local_data_dir()?.join("v7"));
             profiles.sync_private(&memory);
+            app.manage(core::affinity::Store::open(
+                app.path().app_local_data_dir()?.join("v7"),
+                profiles.social_ids().as_ref(),
+            ));
             app.state::<adapters::Processes>()
                 .set_dsh_enabled(profiles.dsh_enabled());
             app.state::<adapters::Processes>()
@@ -182,6 +187,9 @@ fn main() {
             core::solo_export::reveal_program,
             core::recover_profiles,
             core::roster::edit_roster,
+            core::affinity::read_touch_affinity,
+            core::affinity::configure_touch_affinity,
+            core::affinity::clear_touch_affinity,
             core::update_profile,
             core::update_group,
             core::studio::edit_studio,
@@ -197,6 +205,9 @@ fn main() {
             core::chat::sentiment::preview_sentiment,
             core::chat::sentiment::discard_sentiment,
             core::chat::photo::preview_photo,
+            core::chat::vision::preview_part_vision,
+            core::chat::vision::annotate_parts,
+            core::chat::vision::cancel_part_vision,
             core::speech::save_tts,
             core::speech::tts_status,
             core::speech::synthesize_tts,

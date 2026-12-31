@@ -9,6 +9,7 @@ pub mod solo;
 #[cfg(test)]
 mod test_paths;
 pub mod timeline;
+pub mod touch_affinity;
 
 // The recipient reuses the complete normalizer and playback graph. Its
 // command allowlist exposes only the read-only facade, never an installer,

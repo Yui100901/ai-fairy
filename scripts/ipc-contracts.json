@@ -16,6 +16,16 @@
     ],
     "output": "是否接受执行回执或只读语音诊断"
   },
+  "annotate_parts": {
+    "bounds": "仅限已授权原件的图片服务。一张单次凭据绑定 1 至 4 张预览图，单轮最多 64 KiB 文本和 92 个区域候选",
+    "caller": "小屋",
+    "cancel": "主动取消、60 秒超时、换装、撤权或目标变化均停止接收，晚到结果不能应用",
+    "client": "src/studio/vision/client.ts",
+    "input": [
+      "confirm"
+    ],
+    "output": "按已选姿势过滤的部位候选、无效区域和建议计数，无自动执行或保存"
+  },
   "begin_interaction_kit": {
     "bounds": "版本 1，3 至 1024 个有序生成项，图片编号至多 64 字符，单个任务",
     "caller": "仅小屋主窗口，任务绑定当前页面",
@@ -99,6 +109,16 @@
     ],
     "output": "已释放对应任务和临时文件"
   },
+  "cancel_part_vision": {
+    "bounds": "只销毁与随机令牌匹配的本轮预览或传输，重复取消无副作用",
+    "caller": "小屋",
+    "cancel": "释放待发凭据或中断正在进行的请求，不重试",
+    "client": "src/studio/vision/client.ts",
+    "input": [
+      "token"
+    ],
+    "output": "空"
+  },
   "cancel_psychology_simulation": {
     "bounds": "单个任务编号",
     "caller": "主窗口",
@@ -119,6 +139,17 @@
     ],
     "output": "清空指定原件的记录"
   },
+  "clear_touch_affinity": {
+    "bounds": "只清除一个现有原件的好感、当日计数和回执摘要，保留启用状态与设置",
+    "caller": "小屋主窗口",
+    "cancel": "清除时更换设置修订，旧起播票据无法写回。未提交的操作无副作用",
+    "client": "src/studio/affinity/client.ts",
+    "input": [
+      "petId",
+      "revision"
+    ],
+    "output": "重置后的本机设置与好感度摘要"
+  },
   "close_work": {
     "bounds": "小屋至多 8 个租约，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
     "caller": "小屋主窗口",
@@ -128,6 +159,18 @@
       "lease"
     ],
     "output": "关闭本租约，最后一条触发停止与清理"
+  },
+  "configure_touch_affinity": {
+    "bounds": "每次只改一个原件，冷却 1 至 86400 秒，总上限 1 至 1000，每日上限 1 至 100，每 0 至 365 天衰减一点，0 关闭衰减。无客户端加分入口",
+    "caller": "小屋主窗口",
+    "cancel": "原件消失或修订冲突拒绝保存。停用、清除与变更策略作废此前签发的回执",
+    "client": "src/studio/affinity/client.ts",
+    "input": [
+      "petId",
+      "policy",
+      "revision"
+    ],
+    "output": "保存后的设置、修订及当前计数"
   },
   "discard_sentiment": {
     "bounds": "每窗口一次性凭据",
@@ -217,6 +260,17 @@
       "rules"
     ],
     "output": "候选顺序与排除原因"
+  },
+  "preview_part_vision": {
+    "bounds": "一次预览 1 至 4 张 256 方形 PNG，各至多 900000 字节，清除元数据，凭据 5 分钟有效",
+    "caller": "小屋",
+    "cancel": "仅本机预览，取消、替换或过期即丢弃，迟到的凭据不触发请求",
+    "client": "src/studio/vision/client.ts",
+    "input": [
+      "captures",
+      "scope"
+    ],
+    "output": "净化后的 PNG 及绑定原件、服务、姿势和图片顺序的单次随机令牌"
   },
   "preview_psychology": {
     "bounds": "256 KiB 单份只读",
@@ -381,6 +435,16 @@
       "petId"
     ],
     "output": "只读钱包快照"
+  },
+  "read_touch_affinity": {
+    "bounds": "仅读取本机单个原件的好感摘要，不返回事件、伙伴、关系列表或回执摘要",
+    "caller": "小屋主窗口",
+    "cancel": "无写入，界面切换原件后丢弃迟到结果",
+    "client": "src/studio/affinity/client.ts",
+    "input": [
+      "petId"
+    ],
+    "output": "设置、修订、当前好感度、当日新增点数与剩余冷却秒数"
   },
   "recheck_pet_hit_map": {
     "bounds": "仅 Windows 非兼容模式，每个宠物窗口同时最多一次，复用已校验的命中行",

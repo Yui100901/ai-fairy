@@ -26,9 +26,11 @@ interface Frame {
   paint?(canvas: HTMLCanvasElement): void
 }
 
-function clear(copy: HTMLCanvasElement | null) {
+function clear(copy: HTMLCanvasElement | null, holdPixels = false) {
   if (!copy) return
-  if (getFrame(copy)) copy.width = copy.width
+  // After a handoff invalidation getFrame is already null. The source's
+  // timeout, a hidden copy or detachment must still erase retained pixels.
+  if (!holdPixels) copy.width = copy.width
   setFrame(copy, null, true, true)
 }
 
@@ -48,9 +50,9 @@ function channel(id: number) {
   let source: HTMLCanvasElement | undefined
   let latest: RenderFrame | undefined
   const copies = new Set<HTMLCanvasElement>()
-  function reset() {
+  function reset(holdPixels = false) {
     source = latest = undefined
-    for (const copy of copies) clear(copy)
+    for (const copy of copies) clear(copy, holdPixels)
   }
   return {
     id, reset,
@@ -96,7 +98,7 @@ function Source({ visual, frame, slot, report }: {
   }, [slot, paint])
   return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId} modelSettings={visual.modelSettings ?? undefined}
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
-    revision={revision} onModelFailure={reason => report?.(retry, reason)}
+    revision={revision} ownerRevision={visual.revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
     pose={pose} gaze={frame.gaze} lift={frame.lift} action={action} localPose={frame.localPose}
     still={frame.still} demoRoll={frame.demoRoll} demoTime={frame.demoTime}

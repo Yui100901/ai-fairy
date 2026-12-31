@@ -2,6 +2,8 @@
 //! resolved Service enters this module. No cookies, redirects, proxies, or retry.
 mod decode;
 mod stage;
+mod vision;
+pub(crate) use vision::annotate;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -145,7 +147,7 @@ impl Direct {
         messages
     }
 
-    async fn post(&self, history: &[Exchange], text: &str) -> Result<Response, Fault> {
+    async fn post(&self, messages: Vec<Value>) -> Result<Response, Fault> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
@@ -156,7 +158,7 @@ impl Direct {
             .map_err(network)?;
         let mut body = json!({
             "model":self.service.default_model,
-            "messages":self.messages(history,text),
+            "messages":messages,
             "stream":true
         });
         if let Some(n) = self.service.max_tokens {
@@ -197,6 +199,26 @@ impl Direct {
         })
     }
 
+    async fn submit_messages(&mut self, messages: Vec<Value>) -> Result<(), Fault> {
+        self.deadline = Instant::now() + SILENCE;
+        let response = timeout_at(self.deadline, self.post(messages))
+            .await
+            .map_err(|_| Fault::Timeout)??;
+        self.secret = None;
+        self.photo = None;
+        self.sentiment = None;
+        let mime = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .unwrap_or_default()
+            .trim();
+        self.decoder.set_type(mime)?;
+        self.response = Some(response);
+        Ok(())
+    }
+
     async fn read(&mut self) -> Result<Event, Fault> {
         loop {
             if let Some(event) = self.decoder.pop() {
@@ -232,23 +254,7 @@ impl Driver for Direct {
         })
     }
     async fn submit(&mut self, history: &[Exchange], text: &str) -> Result<(), Fault> {
-        self.deadline = Instant::now() + SILENCE;
-        let response = timeout_at(self.deadline, self.post(history, text))
-            .await
-            .map_err(|_| Fault::Timeout)??;
-        self.secret = None;
-        self.photo = None;
-        self.sentiment = None;
-        let mime = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| s.split(';').next())
-            .unwrap_or_default()
-            .trim();
-        self.decoder.set_type(mime)?;
-        self.response = Some(response);
-        Ok(())
+        self.submit_messages(self.messages(history, text)).await
     }
     async fn next(&mut self) -> Result<Event, Fault> {
         // Comments, reasoning-only chunks, role changes and empty deltas

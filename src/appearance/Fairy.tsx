@@ -6,7 +6,7 @@ import { RenderSurface, type SurfaceProps } from './RenderSurface'
 
 const registry = { builtin: builtinAdapter, pack: packAdapter }
 
-type Display = Pick<SurfaceProps, 'instanceId' | 'sourceId' | 'localPose' | 'round' | 'demoRoll' | 'demoTime' | 'target' | 'lift' | 'gaze' | 'appearance' | 'pose' | 'size'
+type Display = Pick<SurfaceProps, 'instanceId' | 'ownerRevision' | 'sourceId' | 'localPose' | 'round' | 'demoRoll' | 'demoTime' | 'target' | 'lift' | 'gaze' | 'appearance' | 'pose' | 'size'
   | 'still' | 'action' | 'packId' | 'onNotice' | 'onModelFailure' | 'revision' | 'onPaint' | 'onInvalidate' | 'onPoseEnd'> & (
   | { purpose?: 'preview'; modelSettings?: PlaybackSettings }
   | { purpose: 'desktop' | 'group'; modelSettings?: ModelSettings & { previewClip?: never } }
