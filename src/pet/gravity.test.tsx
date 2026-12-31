@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Desktop } from '../desktop'
 import { FloatingPet } from './FloatingPet'
 import { pets } from '../preview/model'
+import { RuntimeEnvironment, pageEnvironment } from '../runtime/environment'
 import { defaults } from '../profiles/model'
 import { TossPreview, rehearse } from '../play/TossPreview'
 import { beginGrip, useFlight, velocity, type Flight } from './gravity'
@@ -11,7 +12,9 @@ import { beginGrip, useFlight, velocity, type Flight } from './gravity'
 const evade = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('../social/useLife', () => ({ useLife: () => ({ gravity: true, head: vi.fn(),
   attention: { attention: { escape: true }, evade }, control: vi.fn(async () => {}) }) }))
-vi.mock('../appearance/Fairy', () => ({ Fairy: () => <canvas /> }))
+vi.mock('../appearance/Fairy', () => ({
+  Fairy: ({ action, sourceId }: { action: string; sourceId?: string }) => <canvas data-action={action} data-source={sourceId} />,
+}))
 vi.mock('./gesture', async importOriginal => ({ ...await importOriginal<typeof import('./gesture')>(), zoneAt: () => 'head' }))
 beforeEach(() => {
   vi.useFakeTimers()
@@ -161,4 +164,93 @@ it('uses the recent direction after a turn, and forgets speed after settling or 
   expect(velocity([sample(0, 0), sample(60, 100)], sample(100, 52, 16))).toEqual([-1200, 400])
   expect(velocity([sample(0, 0), sample(35, 100)], sample(95, 101))).toEqual([0, 0])
   expect(velocity([sample(0, 30), sample(48, 31)], sample(50, 29))).toEqual([0, 0])
+})
+
+it('uses confirmed flight progress, suppresses stale collisions and keeps one round through landing', async () => {
+  const hook = renderHook(useFlight, { initialProps: 'launch' })
+  let finish!: (ok: boolean) => void
+  let update!: (next: Flight) => void
+  const land = vi.fn()
+  act(() => hook.result.current.launch((_v, _r, onFrame) => {
+    update = onFrame
+    return new Promise(resolve => { finish = resolve })
+  }, [0, -950], 9, land))
+  const emit = (step: number, falling: boolean, hits: number) => {
+    act(() => update({ ...flight, progress: { step, falling, hits } }))
+  }
+  emit(1, false, 0)
+  const round = hook.result.current.frame!.round
+  act(() => vi.advanceTimersByTime(710))
+  expect(hook.result.current.frame).toMatchObject({ phase: 'airborne', round })
+  emit(2, true, 0)
+  expect(hook.result.current.frame?.phase).toBe('falling')
+  emit(4, false, 1)
+  emit(2, true, 0)
+  expect(hook.result.current.frame?.phase).toBe('collision')
+  act(() => vi.advanceTimersByTime(101))
+  expect(hook.result.current.frame?.phase).toBe('airborne')
+  emit(4, false, 1)
+  expect(hook.result.current.frame?.phase).toBe('airborne')
+  emit(5, true, 1)
+  expect(land).not.toHaveBeenCalled()
+  await act(async () => finish(true))
+  expect(hook.result.current.landing).toEqual({ round, phase: 'land-hard' })
+  emit(6, true, 2)
+  act(() => vi.advanceTimersByTime(300))
+  expect(hook.result.current.landing).toEqual({ round, phase: 'dizzy' })
+  expect(hook.result.current.frame).toBeUndefined()
+  expect(land.mock.calls).toEqual([[true]])
+  hook.rerender('replacement')
+  expect(hook.result.current.landing).toBeUndefined()
+})
+
+it.each(['soft', 'hard', 'grab'] as const)('renders the selected pack on a native %s release without a late generic pose', async mode => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
+  const sent = vi.fn()
+  const bus = { postMessage: sent, close() {}, onmessage: (_: { data: object }) => {} }
+  const visual = { ...defaults().pets[0]!, packId: 'demo-pack' }
+  const host: Desktop = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(),
+    profiles: { visual: async () => visual, list: vi.fn(), watch: async () => () => {}, update: vi.fn(), recover: vi.fn() },
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    toss: async (_v, _revision, started) => {
+      started({ ...flight, hard: mode === 'hard', progress: { falling: true, hits: 0, step: 1 } })
+      return new Promise(resolve => { window.setTimeout(() => resolve(true), 150) })
+    },
+  }
+  const env = { ...pageEnvironment, channel: () => bus as unknown as BroadcastChannel }
+  await act(async () => { render(<RuntimeEnvironment.Provider value={env}>
+    <FloatingPet pet={pets[0]} host={host} />
+  </RuntimeEnvironment.Provider>) })
+  const button = screen.getByLabelText('摸摸小白的头')
+  const key = () => button.querySelector('canvas')?.dataset.action
+  Object.assign(button, { hasPointerCapture: () => true })
+  fireEvent(button, pointer('pointerdown', 0, { clientX: 50, clientY: 50 }))
+  fireEvent(button, pointer('pointermove', 10, { clientX: 62, clientY: 50 }))
+  await act(async () => vi.advanceTimersByTimeAsync(10))
+  fireEvent(button, pointer('pointerup', 60, { screenX: 60 }))
+  await act(async () => vi.advanceTimersByTimeAsync(10))
+  expect(key()).toBe('interaction:falling')
+  expect(button.querySelector('canvas')?.dataset.source).toBe('builtin')
+  if (mode === 'grab') fireEvent(button, pointer('pointerdown', 80, { clientX: 52, clientY: 51 }))
+  await act(async () => vi.advanceTimersByTimeAsync(150))
+  const lands = () => sent.mock.calls.filter(([msg]) => msg.scene === 'land')
+  if (mode === 'grab') {
+    expect(key()).toBe('idle')
+    expect(lands()).toHaveLength(0)
+    return
+  }
+  const show = (id: string, message: string) => act(() => bus.onmessage({ data: {
+    type: 'show', message, member: 0, action: 'restored', landingEventId: id, expires: Date.now() + 3500,
+  } }))
+  show(lands()[0]![0].eventId, '落地啦')
+  show('stale', '过期台词')
+  expect(screen.getByText('落地啦')).toBeTruthy()
+  expect(key()).toBe('interaction:land-' + mode)
+  act(() => vi.advanceTimersByTime(310))
+  expect(key()).toBe(mode === 'hard' ? 'interaction:dizzy' : 'interaction:land-soft')
+  act(() => vi.advanceTimersByTime(610))
+  expect(screen.getByText('落地啦')).toBeTruthy()
+  expect(key()).toBe('idle')
+  expect(lands()).toHaveLength(1)
 })

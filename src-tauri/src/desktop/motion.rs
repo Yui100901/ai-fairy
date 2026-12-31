@@ -5,7 +5,10 @@ use super::{layout, platform, Registry};
 use crate::core::Profiles;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
@@ -41,21 +44,50 @@ pub(crate) enum Outcome {
     Cancelled,
 }
 
+/// Presentation only. Keep the actual window, trajectory, and position native.
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct LedgeCue {
+    climb: bool,
+    side: Option<&'static str>,
+}
+
+impl LedgeCue {
+    fn for_motion(kind: &Kind) -> Option<Self> {
+        let Kind::Perch(p) = kind else {
+            return None;
+        };
+        (p.jump || p.climb).then_some(Self {
+            climb: p.climb,
+            side: if p.point.0 < 0. {
+                Some("left")
+            } else if p.point.0 > 0. {
+                Some("right")
+            } else {
+                None
+            },
+        })
+    }
+}
+
 #[derive(Default)]
-struct Ticket(Mutex<Outcome>);
+struct Ticket {
+    outcome: Mutex<Outcome>,
+    confirmed_ms: AtomicU64,
+    ledge: Option<LedgeCue>,
+}
 impl Ticket {
     fn status(&self) -> Outcome {
-        *self.0.lock().unwrap()
+        *self.outcome.lock().unwrap()
     }
 
     // A later user action supersedes even a finished native frame until
     // both participants have acknowledged their social segment.
     fn revoke(&self) {
-        *self.0.lock().unwrap() = Outcome::Cancelled;
+        *self.outcome.lock().unwrap() = Outcome::Cancelled;
     }
 
     fn finish(&self, outcome: Outcome) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.outcome.lock().unwrap();
         if *state == Outcome::Running {
             *state = outcome;
         }
@@ -92,6 +124,10 @@ impl Receipt {
 
     pub fn status(&self, app: &AppHandle) -> Outcome {
         self.inspect(&app.state::<State>().0.lock().unwrap())
+    }
+
+    pub fn confirmed_ms(&self) -> u64 {
+        self.ticket.confirmed_ms.load(Ordering::Relaxed)
     }
 
     pub fn cancel(&self) {
@@ -193,6 +229,16 @@ pub(crate) fn outcome(app: &AppHandle, label: &str) -> Option<Outcome> {
             .as_ref()?
             .status(),
     )
+}
+
+pub(super) fn ledge_cue(app: &AppHandle, label: &str) -> Option<LedgeCue> {
+    let state = app.state::<State>();
+    let tracks = state.0.lock().unwrap();
+    let track = tracks.get(label)?;
+    if !track.running() || track.control.is_some() {
+        return None;
+    }
+    track.ticket.as_ref()?.ledge
 }
 
 pub(crate) fn cancel(app: &AppHandle, label: &str) {

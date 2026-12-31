@@ -34,6 +34,8 @@ pub(crate) struct Reply {
     cue: Option<Cue>,
     pointer: Option<[f64; 2]>,
     walking: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ledge: Option<motion::LedgeCue>,
     fall: bool,
     beat: bool,
 }
@@ -404,6 +406,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             cue: None,
             pointer: None,
             walking: false,
+            ledge: None,
             fall: false,
             beat: false,
         });
@@ -614,6 +617,11 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     } else {
         None
     };
+    let ledge = if terrain && !sample.busy {
+        motion::ledge_cue(app, label)
+    } else {
+        None
+    };
     let mut s = life.lock().unwrap();
     let cue = s.engine.cue(&member);
     // The native work above can include route and storage checks. Stamp the
@@ -633,7 +641,8 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     };
     Ok(Reply {
         now: dispatch,
-        walking: moving && cue.is_none(),
+        walking: (moving || ledge.is_some()) && cue.is_none(),
+        ledge,
         fall,
         beat,
         cue,

@@ -1,9 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Desktop } from '../desktop'
 import type { Action } from '../appearance/actions'
+import { interactionFor } from '../appearance/interactions'
 
 export type Vector = [number, number]
-export type Flight = { ms: number; impacts: number[]; spin: number; hard: boolean; glide: boolean }
+export type Flight = {
+  ms: number; impacts: number[]; spin: number; hard: boolean; glide: boolean
+  progress?: { falling: boolean; hits: number; step: number }
+}
 export type Grip = { anchor: Vector; first: PointerEvent }
 type Sample = Pick<PointerEvent, 'timeStamp' | 'screenX' | 'screenY'>
 
@@ -126,12 +130,17 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   return cancel
 }
 
-type Frame = { action: Action; message: string; flight?: Flight }
+type Frame = {
+  action: Action; message: string; flight?: Flight
+  phase?: 'airborne' | 'falling' | 'collision'; round: number
+}
+type Landing = { phase: 'land-hard' | 'land-soft' | 'dizzy'; round: number }
 
 // Phase cues may only decorate this one native ticket. No local timer, impact,
 // approximate landing time or delayed channel message can publish a land.
 export function useFlight(identity: string) {
   const [frame, set] = useState<Frame>()
+  const [landing, landed] = useState<Landing>()
   const token = useRef(0)
   const timers = useRef<number[]>([])
   const stop = useCallback(() => {
@@ -139,33 +148,63 @@ export function useFlight(identity: string) {
     timers.current.forEach(clearTimeout)
     timers.current = []
     set(undefined)
+    landed(undefined)
   }, [])
   useLayoutEffect(() => stop, [identity, stop])
   function launch(toss: NonNullable<Desktop['toss']>, speed: Vector, revision: number, land: (hard: boolean) => void) {
     stop()
-    const id = token.current
+    const round = token.current
     let received: Flight | undefined
     const drop = !speed.some(Boolean)
-    set({ action: 'dragging', message: drop ? '轻轻放下' : '起飞啦！' })
+    set({ action: 'dragging', message: drop ? '轻轻放下' : '起飞啦！', round })
     const waiting = window.setTimeout(stop, 5000)
     timers.current.push(waiting)
+    let air: Frame
+    let collision: number | undefined
+    function impact(flight: Flight) {
+      window.clearTimeout(collision)
+      set({ action: 'touched', phase: 'collision', message: '咚！', flight, round })
+      collision = window.setTimeout(() => {
+        collision = undefined
+        if (token.current === round) set(air)
+      }, interactionFor('collision')!.durationMs)
+      timers.current.push(collision)
+    }
     void toss(speed, revision, flight => {
-      if (token.current !== id || received) return
-      received = flight
-      window.clearTimeout(waiting)
-      // The paired receipt barrier follows the last physical frame.
-      timers.current.push(window.setTimeout(stop, flight.ms + 1700))
-      const air: Frame = { action: 'moving', message: drop ? '轻轻放下' : flight.glide ? '滑翔中…' : '腾空啦！', flight }
-      set(air)
-      for (const ms of flight.impacts) {
-        timers.current.push(window.setTimeout(() => set({ action: 'touched', message: '咚！', flight }), ms))
-        timers.current.push(window.setTimeout(() => set(air), ms + 100))
+      if (token.current !== round) return
+      const next = flight.progress
+      if (received && (!next || !received.progress || next.step <= received.progress.step)) return
+      if (!received) {
+        window.clearTimeout(waiting)
+        // The paired receipt barrier follows the last physical frame.
+        timers.current.push(window.setTimeout(stop, flight.ms + 1700))
+        // Legacy paired routes have a single native schedule. The duet
+        // controller owns their body while the two actors are engaged.
+        if (!next) for (const ms of flight.impacts) {
+          timers.current.push(window.setTimeout(() => impact(flight), ms))
+        }
       }
+      const hits = received?.progress?.hits ?? 0
+      received = flight
+      const falling = next?.falling ?? drop
+      air = { action: 'moving', phase: falling ? 'falling' : 'airborne', round,
+        message: drop ? '轻轻放下' : flight.glide ? '滑翔中…' : falling ? '下落中…' : '腾空啦！', flight }
+      if (next && next.hits > hits) impact(flight)
+      else if (collision === undefined) set(air)
     }).catch(() => false).then(valid => {
-      if (token.current !== id) return
+      if (token.current !== round) return
       stop()
-      if (valid && received && !document.hidden) land(received.hard)
+      if (!valid || !received || document.hidden) return
+      // One legacy event, even if a hard landing has a follow-up pose.
+      land(received.hard)
+      landed({ phase: received.hard ? 'land-hard' : 'land-soft', round })
+      if (received.hard) {
+        const current = token.current
+        timers.current.push(window.setTimeout(() => {
+          if (token.current === current) landed({ phase: 'dizzy', round })
+        }, interactionFor('land-hard')!.durationMs))
+      }
     })
   }
-  return { frame, stop, launch }
+  return { frame, landing, stop, launch }
 }

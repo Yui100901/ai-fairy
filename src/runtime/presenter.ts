@@ -184,7 +184,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       return
     }
     const duration = lineDuration(message)
-    slot.cue = { message, action, member, expires: env.now() + duration }
+    slot.cue = { message, action, member, expires: env.now() + duration,
+      ...(scene === 'land' && gesture && { landingEventId: gesture.eventId }) }
     slot.expiry = env.delay(() => dismiss(slot), duration)
     publish()
     slot.bus?.postMessage({ type: 'show', ...slot.cue })

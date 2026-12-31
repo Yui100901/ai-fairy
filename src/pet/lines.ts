@@ -13,10 +13,12 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   const [cue, setCue] = useState<WindowCue>()
   const bus = useRef<BroadcastChannel>(undefined)
   const paused = useRef(blocked)
+  const landing = useRef<{ eventId: string; mapped: boolean }>(undefined)
   const count = 1 + (group?.copies.length ?? 0)
 
   useLayoutEffect(() => {
     setCue(undefined)
+    landing.current = undefined
     if (!enabled) return
     const channel = env.channel(id, revision)
     if (!channel) return
@@ -40,6 +42,12 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
         typeof data.message !== 'string' || data.message.length > 400 ||
         !Number.isInteger(data.member) || data.member < 0 || data.member >= count ||
         !Number.isFinite(data.expires) || data.expires <= env.now() || data.expires > env.now() + 12_000) return
+      if (data.landingEventId !== undefined) {
+        // A generic landing line can outlast the physical pose by several
+        // seconds. Keep its text and speech but never replay its pose later.
+        if (!landing.current || data.landingEventId !== landing.current.eventId) return
+        if (landing.current.mapped) return setCue({ ...data, action: 'idle' })
+      }
       setCue(data)
     }
     return () => {
@@ -61,12 +69,13 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     return () => env.cancel(timer)
   }, [cue, env])
 
-  const gesture = useCallback((kind: Activity, member = 0) => {
+  const gesture = useCallback((kind: Activity, member = 0, mapped = false) => {
     const scene = kind === 'dizzy' ? 'land' : kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
     // If the event is cooling down, the host keeps the previous
     // presentation. Only clear it when the scheduler actually interrupts.
     if (!scene) setCue(undefined)
     const eventId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(3)).join('-')
+    landing.current = scene === 'land' ? { eventId, mapped } : undefined
     const at = env.now()
     bus.current?.postMessage(scene ? { type: 'gesture', scene, member, eventId, at, expires: at + 3000 } : { type: 'stop' })
   }, [env])

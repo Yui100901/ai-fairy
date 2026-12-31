@@ -9,6 +9,7 @@ export interface RenderFrame {
   // Temporary video posters do not count as playback.
   placeholder?: boolean
   fallback?: string
+  interaction?: { request: string; selected: string; media: string; reason?: string }
   project?(node: string): { x: number; y: number } | undefined
   aspect: number
   rect: { x: number; y: number; width: number; height: number }

@@ -212,6 +212,9 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           if (!current()) return
           try {
             const frame = draw()
+            if (kind === 'builtin' && action?.startsWith('interaction:')) {
+              frame.interaction = { request: action, selected: pose, media: '内置形象', reason: '没有可显示的角色素材' }
+            }
             const first = !ready
             ready = true
             if (first) events.ready?.(frame)

@@ -274,7 +274,7 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   }
   return { active, enabled, mode, armed, detach, tryDock, select,
     restoring: enabled && !active && !!free,
-    peek: active && mode === 'peek' && position ? position.right ? 'right' : 'left' : undefined,
+    peek: active && mode === 'peek' && position ? position.right ? 'right' as const : 'left' as const : undefined,
     reason: failed ? '无法保存本机贴边设置' : reason }
 }
 
