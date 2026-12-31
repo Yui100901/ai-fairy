@@ -47,6 +47,78 @@ fn fixture() -> Info {
 }
 
 #[test]
+fn local_drawings_are_exact_silent_and_scoped_to_the_right_event() {
+    let mut info = fixture();
+    info.hotspots = serde_json::from_value(json!([{
+        "id":"tail","base":"body","accepts":["touch"],"action":"core:idle",
+        "x":0.2,"y":0.5,"width":0.2,"height":0.3,"priority":1,"shape":"ellipse"
+    }]))
+    .unwrap();
+    let pack = info.action_pack.as_mut().unwrap();
+    let library = pack.library.as_mut().unwrap();
+    let mut atom = library.atoms[0].clone();
+    atom.capabilities = vec!["body".into()];
+    atom.required_slots = Some(1);
+    atom.broadcast = false;
+    for slot in [
+        "goodnight-left",
+        "tail-touch",
+        "bar-seat",
+        "bar-bump",
+        "bar-tap-right",
+        "bar-leave",
+    ] {
+        atom.id = format!("{}:{slot}", library.id);
+        library.atoms.push(atom.clone());
+        pack.bindings.insert(atom.id.clone(), vec![crop(0)]);
+    }
+    for (request, pose, slot) in [
+        ("idle", "touch:tail", "tail-touch"),
+        ("interaction:goodnight", "goodnight-left", "goodnight-left"),
+        ("interaction:ledge-sit", "bar-seat", "bar-seat"),
+        ("interaction:collision", "bar-bump", "bar-bump"),
+        ("touched", "bar-tap-right", "bar-tap-right"),
+        ("idle", "bar-leave", "bar-leave"),
+    ] {
+        let plan = info.local_pose(request, pose).unwrap();
+        assert!(plan.hotspots.is_empty());
+        assert_eq!(plan.resolved_action, format!("contract:{slot}"));
+        assert_eq!(
+            plan.requested_action.as_deref(),
+            Some(if pose.starts_with("touch:") {
+                plan.resolved_action.as_str()
+            } else {
+                request
+            })
+        );
+        let cut = plan.candidates[0].cut.as_ref().unwrap();
+        assert_eq!(cut.mode, if pose == "bar-seat" { "hold" } else { "once" });
+    }
+    assert!(info
+        .local_pose("interaction:goodnight", "goodnight-right")
+        .is_none());
+    assert!(info.local_pose("idle", "goodnight-left").is_none());
+    assert!(info.local_pose("idle", "touch:bar-seat").is_none());
+    info.hotspots[0].accepts = vec!["grip".into()];
+    assert!(info.local_pose("idle", "touch:tail").is_none());
+    let pack = info.action_pack.as_mut().unwrap();
+    pack.bindings.remove("contract:goodnight-left");
+    assert!(info
+        .local_pose("interaction:goodnight", "goodnight-left")
+        .is_none());
+    let Asset::Strip { audio, .. } = info.assets.get_mut(&1).unwrap() else {
+        unreachable!()
+    };
+    *audio = Some(crate::packs::model::Sound {
+        file: "test.ogg".into(),
+        sha256: [0; 32],
+    });
+    assert!(info
+        .local_pose("interaction:ledge-sit", "bar-seat")
+        .is_none());
+}
+
+#[test]
 fn emits_distinct_cuts_of_one_asset_without_exposing_author_paths() {
     let info = fixture();
     let plan = info

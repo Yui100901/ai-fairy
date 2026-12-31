@@ -13,19 +13,20 @@ const { pick, head, detail, gesture } = vi.hoisted(() => ({
 }))
 let visual: Visual
 let gravity = false
+let life: { quota?: 'fixed' | 'seat'; quotaSide?: 'left' | 'right'; goodnight?: number; goodnightSide?: 'left' | 'right' }
 vi.mock('../profiles/useProfiles', () => ({ useVisual: () => ({ value: visual }) }))
 vi.mock('./gesture', async original => ({ ...await original<typeof import('./gesture')>(), memberHit: pick }))
 vi.mock('./lines', () => ({ useWindowLines: () => ({ detail, gesture }) }))
 vi.mock('../social/useLife', () => ({
   useMyLife: () => undefined,
   useLife: () => ({
-    gravity, prefs: { touchMood: true, liftMotion: true, temperament: 'calm' }, head,
+    ...life, gravity, prefs: { touchMood: true, liftMotion: true, temperament: 'calm' }, head,
     placement: vi.fn(), control: vi.fn(async () => {}), attention: { attention: { caress: true } },
   }),
 }))
 vi.mock('../appearance/Fairy', () => ({
-  Fairy: ({ action, lift }: { action: string; lift?: LiftInput }) =>
-    <canvas data-action={action} data-phase={lift?.phase} data-grip={lift?.pressed?.id} data-round={lift?.round} />,
+  Fairy: ({ action, lift, localPose }: { action: string; lift?: LiftInput; localPose?: string }) =>
+    <canvas data-action={action} data-pose={localPose} data-phase={lift?.phase} data-grip={lift?.pressed?.id} data-round={lift?.round} />,
 }))
 
 const ear: Hotspot = {
@@ -40,6 +41,7 @@ beforeEach(() => {
   vi.stubGlobal('BroadcastChannel', undefined)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   gravity = false
+  life = {}
   visual = { ...defaults().pets[0]!, packId: 'synthetic' }
   pick.mockReturnValue(point(ear))
 })
@@ -72,8 +74,60 @@ function surface(member = 0, toss?: import('../desktop').Desktop['toss']) {
   const up = () => pointer('pointerup')
   const click = (detail = 1) => fireEvent.click(button, { ...mouse, detail })
   function tap(detail = 1) { down(); up(); click(detail) }
-  return { button, canvas, host, down, up, click, tap, pointer }
+  const refresh = () => view.rerender(<FloatingPet pet={pets[0]} host={host} />)
+  return { button, canvas, host, down, up, click, tap, pointer, refresh }
 }
+
+it('keeps a local drawing within its confirmed touch and yields at a mood threshold', async () => {
+  const { canvas, tap, down, up, click } = surface()
+  down()
+  expect(canvas.dataset.pose).toBeUndefined()
+  up()
+  click()
+  expect(canvas.dataset).toMatchObject({ action: 'touched', pose: 'touch:ear' })
+  await advance(1801)
+  expect(canvas.dataset.pose).toBeUndefined()
+  pick.mockReturnValue(point({ ...ear, id: 'tail', base: 'body' }))
+  tap()
+  expect(canvas.dataset).toMatchObject({ action: 'idle', pose: 'touch:tail' })
+  tap()
+  expect(canvas.dataset.action).toBe('interaction:curious')
+  expect(canvas.dataset.pose).toBeUndefined()
+})
+
+it('limits a directional nod to the active reply and preserves the generic goodnight slot', () => {
+  life = { goodnight: 1234, goodnightSide: 'left' }
+  const { canvas, refresh } = surface()
+  expect(canvas.dataset).toMatchObject({ action: 'interaction:goodnight', pose: 'goodnight-left' })
+  life = { goodnight: 2234 }
+  refresh()
+  expect(canvas.dataset.action).toBe('interaction:goodnight')
+  expect(canvas.dataset.pose).toBeUndefined()
+  life = {}
+  refresh()
+  expect(canvas.dataset.action).toBe('idle')
+})
+
+it('latches the tap side and releases the seat drawing when the strip goes away', async () => {
+  life = { quota: 'seat', quotaSide: 'left' }
+  const { canvas, refresh, button } = surface()
+  fireEvent.contextMenu(button)
+  fireEvent.click(screen.getByText('敲敲额度条'))
+  expect(canvas.dataset.pose).toBe('bar-tap-left')
+  life = { quota: 'fixed', quotaSide: 'right' }
+  refresh()
+  expect(canvas.dataset.pose).toBe('bar-tap-left')
+  await advance(651)
+  expect(canvas.dataset.pose).toBeUndefined()
+  life = { quota: 'seat' }
+  refresh()
+  expect(canvas.dataset).toMatchObject({ action: 'interaction:ledge-sit', pose: 'bar-seat' })
+  life = {}
+  refresh()
+  expect(canvas.dataset.pose).toBe('bar-leave')
+  await advance(501)
+  expect(canvas.dataset.pose).toBeUndefined()
+})
 
 it.each(['changed zone', 'changed pose', 'new revision', 'new member', 'transparent', 'late click',
   'capture lost', 'cancel', 'blur', 'menu', 'long hold'])('retires an unconfirmed hotspot after %s', async reason => {

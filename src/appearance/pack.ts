@@ -51,7 +51,7 @@ export interface Plan extends ModelSource {
   candidates: Candidate[]
 }
 
-export interface ActionSource { petId?: string; sourceId?: string }
+export interface ActionSource { petId?: string; sourceId?: string; localPose?: string }
 
 export function resolveAction(packId: string, action: string, source?: ActionSource) {
   return invoke<Plan>('resolve_pack_action', { packId, action, ...source })

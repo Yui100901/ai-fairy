@@ -5,6 +5,7 @@ import { feedback, type Activity } from './Play'
 
 interface Play {
   kind: Activity
+  hotspot?: string
   nap?: Nap
   turn: number
   automatic: boolean
@@ -26,9 +27,9 @@ export function useGroupActivity(count: number, free: boolean, interaction: stri
     setIdentity(interaction)
     setPlays(plays)
   }
-  const play = useCallback((kind: Activity, target?: number, automatic = false) => {
+  const play = useCallback((kind: Activity, target?: number, automatic = false, hotspot?: string) => {
     const now = Date.now()
-    const next: Play = kind === 'idle' ? idle : { kind, turn: ++turn, automatic,
+    const next: Play = kind === 'idle' ? idle : { kind, turn: ++turn, automatic, hotspot,
       ...(kind === 'sleep' ? napStage('sleep-enter', now) : { until: now + (feedback[kind].ms ?? Infinity) }) }
     setPlays(current => current.map((old, i) => {
       if (free && target !== undefined && i !== target) return old
@@ -36,6 +37,10 @@ export function useGroupActivity(count: number, free: boolean, interaction: stri
       return next
     }))
   }, [free])
+
+  const finishTouch = useCallback((round: number) => {
+    setPlays(current => current.map(item => item.hotspot && item.turn === round ? idle : item))
+  }, [])
 
   const wake = useCallback((target: number) => {
     const now = Date.now()
@@ -76,7 +81,7 @@ export function useGroupActivity(count: number, free: boolean, interaction: stri
   const nap = original?.nap
   const sleepEvent = nap && nap.stage !== 'return' && (nap.stage !== 'sleep-deep' || nap.painted)
     ? { stage: nap.stage, round: original.turn } : undefined
-  return { plays, play, kind: latest.kind, latest, wake, painted, cancelNaps, sleepEvent }
+  return { plays, play, kind: latest.kind, latest, wake, painted, finishTouch, cancelNaps, sleepEvent }
 }
 
 // Hold independent deadlines, not one interval per copy. Only presentation

@@ -31,6 +31,18 @@ pub(super) enum Contact {
 }
 
 impl Bar {
+    /// Report only the direction of the strip, never the window coordinates.
+    /// Match the visible body used for crossings, including transparent padding.
+    fn tap_side(&self, origin: Point) -> &'static str {
+        let [left, _, width, _] = self.body;
+        let center = f64::from(origin.x) + (left + width * 0.5) * self.scale;
+        if self.strip.x + self.strip.w * 0.5 < center {
+            "left"
+        } else {
+            "right"
+        }
+    }
+
     /// Both the previous and next positions are physical window origins.
     /// Only a vertical crossing with the centre well inside the bar counts.
     pub(super) fn crossing(&self, from: Rect, to: Rect, gentle: bool) -> Option<(Contact, f64)> {
@@ -231,12 +243,17 @@ pub(super) fn released(app: &AppHandle, owner: &str, point: Option<Point>) {
     }
 }
 
+pub(crate) struct Position {
+    pub state: &'static str,
+    pub side: &'static str,
+}
+
 pub(crate) fn sync(
     window: &WebviewWindow,
     id: &str,
     revision: u64,
     body: Option<[f64; 4]>,
-) -> Option<&'static str> {
+) -> Option<Position> {
     let app = window.app_handle();
     let owner = window.label();
     let state = app.state::<Pins>();
@@ -257,17 +274,20 @@ pub(crate) fn sync(
             }
             return None;
         }
-        let point = window.outer_position().ok();
+        let point = window.outer_position().ok()?;
         let mut active = state.active.lock().unwrap();
         let current = active.get_mut(owner)?;
         current.bar.body = body;
-        if current.seat != point {
+        if current.seat != Some(point) {
             current.seat = None;
         }
-        return fresh(current.until).then_some(if current.seat.is_some() {
-            "seat"
-        } else {
-            "fixed"
+        return fresh(current.until).then_some(Position {
+            state: if current.seat.is_some() {
+                "seat"
+            } else {
+                "fixed"
+            },
+            side: current.bar.tap_side(point),
         });
     }
     if let Some(pin) = place(window, revision, id, body) {
@@ -358,6 +378,26 @@ mod tests {
     }
 
     #[test]
+    fn tap_faces_the_strip_from_the_visible_center_on_either_monitor() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let (_, actor, mut bar) = scene(scale);
+            for offset in [0., 3960.] {
+                let pet = actor.at((offset, 0.));
+                bar.strip.x = pet.x - 30. * scale;
+                bar.body[0] = 20.;
+                assert_eq!(bar.tap_side(pet.point()), "right");
+                assert_eq!(bar.tap_side(pet.at((8. * scale, 0.)).point()), "left");
+                // Same window position, but an asymmetric silhouette. A tie
+                // consistently uses the right hand without exposing geometry.
+                bar.body[0] = 21.;
+                assert_eq!(bar.tap_side(pet.point()), "right");
+                bar.body[0] = 22.;
+                assert_eq!(bar.tap_side(pet.point()), "left");
+            }
+        }
+    }
+
+    #[test]
     fn landing_uses_visible_feet_and_one_independent_screen_position_across_dpi() {
         for scale in [1., 1.5, 2.] {
             let (stage, actor, bar) = scene(scale);
@@ -388,6 +428,34 @@ mod tests {
         assert!(flight.observe(t));
         assert!(!flight.observe(t));
         assert!(flight.impacts.iter().any(|i| *i > t));
+    }
+
+    #[test]
+    fn only_the_first_confirmed_underside_hit_signals_a_quota_bump() {
+        let (stage, actor, bar) = scene(1.);
+        for (start, speed, expected) in [(0., 0., 0), (420., -1000., 1), (420., 0., 0)] {
+            let mut flight = plan(&stage, actor.at((0., start)), toss(bar, speed))
+                .unwrap()
+                .flight
+                .unwrap();
+            let mut latched = false;
+            let mut bumps = 0;
+            for ms in (0..flight.ms).step_by(16).chain([flight.ms]) {
+                if !flight.observe(ms) {
+                    continue;
+                }
+                // The webview consumes the rising edge, including when a
+                // delayed sample crosses both the bar and a later rebound.
+                let progress = serde_json::to_value(flight.progress).unwrap();
+                let hit = progress["quota"].as_bool().unwrap();
+                assert_eq!(hit, flight.bump.is_some_and(|at| ms >= at));
+                if hit && !latched {
+                    bumps += 1;
+                }
+                latched = hit;
+            }
+            assert_eq!(bumps, expected);
+        }
     }
 
     #[test]

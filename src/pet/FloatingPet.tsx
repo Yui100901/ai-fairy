@@ -203,13 +203,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const onStrip = life.quota === 'seat'
-  const [knocking, knock] = useState(false)
+  const [knocking, knock] = useState<'left' | 'right'>()
+  const hasStrip = !!life.quota
   useLayoutEffect(() => {
     if (!knocking) return
-    if (!life.quota || kind !== 'idle' || menu || live || custom || cue || line) { knock(false); return }
-    const timer = window.setTimeout(() => knock(false), 650)
+    if (!hasStrip || kind !== 'idle' || menu || live || custom || cue || line) { knock(undefined); return }
+    const timer = window.setTimeout(() => knock(undefined), 650)
     return () => window.clearTimeout(timer)
-  }, [knocking, life.quota, kind, menu, live, custom, cue, line])
+  }, [knocking, hasStrip, kind, menu, live, custom, cue, line])
   const resting = (onStrip || !!life.support) && !dock.active && !story.active && !custom && !cue && !live && !line && kind === 'idle' && !life.ledge
   const hanging = resting && mapped && (life.tryingHang || life.support?.pose === 'hang')
   const seated = resting && !hanging && (onStrip || (life.support?.pose === 'sit' && life.support.anchor < 1))
@@ -250,7 +251,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [authorized, flying, flight.landing, kind, flight.stop])
   const available = !story.active && !flying && !menu && !custom && !hidden && !cue && !live && !line && !failed && !error
   const handFree = available && (!life.reserved || !!life.watch?.playing)
-  const offers = usePropOffers(question, pins, !!life.prefs?.propInvites && !grouped && !host?.solo &&
+  const offers = usePropOffers(question, pins, !!life.prefs?.propInvites && !compatible && !grouped && !host?.solo &&
     !life.quiet && !life.paused && handFree && kind === 'idle', interaction, story.active || !!pins.frame)
   const affection = useAffection({
     enabled: life.affection && attention.motion, revision: interaction,
@@ -274,6 +275,18 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     replyReserved.current = story.active || life.reserved || !!line || !!scene || !!origin.current || !!cue
     companionBusy.current = !!cue || story.active || life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
+  const wasSeated = useRef(false)
+  const [leavingStrip, leaveStrip] = useState(false)
+  const canLeave = mapped && !hidden && !menu && !live && !story.active && !custom && !cue && !line &&
+    !scene && !life.reserved && !life.support && !life.ledge && !flying && !dock.active && kind === 'idle'
+  useLayoutEffect(() => {
+    const lost = wasSeated.current && !onStrip
+    wasSeated.current = onStrip && seated && mapped
+    if (!lost || !canLeave) { leaveStrip(false); return }
+    leaveStrip(true)
+    const timer = window.setTimeout(() => leaveStrip(false), 500)
+    return () => window.clearTimeout(timer)
+  }, [onStrip, seated, mapped, canLeave])
   const toy = custom ?? line
   const frames = members.map(({ size }, index) => {
     if (custom && (!free || custom.member === index)) {
@@ -290,11 +303,18 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
     if (life.goodnight && index === 0) {
       return { size, pose: 'idle' as const, action: mapped ? interactionId('goodnight') : 'idle',
+        localPose: mapped && life.goodnightSide ? 'goodnight-' + life.goodnightSide : undefined,
         round: life.goodnight, sourceId: mapped ? 'builtin' : undefined }
     }
     if (canLift && lift.pose && kind === 'drag') {
       return { size, pose: feedback.drag.pose, action: mapped ? interactionId(lift.pose.phase) : 'dragging',
         round: lift.pose.round, sourceId: mapped ? 'builtin' : undefined, lift: lift.pose }
+    }
+    if (mapped && sleeper.hotspot && !live && !cue && !recording && !lift.pose && !mood.feedback &&
+        !life.assisting && !line?.sourceId && !flight.frame && !menu && !hidden) {
+      const { pose, action } = feedback[sleeper.kind]
+      return { size, pose, action, localPose: 'touch:' + sleeper.hotspot, round: sleeper.turn,
+        onPoseEnd: () => activity.finishTouch(sleeper.turn) }
     }
     if (line && !lift.pose && !line.textOnly && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
@@ -303,7 +323,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       sourceId: cue.frame.sourceId, still: life.reduced || cue.frame.still || cue.frame.paused,
       demoRoll: cue.frame.roll, demoTime: cue.frame.time, round: cue.round, paint: cue.paint }
     if (mapped && !life.assisting && flight.frame?.phase) {
-      return { size, pose: actionPose(flight.frame.action), action: interactionId(flight.frame.phase), sourceId: 'builtin', round: flight.frame.round, lift: lift.pose }
+      const bump = flight.frame.phase === 'collision' && flight.frame.flight?.progress?.quota
+      return { size, pose: actionPose(flight.frame.action), action: interactionId(flight.frame.phase),
+        localPose: bump ? 'bar-bump' : undefined, sourceId: 'builtin', round: flight.frame.round, lift: lift.pose }
     }
     if (mapped && mood.feedback && !index) {
       return { size, pose: feedback.head.pose, action: interactionId(mood.feedback), sourceId: 'builtin', round: mood.state?.round }
@@ -315,9 +337,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (mapped && life.ledge && scene === life.scene) {
       return { size, pose: actionPose('moving'), action: life.ledge, sourceId: 'builtin' }
     }
-    if (knocking && !live && !scene) return { size, pose: 'happy' as const, action: 'touched' }
+    if (knocking && hasStrip && !live && !scene) return { size, pose: 'happy' as const, action: 'touched',
+      localPose: mapped ? 'bar-tap-' + knocking : undefined }
     if (hanging) return { size, pose: 'idle' as const, action: hang, sourceId: 'builtin' }
-    if (seated && mapped) return { size, pose: 'idle' as const, action: seat, sourceId: 'builtin' }
+    if (seated && mapped) return { size, pose: 'idle' as const, action: seat, sourceId: 'builtin',
+      localPose: onStrip ? 'bar-seat' : undefined }
+    if (leavingStrip && canLeave) return { size, pose: 'idle' as const, action: 'idle', localPose: 'bar-leave' }
     if (edge) return { size, pose: collapsed ? 'idle' as const : 'happy' as const, ...edge, sourceId: 'builtin' }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     if (wave) return { size, pose: 'happy' as const, action: 'duet-wave' }
@@ -371,7 +396,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       affection.head()
     }
     if (!silent && next !== 'pat' && next !== 'tickle') gesture(next, member, physical, hotspot)
-    activity.play(next, index)
+    activity.play(next, index, false, silent ? undefined : hotspot)
     setPanel(undefined)
   }, [activity.play, gesture, life.head, affection.head, pins.stop, flight.stop])
 
@@ -783,7 +808,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
           {life.quota && selectedKind === 'idle' && <button type="button" onClick={() => {
             knockQuota(visual)
-            knock(true)
+            knock(life.quotaSide ?? 'right')
             setPanel(undefined)
           }}>敲敲额度条</button>}
           {life.support && !dock.active && !grouped && !host?.solo && <PerchControls visual={visual} support={life.support}

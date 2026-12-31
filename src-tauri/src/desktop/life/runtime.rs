@@ -49,7 +49,11 @@ pub(crate) struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     goodnight: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    goodnight_side: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     quota: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quota_side: Option<&'static str>,
     pointer: Option<[f64; 2]>,
     walking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -472,7 +476,9 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             now: 0,
             cue: None,
             goodnight: None,
+            goodnight_side: None,
             quota: None,
+            quota_side: None,
             pointer: None,
             walking: false,
             ledge: None,
@@ -498,7 +504,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         }
     }
     let muted = crate::follow::muted(app);
-    let quota = motion::quota::sync(
+    let strip = motion::quota::sync(
         &window,
         id,
         revision,
@@ -512,6 +518,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
                 && g.body(*b).is_some()
         }),
     );
+    let quota = strip.as_ref().map(|p| p.state);
     let moving = motion::outcome(app, label) == Some(Outcome::Running);
     let (member, now, travel, changed) = {
         let mut s = life.lock().unwrap();
@@ -789,7 +796,9 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     Ok(Reply {
         now: dispatch,
         goodnight,
+        goodnight_side: s.night.side(id, dispatch),
         quota,
+        quota_side: strip.map(|p| p.side),
         walking: (moving || ledge.is_some()) && cue.is_none(),
         ledge,
         target,

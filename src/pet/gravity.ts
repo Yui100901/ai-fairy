@@ -61,7 +61,20 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   let placed = false
   let unlocked = false
   const long = attempt && window.setTimeout(attempt, 1200)
-  const limit = window.setTimeout(abort, 30_000)
+  const timeout = 30_000
+  let requested = performance.now()
+  let limit = window.setTimeout(checkCapture, timeout)
+  // A stationary primary pointer can be held indefinitely. Keep the timeout
+  // for missing capture events, failed handshakes and stalled native moves.
+  function checkCapture() {
+    const remaining = tracking ? timeout - (performance.now() - requested) : timeout
+    if (!released && placed && remaining > 0 && first.target instanceof Element &&
+      first.target.hasPointerCapture?.(first.pointerId)) {
+      limit = window.setTimeout(checkCapture, remaining)
+      return
+    }
+    abort()
+  }
   const listeners = new AbortController()
   function unlock() {
     if (unlocked) return
@@ -92,6 +105,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     try {
       while (active && !released && moved) {
         moved = false
+        requested = performance.now()
         await host.grip!(anchor, revision)
         placed = true
       }
@@ -172,7 +186,9 @@ export function useFlight(identity: string) {
       collision = window.setTimeout(() => {
         collision = undefined
         if (token.current === round) set(air)
-      }, interactionFor('collision')!.durationMs)
+      // A forehead bump gets time to recoil. Landing or re-grabbing still
+      // retires the whole ticket immediately, including this timer.
+      }, quota ? 650 : interactionFor('collision')!.durationMs)
       timers.current.push(collision)
     }
     void toss(speed, revision, flight => {

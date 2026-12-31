@@ -13,7 +13,9 @@ import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
   goodnight?: number
+  goodnightSide?: 'left' | 'right'
   quota?: 'seat' | 'fixed'
+  quotaSide?: 'left' | 'right'
   support?: Support
   target?: Edge | 'none'
   baseline?: number
@@ -333,7 +335,9 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
         } else if (command?.perchAction === 'hang' && !pending.current) previewHang(false)
         previous = result
         set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
-          old.goodnight === result.goodnight && old.quota === result.quota && old.target === result.target && old.baseline === result.baseline &&
+          old.goodnight === result.goodnight && old.goodnightSide === result.goodnightSide &&
+          old.quota === result.quota && old.quotaSide === result.quotaSide &&
+          old.target === result.target && old.baseline === result.baseline &&
           sameFields(old.support ?? null, result.support ?? null) &&
           old.ledge?.walk === result.ledge?.walk && old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
           old.pointer?.[0] === result.pointer?.[0] && old.pointer?.[1] === result.pointer?.[1] ? old : result)
@@ -366,7 +370,9 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, quota, goodnight, ledge, stride, precise, perch, support, choosePerch, placement,
+  return { scene, quota, quotaSide: quota ? reply?.quotaSide : undefined,
+    goodnight, goodnightSide: goodnight ? reply?.goodnightSide : undefined,
+    ledge, stride, precise, perch, support, choosePerch, placement,
     target: perch && busy && placing.current ? reply?.target : undefined,
     tryingHang: !!support && tryingHang, perchNote: support && perchNote,
     baseline: (support && !reply?.ledge) || ledge || quota === 'seat' ? reply?.baseline : undefined,

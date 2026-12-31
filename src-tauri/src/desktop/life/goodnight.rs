@@ -33,6 +33,7 @@ struct Visit {
     turn: u64,
     after: u64,
     start: Option<u64>,
+    side: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -154,6 +155,11 @@ impl Night {
                 // Require a fresh confirmation from the sleeper *after* the wait,
                 // then the responder's own available sample before dispatch.
                 v.start = Some(now);
+                // Latch at dispatch. Small position changes during the nod
+                // must not switch strips or restart the response.
+                let sleeper = samples[&v.sleeper].body;
+                let delta = sleeper.x + sleeper.width * 0.5 - (m.body.x + m.body.width * 0.5);
+                v.side = (delta.abs() > 0.5).then_some(if delta < 0. { "left" } else { "right" });
                 self.next = now + COOLDOWN;
             }
             return;
@@ -182,6 +188,7 @@ impl Night {
                 turn: round,
                 after: now + WAIT,
                 start: None,
+                side: None,
             });
         }
     }
@@ -189,6 +196,11 @@ impl Night {
     pub fn show(&self, id: &str, now: u64) -> Option<u64> {
         let visit = self.visit.as_ref().filter(|v| v.peer == id)?;
         visit.start.filter(|start| now < start + DISPLAY)
+    }
+
+    pub fn side(&self, id: &str, now: u64) -> Option<&'static str> {
+        self.show(id, now)?;
+        self.visit.as_ref()?.side
     }
 }
 
@@ -266,6 +278,25 @@ mod tests {
             assert_eq!(d.night.show("b", 1050), Some(1050));
             assert_eq!(d.night.show("a", 1050), None);
             d
+        }
+    }
+
+    #[test]
+    fn responder_faces_the_sleeper_for_one_uninterrupted_nod() {
+        for (x, side) in [(0., Some("left")), (120., None), (220., Some("right"))] {
+            let mut d = Desk::pending();
+            d.members.get_mut("a").unwrap().body.x = x;
+            d.poll("a", 1001, Some(3));
+            assert_eq!(d.night.side("b", 1001), None);
+            d.poll("b", 1050, None);
+            assert_eq!(d.night.side("a", 1050), None);
+            assert_eq!(d.night.side("b", 1050), side);
+            d.members.get_mut("a").unwrap().body.x = 240. - x;
+            d.poll("a", 1100, Some(3));
+            assert_eq!(d.night.side("b", 1100), side);
+            assert_eq!(d.night.side("b", 3050), None);
+            d.poll("a", 1150, None);
+            assert_eq!(d.night.side("b", 1150), None);
         }
     }
 
