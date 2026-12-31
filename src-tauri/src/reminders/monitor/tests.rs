@@ -227,6 +227,8 @@ fn same_reading_rechecks_owner_window_falls_back_and_publishes_a_single_voice() 
     assert!(e.respond(route, &mut book, HOUSE, 2, true, 30003));
     assert!(!e.respond(route, &mut book, HOUSE, 2, true, 30004));
     assert!(book.0.iter().all(|row| row.by == Some(B)));
+    assert_eq!(book.0[0].live.reason, "窗口拒收、静默或读数过期");
+    assert_eq!(book.0[1].live.reason, "已送达");
     let messages = out.lock().unwrap();
     let shows: Vec<_> = messages.iter().filter(|m| m["kind"] == "show").collect();
     assert_eq!(shows.len(), 1);
@@ -369,5 +371,41 @@ fn full_but_idle_volume_and_busy_disk_with_free_space_only_alert_their_own_metri
                 assert_ne!(row.high, volume)
             }
         }
+    }
+}
+
+#[test]
+fn cross_525_alternate_preserves_a_busy_reason_but_untried_candidates_are_merged() {
+    for blocked in [true, false] {
+        let (mut engine, mut book, w, out) = setup();
+        for sec in 0..=30 {
+            engine.read(&w, &mut book, 7, false, &[reading(sec, 90.)], sec * 1000);
+        }
+        let facts = Facts {
+            house: true,
+            blocked: blocked.then_some(A).into_iter().collect(),
+            ..Default::default()
+        };
+        let route = Routing {
+            windows: &w,
+            facts: &facts,
+        };
+        let mut serial = 0;
+        engine.advance(&w, &mut book, &facts, &mut serial, 30000);
+        assert!(engine.respond(route, &mut book, HOUSE, serial, true, 30001));
+        engine.advance(&w, &mut book, &facts, &mut serial, 30002);
+        let messages = out.lock().unwrap();
+        let rows = &messages.last().unwrap()["rows"];
+        let winner = if blocked { B } else { A };
+        assert_eq!(rows[0]["by"], winner.as_str());
+        assert_eq!(rows[1]["by"], winner.as_str());
+        if blocked {
+            assert_eq!(rows[0]["reason"], "目标忙碌或已离场");
+            assert_eq!(rows[1]["reason"], "已送达");
+        } else {
+            assert_eq!(rows[0]["reason"], "已送达");
+            assert_eq!(rows[1]["reason"], "同一读数合并播报");
+        }
+        assert_eq!(messages.iter().filter(|e| e["kind"] == "show").count(), 1);
     }
 }
