@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, renderHook } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Fairy } from '../appearance/Fairy'
 import { getFrame } from '../appearance/frame'
@@ -73,13 +74,17 @@ async function show(source: Source, action = 'idle') {
   return { hit, canvas }
 }
 
-function lines() {
+function lines(override?: string) {
   const bus = { postMessage: vi.fn(), close: vi.fn(), onmessage: (_event: { data: unknown }) => {} }
   const env = { ...pageEnvironment, now: () => 100, channel: () => bus as unknown as BroadcastChannel }
-  const { result } = renderHook(() => useWindowLines(owner, true, false), {
-    wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
-  })
-  return { result, bus, env }
+  const result = {} as { current: ReturnType<typeof useWindowLines> }
+  function Surface() {
+    const state = useWindowLines(owner, true, false)
+    useLayoutEffect(() => { result.current = state })
+    return <div role="status">{override ?? <span ref={state.bubble}>{state.cue?.message}</span>}</div>
+  }
+  const ui = render(<RuntimeEnvironment.Provider value={env}><Surface /></RuntimeEnvironment.Provider>)
+  return { result, bus, env, bubble: ui.container.firstElementChild! }
 }
 
 it.each(['png', 'atomic', 'cell', 'cut'] as const)('passes the actual %s hit to a no-library window contact', async source => {
@@ -100,7 +105,7 @@ it.each(['png', 'atomic', 'cell', 'cut'] as const)('passes the actual %s hit to 
 
 it('routes an original PNG tap through the house and acknowledges its inline text without a library or active mind', async () => {
   const { hit } = await show('png')
-  const { result, bus, env } = lines()
+  const { result, bus, env, bubble } = lines()
   const point = hit(123, 52)
   const channel = { close: vi.fn(), postMessage: (data: unknown) => bus.onmessage({ data }) } as unknown as BroadcastChannel
   bus.postMessage.mockImplementation(data => channel.onmessage?.({ data } as MessageEvent))
@@ -126,9 +131,26 @@ it('routes an original PNG tap through the house and acknowledges its inline tex
     await vi.advanceTimersByTimeAsync(0)
   })
   expect(result.current.cue?.message).toBe('耳尖收到一封信。')
+  expect(bubble.textContent).toBe('耳尖收到一封信。')
   expect(invoke).toHaveBeenCalledWith('acknowledge_psychology', expect.objectContaining({ decisionId: 'contact', stage: 'playing' }))
   expect(speech.line.mock.calls[0]?.slice(0, 4)).toEqual([owner, undefined, line, undefined])
   close()
+})
+
+it.each([
+  ['committed', '早安', undefined, 1],
+  ['preempted', '早安', '晚安，做个好梦。', 0],
+  ['same words from another speaker', '早安', '早安', 0],
+  ['empty', '', undefined, 0],
+  ['blank', '   ', undefined, 0],
+] as const)('checks the visible bubble before acknowledging a part caption (%s)', (_, message, override, count) => {
+  const { result, bus } = lines(override)
+  act(() => result.current.gesture('head', 0, false, 'red-ear', undefined, { partId: 'ear-left', gesture: 'tap' }))
+  const { eventId } = bus.postMessage.mock.lastCall![0]
+  const data = { type: 'show', action: 'idle', textOnly: true, member: 0, message,
+    partReceipt: eventId, round: 11, confirm: true, expires: 2100 }
+  for (let i = 0; i < 2; i++) act(() => bus.onmessage({ data: { ...data } }))
+  expect(bus.postMessage.mock.calls.filter(([v]) => v.type === 'painted')).toHaveLength(count)
 })
 
 it.each(['wrong pose', 'missing still', 'poster', 'broken strip', 'reduced', 'substitute'] as const)(

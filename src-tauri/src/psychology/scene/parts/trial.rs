@@ -69,6 +69,8 @@ impl SceneIndex {
             }
             if rule["lineId"].is_string() && single["line"].is_null() {
                 result["reason"] = json!("指定台词未在本次回应中播放");
+            } else if rule["action"].is_string() && single["textOnly"] == true {
+                result["reason"] = json!("当前形象缺少对应动作，保留台词回应");
             }
         } else {
             result["reason"] = json!(if plan["chosen"].is_object() {

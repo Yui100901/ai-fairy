@@ -24,6 +24,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   phase?: LinePhase, hardBlocked = blocked, awake?: string, allowReceipt = false) {
   const env = useEnvironment()
   const [cue, setCue] = useState<WindowCue>()
+  const bubble = useRef<HTMLSpanElement>(null)
   const bus = useRef<BroadcastChannel>(undefined)
   const paused = useRef(blocked)
   const silent = useRef(hardBlocked)
@@ -219,7 +220,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   }, [env, detail])
   const painted = useRef<number>(undefined)
   const paint = useCallback((canvas: HTMLCanvasElement) => {
-    if (!cue?.confirm || !cue.round || cue.round === painted.current ||
+    if (!cue?.confirm || !cue.round || cue.round === painted.current || (cue.partReceipt && cue.textOnly) ||
         (paused.current && !freeToy(cue) && !(cue.partReceipt && cue.partReceipt===cue.interactionId)) ||
         silent.current || !canvas.isConnected || !env.visible() || env.now() >= cue.expires) return
     const frame = getFrame(canvas)
@@ -236,8 +237,14 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   useLayoutEffect(()=>{
     if (!cue?.confirm || !cue.textOnly || !cue.round || painted.current===cue.round ||
         hardBlocked || !env.visible() || env.now()>=cue.expires) return
+    if (cue.partReceipt) {
+      // A higher-priority message can take the bubble in this same commit.
+      const contact = parts.current.get(cue.partReceipt)
+      if (contact?.round !== cue.round || contact.until <= env.now() || !cue.message.trim() ||
+          !bubble.current?.isConnected || bubble.current.textContent !== cue.message) return
+    }
     painted.current=cue.round
     bus.current?.postMessage({type:'painted',round:cue.round,action:cue.action})
   },[cue,hardBlocked,env])
-  return { paint, cue: hardBlocked || (blocked && !cue?.interactionId && !freeToy(cue)) ? undefined : cue, gesture, detail }
+  return { paint, bubble, cue: hardBlocked || (blocked && !cue?.interactionId && !freeToy(cue)) ? undefined : cue, gesture, detail }
 }

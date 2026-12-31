@@ -256,6 +256,91 @@ fn only_a_real_start_commits_shared_rule_and_library_cooldowns() {
 }
 
 #[test]
+fn missing_core_action_keeps_only_a_real_caption_and_one_effect() {
+    let rules = json!([{"id":"ear","partId":"ear-left","gesture":"tap","action":"core:happy",
+        "line":"耳尖收到一封信。","emotion":"joy","cooldownMs":1000}]);
+    let mut s = scenes(rules.clone());
+    s.index.profile["library"] = Value::Null;
+    s.index.targets = json!([{"sourceId":"builtin","actionId":"core:idle"}]);
+    let plan = select(&mut s, 0, ear(), 0.);
+    assert_eq!(plan["single"]["textOnly"], true);
+    assert_eq!(plan["single"]["line"]["text"], "耳尖收到一封信。");
+    assert_eq!(plan["single"]["part"]["inline"], true);
+    assert_eq!(plan["single"]["part"]["emotion"], "joy");
+    assert!(plan.get("chosen").is_none());
+    assert!(plan["single"]["part"].get("action").is_none());
+    assert!(plan["single"].get("libraryId").is_none());
+    let key = plan["decisionId"].as_str().unwrap();
+    assert!(s.take_part_effect(key).is_none());
+    assert!(s.receipt(key, "cancelled", 1));
+    assert!(!s.receipt(key, "playing", 2));
+    let stale = select(&mut s, 700, ear(), 0.);
+    let key = stale["decisionId"].as_str().unwrap();
+    assert!(!s.receipt(key, "playing", 3700));
+    assert!(s.take_part_effect(key).is_none());
+    let reply = select(&mut s, 3701, ear(), 0.);
+    let key = reply["decisionId"].as_str().unwrap();
+    assert!(s.receipt(key, "playing", 3702));
+    assert!(!s.receipt(key, "playing", 3702));
+    assert_eq!(s.take_part_effect(key).unwrap().emotion, "joy");
+    assert!(s.take_part_effect(key).is_none());
+    assert_eq!(select(&mut s, 4401, ear(), 0.)["reason"], "part-cooldown");
+    let trial = index(rules)
+        .preview_part("left", "head", &["touch".into()], "tap", &[], || 0.)
+        .unwrap();
+    assert_eq!(trial["line"], "耳尖收到一封信。");
+    assert_eq!(trial["reason"], "当前形象缺少对应动作，保留台词回应");
+    assert!(trial.get("action").is_none());
+}
+
+#[test]
+fn missing_core_action_requires_usable_text_even_when_an_emotion_is_set() {
+    for extra in [
+        json!({}),
+        json!({"emotion":"joy"}),
+        json!({"lineId":"gone"}),
+        json!({"lineId":"from-book"}),
+        json!({"line":" "}),
+        json!({"line":"no","unavailable":true}),
+    ] {
+        let mut rule =
+            json!({"id":"ear","partId":"ear-left","gesture":"tap","action":"core:happy"});
+        rule.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let mut s =
+            scenes(json!([rule,{"id":"parent","partId":"head","gesture":"tap","line":"no"}]));
+        let plan = select(&mut s, 0, ear(), 0.);
+        assert_eq!(plan["reason"], "part-unavailable");
+        assert_eq!(plan["single"]["part"]["blocked"], true);
+        assert!(plan["single"].get("line").is_none());
+        assert!(plan.get("decisionId").is_none());
+        assert!(s.tickets.is_empty());
+    }
+}
+
+#[test]
+fn missing_core_action_respects_library_selection_and_cooldown() {
+    let mut s = scenes(json!([{"id":"tap","partId":"body","gesture":"tap",
+        "lineId":"from-book","action":"core:happy","emotion":"joy"}]));
+    s.index.targets = json!([{"sourceId":"builtin","actionId":"core:happy",
+        "actual":{"sourceId":"builtin","actionId":"core:touched"}}]);
+    let plan = select(&mut s, 0, body(), 0.);
+    assert_eq!(plan["single"]["textOnly"], true);
+    assert_eq!(plan["single"]["libraryId"], "book");
+    assert_eq!(plan["single"]["line"]["audio"], "fixture");
+    assert!(plan.get("chosen").is_none());
+    assert!(plan["single"]["part"].get("action").is_none());
+    assert!(s.receipt(plan["decisionId"].as_str().unwrap(), "playing", 1));
+    assert_eq!(select(&mut s, 3000, body(), 0.)["reason"], "part-cooldown");
+    s.index.profile["library"] = Value::Null;
+    assert_eq!(
+        select(&mut s, 5002, body(), 0.)["reason"],
+        "part-unavailable"
+    );
+}
+
+#[test]
 fn catalog_and_pack_bindings_are_distinct_and_scripted_or_existing_intents_win() {
     let row = |id: &str, action: &str| json!({"id":id,"partId":"body","gesture":"tap","action":action,"line":"fallback"});
     let mut s = scenes(json!([row("binding", "fox:tail")]));

@@ -191,7 +191,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const awake = free && kind === 'sleep' ? activity.plays.map(p => p.kind === 'idle' ? '1' : '0').join('') : undefined
   // A hotspot can be declined by the host. Keep the current caption during
   // that decision, but preserve the ordinary body double-click chat lock.
-  const { cue: line, gesture, detail, paint: linePaint } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
+  const { cue: line, gesture, detail, paint: linePaint, bubble } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
     kind === 'chat' || (kind === 'body' && !activity.latest.hotspot) || kind === 'sleep', stage, blockLines, awake, receiving)
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   // Only the workbench performs queries. Pinning and hovering change the
@@ -684,6 +684,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) >= dragDistance
   }
 
+  // Attach the receipt only to this line's branch. Another speaker can
+  // occupy the same bubble, even with an identical caption.
+  const caption = line?.partReceipt && line.textOnly && line.message.trim()
+    ? <span ref={bubble}>{line.message}</span> : line?.message
+
   return (
     <main className={'companion ' + appearance + (compatible ? ' compatible' : '') + (grouped ? ' grouped' : '')}
       aria-label={displayName} ref={root} data-peek={collapsed} data-mind={mindStatus}
@@ -856,7 +861,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           </button>
         ))}
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || (life.goodnight && '晚安，做个好梦。') ||
-          (flying && line?.textOnly && line.interactionId && line.message) || scene?.message || (knocking && '叩叩！') || (line ? line.message :
+          (flying && line?.textOnly && line.interactionId && caption) || scene?.message || (knocking && '叩叩！') || (line ? caption :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
             attention.escape?.struggling ? '扭一扭，想溜走…' : offers.guarding ? '让我先护好它…' :

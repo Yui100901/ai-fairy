@@ -18,6 +18,61 @@ fn marked(root: &Path) -> Value {
 }
 
 #[test]
+fn missing_core_action_on_an_installed_png_uses_the_same_caption_live_and_in_trial() {
+    use ai_fairy::psychology::scene::{SceneIndex, Scenes};
+    let src = tempdir().unwrap();
+    let file = src.path().join("single.png");
+    image(&file, 2, 80);
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(&file, Kind::Image).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    drop(src);
+    let design = serde_json::from_value(json!({"packId":id,"hotspots":[
+        {"id":"ear","action":"core:idle","base":"head","shape":"ellipse","priority":12,
+         "x":0.663,"y":0.234,"width":0.126,"height":0.173,"accepts":["touch","grip"]}
+    ],"interactions":{"zones":{"ear":"ear-left"},"rules":[
+        {"id":"tap","partId":"ear-left","gesture":"tap","action":"core:happy","line":"收到。","emotion":"joy"},
+        {"id":"stay","partId":"ear-left","gesture":"hold","action":"core:idle","line":"稍等。"}
+    ]}})).unwrap();
+    let (revision, rules, targets) = store.scene_assets("codex", &id, &Value::Null).unwrap();
+    let index = || SceneIndex {
+        profile: json!({"pack":id,"look":id}),
+        revision,
+        rules: rules.clone(),
+        targets: targets.clone(),
+        ..Default::default()
+    };
+    let trial = store
+        .preview_part(index(), Some(&design), "ear", "tap", &[], || 0.)
+        .unwrap();
+    assert_eq!(trial["source"], "owner");
+    assert!(trial.get("action").is_none());
+    assert_eq!(trial["line"], "收到。");
+    assert_eq!(trial["reason"], "当前形象缺少对应动作，保留台词回应");
+    let exact = store
+        .preview_part(index(), Some(&design), "ear", "hold", &[], || 0.)
+        .unwrap();
+    assert_eq!(exact["action"], "core:idle");
+    assert!(exact.get("reason").is_none());
+    let mut live = index();
+    live.profile["interactions"] = store.part_index(&id, Some(&design)).unwrap();
+    let mut scenes = Scenes::default();
+    scenes.install(live, &Value::Null, 0);
+    let detail = json!({"member":0,"scene":"head","stage":"head","hotspot":"ear","partId":"ear-left","gesture":"tap"});
+    let mut plan = json!({});
+    scenes
+        .prepare("pet.head", 1, &detail, &mut Value::Null)
+        .unwrap();
+    scenes.scene("pet.head", 1, &detail, &mut plan, || 0.);
+    assert_eq!(plan["single"]["textOnly"], true);
+    assert_eq!(plan["single"]["line"]["text"], trial["line"]);
+    assert_eq!(plan["single"]["part"]["emotion"], trial["emotion"]);
+    assert!(plan.get("chosen").is_none());
+    assert!(plan["single"]["part"].get("action").is_none());
+}
+
+#[test]
 fn trial_uses_an_installed_pack_and_an_isolated_complete_unsaved_overlay() {
     use ai_fairy::psychology::scene::SceneIndex;
     let src = tempdir().unwrap();
