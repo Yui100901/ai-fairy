@@ -5,7 +5,7 @@ import { events, number, percent, reason } from './labels'
 const stage = {event: '刺激', decision: '决策', execution: '执行', settlement: '结算'}
 const metrics: Record<string, string> = {
   speed:'支持语速', pitch:'支持音高', emotion:'支持情感', instructions:'支持指令',
-  fixed:'保留固定项', unsupported:'忽略不支持项', adjusted:'应用语气',
+  fixed:'保留固定项', unsupported:'忽略不支持项', adjusted:'应用语气', needsGrant:'合成需授权',
   revision:'配置版本',summaryTrait:'公开性格词',summaryFeelings:'感受项数',summaryEvent:'可见事件',
   base: '基础权重', bias: '偏好', utility: '效用', conditional: '行动中占', probability: '实际概率',
   contribution: '记忆修正', remainingMs: '剩余 ms', fallback: '替代', chosen: '选中', chance: '行动率', quiet: '安静',

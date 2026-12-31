@@ -320,13 +320,15 @@ it('never sends an imported line to a network service without its current saved 
   const { result, rerender } = renderHook((pet: Profile) => useSpeech(true, config, [localPet, pet], api),
     { initialProps: remotePet })
   const authorized = { ...remotePet, grant }
-  const play = (item = sentence) => act(async () => { result.current.line(authorized, libraryId, item, load) })
+  const report = vi.fn()
+  const play = (item = sentence) => act(async () => { result.current.line(authorized, libraryId, item, load, Infinity, {mode:'follow',report}) })
   for (const saved of [undefined, { ...grant, revision: 0 }, { ...grant, libraryId: 'lib-other' },
     { ...grant, serviceId: 'other' }]) {
     rerender({ ...remotePet, grant: saved })
     await play({ ...sentence, voice: 'tts' })
     expect(result.current.phase).toBe('idle')
     await play()
+    expect(report).toHaveBeenLastCalledWith('voice-audio',expect.objectContaining({fallback:1,needsGrant:1,adjusted:0}))
     expect(result.current.phase).toBe('playing')
     act(() => result.current.stopLine())
   }

@@ -11,12 +11,14 @@ mod effective;
 mod handoff;
 mod life;
 mod runner;
+mod voice;
 pub(crate) use effective::matches_with;
 pub mod sentiment;
 pub use effective::{apply_template, field, interpolate, matches, resolve, roll, suggest};
 pub use life::{initial, next_threshold_ms, project};
 pub use runner::trial_draw;
 use runner::Ticket;
+pub use voice::VoiceReport;
 
 fn number(v: &Value, d: f64) -> f64 {
     v.as_f64().unwrap_or(d)
@@ -364,6 +366,8 @@ pub struct Trace {
     metrics: BTreeMap<String, f64>,
     #[serde(default)]
     rows: Vec<TraceRow>,
+    #[serde(skip)]
+    voice: Option<voice::VoicePermit>,
 }
 
 fn valid_metrics(values: &BTreeMap<String, f64>) -> bool {

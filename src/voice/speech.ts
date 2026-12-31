@@ -259,16 +259,18 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
       report, idle: item.scene === 'idle', expires: Math.min(expires, env.now() + 6000),
     }
     if (audio && (mode === 'audio' || mode === 'preferAudio' || (mode === 'preferTts' && !canSpeak))) {
-      report?.('voice-audio', {fallback:Number(mode === 'preferTts')})
+      report?.('voice-audio', mode === 'preferTts'
+        ? {...metrics,adjusted:0,fallback:1,needsGrant:Number(!!service && !allowed)}
+        : {fallback:0})
       waiting.push({ ...base, kind: 'line', load: () => readAudio(audio) })
     } else if (mode !== 'audio' && canSpeak && service) {
       const request: Request = {
         requestId: base.key, serviceId: service.serviceId, revision: service.revision, text: item.text, params,
         petId: saved.id, generation: saved.generation, line: { libraryId, id: item.id },
       }
-      report?.('voice-' + service.kind, metrics)
+      report?.('voice-' + service.kind, {...metrics,fallback:Number(mode === 'preferAudio')})
       waiting.push({ ...base, kind: 'line', local, request, volume: capabilities.serverVolume ? 100 : params.volume })
-    } else return report?.(service && !allowed && mode !== 'audio' ? 'voice-unconfirmed' : 'voice-unavailable', metrics)
+    } else return report?.(service && !allowed && mode !== 'audio' ? 'voice-unconfirmed' : 'voice-unavailable', {...metrics,adjusted:0})
     if (active) retire(active, true)
     next()
   }

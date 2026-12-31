@@ -47,17 +47,18 @@ export function reportActivity(visualRevision:number, revision:number, activity:
 
 // Only cache the subscription generation. A rejected fact is never retried:
 // a reloaded pet must not get an extra opportunity for the same gesture.
-const generations=new Map<string,{visual:number;revision:number;catalogRevision:number}>()
+const generations=new Map<string,{visual:number;revision:number;catalogRevision:number;tracking:boolean}>()
 export async function loadMind(visual:Visual):Promise<LiveMind|undefined> {
   if (!isTauri()) return
   const {id,revision:visualRevision}=visual
-  const generation={visual:visualRevision,revision:-1,catalogRevision:-1}
+  const generation={visual:visualRevision,revision:-1,catalogRevision:-1,tracking:false}
   generations.set(id,generation)
   try {
     const live=await invoke<LiveMind>('open_psychology',{id,visualRevision})
     if(generations.get(id)!==generation)return
     generation.revision=live.revision
     generation.catalogRevision=live.catalogRevision
+    generation.tracking=live.tracking
     return live
   } catch { if(generations.get(id)===generation)generations.delete(id) }
 }
@@ -71,12 +72,38 @@ export async function stimulate(visual:Visual,kind:EventKind,eventId:string,deta
     return await invoke<Plan>('report_psychology_fact',{id,visualRevision,revision,catalogRevision,kind,eventId,detail})
   } catch { /* Stale openings and duplicate facts have no presentation. */ }
 }
+const voiceReasons = new Set([
+  'voice-audio','voice-system','voice-openai','voice-http','voice-script','voice-no-line',
+  'voice-muted','voice-busy','voice-expired','voice-cancelled','voice-failed',
+  'voice-unconfirmed','voice-unavailable',
+])
+const voiceMetrics = ['speed','pitch','emotion','instructions','adjusted','fallback','needsGrant','fixed','unsupported']
+
 export async function acknowledge(visual:Visual,plan:Plan,stage:'playing'|'completed'|'cancelled'):Promise<boolean> {
   if(!plan.decisionId || !isTauri())return false
   const {id,revision:visualRevision}=visual
   const {decisionId,revision,catalogRevision}=plan
   const target=plan.chosen?.target
-  const actual=target?{sourceId:target.sourceId,actionId:target.actionId}:undefined
-  return invoke<boolean>('acknowledge_psychology',{id,visualRevision,revision,catalogRevision,decisionId,stage,actual})
-    .catch(()=>false)
+  const send=(stage:string,voice?:{reason:string;metrics:Metrics})=>{
+    const actual=!voice && target?{sourceId:target.sourceId,actionId:target.actionId}:undefined
+    return invoke<boolean>('acknowledge_psychology',{id,visualRevision,revision,catalogRevision,decisionId,stage,actual,voice})
+      .catch(()=>false)
+  }
+  const accepted=await send(stage)
+  if(accepted && stage==='playing' && plan.voice && generations.get(id)?.tracking) {
+    // A synchronous interruption can follow source selection. Keep those
+    // observations ordered without ever delaying playback or settlement.
+    let delivery:Promise<unknown>=Promise.resolve()
+    plan.voice.report=(reason,values={})=>{
+      if(!voiceReasons.has(reason))return
+      const metrics:Metrics={}
+      for(const key of voiceMetrics) {
+        const value=values[key]
+        const max=key==='fixed'||key==='unsupported'?3:1
+        if(value!==undefined && Number.isInteger(value) && value>=0 && value<=max)metrics[key]=value
+      }
+      delivery=delivery.then(()=>send('voice',{reason,metrics}))
+    }
+  }
+  return accepted
 }

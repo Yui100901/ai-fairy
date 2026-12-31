@@ -1,8 +1,8 @@
 {
   "acknowledge_psychology": {
-    "bounds": "一次一张票据，起播 3 秒有效",
-    "caller": "发起窗口",
-    "cancel": "取消、换装、到期释放",
+    "bounds": "起播票据 3 秒有效，语音仅允许 1 次来源与 1 次终止原因，9 项能力与降级标记",
+    "caller": "动作由发起窗口回执，语音仅主窗口",
+    "cancel": "取消、换装、到期释放，关闭或清空追踪即拒绝晚到语音",
     "client": "src/psychology/bridge.ts",
     "input": [
       "actual",
@@ -11,9 +11,10 @@
       "id",
       "revision",
       "stage",
-      "visualRevision"
+      "visualRevision",
+      "voice"
     ],
-    "output": "是否接受真实执行回执"
+    "output": "是否接受执行回执或只读语音诊断"
   },
   "calendar_claim": {
     "bounds": "一次签收，5 秒期限，重查计划和原件修订",

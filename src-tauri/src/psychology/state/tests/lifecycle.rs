@@ -305,3 +305,94 @@ fn live_and_sandbox_use_identical_seeded_decisions_and_settlement() {
     assert!(feedback.get("history").is_none());
     assert_eq!(live.current("a").unwrap().traits["courage"], 50.);
 }
+
+#[test]
+fn voice_receipts_are_private_scoped_and_do_not_repeat_or_change_settlement() {
+    fn report(reason: &str) -> VoiceReport {
+        serde_json::from_value(json!({"reason":reason})).unwrap()
+    }
+    let m = recipe();
+    for (tracking, main) in [(true, true), (false, true), (true, false)] {
+        let mut host = Host::default();
+        let opts = json!({"tracking":tracking,"voiceReceipt":main,"seedRandom":0.1});
+        let offer = host.report(&idle("origin", 0), &m, 7, 0, &opts).unwrap();
+        let key = offer["decision"]["decisionId"].as_str().unwrap();
+        assert!(!host.voice("a", 1, key, report("voice-audio")));
+        host.ack("a", &m, 7, 2, key, "playing", &opts).unwrap();
+        assert!(!host.voice("b", 3, key, report("voice-system")));
+        assert!(!host.voice("a", 3, "other", report("voice-system")));
+        assert!(!host.voice("a", 3, key, report("private-line")));
+        assert!(!host.voice("a", 3, key, report("voice-failed")));
+        for metrics in [json!({"url":1}), json!({"pitch":2}), json!({"fixed":4})] {
+            let bad =
+                serde_json::from_value(json!({"reason":"voice-http","metrics":metrics})).unwrap();
+            assert!(!host.voice("a", 3, key, bad));
+        }
+        assert!(serde_json::from_value::<VoiceReport>(
+            json!({"reason":"voice-audio","text":"line"})
+        )
+        .is_err());
+        let source = serde_json::from_value(
+            json!({"reason":"voice-http","metrics":{"speed":1,"unsupported":2}}),
+        )
+        .unwrap();
+        let before = json!(host.current("a"));
+        assert_eq!(host.voice("a", 4, key, source), tracking && main);
+        assert_eq!(before, json!(host.current("a")));
+        assert!(!host.voice("a", 5, key, report("voice-system")));
+        host.ack("a", &m, 7, 6, key, "completed", &opts).unwrap();
+        let settled = json!(host.current("a"));
+        assert_eq!(
+            host.voice("a", 7, key, report("voice-cancelled")),
+            tracking && main
+        );
+        assert!(!host.voice("a", 8, key, report("voice-expired")));
+        assert_eq!(settled, json!(host.current("a")));
+        let rows = json!(host.view("a", 9, 7, true).traces);
+        assert!(!rows.to_string().contains(key));
+        let voice: Vec<_> = list(&rows)
+            .iter()
+            .filter(|r| r["reason"].as_str().unwrap().starts_with("voice-"))
+            .collect();
+        if tracking && main {
+            assert_eq!(voice.len(), 2);
+            assert_eq!(voice[0]["metrics"]["unsupported"], 2.0);
+            assert_eq!(voice[1]["reason"], "voice-cancelled");
+            assert!(voice
+                .iter()
+                .all(|r| r["traceId"] == "origin" && r["before"] == r["after"]));
+        } else {
+            assert!(voice.is_empty());
+        }
+    }
+}
+
+#[test]
+fn closing_a_voice_trace_drops_late_callbacks() {
+    let m = recipe();
+    let options = json!({"tracking":true,"voiceReceipt":true,"seedRandom":0.1});
+    for action in ["clear", "invalidate", "expire", "muted"] {
+        let mut host = Host::default();
+        let offer = host.report(&idle("origin", 0), &m, 7, 0, &options).unwrap();
+        let key = offer["decision"]["decisionId"].as_str().unwrap();
+        host.ack("a", &m, 7, 1, key, "playing", &options).unwrap();
+        let mut now = 3;
+        match action {
+            "clear" => host.clear_traces("a"),
+            "invalidate" => host.invalidate("a"),
+            "expire" => now = 3_002,
+            _ => assert!(host.voice(
+                "a",
+                2,
+                key,
+                serde_json::from_value(json!({"reason":"voice-muted"})).unwrap()
+            )),
+        }
+        assert!(!host.voice(
+            "a",
+            now,
+            key,
+            serde_json::from_value(json!({"reason":"voice-openai"})).unwrap()
+        ));
+    }
+}
