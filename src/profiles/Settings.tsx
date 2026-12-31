@@ -16,7 +16,12 @@ const destinations = [
 type Page = typeof destinations[number][0]
 
 export function useHouseTabs(general: boolean) {
-  const [page, select] = useState<Page>('companions')
+  const [page, setPage] = useState<Page>('companions')
+  const [visitedGeneral, markGeneral] = useState(false)
+  function select(next: Page) {
+    if (next === 'general') markGeneral(true)
+    setPage(next)
+  }
   const active = page === 'general' && !general ? 'companions' : page
   const pending = useRef<HTMLElement | null>(null)
 
@@ -35,7 +40,7 @@ export function useHouseTabs(general: boolean) {
     pending.current = target
     select('alerts')
   }
-  return { active, select, showAlerts, general }
+  return { active, select, showAlerts, general, visitedGeneral }
 }
 
 export function SettingsNavigation({ active, select, general }: ReturnType<typeof useHouseTabs>) {

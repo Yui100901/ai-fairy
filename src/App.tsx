@@ -485,7 +485,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           </div>
         )}
         {host?.follow?.setExecutable && <FollowPrograms follow={follow} />}
-        {host && (host.status || house) && <SystemInfo host={host} house={house} />}
+        {host && (host.status || house) && <SystemInfo host={host} house={tabs.visitedGeneral ? house : undefined} />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
       {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
