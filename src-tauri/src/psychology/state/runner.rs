@@ -87,10 +87,15 @@ impl Run {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.invalidate_at(None);
+    }
+
+    pub(super) fn invalidate_at(&mut self, at: Option<u64>) {
         self.deferred = None;
         self.pending = None;
         self.playing = None;
         if let Some(s) = &mut self.state {
+            s.rest_until = s.rest_until.min(at.unwrap_or(s.at));
             for row in &mut s.history {
                 if row.status == "playing" {
                     row.status = "cancelled".into()
@@ -407,6 +412,11 @@ impl Host {
                     expires: ticket.expires,
                     status: stage.into(),
                 });
+                state.rest_until = if life::resting(&state, module, &ticket.chosen) {
+                    ticket.expires
+                } else {
+                    0
+                };
                 run.playing = Some(ticket);
                 "playing"
             }
@@ -432,6 +442,7 @@ impl Host {
                 if status == "completed" {
                     life::recover(&mut state, module, &intent)
                 }
+                state.rest_until = 0;
                 run.playing = None;
                 status
             }
