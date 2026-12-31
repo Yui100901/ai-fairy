@@ -49,6 +49,7 @@ function mount(ready = true) {
 }
 
 it('keeps interleaved deltas and drafts separate through 20 switches, hide and late cancellation', async () => {
+  vi.useFakeTimers()
   const { requests, props, rerender, api } = mount()
   send('A 问题')
   write('A 草稿')
@@ -65,6 +66,7 @@ it('keeps interleaved deltas and drafts separate through 20 switches, hide and l
     act(() => {
       second.delta('B' + i)
       first.delta('A' + i)
+      vi.advanceTimersByTime(16)
     })
     const white = i % 2 === 0
     fireEvent.click(white ? whiteTab : starTab)
@@ -339,4 +341,83 @@ it('reads only a whole successful reply and stops speech independently from chat
   await act(async () => { click('确认清空') })
   expect(cancel).toHaveBeenCalledTimes(2)
   expect(draft().value).toBe('新草稿')
+})
+
+it('publishes first text immediately and completes the same frame with one silence deadline', async () => {
+  vi.useFakeTimers()
+  const { requests, props, focus, rerender } = mount()
+  const reportPhase = vi.fn()
+  rerender(<ChatPanel {...props} focus={focus} reportPhase={reportPhase} />)
+  const timers = vi.spyOn(window, 'setTimeout')
+  send('问题')
+  const { delta, finish, request } = requests[0]!
+  act(() => {
+    delta('首🌙')
+    for (let i = 0; i < 999; i++) delta('字')
+  })
+  expect(transcript()).toContain('首🌙')
+  expect(transcript()).not.toContain('字')
+  expect(timers.mock.calls.filter(([, ms]) => ms === 90_000)).toHaveLength(1)
+  expect(timers.mock.calls.filter(([, ms]) => ms === 100)).toHaveLength(1)
+  await act(async () => finish())
+  expect(transcript()).toContain('首🌙' + '字'.repeat(999))
+  act(() => vi.advanceTimersByTime(90_000))
+  expect(reportPhase.mock.calls.map(([, phase, id]) => [phase, id])).toEqual([
+    ['chat.thinking', request.requestId], ['chat.replied', request.requestId],
+  ])
+  expect(JSON.stringify(reportPhase.mock.calls)).not.toContain('首🌙')
+})
+
+it('flushes in the absence of RAF, skips layout when scrolled up and follows only within 36px', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', undefined)
+  const { requests } = mount()
+  send('后台')
+  const log = screen.getByRole('log')
+  const height = vi.fn(() => 100)
+  Object.defineProperties(log, { scrollHeight: { get: height }, clientHeight: { value: 20 } })
+  log.scrollTop = 44
+  fireEvent.scroll(log)
+  height.mockClear()
+  const { delta, finish } = requests[0]!
+  act(() => { delta('先'); delta('后'); vi.advanceTimersByTime(99) })
+  expect(transcript()).not.toContain('先后')
+  act(() => vi.advanceTimersByTime(1))
+  expect(transcript()).toContain('先后')
+  expect(height).not.toHaveBeenCalled()
+  expect(log.scrollTop).toBe(44)
+  log.scrollTop = 45
+  fireEvent.scroll(log)
+  act(() => { delta('又'); delta('来'); vi.advanceTimersByTime(100) })
+  expect(log.scrollTop).toBe(100)
+  await act(async () => finish())
+  expect(transcript()).toContain('先后又来')
+})
+
+it('drains accepted tail on stop or failure and discards callbacks across retry and logout', async () => {
+  vi.useFakeTimers()
+  const { requests } = mount()
+  send('中途')
+  act(() => { requests[0]!.delta('中'); requests[0]!.delta('途') })
+  click('停止回复')
+  expect(screen.getByText('中途', { selector: '.chat-reply p' })).toBeTruthy()
+  click('重试')
+  expect(requests[1]!.request.requestId).not.toBe(requests[0]!.request.requestId)
+  await act(async () => {
+    requests[0]!.delta('停止后迟到')
+    requests[1]!.delta('未')
+    requests[1]!.delta('完')
+    requests[1]!.fail('network')
+  })
+  expect(transcript()).toContain('未完')
+  expect(transcript()).not.toContain('停止后迟到')
+  click('重试')
+  await act(async () => {
+    requests[1]!.delta('迟到')
+    requests[2]!.delta('当前')
+    requests[2]!.delta('尾巴')
+    requests[2]!.fail('signedOut')
+  })
+  act(() => vi.advanceTimersByTime(91_000))
+  expect(transcript()).not.toMatch(/迟到|当前|尾巴|未完|中途/)
 })

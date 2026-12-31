@@ -37,7 +37,14 @@ export function useReplyStage(pet: Profile, allowed: boolean, visible: boolean, 
   }
 
   useLayoutEffect(() => {
-    if (!visible) cancel()
+    if (!visible) return cancel()
+    const hidden = () => { if (document.hidden) cancel() }
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', cancel)
+    return () => {
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('pagehide', cancel)
+    }
   }, [visible])
 
   useLayoutEffect(() => {
@@ -136,7 +143,7 @@ export function useReplyStage(pet: Profile, allowed: boolean, visible: boolean, 
   function begin(request: ChatRequest) {
     cancel()
     const locked = latest.current
-    if (!request.direct || !locked.length) return
+    if (!request.direct || !locked.length || document.hidden) return
     request.replyActions = locked.map(choice => choice.description)
     const stream = replyStream(locked.length, timing.current, slot => perform(locked[slot]!), () => stop.current?.())
     current.current = { id: request.requestId, stream, read: false }

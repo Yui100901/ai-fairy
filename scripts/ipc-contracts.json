@@ -375,6 +375,20 @@
     ],
     "output": "原生解析后的播放计划、资源编号和命中区域"
   },
+  "send_chat": {
+    "bounds": "每个请求一条流，首字立即交付，其余为 16 ms、8 KiB、1024 帧先到者。单个大帧独立交付，回复最多 256 KiB",
+    "caller": "主窗口或具备聊天能力的独立版设置窗口，独立版仅直连",
+    "cancel": "取消、撤权和切换绑定丢弃待发批次，终态最多等待通道 2 秒",
+    "client": "src/panels/chat/bridge.ts",
+    "input": [
+      "omitMemory",
+      "previewId",
+      "request",
+      "stream",
+      "text"
+    ],
+    "output": "有序字符串数组通道，动作帧逐个解析。结束返回批次数 batches 和可空的 fault"
+  },
   "set_metric_permissions": {
     "bounds": "校验上次修订，单个写者，不排队",
     "caller": "小屋",
