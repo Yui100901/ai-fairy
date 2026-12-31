@@ -148,10 +148,10 @@ fn cancel(w: &Windows, slot: &mut Slot) {
         );
     }
 }
-fn revoke(app: &AppHandle, w: &Windows, slot: &mut Slot) {
+fn revoke(watches: &Watches, w: &Windows, slot: &mut Slot) {
     cancel(w, slot);
     if let Some(watch) = slot.watch.take() {
-        app.state::<Watches>().clear(Some(watch))
+        watches.clear(Some(watch))
     }
 }
 struct Owner {
@@ -237,7 +237,7 @@ impl Owner {
                 }
             }
             if !keep {
-                revoke(app, w, slot);
+                revoke(&app.state::<Watches>(), w, slot);
                 emit(w, HOUSE, Slot::default().view(key, &self.store));
                 self.notify = true;
             }
@@ -546,13 +546,16 @@ impl Owner {
             return;
         }
     }
-    fn hint(&mut self, app: &AppHandle, w: &Windows, hint: Hint, now: u64) {
+    fn hint(&mut self, watches: &Watches, w: &Windows, hint: Hint, now: u64) {
+        // probe_runtime returns the authoritative login to its own caller. An
+        // extra Account event here would invalidate that very probe in flight.
+        let diagnostic = matches!(hint, Hint::Login(..));
         let (runtime, account) = match hint {
             Hint::Limits(account) => {
                 let Some(s) = self.slots.get_mut("codex") else {
                     return;
                 };
-                if s.account == account || account.is_none() {
+                if s.account == account {
                     s.limits(now);
                     return;
                 }
@@ -576,21 +579,23 @@ impl Owner {
             self.dirty = true
         }
         if let Some(s) = self.slots.get_mut(&key) {
-            revoke(app, w, s);
+            revoke(watches, w, s);
             *s = Slot {
                 due: now + 350,
                 account: account.clone(),
                 ..Slot::default()
             };
             emit(w, HOUSE, s.view(&key, &self.store));
-            emit(
-                w,
-                HOUSE,
-                Event::Account {
-                    source: key,
-                    account_ref: account,
-                },
-            );
+            if !diagnostic {
+                emit(
+                    w,
+                    HOUSE,
+                    Event::Account {
+                        source: key,
+                        account_ref: account,
+                    },
+                );
+            }
         }
         self.discovery = now + 350;
     }
@@ -608,7 +613,7 @@ impl Driver {
     fn stop(&mut self, owner: &mut Option<Owner>) {
         if let Some(mut old) = owner.take() {
             for s in old.slots.values_mut() {
-                revoke(&self.app, &self.windows, s)
+                revoke(&self.app.state::<Watches>(), &self.windows, s)
             }
         }
         self.windows.remove(HOUSE);
@@ -845,16 +850,19 @@ pub(super) async fn run(app: AppHandle, tx: Sender, mut rx: Receiver<Message>) {
                 facts = o.reconcile(&app, w, &main);
             }
             Some(Message::Read(key, n, result)) => o.update(w, &key, n, result, &facts, now),
-            Some(Message::Hint(hint)) => o.hint(&app, w, hint, now),
+            Some(Message::Hint(hint)) => o.hint(&app.state::<Watches>(), w, hint, now),
             Some(Message::Signal(n, signal)) => {
                 if let Some(slot) = o.slots.get_mut("codex").filter(|s| s.reading == n) {
                     match signal {
                         Signal::Limits => slot.limits(now),
-                        Signal::Account => o.hint(&app, w, Hint::Reset(Runtime::Codex), now),
+                        Signal::Account => {
+                            o.hint(&app.state::<Watches>(), w, Hint::Reset(Runtime::Codex), now)
+                        }
                         Signal::Disconnected => {
-                            revoke(&app, w, slot);
+                            revoke(&app.state::<Watches>(), w, slot);
                             slot.busy = false;
                             slot.error = Some(Fault::Disconnected);
+                            slot.ephemeral = Ledger::default();
                             slot.snapshot = None;
                             slot.status = None;
                             slot.queued = None;

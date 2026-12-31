@@ -147,3 +147,33 @@ fn scheduler_merges_live_bursts_uses_original_claude_age_and_caps_backoff() {
     slot.schedule("codex", 10_000);
     assert_eq!(slot.due, 15_000);
 }
+
+#[test]
+fn a_login_probe_cannot_interrupt_itself_but_an_independent_switch_still_revokes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = service(dir.path().join("state"));
+    let watches = Watches::default();
+    let main = Arc::new(Mutex::new(Vec::new()));
+    let windows = Windows::from([(HOUSE.into(), channel(&main))]);
+    let account = Some("acct-0011223344556677".into());
+    o.hint(
+        &watches,
+        &windows,
+        Hint::Login(Runtime::Codex, account.clone()),
+        10_000,
+    );
+    assert_eq!(o.slots["codex"].account, account);
+    assert!(!o.slots["codex"].busy);
+    assert!(!main
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e.contains("\"kind\":\"account\"")));
+    o.hint(&watches, &windows, Hint::Limits(None), 10_010);
+    assert!(o.slots["codex"].account.is_none());
+    assert!(main
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e.contains("\"kind\":\"account\"")));
+}
