@@ -1,6 +1,5 @@
 import { interactionFor } from '../../appearance/interactions'
 import { receiptAt } from '../../runtime/single'
-import { touchMemory } from '../../pet/touchMood'
 import { suspension } from '../../pet/lift'
 import { napStage, nextNap } from '../../pet/nap'
 import type { Preview } from '../../play/tossSimulation'
@@ -16,21 +15,9 @@ export function trace(id: Gesture, stages?: Preview['stages']): Step[] {
   function add(ms: number, stage: string, note: string, expires?: number) {
     log.push({ ms, stage, note, expires })
   }
-  if (id === 'slow' || id === 'rapid') {
-    const memory = touchMemory(() => .25)
-    let ms = 0
-    for (let i = 1; i <= (id === 'slow' ? 6 : 14); i++) {
-      ms += id === 'rapid' ? 125 : i === 6 ? 18000 : 800
-      const { mood, count, expires, quick } = memory.feed(ms, 'poke')!
-      add(ms, mood ?? 'idle', '已确认 ' + count + ' 次 · 连续 ' + quick + ' 次', expires)
-    }
-    for (let i = 1; i <= 2; i++) {
-      ms += 700
-      const current = memory.feed(ms, 'comfort')!
-      add(ms, current.mood!, '安抚 ' + i, current.expires)
-    }
-    add(ms + 800, 'idle', '情绪结束')
-  } else if (id === 'offer') {
+  // Touch rounds are available only through the isolated native sandbox.
+  if (id === 'slow' || id === 'rapid') return []
+  if (id === 'offer') {
     const choice = { version: 1 as const, question: '收下吗？', slot: 0, options: [{ id: 'yes', label: '接住', target: 'done' }],
       atMs: 500, durationMs: 3000, receive: { action: 'core:idle' as const, hotspot: 'star', option: 'yes', atMs: 800, durationMs: 2700 } }
     for (const ms of [0, 500, 800, 3499, 3500]) {

@@ -9,6 +9,10 @@ import { defaults } from '../profiles/model'
 import { TossPreview } from '../play/TossPreview'
 import { beginGrip, useFlight, velocity, type Flight } from './gravity'
 
+const stimulate = vi.hoisted(() => vi.fn(async (_visual: unknown, kind: string) =>
+  ({ revision:1, single:{ avoid:kind==='attention.drag' } })))
+vi.mock('../psychology/bridge', () => ({ stimulate }))
+vi.mock('../psychology/useMind', () => ({ useWindowMind: () => ({status:'ready',mind:{revision:1}}), useActivity: vi.fn() }))
 const placement = vi.hoisted(() => vi.fn())
 const evade = vi.hoisted(() => vi.fn(async () => {}))
 const control = vi.hoisted(() => vi.fn(async (_action: unknown) => {}))
@@ -31,6 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  stimulate.mockClear()
   evade.mockClear()
   placement.mockClear()
   control.mockClear()
@@ -130,7 +135,6 @@ it('degrades explicitly in a browser without a native or WASM solver', () => {
 })
 
 it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge', 'fast edge', 'peek edge', 'stop edge'])('arbitrates one release for %s drag', async mode => {
-  vi.spyOn(Math, 'random').mockReturnValue(0)
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: mode === 'reduced' }))
   const visual = defaults().pets[0]!
   if (mode === 'group') visual.group = { mode: 'free', copies: [1] }
@@ -169,6 +173,7 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   expect(host.drag).toHaveBeenCalledTimes(captured ? 0 : 1)
   expect(placement).toHaveBeenNthCalledWith(1, captured)
   expect(placement).toHaveBeenLastCalledWith(false)
+  expect(stimulate.mock.calls.filter(([,kind])=>kind==='attention.drag')).toHaveLength(mode === 'long' ? 1 : 0)
   expect(evade).toHaveBeenCalledTimes(mode === 'long' ? 1 : 0)
   if (host.toss) expect(host.toss).toHaveBeenCalledTimes(['quick', 'gentle', 'fast edge', 'peek edge', 'stop edge'].includes(mode) ? 1 : 0)
   if (mode === 'gentle') expect(host.toss).toHaveBeenCalledWith(expect.objectContaining({ fast: false }), expect.any(Number), expect.any(Function))

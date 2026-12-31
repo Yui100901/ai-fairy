@@ -119,7 +119,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     }
   }, [detail, phase?.stage, phase?.round, id, revision, count, enabled])
 
-  const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string) => {
+  const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string, sessionId?:string) => {
     if (kind === 'body') {
       detail('body', ++serial.current, hotspot, member)
       return
@@ -137,6 +137,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     if (!channel) return
     if (!scene) return channel.postMessage({ type: 'stop' })
     const message = { type: 'gesture', scene, member, eventId, at, expires: at + 3000,
+      ...(scene === 'land' && sessionId && { sessionId }),
       stage, hotspot: kind === 'head' ? hotspot : undefined, mapped: scene === 'land' && mapped }
     // Selecting a menu item closes that menu in the same React commit.
     // Deliver after its unlock and discard if any other lock is still live.

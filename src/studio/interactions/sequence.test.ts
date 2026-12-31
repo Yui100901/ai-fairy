@@ -44,8 +44,8 @@ it('replays real phase boundaries and defaults without dispatching desktop comma
   const phases = (kind: Parameters<typeof trace>[0]) => trace(kind, kind === 'gentle'
     ? [[0, 'falling'], [90, 'land-soft']] : [[0, 'airborne'], [120, 'falling'], [480, 'land-hard']]).map(step => step.stage)
   expect(trace('heavy').at(-1)?.stage).toBe('release')
-  expect(phases('slow').slice(5)).toEqual(['weary', 'weary', 'soothed', 'idle'])
-  expect(phases('rapid').slice(12, 14)).toEqual(['upset', 'upset'])
+  expect(phases('slow')).toEqual([])
+  expect(phases('rapid')).toEqual([])
   expect(phases('shake')).toContain('shake')
   expect(phases('shake')).toContain('long')
   expect(phases('gentle')).toContain('land-soft')

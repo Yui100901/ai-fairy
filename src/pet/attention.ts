@@ -1,4 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import type { Visual } from '../profiles/model'
+import { newId } from '../studio/model'
+import { stimulate, type LiveMind } from '../psychology/bridge'
 import { localSignal } from '../runtime/signals'
 import { useTypingEcho } from './typing'
 import type { Gaze } from '../appearance/actions'
@@ -22,6 +25,8 @@ export interface AttentionHost {
 
 type Member = { left: number; top: number; size: number }
 interface State {
+  mind?: LiveMind
+  visual?: Visual
   owner?: string
   blocked: boolean
   dragging?: boolean
@@ -91,38 +96,54 @@ function useMotion(enabled: boolean) {
   return !reduce
 }
 
+type Avoid = 'flee' | 'escape'
+function avoid(key: Avoid, state: State, current: () => boolean, perform: () => void) {
+  if (!state.mind || !state.visual) return
+  const revision = state.mind.revision
+  // No cursor coordinates, travel samples or pointer identifier enter the event.
+  void stimulate(state.visual,key === 'flee' ? 'attention.near' : 'attention.drag',newId())
+    .then(plan => {
+      if (plan?.revision === revision && plan.single?.avoid && current() && !document.hidden) perform()
+    })
+}
+
 // Require an actual far-to-near approach. A failed roll consumes this
 // opportunity too. Neither mounting under a cursor nor hovering can retry.
 function useFlee(enabled: boolean, host: AttentionHost | undefined, member: Member, state: State) {
   const signal = useMemo(() => localSignal(state.owner ?? 'local', 'attention.near'), [state.owner])
   const armed = useRef(false)
-  const next = useRef(0)
   const distance = relative(host?.attention?.pointer, member)?.distance
   const evade = host?.evade
   const { revision, hovered, pressed } = state
+  const request = useRef(0)
+  useLayoutEffect(() => () => { request.current++ },[revision, state.mind?.revision])
   useLayoutEffect(() => { armed.current = false }, [signal, revision])
   useLayoutEffect(() => {
     if (!enabled || !evade || hovered || pressed.current || distance === undefined || document.hidden) {
       armed.current = false
+      request.current++
       return
     }
+    if (distance <= .55 || distance >= 1.5) request.current++
     if (distance >= 1.5) armed.current = true
     if (!armed.current || distance > .85) return
     armed.current = false
     // A fast approach may have reached the pet already. Leave the target
     // still for a click even if the mouseenter notification has not arrived.
     const now = Math.trunc(performance.now())
-    if (distance <= .55 || now < next.current || !signal.instant(now) || Math.random() >= .2) return
-    next.current = now + 25_000
-    void evade('flee').catch(() => {}) // The host can reject an unsafe path.
+    if (distance <= .55 || !signal.instant(now)) return
+    const token = ++request.current
+    avoid('flee',state,() => token === request.current && !pressed.current,() => {
+      void evade('flee').catch(() => {}) // The host can reject an unsafe path.
+    })
   }, [enabled, evade, distance, hovered, pressed, signal])
 }
 
-function useEscape(enabled: boolean, { owner, revision }: State, evade: AttentionHost['evade']) {
+function useEscape(enabled: boolean, state: State, evade: AttentionHost['evade']) {
+  const { owner, revision } = state
   // A held pointer from an earlier permission or opening must not acquire
   // a fresh grant just because the user later enabled the feature again.
-  const signal = useMemo(() => localSignal(owner ?? 'local', 'attention.drag'), [owner, revision, enabled])
-  const next = useRef(0)
+  const signal = useMemo(() => localSignal(owner ?? 'local', 'attention.drag'), [owner, revision, enabled, state.mind?.revision])
   const [struggling, set] = useState(false)
   const active = useRef(false)
   const permission = useRef<{ signal: typeof signal; evade: NonNullable<typeof evade> }>(undefined)
@@ -141,10 +162,14 @@ function useEscape(enabled: boolean, { owner, revision }: State, evade: Attentio
     attempt() {
       if (permission.current?.signal !== signal || document.hidden) return
       const now = Math.trunc(performance.now())
-      if (now < next.current || signal.live(now) || !signal.extend(now, now + 30_000) || Math.random() >= .25) return
-      next.current = now + 30_000
-      active.current = true
-      set(true)
+      if (signal.live(now)) return
+      const event = signal.extend(now,now + 30_000)
+      if (!event) return
+      avoid('escape',state,() => permission.current?.signal === signal &&
+        signal.live(Math.trunc(performance.now())) === event,() => {
+        active.current = true
+        set(true)
+      })
     },
     release(confirmed: boolean) {
       if (permission.current?.signal !== signal) return false

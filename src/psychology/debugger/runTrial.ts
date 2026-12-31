@@ -54,6 +54,7 @@ export interface Simulation {
   batch?:{actor:Actor;total:1|100;continuous:boolean}
 }
 export interface SimulationResult {
+  gesture?:{ms:number;stage:string;expires?:number;note:string}[]
   jobId:string
   base:Partial<Record<Actor,Numeric>>
   pages:{left:ReplayView;right?:ReplayView}[]
@@ -75,7 +76,7 @@ export function useSimulation() {
   },[])
   const cancel = useCallback(() => { stop(); setPending(false); setError('') },[stop])
   useEffect(() => stop,[stop])
-  const simulate = useCallback((request:Simulation, accept:(reply:SimulationResult)=>void) => {
+  const simulate = useCallback((request:Simulation|{gesture:'slow'|'rapid'}, accept:(reply:SimulationResult)=>void) => {
     stop()
     const jobId = crypto.randomUUID()
     current.current = jobId
@@ -83,7 +84,7 @@ export function useSimulation() {
     setError('')
     void invoke<SimulationResult>('simulate_psychology',{jobId,request}).then(reply => {
       if (current.current !== jobId) return
-      if (reply.jobId === jobId && reply.revision === request.config.revision) accept(reply)
+      if (reply.jobId === jobId && reply.revision === ('gesture' in request ? 0 : request.config.revision)) accept(reply)
       else setError('试算修订不符，请重试。')
     }, reason => {
       if (current.current === jobId) setError(typeof reason==='string' ? reason : '试算失败，请检查配方或重试。')
