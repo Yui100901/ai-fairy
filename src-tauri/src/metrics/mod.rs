@@ -199,9 +199,13 @@ impl StateBook {
     }
 
     fn snapshot(&self, metric: Metric, at: u64) -> Reading {
-        self.cache
+        // Tag the projection while the subscription and permissions are
+        // locked together. Reusing an authorized cache entry must not move
+        // its original sampling instant or deadline.
+        let mut reading = self
+            .cache
             .get(&metric)
-            .filter(|r| r.current(at))
+            .filter(|r| self.grants.permits(metric, &r.scope) && r.current(at))
             .cloned()
             .unwrap_or_else(|| {
                 let status = if self.grants.allows(metric.kind()) {
@@ -210,7 +214,9 @@ impl StateBook {
                     Status::Disabled
                 };
                 Reading::new(metric, self.grants.device(metric.kind()), at, Err(status))
-            })
+            });
+        reading.grant_revision = self.grants.revision;
+        reading
     }
 }
 

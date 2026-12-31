@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { currentValue, useMetrics, type Metric, type Reading } from './client'
+import { localDeadlineCases } from '../../tests/support/localDeadline'
 import { MetricSettings } from './Settings'
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -147,4 +148,185 @@ it('discovers extension counters only on request and keeps unavailable devices d
   expect(screen.getByText('设备不可用')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('本地显存已用'), { target: { value: '' } })
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('unwatch_metrics', { watchId: 1 }))
+})
+
+it.each(localDeadlineCases)('applies the local deadline once for sender offset %i ms', (delta, accepted) => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useMetrics(['download']))
+  const now = Date.now(), sampledAt = now + delta
+  const item = { ...rate(0), sampledAt, expiresAt: sampledAt + 3000, grantRevision: 7 }
+  push(0, item)
+  expect(result.current.download).toMatchObject({ sampledAt, expiresAt: item.expiresAt })
+  expect(currentValue(result.current.download)).toBe(accepted ? 0 : undefined)
+  act(() => vi.advanceTimersByTime(50))
+  push(0, { ...item, value: 72, grantRevision: 8 })
+  expect(currentValue(result.current.download)).toBe(accepted ? 0 : undefined)
+  if (!accepted) {
+    expect(result.current.download?.status).toBe('clock')
+    expect(result.current.download?.value).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+    return
+  }
+  const lifetime = 3000 + Math.min(delta, 0)
+  expect(currentValue(result.current.download, now + lifetime)).toBeUndefined()
+  act(() => vi.advanceTimersByTime(lifetime - 51))
+  expect(currentValue(result.current.download)).toBe(0)
+  act(() => vi.advanceTimersByTime(1))
+  expect(result.current.download?.status).toBe('expired')
+  push(0, { ...item, grantRevision: 9 })
+  expect(result.current.download?.status).toBe('expired')
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps the newest value, enforces host lifetimes and rechecks one timer on resume', () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useMetrics(['download', 'vram']))
+  const now = Date.now()
+  const video: Reading = { ...rate(50), metric: 'vram', unit: '%', scope: 'a'.repeat(64),
+    usedBytes: 1000, totalBytes: 2000, sampledAt: now + 16, expiresAt: now + 15_016 }
+  push(0, rate(3), video, { ...rate(9), sampledAt: now - 1, expiresAt: now + 2999 }, { ...rate(7), metric: 'cpu' })
+  expect(currentValue(result.current.download)).toBe(3)
+  expect(result.current.cpu).toBeUndefined()
+  expect(vi.getTimerCount()).toBe(1)
+  vi.setSystemTime(now + 3000)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(result.current.download?.status).toBe('expired')
+  expect(currentValue(result.current.vram)).toBe(50)
+  expect(vi.getTimerCount()).toBe(1)
+  vi.setSystemTime(now + 15_000)
+  fireEvent(window, new Event('pageshow'))
+  push(0, video)
+  expect(result.current.vram?.status).toBe('expired')
+  for (const field of ['value', 'usedBytes', 'totalBytes']) expect(result.current.vram).not.toHaveProperty(field)
+  expect(vi.getTimerCount()).toBe(0)
+  expect(watches()).toHaveLength(1)
+})
+
+it('enforces revocations, device switches and reauthorizations before accepting even newer timestamps', async () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useMetrics(['vram']))
+  const a = 'a'.repeat(64), b = 'b'.repeat(64)
+  const gpu = (scope: string, grantRevision?: number): Reading => ({
+    ...rate(20), metric: 'vram', unit: '%', scope, grantRevision, usedBytes: 2000, totalBytes: 10000,
+  })
+  push(0, gpu(a))
+  expect(currentValue(result.current.vram)).toBe(20)
+  push(0, gpu(b, 4))
+  act(() => vi.advanceTimersByTime(10))
+  push(0, gpu(a, 3), gpu(a), gpu(a, 4), gpu(a, NaN), gpu(a, -1), gpu(a, 4.5), gpu(a, 2 ** 32))
+  expect(result.current.vram?.scope).toBe(b)
+  expect(currentValue(result.current.vram)).toBe(20)
+  push(0, { ...gpu('device', 5), status: 'disabled' })
+  expect(result.current.vram?.status).toBe('disabled')
+  for (const field of ['value', 'usedBytes', 'totalBytes']) expect(result.current.vram).not.toHaveProperty(field)
+  push(0, gpu(b, 4), gpu(b), gpu(b, 5))
+  expect(result.current.vram?.status).toBe('disabled')
+  push(0, { ...gpu(b, 6), status: 'warming' })
+  act(() => vi.advanceTimersByTime(100))
+  push(0, gpu(b, 4), gpu(b))
+  expect(result.current.vram?.status).toBe('warming')
+  push(0, gpu(b, 6))
+  expect(currentValue(result.current.vram)).toBe(20)
+  await act(async () => fireEvent(window, new Event('pagehide')))
+  push(0, gpu(a, 9))
+  expect(result.current).toEqual({})
+  expect(invoke).toHaveBeenCalledWith('unwatch_metrics', { watchId: 1 })
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('rejects malformed or elapsed lifetimes and emits only anonymous ingress decisions in test mode', () => {
+  vi.useFakeTimers()
+  const trace: unknown[] = []
+  function inspect(event: Event) { trace.push((event as CustomEvent).detail) }
+  window.addEventListener('ai-fairy:metric-check', inspect)
+  try {
+    const { result } = renderHook(() => useMetrics(['download']))
+    const now = Date.now()
+    for (const [start, end] of [[1, 1], [2, 1], [3, 3004], [4.5, 3004], [17, 3017], [3_600_000, 3_603_000]] as const) {
+      push(0, { ...rate(7), sampledAt: now + start, expiresAt: now + end })
+      expect(result.current.download?.status).toBe('clock')
+      expect(currentValue(result.current.download)).toBeUndefined()
+    }
+    push(0, { ...rate(7), sampledAt: now - 3000, expiresAt: now })
+    expect(result.current.download?.status).toBe('expired')
+    push(0, { ...rate(7), scope: 'private-device-name' })
+    push(0, { ...rate(0), sampledAt: now + 4, expiresAt: now + 3004 })
+    expect(currentValue(result.current.download)).toBe(0)
+    expect(trace).toEqual([1, 2, 3, null, 17, 3_600_000, -3000, 0, 4].map((offsetMs, i) => ({
+      metric: 'download', status: 'ready', offsetMs, remainingMs: i === 8 ? 3000 : 0,
+      reason: i < 6 ? 'clock' : ['expired', 'scope', 'accepted'][i - 6],
+    })))
+  } finally { window.removeEventListener('ai-fairy:metric-check', inspect) }
+})
+
+it('clears values on denied or disabled even if the native wall clock went back', () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useMetrics(['download']))
+  for (const [grantRevision, status] of [[1, 'denied'], [2, 'disabled']] as const) {
+    push(0, { ...rate(5), grantRevision })
+    expect(currentValue(result.current.download)).toBe(5)
+    vi.setSystemTime(Date.now() - 30_000)
+    push(0, { ...rate(5), grantRevision, status })
+    expect(result.current.download?.status).toBe(status)
+    expect(result.current.download?.value).toBeUndefined()
+  }
+})
+
+it('replays 60 distinct preview samples and keeps real zeros readable until the last deadline', async () => {
+  invoke.mockResolvedValueOnce({ ...initial, network: true })
+  render(<MetricSettings />)
+  fireEvent.click(screen.getByText('本机资源监控'))
+  await waitFor(() => expect(watches()).toHaveLength(1))
+  vi.useFakeTimers()
+  const offsets = [-100, 0, 1, 3, 4, 16]
+  for (let i = 0; i < 60; i++) {
+    const sampledAt = Date.now() + offsets[i % offsets.length]!
+    const item = { ...rate(0), sampledAt, expiresAt: sampledAt + 3000 }
+    push(0, item)
+    expect(screen.getByText('0 B/s')).toBeTruthy()
+    if (i < 59) act(() => vi.advanceTimersByTime(1000))
+  }
+  act(() => vi.advanceTimersByTime(3000))
+  expect(screen.getByText('读数已过期')).toBeTruthy()
+  expect(screen.queryByText('0 B/s')).toBeNull()
+  expect(watches()).toHaveLength(1)
+})
+
+it('does not restore a previous subscription during a rapid switch away and back', async () => {
+  const { result, rerender } = renderHook((m: Metric[]) => useMetrics(m), { initialProps: ['download'] as Metric[] })
+  push(0, { ...rate(4), grantRevision: 3 })
+  rerender(['upload'])
+  rerender(['download'])
+  push(0, { ...rate(8), grantRevision: 4 })
+  expect(result.current.download).toBeUndefined()
+  push(2, { ...rate(0), grantRevision: 5 })
+  expect(currentValue(result.current.download)).toBe(0)
+  await act(async () => {})
+  expect(invoke.mock.calls.filter(([name]) => name === 'unwatch_metrics')).toHaveLength(2)
+})
+
+it('rejects replay through a bad-clock status without poisoning subsequent valid samples', () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useMetrics(['download']))
+  const now = Date.now()
+  const first = { ...rate(3), sampledAt: now + 16, expiresAt: now + 3016 }
+  push(0, first)
+  act(() => vi.advanceTimersByTime(3000))
+  push(0, { ...rate(7), sampledAt: now + 90_000, expiresAt: now + 93_000 })
+  push(0, first)
+  expect(currentValue(result.current.download)).toBeUndefined()
+  push(0, rate(9))
+  expect(currentValue(result.current.download)).toBe(9)
+})
+
+it('clears the old clock on wake and accepts a new sample after a backward jump', () => {
+  vi.useFakeTimers()
+  const { result } = renderHook(() => useMetrics(['download']))
+  const first = rate(8)
+  push(0, first)
+  vi.setSystemTime(Date.now() - 3_600_000)
+  fireEvent(window, new Event('pageshow'))
+  expect(result.current.download?.status).toBe('clock')
+  push(0, rate(0))
+  expect(currentValue(result.current.download)).toBe(0)
 })

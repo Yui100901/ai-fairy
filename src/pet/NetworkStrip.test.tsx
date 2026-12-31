@@ -8,6 +8,7 @@ import type { Reading } from '../metrics/client'
 import { NetworkStrip, rate, stripPosition } from './NetworkStrip'
 import { readMask, useHitMap } from './hitMap'
 import { interpolate, type Preview } from '../play/tossSimulation'
+import { localDeadlineCases } from '../../tests/support/localDeadline'
 import plans from '../../tests/fixtures/toss-plans.json'
 
 const invoke = vi.hoisted(() => vi.fn(async (_name: string, _params: unknown) => 42))
@@ -141,4 +142,26 @@ it('keeps original and copy masks unchanged at all native toss endpoints, with o
   for (const host of hosts) expect(host.setMask).toHaveBeenCalledOnce()
   await act(async () => ui.rerender(<Pair enabled={false} />))
   expect(invoke.mock.calls.filter(([name]) => name === 'unwatch_metrics')).toHaveLength(2)
+})
+
+it.each(localDeadlineCases)('uses the first receipt for both displayed rates at %i ms', (delta, accepted) => {
+  vi.useFakeTimers()
+  invoke.mockClear()
+  const { container } = render(<NetworkStrip host={{} as Desktop} />)
+  const bar = container.querySelector('.network-strip')!
+  const { events } = invoke.mock.calls[0]![1] as { events: { send(batch: Reading[]): void } }
+  const sampledAt = Date.now() + delta, expiresAt = sampledAt + 3000
+  const values: Reading[] = [{ ...down(0), sampledAt, expiresAt }, { ...down(12000), sampledAt, expiresAt, metric: 'upload' }]
+  act(() => events.send(values))
+  const label = accepted ? '↓ 0 B/s↑ 12.0 KB/s' : '↓ 时间异常↑ 时间异常'
+  expect(bar.textContent).toBe(label)
+  act(() => vi.advanceTimersByTime(50))
+  act(() => events.send(values))
+  expect(bar.textContent).toBe(label)
+  act(() => vi.advanceTimersByTime(2950 + Math.min(delta, 0)))
+  if (accepted) expect(bar.textContent).toBe('↓ 已过期↑ 已过期')
+  act(() => events.send(values.map(item => ({ ...item, grantRevision: 4, status: 'disabled' }))))
+  act(() => events.send(values))
+  expect(bar.textContent).toBe('↓ 未开启↑ 未开启')
+  expect(invoke).toHaveBeenCalledOnce()
 })

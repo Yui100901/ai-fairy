@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { localDeadlineCases } from '../../tests/support/localDeadline'
+import type { Reading } from '../metrics/client'
 import { config } from '../../tests/quotaFixture'
 import { defaults } from '../profiles/model'
 import { describe } from '../pet/reactions'
 import { MonitorRules } from './MonitorRules'
 import type { Preferences } from './rules'
 
-const invoke = vi.hoisted(() => vi.fn(async () => ({ revision: 1, network: true, volume: 'a'.repeat(64) })))
-vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true, Channel: class {} }))
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+const invoke = vi.hoisted(() => vi.fn(async (_name: string, _args?: unknown) => ({ revision: 1, network: true, volume: 'a'.repeat(64) })))
+vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true, Channel: class { constructor(public send: (batch: Reading[]) => void) {} } }))
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers() })
 const pet = defaults().pets[0]!
 const prefs = (): Preferences => ({ rules: config().rules, failed: false, unavailable: false, error: '',
   monitor: vi.fn(), present: vi.fn(), route: vi.fn(), monitors: [] })
@@ -71,4 +73,27 @@ it('keeps unsupported extensions preview-only and saves the chosen GPU with edit
   expect(settings.monitor).toHaveBeenCalledWith(pet.id, 'gpu', expect.objectContaining({
     scope: id, enabled: true, high: 95, low: 85, highSeconds: 60, lowSeconds: 30,
   }))
+})
+
+it.each(localDeadlineCases)('only changes the readout for an offset of %i ms, leaving the native alarm intact', async (delta, accepted) => {
+  vi.useFakeTimers()
+  const settings = prefs()
+  settings.monitors = [{ id: pet.id, metric: 'download', high: true, reason: '等待恢复', rule: {
+    enabled: true, high: 20, low: 15, unit: 'MB/s', highSeconds: 30, lowSeconds: 30,
+    quiet: null, scope: 'machine', cooldown: 600, feedback: { mode: 'display', silent: true, voice: false },
+  } }]
+  await act(async () => { render(<MonitorRules prefs={settings} pet={pet} focus="download" />) })
+  const { events } = invoke.mock.calls.find(([name]) => name === 'watch_metrics')![1] as { events: { send(batch: Reading[]): void } }
+  const sampledAt = Date.now() + delta
+  const item: Reading = { grantRevision: 3, status: 'ready', metric: 'download', unit: 'B/s',
+    scope: 'machine', value: 0, sampledAt, expiresAt: sampledAt + 3000 }
+  act(() => events.send([item]))
+  const readout = screen.getByText(/^当前读数/)
+  expect(readout.textContent).toBe('当前读数 · ' + (accepted ? '0.0 B/s' : '读数时间异常'))
+  act(() => vi.advanceTimersByTime(3000 + Math.min(delta, 0)))
+  act(() => events.send([item]))
+  expect(readout.textContent).toBe('当前读数 · ' + (accepted ? '读数已过期' : '读数时间异常'))
+  expect(screen.getByRole('status').textContent).toContain('高位 · 等待恢复')
+  expect(settings.monitor).not.toHaveBeenCalled()
+  expect(settings.present).not.toHaveBeenCalled()
 })

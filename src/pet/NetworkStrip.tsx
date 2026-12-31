@@ -4,7 +4,7 @@ import { currentValue, useMetrics, type Reading } from '../metrics/client'
 import { silhouette, silhouetteChange } from './hitMap'
 
 const states = {
-  ready: '已过期', expired: '已过期', warming: '预热中', offline: '离线',
+  ready: '已过期', expired: '已过期', clock: '时间异常', warming: '预热中', offline: '离线',
   missing: '缺测', denied: '未授权', disabled: '未开启', unsupported: '不支持', timeout: '超时',
 }
 

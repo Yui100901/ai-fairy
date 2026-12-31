@@ -61,6 +61,50 @@ fn duration_hysteresis_persistent_high_and_cooldown_are_driven_only_by_sample_ti
 }
 
 #[test]
+fn display_clock_skew_never_extends_native_threshold_or_recovery_windows() {
+    // The WebView can display a slightly early sample. Only the native
+    // sample clock may finish a high or low interval, including after sleep.
+    for high in [false, true] {
+        let value = if high { 0. } else { 90. };
+        let boundary = reading(31, value);
+        for now in [
+            boundary.sampled_at - 16,
+            boundary.sampled_at - 1,
+            boundary.expires_at,
+            boundary.expires_at + 60_000,
+        ] {
+            let mut r = row();
+            r.high = high;
+            for sec in 1..=30 {
+                assert!(!feed(&mut r, sec, value));
+            }
+            assert!(!boundary.current(now));
+            assert!(!r.sample(&boundary, now));
+            assert_eq!(r.high, high);
+            assert!(r.live.since.is_none());
+            assert!(r.live.last.is_none());
+            assert_eq!(r.cooldown, 0);
+            for sec in 120..150 {
+                assert!(!feed(&mut r, sec, value));
+            }
+            assert!(feed(&mut r, 150, value));
+            assert_ne!(r.high, high);
+        }
+        for now in [boundary.sampled_at, boundary.expires_at - 1] {
+            let mut r = row();
+            r.high = high;
+            for sec in 1..=30 {
+                assert!(!feed(&mut r, sec, value));
+            }
+            assert!(r.sample(&boundary, now));
+            assert!(!r.sample(&boundary, now));
+            assert_ne!(r.high, high);
+            assert_eq!(r.cooldown, if high { 0 } else { 631_000 });
+        }
+    }
+}
+
+#[test]
 fn cooldown_does_not_replay_an_old_crossing_and_gaps_never_mean_recovery() {
     let mut r = row();
     r.cooldown = 60_000;
