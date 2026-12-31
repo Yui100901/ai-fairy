@@ -170,7 +170,7 @@ impl State {
         if config.revision != self.config.revision {
             return Err("互动设置已变化，请刷新后重试".into());
         }
-        config.revision += 1;
+        config.advance_from(&self.config);
         config.write(&self.path)?;
         if self.config.memory && !config.memory {
             self.minds.clear_partners();
