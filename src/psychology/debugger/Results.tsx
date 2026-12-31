@@ -2,7 +2,7 @@ import { emotionKeys, traitKeys, type PsychologyModule } from '../config'
 import { halfLifeMs, needKeys, nextThresholdMs, type MindState } from '../engine'
 import type { Snapshot } from '../repository'
 import { emotions, events, needs, number, percent, reason, traits } from './labels'
-import type { TrialResult } from './trial'
+import type { TrialResult } from './runTrial'
 
 export function Readings({state, config, snapshot}: {state: MindState; config: PsychologyModule; snapshot?: Snapshot}) {
   const last = state.recent.at(-1)

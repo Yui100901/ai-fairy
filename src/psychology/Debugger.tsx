@@ -11,7 +11,7 @@ import { project, type MindState } from './engine'
 import { clearTraces, readMindState, type MindSnapshot } from './live'
 import { Readings } from './debugger/Results'
 import { Trial } from './debugger/Trial'
-import { trialCopy } from './debugger/trial'
+import { trialCopy } from './debugger/runTrial'
 import { Traces } from './debugger/Traces'
 import './debugger/debugger.css'
 

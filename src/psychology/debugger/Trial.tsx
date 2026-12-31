@@ -4,7 +4,7 @@ import { emotionKeys, traitKeys } from '../config'
 import { clamp, eventKinds, initialState, type EventKind, type MindState } from '../engine'
 import { emotions, events, traits } from './labels'
 import { Readings, Result } from './Results'
-import { trialStep, type TrialResult } from './trial'
+import { trialStep, type TrialResult } from './runTrial'
 
 export function NumberField({label, value, min = 0, max = 100, set}: {
   label: string; value: number; min?: number; max?: number; set: (value: number) => void
