@@ -3,13 +3,14 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setFrame } from '../appearance/frame'
 import type { Hotspot, LiftInput } from '../appearance/pack'
+import type { PartGesture } from '../appearance/partBindings'
 import { pets } from '../preview/model'
 import { defaults, type Visual } from '../profiles/model'
 import type { MemberHit } from './gesture'
 import { FloatingPet } from './FloatingPet'
 
 const { pick, head, detail, gesture, blocked } = vi.hoisted(() => ({
-  pick: vi.fn<() => MemberHit | null>(), head: vi.fn(), detail: vi.fn(), gesture: vi.fn(), blocked: vi.fn(),
+  pick: vi.fn<typeof import('./gesture').memberHit>(), head: vi.fn(), detail: vi.fn(), gesture: vi.fn(), blocked: vi.fn(),
 }))
 let visual: Visual
 let gravity = false
@@ -96,6 +97,204 @@ function surface(member = 0, toss?: import('../desktop').Desktop['toss']) {
   const refresh = () => view.rerender(<FloatingPet pet={pets[0]} host={host} />)
   return { button, canvas, host, down, up, click, tap, pointer, refresh }
 }
+
+function configure(...gestures: PartGesture[]) {
+  visual.interactionMap = { zones: { ear: 'ear-left' }, gestures: { 'ear-left': gestures } }
+  const candidate = { ...point(ear), partId: 'ear-left' }
+  pick.mockReturnValue(candidate)
+  return candidate
+}
+const signals = () => gesture.mock.calls.map(args => args[5]?.gesture).filter(Boolean)
+
+it.each(['flat', 'spatial'])('checks the painted %s region on press, release and click', async mode => {
+  pick.mockImplementation((await vi.importActual<typeof import('./gesture')>('./gesture')).memberHit)
+  const zone = { id: 'rim', target: 'joint:3', partId: 'ear-left', base: 'head' as const,
+    priority: 3, accepts: ['touch' as const] }
+  visual.interactionMap = { zones: { ear: 'ear-left' }, spatial: [zone], gestures: { 'ear-left': ['tap'] } }
+  const { canvas, down, up, click, tap } = surface()
+  canvas.style.transform = 'scaleX(-1)'
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 160, 160)
+  let visible = true
+  setFrame(canvas, {
+    aspect: 1, rect: { x: 0, y: 0, width: 1, height: 1 }, regions: [], copyTo() {},
+    alphaAt: (u, v) => u > .7 && v < .3 ? 255 : 0,
+    hotspotAt: () => visible ? ear : undefined,
+    spatial: mode === 'spatial' ? { pick: () => visible ?
+      { target: zone.target, root: [0, 0, 0], local: [0, 0, 0], via: 'skin', zone } : undefined } : undefined,
+  })
+  down()
+  visible = false
+  up()
+  click()
+  visible = true
+  down()
+  up()
+  visible = false
+  click()
+  expect(gesture).not.toHaveBeenCalled()
+  visible = true
+  tap()
+  expect(gesture.mock.calls).toEqual([['head', 0, false, mode === 'spatial' ? 'rim' : 'ear', undefined,
+    { partId: 'ear-left', gesture: 'tap' }]])
+})
+
+it('wakes instead of dispatching a configured tap or long hold', async () => {
+  configure('tap', 'hold')
+  const { button, tap, down, up, click } = surface()
+  fireEvent.contextMenu(button)
+  fireEvent.click(screen.getByText('打个盹'))
+  gesture.mockClear()
+  tap()
+  expect(button.dataset.sleepStage).toBe('sleep-call')
+  down()
+  await advance(560)
+  up()
+  click()
+  expect(signals()).toEqual([])
+})
+
+it('does not borrow a body double click from a different part', async () => {
+  visual.interactionMap = { gestures: { body: ['tap'], tail: ['tap'] } }
+  pick.mockReturnValue({ ...point(), partId: 'body' })
+  const { tap, button, host } = surface()
+  tap()
+  pick.mockReturnValue({ ...point(), partId: 'tail' })
+  tap(2)
+  fireEvent.doubleClick(button, { ...mouse, detail: 2 })
+  await advance(550)
+  expect(host.openChat).not.toHaveBeenCalled()
+  expect(signals()).toEqual([])
+})
+
+it.each([
+  [1, 'tap'], [2, 'double'], [3, 'repeat'],
+] as const)('resolves %i verified taps once, without a preliminary poke or mood', async (count, expected) => {
+  configure('tap', 'double', 'repeat')
+  const { tap, button, host } = surface()
+  for (let i = 1; i <= count; i++) {
+    tap(i)
+    if (i === 2) fireEvent.doubleClick(button, { ...mouse, detail: 2 })
+    await advance(110)
+  }
+  if (count < 3) expect(gesture).not.toHaveBeenCalled()
+  await advance(600)
+  expect(gesture.mock.calls).toEqual([['head', 0, false, 'ear', undefined, { partId: 'ear-left', gesture: expected }]])
+  expect(report).not.toHaveBeenCalled()
+  expect(host.openChat).not.toHaveBeenCalled()
+})
+
+it('uses legacy confirmed tap once on a part with only a double binding', async () => {
+  configure('double')
+  const { tap } = surface()
+  tap()
+  await advance(510)
+  expect(gesture.mock.calls).toEqual([['head', 0, false, 'ear']])
+  expect(report).toHaveBeenCalledOnce()
+  expect(report.mock.calls[0]![1]).toBe('touch.poke.confirmed')
+})
+
+it.each(['revision', 'member', 'part', 'zone', 'pose', 'occluded', 'blur', 'cancel', 'escape', 'menu'])(
+  'retires a pending part response on %s', async reason => {
+    const candidate = configure('double', 'tap')
+    const { tap, refresh, button, down } = surface()
+    tap()
+    if (reason === 'revision') { visual = { ...visual, revision: visual.revision + 1 }; refresh() }
+    if (reason === 'member') pick.mockReturnValue({ ...candidate, member: 1 })
+    if (reason === 'part') pick.mockReturnValue({ ...candidate, partId: 'ear-right' })
+    if (reason === 'zone') pick.mockReturnValue({ ...candidate, hotspot: { ...ear, id: 'ear-2' } })
+    if (reason === 'pose') pick.mockReturnValue({ ...candidate, pose: 'core:playing' })
+    if (reason === 'occluded') pick.mockReturnValue(null)
+    if (reason === 'blur') fireEvent.blur(window)
+    if (reason === 'cancel') { down(); fireEvent.pointerCancel(button, mouse) }
+    if (reason === 'escape') fireEvent.keyDown(window, { key: 'Escape' })
+    if (reason === 'menu') fireEvent.contextMenu(button)
+    await advance(510)
+    expect(signals()).toEqual([])
+    expect(report).not.toHaveBeenCalled()
+  },
+)
+
+it('confirms long holds on release and invalidates even a brief excursion through a transparent pixel', async () => {
+  configure('hold', 'tap', 'double')
+  const { tap, down, up, click, pointer } = surface()
+  tap()
+  down()
+  await advance(650)
+  expect(gesture).not.toHaveBeenCalled()
+  up()
+  click(2)
+  down()
+  pick.mockReturnValueOnce(null)
+  pointer('pointermove', 34)
+  await advance(650)
+  up()
+  click()
+  await advance(600)
+  expect(signals()).toEqual(['hold'])
+  expect(report).not.toHaveBeenCalled()
+})
+
+it.each(['released', 'cancelled', 'rejected'])('sends grip and release only for native confirmations (%s)', async status => {
+  configure('grip', 'release', 'hold', 'tap', 'double')
+  const { host, button, down, up, click, pointer, tap } = surface()
+  if (status === 'rejected') host.grip.mockRejectedValueOnce(new Error('denied'))
+  tap()
+  down()
+  pointer('pointermove', 38)
+  await advance(30)
+  pointer('pointermove', 45)
+  await advance(20)
+  if (status === 'cancelled') fireEvent.pointerCancel(button, mouse)
+  up()
+  click()
+  await advance(650)
+  expect(signals()).toEqual(status === 'released' ? ['grip', 'release'] : status === 'cancelled' ? ['grip'] : [])
+})
+
+it('distinguishes fast tickles from slow strokes on the same member and ignores cross-part movement', async () => {
+  const candidate = configure('stroke', 'tickle')
+  const { button } = surface()
+  const move = (clientX: number) => fireEvent.pointerMove(button, { ...mouse, clientX, buttons: 0 })
+  move(40)
+  pick.mockReturnValueOnce({ ...candidate, partId: 'ear-right' })
+  move(60)
+  move(40)
+  expect(gesture).not.toHaveBeenCalled()
+  move(60)
+  await advance(360)
+  move(40)
+  expect(signals()).toEqual(['stroke'])
+  await advance(1650)
+  for (const x of [40, 60, 40]) move(x)
+  expect(signals()).toEqual(['stroke', 'tickle'])
+  expect(report).not.toHaveBeenCalled()
+})
+
+it('sends a mapped spatial tap to the hit copy, without using the original member or the region name as its part', () => {
+  visual.group = { mode: 'free', copies: [1] }
+  const spatial = { id: 'bone-3', target: 'joint:3', priority: 2, partId: 'tail', base: 'body' as const,
+    accepts: ['touch' as const] }
+  visual.interactionMap = { spatial: [spatial], gestures: { tail: ['tap', 'double'] } }
+  pick.mockReturnValue({ ...point(undefined, 'body', 1), spatial, partId: 'tail' })
+  const { tap, button, host } = surface(1)
+  tap()
+  tap(2)
+  fireEvent.doubleClick(button, { ...mouse, detail: 2 })
+  expect(gesture.mock.calls).toEqual([['body', 1, false, 'bone-3', undefined, { partId: 'tail', gesture: 'double' }]])
+  expect(host.openChat).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('preserves ordinary body chat without a double binding (repeat enabled %s)', async repeat => {
+  visual.interactionMap = { gestures: { body: repeat ? ['tap', 'repeat'] : ['tap'] } }
+  pick.mockReturnValue({ ...point(), partId: 'body' })
+  const { tap, button, host } = surface()
+  tap()
+  tap(2)
+  fireEvent.doubleClick(button, { ...mouse, detail: 2 })
+  await advance(550)
+  expect(host.openChat).toHaveBeenCalledOnce()
+  expect(signals()).toEqual([])
+})
 
 it('keeps a local drawing within its confirmed touch and yields at a mood threshold', async () => {
   const { canvas, tap, down, up, click } = surface()

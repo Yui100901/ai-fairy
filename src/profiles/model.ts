@@ -1,4 +1,6 @@
 import type { ModelSettings } from '../appearance/model3d'
+import type { PartGesture } from '../appearance/partBindings'
+import type { SpatialZone } from '../appearance/spatial'
 import type { ChatStatus, ConnectionTest, SaveChat } from '../panels/chat/settings/model'
 import { defaultBinding, defaultChat, type ChatBinding, type ChatConfig } from '../panels/chat/binding'
 import type { Dialogue, Grant, Studio, StudioEdit } from '../studio/model'
@@ -19,7 +21,16 @@ export type GroupEdit =
   | { type: 'compose'; count: number; mode: Group['mode'] }
   | ({ type: 'scale' } & GroupScale)
 
+// A read-only input index. The host resolves inherited rules, including
+// explicit disables, without exposing the rule contents to the pet window.
+export interface InteractionMap {
+  zones?: Record<string, string>
+  spatial?: SpatialZone[]
+  gestures?: Record<string, PartGesture[]>
+}
+
 export interface Visual {
+  interactionMap?: InteractionMap
   networkStrip?: 'off' | 'hover' | 'always'
   group?: Group
   displayId?: string

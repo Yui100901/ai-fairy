@@ -37,7 +37,8 @@ import { useLift, liftMessages } from './lift'
 import { useTouchPsychology } from './touchPsychology'
 import { useTouchMood, moods } from './touchMood'
 import { usePropOffers } from './propOffers'
-import { memberHit, sameHit, type MemberHit, type Zone } from './gesture'
+import { locationOf, memberHit, partSignal, sameHit, type MemberHit, type PartSignal } from './gesture'
+import { usePartClicks } from './partClicks'
 import { NetworkStrip } from './NetworkStrip'
 import { publishMask, useHitMap } from './hitMap'
 import { useActivity, useWindowMind } from '../psychology/useMind'
@@ -50,7 +51,8 @@ const dragDistance = 6
 interface Props { pet: Pet; host?: Desktop; recording?: boolean }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 type Panel = 'play' | 'desktop'
-type Pointer = { candidate?: MemberHit; at?: number; member?: number; pointerId: number; clientX: number; clientY: number; shiftKey?: boolean }
+type Pointer = { candidate?: MemberHit; at?: number; member?: number; pointerId: number; clientX: number; clientY: number;
+  shiftKey?: boolean; prop?: boolean; drifted?: boolean }
 
 // No audio, transcripts or account data cross window boundaries. A crashed
 // recorder must never leave this pet permanently locked in listening mode.
@@ -156,9 +158,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const origin = useRef<Pointer | null>(null)
   const approved = useRef<MemberHit>(undefined)
   const suppressed = useRef(false)
-  const firstClick = useRef<Zone | null | undefined>(undefined)
+  const firstClick = useRef<MemberHit | null | undefined>(undefined)
   const dragging = useRef<(() => void) | undefined>(undefined)
-  const firstMember = useRef<number | undefined>(undefined)
   const kind = recording ? 'record' : activity.kind
   const stroking = kind === 'pat' || kind === 'tickle'
   const occupied = hidden || kind === 'drag' || kind === 'record'
@@ -183,13 +184,15 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const demo = useDesktopCue(visual, !host || story.active || flying || menu || !!custom || hidden || failed || error || kind !== 'idle')
   const cue = demo.display
   const blockLines = story.active || hidden || !!custom || menu || !!cue || !!live || recording || muted
+  const receiving = !!question?.receive && !hidden && !menu && !cue && !live && !recording && !muted
+  const inputMap = host && !host.solo ? visual.interactionMap : undefined
   const stage = flight.frame?.phase ? { stage: flight.frame.phase, round: flight.frame.round }
     : lift.pose && !flight.landing && kind !== 'land' ? { stage: lift.pose.phase, round: lift.pose.round } : activity.sleepEvent
   const awake = free && kind === 'sleep' ? activity.plays.map(p => p.kind === 'idle' ? '1' : '0').join('') : undefined
   // A hotspot can be declined by the host. Keep the current caption during
   // that decision, but preserve the ordinary body double-click chat lock.
   const { cue: line, gesture, detail, paint: linePaint } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
-    kind === 'chat' || (kind === 'body' && !activity.latest.hotspot) || kind === 'sleep', stage, blockLines, awake)
+    kind === 'chat' || (kind === 'body' && !activity.latest.hotspot) || kind === 'sleep', stage, blockLines, awake, receiving)
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   // Only the workbench performs queries. Pinning and hovering change the
   // presentation of the same two authorized, expiring summaries.
@@ -281,7 +284,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const message = affection.soothed && (kind === 'pat' || kind === 'head') && plays[0]!.kind === kind
     ? '好啦，不生气啦！' : activity.latest.nap?.stage === 'sleep-call' ? '嗯…听到了。'
       : activity.latest.nap?.stage === 'sleep-rise' ? '起床啦！' : activity.latest.nap?.stage === 'return' ? '' : feedback[kind].message
-  const caress = useCaress(attention.caress && handFree && kind === 'idle' && plays[0]!.kind === 'idle', interaction)
+  const canCaress = attention.caress && handFree && kind === 'idle' && plays[0]!.kind === 'idle'
+  const caress = useCaress(canCaress, interaction)
+  const partCaress = inputMap?.gestures && Object.values(inputMap.gestures).some(list =>
+    list.includes('stroke') || list.includes('tickle'))
   useLayoutEffect(() => {
     if (stroking && (!attention.caress || !handFree)) activity.play('idle', 0)
   }, [stroking, attention.caress, handFree, activity.play])
@@ -418,6 +424,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     setPanel(undefined)
   }, [activity.play, gesture, life.head, affection.head, pins.stop, flight.stop, psychology.sootheWatch])
 
+  const clicks = usePartClicks(interaction, blockLines || occupied || flying || !!question || failed || error,
+    inputMap, hit, (point, signal) => signal ? sendPart(point, signal) : ordinaryTap(point, 1, true), chat)
   const lastLoss = useRef<number>(undefined)
   useLayoutEffect(() => {
     if (life.lost === undefined || lastLoss.current === life.lost.requestId) return
@@ -447,6 +455,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   useLayoutEffect(() => {
     const invalidate = () => {
+      clicks.cancel()
       if (origin.current || approved.current) suppressed.current = true
       approved.current = undefined
       origin.current = null
@@ -464,6 +473,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       }
     }
     const dismiss = () => {
+      clicks.cancel()
       if (origin.current || approved.current) invalidate()
       offers.cancel()
       mood.cancel()
@@ -473,6 +483,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      clicks.cancel()
+      if (origin.current?.candidate?.partId || approved.current?.partId) invalidate()
       if (menu) setPanel(undefined)
       else if (!dragging.current && !recording) play('idle')
     }
@@ -499,7 +511,6 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       approved.current = undefined
       origin.current = null
       firstClick.current = undefined
-      firstMember.current = undefined
       dragging.current?.()
       dragging.current = undefined
     }
@@ -512,6 +523,17 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     setHovered(false)
     firstClick.current = null
     setError(false)
+    // Keep the originally pressed grip across intentional drag poses. A
+    // move threshold alone proves neither native placement nor release.
+    const candidate = !fromMenu && pointerId !== undefined && !start?.drifted ? start?.candidate : undefined
+    let placed = false
+    const started = () => {
+      placed = true
+      if (candidate) sendPart(candidate, partSignal(candidate, inputMap, 'grip'))
+    }
+    const released = () => {
+      if (placed && candidate) sendPart(candidate, partSignal(candidate, inputMap, 'release'))
+    }
     if (placement.start && start) {
       const space = members[member]!
       const fraction = (n: number) => Math.max(0, Math.min(n, 1))
@@ -523,8 +545,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           : [fraction((start.clientX - space.left) / space.size), fraction((start.clientY - space.top) / space.size)],
       }, ok => {
         dragging.current = undefined
+        if (ok) released()
         play(ok ? 'land' : 'idle', target)
-      })
+      }, started)
       return
     }
     play('drag')
@@ -537,6 +560,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         !life.prefs?.fixed && !life.prefs?.paused && await dock.tryDock()
       if (dragging.current !== owner) return
       dragging.current = undefined
+      if (ok && confirmed) released()
       if (!ok && !grip) fail()
       // A precise or cancelled placement must also suppress the next idle
       // terrain pass. A new normal drag re-enables window attachment.
@@ -558,12 +582,13 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           })
       }
     }
-    dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false))
-      : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt })
+    dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false), started)
+      : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt, started })
   }
 
   function toggle(index = 0, byKey = false) {
     if (occupied) return
+    clicks.cancel()
     offers.cancel()
     mood.cancel()
     approved.current = undefined
@@ -596,7 +621,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     for (let i = index; i >= 0; i--) {
       const button = i === index ? event.currentTarget : root.current?.querySelector(`[data-member="${i}"]`)
       const canvas = button?.querySelector('canvas')
-      const point = canvas && memberHit(canvas, event.clientX, event.clientY, pet.id, i, visual.revision)
+      const point = canvas && memberHit(canvas, event.clientX, event.clientY, pet.id, i, visual.revision, inputMap, frames[i]?.action)
       if (point) return point
     }
     return null
@@ -607,6 +632,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     abortPress()
   }
   function abortPress() {
+    clicks.cancel()
     approved.current = undefined
     caress.reset()
     offers.cancel()
@@ -617,6 +643,30 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   function comfort(index: number) {
     const soothed = !index && !affection.reaction && mood.feed('comfort',undefined,false,()=>gesture('head',index))
     play('head', index, index, false, undefined, soothed)
+  }
+
+  function sendPart(point: MemberHit, signal?: PartSignal) {
+    if (!signal || document.hidden || (blockLines && !(receiving && signal.gesture === 'prop')) ||
+      point.petId !== pet.id || point.revision !== visual.revision || !members[point.member]) return
+    gesture(point.zone, point.member, false, locationOf(point)?.id, undefined, signal)
+  }
+
+  function touchSpot(point: MemberHit) {
+    return point.hotspot?.accepts.includes('touch') && !host?.solo ? point.hotspot.id : undefined
+  }
+
+  function ordinaryTap(point: MemberHit, count: number, resolved = false) {
+    const spot = touchSpot(point)
+    if (!spot && point.zone === 'head') return comfort(point.member)
+    if (spot) {
+      const stage = !point.member && !affection.reaction && mood.feed('poke', spot, false, () => gesture(point.zone, point.member, false, spot))
+      play(point.zone, point.member, point.member, false, spot, stage)
+    } else {
+      const deferred = !point.member && !affection.reaction && mood.enabled
+      play('body', point.member, point.member, false, undefined, deferred)
+      if (deferred && resolved) mood.feed('poke', undefined, false, () => gesture('body', point.member))
+      else if (deferred) mood.body(count, () => gesture('body', point.member))
+    }
   }
 
   function moved(event: Pointer) {
@@ -665,31 +715,51 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               suppressed.current = !point
               origin.current = null
               if (!point) return missedTouch()
-              offers.press(point.hotspot, point.member)
+              clicks.press(point)
+              const prop = offers.press(locationOf(point), point.member)
+              if (prop) clicks.cancel()
               if (flying || flight.landing) {
                 lift.clear()
                 flight.stop()
                 if (flying) void life.control({ regrab: { revision: visual.revision } }).catch(() => {})
               }
               const { clientX, clientY, pointerId } = event
-              origin.current = { member: point.member, at: performance.now(), candidate: point, clientX, clientY, pointerId, shiftKey: event.shiftKey }
+              origin.current = { member: point.member, at: performance.now(), candidate: point, clientX, clientY, pointerId, shiftKey: event.shiftKey, prop }
               event.currentTarget.setPointerCapture?.(pointerId)
             }}
             onPointerMove={event => {
-              if (!index && !origin.current) {
-                const stroke = caress.move(event)
-                if (stroke) {
-                  play(stroke, 0)
-                  if (!affection.reaction) mood.feed(stroke === 'pat' ? 'comfort' : 'poke', undefined, true)
+              if (!origin.current && (!index || partCaress)) {
+                const point = partCaress && canCaress && event.isPrimary && !event.buttons && event.pointerType === 'mouse'
+                  ? hit(event) : undefined
+                const stroke = point ? partSignal(point, inputMap, 'stroke') : undefined
+                const tickle = point ? partSignal(point, inputMap, 'tickle') : undefined
+                const sample = caress.move(event, point?.member && !stroke && !tickle ? null : point)
+                if (!sample) return
+                if (point && (stroke || tickle)) {
+                  clicks.cancel()
+                  return sendPart(point, sample.quick ? tickle ?? stroke : stroke ?? tickle)
                 }
+                play(sample.kind, 0)
+                if (!affection.reaction) mood.feed(sample.kind === 'pat' ? 'comfort' : 'poke', undefined, true)
+                return
               }
-              if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
+              if (!event.isPrimary || !(event.buttons & 1) || event.pointerId !== origin.current?.pointerId) return
               const start = origin.current!
+              if (!moved(event)) {
+                if (start.candidate?.partId && !sameHit(start.candidate, hit(event))) {
+                  start.drifted = true
+                  clicks.cancel()
+                }
+                return
+              }
+              if (start.candidate?.partId && !sameHit(start.candidate, hit({ ...start, currentTarget: event.currentTarget })))
+                start.drifted = true
               const force = event.shiftKey || start.shiftKey
               const grip: Grip | undefined = !force && capture && event.currentTarget.hasPointerCapture?.(event.pointerId)
                 ? { anchor: [start.clientX, start.clientY], first: event.nativeEvent } : undefined
               origin.current = null
               suppressed.current = true
+              clicks.cancel()
               offers.cancel()
               mood.cancel()
               if (canLift && grip && start.candidate) lift.start(start.candidate, event.nativeEvent)
@@ -702,10 +772,17 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               if (!event.isPrimary || !press || press.pointerId !== event.pointerId) return
               const point = hit(event)
               if (!point || !sameHit(press.candidate, point)) return missedTouch()
-              if (moved(event) || menu || performance.now() - press.at! > 500) return abortPress()
+              if (moved(event) || menu || press.drifted) return abortPress()
+              if (performance.now() - press.at! > 500) {
+                abortPress()
+                const hold = partSignal(point, inputMap, 'hold')
+                if (hold && !press.prop && !question && !wake(point.member)) sendPart(point, hold)
+                return
+              }
               origin.current = null
               approved.current = point
-              if (offers.release(point.hotspot, point.member)) {
+              if (offers.release(locationOf(point), point.member, () => sendPart(point, partSignal(point, inputMap, 'prop')))) {
+                clicks.cancel()
                 suppressed.current = true
                 firstClick.current = null
               }
@@ -722,34 +799,28 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               approved.current = undefined
               if (suppressed.current || occupied || menu || question) return
               if (!event.detail) {
+                clicks.cancel()
                 if (!wake(index)) comfort(index)
                 return
               }
               const point = hit(event)
-              if (!point || (release && !sameHit(release, point)) || (point.hotspot && !release)) return missedTouch()
-              if (wake(point.member)) return
-              const spot = point.hotspot?.accepts.includes('touch') && !host?.solo ? point.hotspot.id : undefined
-              if (event.detail === 1) {
-                firstClick.current = spot ? null : point.zone
-                firstMember.current = point.member
-              }
-              if (!spot && point.zone === 'head') return comfort(point.member)
-              if (spot) {
-                const stage = !point.member && !affection.reaction && mood.feed('poke', spot,false,()=>gesture(point.zone,point.member,false,spot))
-                play(point.zone, point.member, point.member, false, spot, stage)
-              } else {
-                const deferred = !point.member && !affection.reaction && mood.enabled
-                play('body', point.member, point.member, false, undefined, deferred)
-                if (deferred) mood.body(event.detail, () => gesture('body', point.member))
-              }
+              if (!point || (release && !sameHit(release, point)) ||
+                ((point.hotspot || point.spatial || point.partId) && !release)) return missedTouch()
+              if (wake(point.member)) return clicks.cancel()
+              const spot = touchSpot(point)
+              if (event.detail === 1) firstClick.current = spot ? null : point
+              if (!clicks.tap(point, event, !spot && point.zone === 'body')) ordinaryTap(point, event.detail)
             }}
             onDoubleClick={event => {
               if (occupied || menu || suppressed.current || question) return
               const point = hit(event)
-              if (!point || wake(point.member) || point.zone !== 'body' || (!host?.solo && point.hotspot?.accepts.includes('touch'))) return
+              if (!point || wake(point.member) || point.zone !== 'body' || touchSpot(point)) return
               mood.cancel()
-              if (firstClick.current !== undefined && (firstClick.current !== 'body' || firstMember.current !== point.member)) return
+              const first = firstClick.current
+              if (first !== undefined && (first?.zone !== 'body' || first.member !== point.member)) return
               firstClick.current = null
+              if ((point.partId || first?.partId) && !sameHit(first, point)) return clicks.cancel()
+              if (clicks.claimsDouble(point)) return
               chat(point.member)
             }}>
             {images[index]}

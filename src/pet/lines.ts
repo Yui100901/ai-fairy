@@ -7,6 +7,7 @@ import type { WindowCue } from '../studio/scenes'
 import { useEnvironment } from '../runtime/environment'
 import { touchTrace } from '../runtime/touchTrace'
 import { feedback, type Activity } from './Play'
+import type { PartSignal } from './gesture'
 import { isShortcut } from './shortcutCatalog'
 
 function validToy(value:unknown,action:string) {
@@ -19,12 +20,14 @@ export interface LinePhase { stage: LineStage; round: number }
 // The whole window shares a single cue. Only the host selects a line,
 // owns cooldowns and plays a voice, regardless of the number of surfaces.
 export function useWindowLines({ id, revision, group }: Visual, enabled: boolean, blocked: boolean,
-  phase?: LinePhase, hardBlocked = blocked, awake?: string) {
+  phase?: LinePhase, hardBlocked = blocked, awake?: string, allowReceipt = false) {
   const env = useEnvironment()
   const [cue, setCue] = useState<WindowCue>()
   const bus = useRef<BroadcastChannel>(undefined)
   const paused = useRef(blocked)
   const silent = useRef(hardBlocked)
+  const receiving = useRef(allowReceipt)
+  useLayoutEffect(() => { receiving.current = allowReceipt }, [allowReceipt])
   const available = useRef(awake)
   // A sleeping free member must not wake to a generic line. A silent
   // native toy may still play on another member whose body is idle.
@@ -115,12 +118,13 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     return () => env.cancel(timer)
   }, [cue, env])
 
-  const detail = useCallback((stage: LineStage, round: number, hotspot?: string, member = 0) => {
-    if (!bus.current || silent.current || !env.visible() || issued.current.get(stage) === round) return
+  const detail = useCallback((stage: LineStage, round: number, hotspot?: string, member = 0, part?: PartSignal) => {
+    const receipt = part?.gesture === 'prop' && receiving.current
+    if (!bus.current || (silent.current && !receipt) || !env.visible() || issued.current.get(stage) === round) return
     issued.current.set(stage, round)
     landing.current = undefined
     const at = env.now(), eventId = newId()
-    if (stage === 'body' && hotspot) {
+    if (stage === 'body' && (hotspot || part)) {
       // Retire the initial or last shown interaction on unmount, even if
       // another pointer input was rejected without a reply.
       if (!touch.current) {
@@ -134,7 +138,8 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       interaction.current = eventId
     }
     if (stage === 'body') touchTrace(eventId)?.('sent')
-    bus.current.postMessage({ type: 'interaction', stage, round, hotspot, member, eventId, at, expires: at + 1200 })
+    bus.current.postMessage({ type: 'interaction', stage, round, hotspot, member, eventId, at, expires: at + 1200,
+      ...(part && { partId: part.partId, gesture: part.gesture }) })
     return eventId
   }, [env])
 
@@ -149,9 +154,9 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     }
   }, [detail, phase?.stage, phase?.round, id, revision, count, enabled])
 
-  const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string, sessionId?:string) => {
+  const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string, sessionId?: string, part?: PartSignal) => {
     if (kind === 'body') {
-      detail('body', ++serial.current, hotspot, member)
+      detail('body', ++serial.current, hotspot, member, part)
       return
     }
     if (kind !== 'head' || !hotspot) {
@@ -167,10 +172,11 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     const at = env.now()
     const stage = scene === 'play' ? undefined : kind
     const channel = bus.current
-    if (!channel) return
+    if (!channel || (part && !env.visible())) return
     if (!scene) return channel.postMessage({ type: 'stop' })
     const message = { type: 'gesture', scene, member, eventId, at, expires: at + 3000,
       ...(scene === 'land' && sessionId && { sessionId }),
+      ...(part && { partId: part.partId, gesture: part.gesture }),
       stage, hotspot: kind === 'head' ? hotspot : undefined, mapped: scene === 'land' && mapped }
     // Selecting a menu item closes that menu in the same React commit.
     // Deliver after its unlock and discard if any other lock is still live.
@@ -178,7 +184,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       if (scene === 'head') touchTrace(eventId)?.('sent')
       channel.postMessage(message)
     }
-    if (silent.current) queueMicrotask(() => {
+    if (silent.current && !(part?.gesture === 'prop' && receiving.current)) queueMicrotask(() => {
       if (bus.current === channel && !silent.current && env.visible()) send()
     })
     else send()

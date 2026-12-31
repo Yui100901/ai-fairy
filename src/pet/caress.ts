@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type PointerEvent } from 'react'
-import { touchPoint, type Zone } from './gesture'
+import { sameHit, touchPoint, type MemberHit, type Zone } from './gesture'
 
-type Point = { x: number; y: number; width: number; zone: Zone }
+type Point = { x: number; y: number; width: number; zone: Zone; hit?: MemberHit }
 type Path = { from: Point; turn: Point; start: number }
 
 // Keep only the origin and the farthest point of this stroke. A projection
@@ -18,6 +18,7 @@ export function strokes() {
   function feed(point: Point | null, now: number) {
     if (!point || now < next) return reset()
     if (!path || path.from.zone !== point.zone || path.from.width !== point.width ||
+        ((path.from.hit || point.hit) && !sameHit(path.from.hit, point.hit)) ||
         now < path.start || now - path.start > 1200) {
       reset()
       expiry = window.setTimeout(reset, 1200)
@@ -29,13 +30,14 @@ export function strokes() {
     const distance = Math.hypot(dx, dy)
     const leg = Math.max(5, Math.min(24, from.width * .045))
     if (distance >= leg && (dx * (turn.x - point.x) + dy * (turn.y - point.y)) >= distance * leg) {
+      const quick = now - path.start <= 300
       reset()
       next = now + 1600
-      return point.zone === 'head' ? 'pat' : 'tickle'
+      return { kind: point.zone === 'head' ? 'pat' as const : 'tickle' as const, quick }
     }
     if (Math.hypot(point.x - from.x, point.y - from.y) > distance) path.turn = point
   }
-  return { feed, reset }
+  return { feed: (point: Point | null, now: number) => feed(point, now)?.kind, sample: feed, reset }
 }
 
 export function useCaress(enabled: boolean, revision: string) {
@@ -49,12 +51,15 @@ export function useCaress(enabled: boolean, revision: string) {
       window.removeEventListener('blur', tracker.reset)
     }
   }, [enabled, revision, tracker])
-  function move(event: PointerEvent<HTMLButtonElement>) {
+  function move(event: PointerEvent<HTMLButtonElement>, hit?: MemberHit | null) {
     if (!enabled || document.hidden || !event.isPrimary || event.buttons || event.pointerType !== 'mouse')
       return tracker.reset()
+    if (hit !== undefined) {
+      const { clientX: x, clientY: y } = event
+      return tracker.sample(hit && { x, y, zone: hit.zone, width: hit.width ?? 100, hit }, performance.now())
+    }
     const canvas = event.currentTarget.querySelector('canvas')
-    const point = canvas && touchPoint(canvas, event.clientX, event.clientY)
-    return tracker.feed(point, performance.now())
+    return tracker.sample(canvas && touchPoint(canvas, event.clientX, event.clientY), performance.now())
   }
   return { reset: tracker.reset, move }
 }

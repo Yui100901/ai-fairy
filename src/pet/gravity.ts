@@ -55,7 +55,8 @@ export function velocity(samples: Sample[], end: Sample): Vector | undefined {
 // Keep pointer capture in the webview only on capable hosts. OS title-bar
 // dragging may swallow pointerup, so it never enters this path.
 export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: number,
-  done: (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => void, attempt?: () => void, precise?: () => void) {
+  done: (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => void, attempt?: () => void, precise?: () => void,
+  started?: () => void) {
   const samples: Sample[] = [first]
   const scale = window.devicePixelRatio
   let active = true
@@ -113,6 +114,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
         moved = false
         requested = performance.now()
         await host.grip!(anchor, revision)
+        if (active && !placed && !forced) started?.()
         placed = true
       }
     } finally {

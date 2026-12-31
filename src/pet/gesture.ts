@@ -1,5 +1,9 @@
 import type { RenderFrame } from '../appearance/frame'
 import type { Hotspot, Region } from '../appearance/pack'
+import type { PartGesture } from '../appearance/partBindings'
+import type { SpatialZone } from '../appearance/spatial'
+import type { InteractionMap } from '../profiles/model'
+import { normalizeLegacyActionId } from '../appearance/actionProtocol'
 import { belowShoulder, peekMask } from './peekGeometry'
 import { getFrame, hitThreshold, pointAlpha } from '../appearance/frame'
 
@@ -48,7 +52,8 @@ export function zoneAt(canvas: HTMLCanvasElement, clientX: number, clientY: numb
   return touchPoint(canvas, clientX, clientY)?.zone ?? null
 }
 
-export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
+export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number,
+  map?: InteractionMap, action?: string) {
   const bounds = canvas.getBoundingClientRect()
   if (!bounds.width || !bounds.height || !canvas.width || !canvas.height) return null
   const hx = (clientX - bounds.left) / bounds.width
@@ -67,10 +72,20 @@ export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: 
       x: (u - frame.rect.x) / frame.rect.width, y: (v - frame.rect.y) / frame.rect.height,
     }
     const areas = frame.regions.filter(region)
-    const hotspot = !frame.placeholder ? frame.hotspotAt?.(u, v) : undefined
+    // The model probe owns camera transforms and occlusion. Never pick a
+    // flat region behind a nearer surface, or raycast for the native mask.
+    const mapped = !frame.placeholder && !frame.fallback ? map : undefined
+    const spatial = mapped?.spatial?.length ? frame.spatial?.pick(u, v, mapped.spatial)?.zone : undefined
+    const hotspot = !frame.placeholder && !frame.spatial ? frame.hotspotAt?.(u, v) : undefined
+    const selected = mapped && (frame.interaction?.selected ?? action ?? hotspot?.action)
+    const pose = selected && (normalizeLegacyActionId(selected) ?? selected)
+    const binding = hotspot && mapped?.zones && Object.hasOwn(mapped.zones, hotspot.id) ? mapped.zones[hotspot.id] : undefined
     const point = (zone: Zone, width = 1) => ({
-      zone, hotspot, grip: { x: u, y: v }, x: clientX, y: clientY, width: bounds.width * frame.rect.width * width,
+      zone, hotspot, spatial, pose,
+      partId: spatial?.partId ?? binding ?? (mapped?.gestures && Object.hasOwn(mapped.gestures, zone) ? zone : undefined),
+      grip: { x: u, y: v }, x: clientX, y: clientY, width: bounds.width * frame.rect.width * width,
     })
+    if (spatial) return point(spatial.base)
     if (hotspot) return point(hotspot.base, hotspot.width)
     if (!areas.length) return point(y < 0.65 ? 'head' : 'body')
     const matches = areas.filter(r =>
@@ -90,17 +105,41 @@ export interface MemberHit {
   revision: number
   zone: Zone
   hotspot?: Hotspot
+  spatial?: SpatialZone
+  partId?: string
+  pose?: string
+  width?: number
   grip: { x: number; y: number }
 }
 
 export function memberHit(canvas: HTMLCanvasElement, clientX: number, clientY: number,
-  petId: string, member: number, revision: number): MemberHit | null {
-  const point = touchPoint(canvas, clientX, clientY)
-  return point && { petId, member, revision, zone: point.zone, hotspot: point.hotspot, grip: point.grip }
+  petId: string, member: number, revision: number, map?: InteractionMap, action?: string): MemberHit | null {
+  const point = touchPoint(canvas, clientX, clientY, map, action)
+  if (!point) return null
+  const { zone, hotspot, spatial, partId, pose, width, grip } = point
+  return { petId, member, revision, zone, hotspot, spatial, partId, pose, width, grip }
 }
 
 export function sameHit(a?: MemberHit | null, b?: MemberHit | null) {
   return !!a && !!b && a.petId === b.petId && a.revision === b.revision &&
     a.member === b.member && a.zone === b.zone && a.hotspot?.id === b.hotspot?.id &&
-    a.hotspot?.action === b.hotspot?.action
+    a.hotspot?.action === b.hotspot?.action && a.pose === b.pose && a.partId === b.partId &&
+    a.spatial?.id === b.spatial?.id && a.spatial?.target === b.spatial?.target
+}
+
+export function locationOf(hit: MemberHit) {
+  if (!hit.spatial) return hit.hotspot
+  return { id: hit.spatial.id, action: hit.pose, accepts: hit.spatial.accepts }
+}
+
+export interface PartSignal { partId: string; gesture: PartGesture }
+
+export function partSignal(hit: MemberHit, map: InteractionMap | undefined, gesture: PartGesture): PartSignal | undefined {
+  const { partId } = hit
+  if (!partId || !map?.gestures || !Object.hasOwn(map.gestures, partId) ||
+    !map.gestures[partId]?.includes(gesture)) return
+  const location = hit.spatial ?? hit.hotspot
+  const permission = gesture === 'grip' || gesture === 'release' ? 'grip' : gesture === 'prop' ? 'prop' : 'touch'
+  if (location && !location.accepts.includes(permission)) return
+  return { partId, gesture }
 }

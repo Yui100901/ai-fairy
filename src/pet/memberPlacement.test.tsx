@@ -37,9 +37,9 @@ async function setup() {
     { initialProps: 'group' })
   await act(async () => {})
   const surface = document.body
-  const begin = (member?: number) => {
+  const begin = (member?: number, started?: () => void) => {
     const finish = vi.fn()
-    hook.result.current.start!(pressed.pointerId, surface, { member, anchor: [0.5, 0.5] }, finish)
+    hook.result.current.start!(pressed.pointerId, surface, { member, anchor: [0.5, 0.5] }, finish, started)
     return finish
   }
   return {
@@ -52,7 +52,8 @@ async function setup() {
 
 it('locks the last pending native sample on a quick release and forgets coalesced moves', async () => {
   const view = await setup()
-  const finish = view.begin(0)
+  const started = vi.fn()
+  const finish = view.begin(0, started)
   view.at(40)
   fireEvent.pointerMove(window, pressed)
   view.at(60)
@@ -64,6 +65,7 @@ it('locks the last pending native sample on a quick release and forgets coalesce
   await view.resume()
   expect(view.reads).toEqual([20])
   expect(view.left()).toBe(20)
+  expect(started).not.toHaveBeenCalled()
   expect(finish).toHaveBeenCalledOnce()
   view.unmount()
   expect(vi.getTimerCount()).toBe(0)
@@ -71,8 +73,11 @@ it('locks the last pending native sample on a quick release and forgets coalesce
 
 it.each([0, 1, undefined])('takes an immediate release sample for member or handle %s when idle', async member => {
   const view = await setup()
-  const finish = view.begin(member)
+  const started = vi.fn()
+  const finish = view.begin(member, started)
+  expect(started).not.toHaveBeenCalled()
   await view.resume()
+  expect(started).toHaveBeenCalledOnce()
   view.at(40)
   await act(async () => { fireEvent.pointerMove(window, pressed) })
   view.at(60)
@@ -81,6 +86,7 @@ it.each([0, 1, undefined])('takes an immediate release sample for member or hand
   await act(async () => {})
   expect(view.reads).toEqual([20, 40, 60])
   expect(view.left()).toBe(60)
+  expect(started).toHaveBeenCalledOnce()
   expect(view.placeMembers).toHaveBeenLastCalledWith({ member, anchor: [0.5, 0.5] })
   expect(finish).toHaveBeenCalledOnce()
 })
