@@ -70,25 +70,41 @@ export async function rasterize(art: Art) {
   } finally { image.close() }
 }
 
-export function preview(canvas: HTMLCanvasElement, art: Art, report: (message: string) => void, head?: Head, pause?: number) {
+export type DrawFrame = (index: number) => CanvasRenderingContext2D
+
+// The editor and gesture clock use the same source cut and mirror. A whole
+// run on one sheet owns one bitmap, including while paused or stepping back.
+export function openFrames(canvas: HTMLCanvasElement, art: Art, report: (message: string) => void,
+  ready: (draw: DrawFrame) => void) {
   let active = true
-  let timer: number | undefined
   let bitmap: ImageBitmap | undefined
   read(art.picture.file).then(image => {
     if (!active) { image.close(); return }
     bitmap = image
-    const { width: w, height: h, first, last, frames } = layout(art)
-    const fps = art.grid?.fps ?? 1
+    const { width: w, height: h, frames } = layout(art)
     const scale = 240 / Math.max(w, h)
     canvas.width = Math.max(1, Math.round(w * scale))
     canvas.height = Math.max(1, Math.round(h * scale))
     const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    if (!ctx) throw Error('当前环境无法绘制图片。')
+    ready(index => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      frame(ctx, art, image, frames?.[index] ?? index, canvas.width, canvas.height)
+      return ctx
+    })
+  }).catch(error => { if (active) report(error.message) })
+  return () => { active = false; bitmap?.close() }
+}
+
+export function preview(canvas: HTMLCanvasElement, art: Art, report: (message: string) => void, head?: Head, pause?: number) {
+  let timer: number | undefined
+  const close = openFrames(canvas, art, report, paint => {
+    const { first, last } = layout(art)
+    const fps = art.grid?.fps ?? 1
     const mark = pause === undefined ? art.grid?.mark : undefined
     let index = pause ?? mark?.frame ?? first
     const draw = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
-      frame(ctx, art, image, frames?.[index] ?? index, canvas.width, canvas.height)
+      const ctx = paint(index)
       const bounds = mark && contentBounds(canvasFrame(canvas, ctx))
       if (head) {
         ctx.strokeStyle = '#2051bd'
@@ -115,8 +131,8 @@ export function preview(canvas: HTMLCanvasElement, art: Art, report: (message: s
     if (pause === undefined && !mark && first < last && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       timer = window.setInterval(draw, 1000 / fps)
     }
-  }).catch(error => { if (active) report(error.message) })
-  return () => { active = false; bitmap?.close(); window.clearInterval(timer) }
+  })
+  return () => { close(); window.clearInterval(timer) }
 }
 
 // Original procedural test character. The feet stay on the same baseline

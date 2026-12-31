@@ -494,3 +494,34 @@ it('projects the same two sanitized rows to a pinned strip without reading anyth
   publisher.unmount()
   expect(Bus.all.size).toBe(0)
 })
+
+it('retires a tap on a refreshed, withdrawn or hidden strip without replaying it on restore', async () => {
+  const { QuotaStrip, knockQuota } = await import('./QuotaStrip')
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const pet = defaults().pets[0]!
+  const publisher = renderHook(({ enabled, view }) => usePublishQuota(pet, enabled, view), {
+    initialProps: { enabled: true, view: { busy: false, snapshot: sample('codex', 0) } },
+  })
+  const pin = render(<QuotaStrip id={pet.id} revision={pet.revision} />)
+  const tapped = () => !!pin.container.querySelector('[data-tap]')
+  act(() => knockQuota(pet))
+  expect(tapped()).toBe(true)
+  await tick(100)
+  const view = { busy: false, snapshot: sample('codex', 5) }
+  publisher.rerender({ enabled: true, view })
+  await tick(450)
+  expect(pin.container.textContent).toContain('余 5%')
+  expect(tapped()).toBe(false)
+  act(() => knockQuota(pet))
+  publisher.rerender({ enabled: false, view })
+  expect(pin.container.textContent).toBe('')
+  publisher.rerender({ enabled: true, view })
+  expect(tapped()).toBe(false)
+  act(() => knockQuota(pet))
+  expect(tapped()).toBe(true)
+  for (const value of [true, false]) {
+    hidden.mockReturnValue(value)
+    fireEvent(document, new Event('visibilitychange'))
+  }
+  expect(tapped()).toBe(false)
+})

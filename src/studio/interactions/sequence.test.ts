@@ -51,7 +51,7 @@ it('replays real phase boundaries and defaults without dispatching desktop comma
   expect(phases('grab').filter(k => k.startsWith('land-'))).toHaveLength(0)
   expect(phases('grab').filter(k => k === 'lift')).toHaveLength(2)
   expect(phases('wake')).toEqual(['sleep-enter', 'sleep-deep', 'sleep-call', 'sleep-rise', 'idle'])
-  expect(trace('offer').at(-2)?.note).toContain('可签收')
+  expect(trace('offer').at(-2)?.note).not.toContain('可签收')
   expect(trace('offer').at(-1)?.note).toContain('超时')
   expect(resolveStep({ 'core:idle': idle }, 'land-hard').key).toBe('core:idle')
   expect(resolveStep({ [slot.id]: art }, 'land-hard').key).toBe(slot.id)
