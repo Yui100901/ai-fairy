@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, vi, afterEach } from 'vitest'
-import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { defaults } from '../profiles/model'
-import { readPsychology, readShelf } from './repository'
+import { readPsychology, savePsychology, readShelf } from './repository'
 import { parseRecipe } from './validation'
 import { Author } from './Author'
 import { changed, fromFile, inspect, json, samples } from './author/recipes'
@@ -90,4 +90,57 @@ test('entering the author debugger preserves the selected original and leaves th
   button('编辑心理配置')
   expect(screen.getByLabelText<HTMLSelectElement>('配方应用对象').value).toBe(pets[1]!.id)
   expect((await readPsychology(pets[1]!.id)).module).toBeNull()
+})
+
+test.each(samples.slice(0,3))('builds $name on a blank form, saves and reopens the same public fields',async({module,name})=>{
+  await act(async()=>{render(<Author {...props}/>)})
+  button('新建配方')
+  fireEvent.click(screen.getByText('分步搭建示例'))
+  set('练习配方',String(samples.findIndex(x=>x.name===name)))
+  for(const layer of ['性格与状态','事件评价','动作与表现','意图与评分'])button('添加'+layer)
+  button('发布与应用')
+  const title='练习 · '+name
+  set('配方名称',title)
+  button('另存一份')
+  await screen.findByText(/配方已保存/)
+  button('新建配方')
+  const option=screen.getByText(title+' · v1',{selector:'option'}) as HTMLOptionElement
+  set('打开配方',option.value)
+  button('JSON')
+  const reopened=parseRecipe(screen.getByLabelText<HTMLTextAreaElement>('配方 JSON').value)
+  expect(reopened.id).not.toBe(module.id)
+  expect(reopened).toEqual({...module,id:reopened.id})
+},20000)
+
+test('assisted form preserves authored fields and supports one-step undo',()=>{
+  render(<Author {...props}/>)
+  button('新建配方')
+  button('＋ 性格')
+  button('＋ 勇敢')
+  set('勇敢','47')
+  button('添加性格与状态')
+  expect(screen.getByLabelText<HTMLInputElement>('勇敢').value).toBe('47')
+  button('撤销')
+  button('JSON')
+  const current=JSON.parse(screen.getByLabelText<HTMLTextAreaElement>('配方 JSON').value)
+  expect(current.traits).toEqual({courage:47})
+  expect(current.response).toBeUndefined()
+})
+
+test('a debugger opens the selected public recipe only after discard is confirmed',async()=>{
+  const id='debug-configuration'
+  const pet={...pets[0]!,id}
+  const saved=await savePsychology(id,{...await readPsychology(id),module:samples[1]!.module})
+  const confirm=vi.fn(props.confirm)
+  render(<Author {...props} pets={[pet]} confirm={confirm}/>)
+  set('勇敢','91')
+  button('心理状态调试器')
+  set('调试对象',id)
+  await screen.findByText(/原件 debug-configuration/)
+  button('编辑心理配置')
+  expect(confirm).toHaveBeenCalledOnce()
+  await waitFor(()=>expect(document.activeElement?.id).toMatch(/^\$\.traits\./))
+  button('JSON')
+  expect(parseRecipe(screen.getByLabelText<HTMLTextAreaElement>('配方 JSON').value)).toEqual(saved.module)
+  expect(await readPsychology(id)).toEqual(saved)
 })
