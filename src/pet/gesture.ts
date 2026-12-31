@@ -53,7 +53,7 @@ export function zoneAt(canvas: HTMLCanvasElement, clientX: number, clientY: numb
 }
 
 export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number,
-  map?: InteractionMap, action?: string) {
+  map?: InteractionMap, action?: string, owner?: { petId: string; revision: number; catalogRevision?: number }) {
   const bounds = canvas.getBoundingClientRect()
   if (!bounds.width || !bounds.height || !canvas.width || !canvas.height) return null
   const hx = (clientX - bounds.left) / bounds.width
@@ -74,14 +74,20 @@ export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: 
     const areas = frame.regions.filter(region)
     // The model probe owns camera transforms and occlusion. Never pick a
     // flat region behind a nearer surface, or raycast for the native mask.
-    const mapped = !frame.placeholder && (!frame.fallback || frame.flat?.stillAction) ? map : undefined
+    const proof = peek && !frame.placeholder && !frame.spatial && action && frame.interaction?.request === action &&
+      owner?.catalogRevision !== undefined && owner.catalogRevision === frame.flat?.catalogRevision
+      ? frame.flat?.peekTouchAt?.(x, y) : undefined
+    const marked = proof && owner?.petId === proof.petId && owner.revision === proof.revision &&
+      map?.zones && Object.hasOwn(map.zones, proof.hotspot.id) && map.zones[proof.hotspot.id] === proof.partId
+      ? proof.hotspot : undefined
+    const mapped = !frame.placeholder && (!frame.fallback || frame.flat?.stillAction || marked) ? map : undefined
     const spatial = mapped?.spatial?.length ? frame.spatial?.pick(u, v, mapped.spatial)?.zone : undefined
-    const hotspot = !frame.placeholder && !frame.spatial ? frame.hotspotAt?.(u, v) : undefined
-    const selected = mapped && (frame.flat?.stillAction ?? frame.interaction?.selected ?? action ?? hotspot?.action)
+    const hotspot = marked ?? (!frame.placeholder && !frame.spatial ? frame.hotspotAt?.(u, v) : undefined)
+    const selected = mapped && (marked ? action : frame.flat?.stillAction ?? frame.interaction?.selected ?? action ?? hotspot?.action)
     const pose = selected && (normalizeLegacyActionId(selected) ?? selected)
     const binding = hotspot && mapped?.zones && Object.hasOwn(mapped.zones, hotspot.id) ? mapped.zones[hotspot.id] : undefined
     const point = (zone: Zone, width = 1) => ({
-      zone, hotspot, spatial, pose,
+      zone, hotspot, spatial, pose, catalogRevision: marked ? owner?.catalogRevision : undefined,
       partId: spatial?.partId ?? binding ?? (mapped?.gestures && Object.hasOwn(mapped.gestures, zone) ? zone : undefined),
       grip: { x: u, y: v }, x: clientX, y: clientY, width: bounds.width * frame.rect.width * width,
     })
@@ -103,6 +109,7 @@ export interface MemberHit {
   petId: string
   member: number
   revision: number
+  catalogRevision?: number
   zone: Zone
   hotspot?: Hotspot
   spatial?: SpatialZone
@@ -113,16 +120,16 @@ export interface MemberHit {
 }
 
 export function memberHit(canvas: HTMLCanvasElement, clientX: number, clientY: number,
-  petId: string, member: number, revision: number, map?: InteractionMap, action?: string): MemberHit | null {
-  const point = touchPoint(canvas, clientX, clientY, map, action)
+  petId: string, member: number, revision: number, map?: InteractionMap, action?: string, catalogRevision?: number): MemberHit | null {
+  const point = touchPoint(canvas, clientX, clientY, map, action, { petId, revision, catalogRevision })
   if (!point) return null
   const { zone, hotspot, spatial, partId, pose, width, grip } = point
-  return { petId, member, revision, zone, hotspot, spatial, partId, pose, width, grip }
+  return { petId, member, revision, zone, hotspot, spatial, partId, pose, width, grip, catalogRevision: point.catalogRevision }
 }
 
 export function sameHit(a?: MemberHit | null, b?: MemberHit | null) {
   return !!a && !!b && a.petId === b.petId && a.revision === b.revision &&
-    a.member === b.member && a.zone === b.zone && a.hotspot?.id === b.hotspot?.id &&
+    a.catalogRevision === b.catalogRevision && a.member === b.member && a.zone === b.zone && a.hotspot?.id === b.hotspot?.id &&
     a.hotspot?.action === b.hotspot?.action && a.pose === b.pose && a.partId === b.partId &&
     a.spatial?.id === b.spatial?.id && a.spatial?.target === b.spatial?.target
 }

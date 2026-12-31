@@ -616,6 +616,15 @@ impl Profiles {
         pack_id: &str,
         revision: Option<u64>,
     ) -> Result<Option<crate::packs::interactions::Design>, String> {
+        self.design_snapshot(id, pack_id, revision).map(|(_, d)| d)
+    }
+
+    pub(crate) fn design_snapshot(
+        &self,
+        id: PetId,
+        pack_id: &str,
+        revision: Option<u64>,
+    ) -> Result<(u64, Option<crate::packs::interactions::Design>), String> {
         let store = self.store()?;
         let snapshot = &store.snapshot;
         let p = snapshot.config.require(id)?;
@@ -626,7 +635,7 @@ impl Profiles {
         {
             return Err("当前精灵或形象已发生变化，请重新打开部位互动".into());
         }
-        Ok(p.part_designs.get(pack_id).cloned())
+        Ok((p.revision, p.part_designs.get(pack_id).cloned()))
     }
 
     pub fn book_referenced(&self, id: &str) -> bool {

@@ -270,7 +270,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
         || next.tossOwner !== input.tossOwner
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
-        || (ownerChanged && !active?.ready)
+        || (ownerChanged && (!active?.ready || !!next.action?.startsWith('interaction:edge-peek-')))
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
       const newRound = input?.round !== next.round || input?.demoRoll !== next.demoRoll || input?.sourceId !== next.sourceId
         || input?.localPose !== next.localPose

@@ -61,6 +61,20 @@ function painter(ctx: RenderContext, plan: Plan) {
       }
       const still = fallback?.media || (selected && singleFrameStrip(selected) ? '静态图' : undefined)
       if (still && exact && !ctx.selection.modelFailure) output.flat.stillAction = action
+      const proof = plan.peekTouch
+      if (proof && original && !ctx.selection.modelFailure && selected?.kind === 'still' && selected.frameCount === 1 &&
+        selected.assetId === proof.assetId && action === 'core:idle' && absolute === 0 &&
+        ctx.atomic?.petId === proof.petId && ctx.atomic.sourceId === 'builtin' && ctx.atomic.action === request &&
+        validHotspots(proof.hotspots)) {
+        output.flat.peekTouchAt = (x, y) => {
+          // Resolve priority before testing eligibility. A prop or an unbound
+          // mark in front must not expose another part behind it.
+          const hit = hotspotAt(proof.hotspots, x, y, action, 0)
+          if (!hit?.accepts.includes('touch') || !Object.hasOwn(proof.zones, hit.id)) return
+          return { petId: proof.petId, revision: proof.revision, partId: proof.zones[hit.id]!,
+            hotspot: { ...hit, accepts: ['touch'] } }
+        }
+      }
       if (request?.startsWith('interaction:')) {
         const media = still || (selected?.kind === 'video' ? '视频' : '精灵图')
         output.interaction = { request, selected: fallback?.selected ?? plan.resolvedAction, media,

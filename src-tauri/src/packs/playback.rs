@@ -1,5 +1,6 @@
 //! Resolve a pose once. Subsequent reads address a single normalized asset.
 mod atomic;
+mod peek;
 use super::{
     bytes, child, decode,
     duet::flat_action,
@@ -32,6 +33,8 @@ pub struct Plan {
     regions: Vec<Region>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hotspots: Vec<super::hotspots::Hotspot>,
+    #[serde(skip_serializing_if = "peek::hidden")]
+    peek_touch: Option<peek::PeekTouch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     layers: Option<super::layers::Rig<u16>>,
     pub(super) poster_available: bool,
@@ -180,6 +183,7 @@ impl Info {
             model_binding: None,
             preferred: self.preferred,
             regions: self.regions.clone(),
+            peek_touch: None,
             layers: self.layers.clone(),
             hotspots: if name == requested {
                 self.hotspots.clone()

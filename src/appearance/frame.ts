@@ -17,6 +17,8 @@ export interface RenderFrame {
     // An authored static pose still reports its media as a motion fallback.
     // Posters, substitutions and failed animation decodes have no such ID.
     stillAction?: string
+    // Separate from the pose, prop and grip surfaces. Image-local coordinates.
+    peekTouchAt?(x: number, y: number): { petId: string; revision: number; partId: string; hotspot: Hotspot } | undefined
     // Coordinates in the rig's unrotated reference image. Only the source
     // painter knows which action and absolute sheet frame are on screen.
     gripAt?(ids: readonly string[], x: number, y: number): Hotspot | undefined

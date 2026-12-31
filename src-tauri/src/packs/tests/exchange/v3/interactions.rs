@@ -1,5 +1,145 @@
 use super::*;
 
+#[test]
+fn peek_touch_follows_one_marked_original_and_its_explicit_export() {
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let png = home.path().join("single.png");
+    image(&png, 2, 10);
+    let id = store.stage(&png, Kind::Image).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    let raw = json!({"packId":id,"hotspots":[{
+        "id":"red-ear","action":"core:idle","shape":"ellipse","priority":12,
+        "base":"head","x":0.663,"y":0.234,"width":0.126,"height":0.173,
+        "accepts":["touch","grip","prop"]}],
+        "interactions":{"zones":{"red-ear":"ear-left"},"rules":[
+            {"id":"ear","partId":"ear-left","gesture":"tap","line":"听见啦。"}]}});
+    let local = serde_json::from_value(raw.clone()).unwrap();
+    store.check_design(&local).unwrap();
+    let plan = |pack, owner, request, design: Option<&crate::packs::interactions::Design>| {
+        let mut result = store
+            .atomic_plan(pack, request, false, Some(owner), Some("builtin"))
+            .unwrap();
+        assert!(json!(&result).get("peekTouch").is_none());
+        result.bind_desktop(8, design);
+        json!(result)
+    };
+    let left = "interaction:edge-peek-left";
+    let right = "interaction:edge-peek-right";
+    let check = |v: Value| {
+        assert_eq!(v["resolvedAction"], "core:idle");
+        assert!(v["reason"].is_string());
+        assert!(v.get("hotspots").is_none());
+        assert_eq!(v["peekTouch"]["assetId"], v["candidates"][0]["assetId"]);
+        assert_eq!(v["peekTouch"]["petId"], "codex");
+        assert_eq!(v["peekTouch"]["revision"], 8);
+        assert_eq!(v["peekTouch"]["zones"], raw["interactions"]["zones"]);
+        assert_eq!(v["peekTouch"]["hotspots"][0]["id"], "red-ear");
+        assert!(!v["peekTouch"].to_string().contains("听见啦"));
+    };
+    check(plan(&id, "codex", left, Some(&local)));
+    check(plan(&id, "codex", right, Some(&local)));
+    let absent = |v: Value| assert!(v.get("peekTouch").is_none(), "{v}");
+    absent(plan(&id, "other", left, None));
+    for action in [
+        "interaction:edge-hide-left",
+        "interaction:edge-show-right",
+        "core:touched",
+    ] {
+        absent(plan(&id, "codex", action, Some(&local)));
+    }
+
+    let out = tempdir().unwrap();
+    let folder = store
+        .export_with_design(&id, out.path(), None, None, Some(&local))
+        .unwrap();
+    let copy = store
+        .stage(&out.path().join(folder), Kind::Folder)
+        .unwrap()
+        .info
+        .pack_id;
+    store.finish(&copy, true).unwrap();
+    check(plan(&copy, "codex", left, None));
+    // A rules-only disable must reach the normal selector, without losing
+    // the zone identity and accidentally firing the author's parent rule.
+    let mute = serde_json::from_value(json!({"packId":copy,"interactions":{"rules":[
+        {"id":"mute","partId":"ear-left","gesture":"tap","disabled":true}]}}))
+    .unwrap();
+    check(plan(&copy, "codex", right, Some(&mute)));
+    let merged = store.part_index(&copy, Some(&mute)).unwrap();
+    assert_eq!(merged["rules"][0]["disabled"], true);
+    assert_eq!(merged["rules"].as_array().unwrap().len(), 1);
+    let clear =
+        serde_json::from_value(json!({"packId":copy,"hotspots":[],"interactions":{}})).unwrap();
+    store.check_design(&clear).unwrap();
+    absent(plan(&copy, "codex", left, Some(&clear)));
+    for (main, pet, source) in [
+        (true, Some("codex"), Some("builtin")),
+        (false, None, Some("builtin")),
+        (false, Some("codex"), None),
+    ] {
+        let mut other = store.atomic_plan(&copy, left, main, pet, source).unwrap();
+        other.bind_desktop(8, None);
+        absent(json!(other));
+    }
+}
+
+#[test]
+fn peek_touch_requires_a_single_unchanged_idle_picture_and_an_explicit_mapping() {
+    let src = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let packs = Packs::new(home.path().into());
+    let dir = src.path().join("媒体");
+    let mut doc = minimal(src.path());
+    doc["schemaVersion"] = json!(3);
+    doc["actionBindings"] = json!("bindings.json");
+    write(src.path(), "manifest.json", &doc);
+    let mut look = read(&dir, "look.json");
+    look["hotspots"] = json!([{
+        "id":"ear-left","base":"head","accepts":["touch"],"action":"core:idle",
+        "x":0.1,"y":0.1,"width":0.2,"height":0.2,"priority":1,"shape":"ellipse"
+    }]);
+    let idle = json!({"core:idle":[{"asset":"a","mode":"hold"}]});
+    let enabled = |appearance: &Value, bindings: &Value| {
+        write(&dir, "look.json", appearance);
+        write(src.path(), "bindings.json", bindings);
+        let id = packs.stage(src.path(), Kind::Folder).unwrap().info.pack_id;
+        packs.finish(&id, true).unwrap();
+        let mut plan = packs
+            .atomic_plan(
+                &id,
+                "interaction:edge-peek-left",
+                false,
+                Some("codex"),
+                Some("builtin"),
+            )
+            .unwrap();
+        plan.bind_desktop(8, None);
+        json!(plan).get("peekTouch").is_some()
+    };
+    assert!(!enabled(&look, &idle)); // a legacy ID alone is not a binding
+    look["interactions"] = json!({"zones":{"ear-left":"ear-left"}});
+    assert!(enabled(&look, &idle));
+    assert!(!enabled(
+        &look,
+        &json!({"interaction:edge-peek":[{"asset":"a"}]})
+    ));
+    let mut prop = look.clone();
+    prop["hotspots"][0]["accepts"] = json!(["prop"]);
+    assert!(!enabled(&prop, &idle));
+    let mut sheet = look.clone();
+    sheet["assets"]["a"] = json!({"type":"spritesheet","src":"idle.png",
+        "frameWidth":8,"frameHeight":2,"rows":1,"columns":1,"frameCount":1,"fps":10});
+    assert!(!enabled(&sheet, &idle));
+    image(&dir.join("other.png"), 8, 4);
+    look["assets"]["b"] = json!({"type":"image","src":"other.png"});
+    assert!(!enabled(&look, &json!({"core:idle":[{"asset":"b"}]})));
+    assert!(!enabled(
+        &look,
+        &json!({"core:idle":[{"asset":"a"},{"asset":"b"}]})
+    ));
+}
+
 fn marked(root: &Path) -> Value {
     let mut look = hinged(root);
     look["interactions"] = json!({
