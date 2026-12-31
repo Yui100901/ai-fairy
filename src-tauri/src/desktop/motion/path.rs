@@ -41,7 +41,7 @@ impl Rect {
         Point::new(self.x.round() as i32, self.y.round() as i32)
     }
 
-    fn contains(self, child: Self) -> bool {
+    pub(super) fn contains(self, child: Self) -> bool {
         self.x <= child.x
             && self.y <= child.y
             && self.x + self.w >= child.x + child.w
@@ -121,6 +121,30 @@ impl Stage {
         // A window assigned to an adjacent monitor can straddle this work
         // area. Its entire physical rectangle remains an obstacle.
         self.obstacles.push(window);
+    }
+
+    // Only a release may start a few CSS pixels outside this work area.
+    // Its one inward segment stays in the original footprint plus the
+    // clamped window. Check the entire sweep, including the off-screen part.
+    pub(super) fn toss_start(&self, from: Rect) -> Option<Rect> {
+        let to = self.reentry(from)?;
+        ((from.x - to.x).hypot(from.y - to.y) <= 8. * self.scale).then_some(to)
+    }
+
+    // A later layout recovery may also have to bring back a more distant
+    // release. It must pass exactly the same full-window occupancy checks.
+    pub(super) fn reentry(&self, from: Rect) -> Option<Rect> {
+        if !from.valid() || !self.work.valid() || from.w > self.work.w || from.h > self.work.h {
+            return None;
+        }
+        let work = self.work;
+        let to = Rect {
+            x: from.x.clamp(work.x, work.x + (work.w - from.w)),
+            y: from.y.clamp(work.y, work.y + (work.h - from.h)),
+            ..from
+        };
+        let swept = from.sweep(to);
+        (self.clear(to, to) && self.obstacles.iter().all(|r| !r.intersects(swept))).then_some(to)
     }
 
     pub fn clear(&self, from: Rect, to: Rect) -> bool {
@@ -354,6 +378,44 @@ mod tests {
             y: 450.,
             w: 180.,
             h: 190.,
+        }
+    }
+
+    #[test]
+    fn only_small_inward_toss_corrections_can_cross_the_work_boundary() {
+        for scale in [1., 1.5, 2.] {
+            let mut area = stage();
+            area.scale = scale;
+            for (x, y, tx, ty) in [
+                (-1500. - 6. * scale, 450., -1500., 450.),
+                (-180. + 6. * scale, 450., -180., 450.),
+                (-800., 30. - 6. * scale, -800., 30.),
+                (-800., 740. + 6. * scale, -800., 740.),
+            ] {
+                let from = Rect { y, ..pet(x) };
+                let target = Rect { y: ty, ..pet(tx) };
+                assert!(!area.clear(from, target));
+                assert_eq!(area.toss_start(from), Some(target));
+                area.bystander(Rect { x, y, w: 1., h: 1. }, false, false);
+                assert!(area.toss_start(from).is_none());
+                area.obstacles.clear();
+            }
+            assert!(area.toss_start(pet(-1500. - 9. * scale)).is_none());
+            assert!(area.toss_start(pet(f64::NAN)).is_none());
+            let from = pet(-1500. - 4. * scale);
+            let entry = area.toss_start(from).unwrap();
+            // Also reject a newly blocked target on the second live check.
+            area.bystander(
+                Rect {
+                    x: entry.x + 179.,
+                    y: entry.y,
+                    w: 2.,
+                    h: 2.,
+                },
+                true,
+                false,
+            );
+            assert!(area.toss_start(from).is_none());
         }
     }
 

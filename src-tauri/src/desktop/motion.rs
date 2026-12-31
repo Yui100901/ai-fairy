@@ -21,7 +21,7 @@ pub(crate) mod terrain;
 pub(super) use native::predict;
 pub(super) mod toss;
 pub(super) mod wall;
-pub(super) use native::start;
+pub(super) use native::{clamp_release, start};
 type Point = PhysicalPosition<i32>;
 
 #[derive(Clone, Debug)]
@@ -169,6 +169,9 @@ struct Track {
     // and can arrive arbitrarily late. A real drag or explicit recall releases it.
     temporary: bool,
     release: u32,
+    // The grant may be spent or revoked before the layout timer runs.
+    // Keep protecting that exact origin until a real move supersedes it.
+    released_at: Option<Point>,
     pending: Option<release::Pending>,
     wall: Option<wall::Rest>,
     control: Option<Control>,
@@ -215,10 +218,15 @@ impl Track {
         if start.is_some_and(|p| p != point) && Some(point) != self.issued {
             // Only a real move relinquishes ownership of the cancelled frame.
             self.interrupt();
+            self.released_at = None;
             self.temporary = false;
             self.issued = None;
         }
         !self.temporary
+    }
+
+    fn may_remember(&mut self, point: Point, inside: bool) -> bool {
+        self.may_save(point) && (inside || self.released_at != Some(point))
     }
 
     fn interact(&mut self, active: bool, point: Point) -> Option<native::Rollback> {
@@ -326,17 +334,17 @@ pub(super) fn controlled(window: &WebviewWindow) -> bool {
         .is_some_and(|track| track.control.is_some())
 }
 
-pub(super) fn may_save(window: &WebviewWindow, point: Point) -> bool {
+pub(super) fn may_save(window: &WebviewWindow, point: Point, inside: bool) -> bool {
     window
         .state::<State>()
         .0
         .lock()
         .unwrap()
         .get_mut(window.label())
-        .is_none_or(|track| track.may_save(point))
+        .is_none_or(|track| track.may_remember(point, inside))
 }
 
-pub(super) fn interaction(window: &WebviewWindow, active: bool) {
+pub(super) fn interaction(window: &WebviewWindow, active: bool, releasing: bool) {
     let point = window.outer_position().ok();
     let state = window.state::<State>();
     let mut tracks = state.0.lock().unwrap();
@@ -344,7 +352,11 @@ pub(super) fn interaction(window: &WebviewWindow, active: bool) {
     let moving = track.running();
     let moved = !active && track.control.as_ref().is_some_and(|c| c.start != point);
     let rollback = if let Some(point) = point {
-        track.interact(active, point)
+        let rollback = track.interact(active, point);
+        if releasing {
+            track.released_at = Some(point);
+        }
+        rollback
     } else {
         // An unknown position cannot distinguish a drag from a menu.
         track.interrupt();

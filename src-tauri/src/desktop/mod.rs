@@ -203,7 +203,7 @@ pub async fn pet_control(
                 .map_err(|_| "无法在小屋打开本只动作设置")?;
         }
         PetControl::Home => {
-            motion::interaction(&window, false);
+            motion::interaction(&window, false, false);
             input::interact(&window, false)?;
             motion::home(app, &pet.label);
         }
@@ -290,7 +290,7 @@ pub fn set_pet_interaction(
             let _ = window.set_focusable(choosing);
         }
     }
-    motion::interaction(&window, active);
+    motion::interaction(&window, active, release.is_some());
     input::interact(&window, active)?;
     Ok(release.and_then(|r| motion::release::prepare(&window, r.revision, r.velocity)))
 }

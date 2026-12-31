@@ -402,11 +402,13 @@ pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
             if !area.intersects(dimensions, point) {
                 return;
             }
-            if !super::motion::may_save(window, point) {
+            let placement = area.logical(point);
+            let inside = area.restore(dimensions, &placement) == point;
+            if !super::motion::may_save(window, point, inside) {
                 PositionNotice::Temporary.report();
                 return;
             }
-            area.logical(point)
+            placement
         };
     let profiles = window.state::<Profiles>();
     if profiles.position(pet.id.as_str()).as_ref() == Some(&position) {
@@ -508,7 +510,9 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
                     } else {
                         let clamped = area.restore(dimensions, &area.logical(point));
                         if clamped != point {
-                            let _ = target.set_position(area.native(clamped));
+                            if !super::motion::clamp_release(&target, point, clamped) {
+                                let _ = target.set_position(area.native(clamped));
+                            }
                         } else if changed {
                             remember(&target, pet);
                         }

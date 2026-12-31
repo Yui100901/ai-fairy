@@ -437,7 +437,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </HousePanel>
       <HousePanel id="demo" active={tabs.active}>
         {demo && !link.hidden && <CoveredPreviews.Provider value={duetOpen || !!playPanel || !!access.focus || !!editing}>
-          <ActionDemo pets={pets} selection={selection} link={link} previews={stage} paper={paper}
+          <ActionDemo preferences={lifeConfig?.pets} pets={pets} selection={selection} link={link} previews={stage} paper={paper}
             cues={link.active ? lines.cues : {}} effects={link.active ? work.effects : {}} work={work.demo}
             onHead={id => { if (link.active) lines.trigger(id, 'head') }}
             disabled={demoDisabled || duetOpen || !!playPanel} unavailable={unavailable || !!duetBusy.length}
