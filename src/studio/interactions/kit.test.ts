@@ -16,7 +16,7 @@ vi.mock('./paint', () => ({
 const text = (files: Files, path: string) => new TextDecoder().decode(files.get(path)!)
 const parse = (files: Files, path: string) => JSON.parse(text(files, path))
 const credit = { name: '落地测试', author: 'AI Fairy', license: 'CC0' }
-const groups: Group[] = ['edge', 'flight', 'ledge', 'duet']
+const groups: Group[] = ['edge', 'flight', 'ledge', 'hold', 'mood', 'nap', 'duet']
 function picture(width = 2, height = 2) {
   return { file: new File(['private photo metadata'], 'private-name.webp'), width, height }
 }

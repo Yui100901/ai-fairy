@@ -6,7 +6,7 @@ export interface Interaction {
   key: string
   id: InteractionId
   name: string
-  group: 'edge' | 'flight' | 'ledge'
+  group: 'edge' | 'flight' | 'ledge' | 'hold' | 'mood' | 'nap'
   directional: boolean
   mode: 'once' | 'hold' | 'loop'
   enter: string
