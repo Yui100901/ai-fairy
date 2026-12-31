@@ -45,16 +45,23 @@ export function TossPreview({ pet, still, preferences }: {
   const actionId = action && interactionId(action.key, wall?.right ? 'right' : 'left')
   const receipt = useInteractionReceipt(root, String(round), actionId)
   const revision = 'generation' in pet ? pet.generation : undefined
+  const ownerRevision = 'revision' in pet ? pet.revision : undefined
   useLayoutEffect(() => {
     choose(preferences?.physics ?? 'normal')
     setSide(preferences?.sideImpact ?? 'bounce')
     run(undefined)
-  }, [pet.id, pet.packId, pet.appearance, revision, preferences?.physics, preferences?.sideImpact])
+  }, [pet.id, pet.packId, pet.appearance, revision, ownerRevision, preferences?.physics, preferences?.sideImpact])
   useEffect(() => {
     if (!request) return
-    const stop = () => { if (document.hidden) run(undefined) }
+    // The studio folds its preview with <details> instead of unmounting it.
+    const section = root.current?.closest('details')
+    const stop = () => { if (document.hidden || (section && !section.open)) run(undefined) }
     document.addEventListener('visibilitychange', stop)
-    return () => document.removeEventListener('visibilitychange', stop)
+    section?.addEventListener('toggle', stop)
+    return () => {
+      document.removeEventListener('visibilitychange', stop)
+      section?.removeEventListener('toggle', stop)
+    }
   }, [request])
   useEffect(() => {
     if (!frames.length || reduced) return
@@ -95,8 +102,9 @@ export function TossPreview({ pet, still, preferences }: {
         <div style={{ left: 50 + frame.x / 14 + '%', bottom: frame.y / 9 + '%',
           rotate: (turn * Math.max(0, Math.min(index, end) - lift.length) /
             Math.max(1, end - lift.length)) + 'deg' }}>
-          <Fairy {...('generation' in pet ? { target: 'home', instanceId: pet.id, revision: pet.generation }
-            : { target: 'work/' + pet.id })} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
+          <Fairy tossOwner={pet.id} ownerRevision={ownerRevision}
+            {...('generation' in pet ? { target: 'home', instanceId: pet.id, revision: pet.generation }
+              : { target: 'work/' + pet.id })} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
             appearance={pet.appearance} pose={actionPose(action?.fallback ?? (frame.edge ? 'idle' : 'dragging'))}
             lift={held && !reduced && frame.phase && ['lift','swing','shake','long','release'].includes(frame.phase)
               ? { round, grip: { x: .43, y: .26 }, phase: frame.phase as LiftInput['phase'], tilt: frame.tilt ?? 0 } : undefined}

@@ -156,6 +156,51 @@ it.each([
   expect(app.paint).toHaveBeenCalledOnce()
 })
 
+const toss = {
+  purpose: 'preview', target: 'home', tossOwner: 'codex', ownerRevision: 8,
+  sourceId: 'builtin', action: 'interaction:falling', round: 4,
+} satisfies Partial<VisualInput>
+
+it('bounds a preview throw across multiple delayed phases without extending the deadline', () => {
+  const app = setup(toss)
+  app.current().publish(() => frame())
+  app.change({ action: 'interaction:collision' })
+  const late = app.current()
+  vi.advanceTimersByTime(220)
+  app.change({ action: 'interaction:airborne' })
+  vi.advanceTimersByTime(179)
+  expect(app.erase).not.toHaveBeenCalled()
+  expect(getFrame(app.canvas)).toBeNull()
+  vi.advanceTimersByTime(1)
+  expect(app.erase).toHaveBeenCalledOnce()
+  const stale = vi.fn(() => frame())
+  late.publish(stale)
+  expect(stale).not.toHaveBeenCalled()
+  expect(app.paint).toHaveBeenCalledOnce()
+  app.current().publish(() => frame())
+  expect(app.paint).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  { round: 5 }, { round: undefined }, { tossOwner: undefined }, { tossOwner: 'other' },
+  { ownerRevision: 9 }, { instanceId: 'antigravity' }, { packId: 'another' }, { revision: 2 },
+  { target: 'work/draft' }, { sourceId: 'other' }, { purpose: 'wardrobe' as const },
+])('clears the held toss picture before switching to %o', change => {
+  const app = setup(toss)
+  app.current().publish(() => frame())
+  const action = 'interaction:land-soft'
+  app.change({ action })
+  const pending = app.current()
+  expect(app.erase).not.toHaveBeenCalled()
+  app.change({ action, ...change })
+  expect(app.erase).toHaveBeenCalledOnce()
+  expect(pending.signal.aborted).toBe(true)
+  const stale = vi.fn(() => frame())
+  pending.publish(stale)
+  expect(stale).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it.each(['wardrobe', 'preview', 'placeholder', 'anonymous'])('does not hold %s pixels', mode => {
   const app = setup(mode === 'wardrobe' || mode === 'preview' ? { purpose: mode } :
     mode === 'anonymous' ? { instanceId: undefined } : {})
