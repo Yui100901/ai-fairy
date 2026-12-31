@@ -12,6 +12,7 @@ export interface RenderFrame {
   fallback?: string
   flat?: {
     layers?: Rig
+    catalogRevision?: number
     // Coordinates in the rig's unrotated reference image. Only the source
     // painter knows which action and absolute sheet frame are on screen.
     gripAt?(ids: readonly string[], x: number, y: number): Hotspot | undefined
@@ -49,6 +50,58 @@ export function canvasFrame(canvas: HTMLCanvasElement, context: CanvasRenderingC
   }
 }
 
+// An adapter may redraw into the same RenderFrame. Object identity alone
+// cannot distinguish two paints. Copies publish the source generation.
+interface Alpha {
+  width: number
+  height: number
+  alpha: Uint8Array
+  bounds?: RenderFrame['rect']
+}
+
+const paints = new WeakMap<RenderFrame, { owner: HTMLCanvasElement; generation: number; pixels?: Alpha }>()
+let serial = 0
+export function paintGeneration(frame: RenderFrame) { return paints.get(frame)?.generation }
+export function releasePixels(frame: RenderFrame) {
+  const paint = paints.get(frame)
+  if (paint) paint.pixels = undefined
+}
+
+export function frameAlpha(frame: RenderFrame): Alpha | undefined {
+  const paint = paints.get(frame)
+  if (paint?.pixels) return paint.pixels
+  const raw = frame.mask?.()
+  if (!raw) return
+  const { width, height, data } = raw
+  const alpha = new Uint8Array(width * height)
+  let left = width, right = -1, top = height, bottom = -1
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      const value = data[i * 4 + 3] ?? 0
+      alpha[i] = value
+      if (value < hitThreshold) continue
+      left = Math.min(left, x)
+      right = Math.max(right, x)
+      top = Math.min(top, y)
+      bottom = y
+    }
+  }
+  const pixels = { width, height, alpha, bounds: right < left ? undefined : {
+    x: left / width, y: top / height,
+    width: (right + 1 - left) / width, height: (bottom + 1 - top) / height,
+  } }
+  // A frame being inspected before publication has no stable generation.
+  if (paint) paint.pixels = pixels
+  return pixels
+}
+
+export function pointAlpha(frame: RenderFrame, u: number, v: number) {
+  const pixels = paints.get(frame)?.pixels
+  if (!pixels) return frame.alphaAt(u, v)
+  if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) return 0
+  return pixels.alpha[Math.floor(v * pixels.height) * pixels.width + Math.floor(u * pixels.width)]!
+}
+
 const frames = new WeakMap<HTMLCanvasElement, RenderFrame | null>()
 export function getFrame(canvas: HTMLCanvasElement) {
   return frames.get(canvas)
@@ -69,9 +122,13 @@ export function observeFrameGeometry(element: HTMLElement, sync: () => void) {
 }
 
 // null explicitly invalidates a target while hidden, loading or retired.
-export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal = true) {
+export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal = true, shared = false) {
   frameSample(canvas, frame !== null)
   const previous = frames.get(canvas)
+  if (!shared) {
+    if (previous && previous !== frame && paints.get(previous)?.owner === canvas) paints.delete(previous)
+    if (frame) paints.set(frame, { owner: canvas, generation: ++serial })
+  }
   frames.set(canvas, frame)
   if (frame) {
     // Avoid serializing identical metadata on every animation tick.

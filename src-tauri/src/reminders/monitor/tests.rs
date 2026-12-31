@@ -1,0 +1,276 @@
+use super::*;
+use crate::reminders::tests::owner;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+const A: PetId = PetId::Codex;
+const B: PetId = PetId::Antigravity;
+fn rule() -> Rule {
+    serde_json::from_value(json!({
+        "scope":"machine","enabled":true,"unit":"%","high":85.0,"low":75.0,
+        "highSeconds":30,"lowSeconds":30,"cooldown":600,"quiet":null,
+        "feedback":{"mode":"motion","voice":true,"silent":false,"trigger":"tired"}
+    }))
+    .unwrap()
+}
+fn row() -> Row {
+    let mut book = Book::default();
+    book.edit(A, Metric::Memory, Some(rule())).unwrap();
+    book.0.pop().unwrap()
+}
+fn reading(second: u64, value: f64) -> Reading {
+    Reading::synthetic(Metric::Memory, None, second * 1000, Some(value))
+}
+fn feed(r: &mut Row, second: u64, value: f64) -> bool {
+    r.sample(&reading(second, value), second * 1000)
+}
+
+#[test]
+fn duration_hysteresis_persistent_high_and_cooldown_are_driven_only_by_sample_time() {
+    let mut r = row();
+    for second in 0..30 {
+        assert!(!feed(&mut r, second, 85.))
+    }
+    assert!(feed(&mut r, 30, 85.));
+    assert_eq!(r.cooldown, 630_000);
+    for second in 31..60 {
+        assert!(!feed(&mut r, second, 75.))
+    }
+    assert!(!feed(&mut r, 60, 76.));
+    for second in 61..91 {
+        assert!(!feed(&mut r, second, 75.))
+    }
+    assert!(feed(&mut r, 91, 75.));
+    for second in 92..630 {
+        assert!(!feed(&mut r, second, 90.))
+    }
+    assert!(feed(&mut r, 630, 90.));
+    for second in 631..2431 {
+        assert!(!feed(&mut r, second, 95.))
+    }
+    let mut loaded: Row = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+    assert!(loaded.live.last.is_none());
+    assert!(loaded.high);
+    for second in 2700..2800 {
+        assert!(!feed(&mut loaded, second, 90.))
+    }
+    assert_eq!(loaded.motion(), "tired");
+    assert!(!feed(&mut loaded, 2800, 99.));
+    assert_eq!(loaded.motion(), "idle");
+}
+
+#[test]
+fn cooldown_does_not_replay_an_old_crossing_and_gaps_never_mean_recovery() {
+    let mut r = row();
+    r.cooldown = 60_000;
+    for s in 0..59 {
+        assert!(!feed(&mut r, s, 90.))
+    }
+    assert!(!feed(&mut r, 59, 84.));
+    for s in 60..90 {
+        assert!(!feed(&mut r, s, 85.))
+    }
+    assert!(feed(&mut r, 90, 85.));
+    for s in 91..120 {
+        assert!(!feed(&mut r, s, 74.))
+    }
+    assert!(!r.sample(
+        &Reading::synthetic(Metric::Memory, None, 120000, None),
+        120000
+    ));
+    assert!(!feed(&mut r, 121, 0.));
+    assert!(!feed(&mut r, 190, 0.));
+    assert!(!r.sample(&reading(191, 0.), 200000));
+    assert!(!feed(&mut r, 203, 0.));
+    assert!(r.high);
+    assert!(!feed(&mut r, 202, 0.));
+    assert!(r.live.since.is_none());
+    assert!(r.high);
+}
+
+#[test]
+fn rejects_wrong_unit_device_time_nonfinite_or_unordered_thresholds_and_unknown_action() {
+    let mut config = rule();
+    assert!(!config.valid(Metric::Download));
+    assert!(!config.valid(Metric::DiskUsed));
+    config.feedback.mode = Mode::Display;
+    config.high = f64::INFINITY;
+    assert!(!config.valid(Metric::Cpu));
+    config.high = config.low;
+    assert!(!config.valid(Metric::Memory));
+    config.high = 95.;
+    config.quiet = Some(Quiet {
+        from: 0,
+        until: 1440,
+    });
+    assert!(!config.valid(Metric::Memory));
+    config.quiet = Some(Quiet {
+        from: 1320,
+        until: 480,
+    });
+    assert!(config.valid(Metric::Cpu));
+    let mut r = row();
+    r.rule = config;
+    assert_eq!(r.suppressed(Some(100)), Some("仅显示读数"));
+    r.rule.feedback.mode = Mode::Motion;
+    assert_eq!(r.suppressed(Some(100)), Some("安静时段"));
+    assert_eq!(r.suppressed(Some(480)), None);
+    let mut data = serde_json::to_value(rule()).unwrap();
+    data["feedback"]["trigger"] = json!("unlisted");
+    assert!(!serde_json::from_value::<Rule>(data)
+        .unwrap()
+        .valid(Metric::Memory));
+}
+
+#[test]
+fn rates_are_independent_and_volume_replacement_does_not_satisfy_the_same_run() {
+    let mut r = row();
+    r.metric = Metric::Download;
+    r.rule.unit = "MB/s".into();
+    r.rule.high = 20.;
+    r.rule.low = 15.;
+    for sec in 0..=30 {
+        let at = sec * 1000;
+        assert_eq!(
+            r.sample(
+                &Reading::synthetic(r.metric, None, at, Some(20_000_000.)),
+                at
+            ),
+            sec == 30
+        );
+    }
+    assert!(r.high);
+    assert!(!r.sample(
+        &Reading::synthetic(Metric::Upload, None, 31000, Some(0.)),
+        31000
+    ));
+    assert!(r.high);
+    r = row();
+    r.metric = Metric::DiskUsed;
+    r.rule.scope = "a".repeat(64);
+    for vol in ["a", "b", "a"] {
+        let at = if vol == "a" && r.live.last.is_some() {
+            60000
+        } else {
+            30000
+        };
+        assert!(!r.sample(
+            &Reading::synthetic(r.metric, Some(&vol.repeat(64)), at, Some(90.)),
+            at
+        ));
+    }
+    assert!(!r.high);
+}
+
+type Messages = Arc<Mutex<Vec<serde_json::Value>>>;
+fn setup() -> (Engine, Book, Windows, Messages) {
+    let out = Arc::new(Mutex::new(vec![]));
+    let events = out.clone();
+    let channel = Channel::new(move |payload| {
+        if let InvokeResponseBody::Json(data) = payload {
+            events
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(&data).unwrap());
+        }
+        Ok(())
+    });
+    let engine = Engine {
+        watch: Some(5),
+        generation: 7,
+        active: vec![(0, 17), (1, 17)],
+        grants: Some(
+            serde_json::from_value(
+                json!({"cpu":false,"network":false,"memory":true,"volume":null}),
+            )
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let mut b = Book::default();
+    b.edit(A, Metric::Memory, Some(rule())).unwrap();
+    b.edit(
+        B,
+        Metric::Memory,
+        Some(Rule {
+            high: 88.,
+            ..rule()
+        }),
+    )
+    .unwrap();
+    (engine, b, Windows::from([(HOUSE.into(), channel)]), out)
+}
+
+#[test]
+fn same_reading_rechecks_owner_window_falls_back_and_publishes_a_single_voice() {
+    let (mut e, mut book, w, out) = setup();
+    for sec in 0..=30 {
+        assert_eq!(
+            e.read(&w, &mut book, 7, false, &[reading(sec, 89.)], sec * 1000),
+            sec == 30
+        );
+    }
+    let facts = Facts {
+        house: true,
+        ..Default::default()
+    };
+    let mut serial = 0;
+    let route = Routing {
+        windows: &w,
+        facts: &facts,
+    };
+    e.advance(&w, &mut book, &facts, &mut serial, 30000);
+    assert!(!e.respond(route, &mut book, "wrong", 1, true, 30001));
+    assert!(!e.respond(route, &mut book, HOUSE, 1, false, 30001));
+    e.advance(&w, &mut book, &facts, &mut serial, 30002);
+    assert!(e.respond(route, &mut book, HOUSE, 2, true, 30003));
+    assert!(!e.respond(route, &mut book, HOUSE, 2, true, 30004));
+    assert!(book.0.iter().all(|row| row.by == Some(B)));
+    let messages = out.lock().unwrap();
+    let shows: Vec<_> = messages.iter().filter(|m| m["kind"] == "show").collect();
+    assert_eq!(shows.len(), 1);
+    assert!(shows[0]["voiceUntil"].is_number());
+    assert!(shows[0]["resource"].as_str().unwrap().contains("物理内存"));
+}
+
+#[test]
+fn busy_old_samples_and_withdrawn_permission_cancel_delivery_before_late_ack() {
+    let (mut e, mut b, w, _) = setup();
+    assert!(!e.read(&w, &mut b, 6, false, &[reading(0, 90.)], 0));
+    for sec in 1..=31 {
+        e.read(&w, &mut b, 7, false, &[reading(sec, 86.)], sec * 1000);
+    }
+    assert!(b.0[0].high && !b.0[1].high);
+    let mut serial = 0;
+    let busy = Facts {
+        house: true,
+        busy: true,
+        ..Default::default()
+    };
+    e.advance(&w, &mut b, &busy, &mut serial, 31000);
+    assert_eq!(serial, 0);
+    assert_eq!(b.0[0].live.reason, "勿扰、录音或忙碌");
+    let (mut e, mut b, w, _) = setup();
+    for sec in 0..=30 {
+        e.read(&w, &mut b, 7, false, &[reading(sec, 99.)], sec * 1000);
+    }
+    let facts = Facts {
+        house: true,
+        ..Default::default()
+    };
+    e.advance(&w, &mut b, &facts, &mut serial, 30000);
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::open(dir.path().into());
+    let (tx, _) = tokio::sync::mpsc::channel(4);
+    let route = Routing {
+        windows: &w,
+        facts: &facts,
+    };
+    e.sync(&hub, &tx, route, &mut b, &[owner(A), owner(B)], &mut serial);
+    assert!(!e.respond(route, &mut b, HOUSE, 1, true, 30002));
+    assert!(b.0[0].high);
+    e.sync(&hub, &tx, route, &mut b, &[], &mut serial);
+    assert!(e.watch.is_none());
+    assert!(b.0[0].live.reason.contains("离场"));
+}

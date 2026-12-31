@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from './pngFixture'
 import { Blob as NodeBlob } from 'node:buffer'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -105,14 +106,14 @@ function fixture(data = plan) {
   const decode = vi.fn(async (blob: NodeBlob) => {
     const close = vi.fn()
     closes.push(close)
-    return { id: (await blob.bytes())[0]!, width: data.candidates[0]!.frameCount * 80, height: 40, close }
+    return { id: (await blob.bytes())[8]!, width: data.candidates[0]!.frameCount * 80, height: 40, close }
   })
   vi.stubGlobal('createImageBitmap', decode)
   invoke.mockImplementation(async (command, args) => {
     if (command === 'resolve_pack_action') return data
-    const png = btoa(String.fromCharCode(args.assetId))
-    if (command === 'read_pack_still') return png
-    if (command === 'read_pack_strip') return { png, frames: 2 }
+    const tag = String.fromCharCode(args.assetId)
+    if (command === 'read_pack_still') return testPng(tag)
+    if (command === 'read_pack_strip') return testPng(tag, 2)
     if (command === 'read_pack_media') throw new Error('synthetic audio unavailable')
     throw new Error(command)
   })
@@ -292,4 +293,17 @@ it('keeps a studio draft and a wardrobe audition independent of two desktop targ
     ['resolve_pack_action', 'read_pack_still', 'read_pack_media'].includes(cmd))).toBe(true)
   view.unmount()
   for (const release of closes) expect(release).toHaveBeenCalledOnce()
+})
+
+it('shares one authorized read across three original renderers, each owning its bitmap', async () => {
+  const { closes, draws } = fixture({ ...plan, candidates: [plan.candidates[0]!] })
+  const view = render(<>{['a', 'b', 'c'].map(id => <div key={id} data-target={id}>
+    <Fairy target={id} appearance="codex" packId="shared" pose="idle" size={100} />
+  </div>)}</>)
+  await advance()
+  expect(invoke.mock.calls.filter(([name]) => name === 'read_pack_still')).toHaveLength(1)
+  expect(draws.map(([id]) => id).sort()).toEqual(['a', 'b', 'c'])
+  view.unmount()
+  expect(closes).toHaveLength(3)
+  for (const close of closes) expect(close).toHaveBeenCalledOnce()
 })

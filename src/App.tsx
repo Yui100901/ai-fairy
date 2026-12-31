@@ -94,7 +94,9 @@ function PetCard({ pet, label, remind, children, showAlerts, onWallet, cue, coun
   useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
   useEffect(() => {
     if (!effect?.alert?.voiceUntil) return
-    return remind(pet, describe({ action: effect.action }).message, effect.alert.voiceUntil)
+    const phrase = effect.alert.resource ? (effect.action === 'restored' ? '电脑资源读数已回落。' : '电脑资源读数持续超限。')
+      : describe({ action: effect.action }).message
+    return remind(pet, phrase, effect.alert.voiceUntil)
   }, [effect, remind, pet.id, pet.revision])
   const response = effect && !state.sleeping && !state.reaction ? describe(effect) : undefined
   const bubble = useRef<HTMLDivElement>(null)
@@ -327,12 +329,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     api: host?.studio, studio, pets, groups: profiles.snapshot.groups, open: windows.open, speech, tts, blocked,
     muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })
-  useReminders({ diary, pets, settings: life.value, celebrate: lines.celebrate, story: startStory,
+  useReminders({ diary, pets, remind: speech.remind, settings: life.value, celebrate: lines.celebrate, story: startStory,
     eligible: id => windows.open.includes(id) && !blocked.includes(id) && !occupied.includes(id) && !lines.cues[id],
     busy: !remindersReady || muted || busy || paused || !!paper.ball || !!playPanel || duetOpen || profiles.loading || packs.loading })
   const alertBlocked = pets.filter(({ id }) => {
     const preview = previews[id]?.state
-    return !preview || preview.sleeping || preview.reaction || (current[id] && !current[id]?.item) ||
+    return !preview || preview.sleeping || preview.reaction || (current[id] && !current[id]?.alert) ||
       lines.cues[id] || speech.speaking === id || companion?.id === id ||
       (work.effects[id] && !work.demo.targets[id]) || lifeConfig?.pets[id]?.paused
   }).map(p => p.id)
@@ -492,7 +494,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet} />
         <h2 className="calendar-heading" id="calendar-heading" tabIndex={-1}>日历与定时提醒</h2>
         <CoveredPreviews.Provider value={tabs.active !== 'alerts' || !!editing || !!access.focus}>
-          {canEdit && <CalendarPanel diary={diary} pets={pets} settings={life.value}
+          {canEdit && <CalendarPanel diary={diary} pets={roster} settings={life.value}
             program={(plan, close) => <CalendarProgram plan={plan} pets={pets} close={close} />} />}
         </CoveredPreviews.Provider>
       </HousePanel>

@@ -48,6 +48,7 @@ impl Ticket {
         let voice_until = expires.min(s.observed_at + 6000);
         let main = self.label == HOUSE;
         Event::Show {
+            resource: None,
             ticket: self.number,
             id: self.id,
             revision: self.revision,

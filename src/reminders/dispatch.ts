@@ -5,7 +5,7 @@ import type { Profile } from '../profiles/model'
 import { isRuntime, sourceNames, type SourceId } from '../quota/api'
 import { message, type View } from '../quota/monitor'
 import type { Edit, ReminderApi, RulesView, Show, Status } from './client'
-import type { Preferences, Rules } from './rules'
+import type { MonitorView, Preferences, Rules } from './rules'
 
 // Upgrade only. An old WebView can withhold access, never grant it.
 // Explicit legacy bindings stay hidden until reconfirmed in the native editor.
@@ -44,10 +44,12 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
   const [config, setConfig] = useState<RulesView>()
   const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
   const [receipts, setReceipts] = useState<Partial<Record<SourceId, Status>>>({})
+  const [monitors, setMonitors] = useState<MonitorView[]>([])
   const [error, report] = useState('')
   useLayoutEffect(() => {
     setKey(undefined)
     setConfig(undefined)
+    setMonitors([])
     setBalances({})
     setReceipts({})
     report('')
@@ -59,6 +61,7 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
         if (!active) return
         const state = current.current
         switch (e.kind) {
+          case 'monitors': setMonitors(e.rows); break
           case 'rules': setConfig(e); break
           case 'view':
             setBalances(old => ({ ...old, [e.source]: { busy: e.busy, snapshot: e.snapshot ?? undefined,
@@ -75,14 +78,16 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
             break
           }
           case 'show':
-            if (e.item && !document.hidden && !state.busy && !state.blocked.includes(e.id)) state.show(e)
+            if ((e.item || e.resource) && !document.hidden && !state.busy && !state.blocked.includes(e.id) &&
+              state.pets.some(p => p.id === e.id && p.revision === e.revision)) state.show(e)
             break
           case 'clear': state.clear(e.id, e.ticket); break
           case 'error':
             setConfig(undefined)
             setBalances({})
             setReceipts({})
-            report('本机额度提醒无法保存，已暂停。')
+            setMonitors([])
+            report('本机提醒无法保存，已暂停。')
         }
       }, legacy())
       if (active) setKey(session)
@@ -118,6 +123,7 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
       report(typeof reason === 'string' ? reason : '本机提醒规则未保存，请检查存储空间。'))
   }
   const prefs: Preferences = {
+    monitors, monitor: (id, metric, value) => edit({ kind: 'monitor', id, metric, value }),
     rules, failed: !config, unavailable: !api, error: api ? error : '当前预览不支持原生额度提醒。',
     present: (id, value) => edit({ kind: 'present', id, value }),
     route: (source, value) => edit({ kind: 'route', source, value }),

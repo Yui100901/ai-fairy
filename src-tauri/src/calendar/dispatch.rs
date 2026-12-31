@@ -31,6 +31,8 @@ pub(crate) struct Offer {
     pub revision: u64,
     pub id: String,
     pub actors: Vec<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_until: Option<i64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -85,7 +87,14 @@ impl Pending {
         Ok(self.waiting.is_empty())
     }
     pub fn offer(&self, book: &Diary) -> Offer {
+        let plan = &book.plans[self.index];
         Offer {
+            voice_until: plan
+                .entry
+                .rest
+                .as_ref()
+                .filter(|r| r.voice)
+                .map(|_| expires(plan, &self.item).min(self.deadline + 1000)),
             ticket: self.ticket,
             revision: self.revision,
             id: book.plans[self.index].entry.id.clone(),
@@ -118,7 +127,8 @@ pub(super) fn cast(p: &Entry, sources: &dyn Sources) -> Option<Vec<Actor>> {
     p.cast().map(|id| sources.actor(id)).collect()
 }
 fn expires(p: &Plan, item: &Occurrence) -> i64 {
-    item.at + i64::from(p.entry.window) * 60_000
+    let end = item.at + i64::from(p.entry.window) * 60_000;
+    item.until.unwrap_or(end).min(end)
 }
 
 impl Diary {

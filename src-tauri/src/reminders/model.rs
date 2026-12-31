@@ -70,7 +70,7 @@ impl Presentation {
             self.trigger.clone()
         }
     }
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         [&self.trigger, &self.recovery]
             .into_iter()
             .flatten()
@@ -106,6 +106,11 @@ pub(crate) struct Rules {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Edit {
+    Monitor {
+        id: PetId,
+        metric: crate::metrics::Metric,
+        value: Option<Box<super::monitor::Rule>>,
+    },
     Present {
         id: PetId,
         value: Presentation,
@@ -251,6 +256,9 @@ impl Rules {
     rename_all_fields = "camelCase"
 )]
 pub(crate) enum Event {
+    Monitors {
+        rows: Vec<super::monitor::View>,
+    },
     Rules {
         rules: Rules,
         candidates: Vec<String>,
@@ -277,6 +285,8 @@ pub(crate) enum Event {
         revision: u64,
     },
     Show {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resource: Option<String>,
         ticket: u64,
         id: PetId,
         revision: u64,

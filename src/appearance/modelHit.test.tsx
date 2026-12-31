@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from './pngFixture'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { zoneAt } from '../pet/gesture'
@@ -48,7 +49,7 @@ beforeEach(() => {
       candidates: [{ ...flat, assetId: action === 'happy' ? 3 : 2 }],
     }
     if (cmd === 'read_pack_model') return new ArrayBuffer(8)
-    if (cmd === 'read_pack_still') return btoa('approved')
+    if (cmd === 'read_pack_still') return testPng('approved')
     throw Error('unexpected IPC')
   })
   openScene.mockImplementation(async () => ({

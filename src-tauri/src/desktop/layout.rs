@@ -359,6 +359,34 @@ pub(super) fn place(window: &WebviewWindow, pet: &Pet, saved: Option<&Position>)
     }
 }
 
+// No coordinates, profile, window or filesystem details in diagnostics.
+// Limit each reason independently so an animation cannot hide a write failure.
+#[derive(Clone, Copy)]
+enum PositionNotice {
+    Temporary,
+    Readback,
+    Write,
+}
+
+impl PositionNotice {
+    fn report(self) {
+        static LAST: Mutex<[Option<Instant>; 3]> = Mutex::new([None; 3]);
+        let Ok(mut last) = LAST.lock() else { return };
+        let slot = &mut last[self as usize];
+        if slot.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        *slot = Some(Instant::now());
+        drop(last);
+        let message = match self {
+            Self::Temporary => "临时运动位置，跳过保存",
+            Self::Readback => "配置回读不一致，未保存位置",
+            Self::Write => "位置写入失败，保留上次已保存的位置",
+        };
+        eprintln!("桌面定位 · {message}");
+    }
+}
+
 pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
     if !window.state::<Platform>().can_position {
         return;
@@ -371,14 +399,25 @@ pub(super) fn remember(window: &WebviewWindow, pet: &Pet) {
                 return;
             };
             let dimensions = outer_size(window).unwrap_or_else(|| size(window.app_handle(), pet));
-            if !area.intersects(dimensions, point) || !super::motion::may_save(window, point) {
+            if !area.intersects(dimensions, point) {
+                return;
+            }
+            if !super::motion::may_save(window, point) {
+                PositionNotice::Temporary.report();
                 return;
             }
             area.logical(point)
         };
     let profiles = window.state::<Profiles>();
-    if profiles.position(pet.id.as_str()).as_ref() != Some(&position) {
-        let _ = profiles.save_position(pet.id.as_str(), Some(position));
+    if profiles.position(pet.id.as_str()).as_ref() == Some(&position) {
+        return;
+    }
+    if let Err(reason) = profiles.save_position(pet.id.as_str(), Some(position)) {
+        match reason.as_str() {
+            crate::core::READBACK_ERROR => PositionNotice::Readback,
+            _ => PositionNotice::Write,
+        }
+        .report();
     }
 }
 
@@ -679,6 +718,52 @@ mod tests {
             name: "primary".into(),
             scale: 1.25,
         }
+    }
+
+    #[test]
+    fn fractional_placement_survives_reopen_without_drift_or_cross_pet_writes() {
+        let size = LogicalSize::new(176.0, 200.0);
+        let mut failures = vec![];
+        for scale in [1.5, 1.0, 1.25, 1.75, 2.0] {
+            let dir = tempfile::tempdir().unwrap();
+            let area = Area {
+                origin: PhysicalPosition::new(-2160, -1440),
+                size: PhysicalSize::new(2160, 1440),
+                name: "left".into(),
+                scale,
+            };
+            let other = area.logical(PhysicalPosition::new(-621, -788));
+            let open = || Profiles::open(dir.path().into());
+            open()
+                .save_position("antigravity", Some(other.clone()))
+                .unwrap();
+            for (x, y) in [
+                (578, 129),
+                (815, 159),
+                (815, 160),
+                (815, 161),
+                (815, 162),
+                (815, 163),
+                (775, 157),
+                (894, 230),
+            ] {
+                let expected = PhysicalPosition::new(area.origin.x + x, area.origin.y + y);
+                let mut point = expected;
+                for _ in 0..10 {
+                    let profiles = open();
+                    if let Err(error) = profiles.save_position("codex", Some(area.logical(point))) {
+                        failures.push((scale, x, y, error));
+                        break;
+                    }
+                    drop(profiles);
+                    let reopened = open();
+                    point = area.restore(size, &reopened.position("codex").unwrap());
+                    assert_eq!(point, expected);
+                    assert_eq!(reopened.position("antigravity").as_ref(), Some(&other));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 mod dispatch;
 mod ledger;
 mod model;
+mod monitor;
 mod owner;
 mod store;
 #[cfg(test)]
@@ -37,6 +38,7 @@ enum Message {
     Signal(u64, Signal),
     Hint(Hint),
     Scan(u64, Vec<QuotaAdapter>),
+    Metrics(u64, bool, Vec<crate::metrics::Reading>),
     Read(String, u64, Result<Snapshot, ReadError>),
 }
 

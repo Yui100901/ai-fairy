@@ -1,11 +1,11 @@
-import { invoke } from '@tauri-apps/api/core'
+import { readPng } from './png'
 import { singleFrameStrip } from './atomic'
 import { getFrame } from './frame'
 import { exactDuet } from './duetCatalog'
 import { animationClock, loading, released } from './diagnostics'
 import { displayOrder } from './model3d'
 import { playModel } from './modelPlayer'
-import { decode, hotspotAt, validHotspots, validLayers, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
+import { hotspotAt, validHotspots, validLayers, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
 import { paintFrame, type Adapter, type ModelUpdate, type Player, type RenderContext } from './renderer'
 import { playStrips } from './strips'
 import { playSound, playVideo } from './video'
@@ -45,7 +45,7 @@ function painter(ctx: RenderContext, plan: Plan) {
   return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: Still, absolute = frame) => {
     ctx.publish(() => {
       const output = paintFrame(canvas, edge, bitmap, frames, frame, plan.regions)
-      output.flat = { layers }
+      output.flat = { layers, catalogRevision: plan.catalogRevision }
       const request = plan.requestedAction
       const selected = ctx.selection.selected
       // Posters, returned idle and alternate poses must not inherit a requested prop.
@@ -107,9 +107,8 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
     for (const id of ids) {
       if (!current()) break
       try {
-        const png = await invoke<string>('read_pack_still', { packId, assetId: id })
-        if (!current()) break
-        const bitmap = await decode(png)
+        const bitmap = await readPng(packId, id, plan.catalogRevision, current)
+        if (!bitmap) break
         try {
           if (current()) {
             // A one-cell sheet is read via the native still command. Its
@@ -179,6 +178,12 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
     stopClock?.()
     stopAudio?.()
     stopAudio = undefined
+    if (current() && ctx.localPose?.startsWith('touch:') && ctx.onPoseEnd && asset.cut?.mode === 'once') {
+      // Re-enter a real idle plan with current hotspot geometry, never a
+      // borrowed first-frame bitmap left on screen until the bubble expires.
+      ctx.onPoseEnd()
+      return
+    }
     if (asset.cut?.mode === 'once' && plan.idleStillId != null) void still({ idleId: plan.idleStillId, reason: '动作播放完毕' })
   }
 
@@ -204,7 +209,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
         paint(bitmap, frames, frame, false, undefined, absolute)
         displayed = '2d'
         beginAudio()
-      }, () => void fallback('精灵图分片不可用。'), ctx.track, finished, ctx.selection.time)
+      }, () => void fallback('精灵图分片不可用。'), ctx.track, finished, ctx.selection.time, plan.catalogRevision)
     } else if (await still()) {
       beginAudio()
     } else {
@@ -224,9 +229,8 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
 
 async function poster(ctx: RenderContext, packId: string, plan: Plan, reason: string, assetId: number | null = null) {
   try {
-    const data = await invoke<string>('read_pack_still', { packId, assetId })
-    if (!ctx.current()) return
-    const bitmap = await decode(data)
+    const bitmap = await readPng(packId, assetId, plan.catalogRevision, ctx.current)
+    if (!bitmap) return
     try {
       if (ctx.current()) {
         painter(ctx, plan)(bitmap, 1, 0, true, { media: '静态封面', selected: 'poster', reason: reason || plan.reason })
@@ -260,9 +264,9 @@ export const packAdapter: Adapter = {
         }
       }
       const { atomic } = ctx
-      const plan = ctx.plan ?? duet ?? (atomic
-        ? await resolveAction(packId, atomic.action, { petId: atomic.petId, sourceId: atomic.sourceId })
-        : await resolveAction(packId, action))
+      const source = atomic ? { petId: atomic.petId, sourceId: atomic.sourceId } : undefined
+      const plan = ctx.plan ?? duet ?? await resolveAction(packId, atomic?.action ?? action,
+        ctx.localPose ? { ...source, localPose: ctx.localPose } : source)
       // A chat selector is a thumbnail, not a second animated preview of
       // every original. Never reserve a graphics context for these icons.
       if (ctx.thumbnail && plan.model) {

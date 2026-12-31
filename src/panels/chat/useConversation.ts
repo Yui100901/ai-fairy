@@ -55,7 +55,23 @@ export function readable(turn: Turn, streaming: boolean) {
 interface Running {
   request: ChatRequest
   client: ChatApi
+  turn: Turn
+  tail: string
   timeout: number
+  last: number
+  frame?: number
+  fallback?: number
+}
+
+interface Transcript {
+  turns: Turn[]
+  active?: Turn
+}
+
+function clearPaint(task: Running) {
+  if (task.frame !== undefined) window.cancelAnimationFrame(task.frame)
+  if (task.fallback !== undefined) window.clearTimeout(task.fallback)
+  task.frame = task.fallback = undefined
 }
 
 export function tooLong(draft: string) {
@@ -70,9 +86,9 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
   const [sessionId, setSessionId] = useState(uniqueId)
   const target = { ...binding, sessionId }
   const [draft, setDraft] = useState('')
-  const [turns, setTurns] = useState<Turn[]>([])
+  const [{ turns, active }, setTranscript] = useState<Transcript>({ turns: [] })
+  const latest = active ?? turns.at(-1)
   const [boundaries, setBoundaries] = useState<Set<string>>(new Set())
-  const [pending, setPending] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [warning, setWarning] = useState('')
   const running = useRef<Running | undefined>(undefined)
@@ -87,32 +103,48 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     setDraft(text)
   }
 
-  function update(task: Running, change: (turn: Turn) => Turn) {
-    setTurns(old => {
-      const last = old.at(-1)
-      if (last?.id !== task.request.requestId) return old
-      return [...old.slice(0, -1), change(last)]
-    })
+  function paint(task: Running) {
+    if (running.current !== task || !task.tail) return
+    clearPaint(task)
+    const next = { ...task.turn, reply: task.turn.reply + task.tail }
+    task.turn = next
+    task.tail = ''
+    setTranscript(old => ({ turns: old.turns, active: next }))
   }
 
-  function retire(task: Running) {
-    window.clearTimeout(task.timeout)
+  function append(task: Running, text: string) {
+    task.tail += text
+    if (!task.turn.reply) return paint(task)
+    if (task.fallback !== undefined) return
+    task.frame = window.requestAnimationFrame?.(() => paint(task))
+    // Background WebViews can stop painting. Keep one bounded fallback.
+    task.fallback = window.setTimeout(() => paint(task), 100)
+  }
+
+  function retire(task: Running, change: Partial<Turn> = {}, discard = false) {
     running.current = undefined
-    setPending(false)
+    window.clearTimeout(task.timeout)
+    clearPaint(task)
+    if (!discard) {
+      const turn = { ...task.turn, ...change, reply: task.turn.reply + task.tail }
+      setTranscript(old => ({ turns: [...old.turns, turn] }))
+    }
+    task.tail = ''
   }
 
   function stop() {
     stage?.cancel()
     const task = running.current
     if (!task) return
-    retire(task)
-    update(task, turn => ({ ...turn, stopped: true }))
+    retire(task, { stopped: true })
     return task.client.cancel(task.request).catch(() => {})
   }
 
   const available = !!api
   useLayoutEffect(() => {
-    if (!available) void stop()
+    if (available || !running.current) return
+    running.current.tail = ''
+    void stop()
   }, [available])
 
   useLayoutEffect(() => () => {
@@ -120,8 +152,8 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     resettingNow.current = false
     const task = running.current
     if (!task) return
-    window.clearTimeout(task.timeout)
-    running.current = undefined
+    retire(task, {}, true)
+    stage?.cancel()
     void task.client.cancel(task.request).catch(() => {})
   }, [])
 
@@ -163,23 +195,23 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     if (memory?.previewId) request.previewId = memory.previewId
     if (memory?.omitMemory) request.omitMemory = true
     const stream = stage?.begin(request)
-    const task = { request, client: api, timeout: 0 }
+    const turn: Turn = { id: request.requestId, session: session.current, portrait: !!photo,
+      prompt: text, reply: '', usedFacts: memory?.usedFacts }
+    const task: Running = { request, client: api, timeout: 0, turn, tail: '', last: performance.now() }
     owner.current = api
     running.current = task
     const revision = edits.current
     if (!voice?.preserveDraft && (!retry || draft === text)) setDraft('')
-    setPending(true)
-    const sessionId = session.current
-    setTurns(old => [...old, { id: request.requestId, session: sessionId, portrait: !!photo, prompt: text, reply: '', usedFacts: memory?.usedFacts }])
+    setTranscript(old => ({ turns: old.turns, active: turn }))
 
     function fail(reason: unknown) {
       if (running.current !== task) return
       stage?.cancel()
-      retire(task)
       if (reason !== 'cancelled') connected.current = false
       if (reason === 'stale' || reason === 'signedOut') {
         session.current++
-        setTurns([])
+        retire(task, {}, true)
+        setTranscript({ turns: [] })
         setBoundaries(new Set())
         write('')
         setWarning(explanations[reason])
@@ -190,26 +222,32 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
       const error = request.sentiment && reason === 'invalid' ? '摘要预览已变化或失效，请重新核对。重试将跳过摘要。'
         : target.direct && reason === 'restricted' ? '尚未授权，请先确认聊天目标。'
         : target.direct && reason === 'disconnected' ? '模型服务连接已断开。' : explain(reason)
-      update(task, turn => reason === 'cancelled'
-        ? { ...turn, stopped: true } : { ...turn, error })
-    }
-    function refresh() {
-      window.clearTimeout(task.timeout)
-      task.timeout = window.setTimeout(() => {
-        if (running.current !== task) return
-        fail('timeout')
-        void task.client.cancel(request).catch(() => {})
-      }, 90_000)
+      if (reason === 'restricted') task.tail = ''
+      retire(task, reason === 'cancelled' ? { stopped: true } : { error })
     }
 
-    refresh()
+    function deadline() {
+      if (running.current !== task) return
+      const remaining = 90_000 - (performance.now() - task.last)
+      if (remaining > 0) {
+        task.timeout = window.setTimeout(deadline, Math.ceil(remaining))
+        return
+      }
+      fail('timeout')
+      void task.client.cancel(request).catch(() => {})
+    }
+
+    task.timeout = window.setTimeout(deadline, 90_000)
     try {
       await api.send(photo ? { ...request, photo } : request, text, delta => {
         if (running.current !== task || !delta) return
-        refresh()
+        const arrived = performance.now()
         try {
+          const sequence = stream?.sequence
           const part = stream ? stream.append(delta) : delta
-          if (part) update(task, turn => ({ ...turn, reply: turn.reply + part }))
+          if (stream && sequence === stream.sequence) return
+          task.last = arrived
+          if (part) append(task, part)
         } catch {
           fail('protocol')
           void task.client.cancel(request).catch(() => {})
@@ -226,9 +264,10 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     session.current++
     resettingNow.current = true
     setResetting(true)
+    if (clear && running.current) running.current.tail = ''
     const cancelled = stop()
     if (clear) {
-      setTurns([])
+      setTranscript({ turns: [] })
       setBoundaries(new Set())
     }
     try {
@@ -238,7 +277,7 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
       await (owner.current ?? api)?.reset(target)
       setSessionId(uniqueId())
       owner.current = undefined
-      const end = turns.at(-1)
+      const end = latest
       if (!clear && end) setBoundaries(old => new Set(old).add(end.id))
       setWarning('')
     } catch {
@@ -253,5 +292,6 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     if (target.direct) void send(undefined, { request: requestFor(target), text }, { omitMemory: true }, photo)
   }
 
-  return { target, draft, write, turns, sendPhoto, boundaries, pending, resetting, warning, send, stop, reset, prepareVoice, submitAddress }
+  return { target, draft, write, turns, active, latest, sendPhoto, boundaries, pending: !!active,
+    resetting, warning, send, stop, reset, prepareVoice, submitAddress }
 }

@@ -3,7 +3,7 @@ import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
 import { canvasInverse, inside } from './gesture'
-import { getFrame, hitThreshold, observeFrameGeometry } from '../appearance/frame'
+import { frameAlpha, getFrame, hitThreshold, observeFrameGeometry, paintGeneration, releasePixels } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
 interface Box { left: number; top: number; width: number; height: number }
@@ -26,56 +26,134 @@ function merge(row: number[], left: number, right: number) {
   row.splice(start, end - start, left, right)
 }
 
-function addCanvas(mask: number[][], width: number, height: number, canvas: Box,
-  image?: Pixels, frame?: RenderFrame, peek?: ReturnType<typeof peekMask>, inverse?: ReturnType<typeof canvasInverse>) {
+function addCanvas(span: (y: number, l: number, r: number) => void, width: number, height: number, canvas: Box,
+  image?: Pixels | ReturnType<typeof frameAlpha>, frame?: RenderFrame, peek?: ReturnType<typeof peekMask>,
+  inverse?: ReturnType<typeof canvasInverse>, meter?: { scanned: number }) {
   if (!canvas.width || !canvas.height) return
   const rect = frame?.rect
+  const alpha = image && 'alpha' in image ? image.alpha : undefined
+  const rgba = image && 'data' in image ? image.data : undefined
   const right = Math.min(width, Math.ceil(canvas.left + canvas.width))
   const bottom = Math.min(height, Math.ceil(canvas.top + canvas.height))
+  // Untransformed 1:1 surfaces can scan contiguous alpha bytes without
+  // converting every pixel centre to and from normalized coordinates.
+  if (alpha && image && !inverse && !peek?.clip && rect?.x === 0 && rect.y === 0 &&
+      rect.width === 1 && rect.height === 1 && Number.isInteger(canvas.left) && Number.isInteger(canvas.top) &&
+      image.width === canvas.width && image.height === canvas.height) {
+    const left = Math.max(0, canvas.left)
+    for (let y = Math.max(0, canvas.top); y < bottom; y++) {
+      if (meter) meter.scanned += Math.max(0, right - left)
+      const base = (y - canvas.top) * image.width - canvas.left
+      let x = left
+      while (x < right) {
+        while (x < right && alpha[base + x]! < hitThreshold) x++
+        const start = x
+        while (x < right && alpha[base + x]! >= hitThreshold) x++
+        if (x > start) span(y, start, x)
+      }
+    }
+    return
+  }
   for (let y = Math.max(0, Math.floor(canvas.top)); y < bottom; y++) {
     const hy = (y + 0.5 - canvas.top) / canvas.height
     if (hy < 0 || hy >= 1) continue
+    if (meter) meter.scanned += Math.max(0, right - Math.max(0, Math.floor(canvas.left)))
     let start = -1
     for (let x = Math.max(0, Math.floor(canvas.left)); x < right; x++) {
       const hx = (x + 0.5 - canvas.left) / canvas.width
       const u = inverse ? .5 + inverse.a * (hx - .5) + inverse.c * (hy - .5) : hx
       const v = inverse ? .5 + inverse.b * (hx - .5) + inverse.d * (hy - .5) : hy
       const row = image ? Math.floor(v * image.height) * image.width : 0
+      const i = image ? row + Math.floor(u * image.width) : 0
       const hit = u >= 0 && u < 1 && v >= 0 && v < 1 && (!rect || inside(rect, u, v)) &&
         (!peek?.clip || !belowShoulder(peek.clip, u, v)) &&
-        (image ? image.data[(row + Math.floor(u * image.width)) * 4 + 3]! : frame!.alphaAt(u, v)) >= hitThreshold
+        (alpha ? alpha[i]! : rgba ? rgba[4 * i + 3]! : frame!.alphaAt(u, v)) >= hitThreshold
       if (hit && start < 0) start = x
       if (!hit && start >= 0) {
-        merge(mask[y]!, start, x)
+        span(y, start, x)
         start = -1
       }
     }
-    if (start >= 0) merge(mask[y]!, start, right)
+    if (start >= 0) span(y, start, right)
   }
 }
 
 export function maskRows(width: number, height: number, image: ImageData, canvas: Box) {
   const mask = Array.from({ length: height }, (): number[] => [])
-  addCanvas(mask, width, height, canvas, image)
+  addCanvas((y, l, r) => merge(mask[y]!, l, r), width, height, canvas, image)
   return mask
 }
 
-export function readMask(element: HTMLElement) {
+type Projection = { key: string; rows: Map<number, number[]> }
+type Group = { width: number; height: number; layers: Map<HTMLCanvasElement, Projection>; rows: number[][] }
+const groups = new WeakMap<HTMLElement, Group>()
+const maxEndpoints = 1_048_576
+
+function retire(element: HTMLElement) {
+  groups.delete(element)
+  for (const canvas of element.querySelectorAll('canvas')) {
+    const frame = getFrame(canvas)
+    if (frame) releasePixels(frame)
+  }
+}
+
+// The optional meter is for synthetic measurements only. The cache holds
+// one projection per current canvas, never a history of positions.
+export function readMask(element: HTMLElement, meter?: { hits: number; projections: number; scanned: number }) {
   const { clientWidth: width, clientHeight: height } = element
-  const mask = Array.from({ length: height }, (): number[] => [])
-  const cache = new Map<RenderFrame, Pixels>()
+  const cached = groups.get(element)
+  const old = cached?.width === width && cached.height === height ? cached : undefined
+  const layers = new Map<HTMLCanvasElement, Projection>()
+  const dirty = new Set<number>()
+  const mark = (projection?: Projection) => projection?.rows.forEach((_, y) => dirty.add(y))
+  let endpoints = 0
   for (const canvas of element.querySelectorAll('canvas')) {
     const box = canvas.getBoundingClientRect()
     if (!box.width || !box.height || !canvas.width || !canvas.height) continue
     const frame = getFrame(canvas)
     if (!frame) continue
-    // A shared source only needs one bulk read for the entire group. Other
-    // backends may choose to supply just the normalized hit function.
-    const pixels = cache.get(frame) ?? frame.mask?.()
-    if (pixels) cache.set(frame, pixels)
-    addCanvas(mask, width, height, box, pixels, frame, peekMask(canvas), canvasInverse(canvas))
+    const generation = paintGeneration(frame)
+    const peek = peekMask(canvas)
+    const inverse = canvasInverse(canvas)
+    const key = JSON.stringify([generation, canvas.width, canvas.height, globalThis.devicePixelRatio,
+      box.left, box.top, box.width, box.height, frame.rect, peek?.clip, inverse])
+    const previous = old?.layers.get(canvas)
+    if (generation !== undefined && previous?.key === key) {
+      layers.set(canvas, previous)
+      if (meter) meter.hits++
+      continue
+    }
+    const rows = new Map<number, number[]>()
+    addCanvas((y, l, r) => {
+      const row = rows.get(y)
+      if (row) row.push(l, r)
+      else rows.set(y, [l, r])
+    }, width, height, box, frameAlpha(frame), frame, peek, inverse, meter)
+    if (meter) meter.projections++
+    const projection = { key, rows }
+    layers.set(canvas, projection)
+    mark(previous)
+    mark(projection)
   }
-  return mask
+  old?.layers.forEach((layer, canvas) => { if (!layers.has(canvas)) mark(layer) })
+  // Never mutate a previous IPC payload, even if a slow write is in flight.
+  const rows = old ? dirty.size ? old.rows.slice() : old.rows : Array.from({ length: height }, (): number[] => [])
+  for (const y of dirty) {
+    const row: number[] = []
+    for (const projection of layers.values()) {
+      const spans = projection.rows.get(y)
+      if (spans) for (let i = 0; i < spans.length; i += 2) merge(row, spans[i]!, spans[i + 1]!)
+    }
+    rows[y] = row
+  }
+  if (dirty.size) {
+    for (const row of rows) {
+      endpoints += row.length
+      if (endpoints > maxEndpoints) throw Error('透明命中行超出宿主上限')
+    }
+  }
+  groups.set(element, { width, height, layers, rows })
+  return rows
 }
 
 // Keep one native write in flight per window. A slow update from a previous
@@ -98,11 +176,17 @@ export async function publishMask(host: Desktop, rows: number[][], failed: () =>
 }
 
 function sameMask(a: number[][], b: number[][]) {
-  return a.length === b.length && a.every((row, y) => {
+  return a === b || a.length === b.length && a.every((row, y) => {
     const other = b[y]!
-    return row.length === other.length && row.every((x, i) => x === other[i])
+    return row === other || row.length === other.length && row.every((x, i) => x === other[i])
   })
 }
+
+// Display-only consumers may observe the exact CSS silhouette already
+// sampled for native input. No second readback or extra native messages.
+const silhouettes = new WeakMap<HTMLElement, number[][]>()
+export function silhouette(root: HTMLElement) { return silhouettes.get(root) }
+export const silhouetteChange = 'fairy-silhouette'
 
 export function useHitMap(
   host: Desktop | undefined,
@@ -113,6 +197,14 @@ export function useHitMap(
 ) {
   useEffect(() => {
     if (!host?.setMask || compatible) return
+    const element = root.current
+    return () => {
+      if (element) retire(element)
+      void publishMask(host, [], () => {})
+    }
+  }, [host, compatible, root])
+  useEffect(() => {
+    if (!host?.setMask || compatible) return
     let live = true
     let frame = 0
     // An animation may change colours or move a sprite within its sheet
@@ -121,6 +213,10 @@ export function useHitMap(
     const send = (rows: number[][]) => {
       if (!live || (previous && sameMask(previous, rows))) return
       previous = rows
+      if (element) {
+        silhouettes.set(element, rows)
+        element.dispatchEvent(new Event(silhouetteChange))
+      }
       void publishMask(host, rows, () => {
         if (previous === rows) previous = undefined
         if (live) reportFailure()
@@ -134,6 +230,7 @@ export function useHitMap(
         try {
           send(readMask(root.current))
         } catch {
+          retire(root.current)
           // Never keep a stale cut-out if the current frame can't be read.
           send([])
         }
@@ -143,6 +240,7 @@ export function useHitMap(
       if (!document.hidden) return sample()
       cancelAnimationFrame(frame)
       frame = 0
+      if (element) retire(element)
       send([])
     }
     sample()
@@ -152,6 +250,10 @@ export function useHitMap(
     document.addEventListener('visibilitychange', visibility)
     return () => {
       live = false
+      if (element) {
+        silhouettes.delete(element)
+        groups.delete(element)
+      }
       cancelAnimationFrame(frame)
       stop?.()
       window.removeEventListener('resize', sample)

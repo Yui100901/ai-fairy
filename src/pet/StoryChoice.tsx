@@ -61,12 +61,19 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
     let stop: (() => void) | undefined
     let timer: number | undefined
     let current: StoryFrame | null = null
+    let opening: { session: number; interrupted: boolean } | undefined
     let running = false
     let queue: Input | undefined
     let answering = false
     let shown = false
     let approached = false
+    const refuse = (ticket: Ticket) => {
+      void api.poll(ticket.session, { ticket, input: { kind: 'refuse' } }).catch(() => {})
+    }
     const submit = (msg: Input, ticket?: Ticket) => {
+      // The first poll has no ticket yet. Remember a brief interruption
+      // until the host supplies the exact reservation we can refuse.
+      if (opening && msg.kind === 'refuse') opening.interrupted = true
       if (!current || (ticket && (ticket.session !== current.ticket.session || ticket.segment !== current.ticket.segment ||
         ticket.round !== current.ticket.round))) return
       if (msg.kind === 'refuse') {
@@ -74,7 +81,7 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
         generation++
         current = null
         window.clearTimeout(timer)
-        void api.poll(ticket.session, { ticket, input: msg }).catch(() => {})
+        refuse(ticket)
         draw(undefined)
         return
       }
@@ -102,9 +109,15 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
           else if (near.current && !approached) { approached = true; action = { kind: 'near' } }
         }
       }
+      const first = opening
       const next = await api!.poll(session, action && current ? { ticket: current.ticket, input: action } : undefined)
         .catch(() => null)
-      if (!live || version !== generation) return
+      if (!live || version !== generation) {
+        // Later polls already had a ticket when the previous round stopped.
+        if (first && next?.ticket.session === session) refuse(next.ticket)
+        return
+      }
+      opening = undefined
       running = false
       if (action?.kind === 'answer' || action?.kind === 'receive') answering = false
       if (next?.ticket.round !== current?.ticket.round) {
@@ -112,12 +125,15 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
         queue = undefined
       }
       current = next
-      if (next && (next.revision !== revision || busy.current || document.hidden)) return submit({ kind: 'refuse' })
+      if (next && (first?.interrupted || next.revision !== revision || busy.current || document.hidden)) {
+        return submit({ kind: 'refuse' })
+      }
       draw(next ?? undefined)
       if (next) timer = window.setTimeout(() => void run(session, version), queue ? 0 : 80)
     }
     void api.watch(session => {
-      if (!live || !Number.isSafeInteger(session) || current?.ticket.session === session) return
+      if (!live || !Number.isSafeInteger(session) || current?.ticket.session === session || opening?.session === session) return
+      opening = { session, interrupted: busy.current || document.hidden }
       current = null
       answering = false
       draw(undefined)
@@ -128,7 +144,7 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
       live = false
       stop?.()
       window.clearTimeout(timer)
-      if (current) void api.poll(current.ticket.session, { ticket: current.ticket, input: { kind: 'refuse' } }).catch(() => {})
+      if (current) refuse(current.ticket)
       input.current = () => {}
       draw(undefined)
     }

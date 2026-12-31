@@ -20,6 +20,7 @@ export type GroupEdit =
   | ({ type: 'scale' } & GroupScale)
 
 export interface Visual {
+  networkStrip?: 'off' | 'hover' | 'always'
   group?: Group
   displayId?: string
   id: PetId
@@ -68,7 +69,7 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'alerts' | 'mode' | 'shortcuts'>> & { groupScale?: GroupScale }
+  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'networkStrip' | 'alerts' | 'mode' | 'shortcuts'>> & { groupScale?: GroupScale }
 export type Recovery = 'defaults' | 'backup'
 
 export interface CreatePet {

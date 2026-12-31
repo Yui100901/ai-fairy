@@ -1,4 +1,3 @@
-.fs-middle.fs-actions { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .as-shell, .as-review {
   display: grid;
   min-height: 0;

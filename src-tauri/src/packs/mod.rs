@@ -38,7 +38,7 @@ use crate::core::Profiles;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use decode::{bytes, child, not_link, MAX_JSON};
 use model::{Asset, Info};
-use playback::{Plan, Strip};
+use playback::Plan;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -361,6 +361,7 @@ pub async fn resolve_pack_action(
     action: String,
     pet_id: Option<crate::core::PetId>,
     source_id: Option<String>,
+    local_pose: Option<String>,
 ) -> Result<Plan, String> {
     let main = access(&window, &pack_id)?;
     let owner = if main {
@@ -370,6 +371,23 @@ pub async fn resolve_pack_action(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let packs = window.state::<Packs>();
+        if !main && source_id.as_deref().is_none_or(|s| s == "builtin") {
+            if let (Some(pet), Some(pose)) = (owner.as_ref(), local_pose.as_deref()) {
+                if let Some(plan) = packs.desktop_pose(&pack_id, pet.as_str(), &action, pose)? {
+                    return Ok(plan);
+                }
+                if matches!(action.as_str(), "idle" | "touched") {
+                    // Preserve the wearer's core mapping, including explicit clears.
+                    return packs.atomic_plan(
+                        &pack_id,
+                        &format!("core:{action}"),
+                        false,
+                        Some(pet.as_str()),
+                        Some("builtin"),
+                    );
+                }
+            }
+        }
         if action.contains(':') {
             return packs.atomic_plan(
                 &pack_id,
@@ -385,18 +403,40 @@ pub async fn resolve_pack_action(
     .map_err(|_| BROKEN)?
 }
 
+async fn png_response(
+    window: WebviewWindow,
+    pack_id: String,
+    catalog_revision: Option<u64>,
+    read: impl FnOnce(&Packs, &str, bool) -> Result<Vec<u8>, String> + Send + 'static,
+) -> Result<tauri::ipc::Response, String> {
+    let main = access(&window, &pack_id)?;
+    let permit = playback::png_slot().await?;
+    let worker = window.clone();
+    let id = pack_id.clone();
+    let data = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        let packs = worker.state::<Packs>();
+        packs.bound_png(&id, main, catalog_revision, || read(&packs, &id, main))
+    })
+    .await
+    .map_err(|_| BROKEN)??;
+    if access(&window, &pack_id)? != main {
+        return Err(BROKEN.into());
+    }
+    Ok(tauri::ipc::Response::new(data))
+}
+
 #[tauri::command]
 pub async fn read_pack_still(
     window: WebviewWindow,
     pack_id: String,
     asset_id: Option<u16>,
-) -> Result<String, String> {
-    let main = access(&window, &pack_id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        window.state::<Packs>().still(&pack_id, asset_id, main)
+    catalog_revision: Option<u64>,
+) -> Result<tauri::ipc::Response, String> {
+    png_response(window, pack_id, catalog_revision, move |packs, id, main| {
+        packs.still(id, asset_id, main)
     })
     .await
-    .map_err(|_| BROKEN)?
 }
 
 #[tauri::command]
@@ -405,15 +445,12 @@ pub async fn read_pack_strip(
     pack_id: String,
     asset_id: u16,
     index: u32,
-) -> Result<Strip, String> {
-    let main = access(&window, &pack_id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        window
-            .state::<Packs>()
-            .strip(&pack_id, asset_id, index, main)
+    catalog_revision: Option<u64>,
+) -> Result<tauri::ipc::Response, String> {
+    png_response(window, pack_id, catalog_revision, move |packs, id, main| {
+        Ok(packs.strip(id, asset_id, index, main)?.packet())
     })
     .await
-    .map_err(|_| BROKEN)?
 }
 
 #[tauri::command]

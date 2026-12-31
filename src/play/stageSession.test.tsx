@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from '../appearance/pngFixture'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import library from '../../schemas/ai-fairy-actions-v1.paper.json'
@@ -66,7 +67,7 @@ function scene() {
 let opens: ReturnType<typeof scene>[]
 let closes: ReturnType<typeof vi.fn>[]
 const active: ReturnType<typeof startStage>[] = []
-const sheet = () => ({ png: 'AA==', frames: 4 })
+const sheet = () => testPng('a', 4)
 const settle = async () => { await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(0) }
 const read = async (name: string) => {
   if (name === 'read_pack_strip') return sheet()

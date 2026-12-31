@@ -43,10 +43,14 @@ async fn read<T: Send + 'static>(
         }
     }
     let content = window.state::<Media>().content()?;
-    let data = tauri::async_runtime::spawn_blocking(move || f(&content))
+    let pinned = Arc::clone(&content);
+    let data = tauri::async_runtime::spawn_blocking(move || f(&pinned))
         .await
         .map_err(|_| DENIED)??;
     owner(&window)?.require(Role::Pet)?;
+    if !Arc::ptr_eq(&content, &window.state::<Media>().content()?) {
+        return Err(DENIED.into());
+    }
     Ok(data)
 }
 
@@ -60,10 +64,18 @@ pub async fn resolve_pack_action(
     window: WebviewWindow,
     pack_id: String,
     action: String,
+    pet_id: Option<String>,
     source_id: Option<String>,
+    local_pose: Option<String>,
 ) -> Read<Value> {
     read(window, false, move |c| {
-        c.plan(&pack_id, &action, source_id.as_deref())
+        c.window_plan(
+            &pack_id,
+            &action,
+            pet_id.as_deref(),
+            source_id.as_deref(),
+            local_pose.as_deref(),
+        )
     })
     .await
 }
@@ -73,8 +85,16 @@ pub async fn read_pack_still(
     window: WebviewWindow,
     pack_id: String,
     asset_id: Option<u16>,
-) -> Read<String> {
-    read(window, false, move |c| c.still(&pack_id, asset_id)).await
+    catalog_revision: Option<u64>,
+) -> Read<Response> {
+    owner(&window)?.require(Role::Pet)?;
+    let permit = ai_fairy::recipient::png_slot().await?;
+    read(window, false, move |c| {
+        let _permit = permit;
+        c.still(&pack_id, asset_id, catalog_revision)
+            .map(Response::new)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -83,8 +103,16 @@ pub async fn read_pack_strip(
     pack_id: String,
     asset_id: u16,
     index: u32,
-) -> Read<Value> {
-    read(window, false, move |c| c.strip(&pack_id, asset_id, index)).await
+    catalog_revision: Option<u64>,
+) -> Read<Response> {
+    owner(&window)?.require(Role::Pet)?;
+    let permit = ai_fairy::recipient::png_slot().await?;
+    read(window, false, move |c| {
+        let _permit = permit;
+        c.strip(&pack_id, asset_id, index, catalog_revision)
+            .map(Response::new)
+    })
+    .await
 }
 
 #[tauri::command]

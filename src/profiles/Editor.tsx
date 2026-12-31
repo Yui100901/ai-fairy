@@ -183,7 +183,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
       patch.dshBalance = false
     }
     const normalized = { ...draft, name: draft.name.trim(), voice: draft.voice.trim() }
-    for (const key of ['name', 'appearance', 'packId', 'voice', 'alerts', 'app', 'runtime', 'mode'] as const) {
+    for (const key of ['name', 'appearance', 'packId', 'voice', 'networkStrip', 'alerts', 'app', 'runtime', 'mode'] as const) {
       if (normalized[key] !== original[key]) Object.assign(patch, { [key]: normalized[key] })
     }
     if (JSON.stringify(draft.modelSettings ?? null) !== JSON.stringify(original.modelSettings ?? null)) {

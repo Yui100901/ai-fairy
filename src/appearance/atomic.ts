@@ -1,6 +1,6 @@
 import { modelRange, type ModelCut, type ModelInfo, type ModelSample } from './model3d'
 import { sampleModelClip } from './modelTimeline'
-import { hitThreshold, type RenderFrame } from './frame'
+import { frameAlpha, type RenderFrame } from './frame'
 import type { Candidate, Plan } from './pack'
 import { createStripTimeline, sampleStrip } from './stripTimeline'
 
@@ -93,21 +93,7 @@ type Bounds = RenderFrame['rect']
 
 // Markers use the visible content box, independent of letterboxing or padding.
 export function contentBounds(frame: RenderFrame): Bounds | undefined {
-  const mask = frame.mask?.()
-  if (!mask) return
-  const { width, height, data } = mask
-  let left = width, right = -1, top = height, bottom = -1
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if ((data[4 * (y * width + x) + 3] ?? 0) < hitThreshold) continue
-      left = Math.min(x, left)
-      right = Math.max(x, right)
-      top = Math.min(y, top)
-      bottom = Math.max(y, bottom)
-    }
-  }
-  if (right < left || bottom < top) return
-  return { x: left / width, y: top / height, width: (right + 1 - left) / width, height: (bottom + 1 - top) / height }
+  return frameAlpha(frame)?.bounds
 }
 
 export function singleFrameStrip(asset: Candidate) {

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { actionNames, type Action } from '../appearance/actions'
 import { permitted, schedules, type Plan } from '../calendar/clock'
+import { CalendarPanel } from '../calendar/Calendar'
+import { CalendarProgram } from '../calendar/Program'
 import type { Calendar } from '../calendar/runtime'
 import { petLabel, shortId, type Profile } from '../profiles/model'
 import { sourceNames, type SourceId } from '../quota/api'
@@ -9,6 +11,7 @@ import type { Routing } from '../panels/quota/routing'
 import type { Settings } from '../social/model'
 import type { Status } from './client'
 import { modes, standard, type Preferences, type Presentation } from './rules'
+import { MonitorRules, monitorLabel } from './MonitorRules'
 import './settings.css'
 
 const sources = { quota: '额度', calendar: '日历', rest: '周期休息', monitor: '电脑指标' }
@@ -71,8 +74,10 @@ function quotaInfo(pet: Profile, center: Center) {
 function CalendarState({ plan, center }: { plan: Plan; center: Center }) {
   const { open, settings } = center
   const target = [plan.target, plan.partner].filter(Boolean)
-  const through = plan.through && plan.kind === 'delay' ? new Date(Number(plan.through)).toLocaleString() : plan.through
+  const through = plan.through && (plan.kind === 'delay' || plan.kind === 'rest') ? new Date(Number(plan.through)).toLocaleString() : plan.through
   return <span>{schedules[plan.kind]} · {plan.message} · {plan.enabled ? '已启用' : '已停用'}
+    {plan.rest && ' · 每 ' + plan.minutes + ' 分钟'}
+    {plan.enabled && plan.nextAt && ' · 下次 ' + new Date(plan.nextAt).toLocaleString()}
     {plan.partner && ' · 合演 ' + name(plan.partner, center)}
     {plan.enabled && (!permitted(plan, settings) ? ' · 关系授权缺失'
       : target.some(id => !open.includes(id)) ? ' · 目标未出场' : '')}
@@ -93,14 +98,17 @@ export function ReminderOverview({ center, edit }: {
   const [filter, set] = useState({ source: '', target: '', state: '' })
   const rows = center.roster.filter(p => p.enabled && (!filter.target || p.id === filter.target)).flatMap(pet => {
     const quota = quotaInfo(pet, center)
+    const monitors = center.prefs.monitors.filter(row => row.id === pet.id)
     const plans = center.diary.book?.plans.filter(p => p.target === pet.id) ?? []
     const items: (Focus & { enabled: boolean; summary: React.ReactNode })[] = [
       { source: 'quota', enabled: quota.enabled, summary: quota.status },
-      ...plans.map(plan => ({ source: 'calendar' as const, plan: plan.id, enabled: plan.enabled,
+      ...plans.map(plan => ({ source: plan.rest ? 'rest' as const : 'calendar' as const, plan: plan.id, enabled: plan.enabled,
         summary: <CalendarState plan={plan} center={center} /> })),
-      ...(!plans.length ? [{ source: 'calendar' as const, enabled: false, summary: '未安排' }] : []),
-      { source: 'rest', enabled: false, summary: '周期休息尚未接入' },
-      { source: 'monitor', enabled: false, summary: '指标提醒尚未接入' },
+      ...(!plans.some(p => !p.rest) ? [{ source: 'calendar' as const, enabled: false, summary: '未安排' }] : []),
+      ...(!plans.some(p => p.rest) ? [{ source: 'rest' as const, enabled: false, summary: '未安排' }] : []),
+      ...monitors.map(row => ({ source: 'monitor' as const, enabled: row.rule.enabled, plan: row.metric,
+        summary: monitorLabel(row) + (row.by ? ' · 播报者 ' + name(row.by, center) : '') })),
+      ...(!monitors.length ? [{ source: 'monitor' as const, enabled: false, summary: '未设置' }] : []),
     ]
     return items.filter(row => (!filter.source || row.source === filter.source) &&
       (!filter.state || row.enabled === (filter.state === 'on'))).map(row => {
@@ -192,31 +200,10 @@ export function QuotaExpression({ center, pet }: { center: Center; pet: Profile 
   </div>
 }
 
-function CalendarRule({ plan, center }: { plan: Plan; center: Center }) {
-  const [failed, set] = useState(false)
-  function update(patch: Partial<Plan>) {
-    void center.diary.save(plan.id, { ...plan, ...patch }).then(saved => set(!saved))
-  }
-  return <div className="reminder-plan">
-    <CalendarState plan={plan} center={center} />
-    <div className="balance-choices">
-      <label><input type="checkbox" checked={plan.enabled}
-        onChange={e => update({ enabled: e.target.checked })} />启用安排</label>
-      {plan.program ? <span>剧目 · {plan.action}</span> :
-        <label>日历动作<select value={plan.action} onChange={e => update({ action: e.target.value })}>
-          {!Object.hasOwn(actionNames, plan.action) && <option value={plan.action}>{plan.action}</option>}
-          {Object.entries(actionNames).map(([id, title]) => <option value={id} key={id}>{title}</option>)}
-        </select></label>}
-    </div>
-    {failed && <p role="alert">安排有更新或保存失败，请核对后再试。</p>}
-  </div>
-}
-
 export function PetReminders({ center, pet, focus, quota }: {
   center: Center; pet: Profile; focus?: Focus; quota: React.ReactNode
 }) {
   const [kind, choose] = useState<Kind>(focus?.source ?? 'quota')
-  const plans = center.diary.book?.plans.filter(p => p.target === pet.id || p.partner === pet.id) ?? []
   return <section className="reminder-target">
     <div className="balance-choices">
       <label>本只提醒来源<select value={kind} onChange={e => choose(e.target.value as Kind)}>
@@ -224,15 +211,10 @@ export function PetReminders({ center, pet, focus, quota }: {
       </select></label>
     </div>
     {kind === 'quota' && <>{quota}<QuotaExpression center={center} pet={pet} /></>}
-    {kind === 'calendar' && <>
-      <p>安排即时保存。不转交私人内容。完整时间与节目在「提醒设置 → 日历与定时提醒」编辑。</p>
-      {plans.map(p => <details key={p.id} open={p.id === focus?.plan || plans.length === 1}>
-        <summary>{name(p.target, center)} · {p.message}</summary>
-        {p.target === pet.id ? <CalendarRule plan={p} center={center} /> : <CalendarState plan={p} center={center} />}
-      </details>)}
-      {!plans.length && <p>{center.diary.book ? '本只没有日历安排。' : '无法读取本机日历。'}</p>}
-    </>}
-    {kind === 'rest' && <p>周期休息尚未接入。一次性倒计时可在日历中设置。</p>}
-    {kind === 'monitor' && <p>电脑指标提醒尚未接入。此页不会启动采样。</p>}
+    {(kind === 'calendar' || kind === 'rest') && <CalendarPanel key={kind}
+      diary={center.diary} pets={center.roster} settings={center.settings}
+      filter={{ pet: pet.id, source: kind, focus: focus?.plan }}
+      program={(plan, close) => <CalendarProgram plan={plan} pets={center.roster} close={close} />} />}
+    {kind === 'monitor' && <MonitorRules prefs={center.prefs} pet={pet} focus={focus?.plan} />}
   </section>
 }

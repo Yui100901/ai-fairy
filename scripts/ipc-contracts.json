@@ -289,10 +289,10 @@
       "events",
       "legacy"
     ],
-    "output": "订阅编号及规则、读数与送达增量"
+    "output": "订阅编号及额度、资源阈值规则和派发状态，资源原始计数器不经页面"
   },
   "quota_preferences": {
-    "bounds": "单条规则或查询请求，信箱 64 条",
+    "bounds": "单条规则或查询请求，资源规则上限 128，信箱 64 条",
     "caller": "小屋",
     "cancel": "拒绝旧订阅与过期修订",
     "client": "src/reminders/client.ts",
@@ -326,6 +326,31 @@
       "accepted"
     ],
     "output": "无"
+  },
+  "read_pack_still": {
+    "bounds": "PNG ≤ 1 MiB，单帧尺寸 ≤ 384 × 384",
+    "caller": "小屋含已批准预览、绑定角色包的精灵窗或独立版精灵窗",
+    "cancel": "读取后复核窗口、包和可选目录修订，隐藏、换装或销毁丢弃结果并释放位图",
+    "client": "src/appearance/png.ts",
+    "input": [
+      "assetId",
+      "catalogRevision",
+      "packId"
+    ],
+    "output": "原始 PNG，空 assetId 仅允许包封面"
+  },
+  "read_pack_strip": {
+    "bounds": "每帧 ≤ 1 MiB、384 × 384。按索引读取 1 至 6 帧",
+    "caller": "小屋含已批准预览、绑定角色包的精灵窗或独立版精灵窗",
+    "cancel": "读取后复核窗口、包和可选目录修订，隐藏、换装或销毁丢弃结果并释放位图",
+    "client": "src/appearance/png.ts",
+    "input": [
+      "assetId",
+      "catalogRevision",
+      "index",
+      "packId"
+    ],
+    "output": "AFSP v1 小端 12 字节头含版本、实际帧数和 PNG 字节数，随后为 PNG"
   },
   "read_psychology_state": {
     "bounds": "每页最多 20 条，保留最近 100 条",
@@ -387,6 +412,34 @@
       "scope"
     ],
     "output": "清理后的本只成长视图"
+  },
+  "resolve_pack_action": {
+    "bounds": "一次解析一个动作，浮窗限本实例绑定的角色包，局部图仅接受约定姿态或包内可触摸的热区",
+    "caller": "主窗口、精灵浮窗或独立版所属精灵窗口，局部图仅供精灵窗口",
+    "cancel": "未绑定的包拒绝，缺少局部图时沿用原动作映射，播放器换代后丢弃旧结果",
+    "client": "src/appearance/pack.ts",
+    "input": [
+      "action",
+      "localPose",
+      "packId",
+      "petId",
+      "sourceId"
+    ],
+    "output": "原生解析后的播放计划、资源编号和命中区域"
+  },
+  "send_chat": {
+    "bounds": "每个请求一条流，首字立即交付，其余为 16 ms、8 KiB、1024 帧先到者。单个大帧独立交付，回复最多 256 KiB",
+    "caller": "主窗口或具备聊天能力的独立版设置窗口，独立版仅直连",
+    "cancel": "取消、撤权和切换绑定丢弃待发批次，终态最多等待通道 2 秒",
+    "client": "src/panels/chat/bridge.ts",
+    "input": [
+      "omitMemory",
+      "previewId",
+      "request",
+      "stream",
+      "text"
+    ],
+    "output": "有序字符串数组通道，动作帧逐个解析。结束返回批次数 batches 和可空的 fault"
   },
   "set_metric_permissions": {
     "bounds": "校验上次修订，单个写者，不排队",

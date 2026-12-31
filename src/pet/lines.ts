@@ -30,6 +30,9 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   const freeToy = (cue?: WindowCue) => !!cue?.shortcut && available.current?.[cue.member] === '1'
   const landing = useRef<{ eventId: string; mapped: boolean }>(undefined)
   const interaction = useRef<string>(undefined)
+  // Pending body replies share a presentation across all members. A new
+  // hotspot request may be rejected, so only a shown plan retires older IDs.
+  const touch = useRef<{ member: number; eventId: string }[]>(undefined)
   const issued = useRef(new Map<LineStage, number>())
   const serial = useRef(0)
   const count = 1 + (group?.copies.length ?? 0)
@@ -38,6 +41,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     setCue(undefined)
     painted.current = undefined
     landing.current = interaction.current = undefined
+    touch.current = undefined
     issued.current.clear()
     if (!enabled) return
     const channel = env.channel(id, revision)
@@ -46,6 +50,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     const unwatch = env.watch(() => {
       if (!env.visible()) {
         interaction.current = landing.current = undefined
+        touch.current = undefined
         setCue(undefined)
         channel.postMessage({ type: 'stop' })
       }
@@ -54,9 +59,13 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       if (bus.current !== channel) return
       if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current, hardBlocked: silent.current, awake: available.current })
       if (data?.type === 'clear') setCue(undefined)
-      if (data?.type !== 'show' || silent.current || !env.visible() ||
+      if (data?.type !== 'show' || silent.current || !env.visible()) return
+      const pending = touch.current
+      const index = pending?.findIndex(p => p.member === data.member && p.eventId === data.interactionId) ?? -1
+      if (
         (data.interactionId !== undefined
-          ? data.interactionId !== interaction.current || data.textOnly !== true : paused.current && !freeToy(data)) ||
+          ? (pending ? index < 0 : data.interactionId !== interaction.current) || data.textOnly !== true
+          : paused.current && !freeToy(data)) ||
         typeof data.action !== 'string' ||
         (data.shortcut !== undefined && !validToy(data.shortcut,data.action)) ||
         (data.prop !== undefined && (!data.sourceId || !validProp(data.prop))) ||
@@ -71,6 +80,11 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
         // seconds. Keep its text and speech but never replay its pose later.
         if (!landing.current || data.landingEventId !== landing.current.eventId) return
         if (landing.current.mapped) return setCue({ ...data, action: 'idle', textOnly: true })
+      }
+      // Once shown, the same or any earlier reply must not replace it.
+      if (pending && index >= 0) {
+        pending.splice(0, index + 1)
+        interaction.current = data.interactionId
       }
       setCue(data)
     }
@@ -88,6 +102,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     silent.current = hardBlocked
     if (hardBlocked) {
       interaction.current = landing.current = undefined
+      touch.current = undefined
       setCue(undefined)
     } else if (blocked) setCue(previous => previous?.interactionId || freeToy(previous) ? previous : undefined)
     bus.current?.postMessage({ type: 'state', blocked, hardBlocked, awake })
@@ -104,7 +119,19 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     issued.current.set(stage, round)
     landing.current = undefined
     const at = env.now(), eventId = newId()
-    interaction.current = eventId
+    if (stage === 'body' && hotspot) {
+      // Retire the initial or last shown interaction on unmount, even if
+      // another pointer input was rejected without a reply.
+      if (!touch.current) {
+        touch.current = []
+        interaction.current = eventId
+      }
+      touch.current.push({ member, eventId })
+      if (touch.current.length > 32) touch.current.shift() // Same bound as the native ticket pool.
+    } else {
+      touch.current = undefined
+      interaction.current = eventId
+    }
     bus.current.postMessage({ type: 'interaction', stage, round, hotspot, member, eventId, at, expires: at + 1200 })
     return eventId
   }, [env])
@@ -115,6 +142,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     else if (active.current && active.current === interaction.current) {
       bus.current?.postMessage({ type: 'retire', eventId: active.current })
       interaction.current = active.current = undefined
+      touch.current = undefined
       setCue(previous => previous?.interactionId ? undefined : previous)
     }
   }, [detail, phase?.stage, phase?.round, id, revision, count, enabled])
@@ -124,7 +152,10 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       detail('body', ++serial.current, hotspot, member)
       return
     }
-    interaction.current = undefined
+    if (kind !== 'head' || !hotspot) {
+      interaction.current = undefined
+      touch.current = undefined
+    }
     const scene = kind === 'dizzy' ? 'land' : kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
     // If the event is cooling down, the host keeps the previous
     // presentation. Only clear it when the scheduler actually interrupts.

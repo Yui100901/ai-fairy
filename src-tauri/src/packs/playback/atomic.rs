@@ -121,6 +121,74 @@ fn supported_contacts(id: &str, markers: &[Contact]) -> bool {
 }
 
 impl Info {
+    // Optional drawings only. Never execute a shortcut, rule, composite or
+    // marker as an event. The ordinary pose remains the fallback.
+    fn local_pose(&self, request: &str, pose: &str) -> Option<Plan> {
+        if self.model.is_some() {
+            return None;
+        }
+        let pack = self.action_pack.as_ref()?;
+        let library = pack.library.as_ref()?;
+        let slot = match (request, pose) {
+            ("interaction:goodnight", "goodnight-left" | "goodnight-right")
+            | ("interaction:ledge-sit", "bar-seat")
+            | ("interaction:collision", "bar-bump")
+            | ("touched", "bar-tap-left" | "bar-tap-right")
+            | ("idle", "bar-leave") => pose,
+            ("idle" | "touched", _) => {
+                let id = pose.strip_prefix("touch:")?;
+                if !self
+                    .hotspots
+                    .iter()
+                    .any(|spot| spot.id == id && spot.accepts.iter().any(|a| a == "touch"))
+                {
+                    return None;
+                }
+                match id {
+                    "chest" => "tickle",
+                    "bag" => "pouch-touch",
+                    "tail" => "tail-touch",
+                    _ => id,
+                }
+            }
+            _ => return None,
+        };
+        let key = format!("{}:{slot}", library.id);
+        let atom = library.atoms.iter().find(|a| a.id == key)?;
+        if atom.required_slots != Some(1)
+            || atom.capabilities != ["body"]
+            || !atom.entries.iter().any(|e| e == "shortcut")
+            || library.hidden.contains(&key)
+            || atom.duration_ms > 2_000
+            || !pack.bindings.contains_key(&key)
+        {
+            return None;
+        }
+        let mut plan = self.atomic(&key, None, |_| Ok([None, None])).ok()?;
+        if plan.resolved_action != key
+            || plan.candidates.is_empty()
+            || plan
+                .candidates
+                .iter()
+                .any(|c| c.has_audio || !matches!(c.kind, "still" | "strip"))
+        {
+            return None;
+        }
+        // A seat remains at rest for the lifetime of its support. One-shot
+        // drawings never repeat on a timer. Do not borrow the base hotspots.
+        for cut in plan.candidates.iter_mut().filter_map(|c| c.cut.as_mut()) {
+            cut.mode = if pose == "bar-seat" { "hold" } else { "once" }.into();
+        }
+        if pose.starts_with("touch:") {
+            // A follow-up tap can only hit a zone drawn on the reaction itself.
+            plan.hotspots.retain(|spot| spot.action == key);
+        } else {
+            plan.requested_action = Some(request.into());
+            plan.hotspots.clear();
+        }
+        Some(plan)
+    }
+
     fn model_slot(
         &self,
         id: &str,
@@ -322,6 +390,40 @@ impl Plan {
 }
 
 impl Packs {
+    pub(in crate::packs) fn desktop_pose(
+        &self,
+        pack_id: &str,
+        pet: &str,
+        request: &str,
+        pose: &str,
+    ) -> Result<Option<Plan>, String> {
+        self.read(pack_id, false, |info, _| {
+            let Some(mut plan) = info.local_pose(request, pose) else {
+                return Ok(None);
+            };
+            let shelf = self.shelf()?;
+            let base = if request.contains(':') {
+                request.to_owned()
+            } else {
+                format!("core:{request}")
+            };
+            // A user mapping, including an explicitly cleared layer, wins.
+            if [("builtin", &base), (pack_id, &plan.resolved_action)]
+                .iter()
+                .any(|(source, id)| {
+                    shelf
+                        .layers_for(Some(source), pet, pack_id, id)
+                        .iter()
+                        .any(Option::is_some)
+                })
+            {
+                return Ok(None);
+            }
+            plan.catalog_revision = Some(shelf.revision());
+            Ok(Some(plan))
+        })
+    }
+
     pub(in crate::packs) fn atomic_plan(
         &self,
         pack_id: &str,

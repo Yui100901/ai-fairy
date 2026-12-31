@@ -1,5 +1,4 @@
-import { contentBounds } from '../appearance/atomic'
-import { hitThreshold, type RenderFrame } from '../appearance/frame'
+import { frameAlpha, hitThreshold, type RenderFrame } from '../appearance/frame'
 
 type Side = 'left' | 'right'
 type Clip = { left: number; right: number }
@@ -18,11 +17,9 @@ export function peekGeometry(side: Side, frame?: RenderFrame | null): Layout {
     r.x + r.width <= 1 && r.y + r.height <= 1
   if (!valid(rect)) return { inset: 0 }
 
-  let pixels: ReturnType<NonNullable<RenderFrame['mask']>> | undefined
-  try { pixels = frame.mask?.() } catch { return { inset: 0 } }
-  // Read the source at most once per alignment. Do not retain a pixel
-  // buffer between animation ticks, or consult the previous outfit.
-  const bounds = pixels && contentBounds({ ...frame, mask: () => pixels })
+  let pixels: ReturnType<typeof frameAlpha>
+  try { pixels = frameAlpha(frame) } catch { return { inset: 0 } }
+  const bounds = pixels?.bounds
   const full = { inset: bounds ? right ? 1 - bounds.x - bounds.width : bounds.x : 0 }
   if (!head || !valid(head)) return full
   const x = rect.x + rect.width * head.x
@@ -33,14 +30,14 @@ export function peekGeometry(side: Side, frame?: RenderFrame | null): Layout {
 
   // A valid rectangle in the manifest may belong to a different pose. Do
   // not turn an empty, stale or tiny region into an invisible grab target.
-  const { width, height, data } = pixels
+  const { width, height, alpha } = pixels
   const lastX = Math.min(width, Math.ceil((x + w) * width))
   const lastY = Math.min(height, Math.ceil((y + h) * height))
   let painted = 0
   const minimum = Math.max(1, Math.ceil(w * h * width * height / 32))
   for (let v = Math.floor(y * height); v < lastY && painted < minimum; v++) {
     for (let u = Math.floor(x * width); u < lastX; u++) {
-      if (data[4 * (v * width + u) + 3]! >= hitThreshold) painted++
+      if (alpha[v * width + u]! >= hitThreshold) painted++
     }
   }
   if (painted < minimum) return full

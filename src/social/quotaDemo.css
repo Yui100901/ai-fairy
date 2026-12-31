@@ -28,12 +28,20 @@
   background: radial-gradient(circle at 33% 43%, #304f57 2px, transparent 3px),
     radial-gradient(circle at 67% 43%, #304f57 2px, transparent 3px), #ffce81;
 }
-.quota-sample[data-step="从下撞击"] i { top: 77px; }
-.quota-sample[data-step="擦边"] i { left: calc(50% + 70px); top: 56px; }
-.quota-sample[data-step="轻敲"] span { background: #bef2d6; }
+.quota-sample[data-step="从下撞击"] i { top: 90px; }
+.quota-sample[data-step="擦边"] i { left: min(calc(50% + 69px), 100% - 34px); top: 90px; }
+.quota-sample[data-step="轻敲"] span { animation: quota-flash 550ms steps(1); }
 .quota-sample[data-step="撤销授权"] i { left: 16px; top: 83px; }
+.quota-sample[data-step="悬停"] i { top: 74px; }
+.quota-sample[data-step="悬停"] span { transform: translateY(-16px); }
+@keyframes quota-flash { from { background: #bef2d6; } to { background: white; } }
 @media (prefers-reduced-motion: no-preference) {
-  .quota-sample i { transition: top 230ms ease-in, left 230ms ease-out; }
+  .quota-sample[data-step="落在上面"] i { animation: quota-seat 350ms ease-in; }
   .quota-sample[data-step="从下撞击"] i { animation: quota-bump 420ms ease-out; }
-  @keyframes quota-bump { 0%, 80% { top: 92px; } 50% { top: 77px; } }
+  .quota-sample[data-step="擦边"] i { animation: quota-drop 460ms ease-in; }
+  .quota-sample[data-step="撤销授权"] i { animation: quota-return 320ms ease-out; }
+  @keyframes quota-seat { from { top: 0; } 70% { top: 15px; transform: scaleY(.88); } }
+  @keyframes quota-bump { 50% { top: 77px; } }
+  @keyframes quota-drop { from { top: 0; } }
+  @keyframes quota-return { from { top: 15px; left: calc(50% - 17px); } }
 }

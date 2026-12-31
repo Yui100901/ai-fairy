@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { readMask } from '../pet/hitMap'
 import { setFrame, type RenderFrame } from '../appearance/frame'
 import { defaults } from '../profiles/model'
 import { abilityFor, standard, type Config } from './model'
@@ -800,4 +801,47 @@ it('uses existing samples for native peek changes and stops acknowledging them o
   await nextPoll()
   expect(hook.samples()[3].wall).toBeUndefined()
   expect(invoke.mock.calls.map(([name]) => name)).toEqual(['my_life', ...Array(4).fill('life_sample')])
+})
+
+it.each([
+  { mode: 'ready', interval: 32, total: 59 },
+  { mode: 'tracking', interval: 85, total: 24 },
+  { mode: 'ordinary', interval: 210, total: 10 },
+])('keeps the $mode feedback interval on an unchanged painted frame', async ({ mode, interval, total }) => {
+  const pixel = new Uint8ClampedArray(128 * 128 * 4).fill(255)
+  const mask = vi.fn(() => ({ width: 128, height: 128, data: pixel }))
+  const at: number[] = [], delays: number[] = []
+  const replies: unknown[] = []
+  const start = Date.now()
+  const hook = await mount(() => ({ ...mine, prefs: { ...standard, gaze: mode === 'tracking', perch: true } }),
+    async () => {
+      const sent = Date.now()
+      at.push(sent - start)
+      await new Promise(resolve => window.setTimeout(resolve, 4))
+      delays.push(Date.now() - sent)
+      const response = { ...empty, now: Date.now() - start, cue: mode === 'ready' ? waiting : null }
+      replies.push(response)
+      return response
+    }, { ...frame, mask })
+  const root = hook.options.root.current!
+  Object.defineProperties(root, { clientWidth: { value: 128 }, clientHeight: { value: 128 } })
+  vi.spyOn(hook.canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 128, 128))
+  const first = readMask(root)
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(readMask(root)).toEqual(first)
+  const samples = hook.samples()
+  const bytes = (list: unknown[]) => list.reduce<number>((n, value) =>
+    n + new TextEncoder().encode(JSON.stringify(value)).byteLength, 0)
+  const measurement = { mode, calls: samples.length, bulkReads: mask.mock.calls.length,
+    sent: bytes(samples.map(sample => ({ sample }))), received: bytes(replies),
+    latency: [Math.min(...delays), Math.max(...delays)] }
+  if (process.env.MEASURE_FEEDBACK) process.stdout.write(JSON.stringify(measurement) + '\n')
+  expect(at).toEqual(Array.from({ length: total }, (_, i) => i * (interval + 4)))
+  expect(measurement.latency).toEqual([4, 4])
+  expect(samples.every(s => s.body && !s.busy)).toBe(true)
+  if (mode === 'ready') expect(samples[1].receipt).toEqual([9, 0, 'ready'])
+  expect(mask).toHaveBeenCalledOnce()
+  hook.unmount()
+  await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+  expect(hook.samples()).toHaveLength(total)
 })

@@ -30,13 +30,17 @@ it('uses independent Tauri channels and keeps the floating-window command free o
   const a = vi.fn()
   const b = vi.fn()
   await desktop!.openChat!()
-  await desktop!.chat!.send(first, '一', a)
-  await desktop!.chat!.send(second, '二', b)
-  const firstStream: Channel<string> = invoke.mock.calls[1]![1].stream
-  const secondStream: Channel<string> = invoke.mock.calls[2]![1].stream
-  secondStream.onmessage('B')
-  firstStream.onmessage('A')
-  expect(a.mock.calls).toEqual([['A']])
+  invoke.mockResolvedValueOnce({ batches: 1, fault: null }).mockResolvedValueOnce({ batches: 1, fault: null })
+  const one = desktop!.chat!.send(first, '一', a)
+  const two = desktop!.chat!.send(second, '二', b)
+  const firstStream: Channel<string[]> = invoke.mock.calls[1]![1].stream
+  const secondStream: Channel<string[]> = invoke.mock.calls[2]![1].stream
+  secondStream.onmessage(['B'])
+  await two
+  firstStream.onmessage(['A', '尾'])
+  await one
+  firstStream.onmessage(['late'])
+  expect(a.mock.calls).toEqual([['A'], ['尾']])
   expect(b.mock.calls).toEqual([['B']])
   await desktop!.chat!.cancel(first)
   await desktop!.chat!.reset(target)

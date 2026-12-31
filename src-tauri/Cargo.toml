@@ -35,7 +35,8 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["alloc", "
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
 tauri = { version = "2.12.1", features = [] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Profiles validate exact equality with a fresh decode before rotating backups.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile = "3"
 getrandom = "0.4"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
