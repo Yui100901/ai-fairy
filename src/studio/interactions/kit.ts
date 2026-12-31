@@ -4,7 +4,7 @@ import type { BindingCandidate } from '../../appearance/catalog'
 import duet from '../../appearance/duetActions.json'
 import { utf8, type Bytes, type Files } from './archive'
 
-export const groups = { edge: '屏边探头', flight: '抛掷与落地', ledge: '窗沿', duet: '双宠交接' }
+export const groups = { edge: '屏边探头', flight: '抛掷与落地', ledge: '窗沿', hold: '提起与悬摆', mood: '连戳与安抚', nap: '打盹与晚安', duet: '双宠交接' }
 export type Group = keyof typeof groups
 export type Slot = Pick<Interaction, 'name' | 'mode' | 'guide' | 'anchor' | 'fps' | 'frames' | 'enter' | 'exit'> & {
   id: string; key: string; group?: Group; fallback: string; side?: 'left' | 'right'; base?: string

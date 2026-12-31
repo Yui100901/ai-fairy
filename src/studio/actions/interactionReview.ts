@@ -6,7 +6,7 @@ import type { Plan } from '../../appearance/pack'
 import type { Profile } from '../../profiles/model'
 import type { MediaList } from './api'
 
-export const modules = { edge: '边缘探头', flight: '抛掷落地', ledge: '窗沿', duo: '双宠交接' }
+export const modules = { edge: '边缘探头', flight: '抛掷落地', ledge: '窗沿', hold: '提起与悬摆', mood: '连戳与安抚', nap: '打盹与晚安', duo: '双宠交接' }
 export type Group = keyof typeof modules
 export type Side = 'left' | 'right'
 export interface Target { key: string; label: string; packId?: string; pet?: Profile }
@@ -90,6 +90,10 @@ export function sequence(group: Group, side: Side, hard: boolean): Step[] {
     return { id, label: atom.name, ms: Math.max(500, atom.durationMs) }
   }
   switch (group) {
+    case 'hold': return ['lift', 'swing', 'shake', 'long', 'release', 'falling', 'land-soft'].map(body)
+    case 'mood': return ['curious', 'weary', 'upset', 'soothed'].map(body)
+    case 'nap': return [body('sleep-enter'), body('sleep-deep'), body('sleep-call'), body('sleep-rise'),
+      { id: 'core:idle', label: '回到待机', ms: 700 }]
     case 'edge': return ['edge-hide', 'edge-peek', 'edge-show', 'edge-hide', 'edge-peek'].map(body)
     case 'flight': return (hard
       ? ['airborne', 'falling', 'collision', 'airborne', 'falling', 'land-hard', 'dizzy']

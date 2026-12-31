@@ -5,10 +5,10 @@ import { builtinLibrary } from './builtinLibrary'
 import { interactionAtoms, interactionFor, interactionId, interactions } from './interactions'
 
 describe('host interaction catalog', () => {
-  it('keeps 14 phases and their explicit directions reachable without adding legacy slots', () => {
-    expect(interactions).toHaveLength(14)
-    expect(new Set(interactions.map(row => row.key)).size).toBe(14)
-    expect(interactionAtoms).toHaveLength(26)
+  it('keeps 30 phases and their explicit directions reachable without adding legacy slots', () => {
+    expect(interactions).toHaveLength(30)
+    expect(new Set(interactions.map(row => row.key)).size).toBe(30)
+    expect(interactionAtoms).toHaveLength(42)
     expect(builtinSnapshot({ tag: '互动', entry: 'demo' }).items.map(a => a.actionId))
       .toEqual(interactionAtoms.map(a => a.id))
     expect(interactionFor('custom:edge-hide')).toBeUndefined()
@@ -37,4 +37,13 @@ describe('host interaction catalog', () => {
     library.atoms.find(a => a.id === 'interaction:edge-peek')!.fallback = 'interaction:edge-peek-left'
     expect(validateActionLibrary(library).ok).toBe(false)
   })
+})
+
+it('rehearses held, soothed and waking sequences with real catalog references', async () => {
+  const { sequence } = await import('../studio/actions/interactionReview')
+  for (const [group, last] of [['hold', 'interaction:land-soft'], ['mood', 'interaction:soothed'], ['nap', 'core:idle']] as const) {
+    const steps = sequence(group, 'left', false)
+    expect(steps.at(-1)?.id).toBe(last)
+    for (const step of steps) expect(builtinLibrary.atoms.some(a => a.id === step.id)).toBe(true)
+  }
 })
