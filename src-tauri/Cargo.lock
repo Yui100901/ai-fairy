@@ -73,6 +73,8 @@ dependencies = [
  "libc",
  "libloading",
  "notify",
+ "objc2-core-foundation",
+ "objc2-io-kit",
  "plist",
  "png",
  "reqwest",

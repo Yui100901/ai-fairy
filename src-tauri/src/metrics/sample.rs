@@ -185,9 +185,9 @@ pub(super) enum Raw {
         total: u64,
     },
     Network(Counters),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     Gpu(u64),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     Vram {
         used: u64,
         total: u64,
@@ -224,7 +224,7 @@ impl Baseline {
                     available as f64,
                 ));
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             Raw::Gpu(busy) => {
                 return if busy <= 100 {
                     Ok((busy as f64, 0.))
@@ -232,7 +232,7 @@ impl Baseline {
                     Err(Status::Missing)
                 }
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             Raw::Vram { used, total } => {
                 if total == 0 {
                     return Err(Status::Unsupported);

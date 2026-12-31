@@ -380,7 +380,6 @@ async fn channel_delivery_releases_book_and_retires_failed_sinks() {
     assert!(book.clients.is_empty() && book.dirty.is_empty() && !book.draining);
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test(start_paused = true)]
 async fn extensions_share_one_reader_per_counter_and_device_failures_do_not_stop_memory() {
     let dir = tempfile::tempdir().unwrap();
@@ -488,4 +487,24 @@ impl Hub {
         let state = self.book();
         (state.clients.len(), state.runners.len())
     }
+}
+
+#[test]
+fn instant_graphics_readings_distinguish_zero_from_bad_percentages_and_limits() {
+    let mut baseline = Baseline::default();
+    for (value, expected) in [
+        (0, Ok((0., 0.))),
+        (100, Ok((100., 0.))),
+        (101, Err(Status::Missing)),
+    ] {
+        assert_eq!(
+            baseline.update(Kind::Gpu, Ok(Raw::Gpu(value)), 0, 0),
+            expected
+        );
+    }
+    let mut vram = |used, total| baseline.update(Kind::Vram, Ok(Raw::Vram { used, total }), 0, 0);
+    assert_eq!(vram(0, 100), Ok((0., 0.)));
+    assert_eq!(vram(1, 0), Err(Status::Unsupported));
+    assert_eq!(vram(101, 100), Err(Status::Missing));
+    assert_eq!(vram(0, u64::MAX), Err(Status::Missing));
 }
