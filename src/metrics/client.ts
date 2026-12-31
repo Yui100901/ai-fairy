@@ -1,5 +1,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
+import { metricDisplay, type Readings } from './display'
+export { currentValue } from './display'
 
 export const extensions = { gpu: 'GPU 使用率', vram: '本地显存已用', diskBusy: '物理磁盘繁忙度' }
 export type Extension = keyof typeof extensions
@@ -26,26 +28,18 @@ export interface Permissions extends Partial<Record<Extension, string | null>> {
 }
 
 export interface Reading {
+  grantRevision?: number
   metric: Metric
   scope: string
   unit: '%' | 'B' | 'B/s'
   sampledAt: number
   expiresAt: number
   status: 'ready' | 'warming' | 'offline' | 'missing' | 'denied' | 'unsupported' |
-    'timeout' | 'disabled' | 'expired'
+    'timeout' | 'disabled' | 'expired' | 'clock'
   value?: number
   usedBytes?: number
   totalBytes?: number
   reason?: string
-}
-
-type Readings = Partial<Record<Metric, Reading>>
-
-/** Downstream consumers must check freshness at decision time too. WebView
- * timers can be suspended when the house is hidden or the machine sleeps. */
-export function currentValue(reading: Reading | undefined, now = Date.now()) {
-  return reading?.status === 'ready' && reading.sampledAt <= now && now < reading.expiresAt &&
-    Number.isFinite(reading.value) ? reading.value : undefined
 }
 
 function missing(metric: Metric, now: number): Reading {
@@ -62,36 +56,37 @@ export function useMetrics(requested: readonly Metric[]): Readings {
   const key = [...new Set(requested)].sort().join(',')
   const [snapshot, set] = useState<{ key: string; readings: Readings }>()
   useEffect(() => {
-    if (!key) { set(undefined); return }
+    set(undefined)
+    if (!key) return
     const metrics = key.split(',') as Metric[]
-    let readings: Readings = {}
+    const display = metricDisplay(metrics)
     let timer: ReturnType<typeof setTimeout> | undefined
     let active = true
     let id: number | undefined
     function refresh(incoming: Reading[] = []) {
       if (!active) return
       clearTimeout(timer)
-      const next = { ...readings }
-      for (const item of incoming) next[item.metric] = item
       const now = Date.now()
-      let deadline = Infinity
-      for (const item of Object.values(next)) {
-        if (item.status !== 'ready') continue
-        if (currentValue(item, now) === undefined) {
-          const { value: _, usedBytes: _used, totalBytes: _total, ...rest } = item
-          next[item.metric] = { ...rest, status: 'expired', reason: '读数已过期' }
-        } else deadline = Math.min(deadline, item.expiresAt)
-      }
+      const { readings, deadline } = display(incoming, now)
       if (Number.isFinite(deadline)) timer = setTimeout(refresh, deadline - now)
-      readings = next
       set({ key, readings })
     }
 
-    function unavailable() { refresh(metrics.map(m => missing(m, Date.now()))) }
+    function unavailable() {
+      if (!active) return
+      close()
+      const now = Date.now()
+      set({ key, readings: Object.fromEntries(metrics.map(m => [m, missing(m, now)])) })
+    }
     function unwatch(watchId: number) {
       void invoke('unwatch_metrics', { watchId }).catch(() => {})
     }
     function wake() { refresh() }
+    function hide(event: PageTransitionEvent) {
+      if (event.persisted) return
+      close()
+      set(undefined)
+    }
     function close() {
       if (!active) return
       active = false
@@ -99,12 +94,12 @@ export function useMetrics(requested: readonly Metric[]): Readings {
       if (id !== undefined) unwatch(id)
       document.removeEventListener('visibilitychange', wake)
       window.removeEventListener('pageshow', wake)
-      window.removeEventListener('pagehide', close)
+      window.removeEventListener('pagehide', hide)
     }
     if (!isTauri()) { unavailable(); return close }
     document.addEventListener('visibilitychange', wake)
     window.addEventListener('pageshow', wake)
-    window.addEventListener('pagehide', close)
+    window.addEventListener('pagehide', hide)
     const events = new Channel<Reading[]>(refresh)
     void invoke<number>('watch_metrics', { metrics, events }).then(watchId => {
       if (active) id = watchId
