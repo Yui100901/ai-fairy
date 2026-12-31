@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { demoElapsed } from '../src/appearance/demoTime'
 import { useScorePlayback } from '../src/play/desktopScore'
 import { useDesktopSession, type DemoFrame } from '../src/play/desktopDemo'
 import type { Score } from '../src/play/score'
@@ -337,7 +338,15 @@ function heldSteps(lag: number, omit = false) {
     hook.rerender({ ms, round })
     at = ms
   }
-  for (const ms of [800, 1700, 3300, 4360, 5350, 5509]) tick(ms)
+  tick(450)
+  const preparation = sends.find(s => s.pet === 'antigravity' && s.cue === 'show')!.frame!
+  expect(preparation.paused).toBe(false)
+  expect(demoElapsed(preparation.time!)).toBe(0)
+  tick(800)
+  tick(1250)
+  const playing = sends.find(s => s.frame?.beat === 'b')!.frame!
+  expect(demoElapsed(playing.time!)).toBe(450)
+  for (const ms of [1700, 3300, 4360, 5350, 5509]) tick(ms)
   return { tick, peer, sends: () => sends.filter(s => s.pet === 'antigravity'),
     status: () => hook.result.current.antigravity }
 }
