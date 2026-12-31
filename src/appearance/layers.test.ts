@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from './pngFixture'
 import { afterEach, expect, it, vi } from 'vitest'
 import { canvasFrame, type RenderFrame } from './frame'
 import { inverse, poseLayers, project, swing, validLayers, type Rig } from './layers'
@@ -100,7 +101,7 @@ function mockCanvas() {
   const context = { clearRect: vi.fn(), drawImage: draw, setTransform: transform, save: vi.fn(), restore: vi.fn(),
     getImageData: () => ({ width: 2, height: 2, data: new Uint8ClampedArray(16).fill(255) }) } as unknown as CanvasRenderingContext2D
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
-  invoke.mockImplementation(async (_, { assetId }) => btoa(String(assetId)))
+  invoke.mockImplementation(async (_, { assetId }) => testPng(String(assetId)))
   let index = 0
   vi.stubGlobal('createImageBitmap', async () => ({ width: 2, height: 2, close, id: [3, 2, 7, 8, 1][index++] }))
   function player() {
@@ -152,7 +153,7 @@ it('keeps the flat tilted surface after failed decodes and never commits retired
   a.display.commit(a.frame, input, 'pack')
   a.display.invalidate()
   await vi.advanceTimersByTimeAsync(60)
-  expect(close).toHaveBeenCalledTimes(9)
+  expect(close).toHaveBeenCalledTimes(4) // superseded before decoding
   expect(a.publish).not.toHaveBeenCalled()
 })
 
@@ -193,8 +194,8 @@ it('re-grabs another visible part only within its current action and absolute fr
         cut: { firstFrame: 2, lastFrame: 3, mode: 'hold', markers: [] },
       }],
     }
-    if (command === 'read_pack_strip') return { png: btoa('sheet'), frames: 2 }
-    if (command === 'read_pack_still') return btoa(String(assetId))
+    if (command === 'read_pack_strip') return testPng('sheet', 2)
+    if (command === 'read_pack_still') return testPng(String(assetId))
     throw Error(command)
   })
   let shown: RenderFrame | undefined
@@ -225,4 +226,19 @@ it('re-grabs another visible part only within its current action and absolute fr
     expect(hit(.18, .4)).toBeUndefined() // an idle fallback cannot advertise the idle grip
     expect(hit(.82, .4)).toBeUndefined()
   } finally { player.dispose() }
+})
+
+it('never reuses textures from a different catalog generation in the same lift', async () => {
+  const { close, player } = mockCanvas()
+  const a = player()
+  for (const catalogRevision of [4, 5]) {
+    a.display.commit({ ...a.frame, flat: { layers: rig, catalogRevision } }, input, 'pack')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(invoke.mock.lastCall![1].catalogRevision).toBe(catalogRevision)
+  }
+  expect(invoke).toHaveBeenCalledTimes(10)
+  expect(close).toHaveBeenCalledTimes(5)
+  a.display.invalidate()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(close).toHaveBeenCalledTimes(10)
 })
