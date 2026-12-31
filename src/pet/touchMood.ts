@@ -84,7 +84,12 @@ export function useTouchMood(identity: string, enabled: boolean, busy: boolean,
     const prior = previous.current
     previous.current = next
     set(next)
-    if (!next?.mood) return false
+    if (!next?.mood) {
+      // A new round can start before the previous settling pose has expired.
+      window.clearTimeout(timer.current)
+      show(undefined)
+      return false
+    }
     if (prior?.round === next.round && prior.mood === next.mood) return true
     window.clearTimeout(timer.current)
     show(next.mood)
