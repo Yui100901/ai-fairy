@@ -31,6 +31,8 @@ export function paintFrame(canvas: HTMLCanvasElement, edge: number, bitmap: Imag
 export interface VisualInput {
   instanceId?: PetId
   ownerRevision?: number
+  /** Opt in only for a local throw. A work ID must never be used as the pet's asset authorization. */
+  tossOwner?: string
   sourceId?: string
   localPose?: string
   onPoseEnd?: () => void
@@ -266,6 +268,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       // live player. They do revoke any outstanding load or pixel handoff.
       const ownerChanged = input?.ownerRevision !== next.ownerRevision
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
+        || next.tossOwner !== input.tossOwner
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
         || (ownerChanged && !active?.ready)
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
@@ -290,10 +293,11 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const canUpdate = !resourceChanged && !retryModel && !newRound && !(atomicChange && actionChanged) && input?.candidate === next.candidate && input?.plan === next.plan
         && input?.track === next.track && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
       const gazeChanged = next.gaze?.x !== input?.gaze?.x || next.gaze?.y !== input?.gaze?.y
-      // Only an ordinary action handoff within the same desktop owner and
-      // authorization may keep pixels. Never retain a preview or fallback
-      // across a resource, source, quality, viewport or presentation change.
-      const handoff = !!(input && next.instanceId && next.packId && sameOwner && active?.kind === 'pack'
+      // A local throw can bridge consecutive phases of a single run. Other
+      // previews, new throws and changes of owner still erase immediately.
+      const sameThrow = next.purpose === 'preview' && !!next.tossOwner && next.round !== undefined
+        && next.round === input?.round && !viewport.reduced
+      const handoff = !!(input && (sameThrow || (next.instanceId && sameOwner)) && next.packId && active?.kind === 'pack'
         && !resourceChanged && !ownerChanged && !presentationChanged && (actionChanged || input.pose !== next.pose)
         && input.appearance === next.appearance && (input.sourceId ?? 'builtin') === (next.sourceId ?? 'builtin')
         && input.modelSettings === next.modelSettings && input.modelSample === next.modelSample

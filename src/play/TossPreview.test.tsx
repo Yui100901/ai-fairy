@@ -3,8 +3,9 @@ import { testPng } from '../appearance/pngFixture'
 import type { ComponentProps, ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { getFrame } from '../appearance/frame'
+import { getFrame, paintGeneration } from '../appearance/frame'
 import { defaults } from '../profiles/model'
+import { defaultDialogue, type Work } from '../studio/model'
 import { ActionDemo } from './ActionDemo'
 import { TossPreview } from './TossPreview'
 
@@ -64,6 +65,143 @@ afterEach(() => {
   vi.restoreAllMocks()
   invoke.mockReset()
 })
+
+// Recreate the gap measured by the Windows preview probe. A WebView erases
+// its canvas even when assigning the same width. jsdom does not model pixels.
+function watchPicture() {
+  const canvas = document.querySelector('canvas')!
+  const ctx = canvas.getContext('2d')!
+  const erase = vi.spyOn(canvas, 'width', 'set')
+  const clear = vi.spyOn(ctx, 'clearRect')
+  const draw = vi.spyOn(ctx, 'drawImage')
+  const first = getFrame(canvas)!
+  expect(paintGeneration(first)).toBeDefined()
+  function held() {
+    expect(erase).not.toHaveBeenCalled()
+    expect(clear).not.toHaveBeenCalled()
+    expect(draw).not.toHaveBeenCalled()
+    expect(getFrame(canvas)).toBeNull()
+    expect(paintGeneration(first)).toBeUndefined()
+    expect(canvas.dataset.aspect).toBeUndefined()
+    expect(screen.queryByText(/静态图|精灵图/)).toBeNull()
+  }
+  return { canvas, held, erase, draw }
+}
+
+const work: Work = { id: 'draft', name: '试抛', appearance: 'codex', scale: 1, packId: pet.packId,
+  shortcuts: [], dialogue: defaultDialogue() }
+
+it.each([pet, work])('keeps the last picture while $id waits 126 ms for a soft landing', async owner => {
+  const native = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (cmd, kwargs) => {
+    if (cmd === 'rehearse_toss') return {
+      ...snapshot(kwargs.request.requestId, 'bounce', 0), ms: 130,
+      points: [[0, 0, 20], [130, 0, 0]], stages: [[0, 'falling'], [130, 'land-soft']],
+    }
+    if (kwargs.action === 'interaction:land-soft') await new Promise(resolve => setTimeout(resolve, 126))
+    return native(cmd, kwargs)
+  })
+  render(<TossPreview pet={owner} />)
+  await start()
+  await tick(110)
+  const sample = watchPicture()
+  expect(current()?.request).toBe('interaction:falling')
+  await tick(40)
+  expect(screen.getByText(/轻轻落地 · 轨迹时长 130/)).toBeTruthy()
+  sample.held()
+  await tick(125)
+  sample.held()
+  await tick(10)
+  expect(current()?.request).toBe('interaction:land-soft')
+  expect(screen.getByText('轻落地 · 静态图')).toBeTruthy()
+  expect(sample.draw).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === 'resolve_pack_action')
+    .map(([, args]) => args.petId)).toEqual('generation' in owner ? [owner.id, owner.id] : [undefined, undefined])
+})
+
+it.each([false, true])('ignores superseded loads with a delayed collision = %s', async lateCollision => {
+  const native = invoke.getMockImplementation()!
+  let delayed = false
+  invoke.mockImplementation(async (cmd, kwargs) => {
+    if (cmd === 'rehearse_toss') return {
+      ...snapshot(kwargs.request.requestId), ms: 1150,
+      points: [[0, 0, 340], [720, 550, 200], [1150, 400, 0]],
+      stages: [[0, 'falling'], [720, 'collision'], [820, 'airborne'], [940, 'falling'], [1150, 'land-hard']],
+    }
+    if (delayed && cmd === 'resolve_pack_action') {
+      const fallingDelay = lateCollision ? 130 : 100
+      await new Promise(resolve => setTimeout(resolve, kwargs.action === 'interaction:falling' ? fallingDelay : 260))
+    }
+    return native(cmd, kwargs)
+  })
+  render(<TossPreview pet={pet} />)
+  await start()
+  // The two captures had a 217 ms gap after collision, and a 350 ms
+  // gap when even the collision asset arrived after the next action.
+  await tick(lateCollision ? 680 : 740)
+  expect(current()?.request).toBe(lateCollision ? 'interaction:falling' : 'interaction:collision')
+  const sample = watchPicture()
+  delayed = true
+  if (lateCollision) {
+    await tick(60)
+    sample.held()
+  }
+  await tick(100)
+  sample.held()
+  await tick(120)
+  expect(requests().slice(-2)).toEqual(['interaction:airborne', 'interaction:falling'])
+  await tick(lateCollision ? 129 : 97)
+  sample.held()
+  await tick(55)
+  expect(sample.draw).toHaveBeenCalledOnce()
+  expect(current()?.request).toBe('interaction:falling')
+  expect(screen.queryByText(/腾空/)).toBeNull()
+})
+
+it.each(['stop', 'hide', 'collapse', 'outfit', 'profile', 'restart'])(
+  'revokes pixels and pending action receipts on %s', async mode => {
+    const native = invoke.getMockImplementation()!
+    let finish!: () => void
+    invoke.mockImplementation(async (cmd, kwargs) => {
+      if (kwargs.action === 'interaction:falling') await new Promise<void>(resolve => { finish = resolve })
+      return native(cmd, kwargs)
+    })
+    const display = (owner: typeof pet) => <details open><summary>重力与抛掷预设</summary>
+      <TossPreview pet={owner} />
+    </details>
+    const view = render(display(pet))
+    await start()
+    await tick(80)
+    const sample = watchPicture()
+    await tick(110)
+    sample.held()
+    switch (mode) {
+      case 'stop': fireEvent.click(screen.getByText('停止试抛')); break
+      case 'hide':
+        vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+        fireEvent(document, new Event('visibilitychange'))
+        break
+      case 'collapse': {
+        const panel = view.container.querySelector('details')!
+        panel.open = false
+        fireEvent(panel, new Event('toggle'))
+        break
+      }
+      case 'outfit': view.rerender(display({ ...pet, packId: 'new' })); break
+      case 'profile': view.rerender(display({ ...pet, revision: pet.revision + 1 })); break
+      case 'restart': await start(); break
+    }
+    expect(sample.erase).toHaveBeenCalledOnce()
+    expect(sample.canvas.isConnected).toBe(false)
+    const draws = sample.draw.mock.calls.length
+    await act(async () => finish())
+    await tick(40)
+    expect(sample.draw).toHaveBeenCalledTimes(draws)
+    expect(getFrame(sample.canvas)).toBeNull()
+    if (mode === 'restart') expect(current()?.request).toBe('interaction:airborne')
+    else expect(view.container.querySelector('canvas')).toBeNull()
+  },
+)
 
 it('uses actual direction, collision, final impact and one hard-landing follow-up', async () => {
   const end = 1070
