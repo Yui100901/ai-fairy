@@ -17,7 +17,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Sample {
     revision: u64,
+    night: Option<super::goodnight::Signal>,
     body: Option<[f64; 4]>,
+    quota_body: Option<[f64; 4]>,
     anchor: Option<[f64; 2]>,
     touch: u64,
     busy: bool,
@@ -44,6 +46,10 @@ fn terrain_allowed(prefs: &super::Preferences, single: bool, reduced: bool, wind
 pub(crate) struct Reply {
     now: u64,
     cue: Option<Cue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goodnight: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quota: Option<&'static str>,
     pointer: Option<[f64; 2]>,
     walking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -207,7 +213,10 @@ impl State {
     }
 
     fn walk(&mut self, member: &Member, now: u64) -> Option<Travel> {
-        if !member.mobile || self.config.mode == Mode::Off || !self.config.prefs(&member.id).wander
+        if !member.mobile
+            || self.night.reserved(&member.id)
+            || self.config.mode == Mode::Off
+            || !self.config.prefs(&member.id).wander
         {
             return None;
         }
@@ -234,6 +243,7 @@ impl State {
             .filter(|peer| {
                 peer.id != member.id
                     && !peer.busy
+                    && !self.night.reserved(&peer.id)
                     && peer.respond
                     && member.initiate
                     && peer.screen == member.screen
@@ -266,9 +276,46 @@ impl State {
         now: u64,
         member: &Member,
         sample: &Sample,
+        muted: bool,
     ) -> (Option<Travel>, Option<Encounter>) {
         let id = &member.id;
         self.samples.insert(id.clone(), member.clone());
+        if muted || self.config.mode == Mode::Off {
+            self.night.clear();
+        } else if sample.night.is_some() || self.config.prefs(id).goodnight {
+            let config = &self.config;
+            let scene = self.engine.scene();
+            let registry = app.state::<Registry>();
+            let profiles = app.state::<Profiles>();
+            let book = self.book.as_ref();
+            self.night.observe(
+                member,
+                sample.night.as_ref(),
+                &self.samples,
+                |m| {
+                    let p = config.prefs(&m.id);
+                    p.goodnight
+                        && !p.paused
+                        && scene.is_none_or(|s| !s.ids.contains(&m.id))
+                        && registry.owner(&m.label).is_some_and(|owner| {
+                            owner.as_str() == m.id
+                                && profiles
+                                    .social_identity(owner)
+                                    .is_some_and(|(rev, _, _)| rev == m.revision)
+                        })
+                },
+                |a, b| {
+                    // A pair pause is a permission even when cooperation history is off.
+                    if !config.memory {
+                        return Affinity {
+                            paused: book.and_then(|x| x.get(a, b)).is_some_and(|p| p.paused),
+                            ..Affinity::default()
+                        };
+                    }
+                    affinity(book, book.and_then(|b| b.clock().ok()), true, a, b)
+                },
+            );
+        }
         let was = self.engine.scene().and_then(|s| s.start);
         if let (Some(dock), Some(scene), Some(ticket)) =
             (&mut self.dock, self.engine.scene(), &self.moving)
@@ -325,6 +372,10 @@ impl State {
                     })
                 })
                 .cloned()
+                .map(|mut m| {
+                    m.busy |= self.night.reserved(&m.id);
+                    m
+                })
                 .collect();
             let book = self.book.as_ref();
             let clock = book.and_then(|b| b.clock().ok());
@@ -420,6 +471,8 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         return Ok(Reply {
             now: 0,
             cue: None,
+            goodnight: None,
+            quota: None,
             pointer: None,
             walking: false,
             ledge: None,
@@ -444,6 +497,21 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             terrain::suspend(app, label, true);
         }
     }
+    let muted = crate::follow::muted(app);
+    let quota = motion::quota::sync(
+        &window,
+        id,
+        revision,
+        sample.quota_body.filter(|b| {
+            prefs.pin_quota
+                && prefs.gravity
+                && single
+                && !prefs.fixed
+                && !muted
+                && !reduce
+                && g.body(*b).is_some()
+        }),
+    );
     let moving = motion::outcome(app, label) == Some(Outcome::Running);
     let (member, now, travel, changed) = {
         let mut s = life.lock().unwrap();
@@ -509,7 +577,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         if sample.busy || reduce {
             motion::cancel(app, label);
         }
-        let (travel, changed) = s.advance(app, now, &member, &sample);
+        let (travel, changed) = s.advance(app, now, &member, &sample, muted);
         // Geometry samples the pointer only for gaze or flee. Recheck the
         // current grants under the lock in case a save raced the OS read.
         let current = s.config.prefs(id);
@@ -529,9 +597,10 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     let mut travel = travel;
     let controlled = motion::controlled(&window);
     let placing = sample.placement && controlled && sample.busy;
-    let terrain = (!sample.precise || placing)
+    let terrain = quota != Some("seat")
+        && (!sample.precise || placing)
         && terrain_allowed(&prefs, single, reduce, cfg!(windows))
-        && !crate::follow::muted(app);
+        && !muted;
     let mut target = None;
     let options = Options {
         follow: prefs.follow_edge,
@@ -590,7 +659,10 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         } else {
             terrain::clear(app, label);
         }
-    } else if !moving && !member.busy && !life.lock().unwrap().engaged(id) {
+    } else if !moving && !member.busy && {
+        let state = life.lock().unwrap();
+        !state.engaged(id) && !state.night.reserved(id)
+    } {
         if sample.perch_action == Some(Command::Leave) {
             fall = terrain::depart(app, label, revision) && prefs.gravity;
         } else if let Some(area) = work() {
@@ -703,17 +775,21 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     if let (Some(active), Some(frame)) = (cue.as_ref(), sample.first_frame) {
         s.timings.observe(dispatch, active, frame);
     }
-    let beat = if let Some((stamp, point)) = activity.filter(|_| cue.is_none()) {
-        s.rhythm
-            .entry(id.into())
-            .or_default()
-            .observe(now, stamp, point)
-    } else {
-        s.rhythm.remove(id);
-        false
-    };
+    let goodnight = s.night.show(id, dispatch);
+    let beat =
+        if let Some((stamp, point)) = activity.filter(|_| cue.is_none() && goodnight.is_none()) {
+            s.rhythm
+                .entry(id.into())
+                .or_default()
+                .observe(now, stamp, point)
+        } else {
+            s.rhythm.remove(id);
+            false
+        };
     Ok(Reply {
         now: dispatch,
+        goodnight,
+        quota,
         walking: (moving || ledge.is_some()) && cue.is_none(),
         ledge,
         target,
@@ -763,6 +839,7 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
             || m.screen != g.screen
             || m.scale != g.scale
             || s.engaged(id)
+            || s.night.reserved(id)
             || s.evaded.get(id).is_some_and(|until| *until > now)
         {
             return Err("当前不可移动".into());

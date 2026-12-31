@@ -228,7 +228,7 @@ impl Travel {
         start: bool,
     ) -> bool {
         if (matches!(self.kind, Kind::Perch(_))
-            || matches!(self.kind, Kind::Toss(t) if t.silhouette.is_some()))
+            || matches!(self.kind, Kind::Toss(t) if t.silhouette.is_some() || t.quota.is_some()))
             && crate::follow::muted(app)
         {
             return false;
@@ -280,6 +280,7 @@ impl Travel {
                     prefs.gravity
                         && prefs.physics == toss.preset
                         && (toss.silhouette.is_none() || prefs.perch)
+                        && (toss.quota.is_none() || prefs.pin_quota)
                 }
                 _ => false,
             };

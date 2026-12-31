@@ -3,7 +3,7 @@ import { weighted } from '../runtime/opportunity'
 import { openChannel } from '../runtime/channel'
 export { actionPose } from '../appearance/actions'
 import type { PetId } from '../preview/model'
-import { actions, type Behavior, type Line, type Rule, type Scene } from './model'
+import { actions, type Behavior, type Line, type LineCondition, type Rule, type Scene } from './model'
 
 export const sceneAction: Record<Scene, string> = {
   summon: 'happy', head: 'touched', idle: 'idle', play: 'playing', land: 'happy',
@@ -30,16 +30,28 @@ export function resolveBehavior(local?: Behavior, preset?: Behavior, legacySecon
   return { idleSeconds, event }
 }
 
+export interface LineSignal extends LineCondition {
+  // Pure physical phases keep their own animation and text when no match
+  // exists. They must never borrow an unrelated line from an older book.
+  specific?: boolean
+}
+
 // One history per instance and library. Cooldowns are measured from presentation,
 // never from an abandoned load. Exclude repeats only within the winning tier.
 export function linePicker() {
   const previous = new Map<Scene, string>()
   const until = new Map<string, number>()
-  function preview(lines: Line[], scene: Scene, now: number, random: () => number) {
-    const eligible = lines.filter(line => line.scene === scene && (until.get(line.id) ?? 0) <= now)
+  function preview(lines: Line[], scene: Scene, now: number, random: () => number, signal?: LineSignal) {
+    const eligible = lines.filter(line => line.scene === scene && (until.get(line.id) ?? 0) <= now &&
+      (line.stage === undefined || line.stage === signal?.stage) &&
+      (line.hotspot === undefined || line.hotspot === signal?.hotspot) &&
+      (!signal?.specific || line.stage || line.hotspot))
     if (!eligible.length) return
-    const highest = Math.max(...eligible.map(line => line.priority))
-    const tier = eligible.filter(line => line.priority === highest)
+    const specificity = (line: Line) => Number(!!line.stage) + Number(!!line.hotspot)
+    const best = Math.max(...eligible.map(specificity))
+    const matches = eligible.filter(line => specificity(line) === best)
+    const highest = Math.max(...matches.map(line => line.priority))
+    const tier = matches.filter(line => line.priority === highest)
     const pool = tier.length > 1 ? tier.filter(line => line.id !== previous.get(scene)) : tier
     const line = weighted(pool, random)
     if (!line) return
@@ -51,8 +63,8 @@ export function linePicker() {
       },
     }
   }
-  function pick(lines: Line[], scene: Scene, now = Date.now(), random = Math.random) {
-    const result = preview(lines, scene, now, random)
+  function pick(lines: Line[], scene: Scene, now = Date.now(), random = Math.random, signal?: LineSignal) {
+    const result = preview(lines, scene, now, random, signal)
     result?.commit(now)
     return result?.line
   }
@@ -69,13 +81,13 @@ export function sceneHistory() {
     return rule.enabled && (shown === undefined || now >= shown + rule.cooldown * 1000)
   }
 
-  function prepare(lines: Line[], scene: Scene, rule: Effective, now: number, random: () => number) {
+  function prepare(lines: Line[], scene: Scene, rule: Effective, now: number, random: () => number, signal?: LineSignal) {
     if (!ready(scene, rule, now)) return
     const selected = rule.lineIds
     const candidates = selected ? lines.filter(line => selected.includes(line.id)) : lines
-    const ticket = pick.preview(candidates, scene, now, random)
+    const ticket = pick.preview(candidates, scene, now, random, signal)
     const line = ticket?.line
-    if (!line && !rule.action) return
+    if (!line && (!rule.action || signal?.specific)) return
     const safe = line?.action && Object.hasOwn(actions, line.action) ? line.action : undefined
     const choice = { line, message: line?.text ?? '', action: rule.action ?? safe ?? sceneAction[scene] }
     let done = false
@@ -89,8 +101,8 @@ export function sceneHistory() {
     return { choice, commit }
   }
 
-  function choose(lines: Line[], scene: Scene, rule: Effective, now = Date.now(), random = Math.random) {
-    return prepare(lines, scene, rule, now, random)?.commit(now)
+  function choose(lines: Line[], scene: Scene, rule: Effective, now = Date.now(), random = Math.random, signal?: LineSignal) {
+    return prepare(lines, scene, rule, now, random, signal)?.commit(now)
   }
   return { ready, choose, prepare }
 }
@@ -101,6 +113,8 @@ export interface WindowCue extends Cue {
   member: number
   expires: number
   landingEventId?: string
+  interactionId?: string
+  textOnly?: boolean
 }
 
 // Only local gestures and presentation data cross this boundary. A gesture

@@ -1,4 +1,4 @@
-import { branchTarget, type TimedChoice } from '../appearance/actionProtocol'
+import { branchTarget, type TimedChoice, type PropReceipt } from '../appearance/actionProtocol'
 import { ACTION_ID, LEGACY_ACTION_ALIASES, type ActionId, type Step } from '../appearance/actionProtocol'
 import type { CatalogItem } from '../appearance/catalog'
 import { displayOrder, modelChoices } from '../appearance/model3d'
@@ -35,6 +35,14 @@ export interface Beat {
   action: ActionId
   message?: string
 }
+// The renderer still has to verify the hit against the painted frame. A
+// missing body (including an idle gap) cannot expose a prop target.
+export function receiptAt(choice: TimedChoice | undefined, elapsed: number, body?: ActionId) {
+  const r = choice?.receive
+  if (choice && r && r.action === body && elapsed >= choice.atMs && elapsed < choice.atMs + choice.durationMs &&
+    elapsed >= r.atMs && elapsed < r.atMs + r.durationMs) return r
+}
+export type SingleInput = { near: true } | { answer: string | null } | { receive: string }
 export interface SingleSequence {
   sourceId: string
   actionId: ActionId
@@ -42,7 +50,8 @@ export interface SingleSequence {
   substitute: boolean
   beats: Beat[]
   path?: { id: string; start: number; end: number; choice?: TimedChoice }[]
-  respond?: (segment: string, elapsed: number, input: { near: true } | { answer: string | null }) => SingleSequence | undefined
+  receipt?: (elapsed: number) => PropReceipt | undefined
+  respond?: (segment: string, elapsed: number, input: SingleInput) => SingleSequence | undefined
 }
 
 function track(item: CatalogItem, seed?: number, answers = new Map<string, string | null>(), near = new Set<string>()) {
@@ -138,6 +147,11 @@ export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule
       if (part.choice) {
         times.add(part.start + part.choice.atMs)
         times.add(part.start + part.choice.atMs + part.choice.durationMs)
+        const receipt = part.choice.receive
+        if (receipt) {
+          times.add(part.start + receipt.atMs)
+          times.add(part.start + receipt.atMs + receipt.durationMs)
+        }
       }
     }
     const beats = [...times].filter(t => t < duration).sort((a, b) => a - b).map(at => {
@@ -152,6 +166,13 @@ export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule
     const result: SingleSequence = { sourceId: item.sourceId, actionId: keys.get(item.actionId) ?? item.actionId, duration, substitute, beats }
     if (!interactive) return result
     result.path = path.map(p => answers.has(p.id) ? { ...p, choice: undefined } : p)
+    const receipt = (elapsed: number) => {
+      const part = path.find(p => elapsed >= p.start && elapsed < p.end)
+      if (!part || answers.has(part.id)) return
+      const body = steps.find(s => s.kind === 'body' && s.atMs <= elapsed && elapsed < s.atMs + s.durationMs)?.action
+      if (body && keys.get(body) === body) return receiptAt(part.choice, elapsed - part.start, body)
+    }
+    result.receipt = receipt
     result.respond = (id, elapsed, input) => {
       const part = path.find(p => p.id === id)
       if (!part || elapsed < part.start || elapsed >= part.end) return
@@ -160,9 +181,11 @@ export async function prepareSingle(item: CatalogItem, pet: Visual, entry: 'rule
         near.add(id)
       } else {
         const q = part.choice
-        if (!q || answers.has(id) || elapsed < part.start + q.atMs || elapsed >= part.start + q.atMs + q.durationMs ||
-          (input.answer !== null && !q.options.some(o => o.id === input.answer))) return
-        answers.set(id, input.answer)
+        if (!q || answers.has(id) || elapsed < part.start + q.atMs || elapsed >= part.start + q.atMs + q.durationMs) return
+        if ('receive' in input && input.receive !== receipt(elapsed)?.hotspot) return
+        const answer = 'answer' in input ? input.answer : q.receive?.option
+        if (answer === undefined || (answer !== null && !q.options.some(o => o.id === answer))) return
+        answers.set(id, answer)
       }
       return compose(track(item, seed, answers, near))
     }

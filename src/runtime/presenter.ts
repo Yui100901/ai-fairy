@@ -2,8 +2,8 @@ import { useLayoutEffect, useMemo, useState } from 'react'
 import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import type { Speech } from '../voice/speech'
-import { defaultDialogue, type Behavior, type Library, type Scene } from '../studio/model'
-import { resolveBehavior, sceneHistory, type Cue, type WindowCue } from '../studio/scenes'
+import { defaultDialogue, lineStages, validCondition, type Behavior, type Library, type LineStage, type Scene } from '../studio/model'
+import { resolveBehavior, sceneHistory, type Cue, type LineSignal, type WindowCue } from '../studio/scenes'
 import { inbox, opportunity, ruleHistory, type Opportunity } from './opportunity'
 import { forScene, idleInterval, selectRule, type RuntimeRules } from './rules'
 import { beatAt, validReference, type ActionRef, type SingleSequence } from './single'
@@ -57,6 +57,10 @@ interface Slot {
   rules?: RuntimeRules
   since: number
   blocked: boolean
+  hardBlocked?: boolean
+  interaction?: string
+  touch?: { hotspot: string; at: number }
+  phases?: Map<LineStage, number>
   bus?: BroadcastChannel
   turn: number
   idle?: number
@@ -98,6 +102,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
 
   function stop(slot: Slot) {
     slot.turn++
+    slot.interaction = undefined
     env.cancel(slot.idle)
     slot.since = env.now()
     dismiss(slot)
@@ -112,7 +117,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
 
   function schedule(slot: Slot) {
     env.cancel(slot.idle)
-    if (!env.visible() || slot.blocked || !slot.idleMs) return
+    if (!env.visible() || slot.blocked || slot.hardBlocked || !slot.idleMs) return
     slot.idle = env.delay(() => {
       if (context.busy || slot.cue || context.speech.phase !== 'idle' ||
         !slot.history.ready('idle', slot.behavior.event('idle'), env.now())) schedule(slot)
@@ -120,7 +125,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     }, slot.idleMs)
   }
 
-  async function show(slot: Slot, scene: Scene, gesture?: Opportunity) {
+  async function show(slot: Slot, scene: Scene, gesture?: Opportunity,
+    signal?: LineSignal & { round?: number; mapped?: boolean }) {
     const rule = slot.behavior.event(scene)
     const now = env.now()
     const event = gesture ?? opportunity(scene === 'idle' ? 'clock' : 'house', `pet.${scene}`,
@@ -128,22 +134,41 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     const input = recent.get(slot.pet.id) ?? inbox(slot.pet.id)
     recent.set(slot.pet.id, input)
     if (!input.receive(event, now, !context.muted && env.visible())) return
-    // A fresh, authorized gesture releases a local menu or drag lock.
-    if (gesture && slot.blocked) {
+    if (slot.hardBlocked || context.busy) return
+    // A detail can speak during a physical pose without releasing its lock
+    // or starting an ambient action. Multiple canvases share one round.
+    const specific = signal?.specific
+    if (signal?.hotspot && (signal.stage === 'head' || signal.stage === 'body')) {
+      if (slot.touch?.hotspot === signal.hotspot && now - slot.touch.at < 650) return
+      slot.touch = { hotspot: signal.hotspot, at: now }
+    }
+    if (specific && signal.stage && signal.round !== undefined) {
+      const phases = slot.phases ??= new Map()
+      if (phases.get(signal.stage) === signal.round) return
+      phases.set(signal.stage, signal.round)
+      if (signal.stage === 'collision' || slot.cue?.sourceId) stop(slot)
+    }
+    if (!specific && gesture && slot.blocked) {
       slot.blocked = false
       schedule(slot)
     }
-    if (context.busy || slot.blocked || !slot.history.ready(scene, rule, now)) return
-    if (scene === 'idle' && !slot.idleMs) return
+    if ((!specific && slot.blocked) || !slot.history.ready(scene, rule, now)) return
+    if (!specific && scene === 'idle' && !slot.idleMs) return
     const elapsedMs = now - slot.since
     const since = slot.since
-    stop(slot)
-    if (scene === 'idle') slot.since = since
-    schedule(slot)
+    if (specific) {
+      ++slot.turn
+      slot.interaction = event.eventId
+    } else {
+      stop(slot)
+      if (scene === 'idle') slot.since = since
+      schedule(slot)
+    }
     const turn = slot.turn
-    const current = () => slot.turn === turn && env.visible() && !context.busy && !slot.blocked && env.now() < event.expires
+    const current = () => slot.turn === turn && env.visible() && !context.busy && !slot.hardBlocked &&
+      (specific || !slot.blocked) && env.now() < event.expires
     const rules = slot.rules
-    const configured = forScene(rules, scene)
+    const configured = specific || signal?.mapped ? [] : forScene(rules, scene)
     const selection = rules && configured.length ? await selectRule(rules, slot.ruleHistory, event, {
       elapsedMs, alone: targets.filter(t => t.open && t.pet.enabled).length <= 1,
     }, env, current) : undefined
@@ -153,7 +178,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     const { member } = event
     const { api, libraryId, pet } = slot
     let book: Library | null = null
-    if (!scriptedText && libraryId && api && !(scene === 'idle' && slot.readFailed)) {
+    if (!scriptedText && libraryId && api && !(!specific && scene === 'idle' && slot.readFailed)) {
       try {
         slot.book ??= api.loadBook(libraryId)
         book = await slot.book
@@ -167,15 +192,15 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     }
     if (!current()) return
     const lines = book && book.id === libraryId ? book.lines : []
-    if (!scriptedText && !forScene(rules, 'idle').length && !lines.some(line => line.scene === 'idle') &&
+    if (!scriptedText && !forScene(rules, 'idle').length && !lines.some(line => line.scene === 'idle' && !line.stage) &&
         !slot.behavior.event('idle').action) {
       env.cancel(slot.idle)
       slot.idleMs = 0
     }
-    const pending = slot.history.prepare(lines, scene, sequence ? { ...rule, action: sequence.actionId } : rule, env.now(), env.random)
+    const pending = slot.history.prepare(lines, scene, sequence ? { ...rule, action: sequence.actionId } : rule, env.now(), env.random, signal)
     if (!pending) return
     const key = pending.choice.line?.action
-    if (!sequence && !rule.action && context.lineAction && key && validReference(key)) {
+    if (!specific && !signal?.mapped && !sequence && !rule.action && context.lineAction && key && validReference(key)) {
       sequence = await context.lineAction(pet, key).catch(() => undefined)
       if (!current()) return
     }
@@ -189,9 +214,18 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       if (line && api && libraryId) context.speech.line(pet, libraryId, line, token => api.readAudio(token), shown + lineDuration(message))
       return
     }
+    if (specific) {
+      // Commit only a real match. An unmatched phase keeps the last
+      // short line, but can never revive an older in-flight load.
+      dismiss(slot)
+      context.speech.stopLine(slot.pet.id)
+      schedule(slot)
+    }
     const duration = lineDuration(message)
-    slot.cue = { message, action, member, expires: env.now() + duration,
-      ...(scene === 'land' && gesture && { landingEventId: gesture.eventId }) }
+    slot.cue = { message, action: specific || signal?.mapped ? 'idle' : action, member, expires: shown + duration,
+      ...(specific && { interactionId: event.eventId, textOnly: true }),
+      ...(signal?.mapped && { textOnly: true }),
+      ...(!specific && scene === 'land' && gesture && { landingEventId: gesture.eventId }) }
     slot.expiry = env.delay(() => dismiss(slot), duration)
     publish()
     slot.bus?.postMessage({ type: 'show', ...slot.cue })
@@ -238,14 +272,26 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     bus.onmessage = ({ data }) => {
       if (slots.get(slot.pet.id) !== slot) return
       if (data?.type === 'state' && typeof data.blocked === 'boolean') {
-        if (data.blocked !== slot.blocked) {
+        const hardBlocked = data.hardBlocked === true
+        if (data.blocked !== slot.blocked || hardBlocked !== slot.hardBlocked) {
           slot.blocked = data.blocked
-          if (slot.blocked) stop(slot)
+          slot.hardBlocked = hardBlocked
+          if (hardBlocked || (slot.blocked && !slot.interaction)) stop(slot)
           else schedule(slot)
         }
         // A window can finish loading after show_pet resolves. Replay only
         // the remaining presentation, never the choice or its audio.
-        if (!slot.blocked && slot.cue) bus.postMessage({ type: 'show', ...slot.cue })
+        if (!slot.blocked && !slot.hardBlocked && slot.cue) bus.postMessage({ type: 'show', ...slot.cue })
+      } else if (data?.type === 'retire' && slot.interaction && data.eventId === slot.interaction) {
+        stop(slot)
+        schedule(slot)
+      } else if (data?.type === 'interaction' && typeof data.stage === 'string' && Object.hasOwn(lineStages, data.stage) &&
+        Number.isSafeInteger(data.round) && data.round >= 0 && Number.isSafeInteger(data.at) && Number.isSafeInteger(data.expires)) {
+        const stage = data.stage as LineStage
+        const scene = lineStages[stage][0]
+        if (!validCondition(scene, data)) return
+        const event = opportunity('window', 'pet.interaction', slot.pet.id, data.member, data.eventId, data.at, data.expires)
+        void show(slot, scene, event, { stage, hotspot: data.hotspot, round: data.round, specific: true })
       } else if (data?.type === 'stop') {
         stop(slot)
         schedule(slot)
@@ -256,7 +302,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         const scene = data.scene as Scene
         const event = opportunity('window', `pet.${scene}`, slot.pet.id, data.member,
           data.eventId, data.at ?? env.now(), data.expires)
-        void show(slot, scene, event)
+        if (!validCondition(scene, data) || (data.stage && !['head', 'land', 'dizzy'].includes(data.stage))) return
+        void show(slot, scene, event, { stage: data.stage, hotspot: data.hotspot, mapped: scene === 'land' && data.mapped === true })
       }
     }
     bus.postMessage({ type: 'ready' })
@@ -317,6 +364,9 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         slots.set(id, slot)
         if (visible) connectWindow(slot)
         schedule(slot)
+      } else if (busy && (slot.cue || slot.interaction)) {
+        stop(slot)
+        schedule(slot)
       } else if (slot.reminder && !allowed.has(slot.reminder)) {
         stop(slot)
         schedule(slot)
@@ -360,7 +410,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       if (!ids || ids.length !== cast.length || !ids.every((id, i) => cast[i]?.id === id)) return false
     } else if (!env.visible()) return false
     const actors = cast.map(({ id }) => slots.get(id))
-    if (!actors.length || actors.some(slot => !slot?.bus || slot.blocked || slot.cue) || !claim()) return false
+    if (!actors.length || actors.some(slot => !slot?.bus || slot.blocked || slot.hardBlocked || slot.cue) || !claim()) return false
     const start = env.now()
     cast.forEach(({ sequence }, index) => {
       const slot = actors[index]!

@@ -169,6 +169,7 @@ fn main() {
             desktop::life::my_life,
             desktop::life::life_control,
             desktop::life::runtime::life_sample,
+            desktop::motion::quota::quota_strip_ready,
             desktop::life::runtime::evade,
             desktop::life::runtime::gravity::track_grip,
             desktop::life::runtime::gravity::toss_pet,

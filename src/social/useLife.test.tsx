@@ -5,7 +5,7 @@ import { setFrame, type RenderFrame } from '../appearance/frame'
 import { defaults } from '../profiles/model'
 import { abilityFor, standard, type Config } from './model'
 import type { Cue } from './scene'
-import { useLife, useLifeSettings } from './useLife'
+import { useLife, useLifeSettings, useMyLife } from './useLife'
 
 const { invoke, events } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -55,9 +55,10 @@ async function mount(read: () => unknown, sample: () => unknown, initial = frame
     if (name === 'life_sample') return sample()
     throw new Error('Unexpected command ' + name)
   })
-  const options = { root, visual, enabled: true, compatible: false, hidden: false, busy: false, holdPerch: false, flying: false,
+  const options: Parameters<typeof useLife>[0] = { root, visual, enabled: true, compatible: false, hidden: false, busy: false, holdPerch: false, flying: false,
     original: { left: 5, top: 10, size: 200 } }
-  const hook = renderHook(useLife, { initialProps: options })
+  const hook = renderHook((args: Parameters<typeof useLife>[0]) =>
+    useLife({ ...args, settings: useMyLife(args.visual, args.enabled && !args.hidden) }), { initialProps: options })
   await act(async () => {})
   return {
     ...hook, options, canvas,
@@ -632,4 +633,87 @@ it('takes climb and jump baselines from native movement without a resting suppor
   answer.mockReturnValue(empty)
   await nextPoll()
   expect(hook.result.current.baseline).toBeUndefined()
+})
+
+it('invites once from a busy original and never reissues an interrupted or muted round', async () => {
+  const settings = { ...mine, muted: false, prefs: { ...standard, goodnight: true } }
+  const hook = await mount(() => ({ ...settings }), () => empty)
+  expect(hook.samples().at(-1).night).toEqual({})
+  const sleeping = { ...hook.options, busy: true, sleepTurn: 7 }
+  hook.rerender(sleeping)
+  await nextPoll()
+  await nextPoll()
+  expect(hook.samples().slice(-2).map(s => s.night)).toEqual([{ turn: 7, enter: true }, { turn: 7, enter: false }])
+  hook.rerender({ ...sleeping, sleepBlocked: true })
+  await nextPoll()
+  expect(hook.samples().at(-1).night).toBeUndefined()
+  hook.rerender(sleeping)
+  await nextPoll()
+  expect(hook.samples().at(-1).night).toEqual({ turn: 7, enter: false })
+  await act(async () => { settings.muted = true; await events.get('desktop-life-changed')!() })
+  hook.rerender({ ...sleeping, sleepTurn: 8 })
+  await nextPoll()
+  expect(hook.samples().at(-1).night).toBeUndefined()
+  await act(async () => { settings.muted = false; await events.get('desktop-life-changed')!() })
+  await nextPoll()
+  expect(hook.samples().at(-1).night?.enter).not.toBe(true)
+})
+
+it('requires a real first frame and discards a late goodnight after a local interruption', async () => {
+  const settings = { ...mine, prefs: { ...standard, goodnight: true } }
+  const hook = await mount(() => settings, () => ({ ...empty, goodnight: 1000 }), { ...frame, placeholder: true })
+  expect(hook.result.current.goodnight).toBeUndefined()
+  setFrame(hook.canvas, frame)
+  await nextPoll()
+  expect(hook.result.current.goodnight).toBe(1000)
+  expect(hook.result.current.reserved).toBe(true)
+  hook.rerender({ ...hook.options, busy: true })
+  expect(hook.result.current.goodnight).toBeUndefined()
+  expect(hook.result.current.reserved).toBe(false)
+  await nextPoll()
+  expect(hook.samples().at(-1).night).toBeUndefined()
+  hook.rerender(hook.options)
+  expect(hook.result.current.goodnight).toBeUndefined()
+})
+
+it('offers only real visible geometry to an authorized quota strip, freezing it until release', async () => {
+  const settings = { ...mine, social: false, prefs: { ...standard, gravity: true, pinQuota: true } }
+  const hook = await mount(() => settings, () => ({ ...empty, quota: 'seat' }))
+  expect(hook.result.current.quota).toBeUndefined()
+  const pinned = { ...hook.options, pinSummary: true }
+  hook.rerender(pinned)
+  await nextPoll()
+  expect(hook.samples().at(-1).quotaBody).toBeUndefined()
+  setFrame(hook.canvas, { ...frame, mask: () => ({ width: 2, height: 2, data: new Uint8ClampedArray(16).fill(255) }) })
+  await nextPoll()
+  expect(hook.samples().at(-1).quotaBody).toEqual([5, 10, 200, 200])
+  expect(hook.result.current.quota).toBe('seat')
+  expect(hook.result.current.baseline).toBe(1)
+  setFrame(hook.canvas, null)
+  hook.rerender({ ...pinned, flying: true })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ quotaBody: [5, 10, 200, 200], busy: false })
+  // Real takeovers still revoke a flight even when its quota contact was
+  // already measured and the strip retains a valid publication.
+  hook.rerender({ ...pinned, flying: true, busy: true })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ quotaBody: [5, 10, 200, 200], busy: true })
+  hook.rerender({ ...pinned, pinSummary: false })
+  expect(hook.result.current.quota).toBeUndefined()
+  await nextPoll()
+  expect(hook.samples().at(-1).quotaBody).toBeUndefined()
+})
+
+it('sends a revision-scoped regrab while keeping full retirement for a hidden opening', async () => {
+  const settings = { ...mine, prefs: { ...standard, gravity: true, pinQuota: true } }
+  const hook = await mount(() => settings, () => empty)
+  const regrab = { regrab: { revision: visual.revision } }
+  invoke.mockResolvedValueOnce(undefined)
+  await hook.result.current.control(regrab)
+  expect(invoke).toHaveBeenLastCalledWith('life_control', { action: regrab })
+  expect(invoke).not.toHaveBeenCalledWith('life_control', { action: 'stop' })
+  invoke.mockResolvedValueOnce(undefined)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  hook.rerender({ ...hook.options, hidden: true })
+  expect(invoke).toHaveBeenLastCalledWith('life_control', { action: 'stop' })
 })

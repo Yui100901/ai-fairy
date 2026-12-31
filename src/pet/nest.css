@@ -1,0 +1,26 @@
+.companion .touch:has(.fairy-nest) { isolation: isolate; }
+.fairy-nest {
+  position: absolute;
+  left: 50%;
+  top: 92%;
+  translate: -50% -100%;
+  width: 76%;
+  height: 25%;
+  pointer-events: none;
+}
+.fairy-nest::before, .fairy-nest::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 48%;
+  background: #d3e9e5;
+  box-shadow: inset 0 -3px #a8d0c8;
+  z-index: -1;
+}
+.fairy-nest::after {
+  z-index: 1;
+  inset: 45% 0 0;
+  border-radius: 28% 28% 55% 55%;
+  background: repeating-linear-gradient(110deg, #eaf3fd 0 8%, #d4e5fa 8% 16%);
+  box-shadow: inset 0 -3px #b9d0ed;
+}

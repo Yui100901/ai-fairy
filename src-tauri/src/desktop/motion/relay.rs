@@ -64,7 +64,7 @@ pub(super) fn predict(stage: &Stage, [a, b]: [Rect; 2], intent: Intent) -> Optio
     let solo = toss::plan(stage, a, launch)?;
     let mut flight = solo.flight.clone()?;
     // A paired suffix must not bypass or outlive a reserved window landing.
-    if flight.landing.is_some() {
+    if flight.landing.is_some() || flight.seat || flight.bump.is_some() {
         return None;
     }
     let contact = response.attached();
@@ -232,6 +232,7 @@ mod tests {
                     velocity,
                     preset: Preset::Normal,
                     silhouette: None,
+                    quota: None,
                 },
                 anchors: Some([(50., 80.), (40., 55.)]),
             },

@@ -3,7 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { canvasFrame, type RenderFrame } from './frame'
 import { inverse, poseLayers, project, swing, validLayers, type Rig } from './layers'
 import { createLiftRenderer } from './liftRenderer'
-import type { LiftInput } from './pack'
+import { packAdapter } from './packAdapter'
+import { createRenderer } from './renderer'
+import type { Hotspot, LiftInput } from './pack'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
@@ -120,7 +122,7 @@ it('shares stills, keeps a private expression through release and stops drawing 
   await vi.advanceTimersByTimeAsync(60)
   expect(invoke).toHaveBeenCalledTimes(5)
   expect(draw.mock.calls.slice(-6).map(([bitmap]) => bitmap.id)).toEqual([1, 7, 3, 1, 2, 3])
-  expect(a.publish.mock.lastCall![0].hotspotAt?.(.18, .4)?.id).toBe('bag')
+  expect(a.publish.mock.lastCall![0].hotspotAt?.(.18, .4)).toBeUndefined()
   a.display.update({ ...input, phase: 'release', tilt: 13 }, 'pack')
   await vi.advanceTimersByTimeAsync(2200)
   expect(draw.mock.calls.slice(-3).map(([bitmap]) => bitmap.id)).toEqual([1, 7, 3])
@@ -152,4 +154,75 @@ it('keeps the flat tilted surface after failed decodes and never commits retired
   await vi.advanceTimersByTimeAsync(60)
   expect(close).toHaveBeenCalledTimes(9)
   expect(a.publish).not.toHaveBeenCalled()
+})
+
+it('re-grabs another visible part only within its current action and absolute frame range', async () => {
+  const { draw, close } = mockCanvas()
+  const canvas = document.createElement('canvas')
+  // The source strip is followed by the five normalized part images.
+  const ids = [0, 3, 2, 7, 8, 1]
+  vi.stubGlobal('createImageBitmap', async () => {
+    const id = ids.shift() ?? 0
+    return { width: id ? 2 : 4, height: 2, close, id }
+  })
+  const masks: Record<number, number[]> = {
+    3: [255, 0, 0, 0], // top left bag
+    2: [0, 0, 255, 255], // body covering the lower part of the tail
+    1: [0, 255, 0, 255],
+  }
+  let transparent = false
+  vi.spyOn(canvas.getContext('2d')!, 'getImageData').mockImplementation(() => {
+    const args = draw.mock.lastCall!
+    const alpha = args.length === 3 ? masks[args[0].id] : [255, transparent ? 0 : 255, 255, 255]
+    const data = new Uint8ClampedArray(16)
+    alpha?.forEach((value, i) => { data[i * 4 + 3] = value })
+    return { width: 2, height: 2, data } as ImageData
+  })
+  const airborne = 'interaction:airborne'
+  const zones: Hotspot[] = [
+    input.pressed!,
+    { ...input.pressed!, id: 'tail', x: .65, action: airborne, firstFrame: 2, lastFrame: 2 },
+    { ...input.pressed!, id: 'bag-air', action: airborne, firstFrame: 3, lastFrame: 3 },
+  ]
+  const layers = { ...rig, parts: rig.parts.map(p => p.id === 'left' ? { ...p, grips: ['bag', 'bag-air'] } : p) }
+  invoke.mockImplementation(async (command, { action, assetId }) => {
+    if (command === 'resolve_pack_action') return {
+      requestedAction: action, resolvedAction: action === airborne ? action : 'core:idle',
+      regions: [], layers, hotspots: zones, candidates: [{
+        assetId: 4, kind: 'strip', frameCount: 4, fps: 10, perStrip: 2,
+        cut: { firstFrame: 2, lastFrame: 3, mode: 'hold', markers: [] },
+      }],
+    }
+    if (command === 'read_pack_strip') return { png: btoa('sheet'), frames: 2 }
+    if (command === 'read_pack_still') return btoa(String(assetId))
+    throw Error(command)
+  })
+  let shown: RenderFrame | undefined
+  const player = createRenderer(canvas, { pack: packAdapter }, {
+    frame: frame => { shown = frame }, invalidate: () => { shown = undefined },
+  })
+  const display = (action: string, tilt = 0) => player.update({
+    target: 'test', purpose: 'desktop', packId: 'pack', appearance: 'codex', pose: 'idle', action,
+    lift: { ...input, phase: 'release', tilt },
+  }, { size: 2, dpr: 1, reduced: false })
+  const hit = (x: number, y: number) => shown!.hotspotAt?.(x, y)?.id
+  try {
+    display(airborne)
+    await vi.advanceTimersByTimeAsync(40)
+    expect(hit(.18, .4)).toBeUndefined() // pressed on idle, no longer valid
+    expect(hit(.82, .4)).toBe('tail')
+    expect(hit(.82, .6)).toBeUndefined() // occluded by body
+    transparent = true
+    display(airborne, 5)
+    expect(hit(.82, .4)).toBeUndefined() // final composed pixel is transparent
+    transparent = false
+    display(airborne)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(hit(.82, .4)).toBeUndefined()
+    expect(hit(.18, .4)).toBe('bag-air') // held last frame, absolute index 3
+    display('interaction:falling')
+    await vi.advanceTimersByTimeAsync(40)
+    expect(hit(.18, .4)).toBeUndefined() // an idle fallback cannot advertise the idle grip
+    expect(hit(.82, .4)).toBeUndefined()
+  } finally { player.dispose() }
 })

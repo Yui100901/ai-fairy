@@ -1,3 +1,4 @@
+import { QuotaStrip } from './panels/quota/QuotaStrip'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -18,6 +19,14 @@ function render(pet?: Pet) {
 // must never fall through to the workbench or select a different instance.
 if (!desktop) render(petFromSearch(location.search))
 else if (getCurrentWindow().label === 'main') render()
+else if (getCurrentWindow().label.startsWith('quota-fairy-view-')) {
+  document.documentElement.classList.add('floating')
+  const params = new URLSearchParams(location.search)
+  const id = params.get('quota')
+  const revision = Number(params.get('revision'))
+  if (isPetId(id) && params.has('revision') && Number.isSafeInteger(revision) && revision >= 0)
+    root.render(<QuotaStrip id={id} revision={revision} />)
+}
 else {
   document.documentElement.classList.add('floating')
   const requested = new URLSearchParams(location.search).getAll('pet')

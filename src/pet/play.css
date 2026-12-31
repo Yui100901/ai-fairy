@@ -489,3 +489,4 @@
    Hit-map sampling uses these exact transformed canvas bounds. */
 .companion[data-peek] { overflow: hidden; }
 .companion[data-peek] .fairy-stage { translate: var(--peek-offset, 0px) 0; }
+.companion .fairy-stage .touch[data-pressable]:active canvas { filter: brightness(.94); }

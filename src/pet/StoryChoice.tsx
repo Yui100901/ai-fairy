@@ -1,10 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { TimedChoice } from '../appearance/actionProtocol'
 import type { StoryApi, StoryFrame, Input, Ticket } from '../play/story'
+import { receiptAt } from '../runtime/single'
 import { visibleFrame } from '../social/firstFrame'
 import './story.css'
 
-export interface Question { key: string; choice: TimedChoice; answer: (id: string | null) => void }
+export interface Question {
+  key: string
+  choice: TimedChoice
+  answer: (id: string | null) => void
+  receive?: { member: number; hotspot: string; action: string; accept: () => void }
+}
 export function StoryChoice({ question }: { question: Question }) {
   const { choice, answer } = question
   const locked = useRef(false)
@@ -57,6 +63,7 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
     let current: StoryFrame | null = null
     let running = false
     let queue: Input | undefined
+    let answering = false
     let shown = false
     let approached = false
     const submit = (msg: Input, ticket?: Ticket) => {
@@ -70,6 +77,10 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
         void api.poll(ticket.session, { ticket, input: msg }).catch(() => {})
         draw(undefined)
         return
+      }
+      if (msg.kind === 'answer' || msg.kind === 'receive') {
+        if (answering || !current.segment?.choice) return
+        answering = true
       }
       if (!queue) queue = msg
       if (!running) void run(current.ticket.session, generation)
@@ -95,8 +106,9 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
         .catch(() => null)
       if (!live || version !== generation) return
       running = false
+      if (action?.kind === 'answer' || action?.kind === 'receive') answering = false
       if (next?.ticket.round !== current?.ticket.round) {
-        shown = approached = false
+        answering = shown = approached = false
         queue = undefined
       }
       current = next
@@ -107,6 +119,7 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
     void api.watch(session => {
       if (!live || !Number.isSafeInteger(session) || current?.ticket.session === session) return
       current = null
+      answering = false
       draw(undefined)
       queue = undefined
       void run(session, ++generation)
@@ -127,15 +140,19 @@ export function useStory(api: StoryApi | undefined, revision: number, root: RefO
   if (!part || !current || current.elapsed === null) return { active: !!current }
   const elapsed = current.elapsed
   const active = part.steps.filter(s => elapsed >= s.atMs && elapsed < s.atMs + s.durationMs)
+  const body = active.find(s => s.kind === 'body')?.action
   const choice = part.choice
+  const binding = receiptAt(choice, elapsed, body)
   const { session, round } = current.ticket
   const question: Question | undefined = choice && choice.atMs <= elapsed && elapsed < choice.atMs + choice.durationMs
-    ? { key: session + '/' + round, choice, answer: id => input.current({ kind: 'answer', id }, current.ticket) }
+    ? { key: session + '/' + round, choice, answer: id => input.current({ kind: 'answer', id }, current.ticket),
+      receive: binding && { ...binding, member: 0,
+        accept: () => input.current({ kind: 'receive', hotspot: binding.hotspot }, current.ticket) } }
     : undefined
   const prop = active.find(s => s.kind === 'prop' && s.prop)
   const frameProp = prop?.prop && { kind: prop.prop, at: prop.atMs, duration: prop.durationMs }
   return { active: true, question, frame: {
-    action: active.find(s => s.kind === 'body')?.action ?? 'core:idle' as const,
+    action: body ?? 'core:idle' as const,
     message: active.find(s => s.kind === 'dialogue')?.text,
     sourceId: current.source, member: 0, round, prop: frameProp,
   } }

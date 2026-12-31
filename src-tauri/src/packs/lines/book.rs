@@ -19,6 +19,18 @@ pub struct Book {
 pub(super) struct Line {
     pub(super) id: String,
     scene: String,
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    stage: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    hotspot: Option<String>,
     pub(super) text: String,
     #[serde(
         default,
@@ -36,6 +48,28 @@ pub(super) struct Line {
         skip_serializing_if = "Option::is_none"
     )]
     audio: Option<String>,
+}
+
+impl Line {
+    fn condition_valid(&self) -> bool {
+        let scene = self.scene.as_str();
+        if self.hotspot.as_deref().is_some_and(|zone| {
+            !crate::packs::hotspots::valid_id(zone) || !matches!(scene, "head" | "play")
+        }) {
+            return false;
+        }
+        match self.stage.as_deref() {
+            None => true,
+            Some("head" | "clingy" | "soothed") => scene == "head",
+            Some("body" | "curious" | "weary" | "upset" | "angry") => scene == "play",
+            Some("lift" | "long" | "swing" | "shake" | "release" | "airborne" | "falling") => {
+                scene == "play" && self.hotspot.is_none()
+            }
+            Some("collision" | "land" | "dizzy") => scene == "land",
+            Some("sleep-enter" | "sleep-deep" | "sleep-call" | "sleep-rise") => scene == "idle",
+            _ => false,
+        }
+    }
 }
 
 // Missing fields are optional. Null, empty paths and unknown types are not.
@@ -137,11 +171,8 @@ impl Book {
         }
         let mut ids = BTreeSet::new();
         for (i, line) in self.lines.iter().enumerate() {
-            if !(1..=64).contains(&line.id.len())
-                || !line
-                    .id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            if !crate::packs::hotspots::valid_id(&line.id)
+                || !line.condition_valid()
                 || !ids.insert(&line.id)
                 || !matches!(
                     line.scene.as_str(),

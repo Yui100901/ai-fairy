@@ -236,9 +236,11 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     const { params, service, error, capabilities } = resolveSpeech(context.config, saved)
     const grant = saved.grant
     const local = service?.kind === 'system'
+    // A missing interaction sound must not turn into a paid request.
+    const explicit = context.api?.requireExplicitLineTts || item.stage || item.hotspot
     const canSpeak = context.synthesis !== false && service && !error && (local
       ? !voiceProblem(localVoices(), params.voice, params.language)
-      : !!context.api && (!context.api.requireExplicitLineTts || mode === 'tts' || mode === 'preferTts') &&
+      : !!context.api && (!explicit || mode === 'tts' || mode === 'preferTts') &&
         !!window.AudioContext && grant?.libraryId === libraryId &&
         grant.serviceId === service.serviceId && grant.revision === service.revision)
     const audio = item.audio && window.AudioContext ? item.audio : undefined

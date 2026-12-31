@@ -4,7 +4,7 @@ import type { Visual } from '../../profiles/model'
 import { amount, rows } from '../../quota/format'
 import { fresh, type View } from '../../quota/monitor'
 
-export interface PetLine { label: string; value: string; low: boolean }
+export interface PetLine { until?: number; label: string; value: string; low: boolean }
 type TimedLine = PetLine & { until: number }
 const lifetime = 300_000
 
@@ -50,10 +50,11 @@ function valid(row: TimedLine) {
     Number.isSafeInteger(row.until) && row.until > Date.now() && row.until <= Date.now() + lifetime
 }
 
-export function usePetQuota({ id, revision }: Visual): PetLine[] {
+export function usePetQuota({ id, revision }: Pick<Visual, 'id' | 'revision'>, enabled = true): PetLine[] {
   const [lines, set] = useState<TimedLine[]>([])
   useLayoutEffect(() => {
     set([])
+    if (!enabled) return
     const channel = connect(id, revision)
     if (!channel) return
     channel.onmessage = event => {
@@ -68,7 +69,7 @@ export function usePetQuota({ id, revision }: Visual): PetLine[] {
       channel.onmessage = null
       channel.close()
     }
-  }, [id, revision])
+  }, [id, revision, enabled])
   useLayoutEffect(() => {
     if (!lines.length) return
     const timeout = window.setTimeout(() => set(old => old.filter(valid)),

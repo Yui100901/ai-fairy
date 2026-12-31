@@ -375,3 +375,22 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
     expect(updated.perch).toBe(true)
     expect(onSubmit).not.toHaveBeenCalled()
   })
+
+it('previews a zero reading locally and stores only the selected pet’s opt-in', async () => {
+  const { pet, save, switchTo } = setupPet()
+  const pin = screen.getByLabelText('固定额度条参与互动') as HTMLInputElement
+  expect(pin.checked).toBe(false)
+  click('固定额度条 · 静音预演')
+  expect(screen.getByText(/余 0%/)).toBeTruthy()
+  click('从下撞击')
+  expect(screen.getByText(/反弹一次/)).toBeTruthy()
+  click('撤销授权')
+  expect(screen.queryByText(/余 0%/)).toBeNull()
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(pin)
+  click('打盹时显示睡窝')
+  await savePet()
+  expect(save.mock.calls[0]?.[0].pets[pet.id]).toMatchObject({ pinQuota: true, sleepNest: true, goodnight: false })
+  switchTo('social')
+  expect(screen.getByLabelText('和伙伴道晚安')).toBeTruthy()
+})

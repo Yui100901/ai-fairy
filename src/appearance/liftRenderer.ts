@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { animationClock } from './diagnostics'
 import { canvasFrame, hitThreshold, type RenderFrame } from './frame'
 import { inverse, poseLayers, project, swing, tiltAround, type JointState, type Transform } from './layers'
-import { decode, hotspotAt, type LiftInput, type Rig } from './pack'
+import { decode, type LiftInput, type Rig } from './pack'
 
 interface Texture {
   bitmap: ImageBitmap
@@ -159,11 +159,14 @@ export function createLiftRenderer(canvas: HTMLCanvasElement, publish: (output: 
     }
     output.localAt = (u, v) => visible(u, v)?.point ?? pose.fromCanvas({ x: u, y: v })
     output.hotspotAt = (u, v) => {
-      const spot = input.pressed
-      if (!spot || spot.id !== input.hotspot || !spot.accepts.includes('grip')) return
+      // The old grab constrains the pose only. A new grab must resolve
+      // against this frame, including its current cut and final opacity.
+      const pick = frame.flat?.gripAt
+      if (!pick || !(u >= 0 && u < 1 && v >= 0 && v < 1)) return
+      const pixel = Math.floor(v * pixels.height) * pixels.width + Math.floor(u * pixels.width)
+      if (pixels.data[pixel * 4 + 3]! < hitThreshold) return
       const hit = visible(u, v)
-      if (hit && hit.part === pose.target)
-        return hotspotAt([spot], hit.point.x, hit.point.y, spot.action, spot.firstFrame ?? 0)
+      if (hit?.part.grips?.length) return pick(hit.part.grips, hit.point.x, hit.point.y)
     }
     return output
   }

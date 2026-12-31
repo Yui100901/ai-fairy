@@ -4,7 +4,7 @@ import type { CatalogItem } from '../appearance/catalog'
 import type { Desktop } from '../desktop'
 import type { Visual } from '../profiles/model'
 import { useEnvironment } from '../runtime/environment'
-import { beatAt, permitted, prepareSingle, reference, validReference, type ActionRef, type SingleSequence } from '../runtime/single'
+import { beatAt, permitted, prepareSingle, reference, validReference, type ActionRef, type SingleInput, type SingleSequence } from '../runtime/single'
 
 type Items = Map<ActionRef, CatalogItem | null>
 interface Take { sequence: SingleSequence; member: number; start: number; round: number }
@@ -23,7 +23,8 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
   const [epoch, refresh] = useState(0)
   const [subscription, listen] = useState<'pending' | 'ready' | 'failed'>('pending')
   const external = !!visual.shortcuts?.some(validReference)
-  const interested = external && !!watch && (menu || !!current)
+  const [offers, activateOffers] = useState(false)
+  const interested = external && !!watch && (menu || !!current || offers)
   useLayoutEffect(() => {
     if (!watch || !interested) return
     let live = true
@@ -54,7 +55,7 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
   useEffect(() => {
     busy(false)
     warn('')
-    if (!menu || blocked || (interested && subscription !== 'ready')) {
+    if ((!menu && !offers) || blocked || (interested && subscription !== 'ready')) {
       if (menu && interested && subscription === 'failed') {
         warn('未能监听动作库，请重新打开菜单。内置动作仍可使用。')
         set(new Map(visual.shortcuts?.filter(validReference).map(id => [id, null] as const)))
@@ -74,7 +75,31 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
       return [id, item] as const
     })).then(results => { if (live) set(new Map(results)) })
     return () => { live = false }
-  }, [key, read, menu, blocked, epoch, interested, subscription])
+  }, [key, read, menu, blocked, epoch, interested, subscription, offers])
+
+  // Offer only a known, permitted shortcut. Re-read its revision just as for
+  // manual playback. Withdrawing a library invalidates both paths.
+  function invitation(hotspot: string) {
+    if (!offers || blocked || menu || current || reading || !read) return
+    for (const [id, item] of items) {
+      if (item?.composite?.segments[0]?.choice?.receive?.idleHotspot === hotspot) return id
+    }
+  }
+  async function invite(id: ActionRef, hotspot: string, valid: () => boolean) {
+    if (!read || !valid() || invitation(hotspot) !== id) return
+    const request = ++token.current
+    const active = () => request === token.current && valid() && env.visible()
+    try {
+      const item = await read(id, visual.revision)
+      if (!active() || item.version !== items.get(id)?.version || reference(item) !== id ||
+        item.composite?.segments[0]?.choice?.receive?.idleHotspot !== hotspot) return
+      const sequence = await prepareSingle(item, visual, 'shortcut', false, desktop?.resolveSingle)
+      if (!active()) return
+      const start = env.now()
+      tick(start)
+      play({ sequence, member: 0, start, round: request })
+    } catch { /* A busy or unavailable invitation is dropped, never retried. */ }
+  }
 
   async function start(id: ActionRef, member: number, close: () => void) {
     if (reading || !read || blocked || !menu || !env.visible() || (interested && subscription !== 'ready')) return
@@ -87,7 +112,8 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
       const item = await read(id, visual.revision)
       if (request !== token.current) return
       if (item.version !== version || reference(item) !== id) throw new Error('动作已更新，请重开菜单')
-      const sequence = await prepareSingle(item, visual, 'shortcut', false, desktop?.resolveSingle)
+      const fallback = item.composite?.segments.some(s => s.choice?.receive)
+      const sequence = await prepareSingle(item, visual, 'shortcut', fallback, desktop?.resolveSingle)
       if (request !== token.current || !env.visible()) return
       close()
       const start = env.now()
@@ -111,16 +137,18 @@ export function usePublishedPins(visual: Visual, desktop: Desktop | undefined, m
   } : undefined
   const elapsed = current ? clock - current.start : 0
   const segment = current?.sequence.path?.find(s => elapsed >= s.start && elapsed < s.end)
-  function submit(input: { near: true } | { answer: string | null }) {
-    if (!current || !segment || blocked || menu) return
+  function submit(input: SingleInput) {
+    if (!current || !segment || blocked || menu || !env.visible()) return
     const sequence = current.sequence.respond?.(segment.id, env.now() - current.start, input)
-    if (sequence) play(previous => previous === current ? { ...current, sequence } : previous)
+    if (sequence) play(previous => previous?.round === current.round ? { ...previous, sequence } : previous)
   }
   const choice = segment?.choice
+  const binding = current?.sequence.receipt?.(elapsed)
   const question: Question | undefined = current && segment && choice && frame && elapsed >= segment.start + choice.atMs &&
     elapsed < segment.start + choice.atMs + choice.durationMs
-    ? { key: current.round + '/' + segment.id, choice, answer: answer => submit({ answer }) } : undefined
+    ? { key: 'shortcut/' + current.round + '/' + segment.id, choice, answer: answer => submit({ answer }),
+      receive: binding && { ...binding, member: current.member, accept: () => submit({ receive: binding.hotspot }) } } : undefined
   useEffect(() => { if (hovered) submit({ near: true }) }, [hovered, segment?.id, current?.round])
   const stop = useCallback(() => play(undefined), [])
-  return { frame, reading, issue, start, items, stop, question }
+  return { frame, reading, issue, start, items, stop, question, activateOffers, invitation, invite }
 }

@@ -430,6 +430,8 @@ it('uses the saved slot and a single system voice for both a cabin card and its 
 it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions in a %s group to one speaker', async mode => {
   const { setup, options, pet, line } = fixture()
   const group = { mode, copies: [1] }
+  // Keep random sibling play out of the mock's no-paint wake deadlines.
+  vi.spyOn(Math, 'random').mockReturnValue(.99)
   const host = {
     list: async () => [], show: vi.fn(), watch: vi.fn(), drag: vi.fn(async () => {}),
     profiles: { list: vi.fn(), update: vi.fn(), recover: vi.fn(),
@@ -460,10 +462,16 @@ it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions i
   expect(text()).toBe('land 台词')
   menu()
   fireEvent.click(screen.getByText('打个盹'))
-  await advance(12_000)
+  await advance(1500)
+  await advance(10500)
   expect(text()).toBe('呼噜呼噜…')
   menu()
   fireEvent.click(screen.getByText('叫醒'))
+  // This fixture has no painted canvas receipts. Let each wake phase
+  // complete its fallback deadline before starting the idle clock.
+  await advance(1300)
+  await advance(1500)
+  await advance(900)
   await advance(9999)
   expect(text()).toBe('')
   await advance(1)
@@ -685,4 +693,75 @@ it('uses the floating owner visibility, deduplicates delivery and releases the l
   window.close()
   expect(listeners.size).toBe(0)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('deduplicates phase updates across copies and lets a collision retire a late throw before audio', async () => {
+  const { pet, line, loadBook } = fixture()
+  let release!: (book: Library) => void
+  loadBook.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  const api = { loadBook, readAudio: vi.fn() }
+  const stopLine = vi.fn()
+  const bus = pageEnvironment.channel(pet.id, pet.revision)!
+  const target = { pet, open: true, blocked: false, libraryId: library.id }
+  const view = renderHook(() => useSingleScene({
+    api, speech: { phase: 'idle', line, stopLine }, muted: false, busy: false, voiceRevision: 0,
+  }, target))
+  await advance()
+  const detail = (stage: string, eventId: string, member = 0) => ({
+    type: 'interaction', stage, eventId, member, at: Date.now(), expires: Date.now() + 1200, round: 3,
+  })
+  await act(async () => {
+    bus.postMessage({ type: 'state', blocked: true, hardBlocked: false })
+    bus.postMessage(detail('release', 'throw'))
+    bus.postMessage(detail('collision', 'hit'))
+    bus.postMessage(detail('collision', 'copy', 1))
+    release({ ...library, lines: [
+      phrase('play', { stage: 'release', voice: 'audio', text: '起飞！' }),
+      phrase('land', { stage: 'collision', voice: 'audio', text: '撞到了！', action: 'touched' }),
+      phrase('idle', { stage: 'sleep-call', text: '醒啦。' }),
+    ] })
+  })
+  expect(line).toHaveBeenCalledTimes(1)
+  expect(view.result.current.cue).toMatchObject({ message: '撞到了！', action: 'idle' })
+  expect(Channel.sent).toContainEqual(expect.objectContaining({ type: 'show', member: 0, textOnly: true, interactionId: 'hit' }))
+  await act(async () => {
+    bus.postMessage(detail('collision', 'again'))
+    bus.postMessage({ ...detail('sleep-call', 'old'), expires: Date.now() })
+    bus.postMessage({ ...detail('sleep-call', 'invalid'), hotspot: 'bad key' })
+    bus.postMessage({ type: 'state', blocked: true, hardBlocked: true })
+    bus.postMessage(detail('sleep-call', 'paused'))
+  })
+  expect(line).toHaveBeenCalledTimes(1)
+  expect(view.result.current.cue).toBeUndefined()
+  await act(async () => {
+    bus.postMessage({ type: 'state', blocked: true, hardBlocked: false })
+    bus.postMessage(detail('sleep-call', 'wake'))
+  })
+  expect(view.result.current.cue?.message).toBe('醒啦。')
+  await act(async () => bus.postMessage({ type: 'retire', eventId: 'wake' }))
+  expect(view.result.current.cue).toBeUndefined()
+  bus.close()
+})
+
+it('routes the same visible hotspot to independent libraries and ignores a stale revision', async () => {
+  const { pet, options, setup, loadBook, line } = fixture()
+  const other = { ...pet, id: 'pet-two', dialogue: { ...pet.dialogue, libraryId: 'other' } }
+  loadBook.mockImplementation(async id => ({ id, name: id, lines: [phrase('head', { hotspot: 'ear', text: id })] }))
+  const view = setup({ ...options, pets: [pet, other], open: [pet.id, other.id] })
+  const a = pageEnvironment.channel(pet.id, pet.revision)!
+  const b = pageEnvironment.channel(other.id, other.revision)!
+  const touched = { type: 'gesture', scene: 'head', stage: 'head', hotspot: 'ear', member: 0, eventId: 'tap' }
+  await advance()
+  await act(async () => {
+    a.postMessage(touched)
+    b.postMessage(touched)
+  })
+  expect(view.result.current.cues[pet.id]?.message).toBe(library.id)
+  expect(view.result.current.cues[other.id]?.message).toBe('other')
+  view.rerender({ ...options, pets: [{ ...pet, revision: 9 }], open: [pet.id] })
+  await act(async () => a.postMessage({ ...touched, eventId: 'old' }))
+  expect(line).toHaveBeenCalledTimes(2)
+  expect(view.result.current.cues[pet.id]).toBeUndefined()
+  a.close()
+  b.close()
 })

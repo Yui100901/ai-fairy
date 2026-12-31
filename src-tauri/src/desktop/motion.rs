@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
 mod native;
 mod path;
+pub(crate) mod quota;
 pub(super) mod relay;
 pub(crate) mod terrain;
 pub(super) use native::predict;
@@ -332,9 +333,13 @@ pub(super) fn interaction(window: &WebviewWindow, active: bool) {
     if let Some(rollback) = rollback {
         rollback.restore(window.app_handle(), window.label());
     }
+    if !active {
+        quota::released(window.app_handle(), window.label(), point);
+    }
 }
 
 pub(super) fn forget(app: &AppHandle, label: &str) {
+    quota::released(app, label, None);
     if let Some(mut track) = app.state::<State>().0.lock().unwrap().remove(label) {
         track.interrupt();
     }

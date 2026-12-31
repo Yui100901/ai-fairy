@@ -1,3 +1,4 @@
+import { contentBounds } from '../appearance/atomic'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
@@ -11,6 +12,8 @@ import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
+  goodnight?: number
+  quota?: 'seat' | 'fixed'
   support?: Support
   target?: Edge | 'none'
   baseline?: number
@@ -18,7 +21,7 @@ type Reply = ClockedCue & {
   ledge?: { anchor?: number; walk?: boolean; climb: boolean; side: 'left' | 'right' | null }
 }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
-type Action = 'stop' | 'pause' | 'home' | 'fix'
+type Action = 'stop' | 'pause' | 'home' | 'fix' | { regrab: { revision: number } }
 const evade = async (reason: 'flee' | 'escape') => {
   if (reason === 'escape') await invoke('set_pet_interaction', { active: false })
   await invoke<void>('evade', { reason })
@@ -103,6 +106,8 @@ export function useLifeSettings(enabled: boolean, rosterRevision: number) {
 }
 
 interface Options {
+  settings?: Mine; pinSummary?: boolean
+  sleepTurn?: number; sleepBlocked?: boolean
   enabled: boolean; root: RefObject<HTMLElement | null>; visual: Visual
   busy: boolean; holdPerch?: boolean; flying?: boolean; hidden: boolean; compatible: boolean
   original: { left: number; top: number; size: number }
@@ -138,10 +143,17 @@ function playbackReceipts() {
   }
 }
 
-export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden, compatible, original }: Options) {
+function lifeKey(visual: Visual) {
+  return [visual.id, visual.revision, visual.packId, visual.appearance].join('/')
+}
+
+export function useMyLife(visual: Visual, enabled: boolean) {
+  return useSnapshot<Mine>(enabled, 'my_life', lifeKey(visual), sameMine).value
+}
+
+export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled, root, visual, busy, holdPerch, flying, hidden, compatible, original }: Options) {
   const { left, top, size } = original
-  const key = [visual.id, visual.revision, visual.packId, visual.appearance].join('/')
-  const { value: settings } = useSnapshot<Mine>(enabled && !hidden, 'my_life', key, sameMine)
+  const key = lifeKey(visual)
   const [reply, set] = useState<Reply>()
   const touch = useRef(0)
   const precise = useRef(false)
@@ -161,7 +173,37 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const on = !!settings && !settings.prefs.paused && settings.pauseUntil * 1000 <= Date.now()
   const physical = on && !compatible && !settings.reduced
   const sampling = on && !compatible && (settings.social || (physical && (prefs?.gravity || prefs?.perch || prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
+  const pin = !!(pinSummary && physical && prefs?.gravity && prefs.pinQuota && !prefs.fixed &&
+    !settings.muted && !hidden && !visual.group?.copies.length)
+  const attach = useRef(pin)
+  attach.current = pin
+  const quota = pin ? reply?.quota : undefined
   const active = !busy && sampling && reply
+  // Only the original's first confirmed deep frame can invite a partner.
+  // Keep reporting the same round as proof of presence, never as a retry.
+  const night = !!(sampling && prefs?.goodnight && settings?.social && !settings.muted && !hidden && !sleepBlocked)
+  const invitation = useRef({ seen: '', send: false, turn: undefined as number | undefined, generation: 0 })
+  useLayoutEffect(() => {
+    const next = invitation.current
+    next.generation++
+    const stage = sleepTurn === undefined ? '' : key + '/' + sleepTurn
+    next.turn = night && busy ? sleepTurn : undefined
+    if (next.turn === undefined) next.send = false
+    if (stage && stage !== next.seen) {
+      next.seen = stage
+      next.send = next.turn !== undefined
+    }
+    if (busy || !night) set(old => old?.goodnight ? { ...old, goodnight: undefined } : old)
+  }, [key, sleepTurn, busy, night])
+  const goodnight = active && night && !reply.cue && !reply.walking ? reply.goodnight : undefined
+  // A suspended IPC channel must not leave a goodnight on screen indefinitely.
+  useEffect(() => {
+    if (!goodnight) return
+    const timer = window.setTimeout(() => {
+      set(old => old?.goodnight === goodnight ? { ...old, goodnight: undefined } : old)
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [goodnight])
   const perch = !!(physical && prefs?.perch && !prefs.fixed && !visual.group?.copies.length && !hidden)
   const support = perch && !flying && (!busy || holdPerch) && !reply?.cue ? reply?.support : undefined
   function choosePerch(perchAction: PerchAction, sitAnchor?: number) {
@@ -195,6 +237,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
     let previous: Reply | undefined
     const receiptFor = playbackReceipts()
     let body: number[] | undefined
+    let quotaBody: number[] | undefined
     let held = false
     let testing: Request | undefined
     let started = 0
@@ -212,8 +255,17 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
         // Freeze the body throughout an action. A fresh bound is required after
         // a resize, a replacement player or a lost frame.
         if (!frame && !held && !blocked.current && !flight.current && !previous?.cue && !previous?.ledge && !previous?.support) body = undefined
-        else if (frame && !body && !blocked.current && frame.rect.width && frame.rect.height)
+        else if (frame && !body && (!blocked.current || invitation.current.turn !== undefined) && frame.rect.width && frame.rect.height)
           body = (perch && !reduced ? perchBody : bodyBox)(frame, size, left, top)
+        // A torso estimate is fine for discovery but too imprecise for a
+        // physical seat. Freeze the measured rest silhouette during throws.
+        if (!attach.current || !body || reduced) quotaBody = undefined
+        else if (!quotaBody && frame && !blocked.current && !flight.current && !previous?.cue) {
+          try {
+            const pixels = contentBounds(frame)
+            if (pixels) quotaBody = [left + pixels.x * size, top + pixels.y * size, pixels.width * size, pixels.height * size]
+          } catch { /* An unreadable frame cannot grant a physical seat. */ }
+        }
         const point = frame && settings.ability && (settings.prefs.lift || settings.prefs.catch) && contactPoint(frame, settings.ability)
         const receipt = receiptFor(previous, blocked.current || !body, !!frame)
         const busy = blocked.current || held || !body || receipt?.[2] === 'refuse'
@@ -251,7 +303,12 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
           if (performance.now() - missingGrip >= 350) command = { perchAction: 'leave' }
         } else missingGrip = undefined
         const preview = terrain && placing.current
+        const { turn, send, generation } = invitation.current
+        const visible = frame && !preview && settings.social && settings.prefs.goodnight && !settings.muted
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
+          ...(quotaBody && { quotaBody }),
+          night: !visible ? undefined : turn !== undefined ? { turn, enter: send }
+            : !busy && !previous?.walking && !previous?.cue ? {} : undefined,
           ...command,
           ...(preview && { placement: true }),
           ...(held && { holdPerch: true }),
@@ -259,10 +316,14 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
           touch: touch.current, receipt: receipt ?? null,
           firstFrame: !busy && frame ? takeFrame(previous?.cue) : undefined }
+        invitation.current.send = false
         const data = await invoke<Omit<Reply, 'received'>>('life_sample', { sample })
         const result: Reply = { ...data, received: performance.now() }
+        if (generation !== invitation.current.generation || !sample.night || busy) result.goodnight = undefined
         const anchor = result.ledge?.anchor ?? result.support?.anchor
         if (anchor !== undefined && body) result.baseline = (body[1]! - top + body[3]! * anchor) / size
+        if (!attach.current || !quotaBody) result.quota = undefined
+        else if (result.quota === 'seat') result.baseline = (quotaBody[1]! - top + quotaBody[3]!) / size
         if (!preview || !placing.current) result.target = undefined
         if (!live) return
         if (!result.support || result.cue || (result.ledge && !result.ledge.walk)) {
@@ -272,7 +333,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
         } else if (command?.perchAction === 'hang' && !pending.current) previewHang(false)
         previous = result
         set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
-          old.target === result.target && old.baseline === result.baseline &&
+          old.goodnight === result.goodnight && old.quota === result.quota && old.target === result.target && old.baseline === result.baseline &&
           sameFields(old.support ?? null, result.support ?? null) &&
           old.ledge?.walk === result.ledge?.walk && old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
           old.pointer?.[0] === result.pointer?.[0] && old.pointer?.[1] === result.pointer?.[1] ? old : result)
@@ -305,10 +366,10 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, ledge, stride, precise, perch, support, choosePerch, placement,
+  return { scene, quota, goodnight, ledge, stride, precise, perch, support, choosePerch, placement,
     target: perch && busy && placing.current ? reply?.target : undefined,
     tryingHang: !!support && tryingHang, perchNote: support && perchNote,
-    baseline: (support && !reply?.ledge) || ledge ? reply?.baseline : undefined,
-    assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
+    baseline: (support && !reply?.ledge) || ledge || quota === 'seat' ? reply?.baseline : undefined,
+    assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking || goodnight)), head, attention, prefs, control,
     watch, affection, paused: !!settings && !on, reduced: !!settings?.reduced, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

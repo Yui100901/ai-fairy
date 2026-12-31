@@ -161,10 +161,10 @@ pub(crate) async fn story_prepare(
     {
         let life = app.state::<Life>();
         let state = life.lock().unwrap();
-        if actors
-            .iter()
-            .any(|a| state.samples.get(&a.id).is_some_and(|sample| sample.busy))
-        {
+        if actors.iter().any(|a| {
+            state.night.reserved(&a.id)
+                || state.samples.get(&a.id).is_some_and(|sample| sample.busy)
+        }) {
             return Err("有角色正在忙，请稍后再试".into());
         }
     }
@@ -248,6 +248,7 @@ pub(crate) enum Input {
     Refuse,
     Near,
     Answer { id: Option<String> },
+    Receive { hotspot: String },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -330,6 +331,9 @@ pub(crate) async fn story_poll(
             }
             Input::Answer { id } => {
                 stage.coordinator.answer(ticket, actor, id.as_deref(), now);
+            }
+            Input::Receive { hotspot } => {
+                stage.coordinator.receive(ticket, actor, &hotspot, now);
             }
             Input::Near => {
                 if stage

@@ -67,6 +67,7 @@ export function copyDocument(source: ActionDocument, id = blankDocument().librar
   const mapped = (key: ActionId) => keys.get(key) ?? key
   for (const item of [...library.atoms, ...library.composites]) if (item.fallback) item.fallback = mapped(item.fallback)
   for (const group of library.composites) for (const part of group.segments) {
+    if (part.choice?.receive) part.choice.receive.action = mapped(part.choice.receive.action)
     for (const step of part.steps) if (step.action) step.action = mapped(step.action)
   }
   for (const rule of library.rules) rule.action = mapped(rule.action)
@@ -125,10 +126,10 @@ export function addRule(library: ActionLibrary, target?: ActionId) {
   return rule
 }
 
-export type Pattern = 'blank' | 'snack' | 'duet' | 'choice' | 'relay' | 'cookies'
+export type Pattern = 'blank' | 'snack' | 'duet' | 'choice' | 'receipt' | 'relay' | 'cookies'
 export function addGroup(library: ActionLibrary, pattern: Pattern, selected?: ActionId, swap = false) {
-  if (pattern === 'choice' || pattern === 'relay' || pattern === 'cookies') {
-    const slots = pattern === 'choice' ? 1 : pattern === 'relay' ? 3 : 2
+  if (pattern === 'receipt' || pattern === 'choice' || pattern === 'relay' || pattern === 'cookies') {
+    const slots = pattern === 'choice' || pattern === 'receipt' ? 1 : pattern === 'relay' ? 3 : 2
     useBuiltin(library, 'core:playing')
     useBuiltin(library, 'core:happy')
     const part = (id: string, startMs: number, roles: number[], text: string): Segment => ({
@@ -146,10 +147,21 @@ export function addGroup(library: ActionLibrary, pattern: Pattern, selected?: Ac
         { id: 'hold', label: slots === 3 ? '自己留下' : '藏好', target: 'hide' },
       ] }
     const group: CompositeAction = { id: actionId(library, pattern), slots,
-      name: { choice: '单宠限时选择', cookies: '双宠偷吃与分享', relay: '三宠接力' }[pattern],
+      name: { receipt: '星星签收', choice: '单宠限时选择', cookies: '双宠偷吃与分享', relay: '三宠接力' }[pattern],
       entries: slots === 1 ? ['demo', 'shortcut'] : ['demo'], tags: ['互动剧情'],
       segments: [intro, part('share', 6000, slots === 3 ? [1, 2] : all, slots === 3 ? '接住啦！' : '分你一半！'),
         part('hide', 6000, [0], '先收好吧！')] }
+    if (pattern === 'receipt') {
+      intro.next = [{ id: 'hide' }]
+      intro.steps[1]!.text = '这颗星星送给你！'
+      intro.choice.question = '请签收星星'
+      intro.choice.options[0]!.label = '接住'
+      intro.choice.options[1]!.label = '稍后'
+      intro.choice.receive = { action: 'core:playing', hotspot: 'star', idleHotspot: 'star-idle',
+        atMs: 1400, durationMs: 4600, option: 'give' }
+      group.segments[1]!.steps[1]!.text = '收到啦，晚安！'
+      group.segments[2]!.steps[1]!.text = '那我先收好啦。'
+    }
     library.composites.push(group)
     return group
   }

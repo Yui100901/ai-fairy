@@ -1,15 +1,20 @@
+import { napStage, nextNap, waking, type Nap, type NapStage } from './nap'
 import { toys } from './shortcutCatalog'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { feedback, type Activity } from './Play'
 
 interface Play {
   kind: Activity
+  nap?: Nap
   turn: number
   automatic: boolean
   until: number
 }
 
 const idle: Play = { kind: 'idle', turn: 0, automatic: false, until: Infinity }
+
+// Keep rounds unique across player remounts (recording, a new appearance).
+let turn = 0
 
 // One expiry timer per window. Targeted actions on different free members can
 // overlap. Omitting a target always applies to the whole window (e.g. drag).
@@ -21,10 +26,10 @@ export function useGroupActivity(count: number, free: boolean, interaction: stri
     setIdentity(interaction)
     setPlays(plays)
   }
-  const turn = useRef(0)
   const play = useCallback((kind: Activity, target?: number, automatic = false) => {
-    const until = Date.now() + (feedback[kind].ms ?? Infinity)
-    const next = kind === 'idle' ? idle : { kind, turn: ++turn.current, until, automatic }
+    const now = Date.now()
+    const next: Play = kind === 'idle' ? idle : { kind, turn: ++turn, automatic,
+      ...(kind === 'sleep' ? napStage('sleep-enter', now) : { until: now + (feedback[kind].ms ?? Infinity) }) }
     setPlays(current => current.map((old, i) => {
       if (free && target !== undefined && i !== target) return old
       if (automatic && old.kind !== 'idle') return old
@@ -32,20 +37,46 @@ export function useGroupActivity(count: number, free: boolean, interaction: stri
     }))
   }, [free])
 
+  const wake = useCallback((target: number) => {
+    const now = Date.now()
+    setPlays(current => current.map((old, i) => !old.nap || waking(old.nap.stage) ||
+      (free && i !== target) ? old : { ...old, ...napStage('sleep-call', now) }))
+  }, [free])
+
+  const painted = useCallback((turn: number, stage: NapStage) => {
+    setPlays(current => current.map(old => {
+      if (old.turn !== turn || old.nap?.stage !== stage || old.nap.painted) return old
+      if (stage === 'return') return idle
+      return { ...old, until: old.nap.due, nap: { ...old.nap, painted: true } }
+    }))
+  }, [])
+
+  const cancelNaps = useCallback(() => {
+    setPlays(current => current.some(p => p.nap) ? current.map(p => p.nap ? idle : p) : current)
+  }, [])
+
   const expiry = Math.min(...plays.map(item => item.until))
   useEffect(() => {
     if (!Number.isFinite(expiry)) return
     const timer = window.setTimeout(() => {
       // Coarse system clocks can report a time just before our deadline.
       const now = Math.max(expiry, Date.now())
-      setPlays(current => current.map(item => item.until <= now ? idle : item))
+      setPlays(current => current.map(item => {
+        if (item.until > now) return item
+        const next = item.nap && nextNap(item.nap.stage, now)
+        return next ? { ...item, ...next } : idle
+      }))
     }, Math.max(0, expiry - Date.now()))
     return () => window.clearTimeout(timer)
   }, [expiry])
 
   // Only deliberate interactions compete with paper, chat and quota cues.
   const latest = plays.reduce((best, item) => !item.automatic && item.turn > best.turn ? item : best, idle)
-  return { plays, play, kind: latest.kind }
+  const original = plays[0]!
+  const nap = original?.nap
+  const sleepEvent = nap && nap.stage !== 'return' && (nap.stage !== 'sleep-deep' || nap.painted)
+    ? { stage: nap.stage, round: original.turn } : undefined
+  return { plays, play, kind: latest.kind, latest, wake, painted, cancelNaps, sleepEvent }
 }
 
 // Hold independent deadlines, not one interval per copy. Only presentation

@@ -1,5 +1,5 @@
 // Deterministic fixtures generated outside the repository. Native v3 by default.
-// node scripts/generate-test-pack.mjs [--minimal | --full | --aboutme] [directory]
+// node scripts/generate-test-pack.mjs [--minimal | --full | --aboutme | --receipt] [directory]
 // --lines, --persona and --behavior can be combined independently.
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, isAbsolute, sep } from 'node:path'
@@ -9,12 +9,16 @@ import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
 
 const { values, positionals } = parseArgs({
-  options: Object.fromEntries(['minimal', 'full', 'fairy', 'aboutme', 'lines', 'persona', 'behavior']
+  options: Object.fromEntries(['minimal', 'full', 'fairy', 'aboutme', 'receipt', 'lines', 'persona', 'behavior']
     .map(key => [key, { type: 'boolean' }])),
   allowPositionals: true,
 })
 const modules = ['lines', 'persona', 'behavior']
 if (values.full) for (const key of modules) values[key] = true
+if (values.receipt) {
+  if (values.minimal || values.full || values.behavior) throw Error('星星签收示例使用专用形象和台词，请单独运行 --receipt')
+  values.lines = true
+}
 if (values.aboutme && (values.minimal || values.fairy || modules.some(key => values[key]))) {
   throw Error('AboutMe 示例不接受原生选项')
 }
@@ -47,7 +51,7 @@ function png(file, width, height, pixel) {
 }
 
 const spritesheet = { frameWidth: 256, frameHeight: 256, rows: 3, columns: 4, frameCount: 12, fps: 12 }
-if (!values.minimal) png('sheet.png', 1024, 768, (x, y) => {
+if (!values.minimal && !values.receipt) png('sheet.png', 1024, 768, (x, y) => {
   const frame = (y >> 8) * 4 + (x >> 8)
   const dx = (x % 256) - 128, dy = (y % 256) - 128 - Math.round(18 * Math.sin(frame * Math.PI / 6))
   return dx * dx + dy * dy < 96 ** 2 ? 0x43bda1ff : 0
@@ -57,7 +61,40 @@ function writeJSON(file, data) {
   writeFileSync(join(folder, file), JSON.stringify(data, null, 2) + '\n')
 }
 
-if (!values.aboutme) {
+if (values.receipt) {
+  // The star is part of each body. Its concave edges and clear centre
+  // exercise exact alpha hits inside the larger elliptical hotspot.
+  function drawing(file, cy) {
+    png(file, 256, 256, (x, y) => {
+      const dx = x - 220, dy = y - cy
+      const r = Math.hypot(dx, dy)
+      if (r < 4) return 0
+      if (r <= 22 + 8 * Math.cos(5 * Math.atan2(dx, -dy))) return 0xffbd38ff
+      if (Math.hypot(x - 173, y - cy) < 25) return 0x348e87ff
+      if (Math.hypot(x - 104, y - 135) < 84) {
+        if (Math.hypot(Math.abs(x - 104) - 30, y - 119) < 7) return 0x26394fff
+        if (Math.abs(x - 104) < 20 && Math.abs(y - 145 + (x - 104) ** 2 / 50) < 2) return 0x26394fff
+        return 0x87ddcfff
+      }
+      return Math.hypot(Math.abs(x - 104) - 57, y - 65) < 30 ? 0x77cec1ff : 0
+    })
+  }
+  drawing('hold.png', 185)
+  drawing('offer.png', 125)
+  const prop = (id, action, y) => ({
+    id, action, base: 'body', shape: 'ellipse', x: 190 / 256, y: (y - 30) / 256,
+    width: 60 / 256, height: 60 / 256, priority: 5, accepts: ['prop', 'grip'],
+  })
+  writeJSON('manifest.json', { format: 'ai-fairy', schemaVersion: 3, name: '星星签收',
+    appearance: 'appearance.json', lines: 'lines.json', ...(values.persona && { persona: 'persona.json' }) })
+  writeJSON('appearance.json', {
+    assets: { hold: { type: 'image', src: 'hold.png' }, offer: { type: 'image', src: 'offer.png' } },
+    actions: { idle: ['hold'], playing: ['offer'], happy: ['hold'], touched: ['hold'] },
+    hotspots: [prop('star-idle', 'core:idle', 185), prop('star', 'core:playing', 125),
+      { id: 'ear', action: 'core:idle', base: 'head', shape: 'ellipse', priority: 4,
+        x: 17 / 256, y: 35 / 256, width: 60 / 256, height: 60 / 256, accepts: ['touch', 'grip'] }],
+  })
+} else if (!values.aboutme) {
   png('portrait.png', 256, 256, (x, y) => {
     const dx = Math.abs(x - 128), dy = y - 128
     if (dx * dx + dy * dy >= 96 ** 2) return 0
@@ -92,7 +129,17 @@ if (!values.aboutme) {
     animations: [{ id: 'rest', sources: { webp: 'sheet.png' }, spritesheet }],
   }))
 }
-if (values.lines) {
+if (values.receipt) {
+  const line = (id, scene, stage, text, hotspot) => ({
+    id, scene, stage, hotspot, text, priority: 1, weight: 1, cooldown: 0, voice: 'silent',
+  })
+  writeJSON('lines.json', { name: '星星信使', lines: [
+    line('ear', 'head', 'head', '左耳听见你啦。', 'ear'),
+    line('lift', 'play', 'lift', '扶好我的星星。'),
+    line('bonk', 'land', 'collision', '星星没摔坏吧？'),
+    line('wake', 'idle', 'sleep-rise', '新的一天，出发！'),
+  ] })
+} else if (values.lines) {
   // Short, silent PCM fixture for testing file handling without a provider.
   const wav = Buffer.alloc(44 + 3200)
   wav.write('RIFF')

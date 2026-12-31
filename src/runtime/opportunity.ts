@@ -2,7 +2,7 @@ import type { RuleOverride } from '../appearance/catalog'
 import type { ActionId, ActionRule } from '../appearance/actionProtocol'
 import type { Scene } from '../studio/model'
 
-export type EventName = `pet.${Scene | 'arrive'}` | 'attention.near' | 'attention.drag' | 'attention.typing'
+export type EventName = `pet.${Scene | 'arrive' | 'interaction'}` | 'attention.near' | 'attention.drag' | 'attention.typing'
   | 'work.phase' | 'social.encounter'
 export type EventSource = 'house' | 'window' | 'clock' | 'attention' | 'work' | 'social'
 export type EventPhase = 'instant' | 'start' | 'renew' | 'end'
@@ -30,7 +30,7 @@ export interface Context {
 }
 const ownership: Record<EventSource, readonly EventName[]> = {
   house: ['pet.summon', 'pet.head', 'pet.play', 'pet.land', 'pet.idle', 'pet.arrive'],
-  window: ['pet.head', 'pet.play', 'pet.land'], clock: ['pet.idle'],
+  window: ['pet.head', 'pet.play', 'pet.land', 'pet.interaction'], clock: ['pet.idle'],
   attention: ['attention.near', 'attention.drag', 'attention.typing'],
   work: ['work.phase'], social: ['social.encounter'],
 }
