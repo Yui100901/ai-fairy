@@ -128,6 +128,9 @@ fn exercise(app: &AppHandle) -> Result {
 #[test]
 #[ignore = "opens a temporary Windows WebView2 desktop pet"]
 fn windows_offline_webview() {
+    // This isolated smoke process bypasses main(), including its startup
+    // environment. Exercise the same browser configuration as a release.
+    browser::isolate();
     let base = tempfile::tempdir().unwrap();
     let (mut manifest, mut scope) = embedded().unwrap();
     if let Some(edition) = std::env::var("FAIRY_SOLO_SMOKE_PRESET")

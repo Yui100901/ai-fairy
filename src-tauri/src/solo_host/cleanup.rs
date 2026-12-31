@@ -58,8 +58,8 @@ pub(super) fn review(app: &AppHandle, instance: Box<Instance>, manifest: Manifes
         scratch: Mutex::new(Some(scratch)),
         busy: AtomicBool::new(false),
     });
-    WebviewWindowBuilder::new(app, PANEL, WebviewUrl::default())
-        .data_directory(location)
+    let _panel = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::default())
+        .data_directory(location.clone())
         .on_navigation(session::local)
         .title("确认清除本只私人资料")
         .inner_size(440., 460.)
@@ -67,6 +67,8 @@ pub(super) fn review(app: &AppHandle, instance: Box<Instance>, manifest: Manifes
         .center()
         .build()
         .map_err(|_| WINDOW_ERROR)?;
+    #[cfg(windows)]
+    browser::verify(&_panel, location)?;
     Ok(())
 }
 

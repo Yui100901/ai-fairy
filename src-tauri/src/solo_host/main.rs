@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 // Separate binary and IPC allowlist. No house startup, profile discovery,
 // protocol handlers, authoring interfaces or login plugins run here.
+#[cfg(windows)]
+mod browser;
 #[path = "../calendar/mod.rs"]
 mod calendar;
 #[path = "../calendar/solo.rs"]
@@ -369,6 +371,8 @@ fn builder() -> tauri::Builder<tauri::Wry> {
 }
 
 fn main() {
+    #[cfg(windows)]
+    browser::isolate();
     let check = std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--solo-self-check");
