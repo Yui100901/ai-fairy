@@ -256,8 +256,19 @@ pub fn set_pet_interaction(
     window: WebviewWindow,
     active: bool,
     choice: Option<bool>,
-) -> Result<(), String> {
-    pet_window(&window)?;
+    release: Option<motion::release::Fact>,
+) -> Result<Option<motion::release::Grant>, String> {
+    let pet = pet_window(&window)?;
+    let release = release.filter(|r| {
+        !active
+            && choice.is_none()
+            && r.schema == 1
+            && motion::release::gripped(&window, r.revision)
+            && window
+                .state::<Profiles>()
+                .social_identity(pet.id)
+                .is_some_and(|(revision, _, single)| single && revision == r.revision)
+    });
     // Allow keyboard focus during the question without stealing it from the
     // active application. Compatibility windows already accept focus.
     if let Some(choosing) = choice {
@@ -266,7 +277,8 @@ pub fn set_pet_interaction(
         }
     }
     motion::interaction(&window, active);
-    input::interact(&window, active)
+    input::interact(&window, active)?;
+    Ok(release.and_then(|r| motion::release::prepare(&window, r.revision, r.velocity)))
 }
 
 fn reset_group(view: &WebviewWindow, pet: &Pet) {

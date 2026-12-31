@@ -873,3 +873,6 @@ pub async fn recover_profiles(
     crate::follow::refresh(window.app_handle());
     Ok(snapshot)
 }
+
+// Serialize recipe publication with roster deletion, independently of motion and display.
+pub(crate) static RECIPE_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

@@ -33,7 +33,7 @@ function setup() {
   const save = vi.fn(async () => {})
   const value: Settings = { storage: true, pairs: [], config: {
     revision: 4, mode: 'off', memory: false, reduced: false, experimental: false, pauseUntil: 0,
-    pets: { [source.id]: { ...standard, move: true, contact: true, temperament: 'brave' } }, abilities: {}, exclusions: [],
+    pets: { [source.id]: { ...standard, move: true, contact: true, temperament: 'brave', sideImpact: 'stop', physics: 'heavy' } }, abilities: {}, exclusions: [],
   } }
   const props = {
     original: target, persistent: true, onSave: vi.fn(async () => {}), onClose: vi.fn(),
@@ -161,4 +161,76 @@ it('copies only the configured work mappings after explicit review and detects c
   fireEvent.click(screen.getByText('重新读取并核对工作表现'))
   fireEvent.click(screen.getByText('确认复制并立即保存'))
   expect(readMapping('codex')).toEqual({ busy: 'happy', failed: 'tired' })
+})
+
+it('applies and resets one response template without losing an action, another scene or a zero interval', async () => {
+  const { props, target } = setup()
+  set('行为空闲间隔', '0')
+  set('空闲响应模板', 'often')
+  go('与我互动')
+  set('摸头响应模板', 'rare')
+  set('玩耍响应模板', 'off')
+  go('日常自主')
+  expect(screen.getByLabelText<HTMLSelectElement>('空闲响应模板').value).toBe('often')
+  set('空闲响应模板', 'inherit')
+  click('原互动分区')
+  go('行为规则')
+  expect(screen.getByLabelText<HTMLInputElement>('摸头冷却').value).toBe('60')
+  set('摸头动作', 'touched')
+  click('按六类动作设置')
+  go('与我互动')
+  set('摸头响应模板', 'inherit')
+  click('保存')
+  await waitFor(() => expect(props.onSave).toHaveBeenCalledExactlyOnceWith(target, {
+    behavior: { idleSeconds: 0, events: { head: { action: 'touched' }, play: { enabled: false } } },
+  }))
+  expect(props.life.save).not.toHaveBeenCalled()
+})
+
+it('checks the loaded library and scene before copying line candidates even when both books have the same ID', () => {
+  const [target, source] = defaults().pets as [Profile, Profile]
+  source.packId = target.packId = 'shared'
+  source.behavior = { events: { play: { lineIds: ['x'], enabled: false } } }
+  target.behavior = { events: { play: { lineIds: ['keep'] } } }
+  const line = { id: 'x', scene: 'play' as const, text: '合成', voice: 'silent' as const, cooldown: 0, priority: 1, weight: 1 }
+  const book = { id: 'shared', name: '测试', lines: [line] }
+  const plan = (lines = book.lines) => planCopy('touch', source, target, defaultStudio(), { ...book, lines })
+  expect(plan().patch.behavior?.events?.play?.lineIds).toEqual(['x'])
+  expect(plan([]).patch.behavior?.events?.play).toEqual({ lineIds: ['keep'], enabled: false })
+  const moved = planCopy('touch', source, target, defaultStudio(), { ...book, lines: [{ ...line, scene: 'head' }] })
+  expect(moved.skipped.join('')).toContain('场景不符')
+  expect(moved.patch.behavior?.events?.play?.lineIds).toEqual(['keep'])
+  expect(planCopy('touch', source, target, defaultStudio()).patch.behavior?.events?.play?.lineIds).toEqual(['keep'])
+})
+
+it('keeps the same original and draft when psychology is unavailable', () => {
+  const { props, save } = setup()
+  set('行为空闲间隔', '75')
+  click('性格与心理')
+  expect(screen.getByText(/浏览器预览无法读取桌面心理配置/)).toBeTruthy()
+  go('查看心理状态')
+  expect(screen.getByText(/实时心理诊断尚未接入/)).toBeTruthy()
+  go('性格与心理')
+  click('前往伙伴互动')
+  go('日常自主')
+  expect((screen.getByLabelText('行为空闲间隔') as HTMLInputElement).value).toBe('75')
+  expect(props.onSave).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('copies the side policy alone and keeps the same pending value in the legacy controls', async () => {
+  const { save, source } = setup()
+  go('桌面物理')
+  fireEvent.click(screen.getByLabelText('重力与抛掷'))
+  set('抛掷预设', 'spring')
+  set('预设来源', source.id)
+  expect(screen.getByText(/按力度反弹 → 碰边即停/)).toBeTruthy()
+  fireEvent.click(screen.getByText('仅复制快速侧碰到互动草稿'))
+  expect(save).not.toHaveBeenCalled()
+  click('原互动分区')
+  expect(screen.getByLabelText<HTMLSelectElement>('抛到屏幕侧边时').value).toBe('stop')
+  click('保存互动偏好')
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    pets: expect.objectContaining({ codex: { ...standard, gravity: true, physics: 'spring', sideImpact: 'stop' } }),
+  })))
 })

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::{Arc, Mutex},
 };
 
 const PRESETS: &str = "@presets";
@@ -123,7 +124,7 @@ impl Collection {
 }
 
 pub struct Store {
-    db: Connection,
+    db: Arc<Mutex<Connection>>,
     documents: BTreeMap<String, Snapshot>,
     library: Library,
 }
@@ -144,12 +145,13 @@ impl Store {
         ) STRICT;",
         )?;
         let mut store = Self {
-            db,
+            db: Arc::new(Mutex::new(db)),
             documents: BTreeMap::new(),
             library: Library::default(),
         };
         {
-            let mut q = store.db.prepare(
+            let db = store.db.lock().unwrap();
+            let mut q = db.prepare(
                 "SELECT owner,revision,CASE WHEN length(CAST(document AS BLOB))<=
                     CASE WHEN owner=?1 THEN ?2 ELSE ?3 END THEN document END FROM psychology",
             )?;
@@ -183,6 +185,44 @@ impl Store {
         Ok(store)
     }
 
+    /// Copy only the row being edited. The background writer shares the
+    /// SQLite connection but never holds a reference to the desktop state.
+    pub fn writer(&self, owner: Option<&str>) -> Self {
+        let mut next = Self {
+            db: self.db.clone(),
+            documents: BTreeMap::new(),
+            library: Library::default(),
+        };
+        if let Some(id) = owner {
+            next.documents.insert(id.into(), self.read(id));
+        } else {
+            next.library.revision = self.library.revision;
+            next.library.problem = self.library.problem.clone();
+        }
+        next
+    }
+
+    /// Publish a committed revision under the desktop write gate. Do not
+    /// overwrite unrelated rows or replace a newer cached version.
+    pub fn publish(&mut self, mut writer: Self, owner: Option<&str>) -> Result<(), String> {
+        if !Arc::ptr_eq(&self.db, &writer.db) {
+            return Err(CONFLICT.into());
+        }
+        if let Some(id) = owner {
+            let row = writer.documents.remove(id).ok_or(CONFLICT)?;
+            if self.read(id).revision.checked_add(1) != Some(row.revision) {
+                return Err(CONFLICT.into());
+            }
+            self.documents.insert(id.to_owned(), row);
+        } else {
+            if self.library.revision.checked_add(1) != Some(writer.library.revision) {
+                return Err(CONFLICT.into());
+            }
+            self.library = writer.library;
+        }
+        Ok(())
+    }
+
     pub fn read(&self, owner: &str) -> Snapshot {
         self.documents.get(owner).cloned().unwrap_or_default()
     }
@@ -199,12 +239,12 @@ impl Store {
     // row. A failing write (including the very first one) cannot spend a revision.
     fn commit(&self, owner: &str, expected: u64, data: String) -> Result<(), String> {
         let changed = if expected == 0 {
-            self.db.execute(
+            self.db.lock().map_err(|_| UNAVAILABLE)?.execute(
                 "INSERT INTO psychology VALUES (?1,1,?2) ON CONFLICT(owner) DO NOTHING",
                 params![owner, data],
             )
         } else {
-            self.db.execute(
+            self.db.lock().map_err(|_| UNAVAILABLE)?.execute(
                 "UPDATE psychology SET revision=revision+1,document=?2
                 WHERE owner=?1 AND revision=?3",
                 params![owner, data, expected],
@@ -273,7 +313,8 @@ impl Store {
         if self.documents.keys().all(|k| ids.contains(k)) {
             return Ok(());
         }
-        let tx = self.db.transaction()?;
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
         for key in self.documents.keys().filter(|k| !ids.contains(*k)) {
             tx.execute("DELETE FROM psychology WHERE owner=?1", [key])?;
         }
@@ -292,6 +333,24 @@ mod tests {
     }
 
     #[test]
+    fn detached_writes_publish_only_the_committed_row() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let mut writer = store.writer(Some("a"));
+        let mut stale = store.writer(Some("a"));
+        writer.save("a", 0, true, Some(module()), None).unwrap();
+        assert!(stale.save("a", 0, true, Some(module()), None).is_err());
+        assert_eq!(store.read("a").revision, 0);
+        store.publish(writer, Some("a")).unwrap();
+        assert!(store.publish(stale, Some("a")).is_err());
+        assert_eq!(store.read("a").revision, 1);
+        let mut writer = store.writer(None);
+        writer.save_presets(0, vec![]).unwrap();
+        store.publish(writer, None).unwrap();
+        assert_eq!(store.presets().revision, 1);
+        assert!(store.active("a").is_some());
+    }
+
+    #[test]
     fn stale_invalid_and_interrupted_writes_do_not_spend_a_revision() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("psychology.sqlite");
@@ -303,7 +362,12 @@ mod tests {
         let mut bad = module();
         bad["traits"]["courage"] = json!(-1);
         assert!(store.save("a", 1, true, Some(bad), None).is_err());
-        store.db.execute_batch("PRAGMA query_only=ON").unwrap();
+        store
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only=ON")
+            .unwrap();
         assert!(store.save("a", 1, false, None, None).is_err());
         assert_eq!(store.active("a").unwrap().revision, 1);
         drop(store);
@@ -326,6 +390,8 @@ mod tests {
         for (id, raw) in [("b", "{"), ("c", &future[..])] {
             store
                 .db
+                .lock()
+                .unwrap()
                 .execute("INSERT INTO psychology VALUES (?1,7,?2)", [id, raw])
                 .unwrap();
         }
@@ -340,6 +406,8 @@ mod tests {
         assert_eq!(
             store
                 .db
+                .lock()
+                .unwrap()
                 .query_row("SELECT document FROM psychology WHERE owner='c'", [], |r| r
                     .get::<_, String>(0))
                 .unwrap(),

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Desktop } from '../desktop'
 
+export type WallWatch = { requestId: number; near: boolean }
+export type WallUpdate = { requestId: number; near: boolean | null }
 type Side = 'auto' | 'left' | 'right'
 type Mode = 'free' | 'edge' | 'peek'
 type Spot = { monitor: string; x: number; y: number }
@@ -102,6 +104,9 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   const enabled = !!host?.edge && supported(status)
   const { value, update, failed } = useDockSettings(id)
   const { mode, side, snap, position, free } = value
+  // A fast throw already owns its native position. Keep the transient
+  // arrival separate from saved manual docking and slow-drag preferences.
+  const [arrival, arrive] = useState<EdgeReply & WallWatch>()
   const active = enabled && mode !== 'free'
   const [reason, explain] = useState('')
   const [armed, arm] = useState<boolean>()
@@ -116,10 +121,30 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     generation.current++
     pending.current = false
     gesture.current = undefined
+    arrive(undefined)
     update(reset)
     explain('')
   }, [update])
   useEdgeRecall(host, clear)
+  useLayoutEffect(() => () => arrive(undefined), [id, host, layout, enabled, hidden])
+  useLayoutEffect(() => {
+    if (active || free || dragging) arrive(undefined)
+  }, [active, free?.monitor, dragging])
+  function enter(edge: EdgeReply, requestId: number) {
+    if (!enabled || hidden) return
+    gesture.current = undefined
+    explain('')
+    arrive({ ...edge, requestId, near: false })
+  }
+  // Native validation owns the struck side, proximity and seam. Updates are
+  // acknowledged in the existing life sample, without another polling loop.
+  function observe(update: WallUpdate) {
+    if (!arrival || update.requestId !== arrival.requestId) return
+    if (update.near === null) {
+      arrive(undefined)
+      explain('侧边位置已变化，已保持全身可见')
+    } else if (update.near !== arrival.near) arrive({ ...arrival, near: update.near })
+  }
 
   // Only watch positions during an opted-in drag. Native validation runs
   // again on release, including the seam and occupied-slot checks.
@@ -227,7 +252,7 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   function detach() {
     // A member may be dragged with docking suspended. Forget the old
     // dock here too so cancelling the copies preserves the original's spot.
-    if (mode !== 'free' || free) clear()
+    if (mode !== 'free' || free || arrival) clear()
     else explain('')
     target.current = undefined
     fastUntil.current = 0
@@ -264,6 +289,10 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   }
   function select(mode: Mode) {
     gesture.current = undefined
+    if (arrival) {
+      arrive(undefined)
+      if (mode === 'free') return update({ ...reset, free: arrival.before })
+    }
     // The first native placement owns the only copy of the pre-dock point
     // until its reply arrives. Keep that request alive when leaving early.
     if (entering.current) {
@@ -272,19 +301,21 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     }
     update({ mode })
   }
-  return { active, enabled, mode, armed, detach, tryDock, select,
+  const peek = enabled && arrival || (active && mode === 'peek' && position)
+  return { active: active || !!(enabled && arrival), enabled, mode: arrival ? 'peek' as const : mode, armed, detach, tryDock, select, enter, observe,
+    wall: arrival && { requestId: arrival.requestId, near: arrival.near },
     restoring: enabled && !active && !!free,
-    peek: active && mode === 'peek' && position ? position.right ? 'right' as const : 'left' as const : undefined,
+    peek: peek ? peek.right ? 'right' as const : 'left' as const : undefined,
     reason: failed ? '无法保存本机贴边设置' : reason }
 }
 
 export function usePeek(host: Desktop | undefined, side: string | undefined, hovered: boolean,
-  interacting: boolean, muted: boolean, work?: string) {
+  interacting: boolean, muted: boolean, work?: string, nativeNear?: boolean) {
   const [near, approach] = useState(false)
   const [open, expand] = useState(false)
   useEffect(() => {
     approach(false)
-    if (!side || !host?.edgeNear || muted || interacting) return
+    if (nativeNear !== undefined || !side || !host?.edgeNear || muted || interacting) return
     let active = true
     let timer: number | undefined
     const sample = async () => {
@@ -296,9 +327,9 @@ export function usePeek(host: Desktop | undefined, side: string | undefined, hov
     }
     void sample()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [host, side, open, muted, interacting])
+  }, [host, side, open, muted, interacting, nativeNear])
   const reminder = work === 'work-waiting' || work === 'work-done'
-  const show = hovered || (!muted && (near || reminder))
+  const show = hovered || (!muted && ((nativeNear ?? near) || reminder))
   useLayoutEffect(() => {
     if (!side) { expand(false); return }
     if (interacting) return

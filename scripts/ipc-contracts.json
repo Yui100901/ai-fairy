@@ -9,5 +9,40 @@
       "rules"
     ],
     "output": "候选顺序与排除原因"
+  },
+  "rehearse_toss": {
+    "bounds": "并发 1 不排队，双路径各 400 步，单路径至多 120 点、24 阶段和 4 次侧碰",
+    "caller": "小屋",
+    "cancel": "结束后丢弃过期响应，关闭面板不写正式状态",
+    "client": "src/play/tossSimulation.ts",
+    "input": [
+      "request"
+    ],
+    "output": "带请求号的原生试抛轨迹、阶段和 32% 对照"
+  },
+  "set_pet_interaction": {
+    "bounds": "每窗一张票，宿主核验原件修订和抓取阶段",
+    "caller": "活动精灵窗口",
+    "cancel": "两秒超时，重抓或失去资格后拒绝旧票",
+    "client": "src/pet/interaction.ts",
+    "input": [
+      "active",
+      "choice",
+      "release"
+    ],
+    "output": "当前抓取可获一次性松手编号和速度分类"
+  },
+  "toss_pet": {
+    "bounds": "只消费一次当前窗口的松手许可，最多一次真实落地",
+    "caller": "签发松手许可的同一窗口",
+    "cancel": "超时、重抓、撤权或窗口失效取消旧回执",
+    "client": "src/desktop.ts",
+    "input": [
+      "schema",
+      "revision",
+      "requestId",
+      "started"
+    ],
+    "output": "单轮初始计划、阶段增量和终态回执"
   }
 }

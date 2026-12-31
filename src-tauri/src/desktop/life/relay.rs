@@ -1,35 +1,40 @@
 //! Reservations have two phases. Before the shared motion ticket is issued,
 //! a decline lets the original release try its unchanged solo route. Afterwards
 //! only terminal receipts for that exact ticket can finish the release.
+use super::runtime::gravity::{Finish, Signals};
 use super::{motion, random, runtime::affinity, travel::fresh, Config, Life, State};
 use ai_fairy::social::{Affinity, Member, Mode, Response, Temperament};
 use motion::{
     relay::{Intent, Proposal},
-    toss::{Flight, Launch},
+    toss::Launch,
 };
 use std::time::Duration;
-use tauri::{ipc::Channel, AppHandle, Manager};
+use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 pub(super) struct Reservation {
     pub id: u64,
     pub proposal: Proposal,
-    channel: Channel<Flight>,
+    channel: Signals,
     issued: bool,
-    result: oneshot::Sender<Option<bool>>,
+    result: oneshot::Sender<Option<Finish>>,
 }
 
 impl Reservation {
     pub fn issue(&mut self, ticket: &motion::Receipt) -> bool {
         self.issued = true;
-        ticket
-            .flight
-            .clone()
-            .is_some_and(|f| self.channel.send(f).is_ok())
+        ticket.flight.clone().is_some_and(|f| self.channel.start(f))
     }
 
     pub fn resolve(self, success: bool) {
-        let _ = self.result.send(self.issued.then_some(success));
+        let finish = if !success {
+            Finish::Cancelled
+        } else if self.proposal.cue.response.attached() {
+            Finish::Caught
+        } else {
+            Finish::Landed
+        };
+        let _ = self.result.send(self.issued.then_some(finish));
     }
 }
 
@@ -204,14 +209,14 @@ fn rank(cost: u64, peer: &Member, bond: Affinity, seed: u64) -> (u64, u64) {
 
 pub(super) struct Pending {
     id: u64,
-    receiver: oneshot::Receiver<Option<bool>>,
+    receiver: oneshot::Receiver<Option<Finish>>,
 }
 
 pub(super) fn reserve(
     app: &AppHandle,
     actor: &Member,
     launch: Launch,
-    channel: Channel<Flight>,
+    channel: Signals,
 ) -> Option<Pending> {
     let state = app.state::<Life>();
     let candidates = {
@@ -266,10 +271,10 @@ pub(super) fn reserve(
 }
 
 impl Pending {
-    pub(super) async fn wait(self, app: &AppHandle) -> Option<bool> {
+    pub(super) async fn wait(self, app: &AppHandle) -> Option<Finish> {
         if let Ok(result) = tokio::time::timeout(Duration::from_millis(7000), self.receiver).await {
             // Settings, hiding or a replacement opening drop the sender.
-            return result.unwrap_or(Some(false));
+            return result.unwrap_or(Some(Finish::Cancelled));
         }
         let state = app.state::<Life>();
         let mut s = state.lock().unwrap();
@@ -280,7 +285,7 @@ impl Pending {
                 ticket.cancel();
             }
         }
-        Some(false)
+        Some(Finish::Cancelled)
     }
 }
 

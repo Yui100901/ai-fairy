@@ -214,6 +214,20 @@ it('delivers an anonymous desktop beat without local typing, social or gaze perm
   expect(hook.result.current.attention?.attention?.typingPulse).toBeUndefined()
 })
 
+it('keeps a running ticket while changing the next wall policy, but still revokes gravity', async () => {
+  let prefs = { ...standard, gravity: true }
+  const hook = await mount(() => ({ ...mine, prefs }), () => empty)
+  hook.rerender({ ...hook.options, flying: true })
+  const snapshot = hook.result.current.prefs
+  prefs = { ...prefs, sideImpact: 'peek' }
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  expect(hook.result.current.prefs).toBe(snapshot)
+  expect(hook.result.current.gravity).toBe(true)
+  prefs = { ...prefs, gravity: false }
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  expect(hook.result.current.gravity).toBe(false)
+})
+
 it('keeps a reservation, frozen torso and pending receipt through another pet’s settings refresh', async () => {
   let x = .25
   const read = vi.fn(() => ({ ...mine, prefs: { ...standard, lift: true }, ability: { ...abilityFor(visual), x } }))
@@ -332,11 +346,11 @@ it('samples a gravity-only pet without social mode and retains the body across a
 })
 
 it('emits the single loss of support even when all other presentation fields are unchanged', async () => {
-  const result = vi.fn().mockReturnValueOnce(empty).mockReturnValueOnce({ ...empty, fall: true, now: 123 }).mockReturnValue(empty)
+  const result = vi.fn().mockReturnValueOnce(empty).mockReturnValueOnce({ ...empty, fall: true, now: 123, drop: { schema: 1, requestId: 9, revision: visual.revision, fast: false } }).mockReturnValue(empty)
   const hook = await mount(() => ({ ...mine, social: false, prefs: { ...standard, gravity: true, perch: true } }), result)
   expect(hook.result.current.lost).toBeUndefined()
   await nextPoll()
-  expect(hook.result.current.lost).toBe(123)
+  expect(hook.result.current.lost).toMatchObject({ requestId: 9, fast: false })
   await nextPoll()
   expect(hook.result.current.lost).toBeUndefined()
 })
@@ -484,11 +498,11 @@ it.each(['top', 'bottom'])('walks only on an acknowledged %s support, holding th
   await nextPoll()
   expect(hook.samples().at(-1).perchAction).toBe('stop')
   expect(hook.result.current.ledge).toBeUndefined()
-  answer.mockReturnValue({ ...empty, fall: true })
+  answer.mockReturnValue({ ...empty, fall: true, drop: { schema: 1, requestId: 10, revision: visual.revision, fast: false } })
   await nextPoll()
   expect(hook.result.current.support).toBeUndefined()
   expect(hook.result.current.stride).toBeUndefined()
-  expect(hook.result.current.lost).toBe(0)
+  expect(hook.result.current.lost).toMatchObject({ requestId: 10, fast: false })
 })
 
 it('distinguishes automatic reversal from a jump and a blocked endpoint under the same clock', async () => {
@@ -716,4 +730,26 @@ it('sends a revision-scoped regrab while keeping full retirement for a hidden op
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   hook.rerender({ ...hook.options, hidden: true })
   expect(invoke).toHaveBeenLastCalledWith('life_control', { action: 'stop' })
+})
+
+it('uses existing samples for native peek changes and stops acknowledging them on detach', async () => {
+  const settings = { ...mine, social: false, prefs: { ...standard, gravity: true } }
+  let wall: {requestId: number; near: boolean | null} | undefined
+  const hook = await mount(() => settings, () => ({ ...empty, wall }))
+  expect(hook.samples()).toHaveLength(1)
+  hook.rerender({ ...hook.options, busy: true, wall: { requestId: 9, near: false } })
+  wall = { requestId: 9, near: true }
+  await nextPoll()
+  expect(hook.samples()[1].wall).toEqual({ requestId: 9, near: false })
+  expect(hook.result.current.wall).toEqual(wall)
+  hook.rerender({ ...hook.options, busy: true, wall: { requestId: 9, near: true } })
+  wall = { requestId: 9, near: null }
+  await nextPoll()
+  expect(hook.samples()[2].wall).toEqual({ requestId: 9, near: true })
+  expect(hook.result.current.wall).toEqual(wall)
+  hook.rerender(hook.options)
+  wall = undefined
+  await nextPoll()
+  expect(hook.samples()[3].wall).toBeUndefined()
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(['my_life', ...Array(4).fill('life_sample')])
 })

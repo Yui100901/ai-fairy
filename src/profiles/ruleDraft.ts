@@ -27,6 +27,7 @@ export function checkRule(draft: RuleOverride) {
 export interface RuleView {
   revision: number
   profileRevision: number
+  appearanceId: string
   items: Map<string, CatalogItem>
   templates: CatalogItem[]
   rules: RuleOverride[]
@@ -39,7 +40,7 @@ export async function getRuleView(pet: Profile): Promise<RuleView> {
   const usable = new Map<string, CatalogItem>()
   for (const item of items) if (permitted(item, 'rule')) usable.set(reference(item), item)
   const templates = items.filter(i => !i.reason && i.rule && usable.has(i.sourceId + '/' + i.rule.action))
-  return { items: usable, revision, profileRevision: pet.revision, templates,
+  return { items: usable, revision, profileRevision: pet.revision, appearanceId: lookKey(pet), templates,
     rules: rules.filter(rule => rule.petId === pet.id && rule.appearanceId === lookKey(pet)) }
 }
 

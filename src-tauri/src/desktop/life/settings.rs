@@ -53,6 +53,8 @@ pub(super) struct Preferences {
     #[serde(default)]
     pub physics: super::motion::toss::Preset,
     #[serde(default)]
+    pub side_impact: super::motion::toss::SideImpact,
+    #[serde(default)]
     pub caress: bool,
     #[serde(default)]
     pub affection: bool,
@@ -104,7 +106,12 @@ impl Config {
     }
 
     pub(super) fn changed_for(&self, next: &Self, id: &str) -> bool {
-        self.prefs(id) != next.prefs(id) || self.abilities.get(id) != next.abilities.get(id)
+        // A wall preference is sampled on release. Editing it alone must
+        // neither revoke a live throw nor replace its trajectory.
+        let mut old = self.prefs(id);
+        let new = next.prefs(id);
+        old.side_impact = new.side_impact;
+        old != new || self.abilities.get(id) != next.abilities.get(id)
     }
 
     pub(super) fn prefs(&self, id: &str) -> Preferences {
@@ -193,6 +200,35 @@ mod tests {
         next.exclusions.clear();
         next.pause_until = 1800;
         assert!(base.global_change(&next));
+    }
+
+    #[test]
+    fn wall_policy_is_per_pet_and_only_applies_to_the_next_release() {
+        use super::super::motion::toss::SideImpact;
+        let mut old = serde_json::to_value(Preferences::default()).unwrap();
+        old.as_object_mut().unwrap().remove("sideImpact");
+        let legacy: Preferences = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(legacy.side_impact, SideImpact::Bounce);
+        old["sideImpact"] = "unknown".into();
+        assert!(serde_json::from_value::<Preferences>(old).is_err());
+
+        let mut config = Config::default();
+        for id in ["a", "b"] {
+            let mut pet = config.prefs(id);
+            pet.gravity = true;
+            config.pets.insert(id.into(), pet);
+        }
+        let mut next = config.clone();
+        next.pets.get_mut("b").unwrap().side_impact = SideImpact::Peek;
+        assert!(!config.changed_for(&next, "b"));
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("life.json");
+        next.write(&path).unwrap();
+        let saved = Config::read(&path);
+        assert_eq!(saved.prefs("a").side_impact, SideImpact::Bounce);
+        assert_eq!(saved.prefs("b").side_impact, SideImpact::Peek);
+        next.pets.get_mut("b").unwrap().gravity = false;
+        assert!(config.changed_for(&next, "b"));
     }
 
     #[test]

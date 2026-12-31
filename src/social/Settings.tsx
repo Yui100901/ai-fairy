@@ -3,7 +3,7 @@ import { QuotaDemo } from './QuotaDemo'
 import { useEffect, useState, type ReactNode } from 'react'
 import { petLabel, type Profile } from '../profiles/model'
 import { AnchorEditor } from './AnchorEditor'
-import { presets } from './physics'
+import { presets, sideImpacts } from './physics'
 import { abilityFor, currentAbility, standard, type Ability, type Config, type Preferences, type Settings } from './model'
 import './settings.css'
 
@@ -24,7 +24,7 @@ const labels = {
   move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
   desktopRhythm: '在 Windows 桌面估算打字节奏',
   affection: '围观时会争宠', caress: '轻抚与挠痒', gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱', gravity: '重力与抛掷',
-} satisfies Record<Exclude<keyof Preferences, 'temperament' | 'physics'>, string>
+} satisfies Record<Exclude<keyof Preferences, 'temperament' | 'physics' | 'sideImpact'>, string>
 
 const recent: Record<string, string> = {
   greet: '问好', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
@@ -115,7 +115,7 @@ export type LifePage = 'user' | 'social'
 
 const pointer = ['gaze', 'caress', 'touchMood', 'liftMotion', 'propInvites', 'flee', 'escape', 'gravity'] as const
 const keyboard = ['typing', 'desktopRhythm'] as const
-const personal = [...pointer, ...keyboard, 'sleepNest', 'pinQuota', 'physics', 'perch', 'followEdge', 'walkEdge', 'leap', 'climb'] as const
+const personal = [...pointer, ...keyboard, 'sleepNest', 'pinQuota', 'physics', 'sideImpact', 'perch', 'followEdge', 'walkEdge', 'leap', 'climb'] as const
 
 function PetPreferenceFields({ page, pref, update, desktopRhythm, children, category }: {
   category?: ActionCategory
@@ -164,11 +164,16 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children, cate
       <TerrainDemo />
     </details>
     {pref.gravity && <>
+      {!physical && <h3>桌面物理</h3>}
       <label>抛掷预设<select value={pref.physics ?? 'normal'} onChange={e =>
         update({ physics: e.target.value as Preferences['physics'] })}>
         {Object.entries(presets).map(([id, preset]) => <option key={id} value={id}>{preset.name}</option>)}
       </select></label>
-      <p>轻放下落，快速甩出会弹跳。按住 Shift 或拖名牌可精确放置。固定、减动、分身共窗和不支持定位时停用。只在拖动时取样，不保存轨迹。</p>
+      <label>抛到屏幕侧边时<select value={pref.sideImpact ?? 'bounce'} onChange={e =>
+        update({ sideImpact: e.target.value as Preferences['sideImpact'] })}>
+        {Object.entries(sideImpacts).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <p>侧碰选择从本只下一次快抛生效，慢拖吸附和手动贴边单独设置。轻放下落，按住 Shift 或拖名牌可精确放置。固定、减动、分身共窗和不支持定位时停用。只在拖动时取样，不保存轨迹。</p>
     </>}
     </>}
     {!physical && <>
@@ -290,14 +295,23 @@ function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children
             <option value="">选择原件…</option>
             {sources.map(p => <option key={p.id} value={p.id}>{petLabel(p, roster!)}</option>)}
           </select></label>
-          {from && <>
+          {from && (field === 'temperament' || from.physics) && <>
             <p>{show(pref)} → {show(from)}</p>
-            <button type="button" disabled={show(pref) === show(from)} onClick={() => {
-              const next = field === 'temperament' ? { temperament: from.temperament } : { physics: from.physics ?? 'normal' as const }
+            <button type="button" disabled={field === 'temperament' ? pref.temperament === from.temperament
+              : (pref.physics ?? 'normal') === from.physics} onClick={() => {
+              const next = field === 'temperament' ? { temperament: from.temperament } : { physics: from.physics }
               update({ ...pref, ...next }, draft?.ability)
               choose('')
             }}>复制到互动草稿</button>
           </>}
+          {field === 'physics' && from?.sideImpact && <>
+            <p>快速侧碰 · {sideImpacts[pref.sideImpact ?? 'bounce']} → {sideImpacts[from.sideImpact]}</p>
+            <button type="button" disabled={(pref.sideImpact ?? 'bounce') === from.sideImpact} onClick={() => {
+              update({ ...pref, sideImpact: from.sideImpact }, draft?.ability)
+              choose('')
+            }}>仅复制快速侧碰到互动草稿</button>
+          </>}
+          {field === 'physics' && from && !from.physics && !from.sideImpact && <p>来源没有保存抛掷预设或快速侧碰。</p>}
         </details>}
         <PetPreferenceFields category={category} page={page} pref={pref} update={patch => update({ ...pref, ...patch }, draft?.ability)}
           desktopRhythm={value.desktopRhythm}>

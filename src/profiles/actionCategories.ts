@@ -1,6 +1,6 @@
 import { actionNames, type Action } from '../appearance/actions'
 import { defaultShortcuts, isShortcut, actionName } from '../pet/shortcutCatalog'
-import { bookId, defaultDialogue, scenes, type Behavior, type Rule, type Scene, type Studio } from '../studio/model'
+import { bookId, defaultDialogue, scenes, type Behavior, type Library, type Rule, type Scene, type Studio } from '../studio/model'
 import type { Patch, Profile } from './model'
 
 export const categoryLabels = {
@@ -29,7 +29,7 @@ const pinLabel = (id: string) => isShortcut(id) ? actionName(id) : id
 
 // Import only explicitly authored presentation fields. A scene with no overrides
 // must never erase the recipient's preferences. Both lookups use current book IDs.
-export function planCopy(category: ActionCategory, source: Profile, target: Profile, studio?: Studio) {
+export function planCopy(category: ActionCategory, source: Profile, target: Profile, studio?: Studio, book?: Library) {
   const changes: string[] = []
   const skipped: string[] = []
   const patch: Pick<Patch, 'behavior' | 'shortcuts'> = {}
@@ -41,7 +41,8 @@ export function planCopy(category: ActionCategory, source: Profile, target: Prof
     changes.push('空闲间隔（秒） · ' + (original.idleSeconds ?? '继承') + ' → ' + behavior.idleSeconds)
   }
   const library = (p: Profile) => studio && bookId({ ...p, dialogue: p.dialogue ?? defaultDialogue() }, studio)
-  const sameBook = !!library(source) && library(source) === library(target)
+  const libraryId = library(target)
+  const sameBook = !!libraryId && library(source) === libraryId && book?.id === libraryId
   for (const scene of categoryScenes[category]) {
     const from = source.behavior?.events?.[scene]
     if (!from) continue
@@ -54,10 +55,14 @@ export function planCopy(category: ActionCategory, source: Profile, target: Prof
       else skipped.push(scenes[scene] + ' · 动作未识别，保留原值')
     }
     if (from.lineIds) {
-      if (sameBook) rule.lineIds = [...from.lineIds]
-      else skipped.push(scenes[scene] + ' · 台词库不同或不可用，保留原候选')
+      if (!sameBook) skipped.push(scenes[scene] + ' · 台词库不同或不可用，保留原候选')
+      else if (from.lineIds.some(id => !book.lines.some(line => line.id === id && line.scene === scene))) {
+        skipped.push(scenes[scene] + ' · 台词已移除或场景不符，保留原候选')
+      } else rule.lineIds = [...from.lineIds]
     }
-    if (format(before) !== format(rule)) {
+    // Compare protocol values, never translated names or joined labels.
+    if (before?.action !== rule.action || before?.cooldown !== rule.cooldown || before?.enabled !== rule.enabled ||
+      JSON.stringify(before?.lineIds) !== JSON.stringify(rule.lineIds)) {
       changes.push(scenes[scene] + ' · ' + format(before) + ' → ' + format(rule))
       behavior.events = { ...behavior.events, [scene]: rule }
     }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getFrame } from '../appearance/frame'
 import { defaults } from '../profiles/model'
 import { ActionDemo } from './ActionDemo'
-import { rehearse, TossPreview } from './TossPreview'
+import { TossPreview } from './TossPreview'
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
@@ -15,7 +15,18 @@ vi.mock('./DemoLibrary', () => ({
 }))
 const pet = { ...defaults().pets[0]!, packId: 'sample' }
 const tick = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
-const start = () => fireEvent.click(screen.getByText('开始试抛'))
+const start = async () => act(async () => { fireEvent.click(screen.getByText('开始试抛')) })
+const stages = [[0, 'airborne'], [170, 'falling'], [580, 'collision'], [830, 'falling'], [1070, 'land-hard']] as const
+function snapshot(requestId: number, side = 'bounce', speed = 950) {
+  const stamp = { requestId, schema: 1 }
+  if (!speed) return { ...stamp, points: [[0, 0, 340], [980, 0, 0]], spin: 0, ms: 980, walls: [],
+    stages: [[0, 'falling'], [980, 'land-soft']], reference: null }
+  const walls = [{ atMs: 580, right: true, incoming: 950, outgoing: side === 'bounce' ? -476.58 : 0 }]
+  if (side !== 'bounce') return { ...stamp, walls, spin: 0, ms: 580, points: [[0, 0, 340], [580, 550, 176]],
+    stages: [[0, 'airborne'], [170, 'falling'], [580, side]], reference: null }
+  return { ...stamp, stages, walls, spin: 360, ms: 1070,
+    points: [[0, 0, 340], [580, 550, 175], [1070, 395, 0]], reference: { outgoing: -304, ms: 1070, x: 453 } }
+}
 const requests = () => invoke.mock.calls.filter(([cmd]) => cmd === 'resolve_pack_action').map(([, arg]) => arg.action)
 const current = () => getFrame(document.querySelector('canvas')!)?.interaction
 
@@ -26,7 +37,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     clearRect() {}, drawImage() {}, getImageData() { return { width: 1, height: 1, data: [0, 0, 0, 255] } },
   } as unknown as CanvasRenderingContext2D)
-  invoke.mockImplementation(async (cmd, { action }) => {
+  invoke.mockImplementation(async (cmd, { action, request }) => {
+    if (cmd === 'rehearse_toss') return snapshot(request.requestId, request.side, request.speed)
     if (cmd === 'read_pack_strip') return { png: btoa('strip'), frames: 2 }
     if (cmd === 'read_pack_still') return btoa('still')
     if (cmd !== 'resolve_pack_action') throw Error(cmd)
@@ -42,7 +54,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
-  const other = invoke.mock.calls.filter(([cmd]) => !['resolve_pack_action', 'read_pack_still', 'read_pack_strip'].includes(cmd))
+  const other = invoke.mock.calls.filter(([cmd]) => !['rehearse_toss', 'resolve_pack_action', 'read_pack_still', 'read_pack_strip'].includes(cmd))
   expect(other).toEqual([])
   expect(fetch).not.toHaveBeenCalled()
   cleanup()
@@ -53,13 +65,11 @@ afterEach(() => {
 })
 
 it('uses actual direction, collision, final impact and one hard-landing follow-up', async () => {
-  const frames = rehearse('normal', 950, 340)
-  expect(frames.filter(frame => frame.phase === 'land-hard')).toHaveLength(1)
-  const end = (frames.length - 1) * 10
+  const end = 1070
   render(<TossPreview pet={pet} />)
-  start()
+  await start()
   for (const phase of ['airborne', 'falling', 'collision', 'land-hard']) {
-    const at = frames.findIndex(f => f.phase === phase) * 10
+    const at = stages.find(([, id]) => id === phase)![0]
     await tick(at + 24 - performance.now())
     expect(current()?.request).toBe('interaction:' + phase)
   }
@@ -72,7 +82,7 @@ it('uses actual direction, collision, final impact and one hard-landing follow-u
   await tick(end + 330 - performance.now())
   expect(current()?.request).toBe('interaction:dizzy')
   expect(screen.getByText('眩晕 → 待机 · 静态图 · 缺少专用图')).toBeTruthy()
-  start()
+  await start()
   await tick(40)
   expect(current()?.request).toBe('interaction:airborne')
   fireEvent.click(screen.getByText('停止试抛'))
@@ -83,18 +93,16 @@ it('uses actual direction, collision, final impact and one hard-landing follow-u
 })
 
 it('drops without a false ascent, shows a soft static result and cancels when hidden', async () => {
-  const route = rehearse('glide', 0, 340)
-  expect(route.slice(1, -1).every(f => f.phase === 'falling')).toBe(true)
   render(<TossPreview pet={pet} />)
   fireEvent.change(screen.getByLabelText('试抛预设'), { target: { value: 'glide' } })
   fireEvent.change(screen.getByLabelText(/水平初速/), { target: { value: '0' } })
-  start()
+  await start()
   await tick(60)
   expect(current()?.request).toBe('interaction:falling')
   expect(screen.getByText(/下坠 · 轨迹时长/)).toBeTruthy()
   await tick(2000)
   expect(screen.getByText('轻落地 · 静态图')).toBeTruthy()
-  start()
+  await start()
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   fireEvent(document, new Event('visibilitychange'))
   expect(document.querySelector('canvas')).toBeNull()
@@ -102,9 +110,9 @@ it('drops without a false ascent, shows a soft static result and cancels when hi
 
 it('repeats reduced-motion landings without playing the trajectory or dizziness', async () => {
   render(<TossPreview pet={pet} still />)
-  start()
+  await start()
   await tick(2000)
-  start()
+  await start()
   await tick(2000)
   expect(requests()).toEqual(['interaction:land-hard', 'interaction:land-hard'])
   expect(screen.getByText('重落地 · 静态图 · 已开启减动')).toBeTruthy()
@@ -129,4 +137,41 @@ it.each(['left', 'right'] as const)('shows the actual %s edge result locally, ev
   await tick(3000)
   expect(document.querySelector('.demo-result')).toBeNull()
   expect(begin).not.toHaveBeenCalled()
+})
+
+it('shows signed restitution and a local peek without inventing a landing', async () => {
+  render(<TossPreview pet={pet} still />)
+  await start()
+  await tick(50)
+  expect(screen.getByText(/水平速度 950 → -477/).textContent).toContain('固定 32% 对照 -304')
+  fireEvent.change(screen.getByLabelText('试抛侧碰'), { target: { value: 'peek' } })
+  await start()
+  await tick(50)
+  expect(screen.getByText(/躲进侧边 · 轨迹时长/)).toBeTruthy()
+  expect(requests().at(-1)).toBe('interaction:edge-peek-right')
+  fireEvent.change(screen.getByLabelText('试抛侧碰'), { target: { value: 'stop' } })
+  await start()
+  await tick(50)
+  expect(screen.getByText(/碰边即停 · 轨迹时长/)).toBeTruthy()
+  expect(requests().filter(id => id.startsWith('interaction:land-'))).toHaveLength(1)
+})
+
+it('drops pending replies on stop, swap or hide without replaying the command on each frame', async () => {
+  const view = render(<TossPreview pet={pet} />)
+  for (const mode of ['stop', 'swap', 'hide']) {
+    let resolve!: () => void
+    invoke.mockImplementationOnce(async (_cmd, { request }) =>
+      new Promise(done => { resolve = () => done(snapshot(request.requestId)) }))
+    await start()
+    if (mode === 'stop') fireEvent.click(screen.getByText('停止试抛'))
+    if (mode === 'swap') view.rerender(<TossPreview pet={{ ...pet, generation: pet.generation + 1 }} />)
+    if (mode === 'hide') {
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    await act(async () => resolve())
+    await tick(3000)
+    expect(document.querySelector('canvas')).toBeNull()
+  }
+  expect(invoke).toHaveBeenCalledTimes(3)
 })
