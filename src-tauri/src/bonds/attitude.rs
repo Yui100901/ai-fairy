@@ -7,6 +7,7 @@ use serde_json::Value;
 
 #[derive(Clone, Debug)]
 pub struct Policy {
+    pub(super) learning: super::growth::Learning,
     given: f64,
     received: f64,
     affection: f64,
@@ -22,6 +23,7 @@ impl Policy {
         let get =
             |key: &str, default: f64| optional.and_then(|m| m[key].as_f64()).unwrap_or(default);
         Self {
+            learning: super::growth::Learning::new(settings),
             given: get("trustGiven", 1.),
             received: get("trustReceived", 2.),
             affection: get("affection", 1.),

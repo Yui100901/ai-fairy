@@ -1,12 +1,14 @@
 //! Local, bounded pair history. Only the native coordinator confirms a segment.
 //! No names, model data, window coordinates or conversation text are stored.
 mod attitude;
+mod growth;
 pub use attitude::{Attitude, Experience, Policy};
+pub use growth::{GrowthUpdate, GrowthView, GrowthWrite};
 use rusqlite::{params, Connection, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,9 +82,11 @@ pub struct Clock {
 
 type Key = (String, String);
 pub struct Book {
+    path: PathBuf,
     db: Connection,
     launch: i64,
     pairs: BTreeMap<Key, Bond>,
+    growth: BTreeMap<String, growth::Progress>,
     // A late callback from this launch cannot undo a clear. Never persisted.
     cleared: BTreeMap<Key, [(i64, u64, u8); 2]>,
 }
@@ -117,7 +121,10 @@ impl Book {
                 pairs.insert((row.get(0)?, row.get(1)?), bond);
             }
         }
+        let growth = growth::load(&db)?;
         Ok(Self {
+            growth,
+            path: path.to_path_buf(),
             db,
             launch,
             pairs,
@@ -149,15 +156,17 @@ impl Book {
         self.pairs.get(&key(a, b))
     }
 
-    fn store(&mut self, k: Key, bond: Bond) -> Result<()> {
-        // Commit both directions with the pair receipt before replacing the cache.
+    fn store(&mut self, k: Key, bond: Bond, updates: growth::Changes) -> Result<()> {
+        // Commit the two owners and pair receipt together before replacing the cache.
         let tx = self.db.transaction()?;
         let data = serde_json::to_string(&bond).map_err(|_| rusqlite::Error::InvalidQuery)?;
         tx.execute(
             "INSERT OR REPLACE INTO friends VALUES (?1,?2,?3)",
             params![k.0, k.1, data],
         )?;
+        growth::save(&tx, &updates)?;
         tx.commit()?;
+        self.growth.extend(updates);
         self.pairs.insert(k, bond);
         Ok(())
     }
@@ -165,14 +174,19 @@ impl Book {
     pub fn pause(&mut self, a: &str, b: &str, paused: bool) -> Result<()> {
         let mut pair = self.get(a, b).cloned().unwrap_or_default();
         pair.paused = paused;
-        self.store(key(a, b), pair)
+        self.store(key(a, b), pair, vec![])
     }
 
     pub fn forget(&mut self, a: &str, b: &str) -> Result<()> {
         let k = key(a, b);
+        let updates = self.filter_habits(|actor, subject| {
+            !((actor == a && subject == b) || (actor == b && subject == a))
+        });
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM friends WHERE a=?1 AND b=?2", params![k.0, k.1])?;
+        growth::save(&tx, &updates)?;
         tx.commit()?;
+        self.growth.extend(updates);
         if let Some(pair) = self.pairs.remove(&k) {
             let watermarks = self.cleared.entry(k).or_default();
             watermarks[0] = watermarks[0].max(pair.watermark);
@@ -184,11 +198,18 @@ impl Book {
     /// Include disabled originals. A disabled pet may later return.
     pub fn retain(&mut self, ids: &BTreeSet<String>) -> Result<()> {
         let keep = |(a, b): &Key| ids.contains(a) && ids.contains(b);
+        let updates = self.filter_habits(|_, partner| ids.contains(partner));
         let tx = self.db.transaction()?;
+        growth::save(&tx, &updates)?;
+        for owner in self.growth.keys().filter(|id| !ids.contains(*id)) {
+            tx.execute("DELETE FROM development WHERE owner=?1", params![owner])?;
+        }
         for (a, b) in self.pairs.keys().filter(|k| !keep(k)) {
             tx.execute("DELETE FROM friends WHERE a=?1 AND b=?2", params![a, b])?;
         }
         tx.commit()?;
+        self.growth.extend(updates);
+        self.growth.retain(|id, _| ids.contains(id));
         self.pairs.retain(|k, _| keep(k));
         self.cleared.retain(|k, _| keep(k));
         Ok(())
@@ -284,10 +305,11 @@ impl Book {
                 },
             );
         }
+        let updates = self.learn(clock, ids, receipt, event, &policies);
         pair.update_attitudes(clock, ids, (self.launch, root, segment), event, policies);
         pair.recent.insert(0, event);
         pair.recent.truncate(5);
-        self.store(key(a, b), pair)?;
+        self.store(key(a, b), pair, updates)?;
         Ok(true)
     }
 }
