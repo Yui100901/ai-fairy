@@ -1,17 +1,16 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
-import type { NativePlan, NativeScene } from './nativeScene'
+import { getFrame } from '../appearance/frame'
 import type { PetId } from '../preview/model'
+import { planScene, type IdleRecipe, type PlannedScene } from '../runtime/scenePlan'
 import type { Profile } from '../profiles/model'
 import type { Speech } from '../voice/speech'
-import { defaultDialogue, lineStages, newId, validCondition, type Behavior, type Library, type Line, type LineStage, type Scene } from '../studio/model'
-import { resolveBehavior, sceneHistory, type Cue, type LineSignal, type WindowCue } from '../studio/scenes'
-import { inbox, opportunity, ruleHistory, type Opportunity } from './opportunity'
-import { forScene, idleInterval, selectRule, type RuntimeRules } from './rules'
+import { lineStages, newId, validCondition, type Behavior, type LineStage, type Scene } from '../studio/model'
+import { type Cue, type LineSignal, type WindowCue } from '../studio/scenes'
+import { inbox, opportunity, type Opportunity } from './opportunity'
 import { beatAt, validReference, type ActionRef, type SingleSequence } from './single'
 import { useEnvironment, type SceneEnvironment } from './environment'
 
 export interface SceneContent {
-  loadBook?(id: string): Promise<Library | null>
   readAudio(token: string): Promise<ArrayBuffer>
 }
 
@@ -21,8 +20,7 @@ export interface SceneTarget {
   blocked: boolean
   libraryId?: string
   preset?: Behavior
-  mind?: NativeScene | null
-  rules?: RuntimeRules
+  mind?: IdleRecipe | null
 }
 
 export type Appearance = { id: string; sequence?: SingleSequence }
@@ -50,20 +48,12 @@ interface Slot {
   pet: Profile
   api?: SceneContent
   libraryId?: string
-  book?: Promise<Library | null>
-  readFailed?: boolean
   idleMs: number
-  behavior: ReturnType<typeof resolveBehavior>
-  history: ReturnType<typeof sceneHistory>
-  ruleHistory: ReturnType<typeof ruleHistory>
-  mind?: NativeScene | null
-  rules?: RuntimeRules
-  since: number
+  mind?: IdleRecipe | null
   blocked: boolean
   hardBlocked?: boolean
   awake?: string
   interaction?: string
-  touch?: { hotspot: string; at: number }
   phases?: Map<LineStage, number>
   bus?: BroadcastChannel
   turn: number
@@ -71,13 +61,17 @@ interface Slot {
   expiry?: number
   cue?: WindowCue
   reminder?: string
-  pending?: { round: number; playing: boolean; start: () => void; plan: NativePlan }
+  pending?: {
+    round: number
+    playing: boolean
+    start: () => void
+    plan: PlannedScene
+  }
 }
 
 export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   const slots = new Map<PetId, Slot>()
   const summoned = new Set<PetId>()
-  const histories = new Map<PetId, { key: string; history: Slot['history']; rules: Slot['ruleHistory'] }>()
   const recent = new Map<PetId, ReturnType<typeof inbox>>()
   let serial = 0
   let context: Playback
@@ -90,7 +84,17 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     for (const { pet, cue } of slots.values()) {
       if (cue) {
         const { message, action, sourceId, round } = cue
-        cues[pet.id] = sourceId ? { message, action, sourceId, round } : { message, action }
+        const slot=slots.get(pet.id)!
+        const cueData:Cue = sourceId ? { message, action, sourceId, round } : { message, action }
+        if (!slot.bus && cue.confirm && round) {
+          cueData.round=round
+          cueData.paint=canvas=>{
+            const frame=getFrame(canvas)
+            if (canvas.isConnected && frame && !frame.placeholder && !frame.fallback &&
+                (!frame.interaction || frame.interaction.selected===action)) painted(slot,round,action)
+          }
+        }
+        cues[pet.id] = cueData
       }
     }
     report(cues)
@@ -117,7 +121,6 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     slot.turn++
     slot.interaction = undefined
     env.cancel(slot.idle)
-    slot.since = env.now()
     dismiss(slot)
     context.speech.stopLine(slot.pet.id)
   }
@@ -132,19 +135,17 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     env.cancel(slot.idle)
     if (!env.visible() || slot.blocked || slot.hardBlocked || !slot.idleMs) return
     slot.idle = env.delay(() => {
-      if (context.busy || slot.cue || context.speech.phase !== 'idle' ||
-        (!slot.mind && !slot.history.ready('idle', slot.behavior.event('idle'), env.now()))) schedule(slot)
+      if (context.busy || slot.cue || context.speech.phase !== 'idle') schedule(slot)
       else void show(slot, 'idle')
     }, slot.idleMs)
   }
 
   async function show(slot: Slot, scene: Scene, gesture?: Opportunity,
-    signal?: LineSignal & { round?: number; mapped?: boolean }) {
-    if (slot.mind === null) return
-    const rule = slot.behavior.event(scene)
+    signal?: LineSignal & { round?: number; mapped?: boolean; sessionId?:string }) {
+    if (!slot.mind) return
     const now = env.now()
     const event = gesture ?? opportunity(scene === 'idle' ? 'clock' : 'house', `pet.${scene}`,
-      slot.pet.id, 0, slot.mind ? newId() : 'local-' + ++serial, now)
+      slot.pet.id, 0, newId(), now)
     const input = recent.get(slot.pet.id) ?? inbox(slot.pet.id)
     recent.set(slot.pet.id, input)
     if (!input.receive(event, now, !context.muted && env.visible())) return
@@ -152,10 +153,6 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     // A detail can speak during a physical pose without releasing its lock
     // or starting an ambient action. Multiple canvases share one round.
     const specific = signal?.specific
-    if (!slot.mind && signal?.hotspot && (signal.stage === 'head' || signal.stage === 'body')) {
-      if (slot.touch?.hotspot === signal.hotspot && now - slot.touch.at < 650) return
-      slot.touch = { hotspot: signal.hotspot, at: now }
-    }
     if (specific && signal.stage && signal.round !== undefined) {
       const phases = slot.phases ??= new Map()
       if (phases.get(signal.stage) === signal.round) return
@@ -166,122 +163,64 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       slot.blocked = false
       schedule(slot)
     }
-    if ((!specific && slot.blocked) || (!slot.mind && !slot.history.ready(scene, rule, now))) return
+    if (!specific && slot.blocked) return
     if (!specific && scene === 'idle' && !slot.idleMs) return
-    const elapsedMs = now - slot.since
-    const since = slot.since
     if (specific) {
       ++slot.turn
       slot.interaction = event.eventId
     } else {
       stop(slot)
-      if (scene === 'idle') slot.since = since
       schedule(slot)
     }
     const turn = slot.turn
     const current = () => slot.turn === turn && env.visible() && !context.busy && !slot.hardBlocked &&
       (specific || !slot.blocked) && env.now() < event.expires
-    if (slot.mind) {
-      const plan = await slot.mind.plan(event, {scene, member:event.member, stage:signal?.stage,
-        ...(scene === 'idle' && slot.awake && { awake: slot.awake }),
-        hotspot:signal?.hotspot, mapped:signal?.mapped, specific}, current)
-      if (!plan) return
-      const single = plan.ticket.single
-      if (!specific && slot.awake && (!single?.shortcut || slot.awake[single.member ?? event.member] !== '1')) {
-        void plan.receipt('cancelled')
-        return
-      }
-      const { line, libraryId, action, member = event.member } = plan.ticket.single ?? {}
-      let sequence = plan.sequence
-      if (!sequence && action && validReference(action) && context.lineAction) {
-        sequence = await context.lineAction(slot.pet, action).catch(() => undefined)
-      }
-      if (!current() || (line && libraryId !== slot.libraryId) || (!sequence && (!action || validReference(action)))) {
-        void plan.receipt('cancelled')
-        return
-      }
-      return present(slot, member, sequence, action ?? 'idle', line, line?.text ?? '', env.now(),
-        specific ? event.eventId : undefined, signal?.mapped, scene === 'land' ? gesture?.eventId : undefined, plan)
-    }
-    const rules = slot.rules
-    const configured = specific || signal?.mapped ? [] : forScene(rules, scene)
-    const selection = rules && configured.length ? await selectRule(rules, slot.ruleHistory, event, {
-      elapsedMs, alone: targets.filter(t => t.open && t.pet.enabled).length <= 1,
-    }, env, current) : undefined
-    if (!current() || (configured.length && !selection)) return
-    let sequence = selection?.target
-    const scriptedText = sequence?.beats.some(b => b.message)
-    const { member } = event
-    const { api, libraryId, pet } = slot
-    let book: Library | null = null
-    if (!scriptedText && libraryId && api?.loadBook && !(!specific && scene === 'idle' && slot.readFailed)) {
-      try {
-        slot.book ??= api.loadBook(libraryId)
-        book = await slot.book
-        slot.readFailed = false
-      } catch {
-        // Explicit gestures can retry a failed read. Never poll a broken file
-        // on idle, and keep local action overrides available without a book.
-        slot.book = undefined
-        slot.readFailed = true
-      }
-    }
-    if (!current()) return
-    const lines = book && book.id === libraryId ? book.lines : []
-    if (!scriptedText && !forScene(rules, 'idle').length && !lines.some(line => line.scene === 'idle' && !line.stage) &&
-        !slot.behavior.event('idle').action) {
-      env.cancel(slot.idle)
-      slot.idleMs = 0
-    }
-    const pending = slot.history.prepare(lines, scene, sequence ? { ...rule, action: sequence.actionId } : rule, env.now(), env.random, signal)
-    if (!pending) return
-    const key = pending.choice.line?.action
-    if (!specific && !signal?.mapped && !sequence && !rule.action && context.lineAction && key && validReference(key)) {
-      sequence = await context.lineAction(pet, key).catch(() => undefined)
-      if (!current()) return
-    }
-    const shown = env.now()
-    if (selection && !selection.commit(shown)) return
-    const chosen = pending.commit(shown)
-    if (!chosen) return
-    const { line, message, action } = chosen
-    present(slot, member, sequence, action, line, message, shown,
-      specific ? event.eventId : undefined, signal?.mapped, scene === 'land' ? gesture?.eventId : undefined)
-  }
-
-  function present(slot: Slot, member: number, sequence: SingleSequence | undefined, action: string,
-    line: Line | undefined, message: string, shown: number, interactionId?: string, mapped?: boolean,
-    landingEventId?: string, plan?: NativePlan) {
-    const { api, pet, libraryId } = slot
-    const start = () => {
-      if (line && api && libraryId) {
-        context.speech.line(pet, libraryId, line, token => api.readAudio(token), shown + lineDuration(message))
-      }
-    }
-    if (sequence) {
-      playSequence(slot, sequence, member, shown, message, undefined, plan && { plan, start })
-      if (!plan) start()
+    const plan = await planScene(slot.pet,slot.mind,event,{
+      scene,member:event.member,stage:signal?.stage,hotspot:signal?.hotspot,
+      ...(scene === 'idle' && slot.awake && { awake: slot.awake }),
+      mapped:signal?.mapped,specific,sessionId:signal?.sessionId,
+    },current)
+    if (!plan) return
+    const {ticket}=plan
+    const {line,libraryId,action,shortcut,member=event.member}=ticket.single ?? {}
+    if (!specific && slot.awake && (!shortcut || slot.awake[member] !== '1')) {
+      void plan.receipt('cancelled')
       return
     }
-    if (interactionId) {
+    const {api,pet}=slot
+    const message=line?.text ?? ''
+    let sequence=plan.sequence
+    if (!sequence && action && validReference(action) && context.lineAction) {
+      sequence=await context.lineAction(pet,action).catch(()=>undefined)
+    }
+    if (!current() || (line && libraryId!==slot.libraryId) || (!sequence && (!action || validReference(action)))) {
+      void plan.receipt('cancelled')
+      return
+    }
+    // A native proposal is tentative until the floating surface reports a
+    // paint. Missing media, a takeover, or a stale receipt never start voice.
+    const shown=env.now()
+    const proposal={plan,start(){
+      if (line && api && libraryId) context.speech.line(pet,libraryId,line,
+        token=>api.readAudio(token),shown+lineDuration(message),ticket.voice)
+      else ticket.voice?.report?.(sequence?.beats.some(b=>b.message) ? 'voice-script':'voice-no-line')
+    }}
+    if (specific) {
       dismiss(slot)
       context.speech.stopLine(slot.pet.id)
-      schedule(slot)
     }
-    const shortcut = plan?.ticket.single?.shortcut
-    const duration = shortcut?.durationMs ?? lineDuration(message)
-    const round = plan ? ++serial : undefined
-    if (plan && round) slot.pending = { plan, start, round, playing: false }
-    slot.cue = { message, action: interactionId || mapped ? 'idle' : action, member, expires: shown + duration,
-      ...(shortcut && { shortcut: shortcut.id }),
-      ...(round && { round, confirm: true }),
-      ...(interactionId && { interactionId, textOnly: true }),
-      ...(mapped && { textOnly: true }),
-      ...(!interactionId && landingEventId && { landingEventId }) }
-    slot.expiry = env.delay(() => { dismiss(slot, true); if (plan) schedule(slot) }, duration)
+    if (sequence) return playSequence(slot,sequence,member,shown,message,undefined,proposal)
+    const duration=shortcut?.durationMs ?? lineDuration(message)
+    const round=++serial
+    slot.pending={...proposal,round,playing:false}
+    slot.cue={message,action:action!,member,round,confirm:true,expires:shown+duration,
+      ...(shortcut && {shortcut:shortcut.id}),
+      ...(specific && {interactionId:event.eventId,textOnly:true}),
+      ...(signal?.mapped && {textOnly:true}),
+      ...(!specific && scene==='land' && gesture && {landingEventId:gesture.eventId})}
+    slot.expiry=env.delay(()=>{dismiss(slot,true);schedule(slot)},duration)
     publish()
-    slot.bus?.postMessage({ type: 'show', ...slot.cue })
-    if (!plan) start()
+    slot.bus?.postMessage({type:'show',...slot.cue})
   }
 
   function lineDuration(message: string) {
@@ -340,7 +279,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     bus.onmessage = ({ data }) => {
       if (slots.get(slot.pet.id) !== slot) return
       if (data?.type === 'painted') {
-        painted(slot, data.round, data.action)
+        painted(slot,data.round,data.action)
       } else if (data?.type === 'state' && typeof data.blocked === 'boolean') {
         const hardBlocked = data.hardBlocked === true
         const group = slot.pet.group
@@ -379,7 +318,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         const event = opportunity('window', `pet.${scene}`, slot.pet.id, data.member,
           data.eventId, data.at ?? env.now(), data.expires)
         if (!validCondition(scene, data) || (data.stage && !['head', 'land', 'dizzy'].includes(data.stage))) return
-        void show(slot, scene, event, { stage: data.stage, hotspot: data.hotspot, mapped: scene === 'land' && data.mapped === true })
+        void show(slot, scene, event, { stage: data.stage, hotspot: data.hotspot, mapped: scene === 'land' && data.mapped === true,
+          sessionId: scene === 'land' && typeof data.sessionId==='string' ? data.sessionId : undefined })
       }
     }
     bus.postMessage({ type: 'ready' })
@@ -406,19 +346,17 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       }
     }
     for (const id of summoned) if (!active.has(id) || !open.has(id)) summoned.delete(id)
-    for (const id of histories.keys()) if (!active.has(id)) histories.delete(id)
     for (const id of recent.keys()) if (!active.has(id)) recent.delete(id)
     for (const [id, slot] of slots) if (!active.has(id)) dispose(slot)
-    for (const { pet, open: visible, blocked, libraryId, preset, rules, mind } of bindings) {
+    for (const { pet, open: visible, blocked, libraryId, preset, mind } of bindings) {
       const { id, revision } = pet
       if (!active.has(id)) continue
-      const summon = visible && mind !== null && !busy && !summoned.has(id)
-      if (summon) summoned.add(id)
-      const dialogue = pet.dialogue ?? defaultDialogue()
+      const summon = visible && !busy && !summoned.has(id)
+      if (summon && mind) summoned.add(id)
       const key = JSON.stringify([visible, revision, pet.generation, pet.appearance, pet.packId,
-        dialogue, libraryId, pet.grant, voiceRevision, pet.behavior, preset, rules?.revision, rules?.candidates, mind?.revision, mind?.catalogRevision, mind?.idleMs, mind === null])
+        pet.dialogue, libraryId, pet.grant, voiceRevision, pet.behavior, preset, mind?.revision, mind?.idleMs, mind?.catalogRevision, pet.group])
       const old = slots.get(id)
-      if ((!next.reminders && !mind && !libraryId && !pet.behavior && !preset && !rules?.candidates.length) ||
+      if ((!next.reminders && !mind) ||
           muted || blocked || (!foreground && !listening.has(id))) {
         if (old) dispose(old)
         continue
@@ -426,17 +364,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       let slot = old
       if (!slot || key !== slot.key || api !== slot.api) {
         if (old) dispose(old)
-        const source = JSON.stringify([pet.packId ?? pet.appearance, libraryId])
-        const prior = histories.get(id)
-        const history = prior?.key === source ? prior.history : sceneHistory()
-        const decisions = prior?.key === source ? prior.rules : ruleHistory()
-        histories.set(id, { key: source, history, rules: decisions })
-        const behavior = resolveBehavior(pet.behavior, preset, dialogue.idleSeconds)
-        const idle = behavior.event('idle')
-        const idleMs = mind !== undefined ? (visible ? mind?.idleMs ?? 0 : 0) : visible && idle.enabled
-          ? idleInterval(behavior.idleSeconds, !!((api && libraryId) || idle.action), rules) : 0
-        slot = { key, pet, api, libraryId, mind, history, behavior, idleMs, turn: 0, blocked: false,
-          since: env.now(), rules, ruleHistory: decisions }
+        slot = {key,pet,api,libraryId,idleMs:visible ? mind?.idleMs ?? 0 : 0,turn:0,blocked:false,mind}
         slots.set(id, slot)
         if (visible) connectWindow(slot)
         schedule(slot)
@@ -452,7 +380,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         else stop(slot)
       }
       // Defer the first read through React's strict-mode setup/cleanup cycle.
-      if (summon && foreground) {
+      if (summon && mind && foreground) {
         const target = slot
         queueMicrotask(() => {
           if (slots.get(id) === target && !target.turn) void show(target, 'summon')
@@ -467,7 +395,6 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       unwatch()
       for (const slot of slots.values()) dispose(slot)
       summoned.clear()
-      histories.clear()
       recent.clear()
       targets = []
     }
@@ -500,7 +427,6 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         const slot = actors[index]!
         slot.reminder = context.reminderTargets ? reminder : undefined
         slot.turn++
-        slot.since = start
         schedule(slot)
         if (sequence) return playSequence(slot, sequence, 0, start, message, ornament)
         const duration = lineDuration(message)

@@ -17,6 +17,7 @@ import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
 import { MetricSettings } from './metrics/Settings'
 import { Dashboard, useReview } from './work/Dashboard'
+import { reportPhase, type ReportPhase } from './psychology/phases'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -142,7 +143,7 @@ function PetCard({ pet, label, remind, children, showAlerts, onWallet, cue, coun
           <Fairy target="home" instanceId={pet.id} {...model.display} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
             pose={listening ? 'listening' : cue ? actionPose(cue.action) : muted ? 'idle' : response?.pose ?? pose}
             action={listening ? 'listening' : cue?.action ?? response?.action ?? action} size={186}
-            sourceId={listening ? undefined : cue?.sourceId} round={listening ? undefined : cue?.round} />
+            onPaint={listening ? undefined : cue?.paint} sourceId={listening ? undefined : cue?.sourceId} round={listening ? undefined : cue?.round} />
         </button>
         <div className="bubble" data-line={cue && true} title={cue?.message} ref={bubble} role="status" data-level={response && effect?.action}>
           {listening ? '聆听中…' : (cue ? cue.message : response?.message || (!muted && message))}
@@ -278,6 +279,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const { cast } = selection
   const lifeConfig = life.value?.config
   const paused = !!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now()
+  const hostPhase: ReportPhase | undefined = host?.life && canEdit && !quiet && !recording &&
+    !follow.status?.fullscreen && !paused ? async (pet,kind,proof,allow) => {
+      if (lifeConfig?.pets[pet.id]?.paused || previews[pet.id]?.state.sleeping ||
+          kind.startsWith('work.') && (muted || busy || !windows.open.includes(pet.id))) return
+      return reportPhase(pet,kind,proof,allow && !occupied.includes(pet.id))
+    } : undefined
   const available = demo && !muted && !busy && !paused && !cast.some(p => lifeConfig?.pets[p.id]?.paused)
   const link = useDemoLink(cast, available, !!host, windows.open, cast.filter(p => paused || lifeConfig?.pets[p.id]?.paused).map(p => p.id))
   const demoDisabled = !available || link.hidden
@@ -313,10 +320,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const diary = useDiary()
   const remindersReady = !windows.error && !life.failed && (!host?.life || !!lifeConfig)
   const lines = useLines({
+    psychology:canEdit && !!host?.life && !!host.profiles,
     reminders: remindersReady ? reminderTargets(diary, life.value) : new Map(),
     presets: packs.presets,
     listRules: canEdit ? host?.profiles?.listRules : undefined,
-    api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
+    api: host?.studio, studio, pets, groups: profiles.snapshot.groups, open: windows.open, speech, tts, blocked,
     muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })
   useReminders({ diary, pets, settings: life.value, celebrate: lines.celebrate, story: startStory,
@@ -503,13 +511,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {host && isTauri() && tabs.active === 'general' && <MetricSettings />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
-      {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
+      {canEdit && <WorkPanel reportPhase={hostPhase} demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
       {duetOpen && !duetBlocked && <DuetStage player={link.player} notices={link.notices} pets={cast} occupied={duetBusy} initial={story}
         reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
       {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}
       <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
-        <ChatPanel addressPrefs={addressPrefs} configure={canEdit ? id => {
+        <ChatPanel reportPhase={hostPhase} addressPrefs={addressPrefs} configure={canEdit ? id => {
           const pet = pets.find(p => p.id === id)
           if (pet) { access.close(); setEditor({ pet, initialPage: 'model' }) }
         } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}

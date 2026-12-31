@@ -19,8 +19,7 @@ import { sample } from '../src/play/score'
 import { cueAt, stagePlan } from '../src/play/stagePlan'
 import { defaults } from '../src/profiles/model'
 import { checkRule, getRuleView, newRule } from '../src/profiles/ruleDraft'
-import { inbox, opportunity, ruleHistory } from '../src/runtime/opportunity'
-import { readRuntimeRules, selectRule } from '../src/runtime/rules'
+import { inbox, opportunity } from '../src/runtime/opportunity'
 import { prepareSingle } from '../src/runtime/single'
 import { tryRules } from '../src/studio/actions/ruleTrial'
 
@@ -105,7 +104,7 @@ it('resolves the author kit on each display mode with the same action and both c
   }
 })
 
-it('keeps rehearsal isolated, draws a single ticket and scopes the rule to its owner and appearance', async () => {
+it('keeps rehearsal isolated, defers the draw to the host and scopes the rule to its owner and appearance', async () => {
   const template: CatalogItem = { ...rule, actionId: rule.id, sourceId: library.id, sourceKind: 'library',
     slots: 1, tags: [], version: library.revision, kind: 'rule', rule, broadcast: false }
   vi.mocked(queryCatalog).mockResolvedValue({ revision: 7, items: [card, template] })
@@ -118,10 +117,8 @@ it('keeps rehearsal isolated, draws a single ticket and scopes the rule to its o
   expect(checkRule(saved)).toBeUndefined()
   expect(saved).toMatchObject({ actionId: snack.id, enabled: true, event: 'pet.head',
     sourceId: library.id, allowFallback: false, cooldownMs: 3000 })
-  const other = { ...pet, id: 'second' }
-  const books = await readRuntimeRules([pet, other], async () => [saved])
-  expect([...books.keys()]).toEqual([pet.id])
-  const history = ruleHistory()
+  expect(saved.petId).toBe(pet.id)
+  expect(saved.appearanceId).toBe(pet.packId)
   const random = vi.fn(() => 0)
   const event = opportunity('house', 'pet.head', pet.id, 0, 'sample', 100)
   expect(await tryRules(library, { event: event.name, elapsed: 100, sinceLast: 60_000, near: false,
@@ -131,19 +128,12 @@ it('keeps rehearsal isolated, draws a single ticket and scopes the rule to its o
   expect(random).not.toHaveBeenCalled()
   const mailbox = inbox(pet.id)
   expect(mailbox.receive(event, 100, true)).toBe(true)
-  const result = await selectRule(books.get(pet.id)!, history, event, {}, { now: () => 100, random }, () => true)
-  expect(result?.target).toMatchObject({ sourceId: library.id, actionId: snack.id, substitute: false,
+  const result = await prepareSingle(card,pet,'rule',saved.allowFallback)
+  expect(result).toMatchObject({ sourceId: library.id, actionId: snack.id, substitute: false,
     beats: [{ action: bite.id, message: '好香呀！' }] })
-  expect(result?.commit(100)).toBe(true)
-  expect(result?.commit(100)).toBe(false)
   expect(mailbox.receive({ ...event, member: 1 }, 101, true)).toBe(false)
-  expect(history.candidates([saved], { ...event, eventId: 'during-cooldown' }, {}, 101)).toEqual([])
-  const ready = opportunity('window', 'pet.head', pet.id, 0, 'after-cooldown', 3100)
-  expect(history.candidates([saved], ready, {}, 3100)).toEqual([saved])
-  expect(random).toHaveBeenCalledOnce()
+  expect(random).not.toHaveBeenCalled()
   expect(resolveAction).toHaveBeenCalledWith(pet.packId, bite.id, { petId: pet.id, sourceId: library.id })
-  expect((await readRuntimeRules([{ ...pet, packId: 'vrm' }], async () => [saved])).size).toBe(0)
-  expect((await readRuntimeRules([pet], async () => [{ ...saved, enabled: false }])).size).toBe(0)
 })
 
 it('requires explicit fallback consent and reports version mismatch before offering a preview', async () => {
