@@ -1,9 +1,9 @@
 use super::*;
 use crate::core::{Profiles, Recovery, Status, Store};
+use crate::test_paths::tempdir;
 use ai_fairy::session::Sessions;
 use serde_json::json;
 use std::{fs, path::Path};
-use tempfile::tempdir;
 
 fn service(id: &str) -> Service {
     Service {
