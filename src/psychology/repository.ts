@@ -9,7 +9,7 @@ export interface Snapshot {
   local: Local
   problem?: string
 }
-export interface Preset { name: string; module: PsychologyModule }
+export interface Preset { name: string; module: PsychologyModule; history?:PsychologyModule[] }
 export interface Shelf { revision:number; presets:Preset[]; problem?:string }
 
 const originals = new Map<string,Snapshot>()
@@ -40,7 +40,8 @@ export async function saveShelf({presets,revision:expectedRevision,problem}:Shel
   const ids=new Set<string>(),names=new Set<string>()
   if (presets.length>64 || new TextEncoder().encode(JSON.stringify(presets)).length > 2097152)
     throw Error('预设库最多 64 项、2 MiB')
-  for (const {name,module} of presets) {
+  for (const {name,module,history=[]} of presets) {
+    if(history.length>4||history.some(x=>x.id!==module.id||validateModule(x).length))throw Error('仅保留同一配方的四份有效历史版本')
     if (!name || name.trim()!==name || [...name].length>48 || /\p{Cc}/u.test(name) || names.has(name) || ids.has(module.id))
       throw Error('请使用不重复的编号与 1–48 字符名称')
     const issue=validateModule(module)[0]
