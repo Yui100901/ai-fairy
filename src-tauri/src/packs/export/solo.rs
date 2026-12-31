@@ -168,6 +168,15 @@ impl Packs {
             let mut spots = std::mem::take(&mut i.hotspots);
             spots.retain(|spot| spot.check(i).is_ok());
             i.hotspots = spots;
+            if let Some(mut map) = i.interactions.take() {
+                map.zones
+                    .retain(|id, _| i.hotspots.iter().any(|h| h.id == *id));
+                if model.is_none() {
+                    map.spatial.clear();
+                }
+                map.rules.retain(|rule| rule.available(i));
+                i.interactions = Some(map);
+            }
             if let Some(rig) = &mut i.layers {
                 rig.retain_grips(&i.hotspots.iter().map(|s| s.id.clone()).collect());
                 keep.extend(rig.keys().copied());

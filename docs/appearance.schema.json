@@ -44,6 +44,20 @@
       "$ref": "#/$defs/imagePath",
       "description": "整包静态兜底图。视频的专属兜底图优先。"
     },
+    "interactions": {
+      "description": "仅限 v3。分离部位、既有二维区域、三维区域与响应。未确认候选及原件私有配置不得写入。",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "parts": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/part" } },
+        "zones": {
+          "type": "object", "maxProperties": 64,
+          "propertyNames": { "$ref": "#/$defs/semanticId" },
+          "additionalProperties": { "$ref": "#/$defs/semanticId" }
+        },
+        "spatial": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/spatialZone" } },
+        "rules": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/partRule" } }
+      }
+    },
     "hotspots": {
       "type": "array", "maxItems": 64,
       "description": "实帧局部热区。ID 全局唯一。范围与所有对应动作候选在导入时校验。",
@@ -112,6 +126,70 @@
     "point": {
       "type": "object", "additionalProperties": false, "required": ["x", "y"],
       "properties": { "x": { "$ref": "#/$defs/unit" }, "y": { "$ref": "#/$defs/unit" } }
+    },
+    "part": {
+      "type": "object", "additionalProperties": false, "required": ["id", "name", "base"],
+      "properties": {
+        "id": { "$ref": "#/$defs/semanticId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "base": { "enum": ["head", "body"] },
+        "parent": { "$ref": "#/$defs/semanticId" },
+        "opposite": { "$ref": "#/$defs/semanticId" }
+      }
+    },
+    "emotion": {
+      "enum": ["joy", "sadness", "anger", "fear", "surprise", "curiosity", "affection", "jealousy", "embarrassment", "boredom"]
+    },
+    "partRule": {
+      "type": "object", "additionalProperties": false, "required": ["id", "partId", "gesture"],
+      "properties": {
+        "id": { "$ref": "#/$defs/semanticId" },
+        "partId": { "$ref": "#/$defs/semanticId" },
+        "gesture": { "enum": ["tap", "double", "hold", "stroke", "tickle", "repeat", "grip", "release", "prop"] },
+        "stage": { "enum": ["head", "clingy", "soothed", "body", "curious", "weary", "upset", "angry", "lift", "long", "swing", "shake", "release"] },
+        "whenEmotion": { "$ref": "#/$defs/emotion" },
+        "disabled": { "type": "boolean" },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "weight": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "cooldownMs": { "type": "integer", "minimum": 0, "maximum": 3600000 },
+        "line": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "lineId": { "$ref": "#/$defs/semanticId" },
+        "action": { "$ref": "#/$defs/hotspot/properties/action" },
+        "emotion": { "$ref": "#/$defs/emotion" }
+      },
+      "not": { "required": ["line", "lineId"] },
+      "if": { "required": ["disabled"], "properties": { "disabled": { "const": true } } },
+      "then": { "not": { "$ref": "#/$defs/hasFeedback" } },
+      "else": { "$ref": "#/$defs/hasFeedback" }
+    },
+    "hasFeedback": {
+      "anyOf": [{ "required": ["line"] }, { "required": ["lineId"] }, { "required": ["action"] }, { "required": ["emotion"] }]
+    },
+    "spatialZone": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "partId", "target", "base", "priority", "accepts"],
+      "properties": {
+        "id": { "$ref": "#/$defs/semanticId" },
+        "partId": { "$ref": "#/$defs/semanticId" },
+        "base": { "$ref": "#/$defs/part/properties/base" },
+        "priority": { "$ref": "#/$defs/hotspot/properties/priority" },
+        "accepts": { "$ref": "#/$defs/hotspot/properties/accepts" },
+        "target": {
+          "type": "string",
+          "pattern": "^(root|bone:[A-Za-z][A-Za-z0-9]{0,95}|node:.{1,96}|index:(0|[1-9][0-9]{0,2}|1[0-9]{3}|20[0-3][0-9]|204[0-7]))$"
+        },
+        "volume": {
+          "type": "object", "additionalProperties": false, "required": ["shape", "offset", "rotation", "size"],
+          "properties": {
+            "shape": { "enum": ["sphere", "ellipsoid", "capsule"] },
+            "offset": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "minimum": -1000000, "maximum": 1000000 } },
+            "rotation": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "minimum": -180, "maximum": 180 } },
+            "size": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000 } }
+          }
+        }
+      },
+      "if": { "properties": { "target": { "const": "root" } } },
+      "then": { "required": ["volume"] }
     },
     "hotspot": {
       "type": "object", "additionalProperties": false,

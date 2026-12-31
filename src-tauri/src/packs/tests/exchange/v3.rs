@@ -1,5 +1,7 @@
 use super::*;
 
+mod interactions;
+
 fn custom(root: &Path) -> Value {
     let mut doc = minimal(root);
     let dir = root.join("媒体");

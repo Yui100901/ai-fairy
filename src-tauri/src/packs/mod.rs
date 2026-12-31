@@ -12,6 +12,7 @@ mod export;
 pub(crate) mod hotspots;
 mod importers;
 pub(crate) mod interaction_kit;
+pub(crate) mod interactions;
 mod layers;
 pub mod lines;
 mod model;
@@ -142,6 +143,9 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
     map.serialize_entry("regions", &info.regions)?;
     if !info.hotspots.is_empty() {
         map.serialize_entry("hotspots", &info.hotspots)?;
+    }
+    if let Some(interactions) = &info.interactions {
+        map.serialize_entry("interactions", interactions)?;
     }
     if let Some(rig) = &info.layers {
         map.serialize_entry("layers", rig)?;

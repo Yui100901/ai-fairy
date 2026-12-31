@@ -40,6 +40,15 @@ fn root_fields(data: &Value) -> Result<(), String> {
 }
 
 pub(super) fn load(root: &Path, data: Value, pack: &mut PackSpec) -> Result<(), String> {
+    load_modules(root, data, pack, false)
+}
+
+pub(super) fn load_modules(
+    root: &Path,
+    data: Value,
+    pack: &mut PackSpec,
+    v3: bool,
+) -> Result<(), String> {
     root_fields(&data)?;
     info(pack, &data);
     pack.description = data["description"].as_str().map(str::to_owned);
@@ -62,6 +71,17 @@ pub(super) fn load(root: &Path, data: Value, pack: &mut PackSpec) -> Result<(), 
             let mut module = metadata(root, file)?;
             match key {
                 "appearance" => {
+                    if v3 {
+                        if let Some(value) = module
+                            .as_object_mut()
+                            .and_then(|m| m.remove("interactions"))
+                        {
+                            pack.interactions = Some(
+                                serde_json::from_value(value)
+                                    .map_err(|_| "interactions · 部位、绑定或规则字段格式无效")?,
+                            );
+                        }
+                    }
                     if !native::only(
                         &module,
                         &[

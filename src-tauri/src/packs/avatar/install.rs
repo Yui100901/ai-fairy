@@ -66,6 +66,7 @@ impl Installed {
     pub fn valid(&self) -> bool {
         let model = &self.details;
         self.joints.nodes.len() <= 2048
+            && self.joints.indices.iter().all(|i| *i < 2048)
             && self.joints.bones.len() <= 2048
             && model.asset_id == 0
             && model.view.valid()

@@ -279,6 +279,7 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         warnings,
         regions: spec.regions,
         hotspots: spec.hotspots,
+        interactions: spec.interactions,
         layers: spec
             .layers
             .map(|rig| rig.map(|key| local.get(key).copied()))

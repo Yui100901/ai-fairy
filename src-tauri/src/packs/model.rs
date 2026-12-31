@@ -69,6 +69,12 @@ pub(super) struct Info {
         deserialize_with = "super::hotspots::present",
         skip_serializing_if = "Option::is_none"
     )]
+    pub interactions: Option<super::interactions::Interactions>,
+    #[serde(
+        default,
+        deserialize_with = "super::hotspots::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub layers: Option<super::layers::Rig<u16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<super::avatar::install::Installed>,

@@ -177,6 +177,8 @@ fn check_data(v: &Value) -> Check<()> {
 pub(in crate::packs) struct Joints {
     pub nodes: BTreeSet<String>,
     pub bones: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub indices: BTreeSet<usize>,
 }
 
 fn joints(doc: &Value, scene: &Value) -> Check<Joints> {
@@ -208,7 +210,11 @@ fn joints(doc: &Value, scene: &Value) -> Check<Joints> {
             }
         }
     }
-    Ok(Joints { nodes, bones })
+    Ok(Joints {
+        nodes,
+        bones,
+        indices: visible,
+    })
 }
 
 #[cfg(test)]
