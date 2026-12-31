@@ -47,7 +47,8 @@ export function VoiceComponents() {
     setConfirm(false)
     setNotice('')
     try {
-      if (command !== 'voice_status') await invoke(command)
+      if (command === 'install_voice') await invoke('install_voice')
+      if (command === 'remove_voice') await invoke('remove_voice')
       setStatus(await invoke<Status>('voice_status'))
       if (command === 'remove_voice') setNotice('已移除组件，仍可使用键盘输入。')
     } catch (reason) {
