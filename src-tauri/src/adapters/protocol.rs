@@ -224,7 +224,12 @@ pub(super) async fn handshake(
     // the displayed snapshot. An obsolete fallback cannot prove readiness.
     report.quota = match super::codex::limits(wire).await {
         Ok(_) => Check::Ready,
-        Err(super::Fault::Stale) => Check::SignedOut,
+        // This is the same authenticated channel as account/read. A
+        // changed account or explicit logout invalidates the prior identity.
+        Err(super::Fault::Stale | super::Fault::SignedOut) => {
+            report.revoke_login();
+            Check::SignedOut
+        }
         Err(reason) => reason.into(),
     };
     Ok(())

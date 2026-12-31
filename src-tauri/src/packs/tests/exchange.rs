@@ -238,6 +238,53 @@ fn full_pack_export_requires_matching_lines_and_shares_only_chosen_modules() {
 }
 
 #[test]
+fn selecting_a_retired_file_does_not_scan_or_import_its_neighbors() {
+    let src = tempdir().unwrap();
+    // A directory with the retired filename is still a directory.
+    let root = src.path().join("fairy.json");
+    fs::create_dir(&root).unwrap();
+    let legacy = root.join("fairy.json");
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    fs::write(&legacy, "unchanged").unwrap();
+    let migration = store.stage(&legacy, Kind::Native).err().unwrap();
+    assert!(migration.contains("manifest.json"));
+    assert!(store.list().unwrap().is_empty());
+
+    minimal(&root);
+    let native = root.join("manifest.json");
+    let other = root.join("character.json");
+    write(&root, "character.json", &json!({"name":"Sprite"}));
+    image(&root.join("idle.webp"), 4, 60);
+    let id = store.stage(&native, Kind::Native).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    let idle = store.frame(&id, "idle", true).unwrap();
+    let third_party = store.stage(&other, Kind::Native).unwrap();
+    assert_eq!(third_party.info.display_name, "Sprite");
+    store.finish(&third_party.info.pack_id, false).unwrap();
+
+    let extra = root.join("unrelated.exe");
+    let index = root.join("pets.json");
+    fs::write(&extra, []).unwrap();
+    fs::write(&index, "{}").unwrap();
+    assert_eq!(store.stage(&legacy, Kind::Native).err().unwrap(), migration);
+    for (input, kind) in [
+        (&native, Kind::Native),
+        (&other, Kind::Native),
+        (&index, Kind::Native),
+        (&root, Kind::Native),
+        (&root, Kind::Folder),
+    ] {
+        let error = store.stage(input, kind).err().unwrap();
+        assert!(error.contains("可执行文件"), "{error}");
+    }
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), "unchanged");
+    assert!(extra.is_file());
+    assert_eq!(store.list().unwrap().len(), 1);
+    assert_eq!(store.frame(&id, "idle", true).unwrap(), idle);
+}
+
+#[test]
 fn marked_manifest_wins_and_broken_input_never_downgrades_to_a_neighbor() {
     let src = tempdir().unwrap();
     let root = src.path();

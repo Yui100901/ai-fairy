@@ -23,11 +23,14 @@ export function ReminderTarget({ pets, selected, select, save, saving, routing, 
   const source = choice ?? pet.runtime
   const id = source === 'off' || source === 'unbound' ? undefined : source
   const view = id && views[id]
-  const assigned = pets.filter(p => (routing?.pref.selected[p.id] ?? p.runtime) === id)
   const wallet = id === 'dsh'
+  const assigned = pets.filter(p => wallet ? routing?.source(p) === 'dsh'
+    : (routing?.pref.selected[p.id] ?? p.runtime) === id)
   const disabled = id && routing?.pref.disabled.includes(id)
   const status = source === 'off' ? '本只已隐藏读数' : !id ? '未绑定来源'
     : disabled ? '全局查询已停用'
+    : wallet && !pet.dshEnabled ? '本只未启用 DSH'
+    : wallet && !pet.dshBalance ? '本只未授权查询钱包余额'
     : routing && !routing.source(pet) ? '来源不可用，请检查登录、授权或重新检测'
     : view?.busy ? '正在查询' : view?.error ? view.error + (view.snapshot ? '，上次读数已过期' : '')
     : fresh(view) ? '读数有效' : view?.snapshot ? '读数已过期，等待刷新'
@@ -50,7 +53,8 @@ export function ReminderTarget({ pets, selected, select, save, saving, routing, 
     <p>{id && sourceNames[id] + ' · '}{routing && id && !disabled && '全局已启用 · '}{status}</p>
     {wallet ? <p>钱包仅显示余额，不触发额度提醒。可在本只模型设置中管理授权和手动查询。</p>
       : <p>关闭本只提醒不停止查询。百分比在剩余 20%、10% 和用尽时提醒，次数与金额在下方读数中设置阈值。</p>}
-    {id && <p>共用此来源{!wallet && '与当前账号阈值'}的精灵为{assigned.map(p => petLabel(p, pets)).join('、')}。
-      {!wallet && '同一读数只由一只已开启提醒的精灵提示。'}</p>}
+    {wallet && !assigned.length ? <p>当前没有精灵可自动显示钱包余额。</p>
+      : id && <p>共用此来源{!wallet && '与当前账号阈值'}的精灵为{assigned.map(p => petLabel(p, pets)).join('、')}。
+        {!wallet && '同一读数只由一只已开启提醒的精灵提示。'}</p>}
   </div>
 }

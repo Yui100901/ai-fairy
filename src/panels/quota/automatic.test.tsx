@@ -217,6 +217,73 @@ it('keeps wallet values private to DSH and only queries after separate plugin pe
   expect(read).toHaveBeenCalledOnce()
 })
 
+it('lists only effective DSH wallet grants and refreshes the reminder without reading on target changes', async () => {
+  const desktop = host(['dsh'])
+  const { read, sources } = desktop.quota
+  read.mockResolvedValue({ ...sample('dsh'), items: [{
+    id: 'recharge', group: '充值钱包', unit: 'currency', currency: 'CNY', window: '', remaining: 30, resetAt: null,
+  }] })
+  const profiles = defaults()
+  const first = { ...profiles.pets[0]!, name: '甲', runtime: 'dsh' as const, dshEnabled: true, dshBalance: true }
+  const second = { ...first, id: profiles.pets[1]!.id, name: '乙', dshBalance: false }
+  profiles.pets = [first, second]
+  let notify!: () => void
+  const api = { list: async () => structuredClone(profiles), visual: vi.fn(), update: vi.fn(), recover: vi.fn(),
+    watch: async (listener: () => void) => { notify = listener; return vi.fn() } }
+  render(<Workbench host={{ ...desktop, profiles: api }} />)
+  await tick()
+  alerts()
+  const target = (value: PetId) => fireEvent.change(screen.getByLabelText('提醒目标精灵'), { target: { value } })
+  const select = (value: string) => fireEvent.change(screen.getByLabelText('提醒显示来源'), { target: { value } })
+  const shared = () => screen.queryByText(/共用此来源的精灵为/)?.textContent?.trim()
+  expect(shared()).toBe('共用此来源的精灵为甲。')
+  target(second.id)
+  expect(shared()).toBe('共用此来源的精灵为甲。')
+  expect(screen.getByText(/本只未授权查询钱包余额/)).toBeTruthy()
+  expect(read.mock.calls).toEqual([['dsh']])
+
+  second.dshEnabled = false
+  await act(async () => notify())
+  expect(screen.getByText(/本只未启用 DSH/)).toBeTruthy()
+  expect(shared()).toBe('共用此来源的精灵为甲。')
+  second.dshEnabled = true
+  second.dshBalance = true
+  await act(async () => notify())
+  expect(shared()).toBe('共用此来源的精灵为甲、乙。')
+  read.mockClear()
+  select('off')
+  expect(screen.getByText(/本只已隐藏读数/)).toBeTruthy()
+  target(first.id)
+  expect(shared()).toBe('共用此来源的精灵为甲。')
+  target(second.id)
+  select('')
+  expect(shared()).toBe('共用此来源的精灵为甲、乙。')
+  fireEvent.click(screen.getByLabelText('DSH'))
+  expect(shared()).toBeUndefined()
+  expect(screen.getByText(/全局查询已停用/)).toBeTruthy()
+  await tick()
+  expect(read).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByLabelText('DSH'))
+  await tick()
+  first.dshBalance = false
+  await act(async () => notify())
+  expect(shared()).toBe('共用此来源的精灵为乙。')
+  read.mockClear()
+  sources.mockResolvedValue([])
+  await tick(30_000)
+  expect(shared()).toBeUndefined()
+  expect(screen.getByText(/来源不可用/)).toBeTruthy()
+  sources.mockResolvedValue(['dsh'])
+  second.dshBalance = false
+  await act(async () => notify())
+  expect(shared()).toBeUndefined()
+  expect(screen.getByText('当前没有精灵可自动显示钱包余额。')).toBeTruthy()
+  expect(screen.getByText(/本只未授权查询钱包余额/)).toBeTruthy()
+  await tick(300_000)
+  expect(read).not.toHaveBeenCalled()
+})
+
 it('isolates two DSH profiles sharing a look and persists an explicit source for an unbound owner', async () => {
   const desktop = host(['codex', 'dsh'])
   const { read } = desktop.quota
@@ -266,7 +333,7 @@ it('keeps one reminder target per card and shares the source without changing an
   expect(target.value).toBe('antigravity')
   fireEvent.change(screen.getByLabelText('提醒显示来源'), { target: { value: 'codex' } })
   await tick()
-  expect(screen.getByText(/当前账号阈值.*小白、星星/)).toBeTruthy()
+  expect(screen.getByText(/当前账号阈值.*小白、星星.*同一读数只由一只已开启提醒的精灵提示/)).toBeTruthy()
   const enabled = () => screen.getByLabelText('本只额度提醒') as HTMLInputElement
   fireEvent.click(enabled())
   await tick()

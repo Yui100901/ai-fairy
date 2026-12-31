@@ -199,3 +199,125 @@ fn one_user_cannot_restore_quota_from_another_workspace() {
     assert_ne!(a, scoped(Value::Null, "plus"));
     assert_eq!(scoped(Value::Null, "team"), None);
 }
+
+#[test]
+fn only_session_evidence_can_support_chat_and_usage_never_confirms_login() {
+    let (mut acp, result, sent) = handshake(
+        Runtime::Antigravity,
+        vec![
+            json!({"id":1,"result":{"protocolVersion":1,"agentCapabilities":{},
+            "loggedIn":true,"verified":true}}),
+        ],
+    );
+    result.unwrap();
+    assert_eq!(sent.len(), 1);
+    acp.cli = Check::Ready;
+    acp.version = Some("9.0.1".into());
+    acp.quota = Check::Ready;
+    assert_eq!(acp.login, Login::Unknown);
+    assert_eq!(
+        acp.session_chat(Runtime::Antigravity, true),
+        Check::Unverified
+    );
+    let mut probe = Probe::at(Runtime::Antigravity, PathBuf::from("synthetic")).unwrap();
+    probe.version = "9.0.1".into();
+    acp.finish_chat(&probe);
+    assert_eq!(acp.login, Login::Unknown);
+    assert_eq!(acp.quota, Check::Ready);
+    assert_eq!(acp.chat, Check::Unverified);
+
+    // Exercise the pure decision with synthetic positive evidence only.
+    // Never add a version or a main mode to make a test pass.
+    acp.login = Login::SignedIn;
+    for quota in [
+        Check::Unsupported,
+        Check::Network,
+        Check::Restricted,
+        Check::Timeout,
+    ] {
+        acp.quota = quota;
+        assert_eq!(acp.session_chat(Runtime::Antigravity, true), Check::Ready);
+        acp.finish_chat(&probe);
+        assert_eq!(acp.chat, Check::Unverified);
+        assert_eq!(acp.quota, quota);
+        assert_eq!(acp.login, Login::SignedIn);
+    }
+    acp.transport = Check::Restricted;
+    assert_eq!(
+        acp.session_chat(Runtime::Antigravity, true),
+        Check::Unverified
+    );
+    acp.transport = Check::Ready;
+    acp.version = None;
+    assert_eq!(
+        acp.session_chat(Runtime::Antigravity, true),
+        Check::Unverified
+    );
+    acp.version = Some("9.0.2".into());
+    acp.revoke_login();
+    acp.quota = Check::Ready;
+    assert_eq!(
+        acp.session_chat(Runtime::Antigravity, true),
+        Check::Unverified
+    );
+    assert_eq!(acp.login, Login::SignedOut);
+}
+
+#[test]
+fn an_account_change_revokes_chat_but_missing_limits_do_not_fake_a_logout() {
+    for (event, expected) in [
+        (json!({"method":"account/updated"}), Login::SignedOut),
+        (json!({"id":3,"result":{}}), Login::Chatgpt),
+    ] {
+        let (report, result, _) = handshake(
+            Runtime::Codex,
+            vec![
+                json!({"id":1,"result":{"userAgent":"test"}}),
+                json!({"id":2,"result":{"userId":"user-test","account":{"type":"chatgpt"}}}),
+                event,
+            ],
+        );
+        result.unwrap();
+        assert_eq!(report.login, expected);
+        assert_eq!(report.chat, Check::Unverified);
+        if expected == Login::SignedOut {
+            assert!(report.account_ref.is_none());
+        }
+    }
+}
+
+#[test]
+fn all_production_routes_stay_closed_for_unknown_or_changed_builds() {
+    for runtime in [Runtime::Codex, Runtime::Antigravity, Runtime::Dsh] {
+        let mut probe = Probe::at(runtime, PathBuf::from("synthetic")).unwrap();
+        for version in ["", "0.0.1", "0.0.2"] {
+            probe.version = version.into();
+            assert!(!certified(&probe));
+            let mut report = Report {
+                cli: Check::Ready,
+                version: Some(version.into()),
+                login: if runtime == Runtime::Codex {
+                    Login::Chatgpt
+                } else {
+                    Login::SignedIn
+                },
+                transport: Check::Ready,
+                quota: if runtime == Runtime::Dsh {
+                    Check::Missing
+                } else {
+                    Check::Ready
+                },
+                chat: Check::Ready,
+                ..Default::default()
+            };
+            report.finish_chat(&probe);
+            assert_eq!(report.chat, Check::Unverified);
+            if runtime == Runtime::Dsh {
+                assert_eq!(report.quota, Check::Missing);
+                report.chat = Check::Restricted;
+                report.finish_chat(&probe);
+                assert_eq!(report.chat, Check::Restricted);
+            }
+        }
+    }
+}

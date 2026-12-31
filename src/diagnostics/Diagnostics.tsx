@@ -36,6 +36,11 @@ export interface Report {
   dsh?: { chatPreset: boolean; toolsDisabled: boolean; webDisabled: boolean; accountProvider: boolean; balancePlugin: boolean }
 }
 
+export function sessionReady(runtime: Client['id'], report: Report) {
+  return report.cli === 'ready' && !!report.version && report.transport === 'ready' &&
+    report.login === (runtime === 'codex' ? 'chatgpt' : 'signedIn') && report.chat === 'ready'
+}
+
 interface Props {
   dsh?: boolean
   running?: Partial<Record<Client['id'], boolean>>
@@ -102,7 +107,7 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
     [client.transport, labels[report?.transport ?? 'untested']],
     ['CLI 登录', logins[report?.login ?? 'unknown']],
     ['查询额度', client.id === 'dsh' && report?.quota === 'missing' ? '未安装余额插件' : labels[report?.quota ?? 'untested']],
-    ['文字对话', labels[verified === false && report?.chat === 'ready' ? 'unverified' : report?.chat ?? 'unverified']],
+    ['文字对话', labels[report?.chat === 'ready' && (verified === false || !sessionReady(client.id, report)) ? 'unverified' : report?.chat ?? 'unverified']],
   ] as const
 
   return (
@@ -115,6 +120,9 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
         {report.dsh.chatPreset ? 'Chat 预设' : '未确认 Chat 预设'} ·
         {report.dsh.toolsDisabled ? ' 工具已关闭' : ' 工具限制未确认'} ·
         {report.dsh.webDisabled ? ' 检索已关闭' : ' 检索限制未确认'}</p>}
+      {client.id === 'antigravity' && report?.login === 'unknown' &&
+        (report.transport === 'ready' || report.quota === 'ready') &&
+        <p>ACP 握手和模型组额度均不能确认登录，文字对话保持关闭。</p>}
       {client.id === 'antigravity' && report?.quota === 'unsupported' &&
         <p>此版本或登录方式无法通过 agy usage 提供额度。请核对版本和账号类型。</p>}
       {client.id === 'antigravity' && report?.quota === 'ready' &&
