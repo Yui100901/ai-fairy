@@ -15,6 +15,7 @@ import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
+  watch?: { requestMs: number; sulkMs: number }
   wall?: WallUpdate
   goodnight?: number
   quota?: 'seat' | 'fixed'
@@ -375,7 +376,7 @@ export function useLife({ settings, wall, pinSummary, sleepTurn, sleepBlocked, e
     pointer: cursor ? { x: cursor[0], y: cursor[1] } : null,
   }, evade } : undefined
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
-    ? { id: reply.cue.interaction, playing: !!scene } : undefined
+    ? { id: reply.cue.interaction, playing: !!scene, ...reply.watch } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
   return { scene, quota, goodnight, wall: reply?.wall, ledge, stride, precise, perch, support, choosePerch, placement,
     target: perch && busy && placing.current ? reply?.target : undefined,

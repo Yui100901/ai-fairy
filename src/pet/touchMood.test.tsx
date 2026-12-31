@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { touchMemory, useTouchMood } from './touchMood'
+import { useTouchMood } from './touchMood'
 import { suspension, useLift } from './lift'
 
 afterEach(() => {
@@ -10,45 +10,16 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('tracks independent tap cadence, expiry and personality once per original', () => {
-  const random = vi.fn(() => .4)
-  const a = touchMemory(random), b = touchMemory(random)
-  for (let i = 1; i <= 13; i++) {
-    const at = i * 100 + (i > 5 ? 17900 : 0)
-    const next = a.feed(at, 'poke', 'brave')!
-    expect(next.count).toBe(i)
-    expect(next.quick).toBe(i <= 5 ? i : i - 5)
-    expect(next.expires - at).toBe(i < 3 ? 5000 : i < 13 ? 20000 : 60000)
-    expect(next.mood).toBe(i < 3 ? undefined : i < 6 ? 'curious' : i < 13 ? 'weary' : 'angry')
-    if (i === 3) expect(b.feed(at, 'poke')?.count).toBe(1)
-  }
-  expect(a.feed(79000, 'poke')).toMatchObject({ mood: 'angry', expires: 79200 })
-  expect(random).toHaveBeenCalledTimes(1)
-  expect(a.feed(79200, 'poke')).toMatchObject({ count: 1, round: 2 })
-  expect(b.feed(5300, 'poke')?.count).toBe(1)
-  b.feed(5400, 'poke')
-  b.feed(5500, 'poke')
-  expect(b.feed(25501, 'poke')?.count).toBe(1)
-})
-
-it('calms gradually, settles once and discards the previous owner on revocation', () => {
-  const { feed, clear } = touchMemory()
-  for (let i = 1; i <= 3; i++) feed(i, 'poke')
-  expect(feed(10, 'comfort')).toMatchObject({ comfort: 1, expires: 8010 })
-  expect(feed(20, 'comfort')).toMatchObject({ count: 0, mood: 'soothed' })
-  expect(feed(30, 'comfort')).toBeUndefined()
-  feed(40, 'poke')
-  clear()
-  expect(feed(41, 'poke')?.count).toBe(1)
-})
-
-it('rejects chat, busy and stale touches and never replays a missed phase', () => {
+it('rejects chat, busy and stale touches and never replays a missed phase', async () => {
   vi.useFakeTimers()
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   const line = vi.fn(), ordinary = vi.fn()
+  const reply = (count:number,mood?:string,announce=false)=>({count,quick:count,round:1,mood,announce,remainingMs:20_000})
+  const send=vi.fn().mockResolvedValueOnce(reply(1)).mockResolvedValueOnce(reply(2))
+    .mockResolvedValueOnce(reply(3,'curious',true)).mockResolvedValueOnce(reply(4,'curious'))
   const props = { id: 'a', allowed: true, busy: false }
   const { result, rerender } = renderHook(({ id, allowed, busy }) =>
-    useTouchMood(id, allowed, busy, 'shy', line), { initialProps: props })
+    useTouchMood(id,allowed,busy,line,send), { initialProps: props })
   act(() => {
     result.current.body(1, ordinary)
     vi.advanceTimersByTime(250)
@@ -57,14 +28,16 @@ it('rejects chat, busy and stale touches and never replays a missed phase', () =
   })
   expect(ordinary).not.toHaveBeenCalled()
   expect(result.current.state).toBeUndefined()
-  for (let i = 0; i < 4; i++) act(() => {
+  for (let i = 0; i < 4; i++) await act(async () => {
     result.current.body(1, ordinary)
     vi.advanceTimersByTime(550)
   })
+  expect(send.mock.calls).toEqual(Array(4).fill(['poke']))
   expect(line.mock.calls).toEqual([['curious', 1, undefined]])
   expect(ordinary).toHaveBeenCalledTimes(2)
   rerender({ ...props, busy: true })
   act(() => { result.current.feed('poke'); vi.advanceTimersByTime(20001) })
+  expect(send).toHaveBeenCalledTimes(4)
   rerender(props)
   expect(result.current.feedback).toBeUndefined()
   expect(result.current.state).toBeUndefined()

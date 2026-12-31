@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
+import { useSimulation, unavailable } from '../../psychology/debugger/runTrial'
 import { useTossPlan, type TossInput } from '../../play/tossSimulation'
 import { interactionFor } from '../../appearance/interactions'
 import { hotspotAt } from '../../appearance/hotspots'
 import { hitThreshold } from '../../appearance/frame'
-import { gestures, trace, resolveStep, type Gesture } from './gestureTrace'
+import { gestures, trace, resolveStep, type Gesture, type Step } from './gestureTrace'
 import { preview } from './paint'
 import { layout } from './sequence'
 import type { Artwork } from './kit'
@@ -15,12 +17,22 @@ export function Rehearsal({ art, visible }: { art: Artwork; visible: boolean }) 
   const [label, report] = useState('')
   const [target, hit] = useState('')
   const canvas = useRef<HTMLCanvasElement>(null)
+  const { simulate, cancel, error } = useSimulation()
+  const [result, store] = useState<{ input: { gesture: 'slow' | 'rapid' }; steps: Step[] }>()
+  const touch = useMemo(() => visible && (gesture === 'slow' || gesture === 'rapid')
+    ? { gesture } as const : undefined, [visible, gesture])
+  useEffect(() => {
+    if (!touch || !isTauri()) return
+    simulate(touch, reply => store({ input: touch, steps: reply.gesture ?? [] }))
+    return cancel
+  }, [touch, simulate, cancel])
   const request = useMemo<TossInput | undefined>(() => visible && ['gentle', 'heavy', 'shake', 'grab'].includes(gesture)
     ? { preset: 'normal', side: 'bounce', speed: gesture === 'gentle' ? 0 : 1100, height: gesture === 'gentle' ? 20 : 420 }
     : undefined, [visible, gesture])
   const response = useTossPlan(request)
-  const log = useMemo(() => trace(gesture, response?.plan?.stages), [gesture, response])
-  const current = log[step] ?? log[0]!
+  const log = useMemo(() => touch ? result?.input === touch ? result.steps : [] : trace(gesture, response?.plan?.stages),
+    [touch, result, gesture, response])
+  const current = log[step] ?? log[0] ?? { stage: 'idle', ms: 0, note: '' }
   const next = log[step + 1]
   const { item, key, reason } = resolveStep(art, current.stage)
   const frame = item ? layout(item).first : 0
@@ -42,6 +54,7 @@ export function Rehearsal({ art, visible }: { art: Artwork; visible: boolean }) 
     <label>手势脚本<select value={gesture} onChange={e => { play(false); seek(0); choose(e.target.value as Gesture) }}>
       {Object.entries(gestures).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
     </select></label>
+    {!log.length ? <p role="status">{!isTauri() ? unavailable : error || '正在试算…'}</p> : <>
     {request && !response && <small>正在试算轨迹…</small>}
     {response?.error && <small role="status">{response.error}仅展示松手前的手势。</small>}
     <div className="fs-row">
@@ -59,5 +72,6 @@ export function Rehearsal({ art, visible }: { art: Artwork; visible: boolean }) 
     <output>{step + 1}/{log.length} · {current.ms} 毫秒 · {interactionFor(current.stage)?.name ?? '待机'} · {current.note}
       {current.expires !== undefined && ' · 到期 ' + current.expires + ' 毫秒'}</output>
     <small>实际动作 {key} · {label || reason}{target && ' · 命中 ' + target}</small>
+    </>}
   </div>
 }
