@@ -124,6 +124,69 @@ it.each(['left', 'right'] as const)('projects the %s face and hand across scales
   }
 })
 
+// A shared portrait region starts earlier than the hair in this pose. At
+// 164 CSS px and 150% DPI the old shift was 17px, leaving a 20px gap.
+it.each(['left', 'right'] as const)('aligns actual %s hair, including preview, holes and the hand', side => {
+  const right = side === 'right'
+  for (const scale of [1, .5, 2]) for (const dpi of [1.5, 1]) {
+    const size = Math.round(164 * scale)
+    const width = Math.max(160, Math.round(176 * scale))
+    const left = Math.floor((width - size) / 2)
+    const edge = Math.round(size * dpi)
+    const empty = Math.round(edge * .19)
+    const data = new Uint8ClampedArray(edge * edge * 4)
+    for (let j = 0; j < edge; j++) for (let i = 0; i < edge; i++) {
+      const x = (i + .5) / edge, y = (j + .5) / edge
+      const face = i >= empty && x < .86 && y > .18 && y < .48 && !(x > .4 && x < .46 && y < .4)
+      const hand = x > .22 && x < .3 && y > .48 && y < .64
+      const body = x > .48 && x < .74 && y > .48 && y < .95
+      if (face || hand || body) data[(j * edge + (right ? edge - i - 1 : i)) * 4 + 3] = i === empty ? 24 : 255
+    }
+    const mask = vi.fn(() => ({ width: edge, height: edge, data }))
+    const request = 'interaction:edge-peek-' + side
+    const frame: RenderFrame = {
+      mask, alphaAt: () => 0, copyTo() {}, aspect: 1, rect: { x: 0, y: 0, width: 1, height: 1 },
+      regions: [{ id: 'head', x: right ? .09 : .11, y: .08, width: .8, height: .4 }],
+      interaction: { request, selected: request, media: '精灵图',
+        markers: [{ id: 'hand', atMs: 0, x: right ? .9 : .1, y: .55 }] },
+    }
+    const root = { current: document.createElement('main') }
+    Object.defineProperties(root.current, { clientWidth: { value: width }, clientHeight: { value: size } })
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = edge
+    root.current.append(canvas)
+    const view = renderHook((preview: boolean) => usePeekOffset(root, side, preview ? undefined : width, { size, left }),
+      { initialProps: false })
+    setFrame(canvas, frame)
+    const offset = () => root.current.style.getPropertyValue('--peek-offset')
+    const origin = left + parseFloat(offset())
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(origin, 0, size, size))
+    const screenX = (x: number) => origin + (right ? 1 - x : x) * size
+    const gap = right ? width - screenX(empty / edge) : screenX(empty / edge)
+    expect(gap).toBeGreaterThanOrEqual(-1e-8)
+    expect(gap).toBeLessThanOrEqual(1)
+    expect(zoneAt(canvas, screenX((empty + .5) / edge), size * .32)).toBe('head')
+    expect(zoneAt(canvas, screenX(.43), size * .32)).toBeNull()
+    expect(zoneAt(canvas, screenX(.26), size * .59)).toBe('body')
+    expect(zoneAt(canvas, screenX(.58), size * .91)).toBeNull()
+    const rows = readMask(root.current)
+    const spans = rows[Math.floor(.32 * size)]!
+    expect(spans).toHaveLength(4)
+    expect(right ? width - spans.at(-1)! : spans[0]!).toBeLessThanOrEqual(1)
+    expect(rows[Math.floor(.91 * size)]).toEqual([])
+    const clip = canvas.style.clipPath
+    expect(clip).toContain('polygon')
+    view.rerender(true)
+    expect(offset().endsWith('%')).toBe(true)
+    expect(parseFloat(offset())).toBeCloseTo((right ? 100 : -100) * empty / edge)
+    expect(canvas.style.clipPath).toBe(clip)
+    expect(mask).toHaveBeenCalledOnce()
+    view.unmount()
+    expect(canvas.style.clipPath).toBe('')
+    expect(offset()).toBe('')
+  }
+})
+
 it('keeps the full silhouette for an old image, invalid or empty head, unreadable mask and stale poster', () => {
   const frame = portrait(1, false)
   const full = { inset: .2 }
