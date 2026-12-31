@@ -1,0 +1,56 @@
+.part-rules {
+  color: #273f4f;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  accent-color: #236e61;
+}
+.part-rules :where(div, fieldset, label, select, input) { min-width: 0; }
+.part-rules.pr-stack, .part-rules .pr-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.part-rules .pr-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 139px), 1fr));
+  gap: 9px;
+}
+.part-rules .pr-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.part-rules .pr-row > :is(strong, .pr-grow) { flex: 1 1 124px; }
+.part-rules :where(button, input, select) {
+  font: inherit;
+  color: inherit;
+  background: white;
+  max-width: 100%;
+  border: 1px solid #d3dfe4;
+  border-radius: 8px;
+  padding: 6px 8px;
+  box-sizing: border-box;
+}
+.part-rules :is(input:not([type="checkbox"]), select) { display: block; width: 100%; margin-top: 3px; }
+.part-rules button { background: #f0f5f7; font-weight: 600; }
+.part-rules button:hover:enabled { background: #e1edef; }
+.part-rules button.pr-primary { color: white; background: #236e61; }
+.part-rules button.pr-primary:hover:enabled { background: #1a564e; }
+.part-rules :is(button, input, select):disabled { opacity: .65; cursor: default; }
+.part-rules :is(button, input, select, summary):focus-visible { outline: 2px solid #2769b0; outline-offset: 2px; }
+.part-rules fieldset {
+  border: 1px solid #d9e5e8;
+  padding: 9px 12px 12px;
+  margin: 0;
+  border-radius: 12px;
+}
+.part-rules legend { padding-inline: 5px; font-weight: 600; }
+.part-rules summary { padding-block: 4px; color: #235c56; cursor: pointer; }
+.part-rules details[open] > summary { margin-bottom: 5px; }
+.part-rules :is(p, small) { margin: 0; font-size: 12px; color: #4a6172; }
+.part-rules [role="alert"] { color: #9d371b; }
+.part-rules .pr-notice { color: #86521b; }
+.part-rules .pr-source { padding: 10px 12px; border-radius: 11px; background: #eaf4ef; color: #235c56; }
+.part-rules .pr-source ol { margin: 0; padding-inline-start: 22px; max-height: 150px; overflow-y: auto; }
