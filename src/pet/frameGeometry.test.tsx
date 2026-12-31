@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { useRef } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { RenderSurface } from '../appearance/RenderSurface'
+import type { Registry, RenderContext } from '../appearance/renderer'
+import type { RenderFrame } from '../appearance/frame'
+import type { Desktop } from '../desktop'
+import { usePeekOffset } from './interactionPhase'
+import { usePerchAlignment } from './Perch'
+import { useHitMap } from './hitMap'
+import { zoneAt } from './gesture'
+
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+function sprite(left: number, bottom = 90, width = 20): RenderFrame {
+  const data = new Uint8ClampedArray(100 * 100 * 4)
+  for (let y = 10; y < bottom; y++) {
+    for (let x = left; x < left + width; x++) data[4 * (100 * y + x) + 3] = 255
+  }
+  return {
+    mask: () => ({ width: 100, height: 100, data }),
+    alphaAt: (x, y) => data[4 * (100 * Math.floor(100 * y) + Math.floor(100 * x)) + 3]!,
+    rect: { x: 0, y: 0, width: 1, height: 1 }, regions: [], aspect: 1, copyTo() {},
+  }
+}
+
+// Only the decoder is replaced. Exercise the real renderer lifecycle,
+// including its 250 ms status throttle and the desktop mask scheduler.
+function stage(walk = false) {
+  vi.useFakeTimers()
+  let player!: RenderContext
+  const registry: Registry = { pack: {
+    capabilities: { hit: true, motion: true },
+    start(ctx) { player = ctx; return { dispose() {} } },
+  } }
+  const setMask = vi.fn(async (_rows: number[][]) => {})
+  const host = { setMask } as unknown as Desktop
+  const failed = vi.fn()
+  const action = walk ? 'interaction:ledge-walk-left' : 'interaction:edge-peek-left'
+  function View({ packId }: { packId: string }) {
+    const root = useRef<HTMLElement>(null)
+    usePeekOffset(root, walk ? undefined : 'left', 100, { size: 100, left: 0 })
+    usePerchAlignment(root, walk ? .9 : undefined, 100, false, walk ? 'left' : undefined, true)
+    useHitMap(host, root, packId, false, failed)
+    return <main ref={root}><button data-member="0"><RenderSurface registry={registry} target="test"
+      packId={packId} size={100} appearance="codex" pose="idle" action={action} purpose="desktop" /></button></main>
+  }
+  const view = render(<View packId="a" />)
+  const root = view.container.querySelector('main')!
+  const canvas = root.querySelector('canvas')!
+  Object.defineProperties(root, { clientWidth: { value: 100 }, clientHeight: { value: 100 } })
+  const offset = () => Number.parseFloat(root.style.getPropertyValue('--peek-offset')) || 0
+  const baseline = () => Number.parseFloat(root.style.getPropertyValue('--support-offset').slice(2)) || 0
+  vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(offset(), baseline(), 100, 100))
+  const status = vi.fn()
+  root.addEventListener('fairy-frame-ready', status)
+  return {
+    canvas, offset, baseline, setMask, status,
+    row: (y: number) => setMask.mock.calls.at(-1)![0][y],
+    draw: (f: RenderFrame) => act(() => player.publish(() => f)),
+    clear: () => act(() => player.invalidate()),
+    replace: () => {
+      const old = player
+      view.rerender(<View packId="b" />)
+      act(() => old.publish(() => sprite(80)))
+    },
+  }
+}
+
+async function tick(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
+it('holds the second 10 fps frame at the edge and sends only changed desktop pixels', async () => {
+  const app = stage()
+  app.draw(sprite(70))
+  await tick(100)
+  expect(app.offset()).toBe(-70)
+  expect(app.row(35)).toEqual([0, 20])
+  app.draw(sprite(10))
+  expect(app.offset()).toBe(-10)
+  await tick(1000)
+  expect(app.offset()).toBe(-10)
+  expect(app.status).toHaveBeenCalledOnce()
+  expect(app.setMask).toHaveBeenCalledOnce()
+  expect(zoneAt(app.canvas, 10, 35)).toBe('head')
+  expect(zoneAt(app.canvas, 24, 35)).toBeNull()
+  app.draw(sprite(10, 90, 10))
+  await tick(20)
+  expect(app.row(35)).toEqual([0, 10])
+  expect(app.status).toHaveBeenCalledTimes(2)
+  app.draw({ ...sprite(10), regions: [{ id: 'head', x: .1, y: .1, width: .2, height: .2 }] })
+  await tick(20)
+  expect(app.row(18)).toEqual([2, 22])
+  expect(app.row(80)).toEqual([])
+  expect(zoneAt(app.canvas, 10, 80)).toBeNull()
+  app.replace()
+  expect(app.canvas.style.clipPath).toBe('')
+  expect(app.offset()).toBe(0)
+  await tick(20)
+  expect(app.row(18)).toEqual([])
+  app.draw(sprite(50))
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(app.setMask).toHaveBeenLastCalledWith([])
+  expect(app.offset()).toBe(0)
+  hidden.mockReturnValue(false)
+  fireEvent(document, new Event('visibilitychange'))
+  app.draw(sprite(30))
+  await tick(20)
+  expect(app.offset()).toBe(-30)
+  expect(app.row(35)).toEqual([0, 20])
+})
+
+it('aligns the walking foot every 83 ms, even between ordinary status signals', async () => {
+  const app = stage(true)
+  const action = 'interaction:ledge-walk-left'
+  for (const [step, bottom] of [90, 80, 87, 90].entries()) {
+    app.draw({ ...sprite(5 + step, bottom), interaction: { request: action, selected: action,
+      media: '精灵图', markers: [{ id: 'foot', atMs: 0, y: 1 }] } })
+    expect(app.baseline()).toBe(90 - bottom)
+    await tick(83)
+    expect(app.row(89)).toEqual([5 + step, 25 + step])
+    expect(app.row(90)).toEqual([])
+  }
+  expect(app.status).toHaveBeenCalledOnce()
+  app.clear()
+  await tick(20)
+  expect(app.row(89)).toEqual([])
+})
+
+it('announces a first real video frame immediately after its temporary poster', async () => {
+  const app = stage()
+  app.draw({ ...sprite(10), placeholder: true })
+  await tick(15)
+  app.draw(sprite(20))
+  app.draw(sprite(30))
+  expect(app.status).toHaveBeenCalledTimes(2)
+  expect(app.offset()).toBe(-30)
+})

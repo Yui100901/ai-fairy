@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { applyPeek, peekGeometry } from './peekGeometry'
-import { getFrame, type RenderFrame } from '../appearance/frame'
+import { getFrame, observeFrameGeometry, type RenderFrame } from '../appearance/frame'
 import { interactionFor, interactionId, type InteractionId } from '../appearance/interactions'
 
 type Side = 'left' | 'right'
@@ -56,9 +56,9 @@ export function usePeekOffset(root: RefObject<HTMLElement | null>, side: Side | 
       element.style.setProperty('--peek-offset', x)
     }
     align()
-    element.addEventListener('fairy-frame-ready', align)
+    const stop = observeFrameGeometry(element, align)
     return () => {
-      element.removeEventListener('fairy-frame-ready', align)
+      stop()
       element.style.removeProperty('--peek-offset')
       if (previous) applyPeek(previous)
     }

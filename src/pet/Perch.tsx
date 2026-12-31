@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 import { contentBounds, type Contact } from '../appearance/atomic'
-import type { RenderFrame } from '../appearance/frame'
+import { observeFrameGeometry, type RenderFrame } from '../appearance/frame'
 import { resolveAction } from '../appearance/pack'
 import type { Visual } from '../profiles/model'
 import { visibleFrame } from '../social/firstFrame'
@@ -72,9 +72,9 @@ export function usePerchAlignment(root: RefObject<HTMLElement | null>, target: n
       element.style.setProperty('--support-offset', '0 ' + offset + 'px')
     }
     adjust()
-    element.addEventListener('fairy-frame-ready', adjust, true)
+    const stop = observeFrameGeometry(element, adjust)
     return () => {
-      element.removeEventListener('fairy-frame-ready', adjust, true)
+      stop()
       element.style.removeProperty('--support-offset')
     }
   }, [root, target, size, seated, direction, mapped])

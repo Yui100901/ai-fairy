@@ -46,6 +46,20 @@ export function getFrame(canvas: HTMLCanvasElement) {
   return frames.get(canvas)
 }
 
+// Geometry follows every committed paint, including the final held frame.
+// Ordinary listeners still get only the rate-limited ready signal. Each
+// change emits one event, so a geometry observer cannot count a paint twice.
+const ready = 'fairy-frame-ready'
+const paint = 'fairy-frame-paint'
+export function observeFrameGeometry(element: HTMLElement, sync: () => void) {
+  element.addEventListener(ready, sync, true)
+  element.addEventListener(paint, sync, true)
+  return () => {
+    element.removeEventListener(ready, sync, true)
+    element.removeEventListener(paint, sync, true)
+  }
+}
+
 // null explicitly invalidates a target while hidden, loading or retired.
 export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal = true) {
   frameSample(canvas, frame !== null)
@@ -59,5 +73,5 @@ export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, s
     delete canvas.dataset.aspect
     delete canvas.dataset.regions
   }
-  if (signal) canvas.dispatchEvent(new CustomEvent('fairy-frame-ready', { bubbles: true }))
+  if (signal || frame || previous) canvas.dispatchEvent(new CustomEvent(signal ? ready : paint, { bubbles: true }))
 }

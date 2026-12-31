@@ -42,14 +42,14 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function mount(read: () => unknown, sample: () => unknown) {
+async function mount(read: () => unknown, sample: () => unknown, initial = frame) {
   const root = { current: document.createElement('main') }
   const button = document.createElement('button')
   button.dataset.member = '0'
   const canvas = document.createElement('canvas')
   button.append(canvas)
   root.current.append(button)
-  setFrame(canvas, frame)
+  setFrame(canvas, initial)
   invoke.mockImplementation(async (name: string) => {
     if (name === 'my_life') return read()
     if (name === 'life_sample') return sample()
@@ -510,4 +510,42 @@ it('distinguishes automatic reversal from a jump and a blocked endpoint under th
   await nextPoll()
   expect(hook.result.current.ledge).toBeUndefined()
   expect(hook.result.current.stride).toBeUndefined()
+})
+
+
+it('does not freeze the collision body at the temporary video poster size', async () => {
+  function image(columns: number, placeholder: boolean): RenderFrame {
+    const data = new Uint8ClampedArray(10 * 10 * 4)
+    for (let y = 0; y < 10; y++) for (let x = 0; x < columns; x++) data[(y * 10 + x) * 4 + 3] = 255
+    return { ...frame, placeholder, mask: () => ({ data, width: 10, height: 10 }) }
+  }
+  const hook = await mount(() => ({ ...mine, prefs: { ...standard, perch: true } }), () => empty, image(1, true))
+  expect(hook.samples()[0]).toMatchObject({ busy: true, body: null, anchor: null })
+  setFrame(hook.canvas, image(8, false))
+  await nextPoll()
+  expect(hook.samples().at(-1).body).toEqual([5, 10, 160, 200])
+})
+
+it.each(['poster', 'fallback', 'video'])('acknowledges only confirmed media for %s', async kind => {
+  const playing = { ...empty, now: 600, cue: { ...waiting, start: 500 } }
+  const answer = vi.fn().mockReturnValueOnce({ ...empty, cue: waiting }).mockReturnValue(playing)
+  const hook = await mount(() => mine, answer)
+  answer.mockImplementationOnce(() => {
+    setFrame(hook.canvas, { ...frame, placeholder: true })
+    return playing
+  })
+  await nextPoll()
+  await nextPoll()
+  expect(hook.samples().at(-1).firstFrame).toBeUndefined()
+  if (kind !== 'poster') {
+    setFrame(hook.canvas, { ...frame, placeholder: false, fallback: kind === 'fallback' ? '静态图' : undefined })
+  }
+  for (let now = 685; now <= 3100; now += 85) {
+    answer.mockReturnValue({ ...playing, now })
+    await nextPoll()
+  }
+  const samples = hook.samples()
+  expect(samples.filter(s => s.firstFrame)).toHaveLength(kind === 'poster' ? 0 : 1)
+  expect(samples.some(s => s.receipt?.[2] === 'done')).toBe(kind !== 'poster')
+  expect(samples.some(s => s.receipt?.[2] === 'refuse')).toBe(kind === 'poster')
 })
