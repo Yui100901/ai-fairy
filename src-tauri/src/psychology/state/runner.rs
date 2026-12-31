@@ -91,6 +91,9 @@ impl Run {
     }
 
     pub(super) fn invalidate_at(&mut self, at: Option<u64>) {
+        for trace in &mut self.traces {
+            trace.voice = None;
+        }
         self.deferred = None;
         self.pending = None;
         self.playing = None;
@@ -451,9 +454,17 @@ impl Host {
         state.version += 1;
         run.write(state);
         if options["tracking"] == true {
-            self.trace(id,now,json!({"traceId":event.root(),"kind":event.kind,"source":event.source,
+            let recorded = self.trace(id,now,json!({"traceId":event.root(),"kind":event.kind,"source":event.source,
                 "at":now,"before":before,"after":before+1,"stage":if status=="playing"{"execution"}else{"settlement"},
                 "reason":status}));
+            if recorded && status == "playing" && options["voiceReceipt"] == true {
+                if let Some(trace) = self.runs.get_mut(id).and_then(|r| r.traces.back_mut()) {
+                    trace.voice = Some(voice::VoicePermit {
+                        decision: decision_id.into(),
+                        started: false,
+                    });
+                }
+            }
         }
         Ok(before + 1)
     }

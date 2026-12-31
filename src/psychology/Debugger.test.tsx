@@ -70,6 +70,20 @@ test('comfort replay edits synthetic grants independently without copying live a
   expect(invoke).not.toHaveBeenCalled()
 })
 
+test('the live chain shows the voice source, fallback and cancellation without replaying it',async()=>{
+  const row={traceId:'paint',at:70,source:'house' as const,kind:'pet.summon' as const,
+    before:2,after:2,stage:'execution' as const}
+  vi.mocked(readMindState).mockResolvedValue({state,version:2,now:200,revision:1,traces:[
+    {...row,reason:'voice-audio',metrics:{fallback:1,needsGrant:1,speed:1}},
+    {...row,at:80,reason:'voice-cancelled'},
+  ]})
+  render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
+  expect(await screen.findByText(/执行 · house · 台词原音/)).toBeTruthy()
+  expect(screen.getByText(/替代 1 · 合成需授权 1 · 支持语速 1/)).toBeTruthy()
+  expect(screen.getByText(/执行 · house · 朗读被抢占或配置已变/)).toBeTruthy()
+  expect(invoke).not.toHaveBeenCalled()
+})
+
 test('freeze, page, filter and copy numeric readouts without crossing same-name originals',async()=>{
   const row={
     traceId:'sample',at:70,source:'window' as const,kind:'touch.poke.confirmed' as const,

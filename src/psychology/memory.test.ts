@@ -41,3 +41,36 @@ test('a social fact only carries the pending signal ID and rejection never trigg
   expect(await stimulate({...pet,revision:pet.revision+1},'social.encounter','signal-9')).toBeUndefined()
   expect(rpc).toHaveBeenCalledTimes(1)
 })
+
+test('only an acknowledged tracked paint can report ordered, redacted voice observations',async()=>{
+  const pet=defaults().pets[0]!
+  const rpc=vi.mocked(invoke)
+  const ticket=():Plan=>({kind:'pet.idle',decisionId:'d:1:1:1',version:1,revision:1,catalogRevision:3,
+    reason:'selected',voice:{mode:'relative',speed:1.1}})
+  rpc.mockResolvedValueOnce({revision:1,catalogRevision:3,enabled:true,tracking:false})
+  await loadMind(pet)
+  const untracked=ticket()
+  rpc.mockResolvedValueOnce(true)
+  await acknowledge(pet,untracked,'playing')
+  expect(untracked.voice?.report).toBeUndefined()
+
+  rpc.mockResolvedValueOnce({revision:1,catalogRevision:3,enabled:true,tracking:true})
+  await loadMind(pet)
+  const offered=ticket()
+  rpc.mockResolvedValueOnce(false)
+  await acknowledge(pet,offered,'playing')
+  expect(offered.voice?.report).toBeUndefined()
+  rpc.mockResolvedValue(true)
+  await acknowledge(pet,offered,'playing')
+  rpc.mockClear()
+  offered.voice!.report!('private line', {token:7})
+  offered.voice!.report!('voice-http',{speed:1,pitch:1.25,unsupported:2,token:7})
+  offered.voice!.report!('voice-cancelled')
+  await vi.waitFor(()=>expect(rpc).toHaveBeenCalledTimes(2))
+  const fields={id:pet.id,visualRevision:pet.revision,revision:1,catalogRevision:3,
+    decisionId:'d:1:1:1',stage:'voice'}
+  expect(rpc.mock.calls.map(([command,payload])=>[command,JSON.parse(JSON.stringify(payload))])).toEqual([
+    ['acknowledge_psychology',{...fields,voice:{reason:'voice-http',metrics:{speed:1,unsupported:2}}}],
+    ['acknowledge_psychology',{...fields,voice:{reason:'voice-cancelled',metrics:{}}}],
+  ])
+})

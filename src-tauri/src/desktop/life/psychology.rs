@@ -158,7 +158,7 @@ pub(crate) async fn save_psychology_presets(
 
 use super::single;
 use crate::core::PetId;
-use ai_fairy::psychology::state::{resolve, Activity, MindEvent};
+use ai_fairy::psychology::state::{resolve, Activity, MindEvent, VoiceReport};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -828,10 +828,37 @@ pub(crate) async fn acknowledge_psychology(
     decision_id: String,
     stage: String,
     actual: Option<Target>,
+    voice: Option<VoiceReport>,
 ) -> Result<bool, String> {
     let gate = window.state::<tauri::async_runtime::Mutex<()>>();
     let _guard = gate.lock().await;
     verify_opening(&window, &id, visual_revision)?;
+    if let Some(report) = voice {
+        main_only(&window)?;
+        if stage != "voice"
+            || actual.is_some()
+            || !window
+                .state::<crate::packs::Packs>()
+                .current_catalog(catalog_revision)
+        {
+            return Ok(false);
+        }
+        let life = window.state::<Life>();
+        let mut host = life.lock().unwrap();
+        host.openings.get(&id).ok_or("场景未加载")?.check(
+            revision,
+            catalog_revision,
+            visual_revision,
+        )?;
+        let at = now(&host);
+        let recorded =
+            verify_config(&host, &id, revision)? && host.minds.voice(&id, at, &decision_id, report);
+        drop(host);
+        if recorded {
+            notify(&window);
+        }
+        return Ok(recorded);
+    }
     if !matches!(stage.as_str(), "playing" | "completed" | "cancelled")
         || (stage != "cancelled"
             && (crate::follow::muted(window.app_handle())
@@ -871,7 +898,8 @@ pub(crate) async fn acknowledge_psychology(
             return Ok(false);
         }
         let policy = effective(&host, &id, &snapshot);
-        let mut options = json!({"tracking":tracking(&snapshot),"catalogRevision":catalog_revision,"visualRevision":visual_revision});
+        let mut options = json!({"tracking":tracking(&snapshot),"catalogRevision":catalog_revision,
+            "visualRevision":visual_revision,"voiceReceipt":window.label() == super::MAIN});
         if let Some(actual) = actual {
             options["actual"] = json!(actual)
         }
