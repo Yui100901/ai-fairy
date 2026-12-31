@@ -12,7 +12,7 @@ export interface SurfaceProps extends VisualInput {
   onNotice?: (message: string) => void
   onModelFailure?: (reason: string) => void
   onPaint?: (canvas: HTMLCanvasElement) => void
-  onInvalidate?: () => void
+  onInvalidate?: (holdPixels?: boolean) => void
 }
 
 // The DOM bridge owns environment observers. Adapters only own a generation
@@ -29,14 +29,35 @@ export function RenderSurface(props: SurfaceProps) {
     const canvas = ref.current!
     let alive = true
     let lastSignal = -Infinity
+    let expiry: number | undefined
+    function cancelExpiry() {
+      if (expiry !== undefined) window.clearTimeout(expiry)
+      expiry = undefined
+    }
+    function invalidate(holdPixels = false) {
+      const frame = getFrame(canvas)
+      const waiting = expiry !== undefined
+      // Retire all hit geometry immediately. Only the canvas backing pixels
+      // can survive one short wait. A burst of requests cannot extend it.
+      const keep = holdPixels && (waiting || !!frame && !frame.placeholder)
+      if (keep) {
+        if (!waiting) {
+          const timer = window.setTimeout(() => {
+            if (expiry === timer) invalidate()
+          }, 400)
+          expiry = timer
+        }
+      } else if (frame || waiting) {
+        cancelExpiry()
+        canvas.width = canvas.width
+      }
+      setFrame(canvas, null, !!frame)
+      if (frame || waiting && !keep) latest.current.onInvalidate?.(keep)
+    }
     const controller = createRenderer(canvas, registry, {
-      invalidate() {
-        const hadFrame = !!getFrame(canvas)
-        if (hadFrame) canvas.width = canvas.width
-        setFrame(canvas, null, hadFrame)
-        if (hadFrame) latest.current.onInvalidate?.()
-      },
+      invalidate,
       frame(frame, force) {
+        cancelExpiry()
         const now = performance.now()
         // A temporary poster can arrive just before the first usable video
         // frame. Never defer that transition behind the status throttle.
