@@ -133,7 +133,7 @@ it('rehearses locally with a still result for reduced motion and no desktop gest
   }
 })
 
-it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge', 'fast edge'])('arbitrates one release for %s drag', async mode => {
+it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge', 'fast edge', 'peek edge', 'stop edge'])('arbitrates one release for %s drag', async mode => {
   vi.spyOn(Math, 'random').mockReturnValue(0)
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: mode === 'reduced' }))
   const visual = defaults().pets[0]!
@@ -149,7 +149,15 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   }
   if (mode.endsWith('edge')) {
     const point = { monitor: 'one', x: 0, y: .4 }
-    host.edge = vi.fn(async () => ({ point, before: point, right: false, gap: 6 }))
+    const edge = { point, before: point, right: false, gap: 0 }
+    if (mode === 'peek edge' || mode === 'stop edge') {
+      localStorage.setItem('ai-fairy:dock:v1:' + pets[0].id, JSON.stringify({ mode: 'free', side: 'right', snap: 'free' }))
+      host.toss = vi.fn<NonNullable<Desktop['toss']>>(async (_v, _revision, start) => {
+        start(flight)
+        return mode === 'peek edge' ? { status: 'entered', edge } : { status: 'stopped', right: false }
+      })
+    }
+    host.edge = vi.fn(async () => edge)
     host.status = async () => ({ mode: 'desktop', canPosition: true, tray: false })
   }
   await act(async () => { render(<FloatingPet pet={pets[0]} host={host} />) })
@@ -160,14 +168,20 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   await act(async () => { await vi.advanceTimersByTimeAsync(mode === 'long' ? 1250 : 20) })
   fireEvent(touch, pointer('pointerup', 65, { screenX: ['gentle', 'edge'].includes(mode) ? 8 : 62 }))
   await act(async () => { await vi.advanceTimersByTimeAsync(400) })
-  const captured = ['long', 'quick', 'gentle', 'edge', 'fast edge'].includes(mode)
+  const captured = ['long', 'quick', 'gentle', 'edge', 'fast edge', 'peek edge', 'stop edge'].includes(mode)
   expect(host.drag).toHaveBeenCalledTimes(captured ? 0 : 1)
   expect(placement).toHaveBeenNthCalledWith(1, captured)
   expect(placement).toHaveBeenLastCalledWith(false)
   expect(evade).toHaveBeenCalledTimes(mode === 'long' ? 1 : 0)
-  if (host.toss) expect(host.toss).toHaveBeenCalledTimes(['quick', 'gentle', 'fast edge'].includes(mode) ? 1 : 0)
+  if (host.toss) expect(host.toss).toHaveBeenCalledTimes(['quick', 'gentle', 'fast edge', 'peek edge', 'stop edge'].includes(mode) ? 1 : 0)
   if (mode === 'gentle') expect(host.toss).toHaveBeenCalledWith([0, 0], expect.any(Number), expect.any(Function))
-  if (mode === 'edge') expect(screen.getByRole('main').dataset.peek).toBe('left')
+  if (mode === 'edge' || mode === 'peek edge') expect(screen.getByRole('main').dataset.peek).toBe('left')
+  if (mode === 'peek edge' || mode === 'stop edge') {
+    expect(screen.queryByText('晕乎乎的…')).toBeNull()
+    expect(screen.queryByText('落地啦')).toBeNull()
+    if (mode === 'stop edge') expect(screen.getByRole('main').dataset.peek).toBeUndefined()
+    expect(vi.mocked(host.edge!).mock.calls.every(([req]) => req.op === 'read')).toBe(true)
+  }
   if (mode === 'fast edge') expect(screen.getByRole('main').dataset.peek).toBeUndefined()
   if (mode === 'quick') expect(screen.getByText('晕乎乎的…')).toBeTruthy()
 })
@@ -294,4 +308,45 @@ it('retires a placement hint when the user switches to precision during a captur
   window.dispatchEvent(pointer('pointerup', 60, { screenX: 60 }))
   await vi.advanceTimersByTimeAsync(0)
   expect(done).toHaveBeenCalledWith(true, false, undefined)
+})
+
+it.each(['entered', 'stopped', 'caught', 'cancelled', 'blocked', 'landed'] as const)(
+  'settles only the native outcome without duplicate landing feedback (%s)', async status => {
+    const hook = renderHook(useFlight, { initialProps: 'a' })
+    const land = vi.fn(), settle = vi.fn()
+    const point = { monitor: 'one', x: 0, y: .4 }
+    const edge = { before: point, point, right: false, gap: 0 }
+    const result = status === 'entered' ? { status, edge } : status === 'stopped'
+      ? { status, right: false, reason: '两屏接缝，已在原侧停下' } : { status }
+    await act(async () => hook.result.current.launch(async (_v, _r, start) => {
+      if (status !== 'blocked') start(flight)
+      return result
+    }, [-1000, 600], 1, land, settle))
+    expect(hook.result.current.frame).toBeUndefined()
+    expect(land).toHaveBeenCalledTimes(status === 'landed' ? 1 : 0)
+    expect(settle.mock.calls).toEqual(['entered', 'stopped', 'blocked'].includes(status) ? [[result]] : [])
+    if (status === 'stopped') expect(hook.result.current.notice).toContain('接缝')
+    if (status === 'blocked') expect(hook.result.current.notice).toContain('原处')
+    act(() => vi.advanceTimersByTime(4000))
+    expect(hook.result.current.notice).toBe('')
+    if (status !== 'landed') expect(hook.result.current.landing).toBeUndefined()
+  })
+
+it('ignores a late side receipt after re-grab or a size change', async () => {
+  for (const mode of ['re-grab', 'resize']) {
+    const hook = renderHook(useFlight, { initialProps: 'one' })
+    const settle = vi.fn(), land = vi.fn()
+    let finish!: () => void
+    act(() => hook.result.current.launch((_v, _r, start) => {
+      start(flight)
+      return new Promise(resolve => { finish = () => resolve({ status: 'stopped', right: true }) })
+    }, [1600, 0], 1, land, settle))
+    if (mode === 'resize') hook.rerender('two')
+    else act(hook.result.current.stop)
+    await act(async () => finish())
+    expect(settle).not.toHaveBeenCalled()
+    expect(land).not.toHaveBeenCalled()
+    expect(hook.result.current.frame).toBeUndefined()
+    hook.unmount()
+  }
 })

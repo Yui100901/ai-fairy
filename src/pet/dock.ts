@@ -102,6 +102,9 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   const enabled = !!host?.edge && supported(status)
   const { value, update, failed } = useDockSettings(id)
   const { mode, side, snap, position, free } = value
+  // A fast throw already owns its native position. Keep the transient
+  // arrival separate from saved manual docking and slow-drag preferences.
+  const [arrival, arrive] = useState<EdgeReply>()
   const active = enabled && mode !== 'free'
   const [reason, explain] = useState('')
   const [armed, arm] = useState<boolean>()
@@ -116,10 +119,47 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     generation.current++
     pending.current = false
     gesture.current = undefined
+    arrive(undefined)
     update(reset)
     explain('')
   }, [update])
   useEdgeRecall(host, clear)
+  useLayoutEffect(() => () => arrive(undefined), [id, host, layout, enabled, hidden])
+  useLayoutEffect(() => {
+    if (!arrival) return
+    if (!enabled || !host?.edge || hidden || dragging || active || free) {
+      arrive(undefined)
+      return
+    }
+    let live = true
+    const leave = () => {
+      if (!live) return
+      arrive(undefined)
+      explain('侧边位置已变化，已保持全身可见')
+    }
+    // Read only. The normal docking command may search the opposite side.
+    const inspect = async () => {
+      try {
+        const sample = await host.edge!({ op: 'read' })
+        if (sample.joined || sample.right !== arrival.right || sample.display !== arrival.display ||
+          sample.point.monitor !== arrival.point.monitor || !(sample.gap >= 0 && sample.gap <= 1)) leave()
+      } catch { leave() }
+    }
+    void inspect()
+    const timer = window.setInterval(inspect, 3000)
+    window.addEventListener('focus', inspect)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', inspect)
+    }
+  }, [arrival, enabled, host, hidden, dragging, active, !!free])
+  function enter(edge: EdgeReply) {
+    if (!enabled || hidden || edge.joined || !(edge.gap >= 0 && edge.gap <= 1)) return
+    gesture.current = undefined
+    explain('')
+    arrive(edge)
+  }
 
   // Only watch positions during an opted-in drag. Native validation runs
   // again on release, including the seam and occupied-slot checks.
@@ -227,7 +267,7 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   function detach() {
     // A member may be dragged with docking suspended. Forget the old
     // dock here too so cancelling the copies preserves the original's spot.
-    if (mode !== 'free' || free) clear()
+    if (mode !== 'free' || free || arrival) clear()
     else explain('')
     target.current = undefined
     fastUntil.current = 0
@@ -264,6 +304,10 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
   }
   function select(mode: Mode) {
     gesture.current = undefined
+    if (arrival) {
+      arrive(undefined)
+      if (mode === 'free') return update({ ...reset, free: arrival.before })
+    }
     // The first native placement owns the only copy of the pre-dock point
     // until its reply arrives. Keep that request alive when leaving early.
     if (entering.current) {
@@ -272,9 +316,10 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
     }
     update({ mode })
   }
-  return { active, enabled, mode, armed, detach, tryDock, select,
+  const peek = enabled && arrival || (active && mode === 'peek' && position)
+  return { active: active || !!(enabled && arrival), enabled, mode: arrival ? 'peek' as const : mode, armed, detach, tryDock, select, enter,
     restoring: enabled && !active && !!free,
-    peek: active && mode === 'peek' && position ? position.right ? 'right' as const : 'left' as const : undefined,
+    peek: peek ? peek.right ? 'right' as const : 'left' as const : undefined,
     reason: failed ? '无法保存本机贴边设置' : reason }
 }
 

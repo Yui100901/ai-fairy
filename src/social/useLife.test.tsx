@@ -214,6 +214,20 @@ it('delivers an anonymous desktop beat without local typing, social or gaze perm
   expect(hook.result.current.attention?.attention?.typingPulse).toBeUndefined()
 })
 
+it('keeps a running ticket while changing the next wall policy, but still revokes gravity', async () => {
+  let prefs = { ...standard, gravity: true }
+  const hook = await mount(() => ({ ...mine, prefs }), () => empty)
+  hook.rerender({ ...hook.options, flying: true })
+  const snapshot = hook.result.current.prefs
+  prefs = { ...prefs, sideImpact: 'peek' }
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  expect(hook.result.current.prefs).toBe(snapshot)
+  expect(hook.result.current.gravity).toBe(true)
+  prefs = { ...prefs, gravity: false }
+  await act(async () => { await events.get('desktop-life-changed')!() })
+  expect(hook.result.current.gravity).toBe(false)
+})
+
 it('keeps a reservation, frozen torso and pending receipt through another pet’s settings refresh', async () => {
   let x = .25
   const read = vi.fn(() => ({ ...mine, prefs: { ...standard, lift: true }, ability: { ...abilityFor(visual), x } }))

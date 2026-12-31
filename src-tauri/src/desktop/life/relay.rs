@@ -1,6 +1,7 @@
 //! Reservations have two phases. Before the shared motion ticket is issued,
 //! a decline lets the original release try its unchanged solo route. Afterwards
 //! only terminal receipts for that exact ticket can finish the release.
+use super::runtime::gravity::Finish;
 use super::{motion, random, runtime::affinity, travel::fresh, Config, Life, State};
 use ai_fairy::social::{Affinity, Member, Mode, Response, Temperament};
 use motion::{
@@ -16,7 +17,7 @@ pub(super) struct Reservation {
     pub proposal: Proposal,
     channel: Channel<Flight>,
     issued: bool,
-    result: oneshot::Sender<Option<bool>>,
+    result: oneshot::Sender<Option<Finish>>,
 }
 
 impl Reservation {
@@ -29,7 +30,14 @@ impl Reservation {
     }
 
     pub fn resolve(self, success: bool) {
-        let _ = self.result.send(self.issued.then_some(success));
+        let finish = if !success {
+            Finish::Cancelled
+        } else if self.proposal.cue.response.attached() {
+            Finish::Caught
+        } else {
+            Finish::Landed
+        };
+        let _ = self.result.send(self.issued.then_some(finish));
     }
 }
 
@@ -204,7 +212,7 @@ fn rank(cost: u64, peer: &Member, bond: Affinity, seed: u64) -> (u64, u64) {
 
 pub(super) struct Pending {
     id: u64,
-    receiver: oneshot::Receiver<Option<bool>>,
+    receiver: oneshot::Receiver<Option<Finish>>,
 }
 
 pub(super) fn reserve(
@@ -266,10 +274,10 @@ pub(super) fn reserve(
 }
 
 impl Pending {
-    pub(super) async fn wait(self, app: &AppHandle) -> Option<bool> {
+    pub(super) async fn wait(self, app: &AppHandle) -> Option<Finish> {
         if let Ok(result) = tokio::time::timeout(Duration::from_millis(7000), self.receiver).await {
             // Settings, hiding or a replacement opening drop the sender.
-            return result.unwrap_or(Some(false));
+            return result.unwrap_or(Some(Finish::Cancelled));
         }
         let state = app.state::<Life>();
         let mut s = state.lock().unwrap();
@@ -280,7 +288,7 @@ impl Pending {
                 ticket.cancel();
             }
         }
-        Some(false)
+        Some(Finish::Cancelled)
     }
 }
 

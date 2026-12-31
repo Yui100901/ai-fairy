@@ -17,10 +17,39 @@ pub(crate) enum Preset {
     Glide,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SideImpact {
+    #[default]
+    Bounce,
+    Peek,
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WallHit {
+    pub at_ms: u64,
+    pub right: bool,
+    incoming: f64,
+    outgoing: f64,
+}
+
+// Only the component normal to a side wall controls restitution. The launch
+// vector is already bounded to 1800 logical px/s, so rebound tops out at 1260.
+fn rebound(incoming: f64, hits: usize) -> f64 {
+    if hits >= 3 {
+        return 0.;
+    }
+    let magnitude = incoming.abs().min(1800.);
+    -incoming.signum() * magnitude * (0.28 + 0.42 * magnitude / 1800.)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Launch {
     pub velocity: [f64; 2],
     pub preset: Preset,
+    pub side_impact: SideImpact,
     pub silhouette: Option<[f64; 4]>,
     pub quota: Option<Bar>,
 }
@@ -41,6 +70,10 @@ pub(crate) struct Flight {
     turns: Vec<(u64, bool)>,
     pub ms: u64,
     pub impacts: Vec<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub walls: Vec<WallHit>,
+    #[serde(skip)]
+    pub edge: Option<(SideImpact, bool)>,
     pub hard: bool,
     pub spin: i16,
     pub glide: bool,
@@ -53,6 +86,14 @@ pub(crate) struct Flight {
 }
 
 impl Flight {
+    pub(super) fn step(&self, sent: f64, target: f64) -> f64 {
+        self.walls
+            .iter()
+            .map(|hit| hit.at_ms as f64 / self.ms as f64)
+            .find(|&at| sent < at && at <= target)
+            .unwrap_or(target)
+    }
+
     // Only the shared native ticket advances this cursor. Report changes,
     // rather than streaming coordinates to the webview on every frame.
     pub fn observe(&mut self, ms: u64) -> bool {
@@ -71,6 +112,16 @@ impl Flight {
 const STEP: u64 = 10;
 const DT: f64 = STEP as f64 / 1000.;
 const LIMIT: u64 = 4000;
+
+fn crossing(start: f64, delta: f64, low: f64, high: f64) -> f64 {
+    if delta > 0. && start + delta >= high {
+        ((high - start) / delta).clamp(0., 1.)
+    } else if delta < 0. && start + delta <= low {
+        ((low - start) / delta).clamp(0., 1.)
+    } else {
+        f64::INFINITY
+    }
+}
 
 pub(super) fn plan(stage: &Stage, body: Rect, launch: Launch) -> Option<Route> {
     let supports = launch
@@ -111,6 +162,8 @@ pub(super) fn simulate(
     }
     let mut knots = vec![(0., [(0., 0.); 2])];
     let mut impacts = Vec::new();
+    let mut walls = Vec::new();
+    let mut edge = None;
     let mut turns = vec![(0, vy >= 0.)];
     let mut peak: f64 = 0.;
     let mut bump = None;
@@ -118,34 +171,53 @@ pub(super) fn simulate(
     let mut last = body;
     for ms in (STEP..=LIMIT).step_by(STEP as usize) {
         let mut hit = false;
-        x += vx * DT;
-        if x < left || x > right {
-            x = x.clamp(left, right);
-            vx = if impacts.len() >= 3 { 0. } else { -vx * 0.32 };
-            hit = true;
-        }
+        let horizontal = vx;
+        let dx = horizontal * DT;
         vy += gravity * DT;
         if glide && vy > 400. {
             vy = 400.;
             vx *= 0.986;
         }
-        y += vy * DT;
-        if y < top {
-            y = top;
-            vy = -vy * 0.16;
-            hit = true;
-        }
-        let mut landed = false;
+        let dy = vy * DT;
+        // Cut the sweep at the first desktop boundary. A visible strip or
+        // ledge crossed before (or exactly at) that point gets first refusal.
+        let tx = crossing(x, dx, left, right);
+        let ty = crossing(y, dy, top, floor);
+        let t = tx.min(ty).min(1.);
+        let from = (x * unit, y * unit);
+        let to = (
+            (x + dx * t).clamp(left, right) * unit,
+            (y + dy * t).clamp(top, floor) * unit,
+        );
         let gentle = ms == STEP && launch.velocity == [0., 0.];
-        let from = (last.x - body.x, last.y - body.y);
-        let to = ((x * unit).round(), (y.min(floor) * unit).round());
-        let mut landing = None;
         let quota = launch
             .quota
             .filter(|_| bump.is_none())
-            .and_then(|bar| bar.crossing(last, body.at(to), gentle))
-            .filter(|(_, y)| stage.clear(last, body.at((to.0, *y - body.y))));
-        if let Some((contact, target)) = quota {
+            .and_then(|bar| bar.crossing(body.at(from), body.at(to), gentle))
+            .filter(|(_, target)| stage.clear(last, body.at((to.0, *target - body.y))));
+        let ledge = supports.and_then(|s| {
+            if gentle {
+                if let Some(contact) = s.nearest(28. * unit, |d| stage.clear(last, body.at(d))) {
+                    return Some(contact);
+                }
+            }
+            s.crossing(from, to)
+                .filter(|(p, _)| stage.clear(last, body.at(*p)))
+        });
+        let mut landing = None;
+        let mut landed = false;
+        if let Some((contact, target)) = quota.filter(|(_, target)| {
+            ledge
+                .as_ref()
+                .is_none_or(|(d, _)| (*target - body.y - from.1).abs() <= (d.1 - from.1).abs())
+        }) {
+            let distance = target - body.y - from.1;
+            let fraction = if dy == 0. {
+                0.
+            } else {
+                (distance / (dy * unit)).clamp(0., t)
+            };
+            x = (x + dx * fraction).clamp(left, right);
             y = (target - body.y) / unit;
             match contact {
                 Contact::Top => {
@@ -158,33 +230,65 @@ pub(super) fn simulate(
                     hit = true;
                 }
             }
-        } else if let Some((offset, support)) = supports.and_then(|s| {
-            if gentle {
-                if let Some(contact) = s.nearest(28. * unit, |d| stage.clear(last, body.at(d))) {
-                    return Some(contact);
-                }
-            }
-            s.crossing(from, to)
-                .filter(|(p, _)| stage.clear(last, body.at(*p)))
-        }) {
+        } else if let Some((offset, support)) = ledge {
             x = offset.0 / unit;
             y = offset.1 / unit;
             landing = Some(support);
             peak = peak.max(vy);
             landed = true;
-        } else if y >= floor {
-            y = floor;
-            peak = peak.max(vy);
-            if vy * bounce > 140. && impacts.len() < 3 {
-                vy *= -bounce;
-                vx *= if launch.preset == Preset::Spring {
-                    0.68
+        } else {
+            x = (x + dx * t).clamp(left, right);
+            y = (y + dy * t).clamp(top, floor);
+            if tx == t {
+                let at_right = horizontal > 0.;
+                x = if at_right { right } else { left };
+                if launch.side_impact == SideImpact::Bounce {
+                    vx = rebound(horizontal, impacts.len());
+                    // Keep the original vertical integration on an ordinary
+                    // bounce. A second contact must wait for its own sweep.
+                    let tail = (to.0, from.1 + dy * unit);
+                    let near_bar = launch.quota.filter(|_| bump.is_none()).is_some_and(|bar| {
+                        bar.crossing(body.at(to), body.at(tail), false).is_some()
+                    });
+                    let near_ledge = supports.is_some_and(|s| s.crossing(to, tail).is_some());
+                    if !ty.is_finite() && !near_bar && !near_ledge {
+                        y = from.1 / unit + dy;
+                    }
+                    hit = true;
                 } else {
-                    0.52
-                };
-                hit = true;
-            } else {
-                landed = true;
+                    vx = 0.;
+                    vy = 0.;
+                    edge = Some((launch.side_impact, at_right));
+                }
+                walls.push(WallHit {
+                    at_ms: ms,
+                    right: at_right,
+                    incoming: horizontal,
+                    outgoing: vx,
+                });
+            }
+            // At an exact corner, stop/peek terminates once; a rebound can
+            // reflect both components but emits only one impact.
+            if ty == t && edge.is_none() {
+                if dy < 0. {
+                    y = top;
+                    vy = -vy * 0.16;
+                    hit = true;
+                } else {
+                    y = floor;
+                    peak = peak.max(vy);
+                    if vy * bounce > 140. && impacts.len() < 3 {
+                        vy *= -bounce;
+                        vx *= if launch.preset == Preset::Spring {
+                            0.68
+                        } else {
+                            0.52
+                        };
+                        hit = true;
+                    } else {
+                        landed = true;
+                    }
+                }
             }
         }
         if turns.last().is_some_and(|t| t.1 != (vy >= 0.)) {
@@ -208,7 +312,7 @@ pub(super) fn simulate(
             ms
         };
         knots.push((ms as f64, [offset, (0., 0.)]));
-        if landed {
+        if landed || edge.is_some() {
             for (t, _) in &mut knots {
                 *t /= ms as f64;
             }
@@ -220,10 +324,12 @@ pub(super) fn simulate(
                     turns,
                     ms,
                     impacts,
-                    hard: !seat && peak > 1000.,
+                    walls,
+                    edge,
+                    hard: edge.is_none() && !seat && peak > 1000.,
                     seat,
                     bump,
-                    spin: if ms > 480 && launch.velocity[0].abs() >= 650. {
+                    spin: if edge.is_none() && ms > 480 && launch.velocity[0].abs() >= 650. {
                         turn * dir
                     } else {
                         0
@@ -272,11 +378,164 @@ mod tests {
             Launch {
                 preset,
                 velocity,
+                side_impact: Default::default(),
                 silhouette: None,
                 quota: None,
             },
         )
         .unwrap()
+    }
+
+    fn throw(pet: Rect, stage: &Stage, velocity: [f64; 2], side_impact: SideImpact) -> Route {
+        plan(
+            stage,
+            pet,
+            Launch {
+                preset: Preset::Normal,
+                velocity,
+                side_impact,
+                silhouette: None,
+                quota: None,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn rehearsal_and_native_release_share_contact_and_final_samples() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Case {
+            preset: Preset,
+            speed: f64,
+            height: f64,
+            at_ms: u64,
+            incoming: f64,
+            outgoing: f64,
+            stop_height: f64,
+            land_ms: u64,
+            land_x: f64,
+        }
+        let fixtures: Vec<Case> =
+            serde_json::from_str(include_str!("../../../../src/play/sideImpact.fixture.json"))
+                .unwrap();
+        let stage = Stage {
+            work: Rect {
+                x: 0.,
+                y: 0.,
+                w: 1200.,
+                h: 700.,
+            },
+            scale: 1.,
+            obstacles: vec![],
+            visit: None,
+        };
+        for c in fixtures {
+            let body = Rect {
+                x: 550.,
+                y: 600. - c.height,
+                w: 100.,
+                h: 100.,
+            };
+            for side_impact in [SideImpact::Bounce, SideImpact::Peek, SideImpact::Stop] {
+                let route = plan(
+                    &stage,
+                    body,
+                    Launch {
+                        preset: c.preset,
+                        velocity: [c.speed, -0.4 * c.speed.abs()],
+                        side_impact,
+                        silhouette: None,
+                        quota: None,
+                    },
+                )
+                .unwrap();
+                let flight = route.flight.as_ref().unwrap();
+                let hit = flight.walls[0];
+                assert_eq!(hit.at_ms, c.at_ms);
+                assert!((hit.incoming - c.incoming).abs() < 1e-6);
+                let (x, y) = route.sample(1.)[0];
+                if side_impact == SideImpact::Bounce {
+                    assert!((hit.outgoing - c.outgoing).abs() < 1e-6);
+                    assert_eq!(flight.ms, c.land_ms);
+                    assert_eq!((x, y), (c.land_x, c.height));
+                    assert!(flight.edge.is_none());
+                } else {
+                    assert_eq!(flight.ms, c.at_ms);
+                    assert_eq!(hit.outgoing, 0.);
+                    assert_eq!(flight.edge, Some((side_impact, c.speed > 0.)));
+                    assert_eq!((x, c.height - y), (550. * c.speed.signum(), c.stop_height));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wall_strength_depends_only_on_horizontal_speed_and_is_bounded() {
+        let (stage, pet) = desktop(1.);
+        for side in [-1., 1.] {
+            let at = pet.at((if side < 0. { -719. } else { 369. }, 0.));
+            let launch = |speed: f64, vy: f64| {
+                throw(at, &stage, [speed * side, vy], SideImpact::Bounce)
+                    .flight
+                    .unwrap()
+            };
+            let light = launch(100., 700.);
+            let graze = launch(100., 1700.);
+            let heavy = launch(1800., 0.);
+            let first = light.walls[0];
+            assert_eq!(first.right, side > 0.);
+            assert_eq!(first.incoming, 100. * side);
+            assert_eq!(first.outgoing, graze.walls[0].outgoing);
+            assert!(first.outgoing * side < 0. && first.outgoing.abs() < 32.);
+            assert_eq!(heavy.walls[0].outgoing, -1260. * side);
+            let barrier = light.step(0., 0.9);
+            assert_eq!(barrier, 10. / light.ms as f64);
+            assert_eq!(light.step(barrier, 0.9), 0.9);
+        }
+        let (mut stage, pet) = desktop(1.);
+        stage.work.x = pet.x - 4.;
+        stage.work.w = pet.w + 8.;
+        let flight = throw(pet, &stage, [1800., 0.], SideImpact::Bounce)
+            .flight
+            .unwrap();
+        assert_eq!(flight.walls.len(), 4);
+        assert_eq!(flight.walls.last().unwrap().outgoing, 0.);
+        for pair in flight.walls.windows(2) {
+            assert_ne!(pair[0].right, pair[1].right);
+            assert!(pair[1].outgoing.abs() < pair[0].outgoing.abs());
+        }
+    }
+
+    #[test]
+    fn wall_finish_stays_at_first_contact_height_and_settles_a_corner_once() {
+        for scale in [1., 2.] {
+            let (stage, pet) = desktop(scale);
+            for strategy in [SideImpact::Peek, SideImpact::Stop] {
+                for side in [-1., 1.] {
+                    let at = pet.at(((if side < 0. { -715. } else { 365. }) * scale, 0.));
+                    let launch = |dy: f64, vy: f64| {
+                        throw(
+                            at.at((0., dy * scale)),
+                            &stage,
+                            [1000. * side, vy],
+                            strategy,
+                        )
+                    };
+                    for dy in [0., 615.] {
+                        let route = launch(dy, 977.5);
+                        assert_eq!(route.sample(1.)[0], (5. * scale * side, 5. * scale));
+                        let flight = route.flight.unwrap();
+                        assert_eq!(flight.ms, 10);
+                        assert_eq!(flight.edge, Some((strategy, side > 0.)));
+                        assert!(!flight.hard && flight.spin == 0 && flight.impacts.is_empty());
+                        assert_eq!(flight.walls[0].outgoing, 0.);
+                    }
+                    let floor = launch(619., 300.).flight.unwrap();
+                    assert!(floor.walls.is_empty() && floor.edge.is_none());
+                }
+            }
+        }
     }
 
     #[test]
@@ -344,6 +603,7 @@ mod tests {
         let launch = Launch {
             velocity: [0., 0.],
             preset: Preset::Normal,
+            side_impact: Default::default(),
             silhouette: None,
             quota: None,
         };

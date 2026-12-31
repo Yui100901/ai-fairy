@@ -1,10 +1,17 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { EdgeReply } from './dock'
+import type { WallHit } from '../social/physics'
 import type { Desktop } from '../desktop'
 import type { Action } from '../appearance/actions'
 import { interactionFor } from '../appearance/interactions'
 
 export type Vector = [number, number]
+type SideFinish = { status: 'entered'; edge: EdgeReply }
+  | { status: 'stopped'; right: boolean; reason?: string | null }
+  | { status: 'blocked' }
+export type TossFinish = SideFinish | { status: 'landed' | 'caught' | 'cancelled' }
 export type Flight = {
+  walls?: WallHit[]
   ms: number; impacts: number[]; spin: number; hard: boolean; glide: boolean
   progress?: { falling: boolean; hits: number; step: number; quota?: boolean }
 }
@@ -146,6 +153,7 @@ type Landing = { phase: 'land-hard' | 'land-soft' | 'dizzy'; round: number }
 export function useFlight(identity: string) {
   const [frame, set] = useState<Frame>()
   const [landing, landed] = useState<Landing>()
+  const [notice, explain] = useState('')
   const token = useRef(0)
   const timers = useRef<number[]>([])
   const stop = useCallback(() => {
@@ -154,9 +162,11 @@ export function useFlight(identity: string) {
     timers.current = []
     set(undefined)
     landed(undefined)
+    explain('')
   }, [])
   useLayoutEffect(() => stop, [identity, stop])
-  function launch(toss: NonNullable<Desktop['toss']>, speed: Vector, revision: number, land: (hard: boolean) => void) {
+  function launch(toss: NonNullable<Desktop['toss']>, speed: Vector, revision: number, land: (hard: boolean) => void,
+    settle?: (end: SideFinish) => void) {
     stop()
     const round = token.current
     let received: Flight | undefined
@@ -198,10 +208,25 @@ export function useFlight(identity: string) {
       if (quota) impact(flight, true)
       else if (next && next.hits > hits && !next.quota) impact(flight)
       else if (collision === undefined) set(air)
-    }).catch(() => false).then(valid => {
+    }).catch(() => false).then(result => {
       if (token.current !== round) return
       stop()
-      if (!valid || !received || document.hidden) return
+      if (!result || document.hidden) return
+      // Legacy hosts only returned a Boolean. A terminal side receipt from
+      // the new host never synthesizes a land, even after an earlier impact.
+      if (result !== true && result.status !== 'landed') {
+        if (result.status === 'blocked' || (received && (result.status === 'entered' || result.status === 'stopped'))) {
+          settle?.(result)
+          const reason = result.status === 'blocked' ? '没有安全空位，已留在原处'
+            : result.status === 'stopped' && result.reason
+          if (reason) {
+            explain(reason)
+            timers.current.push(window.setTimeout(() => explain(''), 3000))
+          }
+        }
+        return
+      }
+      if (!received) return
       // One legacy event, even if a hard landing has a follow-up pose.
       land(received.hard)
       landed({ phase: received.hard ? 'land-hard' : 'land-soft', round })
@@ -213,5 +238,5 @@ export function useFlight(identity: string) {
       }
     })
   }
-  return { frame, landing, stop, launch }
+  return { frame, landing, notice, stop, launch }
 }

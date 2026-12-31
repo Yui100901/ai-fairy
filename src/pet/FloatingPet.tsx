@@ -507,7 +507,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       if (!grip || !gravity) return play(ok && (grip ? confirmed : !gravity || confirmed) ? 'land' : 'idle', undefined, member)
       play('idle')
       if (ok && confirmed && velocity && host.toss) {
-        flight.launch(host.toss, velocity, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped))
+        flight.launch(host.toss, velocity, visual.revision,
+          hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped), end => {
+            if (life.precise) life.precise.current = true
+            if (end.status === 'entered') dock.enter(end.edge)
+          })
       }
     }
     dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false))
@@ -726,7 +730,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
             attention.escape?.struggling ? '扭一扭，想溜走…' : offers.guarding ? '让我先护好它…' :
             lift.pose && kind === 'drag' ? liftMessages[lift.pose.phase] : mood.feedback ? moods[mood.feedback] : perchHint(life.target) || strideHint || life.perchNote ||
-            (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
+            (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || flight.notice || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
       {host && (!host.solo || host.solo.quota) && !life.quota && hovered && !menu && !occupied && !failed && rows.length > 0 &&
         <div className="pet-quota" role="group" aria-label={displayName + '的剩余额度'}><SummaryRows rows={rows} /></div>}

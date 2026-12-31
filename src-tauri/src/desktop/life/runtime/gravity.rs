@@ -4,7 +4,8 @@ use super::{
     fresh, geometry, motion, pet_id, unix, Kind, Life, Manager, Outcome, Profiles, Travel,
     WebviewWindow,
 };
-use motion::toss::{Flight, Launch};
+use crate::desktop::edge;
+use motion::toss::{Flight, Launch, SideImpact};
 use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, PhysicalPosition};
 
@@ -48,20 +49,37 @@ pub(crate) fn track_grip(
     moved.map_err(|_| "无法跟随拖动".to_owned())
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub(crate) enum Finish {
+    Landed,
+    Stopped {
+        right: bool,
+        reason: Option<&'static str>,
+    },
+    Entered {
+        edge: edge::Reply,
+    },
+    Caught,
+    Blocked,
+    Cancelled,
+}
+
 #[tauri::command]
 pub(crate) async fn toss_pet(
     window: WebviewWindow,
     velocity: [f64; 2],
     revision: u64,
     started: Channel<Flight>,
-) -> Result<bool, String> {
+) -> Result<Finish, String> {
     let app = window.app_handle();
     let mut original = None;
-    let ticket = loop {
+    let mut strategy = None;
+    let (ticket, release) = loop {
         let gate = window.state::<tauri::async_runtime::Mutex<()>>();
         let guard = gate.lock().await;
         if motion::controlled(&window) {
-            return Ok(false);
+            return Ok(Finish::Cancelled);
         }
         let pending = {
             let owner = pet_id(&window)?;
@@ -99,6 +117,7 @@ pub(crate) async fn toss_pet(
                     Launch {
                         velocity,
                         preset: p.physics,
+                        side_impact: *strategy.get_or_insert(p.side_impact),
                         quota: bar.filter(|_| p.pin_quota),
                         silhouette: if p.perch && terrain {
                             s.local_bodies
@@ -112,7 +131,7 @@ pub(crate) async fn toss_pet(
                 )
             };
             if original.is_some_and(|point| point != g.origin) {
-                return Ok(false);
+                return Ok(Finish::Cancelled);
             }
             let reservation = if original.is_some() {
                 None
@@ -122,7 +141,11 @@ pub(crate) async fn toss_pet(
             };
             let Some(reservation) = reservation else {
                 let travel = Travel::single(&member, Kind::Toss(launch));
-                break motion::start(app, travel).map_err(|_| "无法安全抛出")?;
+                match motion::start(app, travel) {
+                    Ok(ticket) => break (ticket, g),
+                    Err(motion::Rejection::Blocked) => return Ok(Finish::Blocked),
+                    Err(motion::Rejection::Revoked) => return Ok(Finish::Cancelled),
+                }
             };
             reservation
         };
@@ -134,27 +157,64 @@ pub(crate) async fn toss_pet(
     };
     let Some(mut flight) = ticket.flight.clone() else {
         ticket.cancel();
-        return Ok(false);
+        return Ok(Finish::Cancelled);
     };
     // Never hold the desktop gate while waiting for the exact native ticket.
     let deadline = Instant::now() + Duration::from_millis(flight.ms + 500);
     flight.observe(0);
     if started.send(flight.clone()).is_err() {
         ticket.cancel();
-        return Ok(false);
+        return Ok(Finish::Cancelled);
     }
     loop {
         if Instant::now() >= deadline {
             ticket.cancel();
-            return Ok(false);
+            return Ok(Finish::Cancelled);
         }
         match ticket.status(app) {
-            Outcome::Completed => return Ok(true),
-            Outcome::Cancelled => return Ok(false),
+            Outcome::Completed => {
+                let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+                let _guard = gate.lock().await;
+                // A new drag can replace a completed ticket before its last
+                // receipt is read. Never decorate that newer window position.
+                if !geometry(&window, false).is_some_and(|g| {
+                    g.screen == release.screen && g.scale == release.scale && g.size == release.size
+                }) || !window
+                    .state::<Profiles>()
+                    .social_identity(pet_id(&window)?)
+                    .is_some_and(|(rev, _, single)| single && rev == revision)
+                    || motion::controlled(&window)
+                    || ticket.status(app) != Outcome::Completed
+                {
+                    return Ok(Finish::Cancelled);
+                }
+                return Ok(match flight.edge {
+                    None => Finish::Landed,
+                    Some((SideImpact::Peek, right)) => {
+                        let [x, y] = release.origin;
+                        match edge::after_throw(
+                            &window,
+                            right,
+                            PhysicalPosition::new(x as i32, y as i32),
+                        ) {
+                            Ok(edge) => Finish::Entered { edge },
+                            Err(reason) => Finish::Stopped {
+                                right,
+                                reason: Some(reason),
+                            },
+                        }
+                    }
+                    Some((_, right)) => Finish::Stopped {
+                        right,
+                        reason: None,
+                    },
+                });
+            }
+            Outcome::Cancelled => return Ok(Finish::Cancelled),
             Outcome::Running => {
                 if flight.observe(ticket.confirmed_ms()) && started.send(flight.clone()).is_err() {
                     ticket.cancel();
-                    return Ok(false);
+                    return Ok(Finish::Cancelled);
                 }
                 tokio::time::sleep(Duration::from_millis(16)).await;
             }

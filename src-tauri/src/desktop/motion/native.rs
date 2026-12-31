@@ -369,6 +369,13 @@ impl Performance {
             now.saturating_duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64(),
             self.route.lift,
         );
+        // Even on a slow compositor, visit the exact side contact before
+        // advancing to the reflected leg and publishing its impact cue.
+        let next = self
+            .route
+            .flight
+            .as_ref()
+            .map_or(next, |f| f.step(self.sent, next));
         if next >= 1.
             && self
                 .route
@@ -669,6 +676,7 @@ mod tests {
         let launch = Launch {
             velocity: [0., 0.],
             preset: Preset::Normal,
+            side_impact: Default::default(),
             silhouette: None,
             quota: None,
         };

@@ -33,7 +33,7 @@ function setup() {
   const save = vi.fn(async () => {})
   const value: Settings = { storage: true, pairs: [], config: {
     revision: 4, mode: 'off', memory: false, reduced: false, experimental: false, pauseUntil: 0,
-    pets: { [source.id]: { ...standard, move: true, contact: true, temperament: 'brave' } }, abilities: {}, exclusions: [],
+    pets: { [source.id]: { ...standard, move: true, contact: true, temperament: 'brave', sideImpact: 'stop', physics: 'heavy' } }, abilities: {}, exclusions: [],
   } }
   const props = {
     original: target, persistent: true, onSave: vi.fn(async () => {}), onClose: vi.fn(),
@@ -216,4 +216,21 @@ it('keeps the same original and draft when psychology is unavailable', () => {
   expect((screen.getByLabelText('行为空闲间隔') as HTMLInputElement).value).toBe('75')
   expect(props.onSave).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
+})
+
+it('copies the side policy alone and keeps the same pending value in the legacy controls', async () => {
+  const { save, source } = setup()
+  go('桌面物理')
+  fireEvent.click(screen.getByLabelText('重力与抛掷'))
+  set('抛掷预设', 'spring')
+  set('预设来源', source.id)
+  expect(screen.getByText(/按力度反弹 → 碰边即停/)).toBeTruthy()
+  fireEvent.click(screen.getByText('仅复制快速侧碰到互动草稿'))
+  expect(save).not.toHaveBeenCalled()
+  click('原互动分区')
+  expect(screen.getByLabelText<HTMLSelectElement>('抛到屏幕侧边时').value).toBe('stop')
+  click('保存互动偏好')
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    pets: expect.objectContaining({ codex: { ...standard, gravity: true, physics: 'spring', sideImpact: 'stop' } }),
+  })))
 })

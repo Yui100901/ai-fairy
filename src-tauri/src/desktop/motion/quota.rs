@@ -352,8 +352,28 @@ mod tests {
         Launch {
             preset: Preset::Spring,
             velocity: [0., y],
+            side_impact: Default::default(),
             silhouette: None,
             quota: Some(bar),
+        }
+    }
+
+    #[test]
+    fn quota_beats_a_tied_wall_but_cannot_reach_past_it() {
+        use super::super::toss::SideImpact;
+        let (mut stage, actor, bar) = scene(1.);
+        stage.work.w = actor.x - stage.work.x + actor.w + 5.;
+        let launch = Launch {
+            velocity: [1000., 980.5],
+            side_impact: SideImpact::Peek,
+            ..toss(bar, 0.)
+        };
+        for distance in [4., 5., 6.] {
+            let at = actor.at((0., 190. - distance));
+            let flight = plan(&stage, at, launch).unwrap().flight.unwrap();
+            assert_eq!(flight.seat, distance <= 5.);
+            assert_eq!(flight.edge.is_some(), distance > 5.);
+            assert_eq!(flight.ms, 10);
         }
     }
 

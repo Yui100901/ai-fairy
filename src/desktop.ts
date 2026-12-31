@@ -2,7 +2,7 @@ import type { PlaceMembers } from './pet/memberPlacement'
 import { storyApi, type StoryApi } from './play/story'
 import type { EdgeRequest, EdgeReply } from './pet/dock'
 import { listRules, onCatalogChanged, type CatalogItem } from './appearance/catalog'
-import type { Flight, Vector } from './pet/gravity'
+import type { Flight, TossFinish, Vector } from './pet/gravity'
 import type { SingleResolver } from './runtime/single'
 import { studioApi } from './studio/api'
 import type { StudioApi } from './studio/model'
@@ -60,7 +60,7 @@ export interface Desktop {
   show: (petId: PetId, visible: boolean) => Promise<void>
   drag: () => Promise<void>
   grip?: (anchor: Vector, revision: number) => Promise<void>
-  toss?: (velocity: Vector, revision: number, started: (flight: Flight) => void) => Promise<boolean>
+  toss?: (velocity: Vector, revision: number, started: (flight: Flight) => void) => Promise<TossFinish | boolean>
   watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
   hideAll?: () => Promise<void>

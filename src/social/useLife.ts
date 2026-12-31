@@ -38,7 +38,10 @@ function sameFields<T extends object>(a: T | null, b: T | null) {
 
 function sameMine(a: Mine, b: Mine) {
   return a.muted === b.muted && a.social === b.social && a.reduced === b.reduced && a.pauseUntil === b.pauseUntil &&
-    sameFields(a.prefs, b.prefs) && sameFields(a.ability, b.ability)
+    // Only the native player samples the wall policy on the next release.
+    // Keep the current placement subscription alive while it is edited.
+    sameFields({ ...a.prefs, sideImpact: b.prefs.sideImpact }, { ...b.prefs, sideImpact: b.prefs.sideImpact }) &&
+    sameFields(a.ability, b.ability)
 }
 
 // Subscribe before the first read. A delayed reply cannot restore a withdrawn
