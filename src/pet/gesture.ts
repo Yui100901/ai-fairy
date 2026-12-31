@@ -74,10 +74,10 @@ export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: 
     const areas = frame.regions.filter(region)
     // The model probe owns camera transforms and occlusion. Never pick a
     // flat region behind a nearer surface, or raycast for the native mask.
-    const mapped = !frame.placeholder && !frame.fallback ? map : undefined
+    const mapped = !frame.placeholder && (!frame.fallback || frame.flat?.stillAction) ? map : undefined
     const spatial = mapped?.spatial?.length ? frame.spatial?.pick(u, v, mapped.spatial)?.zone : undefined
     const hotspot = !frame.placeholder && !frame.spatial ? frame.hotspotAt?.(u, v) : undefined
-    const selected = mapped && (frame.interaction?.selected ?? action ?? hotspot?.action)
+    const selected = mapped && (frame.flat?.stillAction ?? frame.interaction?.selected ?? action ?? hotspot?.action)
     const pose = selected && (normalizeLegacyActionId(selected) ?? selected)
     const binding = hotspot && mapped?.zones && Object.hasOwn(mapped.zones, hotspot.id) ? mapped.zones[hotspot.id] : undefined
     const point = (zone: Zone, width = 1) => ({

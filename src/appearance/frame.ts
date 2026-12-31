@@ -14,6 +14,9 @@ export interface RenderFrame {
   flat?: {
     layers?: Rig
     catalogRevision?: number
+    // An authored static pose still reports its media as a motion fallback.
+    // Posters, substitutions and failed animation decodes have no such ID.
+    stillAction?: string
     // Coordinates in the rig's unrotated reference image. Only the source
     // painter knows which action and absolute sheet frame are on screen.
     gripAt?(ids: readonly string[], x: number, y: number): Hotspot | undefined
