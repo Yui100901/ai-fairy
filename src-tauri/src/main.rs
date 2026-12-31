@@ -257,6 +257,7 @@ fn main() {
             desktop::resize_pet,
             desktop::place_members,
             desktop::set_pet_hit_map,
+            desktop::recheck_pet_hit_map,
             desktop::set_pet_interaction,
             desktop::list_visible_pets,
             desktop::set_pet_visible,

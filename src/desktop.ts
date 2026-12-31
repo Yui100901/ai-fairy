@@ -72,6 +72,7 @@ export interface Desktop {
   resize?: () => Promise<void>
   placeMembers?: PlaceMembers
   setMask?: (rows: number[][]) => Promise<void>
+  recheckMask?: () => Promise<void>
   interaction?: (active: boolean, choice?: boolean) => Promise<void>
 }
 
@@ -165,6 +166,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   resize: () => invoke('resize_pet'),
   placeMembers: drag => invoke('place_members', { drag }),
   setMask: rows => invoke('set_pet_hit_map', { rows }),
+  recheckMask: navigator.userAgent.includes('Windows') ? () => invoke('recheck_pet_hit_map') : undefined,
   interaction: async (active, choice) => { await setInteraction(active, choice) },
   follow: {
     status: () => invoke('get_follow_state'),
