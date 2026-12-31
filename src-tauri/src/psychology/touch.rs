@@ -330,6 +330,29 @@ mod tests {
     }
 
     #[test]
+    fn fresh_round_has_no_mood_during_the_previous_soothing_pose() {
+        // Keep the legacy sleeve/head replay aligned with the real native clock.
+        let mut t = Touch::default();
+        let cfg = Snapshot::default();
+        for ms in [0, 100] {
+            assert!(feed(&mut t, ms, POKE, &cfg)["mood"].is_null());
+        }
+        assert_eq!(feed(&mut t, 200, POKE, &cfg)["mood"], "curious");
+        assert_eq!(feed(&mut t, 300, SOOTHE, &cfg)["announce"], false);
+        let soothed = feed(&mut t, 400, SOOTHE, &cfg);
+        assert_eq!(soothed["round"], 1);
+        assert_eq!(soothed["mood"], "soothed");
+        assert_eq!(soothed["remainingMs"], 800);
+        let fresh = feed(&mut t, 600, POKE, &cfg);
+        assert_eq!(fresh["round"], 2);
+        assert_eq!(fresh["count"], 1);
+        assert!(fresh["mood"].is_null());
+        assert_eq!(fresh["announce"], false);
+        assert!(feed(&mut t, 1200, POKE, &cfg)["mood"].is_null());
+        assert_eq!(feed(&mut t, 1200, POKE, &cfg)["mood"], "curious");
+    }
+
+    #[test]
     fn pressure_changes_only_unpinned_responses() {
         let cfg = Snapshot {
             enabled: true,

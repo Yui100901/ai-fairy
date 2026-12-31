@@ -690,6 +690,54 @@ it('requires a real first frame and discards a late goodnight after a local inte
   expect(hook.result.current.goodnight).toBeUndefined()
 })
 
+it('withdraws a pending offer across a fast takeover and a lost reply before accepting the next greeting', async () => {
+  const settings = { ...mine, prefs: { ...standard, goodnight: true } }
+  let deliver!: (value: unknown) => void
+  const answer = vi.fn().mockReturnValue(empty)
+    .mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
+    .mockRejectedValueOnce(new Error('lost withdrawal'))
+  const hook = await mount(() => settings, answer)
+  expect(hook.samples()[0].night).toEqual({})
+  hook.rerender({ ...hook.options, busy: true, sleepBlocked: true })
+  hook.rerender(hook.options)
+  await act(async () => { deliver({ ...empty, now: 1200, goodnight: 1200 }) })
+  expect(hook.result.current.reserved).toBe(false)
+  await nextPoll()
+  await nextPoll()
+  expect(hook.samples().map(s => s.night)).toEqual([{}, undefined, undefined])
+  expect(hook.result.current.goodnight).toBeUndefined()
+  answer.mockReturnValueOnce({ ...empty, now: 48000, goodnight: 48000 })
+  await nextPoll()
+  expect(hook.samples().at(-1).night).toEqual({})
+  expect(hook.result.current.goodnight).toBe(48000)
+})
+
+it('keeps an idle responder withdrawn while its sleep interactions stay blocked', async () => {
+  const settings = { ...mine, prefs: { ...standard, goodnight: true } }
+  const hook = await mount(() => settings, () => empty)
+  expect(hook.samples()[0].night).toEqual({})
+  hook.rerender({ ...hook.options, sleepBlocked: true })
+  await nextPoll()
+  await nextPoll()
+  expect(hook.samples().map(s => s.night)).toEqual([{}, undefined, undefined])
+  hook.rerender(hook.options)
+  await nextPoll()
+  expect(hook.samples().at(-1).night).toEqual({})
+})
+
+it('never registers a deep round while social interaction is off, including a mid-sleep opt-in', async () => {
+  const settings = { ...mine, social: false, prefs: { ...standard, goodnight: true } }
+  const hook = await mount(() => ({ ...settings }), () => empty)
+  hook.rerender({ ...hook.options, busy: true, sleepTurn: 7 })
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200) })
+  expect(hook.samples()).toHaveLength(0)
+  await act(async () => { settings.social = true; await events.get('desktop-life-changed')!() })
+  expect(hook.samples().at(-1).night).toEqual({ turn: 7, enter: false })
+  hook.rerender({ ...hook.options, busy: true, sleepTurn: 8 })
+  await nextPoll()
+  expect(hook.samples().at(-1).night).toEqual({ turn: 8, enter: true })
+})
+
 it('offers only real visible geometry to an authorized quota strip, freezing it until release', async () => {
   const settings = { ...mine, social: false, prefs: { ...standard, gravity: true, pinQuota: true } }
   const hook = await mount(() => settings, () => ({ ...empty, quota: 'seat' }))

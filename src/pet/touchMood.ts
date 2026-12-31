@@ -41,7 +41,16 @@ export function useTouchMood(identity:string, enabled:boolean, busy:boolean,
       const remainingMs=(next?.remainingMs ?? 0) - (performance.now()-at)
       if (next && remainingMs<=0) return
       set(next && {...next,remainingMs})
-      if (!next?.mood || !Object.hasOwn(moods,next.mood)) {ordinary?.();return}
+      if (!next?.mood || !Object.hasOwn(moods,next.mood)) {
+        // A confirmed fresh round retires the previous painted pose even
+        // before the host has a new mood to announce.
+        if (next) {
+          window.clearTimeout(timer.current)
+          show(undefined)
+        }
+        ordinary?.()
+        return
+      }
       if (!next.announce) return
       const mood=next.mood as Mood
       window.clearTimeout(timer.current)

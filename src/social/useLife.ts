@@ -197,16 +197,24 @@ export function useLife({ settings, wall, pinSummary, sleepTurn, sleepBlocked, e
   // Only the original's first confirmed deep frame can invite a partner.
   // Keep reporting the same round as proof of presence, never as a retry.
   const night = !!(sampling && prefs?.goodnight && settings?.social && !settings.muted && !hidden && !sleepBlocked)
-  const invitation = useRef({ seen: '', send: false, turn: undefined as number | undefined, generation: 0 })
+  const invitation = useRef({ seen: '', send: false, turn: undefined as number | undefined, generation: 0, allowed: night })
+  const presence = useRef<'none' | 'offered' | 'withdraw'>('none')
   useLayoutEffect(() => {
     const next = invitation.current
     next.generation++
+    next.allowed = night
     const stage = sleepTurn === undefined ? '' : key + '/' + sleepTurn
     next.turn = night && busy ? sleepTurn : undefined
     if (next.turn === undefined) next.send = false
     if (stage && stage !== next.seen) {
       next.seen = stage
       next.send = next.turn !== undefined
+    }
+    // A short work cue can start and clear between two polls. Withdraw the
+    // previous offer once before announcing availability again, even if the
+    // native side was still waiting for the sleeper's confirmation.
+    if (presence.current === 'offered' && next.turn === undefined && (busy || !night)) {
+      presence.current = 'withdraw'
     }
     if (busy || !night) set(old => old?.goodnight ? { ...old, goodnight: undefined } : old)
   }, [key, sleepTurn, busy, night])
@@ -318,8 +326,9 @@ export function useLife({ settings, wall, pinSummary, sleepTurn, sleepBlocked, e
           if (performance.now() - missingGrip >= 350) command = { perchAction: 'leave' }
         } else missingGrip = undefined
         const preview = terrain && placing.current
-        const { turn, send, generation } = invitation.current
-        const visible = frame && !preview && settings.social && settings.prefs.goodnight && !settings.muted
+        const { turn, send, generation, allowed } = invitation.current
+        const visible = frame && !preview && allowed &&
+          (presence.current !== 'withdraw' || send)
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
           ...(quotaBody && { quotaBody }),
           wall: wallWatch.current,
@@ -335,7 +344,9 @@ export function useLife({ settings, wall, pinSummary, sleepTurn, sleepBlocked, e
             ? [previous.cue.interaction, previous.cue.segment, previous.now] : undefined,
           firstFrame: !busy && frame ? takeFrame(previous?.cue) : undefined }
         invitation.current.send = false
+        if (sample.night) presence.current = 'offered'
         const data = await invoke<Omit<Reply, 'received'>>('life_sample', { sample })
+        if (live && !sample.night) presence.current = 'none'
         const result: Reply = { ...data, received: performance.now() }
         if (generation !== invitation.current.generation || !sample.night || busy) result.goodnight = undefined
         const anchor = result.ledge?.anchor ?? result.support?.anchor
