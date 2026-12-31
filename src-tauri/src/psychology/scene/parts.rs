@@ -17,6 +17,18 @@ fn key(rule: &Value) -> String {
     format!("part:{}", rule["id"].as_str().unwrap_or_default())
 }
 
+// Installed non-core references must name a binding on this exact pack.
+// A standard ID only names a request. Its picture may not exist here.
+fn pack_binding(rule: &Value) -> Option<&str> {
+    rule["action"]
+        .as_str()
+        .filter(|id| !id.starts_with("core:"))
+}
+
+fn caption(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
 fn matches(rule: &Value, part: &str, detail: &Value) -> bool {
     rule["partId"] == part
         && rule["gesture"] == detail["gesture"]
@@ -131,7 +143,11 @@ impl Scenes {
             .iter()
             .filter(|t| t["actionId"] == action && source.is_none_or(|s| t["sourceId"] == s));
         let target = candidates.next()?;
-        if candidates.next().is_some() {
+        // An alternate core pose is no more evidence of this part response
+        // than a generic idle still. Keep only the independent caption.
+        if candidates.next().is_some()
+            || (action.starts_with("core:") && !target["actual"].is_null())
+        {
             return None;
         }
         Some(target)
@@ -152,15 +168,23 @@ impl Scenes {
         {
             return Some("part-cooldown");
         }
+        let target = self.part_target(rule);
         if rule["unavailable"] == true
-            || self
-                .part_target(rule)
+            || target
                 .is_some_and(|target| !target["actual"].is_null() && rule["allowFallback"] != true)
         {
             return Some("part-unavailable");
         }
-        if rule["action"].is_null() && rule["emotion"].is_null() && rule["line"].is_null() {
-            let Some(line) = self.rule_line(scene, detail, rule) else {
+        let needs_caption = if rule["action"].is_null() {
+            rule["emotion"].is_null()
+        } else {
+            target.is_none() && pack_binding(rule).is_none()
+        };
+        if needs_caption && caption(&rule["line"]).is_none() {
+            let Some(line) = self
+                .rule_line(scene, detail, rule)
+                .filter(|line| caption(&line["text"]).is_some())
+            else {
                 return Some("part-unavailable");
             };
             if self
@@ -281,7 +305,7 @@ impl Scenes {
             v["allowFallback"] = json!(rule["allowFallback"] == true);
             plan["chosen"] = json!({"intentId":key(rule),"variant":v,
                 "target":{"actionId":actual["actionId"],"sourceId":actual["sourceId"]}});
-        } else if let Some(action) = rule["action"].as_str() {
+        } else if let Some(action) = pack_binding(rule) {
             // Already validated against this exact installed pack. Never
             // synthesize a catalog source from an arbitrary binding string.
             part["action"] = json!(action);
@@ -289,7 +313,7 @@ impl Scenes {
         let mut single = json!({"member":member,"action":"idle"});
         let mut line_usage = None;
         if !target.is_some_and(|t| t["scripted"] == true) {
-            if let Some(text) = rule["line"].as_str() {
+            if let Some(text) = caption(&rule["line"]) {
                 part["inline"] = json!(true);
                 single["line"] = json!({"id":format!("part-{}",rule["id"].as_str().unwrap_or_default()),
                     "scene":scene,"text":text,"voice":"tts","priority":0,"weight":1,"cooldown":0});
