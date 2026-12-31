@@ -292,7 +292,7 @@ impl Host {
         let version = state.version;
         run.write(state);
         if options["tracking"] == true {
-            self.record_event(event, now, &trace, &choice)
+            self.record_event(event, now, &trace, &choice, module, options)
         }
         Ok(json!({"kind":event.kind,"version":version,"trace":trace,"decision":choice}))
     }
@@ -387,7 +387,35 @@ impl Host {
         let event = ticket.event.clone();
         let permitted = options["permitted"] != false;
         let before = state.version;
+        let tracking = options["tracking"] == true;
+        let mut rows = Vec::new();
+        if tracking {
+            let mut action = diagnostics::action(&ticket.chosen, "painted");
+            if pending && stage != "playing" {
+                // The resolved target was only proposed. There was no paint.
+                action["actual"] = Value::Null;
+                action["metrics"] = json!({});
+                action["reason"] = json!("not-started");
+            } else if !pending && (stage != "completed" || !permitted) {
+                action["reason"] = json!("interrupted");
+            }
+            rows.push(action);
+        }
+        let rest = state.needs.get("rest").copied();
+        let resting = state.rest_until > state.at;
         run.advance(&mut state, module, now);
+        if tracking && resting && !pending {
+            if let (Some(previous), Some(&current)) = (rest, state.needs.get("rest")) {
+                if current < previous {
+                    rows.push(diagnostics::need(
+                        "rest",
+                        "interval-recovery",
+                        previous,
+                        current,
+                    ));
+                }
+            }
+        }
         let status = match (pending, stage) {
             (true, "playing") if permitted && ticket.version == state.version => {
                 let mut ticket = run.pending.take().expect("matched ticket");
@@ -443,7 +471,14 @@ impl Host {
                 row.status = status.into();
                 let intent = row.intent_id.clone();
                 if status == "completed" {
-                    life::recover(&mut state, module, &intent)
+                    life::recover(&mut state, module, &intent, |key, reason, from, to| {
+                        if tracking {
+                            rows.push(diagnostics::need(key, reason, from, to));
+                        }
+                    });
+                    if tracking && rows.len() == 1 {
+                        rows[0]["reason"] = json!("no-recovery");
+                    }
                 }
                 state.rest_until = 0;
                 run.playing = None;
@@ -453,10 +488,10 @@ impl Host {
         };
         state.version += 1;
         run.write(state);
-        if options["tracking"] == true {
+        if tracking {
             let recorded = self.trace(id,now,json!({"traceId":event.root(),"kind":event.kind,"source":event.source,
                 "at":now,"before":before,"after":before+1,"stage":if status=="playing"{"execution"}else{"settlement"},
-                "reason":status}));
+                "reason":status,"rows":rows}));
             if recorded && status == "playing" && options["voiceReceipt"] == true {
                 if let Some(trace) = self.runs.get_mut(id).and_then(|r| r.traces.back_mut()) {
                     trace.voice = Some(voice::VoicePermit {
@@ -475,8 +510,19 @@ impl Host {
         now: u64,
         trace: &Value,
         choice: &Value,
+        module: &Value,
+        options: &Value,
     ) {
+        let touch = &options["touch"];
         let mut rows = Vec::new();
+        if event.kind.starts_with("touch.") && touch.is_object() {
+            let locked = touch["locked"] == true;
+            rows.push(
+                json!({"id":"touch","reason":if locked {"locked"} else {"touch-round"},
+                "metrics":{"count":touch["count"],"quick":touch["quick"],"anger":touch["anger"],
+                    "locked":u8::from(locked)}}),
+            );
+        }
         for change in list(&trace["changes"]) {
             let metrics: BTreeMap<_, _> = [
                 "source",
@@ -500,25 +546,17 @@ impl Host {
         for hit in list(&trace["rules"]) {
             rows.push(json!({"id":hit["id"],"reason":hit["result"]}));
         }
-        rows.truncate(64);
         let mut record = json!({"traceId":event.root(),"kind":event.kind,"source":event.source,"at":now,
-            "before":trace["before"],"after":trace["after"],"stage":"event","reason":"perceived","rows":rows});
+            "before":trace["before"],"after":trace["after"],"stage":"event","reason":"perceived","metrics":{}});
         if trace["reason"] == "perceived" {
+            diagnostics::rows(&mut record, rows.len(), rows.into_iter().enumerate());
             self.trace(&event.owner, now, record.clone());
         }
-        let mut rows = Vec::new();
-        for row in list(&choice["candidates"]) {
-            rows.push(json!({"id":row["intentId"],"reason":"candidate","metrics":{"utility":row["utility"],
-                "conditional":row["conditional"],"probability":row["probability"]}}));
-        }
-        for row in list(&choice["excluded"]) {
-            rows.push(json!({"id":row["intentId"],"reason":row["reason"]}));
-        }
-        rows.truncate(64);
-        record["rows"] = Value::Array(rows);
         record["stage"] = json!("decision");
         record["reason"] = choice["reason"].clone();
-        record["metrics"] = json!({"chance":choice["chance"],"quiet":choice["quiet"],"randomIndex":choice["randomIndex"]});
+        record["metrics"] = json!({"chance":choice["chance"],"quiet":choice["quiet"],
+            "temperature":choice["temperature"],"randomIndex":choice["randomIndex"]});
+        diagnostics::decision(&mut record, choice, module);
         if let Some(x) = choice.get("draw") {
             record["metrics"]["draw"] = x.clone()
         }

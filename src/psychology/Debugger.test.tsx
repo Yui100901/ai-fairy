@@ -85,6 +85,47 @@ test('the live chain shows the voice source, fallback and cancellation without r
   expect(invoke).not.toHaveBeenCalled()
 })
 
+test('live decisions display and filter native score terms, targets and cooldown',async()=>{
+  const decision={traceId:'choice',at:70,source:'clock' as const,kind:'pet.idle' as const,
+    before:1,after:2,stage:'decision' as const,reason:'selected',
+    metrics:{temperature:0.75,omitted:2},rows:[
+      {id:'observe',reason:'candidate',metrics:{preference:1.2,probability:.73},
+        requested:{sourceId:'test',actionId:'test:wave'},
+        actual:{sourceId:'builtin',actionId:'core:thinking'},
+        terms:[{field:'emotion.fear',score:2.028}]},
+      {id:'play',reason:'cooldown',metrics:{remainingMs:125}},
+    ]}
+  vi.mocked(readMindState).mockResolvedValue({state,version:2,now:200,revision:1,traces:[decision]})
+  render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
+  expect(await screen.findByText(/温度 0.75 · 超出明细上限，省略条数 2/)).toBeTruthy()
+  expect(screen.getByText(/实际概率 73%/)).toBeTruthy()
+  expect(screen.getByText(/请求 test\/test:wave/)).toBeTruthy()
+  expect(screen.getByText(/解析目标 builtin\/core:thinking/)).toBeTruthy()
+  expect(screen.getByText(/剩余 ms 125/)).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('原因或规则'),{target:{value:'emotion.fear'}})
+  expect(screen.getByText(/emotion.fear · 分项 2.028/)).toBeTruthy()
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+test('receipts show painted resources and distinguish a capped need from a recovery',async()=>{
+  const row={traceId:'done',at:70,source:'clock' as const,kind:'pet.idle' as const,before:1,after:2}
+  vi.mocked(readMindState).mockResolvedValue({state,version:2,now:200,revision:1,traces:[
+    {...row,stage:'execution',reason:'playing',rows:[{id:'play',reason:'painted',
+      requested:{sourceId:'test',actionId:'test:jump'},actual:{sourceId:'builtin',actionId:'core:happy',roles:['initiator']},
+      metrics:{fallback:1}}]},
+    {...row,at:80,stage:'settlement',reason:'completed',rows:[
+      {id:'needs.play',reason:'recovered',metrics:{before:80,after:60,delta:-20}},
+      {id:'needs.attention',reason:'daily-limit',metrics:{before:40,after:40,delta:0}},
+    ]},
+  ]})
+  render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
+  expect(await screen.findByText(/实际素材 builtin\/core:happy · 发起者/)).toBeTruthy()
+  expect(screen.getByText(/需求已恢复/)).toBeTruthy()
+  expect(screen.getByText(/原值 80 · 新值 60 · 增量 -20/)).toBeTruthy()
+  expect(screen.getByText(/今日次数已用完/)).toBeTruthy()
+  expect(invoke).not.toHaveBeenCalled()
+})
+
 test('freeze, page, filter and copy numeric readouts without crossing same-name originals',async()=>{
   const row={
     traceId:'sample',at:70,source:'window' as const,kind:'touch.poke.confirmed' as const,
@@ -98,6 +139,8 @@ test('freeze, page, filter and copy numeric readouts without crossing same-name 
   const view=render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
   expect(await screen.findByText(/取样 200/)).toBeTruthy()
   expect(screen.getByText(/生气率 85%/)).toBeTruthy()
+  expect(screen.getByText(/本轮锁定/)).toBeTruthy()
+  expect(screen.getByText(/次数 7/)).toBeTruthy()
   click('冻结视图')
   expect((screen.getByText('刷新现场') as HTMLButtonElement).disabled).toBe(true)
   click('读取更早记录')

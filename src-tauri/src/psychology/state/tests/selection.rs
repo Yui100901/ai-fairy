@@ -151,3 +151,78 @@ fn fixed_weight_skips_utility_and_extreme_temperature_stays_finite() {
         "temperature"
     );
 }
+
+#[test]
+fn live_decisions_keep_native_scores_rejections_and_public_resources_only() {
+    let mut module = recipe();
+    module["intents"][0]["preference"] = json!(1.5);
+    module["intents"][0]["score"] = json!([{"field":"traits.courage","points":[[0,2],[100,2]]}]);
+    module["intents"].as_array_mut().unwrap().push(json!({
+        "id":"later","on":"pet.idle","weight":1,"expression":"play","priority":-1}));
+    module["expressions"][0]["variants"] = json!([
+        {"sourceId":"builtin","actionId":"core:playing","allowFallback":true,"weight":1,
+            "lineTag":"private-tag"},
+        {"sourceId":"builtin","actionId":"core:happy","weight":1}
+    ]);
+    let opts = json!({"tracking":true,"temperature":0.75,"seedRandom":0.1,"targets":[
+        {"sourceId":"builtin","actionId":"core:playing",
+            "actual":{"sourceId":"builtin","actionId":"core:idle","lineId":"private-line","clipId":"private-clip"}}
+    ]});
+    let mut host = Host::default();
+    let offer = host
+        .report(&idle("first", 0), &module, 7, 0, &opts)
+        .unwrap();
+    let row = json!(host.view("a", 0, 7, true).traces.back().unwrap());
+    assert_eq!(row["metrics"]["temperature"], 0.75);
+    assert_eq!(row["metrics"]["draw"], 0.1);
+    let first = &row["rows"][0];
+    assert_eq!(first["metrics"]["preference"], 1.5);
+    assert_eq!(first["metrics"]["chosen"], 1.0);
+    assert_eq!(first["metrics"]["fallback"], 1.0);
+    assert_eq!(
+        first["metrics"]["utility"],
+        offer["decision"]["chosen"]["utility"]
+    );
+    assert_eq!(first["terms"][0]["field"], "traits.courage");
+    assert_eq!(first["terms"][0]["score"], 2.0);
+    assert_eq!(first["requested"]["actionId"], "core:playing");
+    assert_eq!(first["actual"]["actionId"], "core:idle");
+    assert!(!row.to_string().contains("private"));
+    for reason in ["priority", "unavailable"] {
+        assert!(list(&row["rows"]).iter().any(|r| r["reason"] == reason));
+    }
+    let id = offer["decision"]["decisionId"].as_str().unwrap();
+    host.ack("a", &module, 7, 1, id, "playing", &opts).unwrap();
+    host.report(&idle("next", 50), &module, 7, 50, &opts)
+        .unwrap();
+    let row = json!(host.view("a", 50, 7, true).traces.back().unwrap());
+    assert!(list(&row["rows"])
+        .iter()
+        .any(|r| r["reason"] == "cooldown" && r["metrics"]["remainingMs"] == 151.0));
+}
+
+#[test]
+fn capped_live_decisions_keep_the_last_winner_in_order_and_disclose_truncation() {
+    let mut module = recipe();
+    module["needs"] = json!({});
+    module["intents"] = json!((0..110)
+        .map(|i| json!({"id":format!("intent-{i}"),
+        "on":"pet.idle","weight":1,"expression":"play"}))
+        .collect::<Vec<_>>());
+    let mut host = Host::default();
+    host.report(
+        &idle("wide", 0),
+        &module,
+        7,
+        0,
+        &json!({"tracking":true,"seedRandom":0.999}),
+    )
+    .unwrap();
+    let decision = json!(host.view("a", 0, 7, true).traces.back().unwrap());
+    assert!(decision.to_string().len() <= 16_384);
+    let rows = list(&decision["rows"]);
+    assert!(rows.len() <= 64);
+    assert_eq!(rows[0]["id"], "intent-0");
+    assert_eq!(rows.last().unwrap()["id"], "intent-109");
+    assert_eq!(decision["metrics"]["omitted"], (110 - rows.len()) as f64);
+}

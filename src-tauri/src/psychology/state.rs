@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod affect;
 mod decision;
+mod diagnostics;
 mod effective;
 mod handoff;
 mod life;
@@ -348,6 +349,12 @@ impl Mind {
 struct TraceRow {
     id: String,
     reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requested: Option<diagnostics::Resource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actual: Option<diagnostics::Resource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<diagnostics::Term>,
     #[serde(default)]
     metrics: BTreeMap<String, f64>,
 }
@@ -387,10 +394,7 @@ impl Trace {
             )
             && valid_metrics(&self.metrics)
             && self.rows.len() <= 64
-            && self
-                .rows
-                .iter()
-                .all(|row| code(&row.id) && code(&row.reason) && valid_metrics(&row.metrics))
+            && self.rows.iter().all(TraceRow::valid)
             && serde_json::to_vec(self).is_ok_and(|b| b.len() <= 16384)
     }
 }
