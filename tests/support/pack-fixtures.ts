@@ -5,13 +5,13 @@ import { crc32, deflateSync } from 'node:zlib'
 
 type Variant = 'valid' | 'corrupt-header' | 'out-of-bounds' | 'missing-idle'
 
-function words(...values: number[]) {
+export function words(...values: number[]) {
   const bytes = Buffer.alloc(values.length * 4)
   values.forEach((value, index) => bytes.writeUInt32BE(value, index * 4))
   return bytes
 }
 
-function chunk(name: string, payload = Buffer.alloc(0)) {
+export function chunk(name: string, payload = Buffer.alloc(0)) {
   const body = Buffer.concat([Buffer.from(name, 'ascii'), payload])
   return Buffer.concat([words(payload.length), body, words(crc32(body))])
 }
