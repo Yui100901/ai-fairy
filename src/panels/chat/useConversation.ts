@@ -154,11 +154,12 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
     return true
   }
 
-  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string; preserveDraft?: boolean }, memory?: MemoryUse, photo?: PhotoConfirm) {
+  async function send(retry?: Turn, voice?: { request: ChatRequest; text: string; preserveDraft?: boolean }, memory?: MemoryUse, photo?: PhotoConfirm, sentiment?: string) {
     const text = voice?.text ?? retry?.prompt ?? draft
     if (!api || running.current || resettingNow.current || warning ||
       !text.trim() || tooLong(text)) return
     const request = voice?.request ?? requestFor(target)
+    if (sentiment && target.direct && !retry && !voice && !photo) request.sentiment = {token:sentiment, confirmed:true}
     if (memory?.previewId) request.previewId = memory.previewId
     if (memory?.omitMemory) request.omitMemory = true
     const stream = stage?.begin(request)
@@ -186,7 +187,8 @@ export function useConversation(binding: ChatTarget, api?: ChatApi,
         return
       }
       if (edits.current === revision && reason !== 'cancelled') setDraft(old => old || text)
-      const error = target.direct && reason === 'restricted' ? '尚未授权，请先确认聊天目标。'
+      const error = request.sentiment && reason === 'invalid' ? '摘要预览已变化或失效，请重新核对。重试将跳过摘要。'
+        : target.direct && reason === 'restricted' ? '尚未授权，请先确认聊天目标。'
         : target.direct && reason === 'disconnected' ? '模型服务连接已断开。' : explain(reason)
       update(task, turn => reason === 'cancelled'
         ? { ...turn, stopped: true } : { ...turn, error })

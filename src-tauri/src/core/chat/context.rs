@@ -237,6 +237,7 @@ struct Ticket {
 }
 #[derive(Default)]
 pub(crate) struct Previews {
+    pub(crate) summaries: super::sentiment::Approvals,
     pub(crate) photos: super::photo::Approvals,
     pending: Mutex<BTreeMap<String, Ticket>>,
     pub(crate) edits: Mutex<()>,
@@ -268,6 +269,7 @@ fn check(data: &Snapshot, t: &Target) -> Result<(), Fault> {
 
 impl Previews {
     pub(crate) fn discard(&self, id: PetId) {
+        self.summaries.discard(id.as_str(), None);
         if let Ok(mut pending) = self.pending.lock() {
             pending.remove(id.as_str());
         }

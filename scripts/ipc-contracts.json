@@ -98,6 +98,17 @@
     ],
     "output": "清空指定原件的记录"
   },
+  "discard_sentiment": {
+    "bounds": "每窗口一次性凭据",
+    "caller": "对话窗口",
+    "cancel": "撤权或有效期结束",
+    "client": "src/panels/chat/SentimentReview.tsx",
+    "input": [
+      "petId",
+      "token"
+    ],
+    "output": "销毁本轮摘要授权"
+  },
   "export_psychology_recipe": {
     "bounds": "单个公开配方 128 KiB",
     "caller": "主窗口",
@@ -158,6 +169,19 @@
       "seed"
     ],
     "output": "草稿派生值、单位与来源"
+  },
+  "preview_sentiment": {
+    "bounds": "每只 45 秒一次性凭据",
+    "caller": "对话窗口",
+    "cancel": "撤权、过期或取消",
+    "client": "src/panels/chat/SentimentReview.tsx",
+    "input": [
+      "options",
+      "serviceRevision",
+      "target",
+      "text"
+    ],
+    "output": "授权范围内的只读摘要"
   },
   "preview_voice_expression": {
     "bounds": "单个配方，最多 18 个数值",

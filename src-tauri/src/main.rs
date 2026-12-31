@@ -188,6 +188,8 @@ fn main() {
             core::chat::context::private_profile,
             core::chat::context::edit_private,
             core::chat::context::preview_chat,
+            core::chat::sentiment::preview_sentiment,
+            core::chat::sentiment::discard_sentiment,
             core::chat::photo::preview_photo,
             core::speech::save_tts,
             core::speech::tts_status,
