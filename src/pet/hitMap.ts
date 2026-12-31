@@ -188,6 +188,58 @@ const silhouettes = new WeakMap<HTMLElement, number[][]>()
 export function silhouette(root: HTMLElement) { return silhouettes.get(root) }
 export const silhouetteChange = 'fairy-silhouette'
 
+const rechecking = new WeakSet<Desktop>()
+
+// A WebView still receiving input can notice the first move into a hole
+// before the native polling tick. Never post coordinates, suppress hover or
+// ask the OS to redirect a button event. Native code rechecks the live point.
+function observeCrossing(host: Desktop, root: HTMLElement) {
+  const refresh = host.recheckMask
+  if (!refresh) return
+  let inside = false
+  let last = -Infinity
+  const request = async () => {
+    rechecking.add(host)
+    try { await refresh() }
+    catch { /* The periodic observer remains authoritative if a hint fails. */ }
+    finally { rechecking.delete(host) }
+  }
+  const reset = () => { inside = false }
+  const leave = (e: PointerEvent) => { if (e.pointerType === 'mouse' && !e.relatedTarget) reset() }
+  const move = (e: PointerEvent) => {
+    if (document.hidden || e.pointerType !== 'mouse' || !e.isPrimary || e.buttons !== 0
+      || (e.type === 'pointerover' && e.relatedTarget)) return
+    const row = silhouettes.get(root)?.[Math.floor(e.clientY)]
+    if (!row || !(e.clientX >= 0 && e.clientX < (groups.get(root)?.width ?? 0))) return reset()
+    // At an opaque pixel the number of endpoints at or before x is odd.
+    let low = 0, high = row.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (row[mid]! <= e.clientX) low = mid + 1
+      else high = mid
+    }
+    if (low % 2) return reset()
+    if (inside) return
+    inside = true
+    const now = performance.now()
+    // Crossing many one-pixel gaps must not flood the bridge.
+    if (rechecking.has(host) || now - last < 16) return
+    last = now
+    void request()
+  }
+  const options = { capture: true, passive: true }
+  window.addEventListener('pointerover', move, options)
+  window.addEventListener('pointermove', move, options)
+  window.addEventListener('pointerout', leave, options)
+  window.addEventListener('blur', reset)
+  return () => {
+    window.removeEventListener('pointerover', move, true)
+    window.removeEventListener('pointermove', move, true)
+    window.removeEventListener('pointerout', leave, true)
+    window.removeEventListener('blur', reset)
+  }
+}
+
 export function useHitMap(
   host: Desktop | undefined,
   root: RefObject<HTMLElement | null>,
@@ -198,7 +250,9 @@ export function useHitMap(
   useEffect(() => {
     if (!host?.setMask || compatible) return
     const element = root.current
+    const stop = element && observeCrossing(host, element)
     return () => {
+      stop?.()
       if (element) retire(element)
       void publishMask(host, [], () => {})
     }

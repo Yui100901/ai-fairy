@@ -265,6 +265,18 @@ pub fn set_pet_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> Result<(),
     input::set_rows(&window, rows)
 }
 
+// The webview may only request a fresh native sample of its own surface.
+// It supplies neither a point nor the desired routing decision.
+#[tauri::command]
+pub fn recheck_pet_hit_map(window: WebviewWindow) -> Result<(), String> {
+    pet_window(&window)?;
+    #[cfg(windows)]
+    if !platform::compatible(window.app_handle(), window.label()) {
+        input::request(&window)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_pet_interaction(
     window: WebviewWindow,

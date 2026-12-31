@@ -7,14 +7,22 @@ use std::{
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+#[cfg(any(windows, test))]
+#[path = "input/recheck.rs"]
+mod recheck;
+#[cfg(windows)]
+pub(super) use recheck::request;
+
 type Rows = Vec<Vec<u16>>;
 
 #[derive(Default, Clone)]
 struct Mask {
     rows: Arc<Rows>,
     interacting: bool,
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(not(target_os = "linux"), test))]
     through: bool,
+    #[cfg(any(windows, test))]
+    route: recheck::Route,
     revision: u64,
 }
 
@@ -30,6 +38,10 @@ impl Masks {
         let mut entries = self.0.lock().unwrap();
         let mask = entries.entry(label.to_owned()).or_default();
         change(mask);
+        #[cfg(any(windows, test))]
+        if mask.through || mask.interacting || mask.rows.is_empty() {
+            mask.route.applied = None;
+        }
         mask.revision = mask.revision.wrapping_add(1);
     }
 
@@ -137,9 +149,13 @@ impl Mask {
 
 #[cfg(not(target_os = "linux"))]
 pub(super) fn through(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
-    window
-        .state::<Masks>()
-        .update(window.label(), |m| m.through = enabled);
+    window.state::<Masks>().update(window.label(), |m| {
+        m.through = enabled;
+        #[cfg(windows)]
+        {
+            m.route.applied = None;
+        }
+    });
     window
         .set_ignore_cursor_events(enabled)
         .map_err(|e| e.to_string())
@@ -152,6 +168,11 @@ fn apply(window: &WebviewWindow) -> Result<(), String> {
         window
             .set_ignore_cursor_events(false)
             .map_err(|e| e.to_string())?;
+    }
+    #[cfg(windows)]
+    if !mask.through && !mask.interacting && !mask.rows.is_empty() && mask.route.applied.is_none() {
+        // First frame and return from capture should not wait for the next tick.
+        request(window)?;
     }
     Ok(())
 }
@@ -168,8 +189,17 @@ pub(super) fn local_pointer(
     if !scale.is_finite() || !pointer_scale.is_finite() || scale <= 0.0 || pointer_scale <= 0.0 {
         return None;
     }
-    let x = cursor.x / pointer_scale - f64::from(origin.x) / scale;
-    let y = cursor.y / pointer_scale - f64::from(origin.y) / scale;
+    // With a common physical scale subtract first. Dividing two large
+    // screen coordinates separately can round a CSS edge into the prior row.
+    let offset = |p: f64, start: i32| {
+        if scale == pointer_scale {
+            (p - f64::from(start)) / scale
+        } else {
+            p / pointer_scale - f64::from(start) / scale
+        }
+    };
+    let x = offset(cursor.x, origin.x);
+    let y = offset(cursor.y, origin.y);
     (x >= 0.0
         && y >= 0.0
         && x < f64::from(size.width) / scale
@@ -197,6 +227,7 @@ pub(super) fn watch(window: &WebviewWindow, live: fn(&WebviewWindow) -> bool) {
     });
     let target = window.clone();
     tauri::async_runtime::spawn(async move {
+        #[cfg(not(windows))]
         let mut previous = None;
         let mut geometry = None;
         let mut checked = std::time::Instant::now();
@@ -207,7 +238,10 @@ pub(super) fn watch(window: &WebviewWindow, live: fn(&WebviewWindow) -> bool) {
             }
             let mask = target.state::<Masks>().read(target.label());
             if mask.through || mask.interacting || mask.rows.is_empty() {
-                previous = None;
+                #[cfg(not(windows))]
+                {
+                    previous = None;
+                }
                 continue;
             }
             // Webviews do not receive pointermove while ignoring the cursor.
@@ -241,9 +275,18 @@ pub(super) fn watch(window: &WebviewWindow, live: fn(&WebviewWindow) -> bool) {
                 }
                 _ => false,
             };
-            let next = Some((mask.revision, is_hole));
-            if previous != next && target.set_ignore_cursor_events(is_hole).is_ok() {
-                previous = next;
+            #[cfg(windows)]
+            if mask.route.applied != Some(is_hole) {
+                // The worker may be queued behind a new pose, drag or pointer
+                // event. Only a fresh sample on the owning thread may write.
+                let _ = request(&target);
+            }
+            #[cfg(not(windows))]
+            {
+                let next = Some((mask.revision, is_hole));
+                if previous != next && target.set_ignore_cursor_events(is_hole).is_ok() {
+                    previous = next;
+                }
             }
         }
     });
