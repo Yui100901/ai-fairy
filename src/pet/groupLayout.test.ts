@@ -32,10 +32,10 @@ it('scales down proportionally only when necessary and keeps the quota area free
 
 it('combines and clips transparent spans after scaling without capturing gaps', () => {
   const canvas = (left: number, width: number) => {
-    const target = {
+    const target = Object.assign(new EventTarget(), {
       width: 4, height: 1, dataset: {},
       getBoundingClientRect: () => ({ top: 0, left, width, height: 1 }),
-    } as unknown as HTMLCanvasElement
+    }) as unknown as HTMLCanvasElement
     const context = { getImageData: () => ({
       width: 4, height: 1, data: [255, 24, 23, 255].flatMap(a => [0, 0, 0, a]),
     }) } as unknown as CanvasRenderingContext2D
