@@ -1,11 +1,15 @@
 import { expect, it, vi } from 'vitest'
 import { LEGACY_ACTION_ALIASES, validateActionLibrary } from './actionProtocol'
+import { interactionAtoms } from './interactions'
 import { onCatalogChanged, queryCatalog, readLibrary } from './catalog'
 
-it('lists the same core and duet IDs as the v1 protocol, with detached browser snapshots', async () => {
+it('lists legacy aliases plus registered interaction IDs with detached browser snapshots', async () => {
   const { items, revision } = await queryCatalog()
   const atoms = items.filter(item => item.kind === 'atom')
-  expect(atoms.map(item => item.actionId).sort()).toEqual(Object.values(LEGACY_ACTION_ALIASES).sort())
+  expect(atoms.map(item => item.actionId).sort()).toEqual([
+    ...Object.values(LEGACY_ACTION_ALIASES), ...interactionAtoms.map(atom => atom.id),
+  ].sort())
+  expect(Object.values(LEGACY_ACTION_ALIASES)).toHaveLength(41)
   expect(atoms.every(item => item.sourceKind === 'builtin' && item.slots === 1)).toBe(true)
   const demo = await queryCatalog({ entry: 'demo', slots: 1 })
   expect(demo.items).toEqual(atoms)
