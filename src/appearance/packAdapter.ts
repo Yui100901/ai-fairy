@@ -51,14 +51,16 @@ function painter(ctx: RenderContext, plan: Plan) {
       // Posters, returned idle and alternate poses must not inherit a requested prop.
       const original = !!selected && !fallback?.selected && !fallback?.placeholder && !fallback?.reason &&
         selected.kind !== 'video' && (!fallback || selected.kind === 'still' || selected.frameCount === 1)
-      if (original && action && zones.length && !plan.reason && (request ? request === action :
-        ctx.duet ? ctx.duet === plan.resolvedAction : ctx.action === plan.resolvedAction)) {
+      const exact = original && action && !plan.reason && (request ? request === action :
+        ctx.duet ? ctx.duet === plan.resolvedAction : ctx.action === plan.resolvedAction)
+      if (exact && zones.length) {
         const rect = output.rect
         if (layers) output.flat.gripAt = (ids, x, y) =>
           hotspotAt(zones.filter(zone => ids.includes(zone.id) && zone.accepts.includes('grip')), x, y, action, absolute)
         output.hotspotAt = (u, v) => hotspotAt(zones, (u - rect.x) / rect.width, (v - rect.y) / rect.height, action, absolute)
       }
       const still = fallback?.media || (selected && singleFrameStrip(selected) ? '静态图' : undefined)
+      if (still && exact && !ctx.selection.modelFailure) output.flat.stillAction = action
       if (request?.startsWith('interaction:')) {
         const media = still || (selected?.kind === 'video' ? '视频' : '精灵图')
         output.interaction = { request, selected: fallback?.selected ?? plan.resolvedAction, media,

@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { getFrame } from '../appearance/frame'
-import { ACTION_ID } from '../appearance/actionProtocol'
+import { ACTION_ID, normalizeLegacyActionId } from '../appearance/actionProtocol'
 import type { Visual } from '../profiles/model'
 import { actions, newId, type LineStage } from '../studio/model'
 import { validProp, validReference } from '../runtime/single'
@@ -223,7 +223,11 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
         (paused.current && !freeToy(cue) && !(cue.partReceipt && cue.partReceipt===cue.interactionId)) ||
         silent.current || !canvas.isConnected || !env.visible() || env.now() >= cue.expires) return
     const frame = getFrame(canvas)
-    if (!frame || frame.placeholder || frame.fallback || frame.interaction && frame.interaction.selected !== cue.action) return
+    if (!frame || frame.placeholder || frame.interaction && frame.interaction.selected !== cue.action) return
+    // A static drawing can confirm an explicitly selected part response,
+    // never a substituted pose or a generic motion/shortcut receipt.
+    const still = cue.partReceipt && frame.flat?.stillAction
+    if (frame.fallback && (!still || still !== normalizeLegacyActionId(cue.action))) return
     painted.current = cue.round
     bus.current?.postMessage({type:'painted', round:cue.round, action:cue.action})
   }, [cue, env])
