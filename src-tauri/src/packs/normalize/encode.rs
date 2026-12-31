@@ -2,9 +2,12 @@ use super::{
     decode, webm, Asset, Candidate, Sha256, Sound, Source, FRAME_BYTES, MAX_MEDIA, PER_STRIP,
     STORAGE, WRITE_FAILED,
 };
-use image::{imageops, RgbaImage};
+use image::{DynamicImage, GenericImage, GenericImageView, RgbaImage};
 use sha2::Digest;
 use std::{fs::File, io::Write, path::Path};
+
+#[cfg(test)]
+mod tests;
 
 pub(super) struct Output<'a> {
     dir: &'a Path,
@@ -55,27 +58,53 @@ impl<'a> Output<'a> {
         audio: Option<Sound>,
     ) -> Result<Asset, String> {
         let source = decode::source(image, Some(sheet))?;
-        // Crop before downsampling to avoid bleeding across cell boundaries.
-        let crop = |n: u32| {
-            let x = (n % sheet.columns) * sheet.frame_width;
-            let y = (n / sheet.columns) * sheet.frame_height;
-            decode::scaled(source.crop_imm(x, y, sheet.frame_width, sheet.frame_height))
+        let (w, h) = (sheet.frame_width, sheet.frame_height);
+        let position = |n: u32| (n % sheet.columns * w, n / sheet.columns * h);
+        // The decoded dimensions and every cell were checked by decode::source.
+        // Keep the crop before downsampling, including for non-RGBA inputs.
+        let crop = |n: u32| -> Result<_, String> {
+            let (x, y) = position(n);
+            let frame = if let Some(grid) = source.as_rgba8() {
+                let cell = grid.view(x, y, w, h);
+                let mut frame = cell.buffer_like();
+                frame.copy_from(&*cell, 0, 0).map_err(|_| WRITE_FAILED)?;
+                DynamicImage::ImageRgba8(frame)
+            } else {
+                source.crop_imm(x, y, w, h)
+            };
+            Ok(decode::scaled(frame))
         };
-        let first = crop(0);
+        let first = crop(0)?;
         let (width, height) = first.dimensions();
+        let native = source.as_rgba8().filter(|_| (w, h) == (width, height));
         let still = format!("asset-{id}.png");
-        self.save(&still, &decode::png(&first)?, FRAME_BYTES)?;
+        let png = decode::png(&first)?;
+        self.save(&still, &png, FRAME_BYTES)?;
+        // A single-frame sheet still has two independently budgeted files.
+        let single = (sheet.frame_count == 1).then_some(png);
+        // Release the standalone pixels as soon as their first slot is filled.
+        let mut first = Some(first);
         for index in 0..sheet.frame_count.div_ceil(PER_STRIP) {
+            if let Some(bytes) = &single {
+                self.save(&format!("asset-{id}-{index}.png"), bytes, FRAME_BYTES)?;
+                continue;
+            }
             let start = index * PER_STRIP;
             let count = (sheet.frame_count - start).min(PER_STRIP);
             let mut strip = RgbaImage::new(count * width, height);
             for offset in 0..count {
                 let n = start + offset;
-                if n == 0 {
-                    imageops::replace(&mut strip, &first, 0, 0);
+                let at = width * offset;
+                if let Some(first) = first.take() {
+                    strip.copy_from(&first, at, 0)
+                } else if let Some(grid) = native {
+                    // Copy rows directly from the sheet into their final slot.
+                    let (x, y) = position(n);
+                    strip.copy_from(&*grid.view(x, y, w, h), at, 0)
                 } else {
-                    imageops::replace(&mut strip, &crop(n), i64::from(width * offset), 0);
+                    strip.copy_from(&crop(n)?, at, 0)
                 }
+                .map_err(|_| WRITE_FAILED)?;
             }
             self.save(
                 &format!("asset-{id}-{index}.png"),

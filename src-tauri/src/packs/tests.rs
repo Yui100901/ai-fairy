@@ -606,6 +606,51 @@ fn animation_strips_keep_row_order_partial_tail_and_original_fps() {
 }
 
 #[test]
+fn a_bad_sheet_keeps_the_pending_preview_and_changed_input_cannot_install() {
+    let home = tempdir().unwrap();
+    let valid = tempdir().unwrap();
+    let bad = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let source = valid.path().join("idle.webp");
+    image(&source, 4, 31);
+    manifest(valid.path(), json!([sheet("rest", "idle.webp")]));
+    let id = store
+        .stage(valid.path(), Kind::Folder)
+        .unwrap()
+        .info
+        .pack_id;
+    let before = store.strip(&id, 0, 0, true).unwrap().png;
+    let pending = store
+        .pending
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .dir
+        .path()
+        .to_owned();
+
+    image(&bad.path().join("idle.webp"), 4, 54);
+    image(&bad.path().join("mismatch.webp"), 5, 67);
+    manifest(
+        bad.path(),
+        json!([sheet("rest", "idle.webp"), sheet("happy", "mismatch.webp")]),
+    );
+    assert!(store.stage(bad.path(), Kind::Folder).is_err());
+    assert_eq!(store.strip(&id, 0, 0, true).unwrap().png, before);
+    image(&source, 4, 32);
+    assert!(store
+        .finish(&id, true)
+        .unwrap_err()
+        .contains("源文件已更改"));
+    assert!(store.list().unwrap().is_empty());
+    assert_eq!(store.strip(&id, 0, 0, true).unwrap().png, before);
+    store.finish(&id, false).unwrap();
+    assert!(!pending.exists());
+    assert!(source.exists());
+}
+
+#[test]
 fn same_group_fallback_applies_to_both_static_and_animated_assets() {
     let dir = tempdir().unwrap();
     let root = dir.path();
