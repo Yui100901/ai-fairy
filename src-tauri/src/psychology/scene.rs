@@ -110,7 +110,7 @@ pub struct Scenes {
     rules: BTreeMap<String, u64>,
     tickets: BTreeMap<String, Ticket>,
     eligible: Vec<Value>,
-    hotspot: Option<(String, u64)>,
+    hotspots: BTreeMap<(u64, String), u64>,
 }
 
 struct Ticket {
@@ -158,7 +158,7 @@ impl Scenes {
             || self.index.profile.is_null()
         {
             self.tickets.clear();
-            self.hotspot = None;
+            self.hotspots.clear();
             self.next = now + interval;
             self.since = now;
         }
@@ -263,14 +263,17 @@ impl Scenes {
             .as_str()
             .filter(|_| matches!(detail["stage"].as_str(), Some("body" | "head")))
         {
-            if self
-                .hotspot
-                .as_ref()
-                .is_some_and(|(last, until)| last == key && now < *until)
-            {
+            // A shared host clock, but distinct physical contacts. Alternating
+            // members or spots cannot re-arm an earlier contact prematurely.
+            self.hotspots.retain(|_, until| *until > now);
+            let contact = (ms(&detail["member"]), key.to_owned());
+            if self.hotspots.contains_key(&contact) {
                 return Err("部位重复触摸".into());
             }
-            self.hotspot = Some((key.into(), now + 650));
+            if self.hotspots.len() >= 32 {
+                return Err("短时间内触摸部位过多".into());
+            }
+            self.hotspots.insert(contact, now.saturating_add(650));
         }
         self.eligible.clear();
         self.tickets.retain(|_, p| p.expires > now);
@@ -427,9 +430,16 @@ impl Scenes {
             } else {
                 None
             };
+        // A generic head caption can outlive the hit animation. Restore
+        // hittable idle frames without masking a configured action or intent.
+        let caption_only = scene == "head"
+            && detail["stage"] == "head"
+            && detail["hotspot"].is_string()
+            && explicit.is_none()
+            && plan["chosen"].is_null();
         let action = if let Some(toy) = group_toy {
             toy["action"].as_str().unwrap().trim_start_matches("core:")
-        } else if specific || detail["mapped"] == true {
+        } else if specific || detail["mapped"] == true || caption_only {
             "idle"
         } else {
             explicit
@@ -455,6 +465,9 @@ impl Scenes {
             ms(&detail["member"])
         };
         let mut single = json!({"action":action,"member":member});
+        if caption_only {
+            single["textOnly"] = json!(true);
+        }
         if let Some(toy) = group_toy {
             single["shortcut"] = json!({"id":toy["id"].as_str().unwrap().trim_start_matches("shortcut:"),
                 "durationMs":toy["durationMs"]});
@@ -697,7 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn hotspot_delay_is_bound_to_the_original_and_uses_host_time() {
+    fn hotspot_delay_uses_host_time_for_each_member_and_spot() {
         let mut i = index();
         i.lines = json!([line("hello", 1)]);
         i.profile["group"] = json!({"mode":"free","copies":[1]});
@@ -712,9 +725,62 @@ mod tests {
                 0.,
             )
         };
-        assert_eq!(head(&mut s, 0, 1)["single"]["line"]["id"], "hello");
-        assert!(head(&mut s, 649, 0).is_null());
-        assert_eq!(head(&mut s, 650, 0)["single"]["line"]["id"], "hello");
+        let first = head(&mut s, 0, 1);
+        assert_eq!(first["single"]["line"]["id"], "hello");
+        assert_eq!(first["single"]["action"], "idle");
+        assert_eq!(first["single"]["textOnly"], true);
+        assert_eq!(head(&mut s, 1, 0)["single"]["line"]["id"], "hello");
+        let other = json!({"stage":"head","hotspot":"crown","member":1});
+        assert_eq!(
+            select(&mut s, "pet.head", 2, &other, 0.)["single"]["line"]["id"],
+            "hello"
+        );
+        assert!(head(&mut s, 649, 1).is_null());
+        assert_eq!(head(&mut s, 650, 1)["single"]["line"]["id"], "hello");
+        assert!(head(&mut s, 650, 0).is_null());
+        assert_eq!(head(&mut s, 651, 0)["single"]["line"]["id"], "hello");
+    }
+
+    #[test]
+    fn rejected_member_cannot_fill_the_contact_cache_and_old_contacts_expire() {
+        let mut s = Scenes::default();
+        s.install(index(), &Value::Null, 0);
+        let contact = |s: &mut Scenes, member: u8, spot: u8, at: u64| {
+            let fact = json!({"stage":"body","scene":"head","member":member,"hotspot":format!("spot{spot}")});
+            s.prepare("pet.interaction", at, &fact, &mut Value::Null)
+        };
+        assert!(contact(&mut s, 1, 0, 0).is_err());
+        assert!(s.hotspots.is_empty());
+        for spot in 0..32 {
+            assert!(contact(&mut s, 0, spot, 0).is_ok());
+        }
+        assert!(contact(&mut s, 0, 32, 649).is_err());
+        assert!(contact(&mut s, 0, 32, 650).is_ok());
+        assert_eq!(s.hotspots.len(), 1);
+    }
+
+    #[test]
+    fn head_caption_does_not_replace_an_explicit_action_or_chosen_target() {
+        let mut i = index();
+        i.lines = json!([line("hello", 1)]);
+        i.preset = json!({"events":{"head":{"action":"happy"}}});
+        let mut s = Scenes::default();
+        s.install(i, &Value::Null, 0);
+        let detail = json!({"stage":"head","hotspot":"ear"});
+        let explicit = select(&mut s, "pet.head", 1, &detail, 0.);
+        assert_eq!(explicit["single"]["action"], "happy");
+        assert!(explicit["single"]["textOnly"].is_null());
+
+        let mut i = index();
+        i.lines = json!([line("hello", 1)]);
+        i.revision += 1;
+        s.install(i, &Value::Null, 2);
+        assert!(s.prepare("pet.head", 2, &detail, &mut Value::Null).is_ok());
+        let chosen = json!({"intentId":"greet","target":{"actionId":"wave"}});
+        let mut plan = json!({"chosen":chosen, "decisionId":"test"});
+        s.scene("pet.head", 2, &detail, &mut plan, || 0.);
+        assert_eq!(plan["chosen"], chosen);
+        assert!(plan["single"]["textOnly"].is_null());
     }
 
     #[test]

@@ -361,6 +361,7 @@ pub async fn resolve_pack_action(
     action: String,
     pet_id: Option<crate::core::PetId>,
     source_id: Option<String>,
+    local_pose: Option<String>,
 ) -> Result<Plan, String> {
     let main = access(&window, &pack_id)?;
     let owner = if main {
@@ -370,6 +371,23 @@ pub async fn resolve_pack_action(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let packs = window.state::<Packs>();
+        if !main && source_id.as_deref().is_none_or(|s| s == "builtin") {
+            if let (Some(pet), Some(pose)) = (owner.as_ref(), local_pose.as_deref()) {
+                if let Some(plan) = packs.desktop_pose(&pack_id, pet.as_str(), &action, pose)? {
+                    return Ok(plan);
+                }
+                if matches!(action.as_str(), "idle" | "touched") {
+                    // Preserve the wearer's core mapping, including explicit clears.
+                    return packs.atomic_plan(
+                        &pack_id,
+                        &format!("core:{action}"),
+                        false,
+                        Some(pet.as_str()),
+                        Some("builtin"),
+                    );
+                }
+            }
+        }
         if action.contains(':') {
             return packs.atomic_plan(
                 &pack_id,

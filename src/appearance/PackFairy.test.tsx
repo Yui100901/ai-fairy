@@ -3,7 +3,7 @@ import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { drawFairy } from './drawFairy'
 import { Fairy } from './Fairy'
-import type { Plan } from './pack'
+import { resolveAction, type Plan } from './pack'
 import { packAdapter } from './packAdapter'
 import { RenderSurface } from './RenderSurface'
 import { getFrame } from './frame'
@@ -18,6 +18,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.clearAllMocks()
+})
+
+it('keeps the legacy action request and sends only declared drawing fields', async () => {
+  await resolveAction('demo', 'idle')
+  const source = { petId: 'codex', sourceId: 'builtin', localPose: 'goodnight-left',
+    action: 'ignored', packId: 'other', extra: 'ignored' }
+  await resolveAction('demo', 'interaction:goodnight', source)
+  // Tauri serializes the object and omits absent optional fields.
+  expect(JSON.parse(JSON.stringify(invoke.mock.calls))).toEqual([
+    ['resolve_pack_action', { packId: 'demo', action: 'idle' }],
+    ['resolve_pack_action', { packId: 'demo', action: 'interaction:goodnight',
+      petId: 'codex', sourceId: 'builtin', localPose: 'goodnight-left' }],
+  ])
 })
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
@@ -460,6 +473,57 @@ it('uses the wearing pet’s duet binding and never reuses stale desktop cuts on
     sourceId: 'builtin', petId: 'codex' })
   expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_strip')).toHaveLength(1)
   expect(invoke.mock.calls.filter(([cmd, args]) => cmd === 'resolve_pack_action' && args.action === 'happy')).toHaveLength(2)
+})
+
+it('requests optional drawings only for the moving original and clears them on a generic frame', async () => {
+  const { view } = setup(6)
+  const show = (localPose?: string, still = false) => <Fairy purpose="desktop" target="desktop/1"
+    packId="demo" instanceId="codex" action="idle" localPose={localPose} still={still}
+    appearance="codex" pose="idle" size={120} />
+  const last = () => invoke.mock.calls.filter(([name]) => name === 'resolve_pack_action').at(-1)![1]
+  view.rerender(show('touch:tail'))
+  await advance()
+  expect(last()).toMatchObject({ action: 'idle', localPose: 'touch:tail' })
+  view.rerender(show('touch:ear-left'))
+  await advance()
+  expect(last().localPose).toBe('touch:ear-left')
+  view.rerender(show())
+  await advance()
+  expect(last().localPose).toBeUndefined()
+  view.rerender(show('touch:tail', true))
+  await advance()
+  expect(last().localPose).toBeUndefined()
+})
+
+it('uses only the current touch drawing’s own zones and returns control at its real cut end', async () => {
+  const { view } = setup(6)
+  const ended = vi.fn()
+  const zone = { shape: 'rect', base: 'head', accepts: ['touch'], priority: 5,
+    x: 0, y: 0, width: 1, height: 1 }
+  invoke.mockImplementation(async command => {
+    if (command === 'resolve_pack_action') return {
+      requestedAction: 'art:ear', resolvedAction: 'art:ear', regions, idleStillId: 1,
+      hotspots: [{ ...zone, id: 'wrong', action: 'core:idle' },
+        { ...zone, id: 'ear', action: 'art:ear', firstFrame: 1, lastFrame: 2 }],
+      candidates: [{ kind: 'strip', assetId: 2, frameCount: 6, fps: 10, perStrip: 6,
+        cut: { firstFrame: 0, lastFrame: 3, mode: 'once', markers: [] } }],
+    }
+    if (command === 'read_pack_strip') return { png: btoa('cells'), frames: 6 }
+    throw Error(command)
+  })
+  view.rerender(<Fairy purpose="desktop" target="desktop/1" packId="demo" instanceId="codex"
+    action="touched" localPose="touch:ear" onPoseEnd={ended} appearance="codex" pose="happy" size={120} />)
+  const hit = () => getFrame(view.container.querySelector('canvas')!)?.hotspotAt?.(.5, .5)?.id
+  await advance()
+  expect(hit()).toBeUndefined()
+  await advance(150)
+  expect(hit()).toBe('ear')
+  await advance(200)
+  expect(hit()).toBeUndefined()
+  expect(ended).not.toHaveBeenCalled()
+  await advance(60)
+  expect(ended).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.some(([cmd]) => cmd === 'read_pack_still')).toBe(false)
 })
 
 it('publishes the active edge strip grip and clears it on a static substitute', async () => {

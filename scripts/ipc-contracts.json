@@ -336,6 +336,20 @@
     ],
     "output": "清理后的本只成长视图"
   },
+  "resolve_pack_action": {
+    "bounds": "一次解析一个动作，浮窗限本实例绑定的角色包，局部图仅接受约定姿态或包内可触摸的热区",
+    "caller": "主窗口、精灵浮窗或独立版所属精灵窗口，局部图仅供精灵窗口",
+    "cancel": "未绑定的包拒绝，缺少局部图时沿用原动作映射，播放器换代后丢弃旧结果",
+    "client": "src/appearance/pack.ts",
+    "input": [
+      "action",
+      "localPose",
+      "packId",
+      "petId",
+      "sourceId"
+    ],
+    "output": "原生解析后的播放计划、资源编号和命中区域"
+  },
   "send_chat": {
     "bounds": "每个请求一条流，首字立即交付，其余为 16 ms、8 KiB、1024 帧先到者。单个大帧独立交付，回复最多 256 KiB",
     "caller": "主窗口或具备聊天能力的独立版设置窗口，独立版仅直连",

@@ -192,6 +192,27 @@ impl Content {
             .map(|(packs, _)| packs)
             .ok_or_else(|| BROKEN.into())
     }
+    /// The optional instance ID is an assertion, never a selector. Use only
+    /// this release's verified owner, installed drawings and frozen catalog.
+    pub fn window_plan(
+        &self,
+        id: &str,
+        action: &str,
+        pet: Option<&str>,
+        source: Option<&str>,
+        pose: Option<&str>,
+    ) -> Result<Value, String> {
+        if pet.is_some_and(|p| p != self.owner) {
+            return Err(BROKEN.into());
+        }
+        if let (None | Some("builtin"), Some(pose)) = (source, pose) {
+            if let Some(plan) = self.pack(id)?.desktop_pose(id, &self.owner, action, pose)? {
+                return encode(plan);
+            }
+        }
+        self.plan(id, action, source)
+    }
+
     pub fn plan(&self, id: &str, action: &str, source: Option<&str>) -> Result<Value, String> {
         let packs = self.pack(id)?;
         if self.summary.catalog.is_some() && action.contains(':') && source.is_some() {

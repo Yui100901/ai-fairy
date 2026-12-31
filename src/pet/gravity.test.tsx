@@ -65,7 +65,7 @@ function pointer(type: string, timeStamp: number, changes: Partial<PointerEventI
 }
 
 const grant = (revision: number, fast = true) => ({ schema: 1 as const, requestId: 7, revision, fast })
-async function start() {
+async function start(first = pointer('pointermove', 10)) {
   const host = {
     interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
     releaseGrip: vi.fn(async (_speed, revision) => grant(revision)),
@@ -74,7 +74,7 @@ async function start() {
   const done = vi.fn()
   const attempt = vi.fn()
   const precise = vi.fn()
-  const cancel = beginGrip(host, { anchor: [12, 10], first: pointer('pointermove', 10) }, 42, done, attempt, precise)
+  const cancel = beginGrip(host, { anchor: [12, 10], first }, 42, done, attempt, precise)
   await vi.advanceTimersByTimeAsync(0)
   return { host, done, attempt, cancel, precise }
 }
@@ -92,6 +92,50 @@ it('waits for the captured primary pointer, drops the native lock, then emits ju
   expect(host.releaseGrip.mock.calls).toEqual([[[1100, 0], 42]])
   expect(done.mock.calls).toEqual([[true, true, grant(42)]])
   expect(host.drag).not.toHaveBeenCalled()
+})
+
+it('keeps an established primary grip past the watchdog until a real release', async () => {
+  const button = document.createElement('button')
+  Object.assign(button, { hasPointerCapture: (id: number) => id === 3 })
+  const first = pointer('pointermove', 10)
+  button.dispatchEvent(first)
+  const { host, done, attempt } = await start(first)
+  await vi.advanceTimersByTimeAsync(30_010)
+  expect(done).not.toHaveBeenCalled()
+  expect(host.interaction.mock.calls).toEqual([[true]])
+  window.dispatchEvent(pointer('pointermove', 30_020, { screenX: 60 }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.grip).toHaveBeenCalledTimes(2)
+  window.dispatchEvent(pointer('pointerup', 30_080, { screenX: 60 }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.releaseGrip.mock.calls).toEqual([[[0, 0], 42]])
+  expect(done.mock.calls).toEqual([[true, true, grant(42)]])
+  expect(host.interaction.mock.calls).toEqual([[true]])
+  expect(attempt).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['silent loss', 'lostpointercapture', 'stalled move'])('unlocks a renewed grip on %s without a late throw', async cause => {
+  const button = document.createElement('button')
+  const captured = vi.fn(() => true)
+  Object.assign(button, { hasPointerCapture: captured })
+  const first = pointer('pointermove', 10)
+  button.dispatchEvent(first)
+  const { host, done } = await start(first)
+  await vi.advanceTimersByTimeAsync(30_010)
+  expect(done).not.toHaveBeenCalled()
+  if (cause === 'lostpointercapture') window.dispatchEvent(pointer(cause, 30_020))
+  else if (cause === 'silent loss') captured.mockReturnValue(false)
+  else {
+    host.grip.mockImplementationOnce(() => new Promise<void>(() => {}))
+    window.dispatchEvent(pointer('pointermove', 30_020))
+  }
+  if (cause !== 'lostpointercapture') await vi.advanceTimersByTimeAsync(30_010)
+  expect(done.mock.calls).toEqual([[true, false]])
+  window.dispatchEvent(pointer('pointerup', 60_100, { screenX: 60 }))
+  expect(done).toHaveBeenCalledOnce()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it.each(['blur', 'pointercancel', 'lostpointercapture', 'shift', 'timeout'])('never throws after %s', async cause => {
@@ -192,6 +236,31 @@ it('uses the recent direction after a turn, and forgets speed after settling or 
   expect(velocity([sample(0, 0), sample(60, 100)], sample(100, 52, 16))).toEqual([-1200, 400])
   expect(velocity([sample(0, 0), sample(35, 100)], sample(95, 101))).toEqual([0, 0])
   expect(velocity([sample(0, 30), sample(48, 31)], sample(50, 29))).toEqual([-20, 0])
+})
+
+it('holds one quota recoil across bounces but immediately yields to the actual landing', async () => {
+  const hook = renderHook(useFlight, { initialProps: 'quota' })
+  let finish!: (value: { status: 'landed' }) => void
+  let update!: (next: Flight) => void
+  const land = vi.fn()
+  act(() => hook.result.current.launch((_v, _r, fire) => {
+    update = fire
+    return new Promise(resolve => { finish = resolve })
+  }, grant(9), 9, land))
+  const emit = (step: number) => act(() => update({
+    ...flight, progress: { step, quota: true, falling: true, hits: step },
+  }))
+  emit(1)
+  act(() => vi.advanceTimersByTime(400))
+  emit(2)
+  expect(hook.result.current.frame?.phase).toBe('collision')
+  act(() => vi.advanceTimersByTime(251))
+  expect(hook.result.current.frame?.phase).toBe('falling')
+  emit(3)
+  expect(hook.result.current.frame?.phase).toBe('falling')
+  await act(async () => finish({ status: 'landed' }))
+  expect(hook.result.current.frame).toBeUndefined()
+  expect(land).toHaveBeenCalledOnce()
 })
 
 it('uses confirmed flight progress, suppresses stale collisions and keeps one round through landing', async () => {

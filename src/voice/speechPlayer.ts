@@ -69,7 +69,7 @@ export interface Events {
   release?: (cancel: boolean) => void
 }
 
-export function speakLocal(text: string, params: Required<Params>, events: Events) {
+export function speakLocal(text: string, params: Required<Params>, events: Events, waitForStart = false) {
   const voices = localVoices()
   const voice = selectVoice(voices, params.voice, params.language)
   const unavailable = voiceProblem(voices, params.voice, params.language)
@@ -82,7 +82,13 @@ export function speakLocal(text: string, params: Required<Params>, events: Event
     utterance.rate = params.speed
     utterance.pitch = params.pitch
     utterance.volume = params.volume / 100
-    utterance.onstart = () => events.started?.()
+    // speak() may only enqueue the utterance. Keep the caption deadline
+    // until the system actually starts an automatic line.
+    utterance.onstart = () => {
+      if (!events.current()) return
+      if (waitForStart) events.playing()
+      events.started?.()
+    }
     utterance.onboundary = e => events.boundary?.(e.charIndex)
     utterance.onend = () => events.finish()
     utterance.onerror = failed
@@ -91,7 +97,7 @@ export function speakLocal(text: string, params: Required<Params>, events: Event
       utterance.onstart = utterance.onboundary = utterance.onend = utterance.onerror = () => {}
       if (cancel) window.speechSynthesis.cancel()
     }
-    events.playing()
+    if (!waitForStart) events.playing()
     window.speechSynthesis.speak(utterance)
   } catch { failed() }
 }

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { openChannel } from '../../runtime/channel'
 import type { Visual } from '../../profiles/model'
 import { usePetQuota, type PetLine } from './petQuota'
@@ -32,12 +32,17 @@ export function QuotaStrip({ id, revision }: Identity) {
   const until = Math.max(0, ...rows.map(row => row.until ?? 0))
   const [tapped, tap] = useState(false)
   useLayoutEffect(() => {
-    const report = () => void invoke('quota_strip_ready', { until: document.hidden ? 0 : until }).catch(() => {})
+    const report = () => {
+      if (document.hidden) tap(false)
+      void invoke('quota_strip_ready', { until: document.hidden ? 0 : until }).catch(() => {})
+    }
     report()
     document.addEventListener('visibilitychange', report)
     return () => document.removeEventListener('visibilitychange', report)
   }, [until])
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Changing the rows' expiry retires the previous timer and its flash together.
+    tap(false)
     if (!until) return
     let channel: BroadcastChannel
     try { channel = taps({ id, revision }) } catch { return }
@@ -50,6 +55,7 @@ export function QuotaStrip({ id, revision }: Identity) {
     }
     return () => {
       window.clearTimeout(timer)
+      channel.onmessage = null
       channel.close()
     }
   }, [id, revision, until])
