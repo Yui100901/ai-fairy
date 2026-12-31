@@ -61,7 +61,9 @@ export function peekGeometry(side: Side, frame?: RenderFrame | null): Layout {
   const chin = Math.min(1, bottom + pad)
   const shoulder = Math.min(1, chin + h / 3)
   return {
-    inset: Math.max(0, inset - pad),
+    // A head region shared by several poses can extend into empty canvas.
+    // Remove that padding even when it overlaps the authored safety margin.
+    inset: Math.max(0, full.inset, inset - pad),
     clip: right ? { left: chin, right: shoulder } : { left: shoulder, right: chin },
   }
 }
