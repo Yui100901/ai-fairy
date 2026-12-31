@@ -5,10 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
-    runtime: QuotaAdapter,
-    account_ref: Option<String>,
-    pub(super) observed_at: u64,
-    items: Vec<QuotaItem>,
+    pub(crate) runtime: QuotaAdapter,
+    pub(crate) account_ref: Option<String>,
+    pub(crate) observed_at: u64,
+    pub(crate) items: Vec<QuotaItem>,
 }
 
 impl Snapshot {

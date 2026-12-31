@@ -1,0 +1,12 @@
+.reminder-overview { margin: 12px 0 18px; }
+.reminder-overview summary, .reminder-target summary { color: #246959; font-weight: 600; cursor: pointer; }
+.reminder-overview ul { max-height: 22rem; overflow-y: auto; }
+.reminder-overview li { display: flex; gap: 1em; justify-content: space-between; align-items: center; overflow-wrap: anywhere; }
+.reminder-overview small { margin-top: 4px; }
+.reminder-target { line-height: 1.6; }
+.reminder-target .reminder-expression fieldset { padding: 8px 0 0; margin: 0; border: none; min-width: 0; }
+.reminder-expression legend { font-weight: 600; padding: 0; }
+.reminder-target .balance-choices label { display: inline-flex; align-items: center; gap: 5px; }
+.reminder-target .balance-choices select { color: #324b53; font-size: inherit; }
+.reminder-plan { padding-top: 8px; }
+.reminder-note { padding: 8px 14px; color: #235f57; background: #e9f5f3; border-radius: 12px; }

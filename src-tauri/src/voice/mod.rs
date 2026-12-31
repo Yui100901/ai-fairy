@@ -201,6 +201,10 @@ impl Voice {
     fn lock(&self) -> std::sync::MutexGuard<'_, Registry> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
+    pub(crate) fn recording(&self) -> bool {
+        let state = self.lock();
+        state.recording.is_some() || state.job.as_ref().is_some_and(|j| j.owner.is_some())
+    }
     pub(crate) fn detach(&self, pet: &str) {
         let mut state = self.lock();
         let owner = state

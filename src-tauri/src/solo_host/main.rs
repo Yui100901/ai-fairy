@@ -1,6 +1,10 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 // Separate binary and IPC allowlist. No house startup, profile discovery,
 // protocol handlers, authoring interfaces or login plugins run here.
+#[path = "../calendar/mod.rs"]
+mod calendar;
+#[path = "../calendar/solo.rs"]
+mod calendar_host;
 mod cleanup;
 #[path = "../desktop/edge.rs"]
 mod edge;
@@ -223,6 +227,13 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
     app.manage(platform::Platform::startup());
     app.manage(input::Masks::default());
     app.manage(members::Positions::default());
+    if let Ok(directory) = instance.private_dir() {
+        calendar::install(
+            app,
+            directory,
+            Some(format!("pet-{}", bundle.manifest.release)),
+        );
+    }
     app.manage(Host {
         manifest: bundle.manifest,
         content,
@@ -288,6 +299,12 @@ fn embedded() -> Result<(Bundle, Scope)> {
 fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .invoke_handler(links::handler(services::handler(tauri::generate_handler![
+            calendar::calendar_open,
+            calendar::calendar_edit,
+            calendar::calendar_watch,
+            calendar::calendar_unwatch,
+            calendar::calendar_vote,
+            calendar::calendar_claim,
             cleanup::solo_request_cleanup,
             cleanup::solo_cleanup_review,
             cleanup::solo_finish_cleanup,
@@ -420,6 +437,7 @@ fn main() {
                 });
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                calendar::shutdown(app);
                 cleanup::close(app);
                 links::close(app);
                 services::close(app, true);

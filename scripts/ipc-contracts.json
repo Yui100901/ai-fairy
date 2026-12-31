@@ -1,4 +1,145 @@
 {
+  "calendar_claim": {
+    "client": "src/calendar/client.ts",
+    "input": [
+      "ticket",
+      "accepted"
+    ],
+    "caller": "小屋或独立精灵窗",
+    "output": "原生确认本次展示可执行",
+    "bounds": "一次签收，5 秒期限，重查计划和原件修订",
+    "cancel": "到期或旧票拒收，先持久化再展示"
+  },
+  "calendar_edit": {
+    "client": "src/calendar/client.ts",
+    "input": [
+      "revision",
+      "change"
+    ],
+    "caller": "小屋或独立设置窗",
+    "output": "宿主校验并持久化的新修订快照",
+    "bounds": "一次新增、修改、删除或清除摘要，信箱 32 条",
+    "cancel": "拒绝过期修订，成功后旧票作废"
+  },
+  "calendar_open": {
+    "client": "src/calendar/client.ts",
+    "input": [
+      "legacy"
+    ],
+    "caller": "小屋或独立版授权窗口",
+    "output": "日历只读快照和导入确认",
+    "bounds": "至多 64 条、256 KiB，仅无文件时可导入旧库",
+    "cancel": "未确认前保留旧库，失效视图丢弃回包"
+  },
+  "calendar_unwatch": {
+    "client": "src/calendar/client.ts",
+    "input": [
+      "watchId"
+    ],
+    "caller": "原展示窗口",
+    "output": "无",
+    "bounds": "一条订阅号",
+    "cancel": "忽略过时编号，停止唤醒"
+  },
+  "calendar_vote": {
+    "client": "src/calendar/receipt.ts",
+    "input": [
+      "ticket",
+      "accepted"
+    ],
+    "caller": "本轮指定精灵窗口",
+    "output": "就绪或拒收回执",
+    "bounds": "每名参与者一次，900 毫秒期限",
+    "cancel": "拒收、离线和迟到均不能提交"
+  },
+  "calendar_watch": {
+    "client": "src/calendar/client.ts",
+    "input": [
+      "events"
+    ],
+    "caller": "小屋或独立精灵窗",
+    "output": "订阅号与版本化展示请求",
+    "bounds": "一个展示订阅，最多两名参与者",
+    "cancel": "换订阅、关闭、到期失效"
+  },
+  "quota_attach": {
+    "client": "src/reminders/client.ts",
+    "input": [
+      "events"
+    ],
+    "caller": "当前注册精灵窗口",
+    "output": "无内容邀约及本轮接受后的展示增量",
+    "bounds": "每窗口保留一个通道",
+    "cancel": "窗口失效或通道替换后不再投递旧结果"
+  },
+  "quota_dispose": {
+    "client": "src/reminders/client.ts",
+    "input": [
+      "key"
+    ],
+    "caller": "小屋",
+    "output": "无",
+    "bounds": "一次释放一份订阅",
+    "cancel": "忽略过期编号并停止后台查询"
+  },
+  "quota_listen": {
+    "client": "src/reminders/client.ts",
+    "input": [
+      "events",
+      "legacy"
+    ],
+    "caller": "小屋",
+    "output": "订阅编号及规则、读数与送达增量",
+    "bounds": "共享一个宿主信箱，容量 64",
+    "cancel": "换订阅或释放后丢弃旧结果"
+  },
+  "quota_preferences": {
+    "client": "src/reminders/client.ts",
+    "input": [
+      "key",
+      "revision",
+      "edit"
+    ],
+    "caller": "小屋",
+    "output": "单次编辑结果，规则通过订阅返回",
+    "bounds": "单条规则或查询请求，信箱 64 条",
+    "cancel": "拒绝旧订阅与过期修订"
+  },
+  "quota_presence": {
+    "client": "src/reminders/client.ts",
+    "input": [
+      "key",
+      "busy",
+      "blocked",
+      "hidden"
+    ],
+    "caller": "小屋",
+    "output": "无",
+    "bounds": "一组窗口事实，最多 1024 个不可用原件",
+    "cancel": "旧订阅无效，宿主复核实际可用性"
+  },
+  "quota_response": {
+    "client": "src/reminders/client.ts",
+    "input": [
+      "ticket",
+      "accepted"
+    ],
+    "caller": "本轮小屋或指定精灵窗口",
+    "output": "无",
+    "bounds": "一张待处理票，核对原始窗口",
+    "cancel": "拒收或超时尝试候补，重复与迟到无效"
+  },
+  "read_quota": {
+    "client": "src/adapters/quota.ts",
+    "input": [
+      "runtime",
+      "petId"
+    ],
+    "caller": "小屋手动刷新",
+    "output": "只读钱包快照",
+    "bounds": "仅 DSH，核验该原件钱包授权，按适配器期限结束",
+    "cancel": "撤权、绑定变化或请求超时丢弃"
+  },
   "rehearse_toss": {
     "client": "src/play/tossSimulation.ts",
     "input": [

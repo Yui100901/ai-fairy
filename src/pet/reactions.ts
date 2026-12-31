@@ -1,12 +1,14 @@
 import { openChannel } from '../runtime/channel'
-import { useCallback, useEffect, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { validCue, withCue, type VisualCue } from '../work/visual'
 import { workPoses, type WorkAction } from '../work/model'
 import type { ChatActivity } from '../panels/chat/ChatPanel'
 import type { Level, QuotaItem } from '../quota/api'
 import type { PetId } from '../preview/model'
 import type { Visual } from '../profiles/model'
-import type { Pose } from '../appearance/actions'
+import { listenCalendar } from '../calendar/receipt'
+import { actionPose, type Action as Motion, type Pose } from '../appearance/actions'
+import type { ReminderApi, Show } from '../reminders/client'
 
 type Action = 'buddy-cheer' | 'buddy-comfort' | 'talking' | WorkAction | Level | Exclude<ChatActivity, 'clear'>
 export interface Reaction {
@@ -15,6 +17,8 @@ export interface Reaction {
   invite?: boolean
   percent?: number
   item?: QuotaItem
+  alert?: Show
+  motion?: Motion
 }
 
 type Feedback = { pose: Pose; action: string; message: string }
@@ -34,7 +38,8 @@ const reactions: Record<Action, Feedback> = {
 
 export function describe(reaction: Reaction) {
   const { action, percent, item } = reaction
-  const play = withCue(reactions[action], reaction.workCue)
+  const play = reaction.motion ? { ...reactions[action], pose: actionPose(reaction.motion), action: reaction.motion }
+    : withCue(reactions[action], reaction.workCue)
   const amount = percent != null && (action === 'urgent' || action === 'low')
     ? '额度还剩 ' + percent.toLocaleString(undefined, { maximumSignificantDigits: 8 }) + '%' : play.message
   const reset = action !== 'restored' && item?.resetAt && item.resetAt > Date.now()
@@ -55,14 +60,18 @@ export function useReactions() {
       return { ...old, [id]: action === 'clear' ? undefined : { action } }
     })
   }, [])
-  const quota = (id: PetId, action: Level, item: QuotaItem) => {
-    const percent = item.unit === 'percent' ? item.remaining ?? undefined : undefined
-    set(old => ({ ...old, [id]: { action, percent, item } }))
+  const quota = (alert: Show) => {
+    const { id, level: action, item, percent, motion } = alert
+    set(old => ({ ...old, [id]: { action, percent: percent ?? undefined, item: item ?? undefined,
+      motion: motion ?? undefined, alert } }))
+  }
+  const clearQuota = (id: PetId, ticket: number) => {
+    set(old => old[id]?.alert?.ticket === ticket ? { ...old, [id]: undefined } : old)
   }
   const clear = useCallback((id: PetId, effect?: Reaction) => {
     set(old => old[id] && (!effect || effect === old[id]) ? { ...old, [id]: undefined } : old)
   }, [])
-  return { current, chat, quota, clear }
+  return { current, chat, quota, clearQuota, clear }
 }
 
 // Only send an animation name, optional percentage, and visual identity.
@@ -77,6 +86,7 @@ function readiness() {
   catch { return undefined }
 }
 
+const isQuota = (action: string) => ['low', 'urgent', 'empty', 'restored'].includes(action)
 const terminal = (action: Action) => action === 'work-done' || action === 'work-failed'
 const delivered = new WeakSet<Reaction>()
 const duration = (action: Action) => action === 'thinking' || action === 'talking' ? 120_000 :
@@ -89,12 +99,13 @@ export function useReactionDisplay(
   const { id, revision } = pet
   useEffect(() => {
     if (!current || current.action === 'thinking' || current.action === 'talking' || current.action.startsWith('work-')) return
-    const timer = window.setTimeout(() => clear(id, current), duration(current.action))
+    const remaining = current.alert ? current.alert.expires - Date.now() : Infinity
+    const timer = window.setTimeout(() => clear(id, current), Math.min(duration(current.action), remaining))
     return () => window.clearTimeout(timer)
   }, [id, current, clear])
 
   useEffect(() => {
-    if (!current) return
+    if (!current || isQuota(current.action)) return
     const { action, percent } = current
     const result = terminal(action)
     if (result && delivered.has(current)) return
@@ -111,11 +122,12 @@ export function useReactionDisplay(
       if (!live || (result && delivered.has(current))) return
       if (result) delivered.add(current)
       sent = true
-      bus.postMessage(work ? { id, revision, action, ...(current.workCue ? { cue: current.workCue } : {}) } : { id, revision, action, percent })
+      bus.postMessage(work ? { id, revision, action, ...(current.workCue ? { cue: current.workCue } : {}) } : { id, revision, action, percent,
+        ...(current.motion && { motion: current.motion }) })
     }
     // Let a synchronously retired effect (including Strict Mode) disappear
     // before consuming its only terminal notification.
-    if (result) void Promise.resolve().then(send)
+    if (terminal(action)) void Promise.resolve().then(send)
     else send()
     let refresh: number | undefined
     const ready = work && !result ? readiness() : undefined
@@ -136,9 +148,37 @@ export function useReactionDisplay(
   }, [id, revision, current, visible])
 }
 
-export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?: RefObject<boolean>) {
+export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?: RefObject<boolean>, api?: ReminderApi) {
   const [current, setCurrent] = useState<Reaction>()
+  const showing = useRef(current)
+  showing.current = current
+  const unavailable = useRef(blocked)
+  unavailable.current = blocked
   const { id, revision } = pet
+  useEffect(() => {
+    if (blocked) return
+    return listenCalendar(revision, () => !document.hidden && !companionBusy?.current &&
+      (!showing.current || isQuota(showing.current.action)))
+  }, [id, revision, blocked, companionBusy])
+  useEffect(() => {
+    if (!api) return
+    let active = true
+    void api.attach(event => {
+      if (!active || id !== event.id) return
+      if (event.kind === 'clear') {
+        setCurrent(old => old?.alert?.ticket === event.ticket ? undefined : old)
+        return
+      }
+      const ready = revision === event.revision && !document.hidden && !unavailable.current && !companionBusy?.current &&
+        (!showing.current || isQuota(showing.current.action))
+      if (event.kind === 'offer') {
+        void api.respond(event.ticket, ready).catch(() => {})
+      } else if (ready) {
+        setCurrent({ alert: event, action: event.level, percent: event.percent ?? undefined, motion: event.motion ?? undefined })
+      }
+    }).catch(() => {})
+    return () => { active = false }
+  }, [api, id, revision, companionBusy])
   useEffect(() => {
     setCurrent(undefined)
     if (blocked) return
@@ -147,15 +187,14 @@ export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?:
     let active = true
     bus.onmessage = ({ data }) => {
       if (!active || document.hidden || data?.id !== id || data.revision !== revision) return
-      if (data.action === 'clear') setCurrent(undefined)
+      if (data.action === 'clear') setCurrent(old => old?.alert ? old : undefined)
       else if (typeof data.action === 'string' && Object.hasOwn(reactions, data.action)) {
         // A companion's optional reply must never displace a live desktop
         // reservation, even when the main workbench still sees an idle card.
         if (data.action.startsWith('buddy-') && companionBusy?.current) return
-        const percent = Number.isFinite(data.percent) && data.percent >= 0 && data.percent <= 100
-          ? data.percent : undefined
+        if (isQuota(data.action)) return
         const workCue = data.action.startsWith('work-') && validCue(data.cue) ? data.cue : undefined
-        setCurrent({ action: data.action, percent, workCue })
+        setCurrent({ action: data.action, workCue })
       }
     }
     const ready = readiness()
@@ -169,7 +208,7 @@ export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?:
 
   useEffect(() => {
     if (!current) return
-    const timer = window.setTimeout(() => setCurrent(undefined), duration(current.action))
+    const timer = window.setTimeout(() => setCurrent(undefined), current.alert ? current.alert.expires - Date.now() : duration(current.action))
     return () => window.clearTimeout(timer)
   }, [current])
   return !blocked && current ? describe(current) : undefined

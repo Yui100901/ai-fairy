@@ -1,4 +1,5 @@
 import './services.css'
+import { PetReminders, type Center, type Focus } from '../reminders/Settings'
 import './editorTabs.css'
 import { PetQuotaSource, type Routing } from '../panels/quota/routing'
 import type { QuotaApi } from '../quota/api'
@@ -36,7 +37,9 @@ const pages = [
 type Page = typeof pages[number][0]
 
 interface EditorProps {
-  initialPage?: 'basic' | 'model' | 'voice' | 'work' | 'actions'
+  initialPage?: 'basic' | 'model' | 'voice' | 'work' | 'actions' | 'notices'
+  reminders?: Center
+  reminderFocus?: Focus
   actionJump?: number
   requested?: string
   life?: InteractionLife
@@ -59,12 +62,13 @@ interface EditorProps {
 }
 
 export function Editor({ original, modelSettings, persistent, workTarget, routing, quota, walletEpoch,
-  studio, addressPrefs, onSave, onClose,
+  studio, addressPrefs, onSave, onClose, reminders, reminderFocus,
   tts, ttsApi, speech, group, canScaleGroups, initialPage = 'basic', life, actionJump, requested }: EditorProps) {
   const prefix = useId() + '-'
-  const [page, select] = useState<Page>(initialPage === 'work' || initialPage === 'actions' ? 'interaction' : initialPage)
+  const [page, select] = useState<Page>(initialPage === 'work' || initialPage === 'actions' || initialPage === 'notices' ? 'interaction' : initialPage)
   const active = page === 'memory' && !modelSettings ? 'basic' : page
-  const [interaction, selectInteraction] = useState<InteractionPage>(initialPage === 'work' ? 'work' : initialPage === 'actions' ? 'daily' : 'user')
+  const [interaction, selectInteraction] = useState<InteractionPage>(
+    initialPage === 'work' || initialPage === 'notices' ? initialPage : initialPage === 'actions' ? 'daily' : 'user')
   const [psychologyDraft, setPsychologyDraft] = useState(false)
   useEffect(() => {
     if (actionJump) {
@@ -348,6 +352,16 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
             shortcuts={<Shortcuts expanded={!life} saveHint="点击底部「保存」生效。" value={draft.shortcuts} disabled={busy}
               onChange={shortcuts => change({ shortcuts })} />}
             work={workTarget}
+            reminderSettings={reminders && <PetReminders center={reminders} pet={current} focus={reminderFocus}
+              quota={<>
+                <div className="balance-choices">
+                  {routing && <PetQuotaSource label="本只提醒显示来源" routing={routing} pet={draft} value={source} change={selectSource} />}
+                  {(draft.runtime !== 'dsh' || (source && source !== 'off')) && <label>
+                    <input type="checkbox" checked={draft.alerts} onChange={e => change({ alerts: e.target.checked })} />本只接收额度提醒
+                  </label>}
+                </div>
+                <p>来源和开关与基础设置共用，点击底部「保存」生效。下方显示已保存的规则。</p>
+              </>} />}
             rules={studio && (scenes => <>
               <PublishedRules pet={current} draft={draft} scenes={scenes} roster={modelSettings?.snapshot.pets} onBusy={lock} onDirty={setRuleDraft} />
               <LocalRules pet={draft} original={original} {...studio} scenes={scenes}

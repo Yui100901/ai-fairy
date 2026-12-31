@@ -1,11 +1,7 @@
 //! Native authority for the shared panels. A floating window can reveal
 //! only its own chat. It cannot read metadata, launch a client or send text.
 use super::chat::Direct;
-use super::{
-    antigravity, certified, codex, dsh, protocol,
-    quota::{QuotaAdapter, Snapshot},
-    Probe, Processes, Query,
-};
+use super::{antigravity, certified, codex, dsh, protocol, Probe, Processes, Query};
 use crate::core::{
     chat::{photo::Confirm, Keyring},
     Profiles,
@@ -226,14 +222,10 @@ pub(crate) async fn send_chat(
     let runtime = request.target.runtime.ok_or(Fault::Unsupported)?;
     // Register the cancellable lease before the first async CLI operation.
     let probe = super::locations::first(&window, runtime);
-    match runtime {
+    let result = match runtime {
         Runtime::Codex => {
-            let push = |account, items| {
-                let _ = window.emit_to(
-                    "main",
-                    "quota-updated",
-                    Snapshot::new(QuotaAdapter::Runtime(runtime), account, items),
-                );
+            let push = |account, _items| {
+                super::watch::changed(window.app_handle(), super::watch::Hint::Limits(account));
             };
             sessions
                 .run_prepared(
@@ -271,7 +263,11 @@ pub(crate) async fn send_chat(
                 )
                 .await
         }
+    };
+    if matches!(result, Err(Fault::SignedOut | Fault::Stale)) {
+        super::watch::changed(window.app_handle(), super::watch::Hint::Reset(runtime));
     }
+    result
 }
 
 #[tauri::command]

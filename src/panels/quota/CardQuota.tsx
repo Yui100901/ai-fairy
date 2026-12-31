@@ -1,6 +1,5 @@
 import { sourceNames, type SourceId, type QuotaItem } from '../../quota/api'
-import { amount, rows } from '../../quota/format'
-import { identity } from '../../quota/ledger'
+import { amount, identity, rows } from '../../quota/format'
 import { fresh, type View } from '../../quota/monitor'
 
 export interface CardBalance {
