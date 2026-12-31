@@ -370,10 +370,10 @@ async fn send_chat(
     window: WebviewWindow,
     request: bridge::ChatInput,
     text: String,
-    stream: Channel<String>,
+    stream: Channel<Vec<String>>,
     preview_id: Option<String>,
     omit_memory: Option<bool>,
-) -> Result<(), Fault> {
+) -> Result<bridge::Delivery, Fault> {
     settings(&window).map_err(|_| Fault::Restricted)?;
     if request.request.target.direct.is_none() || request.request.target.runtime.is_some() {
         return Err(Fault::Restricted);

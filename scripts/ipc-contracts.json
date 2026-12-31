@@ -151,7 +151,7 @@
     "output": "复核后原子发布成功，目标存在时报错"
   },
   "metric_devices": {
-    "bounds": "小屋按需列出每项至多 64 个设备，与卷枚举共用单并发",
+    "bounds": "小屋按需列出每项至多 64 个设备，与卷枚举和授权复核共用单并发",
     "caller": "小屋",
     "cancel": "1.5 秒超时，系统调用返回前保留许可",
     "client": "src/metrics/client.ts",
@@ -413,10 +413,24 @@
     ],
     "output": "原生解析后的播放计划、资源编号和命中区域"
   },
+  "send_chat": {
+    "bounds": "每个请求一条流，首字立即交付，其余为 16 ms、8 KiB、1024 帧先到者。单个大帧独立交付，回复最多 256 KiB",
+    "caller": "主窗口或具备聊天能力的独立版设置窗口，独立版仅直连",
+    "cancel": "取消、撤权和切换绑定丢弃待发批次，终态最多等待通道 2 秒",
+    "client": "src/panels/chat/bridge.ts",
+    "input": [
+      "omitMemory",
+      "previewId",
+      "request",
+      "stream",
+      "text"
+    ],
+    "output": "有序字符串数组通道，动作帧逐个解析。结束返回批次数 batches 和可空的 fault"
+  },
   "set_metric_permissions": {
-    "bounds": "校验上次修订，单个写者，不排队",
+    "bounds": "新增或更换扩展授权共用单个枚举许可，写锁内复核修订，单写者不排队",
     "caller": "小屋",
-    "cancel": "受理后原子提交，旧修订重读",
+    "cancel": "枚举 1.5 秒超时，丢弃迟到结果，撤权跳过枚举。复核后原子提交，旧修订重读",
     "client": "src/metrics/client.ts",
     "input": [
       "permissions"

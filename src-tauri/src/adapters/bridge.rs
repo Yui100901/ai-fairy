@@ -137,14 +137,34 @@ pub(crate) struct ChatInput {
     pub sentiment: Option<crate::core::chat::sentiment::Confirmation>,
 }
 
+// Channel payloads can arrive after the invoke promise (e.g. a large
+// response fetched asynchronously). Tell the client how many to drain.
+#[derive(serde::Serialize)]
+pub(crate) struct Delivery {
+    batches: usize,
+    fault: Option<Fault>,
+}
+
+fn delivery(batches: usize, result: Result<(), Fault>) -> Result<Delivery, Fault> {
+    match result {
+        Err(fault @ (Fault::Cancelled | Fault::Stale | Fault::SignedOut | Fault::Restricted)) => {
+            Err(fault)
+        }
+        _ => Ok(Delivery {
+            batches,
+            fault: result.err(),
+        }),
+    }
+}
+
 pub(crate) async fn send_direct(
     window: WebviewWindow,
     input: ChatInput,
     text: String,
-    stream: Channel<String>,
+    stream: Channel<Vec<String>>,
     preview_id: Option<String>,
     omit_memory: Option<bool>,
-) -> Result<(), Fault> {
+) -> Result<Delivery, Fault> {
     let ChatInput {
         request,
         reply_actions,
@@ -176,7 +196,12 @@ pub(crate) async fn send_direct(
         Some(approved) => approved.current(&profiles, t),
         None => profiles.matches_chat_target(t),
     };
-    let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
+    let mut batches = 0;
+    let emit = |frames| {
+        stream.send(frames).map_err(|_| Fault::Disconnected)?;
+        batches += 1;
+        Ok(())
+    };
 
     // Check the exact snapshot before sending starts. The later
     // chat.thinking event belongs to this request and must not invalidate it.
@@ -235,9 +260,10 @@ pub(crate) async fn send_direct(
         .await
         .map_err(|_| Fault::Failed)?
     };
-    sessions
+    let result = sessions
         .run_prepared(request, text, prepare, current, emit)
-        .await
+        .await;
+    delivery(batches, result)
 }
 
 #[tauri::command]
@@ -246,10 +272,10 @@ pub(crate) async fn send_chat(
     processes: State<'_, Processes>,
     request: ChatInput,
     text: String,
-    stream: Channel<String>,
+    stream: Channel<Vec<String>>,
     preview_id: Option<String>,
     omit_memory: Option<bool>,
-) -> Result<(), Fault> {
+) -> Result<Delivery, Fault> {
     main_only(window.label())?;
     if request.request.target.direct.is_some() {
         return send_direct(window, request, text, stream, preview_id, omit_memory).await;
@@ -261,7 +287,12 @@ pub(crate) async fn send_chat(
     let profiles = window.state::<Profiles>();
     let sessions = window.state::<Sessions>();
     let current = |t: &Target| profiles.matches_chat_target(t);
-    let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
+    let mut batches = 0;
+    let emit = |frames| {
+        stream.send(frames).map_err(|_| Fault::Disconnected)?;
+        batches += 1;
+        Ok(())
+    };
 
     let runtime = request.target.runtime.ok_or(Fault::Unsupported)?;
     // Register the cancellable lease before the first async CLI operation.
@@ -311,7 +342,7 @@ pub(crate) async fn send_chat(
     if matches!(result, Err(Fault::SignedOut | Fault::Stale)) {
         super::watch::changed(window.app_handle(), super::watch::Hint::Reset(runtime));
     }
-    result
+    delivery(batches, result)
 }
 
 #[tauri::command]

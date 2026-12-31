@@ -24,7 +24,7 @@ beforeEach(() => {
     close(this: HTMLDialogElement) { this.open = false },
   })
 })
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.useRealTimers() })
 
 function mount(authorized = true) {
   const snapshot = defaults()
@@ -89,6 +89,7 @@ it('never sends on denial, consent, or while the saved authorization is still pe
 })
 
 it('keeps two authorized same-runtime directs isolated despite tab changes and official login refreshes', async () => {
+  vi.useFakeTimers()
   const { props, requests, rerender, api } = mount()
   send('白')
   write('白草稿')
@@ -107,7 +108,11 @@ it('keeps two authorized same-runtime directs isolated despite tab changes and o
   const white = screen.getByRole('button', { name: /小白/ })
   const star = screen.getByRole('button', { name: /星星/ })
   for (let i = 0; i < 20; i++) {
-    act(() => { a.delta('A' + i); b.delta('B' + i) })
+    act(() => {
+      a.delta('A' + i)
+      b.delta('B' + i)
+      vi.advanceTimersByTime(16)
+    })
     const first = i % 2 === 0
     fireEvent.click(first ? white : star)
     expect(input().value).toBe(first ? '白草稿' : '星草稿')
@@ -354,4 +359,31 @@ it('keeps omitted history and summary consent independent',async()=>{
   click('仅本轮授权并发送')
   expect(requests[1]!.request).toMatchObject({omitMemory:true,sentiment:{confirmed:true}})
   expect(requests[1]!.request.previewId).toBeUndefined()
+})
+
+it('keeps staged envelopes separate and fails a sequence gap before any further frame can play', async () => {
+  const { requests, props, rerender, api } = mount()
+  const settings = { ...props.modelSettings, solo: true }
+  rerender(<ChatPanel {...props} modelSettings={settings} replyCatalog={builtinSnapshot({ actionId: 'core:happy' })} />)
+  fireEvent.click(screen.getByText(/回复动作 · 关闭/))
+  fireEvent.click(screen.getByLabelText(/允许这只精灵/))
+  await act(async () => fireEvent.click(screen.getByLabelText('开心')))
+  send('开始')
+  const { delta, resolve, request } = requests[0]!
+  const frame = (seq: number, text: string, anchors: number[][] = []) => JSON.stringify({ seq, text, anchors })
+  act(() => {
+    for (const f of [frame(1, '🌙'), frame(2, '', [[2, 0]]), frame(2, '', [[2, 0]]), frame(3, '明')]) delta(f)
+  })
+  expect(transcript()).toContain('🌙')
+  expect(screen.getByLabelText('回复动作')).toBeTruthy()
+  await act(async () => {
+    delta(frame(5, '断序'))
+    delta(frame(4, '迟到'))
+    resolve()
+  })
+  expect(api.cancel).toHaveBeenCalledExactlyOnceWith(request)
+  expect(transcript()).toContain('🌙明')
+  expect(transcript()).not.toMatch(/断序|迟到|anchors/)
+  expect(screen.queryByLabelText('回复动作')).toBeNull()
+  expect(transcript()).toContain('服务返回格式错误')
 })

@@ -1,5 +1,6 @@
 //! Request ownership is local. Never use the selected tab or the runtime alone
 //! to route a delta. Each turn owns one disposable connection and one lease.
+mod batch;
 pub mod sentiment;
 pub mod work;
 use serde::{Deserialize, Serialize};
@@ -482,8 +483,14 @@ impl Sessions {
         current: impl Fn(&Target) -> bool + Send + Sync,
         emit: impl Fn(String) -> Result<(), Fault> + Send + Sync,
     ) -> Result<(), Fault> {
-        self.run_prepared(request, text, std::future::ready(Ok(driver)), current, emit)
-            .await
+        self.run_prepared(
+            request,
+            text,
+            std::future::ready(Ok(driver)),
+            current,
+            |frames| frames.into_iter().try_for_each(&emit),
+        )
+        .await
     }
 
     // Register before discovery or reading from a system keyring. Dropping
@@ -494,7 +501,7 @@ impl Sessions {
         text: String,
         prepare: impl Future<Output = Result<D, Fault>> + Send,
         current: impl Fn(&Target) -> bool + Send + Sync,
-        emit: impl Fn(String) -> Result<(), Fault> + Send + Sync,
+        mut emit: impl FnMut(Vec<String>) -> Result<(), Fault> + Send,
     ) -> Result<(), Fault> {
         if text.trim().is_empty() || text.chars().count() > 8000 {
             return Err(Fault::Invalid);
@@ -514,7 +521,9 @@ impl Sessions {
             HANDSHAKE
         };
         let mut answer = String::new();
-        let result = tokio::select! {
+        let mut batch = batch::Batch::default();
+        let mut dispatch = |frames| turn.deliver(|| emit(frames));
+        let mut result = tokio::select! {
             biased;
             _ = &mut cancelled => Err(Fault::Cancelled),
             result = async {
@@ -525,7 +534,22 @@ impl Sessions {
                 turn.deliver(|| Ok(()))?;
                 timeout(submission,driver.submit(&turn.history,&text)).await.map_err(|_|Fault::Timeout)??;
                 loop {
-                    let event = timeout(SILENCE,driver.next()).await.map_err(|_|Fault::Timeout)??;
+                    // A flush must never drop an in-progress protocol read or
+                    // restart its silence budget. Wait outside the registry.
+                    let read = timeout(SILENCE, driver.next());
+                    tokio::pin!(read);
+                    let event = match batch.deadline {
+                        None => read.await,
+                        Some(at) => tokio::select! {
+                            biased;
+                            _ = tokio::time::sleep_until(at) => {
+                                check()?;
+                                batch.flush(&mut dispatch)?;
+                                read.await
+                            }
+                            event = &mut read => event,
+                        },
+                    }.map_err(|_| Fault::Timeout)??;
                     check()?;
                     match event {
                         Event::Done if answer.trim().is_empty() => return Err(Fault::Invalid),
@@ -533,17 +557,29 @@ impl Sessions {
                         Event::Staged { text, frame } => {
                             if answer.len() + text.len() > 256 * 1024 { return Err(Fault::Invalid); }
                             answer.push_str(&text);
-                            turn.deliver(|| emit(frame))?;
+                            batch.push(frame, false, !text.is_empty(), &mut dispatch)?;
                         }
                         Event::Text(part) => {
                             if part.is_empty() || answer.len()+part.len()>256*1024 { return Err(Fault::Invalid); }
                             answer.push_str(&part);
-                            turn.deliver(|| emit(part))?;
+                            batch.push(part, true, true, &mut dispatch)?;
                         }
                     }
                 }
             } => result,
         };
+        // Flush before driver shutdown, command completion and phase commit.
+        // Lost authority and cancellation discard any unpublished frames.
+        if batch.deadline.is_some()
+            && !matches!(
+                result,
+                Err(Fault::Cancelled | Fault::Stale | Fault::SignedOut | Fault::Restricted)
+            )
+        {
+            result = check()
+                .and_then(|()| batch.flush(&mut dispatch))
+                .and(result);
+        }
         if result.is_err() {
             let _ = timeout(CLOSE, driver.interrupt()).await;
         }
