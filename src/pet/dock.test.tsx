@@ -234,7 +234,7 @@ it.each(['贴边驻留', '边缘探头'])('restores the free position on desktop
   expect(host.edge.mock.calls).toEqual([[{ op: 'restore', point: before }]])
   expect(invoke).not.toHaveBeenCalledWith('life_control', { action: 'home' })
   open()
-  expect(screen.queryByText('恢复自由位置')).toBeNull()
+  expect(screen.queryByRole('button', { name: '恢复自由位置' })).toBeNull()
 })
 
 it('keeps native desktop Home for a freely placed pet', async () => {

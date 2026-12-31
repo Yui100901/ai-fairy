@@ -929,7 +929,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           {host?.edge && (dock.enabled ? <>
             {dock.mode !== 'edge' && <button type="button" onClick={() => { dock.select('edge'); setPanel(undefined) }}>贴边驻留</button>}
             {dock.mode !== 'peek' && <button type="button" onClick={() => { dock.select('peek'); setPanel(undefined) }}>边缘探头</button>}
-            {dock.active && <button type="button" onClick={() => { dock.select('free'); setPanel(undefined) }}>恢复自由位置</button>}
+            {dock.active && <button type="button" aria-label="恢复自由位置"
+              onClick={() => { dock.select('free'); setPanel(undefined) }}>恢复<wbr />自由位置</button>}
           </> : <span className="fairy-pin-error">{placement.start ? '分身独立摆放时暂停贴边' : '无法可靠定位，贴边不可用'}</span>)}
           {host?.solo ? <>
             <button type="button" data-manage onClick={() => manage('settings')}>本只设置</button>
