@@ -1,8 +1,9 @@
+import { setInteraction } from './pet/interaction'
 import type { PlaceMembers } from './pet/memberPlacement'
 import { storyApi, type StoryApi } from './play/story'
 import type { EdgeRequest, EdgeReply } from './pet/dock'
 import { listRules, onCatalogChanged, type CatalogItem } from './appearance/catalog'
-import type { Flight, TossFinish, Vector } from './pet/gravity'
+import type { Flight, ReleaseGrant, TossFinish, Vector } from './pet/gravity'
 import type { SingleResolver } from './runtime/single'
 import { studioApi } from './studio/api'
 import type { StudioApi } from './studio/model'
@@ -60,7 +61,8 @@ export interface Desktop {
   show: (petId: PetId, visible: boolean) => Promise<void>
   drag: () => Promise<void>
   grip?: (anchor: Vector, revision: number) => Promise<void>
-  toss?: (velocity: Vector, revision: number, started: (flight: Flight) => void) => Promise<TossFinish>
+  releaseGrip?: (velocity: Vector, revision: number) => Promise<ReleaseGrant | undefined>
+  toss?: (grant: ReleaseGrant, revision: number, started: (flight: Flight) => void) => Promise<TossFinish>
   watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
   hideAll?: () => Promise<void>
@@ -77,9 +79,17 @@ type Stamp = { schema: 1; requestId: number; revision: number }
 type TossSignal = Stamp & ({ kind: 'start'; flight: Flight } |
   { kind: 'progress'; progress: NonNullable<Flight['progress']> })
 
-let release = 0
-async function toss(velocity: Vector, revision: number, started: (flight: Flight) => void): Promise<TossFinish> {
-  const requestId = ++release
+function validGrant(grant: ReleaseGrant | null, revision: number): grant is ReleaseGrant {
+  return !!grant && grant.schema === 1 && grant.revision === revision && typeof grant.fast === 'boolean' &&
+    Number.isInteger(grant.requestId) && grant.requestId > 0 && grant.requestId <= 0xffff_ffff
+}
+async function releaseGrip(velocity: Vector, revision: number) {
+  const grant = await setInteraction(false, undefined, { schema: 1, revision, velocity })
+  return validGrant(grant, revision) ? grant : undefined
+}
+async function toss(grant: ReleaseGrant, revision: number, started: (flight: Flight) => void): Promise<TossFinish> {
+  if (!validGrant(grant, revision)) return { status: 'cancelled' }
+  const { requestId } = grant
   const current = (msg: Stamp) => msg.schema === 1 && msg.revision === revision && msg.requestId === requestId
   let flight: Flight | undefined
   let done = false
@@ -95,7 +105,7 @@ async function toss(velocity: Vector, revision: number, started: (flight: Flight
     started(flight)
   })
   try {
-    const reply = await invoke<Stamp & TossFinish>('toss_pet', { velocity, revision, schema: 1, requestId, started: channel })
+    const reply = await invoke<Stamp & TossFinish>('toss_pet', { revision, schema: 1, requestId, started: channel })
     if (!current(reply) || (!flight && reply.status !== 'blocked')) return { status: 'cancelled' }
     return reply
   } finally { done = true }
@@ -147,7 +157,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),
   drag: () => getCurrentWindow().startDragging(),
   grip: (anchor, revision) => invoke('track_grip', { anchor, revision }),
-  toss,
+  releaseGrip, toss,
   watchMove: moved => getCurrentWindow().onMoved(moved),
   hideAll: () => invoke('hide_all_pets'),
   showAll: () => invoke('show_all_pets'),
@@ -155,7 +165,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   resize: () => invoke('resize_pet'),
   placeMembers: drag => invoke('place_members', { drag }),
   setMask: rows => invoke('set_pet_hit_map', { rows }),
-  interaction: (active, choice) => invoke('set_pet_interaction', { active, choice }),
+  interaction: async (active, choice) => { await setInteraction(active, choice) },
   follow: {
     status: () => invoke('get_follow_state'),
     watch: notify => listen('follow-changed', notify),

@@ -58,7 +58,10 @@ pub(crate) fn track_grip(
     } else {
         window.set_position(point)
     };
-    moved.map_err(|_| "无法跟随拖动".to_owned())
+    moved.map_err(|_| "无法跟随拖动".to_owned())?;
+    motion::release::confirmed(&window, revision)
+        .then_some(())
+        .ok_or_else(|| "拖动已结束".to_owned())
 }
 
 #[derive(serde::Serialize)]
@@ -129,13 +132,12 @@ impl Signals {
 #[tauri::command]
 pub(crate) async fn toss_pet(
     window: WebviewWindow,
-    velocity: [f64; 2],
     schema: u8,
     request_id: u32,
     revision: u64,
     started: Channel<Signal>,
 ) -> Result<ResultReceipt, String> {
-    if schema != 1 || request_id == 0 || !velocity.iter().all(|x| x.is_finite()) {
+    if schema != 1 || request_id == 0 {
         return Err("抛掷参数或版本无效".into());
     }
     let stamp = Stamp {
@@ -147,15 +149,11 @@ pub(crate) async fn toss_pet(
         stamp,
         sender: started,
     };
-    let finish = release(window, velocity, signals).await?;
+    let finish = release(window, signals).await?;
     Ok(ResultReceipt { stamp, finish })
 }
 
-async fn release(
-    window: WebviewWindow,
-    velocity: [f64; 2],
-    started: Signals,
-) -> Result<Finish, String> {
+async fn release(window: WebviewWindow, started: Signals) -> Result<Finish, String> {
     let app = window.app_handle();
     let Stamp {
         request_id,
@@ -163,6 +161,7 @@ async fn release(
         ..
     } = started.stamp;
     let mut original = None;
+    let mut measured = None;
     let mut strategy = None;
     let (ticket, release) = loop {
         let gate = window.state::<tauri::async_runtime::Mutex<()>>();
@@ -178,6 +177,14 @@ async fn release(
                 .social_identity(owner)
                 .ok_or("精灵已失效")?;
             let g = geometry(&window, false).ok_or("桌面无法定位")?;
+            // A declined relay may reuse the exact release once in this
+            // command. No second invocation can spend the same grant.
+            let Some(velocity) =
+                measured.or_else(|| motion::release::consume(&window, request_id, revision))
+            else {
+                return Ok(Finish::Cancelled);
+            };
+            measured = Some(velocity);
             // An explicit leave must fall past the old contact, even when
             // the release is still within the gentle placement radius.
             let terrain = cfg!(windows)
@@ -224,17 +231,14 @@ async fn release(
                     },
                 )
             };
-            if original.is_some_and(|point| {
-                point != g.origin || !motion::wall::current(&window, request_id)
-            }) {
+            if original.is_some_and(|point| point != g.origin)
+                || !motion::release::current(&window, request_id)
+            {
                 return Ok(Finish::Cancelled);
             }
             let reservation = if original.is_some() {
                 None
             } else {
-                if !motion::wall::accept(&window, request_id) {
-                    return Ok(Finish::Cancelled);
-                }
                 original = Some(g.origin);
                 super::super::relay::reserve(app, &member, launch, started.clone())
             };

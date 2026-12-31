@@ -1,6 +1,6 @@
 //! A settled wall belongs to the current native opening. Piggyback shape
 //! checks and proximity deltas on life_sample, never a per-pet timer.
-use super::{Outcome, Receipt, State, Track};
+use super::{Outcome, Receipt, State};
 use crate::desktop::edge;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -47,36 +47,6 @@ fn delta(watch: Option<Watch>, rest: Option<&Rest>) -> Option<Update> {
         request_id: watch.request_id,
         near,
     })
-}
-
-impl Track {
-    fn accept(&mut self, request_id: u32) -> bool {
-        if request_id == 0 || request_id <= self.release || self.control.is_some() || self.running()
-        {
-            return false;
-        }
-        self.release = request_id;
-        true
-    }
-}
-
-pub(in crate::desktop) fn accept(view: &WebviewWindow, request_id: u32) -> bool {
-    view.state::<State>()
-        .0
-        .lock()
-        .unwrap()
-        .entry(view.label().to_owned())
-        .or_default()
-        .accept(request_id)
-}
-
-pub(in crate::desktop) fn current(view: &WebviewWindow, request_id: u32) -> bool {
-    view.state::<State>()
-        .0
-        .lock()
-        .unwrap()
-        .get(view.label())
-        .is_some_and(|track| track.release == request_id)
 }
 
 pub(in crate::desktop) fn settle(
@@ -152,12 +122,8 @@ pub(in crate::desktop) fn sample(
 mod tests {
     use super::*;
     #[test]
-    fn release_cannot_replay_and_only_an_applied_move_forgets_the_rest() {
-        let mut track = Track::default();
-        assert!(!track.accept(0));
-        assert!(track.accept(7));
-        assert!(!track.accept(7));
-        assert!(!track.accept(6));
+    fn proximity_is_incremental_and_only_an_applied_move_forgets_the_rest() {
+        let mut track = super::super::Track::default();
         let at = Placement {
             revision: 2,
             screen: "left".into(),

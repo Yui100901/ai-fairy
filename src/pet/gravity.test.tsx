@@ -41,11 +41,11 @@ function sample(timeStamp: number, screenX: number, screenY = 0) {
   return { timeStamp, screenX, screenY }
 }
 
-it('limits velocity, forgets old samples and distinguishes stale motion from a quiet hold', () => {
+it('reports raw pointer velocity, forgets old samples and distinguishes stale motion from a quiet hold', () => {
   const samples = [sample(20, -500), sample(200, 100)]
-  expect(velocity(samples, sample(250, 101))).toEqual([0, 0])
+  expect(velocity(samples, sample(250, 101))).toEqual([20, 0])
   expect(velocity(samples, sample(250, 160, -10))).toEqual([1200, -200])
-  expect(velocity(samples, sample(250, -450))?.[0]).toBeCloseTo(-1800)
+  expect(velocity(samples, sample(250, -450))?.[0]).toBeCloseTo(-11000)
   expect(velocity(samples, sample(205, 150))).toBeUndefined()
   expect(velocity(samples, sample(199, 100))).toBeUndefined()
   expect(velocity(samples, sample(500, 100))).toEqual([0, 0])
@@ -59,9 +59,11 @@ function pointer(type: string, timeStamp: number, changes: Partial<PointerEventI
   return e
 }
 
+const grant = (revision: number, fast = true) => ({ schema: 1 as const, requestId: 7, revision, fast })
 async function start() {
   const host = {
     interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    releaseGrip: vi.fn(async (_speed, revision) => grant(revision)),
     drag: vi.fn(), watch: vi.fn(), show: vi.fn(), list: vi.fn(),
   } satisfies Desktop
   const done = vi.fn()
@@ -81,8 +83,9 @@ it('waits for the captured primary pointer, drops the native lock, then emits ju
   window.dispatchEvent(pointer('pointerup', 60, { screenX: 60 }))
   window.dispatchEvent(pointer('pointerup', 61, { screenX: 80 }))
   await vi.advanceTimersByTimeAsync(0)
-  expect(host.interaction.mock.calls).toEqual([[true], [false]])
-  expect(done.mock.calls).toEqual([[true, true, [1100, 0]]])
+  expect(host.interaction.mock.calls).toEqual([[true]])
+  expect(host.releaseGrip.mock.calls).toEqual([[[1100, 0], 42]])
+  expect(done.mock.calls).toEqual([[true, true, grant(42)]])
   expect(host.drag).not.toHaveBeenCalled()
 })
 
@@ -105,7 +108,7 @@ it.each(['land', 'cancel', 'retire', 'supersede', 'timeout'])('only the last con
   const launch = () => hook.result.current.launch((_v, _r, started) => {
     started(flight)
     return new Promise(resolve => { finish = resolve })
-  }, [1000, 0], 1, land)
+  }, grant(1), 1, land)
   act(launch)
   act(() => vi.advanceTimersByTime(140))
   expect(hook.result.current.frame?.action).toBe('moving') // A predicted impact is not confirmation.
@@ -134,6 +137,7 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   const host: Desktop = {
     list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
     interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    releaseGrip: async (_speed, revision) => grant(revision, !['gentle', 'edge'].includes(mode)),
     toss: vi.fn(async (_v, _revision, started) => { started(flight); return { status: 'landed' as const } }),
   }
   if (mode === 'solo' || mode === 'group') {
@@ -167,7 +171,7 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   expect(placement).toHaveBeenLastCalledWith(false)
   expect(evade).toHaveBeenCalledTimes(mode === 'long' ? 1 : 0)
   if (host.toss) expect(host.toss).toHaveBeenCalledTimes(['quick', 'gentle', 'fast edge', 'peek edge', 'stop edge'].includes(mode) ? 1 : 0)
-  if (mode === 'gentle') expect(host.toss).toHaveBeenCalledWith([0, 0], expect.any(Number), expect.any(Function))
+  if (mode === 'gentle') expect(host.toss).toHaveBeenCalledWith(expect.objectContaining({ fast: false }), expect.any(Number), expect.any(Function))
   if (mode === 'edge' || mode === 'peek edge') expect(screen.getByRole('main').dataset.peek).toBe('left')
   if (mode === 'peek edge' || mode === 'stop edge') {
     expect(screen.queryByText('晕乎乎的…')).toBeNull()
@@ -182,7 +186,7 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
 it('uses the recent direction after a turn, and forgets speed after settling or jitter', () => {
   expect(velocity([sample(0, 0), sample(60, 100)], sample(100, 52, 16))).toEqual([-1200, 400])
   expect(velocity([sample(0, 0), sample(35, 100)], sample(95, 101))).toEqual([0, 0])
-  expect(velocity([sample(0, 30), sample(48, 31)], sample(50, 29))).toEqual([0, 0])
+  expect(velocity([sample(0, 30), sample(48, 31)], sample(50, 29))).toEqual([-20, 0])
 })
 
 it('uses confirmed flight progress, suppresses stale collisions and keeps one round through landing', async () => {
@@ -193,7 +197,7 @@ it('uses confirmed flight progress, suppresses stale collisions and keeps one ro
   act(() => hook.result.current.launch((_v, _r, onFrame) => {
     update = onFrame
     return new Promise(resolve => { finish = resolve })
-  }, [0, -950], 9, land))
+  }, grant(9), 9, land))
   const emit = (step: number, falling: boolean, hits: number) => {
     act(() => update({ ...flight, progress: { step, falling, hits } }))
   }
@@ -232,6 +236,7 @@ it.each(['soft', 'hard', 'grab', 'seat'] as const)('renders the selected pack on
     list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(),
     profiles: { visual: async () => visual, list: vi.fn(), watch: async () => () => {}, update: vi.fn(), recover: vi.fn() },
     interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    releaseGrip: async (_speed, revision) => grant(revision),
     toss: async (_v, _revision, started) => {
       started({ ...flight, hard: mode === 'hard', progress: { falling: true, hits: 0, step: 1 } })
       return new Promise(resolve => { window.setTimeout(() => resolve({ status: 'landed' }), 150) })
@@ -314,7 +319,7 @@ it.each(['entered', 'stopped', 'caught', 'cancelled', 'blocked', 'landed'] as co
     await act(async () => hook.result.current.launch(async (_v, _r, start) => {
       if (status !== 'blocked') start(flight)
       return result
-    }, [-1000, 600], 1, land, settle))
+    }, grant(1), 1, land, settle))
     expect(hook.result.current.frame).toBeUndefined()
     expect(land).toHaveBeenCalledTimes(status === 'landed' ? 1 : 0)
     expect(settle.mock.calls).toEqual(['entered', 'stopped', 'blocked'].includes(status) ? [[result]] : [])
@@ -333,7 +338,7 @@ it('ignores a late side receipt after re-grab or a size change', async () => {
     act(() => hook.result.current.launch((_v, _r, start) => {
       start(flight)
       return new Promise(resolve => { finish = () => resolve({ status: 'stopped', right: true }) })
-    }, [1600, 0], 1, land, settle))
+    }, grant(1), 1, land, settle))
     if (mode === 'resize') hook.rerender('two')
     else act(hook.result.current.stop)
     await act(async () => finish())

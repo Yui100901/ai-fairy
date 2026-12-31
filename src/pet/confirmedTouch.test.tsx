@@ -56,6 +56,7 @@ const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAs
 const mouse = { pointerType: 'mouse', pointerId: 7, button: 0, isPrimary: true, clientX: 32, clientY: 32, screenX: 120 }
 function surface(member = 0, toss?: import('../desktop').Desktop['toss']) {
   const host = {
+    releaseGrip: async () => ({ schema: 1 as const, requestId: 1, revision: visual.revision, fast: true }),
     toss, list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
     openChat: vi.fn(async () => {}), grip: vi.fn(async () => {}), interaction: vi.fn(async () => {}),
   }

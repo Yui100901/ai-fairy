@@ -311,6 +311,7 @@ impl Performance {
             }
             for &label in &labels {
                 let track = tracks.entry(label.to_owned()).or_default();
+                track.pending = None;
                 track.wall = None;
                 track.temporary = true;
                 track.issued = None;

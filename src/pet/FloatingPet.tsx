@@ -27,7 +27,7 @@ import { useAffection } from './affection'
 import { useCaress } from './caress'
 import { beginDrag } from './drag'
 import { useMemberPlacement } from './memberPlacement'
-import { beginGrip, useFlight, type Grip, type Vector } from './gravity'
+import { beginGrip, useFlight, type Grip, type ReleaseGrant } from './gravity'
 import { useDock, usePeek } from './dock'
 import { useEdgeStage, usePeekOffset } from './interactionPhase'
 import { useInteractionReceipt } from './interactionReceipt'
@@ -241,11 +241,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     blocked: story.active || flying || dock.active || life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
-  const gravity = !!(life.gravity && attention.motion && !grouped && host?.grip && host.toss && host.interaction)
+  const gravity = !!(life.gravity && attention.motion && !grouped && host?.grip && host.releaseGrip && host.toss && host.interaction)
   const canLift = !!(life.prefs?.liftMotion && motionAllowed && attention.motion && !grouped &&
     !host?.solo && !compatible && !hidden && !recording && !failed && !error && !life.quiet)
   useLayoutEffect(() => { if (!canLift) lift.clear() }, [canLift])
-  const capture = !!((gravity || life.perch || canLift) && attention.motion && !grouped && host?.grip && host.interaction &&
+  const capture = !!((gravity || life.perch || canLift) && attention.motion && !grouped && host?.grip && host.releaseGrip && host.interaction &&
     !menu && !hidden && !error && !failed && !recording)
   const authorized = gravity && capture
   useLayoutEffect(() => {
@@ -381,10 +381,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   const lastLoss = useRef<number>(undefined)
   useLayoutEffect(() => {
-    if (life.lost === undefined || lastLoss.current === life.lost) return
-    lastLoss.current = life.lost
+    if (life.lost === undefined || lastLoss.current === life.lost.requestId) return
+    lastLoss.current = life.lost.requestId
     if (authorized && !origin.current && !dragging.current && !dock.active && host?.toss) {
-      flight.launch(host.toss, [0, 0], visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, 0, mapped))
+      flight.launch(host.toss, life.lost, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, 0, mapped))
     }
   }, [life.lost, authorized, dock.active, host, flight.launch, visual.revision, play, mapped])
 
@@ -491,10 +491,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     play('drag')
     life.placement(!!grip && !fromMenu)
     const escape = pointerId === undefined || fromMenu ? undefined : attention.escape
-    const finish = async (ok: boolean, confirmed: boolean, velocity?: Vector) => {
+    const finish = async (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => {
       life.placement(false)
       const owner = dragging.current
-      const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !velocity?.some(Boolean) &&
+      const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !grant?.fast &&
         !life.prefs?.fixed && !life.prefs?.paused && await dock.tryDock()
       if (dragging.current !== owner) return
       dragging.current = undefined
@@ -510,8 +510,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       else lift.clear()
       if (!grip || !gravity) return play(ok && (grip ? confirmed : !gravity || confirmed) ? 'land' : 'idle', undefined, member)
       play('idle')
-      if (ok && confirmed && velocity && host.toss) {
-        flight.launch(host.toss, velocity, visual.revision,
+      if (ok && confirmed && grant && host.toss) {
+        flight.launch(host.toss, grant, visual.revision,
           hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped), end => {
             if (end.status === 'entered') dock.enter(end.edge, end.requestId)
           })

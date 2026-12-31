@@ -62,6 +62,8 @@ pub(crate) struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     support: Option<terrain::Support>,
     fall: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drop: Option<motion::release::Grant>,
     beat: bool,
 }
 
@@ -495,6 +497,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             target: None,
             support: None,
             fall: false,
+            drop: None,
             beat: false,
         });
     };
@@ -799,6 +802,11 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     } else {
         None
     };
+    let drop_grant = if fall {
+        motion::release::prepare(&window, revision, [0., 0.])
+    } else {
+        None
+    };
     let mut s = life.lock().unwrap();
     let cue = s.engine.cue(&member);
     // The native work above can include route and storage checks. Stamp the
@@ -828,6 +836,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         target,
         support,
         fall,
+        drop: drop_grant,
         beat,
         cue,
         pointer: g.pointer,

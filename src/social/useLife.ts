@@ -1,9 +1,11 @@
+import { setInteraction } from '../pet/interaction'
 import { contentBounds } from '../appearance/atomic'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { interactionId } from '../appearance/interactions'
 import type { Visual } from '../profiles/model'
+import type { ReleaseGrant } from '../pet/gravity'
 import type { WallUpdate, WallWatch } from '../pet/dock'
 import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
@@ -19,13 +21,13 @@ type Reply = ClockedCue & {
   support?: Support
   target?: Edge | 'none'
   baseline?: number
-  fall?: boolean; beat?: boolean; walking: boolean; pointer: [number, number] | null
+  fall?: boolean; drop?: ReleaseGrant; beat?: boolean; walking: boolean; pointer: [number, number] | null
   ledge?: { anchor?: number; walk?: boolean; climb: boolean; side: 'left' | 'right' | null }
 }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix' | { regrab: { revision: number } }
 const evade = async (reason: 'flee' | 'escape') => {
-  if (reason === 'escape') await invoke('set_pet_interaction', { active: false })
+  if (reason === 'escape') await setInteraction(false)
   await invoke<void>('evade', { reason })
 }
 const control = (action: Action) => invoke<void>('life_control', { action })
@@ -379,6 +381,6 @@ export function useLife({ settings, wall, pinSummary, sleepTurn, sleepBlocked, e
     target: perch && busy && placing.current ? reply?.target : undefined,
     tryingHang: !!support && tryingHang, perchNote: support && perchNote,
     baseline: (support && !reply?.ledge) || ledge || quota === 'seat' ? reply?.baseline : undefined,
-    assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking || goodnight)), head, attention, prefs, control,
+    assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.drop : undefined, reserved: !!(active && (reply.cue || reply.walking || goodnight)), head, attention, prefs, control,
     watch, affection, paused: !!settings && !on, reduced: !!settings?.reduced, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

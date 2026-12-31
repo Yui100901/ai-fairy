@@ -6,6 +6,7 @@ import type { Action } from '../appearance/actions'
 import { interactionFor } from '../appearance/interactions'
 
 export type Vector = [number, number]
+export type ReleaseGrant = { schema: 1; requestId: number; revision: number; fast: boolean }
 type SideFinish = { status: 'entered'; requestId: number; edge: EdgeReply }
   | { status: 'stopped'; right: boolean; reason?: string | null }
   | { status: 'blocked' }
@@ -47,17 +48,14 @@ export function velocity(samples: Sample[], end: Sample): Vector | undefined {
   if (dt < .008) return
   const x = (end.screenX - start.screenX) / dt
   const y = (end.screenY - start.screenY) / dt
-  const speed = Math.hypot(x, y)
-  if (!Number.isFinite(speed)) return
-  if (speed < 650) return [0, 0]
-  const limit = Math.max(1, speed / 1800)
-  return [x / limit, y / limit]
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return
+  return [x, y]
 }
 
 // Keep pointer capture in the webview only on capable hosts. OS title-bar
 // dragging may swallow pointerup, so it never enters this path.
 export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: number,
-  done: (ok: boolean, confirmed: boolean, velocity?: Vector) => void, attempt?: () => void, precise?: () => void) {
+  done: (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => void, attempt?: () => void, precise?: () => void) {
   const samples: Sample[] = [first]
   const scale = window.devicePixelRatio
   let active = true
@@ -70,10 +68,11 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   const long = attempt && window.setTimeout(attempt, 1200)
   const limit = window.setTimeout(abort, 30_000)
   const listeners = new AbortController()
-  function unlock() {
+  async function unlock(speed?: Vector) {
     if (unlocked) return
     unlocked = true
-    return host.interaction?.(false)
+    if (speed && placed && host.releaseGrip) return host.releaseGrip(speed, revision)
+    await host.interaction?.(false)
   }
   function cancel() {
     if (!active) return
@@ -81,7 +80,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     window.clearTimeout(limit)
     window.clearTimeout(long)
     listeners.abort()
-    void unlock()?.catch(() => {})
+    void unlock().catch(() => {})
   }
   function abort() {
     if (!active) return
@@ -126,10 +125,10 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     listeners.abort()
     window.clearTimeout(long)
     const speed = forced || e.shiftKey || scale !== window.devicePixelRatio ? undefined : velocity(samples, e)
-    void pending.then(unlock).then(() => {
+    void pending.then(() => unlock(speed)).then(grant => {
       if (!active) return
       cancel()
-      done(placed, placed && !!speed, speed)
+      done(placed, placed && !!grant, grant)
     }).catch(abort)
   }
   const { signal } = listeners
@@ -165,12 +164,12 @@ export function useFlight(identity: string) {
     explain('')
   }, [])
   useLayoutEffect(() => stop, [identity, stop])
-  function launch(toss: NonNullable<Desktop['toss']>, speed: Vector, revision: number, land: (hard: boolean) => void,
+  function launch(toss: NonNullable<Desktop['toss']>, grant: ReleaseGrant, revision: number, land: (hard: boolean) => void,
     settle?: (end: SideFinish) => void) {
     stop()
     const round = token.current
     let received: Flight | undefined
-    const drop = !speed.some(Boolean)
+    const drop = !grant.fast
     set({ action: 'dragging', message: drop ? '轻轻放下' : '起飞啦！', round })
     const waiting = window.setTimeout(stop, 5000)
     timers.current.push(waiting)
@@ -185,7 +184,7 @@ export function useFlight(identity: string) {
       }, interactionFor('collision')!.durationMs)
       timers.current.push(collision)
     }
-    void toss(speed, revision, flight => {
+    void toss(grant, revision, flight => {
       if (token.current !== round) return
       const next = flight.progress
       if (received && (!next || !received.progress || next.step <= received.progress.step)) return

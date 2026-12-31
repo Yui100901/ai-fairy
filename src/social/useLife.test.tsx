@@ -346,11 +346,11 @@ it('samples a gravity-only pet without social mode and retains the body across a
 })
 
 it('emits the single loss of support even when all other presentation fields are unchanged', async () => {
-  const result = vi.fn().mockReturnValueOnce(empty).mockReturnValueOnce({ ...empty, fall: true, now: 123 }).mockReturnValue(empty)
+  const result = vi.fn().mockReturnValueOnce(empty).mockReturnValueOnce({ ...empty, fall: true, now: 123, drop: { schema: 1, requestId: 9, revision: visual.revision, fast: false } }).mockReturnValue(empty)
   const hook = await mount(() => ({ ...mine, social: false, prefs: { ...standard, gravity: true, perch: true } }), result)
   expect(hook.result.current.lost).toBeUndefined()
   await nextPoll()
-  expect(hook.result.current.lost).toBe(123)
+  expect(hook.result.current.lost).toMatchObject({ requestId: 9, fast: false })
   await nextPoll()
   expect(hook.result.current.lost).toBeUndefined()
 })
@@ -498,11 +498,11 @@ it.each(['top', 'bottom'])('walks only on an acknowledged %s support, holding th
   await nextPoll()
   expect(hook.samples().at(-1).perchAction).toBe('stop')
   expect(hook.result.current.ledge).toBeUndefined()
-  answer.mockReturnValue({ ...empty, fall: true })
+  answer.mockReturnValue({ ...empty, fall: true, drop: { schema: 1, requestId: 10, revision: visual.revision, fast: false } })
   await nextPoll()
   expect(hook.result.current.support).toBeUndefined()
   expect(hook.result.current.stride).toBeUndefined()
-  expect(hook.result.current.lost).toBe(0)
+  expect(hook.result.current.lost).toMatchObject({ requestId: 10, fast: false })
 })
 
 it('distinguishes automatic reversal from a jump and a blocked endpoint under the same clock', async () => {
