@@ -1,8 +1,9 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { PsychologyModule } from './config'
 import type { Visual } from '../profiles/model'
-import { initialState, project, receive, receipt, sourceFor, type MindState, type MindEvent,
-  type EventKind, type Decision, type ReceiveOptions, type Trace } from './engine'
+import { initialState, memoryFor, type Recent, project, receive, receipt, sourceFor, type MindState, type MindEvent,
+  type Activity, type EventKind, type Decision, type ReceiveOptions, type Trace } from './engine'
 import { readPsychology, myPsychology, type Snapshot } from './repository'
 import { resolvePsychology } from './resolve'
 
@@ -14,6 +15,7 @@ export interface NativeTrace {
 }
 export interface MindSnapshot {
   now:number; revision:number; version:number; state:MindState|null; traces:NativeTrace[]
+  transitions?: {at:number; activity:Activity}[]
 }
 export type LiveMind=NonNullable<ReturnType<typeof resolvePsychology>> & {
   now:number; state:MindState; snapshot:Snapshot
@@ -24,6 +26,36 @@ export async function readMindState(id:string):Promise<MindSnapshot> {
 export async function clearTraces(id:string) {
   if(isTauri()) await invoke('clear_psychology_traces',{id})
 }
+// Demand is integrated over the host's monotonic activity intervals. Reads
+// have no side effects. A cancelled or expired nap can only earn its actual
+// active time, with no additional lump sum on completion.
+export function projectRuntime(runtime:MindSnapshot, module:PsychologyModule, id:string) {
+  const {now,transitions=[]} = runtime
+  let state = runtime.state ?? initialState(module,id,transitions[0]?.at ?? now,runtime.revision)
+  let activity: Activity = transitions.length ? 'offline' : 'awake'
+  const rest = module.needs?.rest
+  function advance(to:number) {
+    if (to <= state.at) return
+    if (activity === 'awake' && rest?.enabled !== false && rest?.recoveryPerMinute) {
+      const nap = state.history.find(row => row.status === 'playing' &&
+        row.expires > state.at && rest.intents?.includes(row.intentId))
+      if (nap) state = project(state,module,Math.min(to,nap.expires),'sleep')
+    }
+    state = project(state,module,to,activity)
+  }
+  for (const change of transitions) {
+    if (change.at > now) break
+    advance(change.at)
+    activity = change.activity
+  }
+  advance(now)
+  return state
+}
+
+export function reportActivity(visualRevision:number, revision:number, activity:Activity) {
+  return invoke<void>('psychology_activity',{visualRevision,revision,activity}).catch(() => {})
+}
+
 export async function loadMind(visual:Visual):Promise<LiveMind|undefined> {
   if (!isTauri()) return
   try {
@@ -34,8 +66,8 @@ export async function loadMind(visual:Visual):Promise<LiveMind|undefined> {
     const runtime=await (house?readMindState(visual.id):invoke<MindSnapshot>('my_psychology_state'))
     if(runtime.revision!==snapshot.revision || runtime.state && runtime.state.owner!==visual.id) return
     const {now}=runtime
-    const state=runtime.state?project(runtime.state,effective.module,now):initialState(effective.module,visual.id,now,snapshot.revision)
-    return {...effective,state,snapshot,now}
+    const state=projectRuntime(runtime,effective.module,visual.id)
+    return {...effective,state:{...state,traits:effective.module.traits},snapshot,now}
   } catch { return }
 }
 
@@ -51,8 +83,9 @@ function serialized<T>(id:string,fn:()=>Promise<T>):Promise<T> {
 }
 
 const code=(id:string)=>id.replace(/[^A-Za-z0-9:._-]/g,'-').slice(0,128) || 'unknown'
-function stimulusTrace(event:MindEvent,trace:Trace):NativeTrace {
+function stimulusTrace(event:MindEvent,trace:Trace,matches:ReturnType<typeof memoryFor>['matches']):NativeTrace {
   const rows:NonNullable<NativeTrace['rows']>=trace.rules.map(r=>({id:code(r.id),reason:r.result}))
+  for(const {kind,remainingMs,contribution} of matches) rows.push({id:kind,reason:'recalled',metrics:{remainingMs,contribution}})
   for(const item of trace.effects) rows.push({id:code(item.id),reason:code(item.field),
     metrics:{delta:item.delta,...Object.fromEntries(item.factors.map(f=>[code(f.field),f.factor]))}})
   for(const change of trace.changes) rows.push({id:change.key,reason:'changed',metrics:{
@@ -66,15 +99,18 @@ async function diagnostic(visual:Visual,revision:number,trace:NativeTrace) {
   await invoke('trace_psychology',{id:visual.id,visualRevision:visual.revision,revision,trace}).catch(()=>{})
 }
 
-export function stimulate(visual:Visual,kind:EventKind,eventId:string,detail:Partial<MindEvent>={},options:ReceiveOptions={}) {
+export function stimulate(visual:Visual,kind:EventKind,eventId:string,detail:Partial<MindEvent>={},options:ReceiveOptions & {experiences?:Recent[]}={}) {
   return serialized(visual.id,async():Promise<LiveMind|undefined>=>{
     const mind=await loadMind(visual)
     if(!mind) return
     const {now,state,snapshot,module}=mind
     const event:MindEvent={...detail,owner:visual.id,kind,eventId,phase:detail.phase??'instant',
       source:detail.source??sourceFor(kind),revision:snapshot.revision,at:now,expires:now+3000}
-    const next=receive(state,module,event,now,options)
-    const trace=snapshot.local.tracking?stimulusTrace(event,next.trace):undefined
+    const {memory,matches}=memoryFor(state,event.subject,{...module.relationship,
+      enabled:!!event.subject && event.source==='social',persistent:options.experiences,
+      rootId:event.rootId??event.eventId,unixNow:Date.now()})
+    const next=receive(state,module,event,now,{...options,memory})
+    const trace=snapshot.local.tracking?stimulusTrace(event,next.trace,matches):undefined
     if(next.state===state) {
       if(trace) await diagnostic(visual,snapshot.revision,trace)
       return

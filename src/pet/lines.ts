@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { getFrame } from '../appearance/frame'
 import type { Visual } from '../profiles/model'
 import { actions, newId, type LineStage } from '../studio/model'
 import { validProp, validReference } from '../runtime/single'
@@ -25,6 +26,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
 
   useLayoutEffect(() => {
     setCue(undefined)
+    painted.current = undefined
     landing.current = interaction.current = undefined
     issued.current.clear()
     if (!enabled) return
@@ -131,5 +133,14 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     })
     else channel.postMessage(message)
   }, [env, detail])
-  return { cue: hardBlocked || (blocked && !cue?.interactionId) ? undefined : cue, gesture, detail }
+  const painted = useRef<number>(undefined)
+  const paint = useCallback((canvas: HTMLCanvasElement) => {
+    if (!cue?.confirm || !cue.sourceId || !cue.round || cue.round === painted.current ||
+        paused.current || silent.current || !canvas.isConnected || !env.visible() || env.now() >= cue.expires) return
+    const frame = getFrame(canvas)
+    if (!frame || frame.placeholder || frame.fallback || frame.interaction && frame.interaction.selected !== cue.action) return
+    painted.current = cue.round
+    bus.current?.postMessage({type:'painted', round:cue.round, action:cue.action})
+  }, [cue, env])
+  return { paint, cue: hardBlocked || (blocked && !cue?.interactionId) ? undefined : cue, gesture, detail }
 }

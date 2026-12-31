@@ -206,6 +206,10 @@ pub(super) fn remove(app: &AppHandle, label: &str) {
         .map(|m| m.id.clone())
     {
         state.retire(app, &id);
+        let now = state.origin.elapsed().as_millis() as u64;
+        state
+            .minds
+            .activity(&id, now, ai_fairy::psychology::state::Activity::Offline);
         state.evaded.remove(&id);
     }
 }

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { touchSettings, type TouchContext, type TouchMind } from './touchPsychology'
 import type { Preferences } from '../social/model'
 
 export const moods = {
@@ -15,6 +16,8 @@ interface Round {
   expires: number
   comfort: number
   mood?: Mood
+  locked?: boolean
+  shortened?: boolean
 }
 
 // Only the last timestamp is needed for cadence. A rapid run and the longer
@@ -22,17 +25,20 @@ interface Round {
 export function touchMemory(random = Math.random) {
   let current: Round | undefined
   let serial = 0
-  function feed(now: number, touch: Touch, temperament: Preferences['temperament'] = 'calm') {
+  function feed(now: number, touch: Touch, temperament: Preferences['temperament'] = 'calm', mind?: TouchMind) {
     if (current && (now >= current.expires || now < current.last)) current = undefined
     if (touch === 'comfort') {
       if (!current?.mood) { current = undefined; return }
       const remaining = current.expires - now
-      if (++current.comfort >= 2 || remaining <= 1500) {
+      const required = mind ? touchSettings(mind,current.quick).comfort : 2
+      if (!required) return {...current}
+      if (++current.comfort >= required || remaining <= 1500) {
         const result = { ...current, mood: 'soothed' as const, count: 0, expires: now + 800 }
         current = undefined
         return result
       }
       current.expires = now + Math.min(remaining * .5, 8000)
+      if (mind) current.shortened = true
       return { ...current }
     }
     const r: Round = current ??= { round: ++serial, count: 0, quick: 0, last: now, expires: now, comfort: 0 }
@@ -40,6 +46,21 @@ export function touchMemory(random = Math.random) {
     r.last = now
     r.comfort = 0
     r.count++
+    if (mind) {
+      if (r.locked) return {...r}
+      const {patience,anger,cling,calmMs} = touchSettings(mind,r.quick)
+      if (!patience || !calmMs) { current = undefined; return }
+      const curious = Math.ceil(3*patience/13), weary = Math.ceil(6*patience/13)
+      const deadline = now + (r.count < curious ? 5000 : r.count < patience ? 20000 : calmMs)
+      r.expires = r.shortened ? Math.min(r.expires,deadline) : deadline
+      if (r.count >= patience) {
+        const draw = random()
+        r.locked = true
+        r.mood = draw < anger ? 'angry' : draw < 1-(1-anger)*cling ? 'upset' : 'clingy'
+      } else if (r.count >= weary) r.mood = 'weary'
+      else if (r.count >= curious && !r.mood) r.mood = 'curious'
+      return {...r}
+    }
     if (r.count <= 13) r.expires = now + (r.count < 3 ? 5000 : r.count < 13 ? 20000 : 60000)
     if (r.count === 3) r.mood = 'curious'
     if (r.count === 6) r.mood = 'weary'
@@ -54,17 +75,18 @@ export function touchMemory(random = Math.random) {
 }
 
 export function useTouchMood(identity: string, enabled: boolean, busy: boolean,
-  temperament: Preferences['temperament'] | undefined, emit: (stage: Mood, round: number, hotspot?: string) => void) {
+  temperament: Preferences['temperament'] | undefined, emit: (stage: Mood, round: number, hotspot?: string) => void,
+  context?: TouchContext) {
   const [memory] = useState(() => touchMemory())
   const [state, set] = useState<Round>()
   const [feedback, show] = useState<Mood>()
   const pending = useRef<number>(undefined)
-  const live = useRef({ busy, emit, temperament })
+  const live = useRef({ busy, emit, temperament, context })
   const previous = useRef<Round>(undefined)
   const timer = useRef<number>(undefined)
   function cancel() { window.clearTimeout(pending.current); pending.current = undefined }
   useLayoutEffect(() => {
-    live.current = { busy, emit, temperament }
+    live.current = { busy, emit, temperament, context }
     if (busy) { cancel(); show(undefined) }
   })
   useLayoutEffect(() => {
@@ -80,7 +102,9 @@ export function useTouchMood(identity: string, enabled: boolean, busy: boolean,
   }, [state])
   function feed(touch: Touch, hotspot?: string, silent = false) {
     if (!enabled || live.current.busy || document.hidden) return
-    const next = memory.feed(performance.now(), touch, live.current.temperament)
+    const {context,temperament} = live.current
+    const next = memory.feed(performance.now(), touch, temperament, context?.mind)
+    context?.confirm(touch,next?.round,next?.quick ?? 1)
     const prior = previous.current
     previous.current = next
     set(next)

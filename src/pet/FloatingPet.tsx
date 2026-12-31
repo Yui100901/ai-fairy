@@ -33,10 +33,12 @@ import { useEdgeStage, usePeekOffset } from './interactionPhase'
 import { useInteractionReceipt } from './interactionReceipt'
 import { interactionId } from '../appearance/interactions'
 import { useLift, liftMessages } from './lift'
+import { useTouchPsychology } from './touchPsychology'
 import { useTouchMood, moods } from './touchMood'
 import { usePropOffers } from './propOffers'
 import { memberHit, sameHit, type MemberHit, type Zone } from './gesture'
 import { publishMask, useHitMap } from './hitMap'
+import { useActivity, useWindowMind } from '../psychology/useMind'
 import { useWindowLines } from './lines'
 import { useWindowReaction } from './reactions'
 import { actionName, feedback, Menu, shortcuts, type Activity } from './Play'
@@ -160,6 +162,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const flight = useFlight(interaction)
   const flying = !!flight.frame
+  const mind = useWindowMind(visual, !!host?.life && !!host.profiles && !host.solo && !hidden)
   const settings = useMyLife(visual, !!host?.life && !hidden)
   const muted = !!(settings?.muted || settings?.prefs.paused || settings && settings.pauseUntil * 1000 > Date.now())
   const lift = useLift(interaction, kind === 'drag', flying || (kind === 'land' && !flight.landing))
@@ -180,7 +183,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const blockLines = story.active || hidden || !!custom || menu || !!cue || !!live || recording || muted
   const stage = flight.frame?.phase ? { stage: flight.frame.phase, round: flight.frame.round }
     : lift.pose && !flight.landing ? { stage: lift.pose.phase, round: lift.pose.round } : activity.sleepEvent
-  const { cue: line, gesture, detail } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
+  const { cue: line, gesture, detail, paint: linePaint } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
     kind === 'chat' || kind === 'body' || kind === 'sleep', stage, blockLines)
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   // Only the workbench performs queries. Pinning and hovering change the
@@ -200,6 +203,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       (!!line && !(flying && line.textOnly && line.interactionId)) || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
+  useActivity(visual,mind,hidden || life.paused || life.quiet || muted,
+    activity.sleepEvent?.stage === 'sleep-deep')
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const onStrip = life.quota === 'seat'
@@ -219,7 +224,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
   usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
   const wave = !mapped && motionAllowed && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
-  useRandomActivity(members.length, free, story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved || !!life.support, activity.play)
+  useRandomActivity(members.length, free, !!mind || story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved || !!life.support, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   useLayoutEffect(() => {
@@ -233,7 +238,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     return true
   }
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
-    owner: pet.id,
+    owner: pet.id, mind, visual,
     blocked: story.active || flying || dock.active || life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
@@ -257,9 +262,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     available: available && kind === 'idle' && (!life.reserved || !!life.watch),
     watch: life.watch, temperament: life.prefs?.temperament,
   })
-  const mood = useTouchMood(interaction, !!life.prefs?.touchMood && !host?.solo && !life.quiet && !life.paused && !hidden,
+  const psychology = useTouchPsychology(visual,mind,canLift ? lift.pose : undefined,
+    !hidden && !recording && !life.quiet && !life.paused && !host?.solo)
+  const mood = useTouchMood(interaction + '/' + (mind?.snapshot.revision ?? 'legacy'),
+    !!life.prefs?.touchMood && !host?.solo && !life.quiet && !life.paused && !hidden,
     blockLines || flying || life.reserved || !!affection.reaction || failed || error ||
-      !['idle', 'head', 'body', 'pat', 'tickle'].includes(kind), life.prefs?.temperament, detail)
+      !['idle', 'head', 'body', 'pat', 'tickle'].includes(kind), life.prefs?.temperament, detail, psychology.touch)
   const scene = life.assisting ? life.scene : flight.frame ?? affection.reaction ?? (life.watch ? undefined : life.scene)
   const message = affection.soothed && (kind === 'pat' || kind === 'head') && plays[0]!.kind === kind
     ? '好啦，不生气啦！' : activity.latest.nap?.stage === 'sleep-call' ? '嗯…听到了。'
@@ -297,7 +305,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         round: lift.pose.round, sourceId: mapped ? 'builtin' : undefined, lift: lift.pose }
     }
     if (line && !lift.pose && !line.textOnly && (!free || line.member === index)) {
-      return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
+      return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round, paint: line.confirm ? linePaint : undefined }
     }
     if (cue?.frame) return { size, pose: actionPose(cue.frame.action), action: cue.frame.action,
       sourceId: cue.frame.sourceId, still: life.reduced || cue.frame.still || cue.frame.paused,
@@ -368,12 +376,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     pins.stop()
     if (!hotspot && (next === 'head' || next === 'pat') && !member) {
       life.head()
-      affection.head()
+      affection.head(psychology.sootheWatch)
     }
     if (!silent && next !== 'pat' && next !== 'tickle') gesture(next, member, physical, hotspot)
     activity.play(next, index)
     setPanel(undefined)
-  }, [activity.play, gesture, life.head, affection.head, pins.stop, flight.stop])
+  }, [activity.play, gesture, life.head, affection.head, pins.stop, flight.stop, psychology.sootheWatch])
 
   const lastLoss = useRef<number>(undefined)
   useLayoutEffect(() => {
@@ -502,7 +510,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       const away = escape?.release(ok && confirmed && !snapped)
       if (snapped) return play('idle')
       if (away) return play('escape', undefined, member)
-      if (ok && confirmed) lift.release()
+      if (ok && confirmed) {
+        if (grip && !velocity?.some(Boolean)) psychology.release()
+        lift.release()
+      }
       else lift.clear()
       if (!grip || !gravity) return play(ok && (grip ? confirmed : !gravity || confirmed) ? 'land' : 'idle', undefined, member)
       play('idle')

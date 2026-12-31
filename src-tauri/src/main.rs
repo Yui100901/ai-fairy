@@ -172,6 +172,7 @@ fn main() {
             desktop::life::psychology::save_psychology_presets,
             desktop::life::psychology::read_psychology_state,
             desktop::life::psychology::my_psychology_state,
+            desktop::life::psychology::psychology_activity,
             desktop::life::psychology::commit_psychology_state,
             desktop::life::psychology::trace_psychology,
             desktop::life::psychology::clear_psychology_traces,

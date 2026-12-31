@@ -100,7 +100,7 @@ pub(crate) async fn save_psychology_presets(
 }
 
 use crate::core::PetId;
-use ai_fairy::psychology::state::{Mind, MindEvent, View};
+use ai_fairy::psychology::state::{Activity, Mind, MindEvent, View};
 use tauri::Emitter;
 
 fn tracking(snapshot: &Snapshot) -> bool {
@@ -132,6 +132,31 @@ pub(crate) fn read_psychology_state(window: WebviewWindow, id: String) -> Result
 #[tauri::command]
 pub(crate) fn my_psychology_state(window: WebviewWindow) -> Result<View, String> {
     read_view(&window, pet_id(&window)?.as_str(), false)
+}
+
+// The pet only reports an activity edge. Neither a clock nor a duration
+// comes from a window, and the command cannot start an action or pay a reward.
+#[tauri::command]
+pub(crate) fn psychology_activity(
+    window: WebviewWindow,
+    visual_revision: u64,
+    revision: u64,
+    activity: Activity,
+) -> Result<(), String> {
+    let pet = pet_id(&window)?;
+    let id = pet.as_str();
+    verify_opening(&window, id, visual_revision)?;
+    let life = window.state::<Life>();
+    let mut host = life.lock().unwrap();
+    verify_config(&host, id, revision)?;
+    let at = now(&host);
+    let mode = if host.config.prefs(id).paused || host.config.pause_until > super::unix() {
+        Activity::Offline
+    } else {
+        activity
+    };
+    host.minds.activity(id, at, mode);
+    Ok(())
 }
 
 fn verify_opening(window: &WebviewWindow, id: &str, visual_revision: u64) -> Result<(), String> {
