@@ -2,6 +2,7 @@ import { readMapping, selectCue } from '../work/visual'
 import type { Phase, Detail } from '../work/model'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { interactionId } from '../appearance/interactions'
+import { useInteractionReceipt } from '../pet/interactionReceipt'
 import { usePeekOffset } from '../pet/interactionPhase'
 import { Fairy } from '../appearance/Fairy'
 import { actionNames, type Action } from '../appearance/actions'
@@ -77,10 +78,14 @@ interface Props {
 }
 
 type Side = 'left' | 'right'
-function DemoTouch({ children, peek }: { children: ReactNode; peek?: Side }) {
+function DemoTouch({ children, peek, request }: { children: ReactNode; peek?: Side; request?: string }) {
   const root = useRef<HTMLDivElement>(null)
   usePeekOffset(root, peek)
-  return <div className="touch" ref={root} data-peek-demo={peek}>{children}</div>
+  const receipt = useInteractionReceipt(root, 'edge', request)
+  return <>
+    <div className="touch" ref={root} data-peek-demo={peek}>{children}</div>
+    {request && receipt && <small className="demo-result">{receipt}</small>}
+  </>
 }
 
 const edgePreview = [
@@ -262,11 +267,11 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
           (!state.sleeping && !state.reaction && effect ? describe(effect) : undefined)
         const action = cue?.action ?? (muted ? 'idle' : state.reaction === 'pet' ? 'touched' : state.reaction)
         const stage = take?.edge && !still ? edgePreview[phase]?.stage : undefined
-        const mapped = stage && pet.packId ? interactionId(stage, side) : undefined
+        const mapped = stage && interactionId(stage, side)
         return <article className={'card ' + pet.appearance} key={pet.id} data-pet-id={pet.id} aria-label={label}>
           <div className="meadow" data-edge-demo={take?.edge && !still && phase !== edgePreview.length - 1 ? side : undefined}>
             <div className="identity"><strong>{label}</strong>{!link.active && <small>{state.remaining}%</small>}</div>
-            <DemoTouch peek={stage && stage !== 'edge-show' ? side : undefined}>
+            <DemoTouch request={mapped} peek={stage && stage !== 'edge-show' ? side : undefined}>
               <Fairy target="home" instanceId={pet.id} demoRoll={mirrored || touched ? roll : undefined} revision={pet.generation}
                 packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
                 pose={stage === 'edge-show' ? 'happy' : action ? actionPose(action) : pose} action={mapped ?? action}

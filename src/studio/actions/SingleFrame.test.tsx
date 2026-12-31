@@ -70,6 +70,8 @@ it('uses the authored seat instead of the default proportion on a one-cell sheet
 it.each(['poster', 'idle'] as const)('discards the grip when a %s replaces the missing sheet', async fail => {
   const frame = await show('interaction:edge-peek-left', [{ id: 'hand', atMs: 0, x: .1, y: .6 }], 0, fail)
   expect(frame.interaction?.markers).toBeUndefined()
+  expect(frame.interaction?.selected).toBe(fail === 'idle' ? 'core:idle' : 'poster')
+  expect(frame.interaction?.reason).toBe('当前动作素材不可用')
   expect(screen.queryByLabelText('素材接点 hand')).toBeNull()
   expect(invoke).toHaveBeenLastCalledWith('read_pack_still', { packId: 'example', assetId: fail === 'idle' ? 1 : null })
 })

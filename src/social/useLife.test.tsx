@@ -549,3 +549,87 @@ it.each(['poster', 'fallback', 'video'])('acknowledges only confirmed media for 
   expect(samples.some(s => s.receipt?.[2] === 'done')).toBe(kind !== 'poster')
   expect(samples.some(s => s.receipt?.[2] === 'refuse')).toBe(kind === 'poster')
 })
+
+const hanging = 'interaction:ledge-hang'
+const grip: RenderFrame = {
+  ...frame, mask: () => ({ data: new Uint8ClampedArray(400).fill(255), width: 10, height: 10 }),
+  interaction: { request: hanging, selected: hanging, media: '精灵图', markers: [
+    { id: 'left-hand', x: .2, y: .22, atMs: 0 }, { id: 'right-hand', x: .8, y: .22, atMs: 1 },
+  ] },
+}
+const terrain = { ...mine, prefs: { ...standard, perch: true } }
+it.each(['top', 'bottom'])('requires both painted hands on the %s edge, retains during the menu and lets go if lost', async edge => {
+  const support = { edge, pose: 'stand', anchor: 1 }
+  const answer = vi.fn().mockReturnValue({ ...empty, support })
+  const hook = await mount(() => terrain, answer)
+  act(() => hook.result.current.choosePerch('hang'))
+  expect(hook.result.current.tryingHang).toBe(true)
+  await nextPoll()
+  expect(hook.samples().at(-1).perchAction).toBe('stop')
+  setFrame(hook.canvas, { ...grip, placeholder: true })
+  await nextPoll()
+  expect(hook.samples().at(-1).hangHands).toBeUndefined()
+  setFrame(hook.canvas, grip)
+  answer.mockReturnValue({ ...empty, support: { ...support, pose: 'hang', anchor: .22 } })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ perchAction: 'hang', hangHands: [[.2, .22], [.8, .22]] })
+  expect(hook.result.current.tryingHang).toBe(false)
+  hook.rerender({ ...hook.options, busy: true, holdPerch: true })
+  setFrame(hook.canvas, null)
+  await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+  expect(hook.samples().at(-1).holdPerch).toBe(true)
+  hook.rerender(hook.options)
+  await nextPoll()
+  setFrame(hook.canvas, grip)
+  await nextPoll()
+  expect(hook.samples().at(-1).perchAction).toBeUndefined()
+  setFrame(hook.canvas, frame)
+  await nextPoll()
+  await nextPoll()
+  answer.mockReturnValue(empty)
+  await nextPoll()
+  expect(hook.samples().at(-1).perchAction).toBe('leave')
+  expect(hook.result.current.support).toBeUndefined()
+  expect(hook.samples().filter(s => s.hangHands)).toHaveLength(1)
+})
+
+it('ends the trial on missing contacts, a blocked placement, a drag or a new profile', async () => {
+  const support = { edge: 'top', pose: 'stand', anchor: 1 }
+  const answer = vi.fn().mockReturnValue({ ...empty, support })
+  const hook = await mount(() => terrain, answer)
+  act(() => hook.result.current.choosePerch('hang'))
+  setFrame(hook.canvas, { ...grip, interaction: { ...grip.interaction!, selected: 'core:idle' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2300) })
+  expect(hook.result.current.perchNote).toContain('双手接点')
+  expect(hook.samples().some(s => s.hangHands)).toBe(false)
+  act(() => hook.result.current.choosePerch('hang'))
+  await nextPoll()
+  setFrame(hook.canvas, grip)
+  answer.mockReturnValue({ ...empty, support: { ...support, blocked: true } })
+  await nextPoll()
+  expect(hook.result.current.tryingHang).toBe(false)
+  expect(hook.result.current.support).toMatchObject({ pose: 'stand', blocked: true })
+  act(() => hook.result.current.choosePerch('hang'))
+  act(() => hook.result.current.placement(true))
+  await nextPoll()
+  expect(hook.result.current.tryingHang).toBe(false)
+  act(() => hook.result.current.choosePerch('hang'))
+  hook.rerender({ ...hook.options, visual: { ...visual, revision: visual.revision + 1 } })
+  await nextPoll()
+  expect(hook.result.current.tryingHang).toBe(false)
+  expect(hook.samples().filter(s => s.hangHands)).toHaveLength(1)
+})
+
+it('takes climb and jump baselines from native movement without a resting support', async () => {
+  const moving = { ...empty, walking: true }
+  const answer = vi.fn().mockReturnValue({ ...moving, ledge: { side: null, climb: true, anchor: .25 } })
+  const hook = await mount(() => terrain, answer)
+  const box = hook.samples()[0].body
+  expect(hook.result.current.baseline).toBeCloseTo((box[1] - 10 + .25 * box[3]) / 200)
+  answer.mockReturnValue({ ...moving, ledge: { side: 'right', climb: false, anchor: 1 } })
+  await nextPoll()
+  expect(hook.result.current.baseline).toBeCloseTo((box[1] - 10 + box[3]) / 200)
+  answer.mockReturnValue(empty)
+  await nextPoll()
+  expect(hook.result.current.baseline).toBeUndefined()
+})

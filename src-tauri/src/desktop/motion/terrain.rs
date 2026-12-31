@@ -373,6 +373,7 @@ impl Supports {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Command {
+    Hang,
     Sit,
     Stand,
     Left,
@@ -387,6 +388,7 @@ enum Pose {
     #[default]
     Stand,
     Sit,
+    Hang,
 }
 
 #[derive(serde::Serialize)]
@@ -429,7 +431,26 @@ pub(crate) struct Options {
     pub revision: u64,
     pub action: Option<Command>,
     pub sit_anchor: Option<f64>,
+    pub hang_hands: Option<[[f64; 2]; 2]>,
 }
+
+impl Options {
+    // Coordinates are normalized within the visible silhouette. Both hands
+    // must be distinct, reachable and level on the same horizontal support.
+    fn hand_contact(self, body: Rect, scale: f64) -> Option<f64> {
+        let hands @ [[x1, y1], [x2, y2]] = self.hang_hands?;
+        let contact = (y1 + y2) * 0.5;
+        (hands
+            .into_iter()
+            .flatten()
+            .all(|v| (0.0..=1.0).contains(&v))
+            && (x2 - x1).abs() * body.w >= scale
+            && (y2 - y1).abs() * body.h <= 2. * scale
+            && contact < 1.)
+            .then_some(contact)
+    }
+}
+
 pub(crate) enum Step {
     Idle,
     Lost,
@@ -473,7 +494,13 @@ impl Session {
     // Walking temporarily stands a seated actor up. A subsequent manual
     // stop (including the end of a one-way walk) may restore the same seat
     // only if its geometry still passes the regular posture checks.
-    fn intent(&mut self, prefs: Options, contact: f64) -> Option<(Pose, f64)> {
+    fn intent(
+        &mut self,
+        prefs: Options,
+        contact: f64,
+        body: Rect,
+        scale: f64,
+    ) -> Option<(Pose, f64)> {
         if let Some(command) = prefs.action {
             self.turns = 0;
             self.manual = true;
@@ -485,10 +512,17 @@ impl Session {
                         self.last.unwrap_or_else(Instant::now),
                         command == Command::Right,
                     );
-                    if self.pose == Pose::Sit {
-                        self.return_seat = Some(contact);
+                    if self.pose != Pose::Stand {
+                        self.return_seat = (self.pose == Pose::Sit).then_some(contact);
                         return Some((Pose::Stand, 1.));
                     }
+                }
+                Command::Hang => {
+                    self.stride.stop();
+                    self.return_seat = None;
+                    let anchor = prefs.hand_contact(body, scale);
+                    self.blocked = anchor.is_none();
+                    return anchor.map(|contact| (Pose::Hang, contact));
                 }
                 Command::Sit | Command::Stand => {
                     self.stride.stop();
@@ -710,7 +744,7 @@ impl Session {
                 // follow a window otherwise disallowed by the user.
                 let mut offset = (dx, dy);
                 let mut perch = previous;
-                if let Some((pose, contact)) = self.intent(prefs, previous.contact) {
+                if let Some((pose, contact)) = self.intent(prefs, previous.contact, body, scale) {
                     let delta = (dx, ledge.vertical(body, contact));
                     self.blocked = !ledge.supports_at(all, body.at(delta), work, contact)
                         || !safe(delta, false, false);
@@ -841,7 +875,7 @@ impl Session {
         self.generation = self.generation.wrapping_add(1);
         let p = Perch {
             ledge,
-            contact: if self.pose == Pose::Sit {
+            contact: if self.pose != Pose::Stand {
                 self.perch.map_or(1., |p| p.contact)
             } else {
                 1.
@@ -1083,6 +1117,7 @@ mod tests {
             revision: 1,
             action: None,
             sit_anchor: None,
+            hang_hands: None,
         }
     }
     #[test]
@@ -1261,12 +1296,14 @@ mod tests {
         use super::super::{Kind, LedgeCue};
         let cue = LedgeCue::for_motion(&Kind::Perch(climb)).unwrap();
         assert!(cue.climb && cue.side.is_none());
+        assert_eq!(cue.anchor, 0.25);
         s.turns = 15;
         let Step::Move(jump) = s.choose(&windows, climb.foot, work, 1., prefs()) else {
             panic!()
         };
         assert!(jump.jump);
         let cue = LedgeCue::for_motion(&Kind::Perch(jump)).unwrap();
+        assert_eq!(cue.anchor, 1.);
         assert!(!cue.climb && cue.side == Some("right"));
         assert!(matches!(
             s.choose(
@@ -1635,6 +1672,224 @@ mod tests {
             assert!(status.blocked);
             assert_eq!(status.pose, Pose::Stand);
             assert_eq!(status.anchor, 1.);
+        }
+    }
+
+    fn grip() -> Options {
+        Options {
+            action: Some(Command::Hang),
+            hang_hands: Some([[0.2, 0.245], [0.8, 0.255]]),
+            ..prefs()
+        }
+    }
+
+    #[test]
+    fn hand_contact_moves_the_body_on_either_edge_and_survives_a_menu_pause() {
+        for scale in [1., 1.5] {
+            let work = rect(-1200., 0., 1200., 960.);
+            let a = window(1, -980., 300., 600.);
+            for y in [300., 440.] {
+                let h = 80. * scale;
+                let body = rect(-900., y - h, h, h);
+                let opts = Options {
+                    follow: false,
+                    walk: true,
+                    ..prefs()
+                };
+                let mut s = Session::default();
+                s.choose(&[a], body, work, scale, opts);
+                let Step::Move(hang) = s.choose(&[a], body, work, scale, grip()) else {
+                    panic!()
+                };
+                assert_eq!(hang.point, (0., h * 0.75));
+                assert_eq!(hang.foot.y + h * hang.contact, y);
+                assert!(hang.supported(&[a]));
+                assert!(!hang.walking() && !hang.jump && !hang.climb);
+                // Interrupt halfway through a vertical transition. Restoring
+                // the local target does not require follow permission.
+                s.suspend(true);
+                let actual = body.at((0., 12.));
+                let Step::Move(rest) = s.choose(&[a], actual, work, scale, opts) else {
+                    panic!()
+                };
+                assert_eq!(rest.foot, hang.foot);
+                for _ in 0..16 {
+                    assert!(matches!(
+                        s.choose(&[a], rest.foot, work, scale, opts),
+                        Step::Idle
+                    ));
+                }
+                let status = s.support(1).unwrap();
+                assert_eq!(status.pose, Pose::Hang);
+                assert_eq!(status.anchor, 0.25);
+                assert!(!status.blocked);
+                let right = Options {
+                    action: Some(Command::Right),
+                    ..opts
+                };
+                let Step::Move(up) = s.choose(&[a], rest.foot, work, scale, right) else {
+                    panic!()
+                };
+                assert_eq!(up.foot, body);
+                assert_eq!(s.pose, Pose::Stand);
+                assert!(
+                    matches!(s.choose(&[a], up.foot, work, scale, opts), Step::Move(p) if p.walking())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hang_can_take_over_an_unfinished_return_to_the_seat() {
+        let body = rect(130., 220., 80., 80.);
+        let work = rect(0., 0., 1200., 900.);
+        let a = window(1, 100., 300., 300.);
+        let mut s = Session::default();
+        s.choose(&[a], body, work, 1., prefs());
+        let sit = Options {
+            action: Some(Command::Sit),
+            sit_anchor: Some(0.7),
+            ..prefs()
+        };
+        let Step::Move(old) = s.choose(&[a], body, work, 1., sit) else {
+            panic!()
+        };
+        s.suspend(true);
+        let actual = body.at((0., 7.));
+        let request = Options {
+            follow: false,
+            ..grip()
+        };
+        let Step::Move(p) = s.choose(&[a], actual, work, 1., request) else {
+            panic!()
+        };
+        assert_eq!(p.point, (0., 53.));
+        s.missed(old, true);
+        assert_eq!(s.support(1).unwrap().pose, Pose::Hang);
+    }
+
+    #[test]
+    fn missing_or_unusable_hands_keep_the_previous_seat() {
+        let work = rect(0., 0., 1200., 900.);
+        let a = window(1, 100., 300., 300.);
+        let body = rect(130., 220., 80., 80.);
+        let mut s = Session::default();
+        s.choose(&[a], body, work, 1., prefs());
+        let sit = Options {
+            action: Some(Command::Sit),
+            sit_anchor: Some(0.7),
+            ..prefs()
+        };
+        let Step::Move(seat) = s.choose(&[a], body, work, 1., sit) else {
+            panic!()
+        };
+        for hang_hands in [
+            None,
+            Some([[0.3, 0.2], [0.3, 0.2]]),
+            Some([[0.3, 0.2], [-0.1, 0.2]]),
+            Some([[0.3, 0.2], [0.7, f64::NAN]]),
+            Some([[0.3, 0.2], [0.7, 0.3]]),
+            Some([[0.3, 1.], [0.7, 1.]]),
+        ] {
+            let command = Options {
+                hang_hands,
+                ..grip()
+            };
+            assert!(matches!(
+                s.choose(&[a], seat.foot, work, 1., command),
+                Step::Idle
+            ));
+            let status = s.support(1).unwrap();
+            assert!(status.blocked && status.pose == Pose::Sit);
+            assert_eq!(status.anchor, 0.7);
+        }
+        assert!(matches!(
+            s.choose(&[a], seat.foot, work, 1., grip()),
+            Step::Move(_)
+        ));
+        assert!(!s.support(1).unwrap().blocked);
+    }
+
+    #[test]
+    fn hanging_checks_the_lower_clearance_and_the_full_window_sweep() {
+        let a = window(1, 100., 300., 300.);
+        let body = rect(130., 360., 80., 80.);
+        let cover = Surface {
+            land: false,
+            ..window(2, 170., 460., 32.)
+        };
+        for (all, height, peer) in [
+            (vec![a], 490., false),
+            (vec![cover, a], 960., false),
+            (vec![a], 960., true),
+        ] {
+            let work = rect(0., 0., 1200., height);
+            let mut s = Session::default();
+            s.choose(&all, body, work, 1., prefs());
+            let step = s.choose_safe(&all, body, work, 1., grip(), |d, _, _| !peer || d.1 <= 0.);
+            assert!(matches!(step, Step::Idle));
+            let status = s.support(1).unwrap();
+            assert!(status.blocked && status.pose == Pose::Stand);
+        }
+    }
+
+    #[test]
+    fn hang_follows_only_when_enabled_and_never_survives_release_or_switch() {
+        let work = rect(0., 0., 1200., 900.);
+        let a = window(1, 100., 300., 300.);
+        let body = rect(130., 220., 80., 80.);
+        let moved = Surface {
+            rect: a.rect.at((12., -4.)),
+            ..a
+        };
+        for follow in [false, true] {
+            let opts = Options {
+                follow,
+                jump: false,
+                ..prefs()
+            };
+            let attach = || {
+                let mut s = Session::default();
+                s.choose(&[a], body, work, 1., opts);
+                let Step::Move(p) = s.choose(&[a], body, work, 1., grip()) else {
+                    panic!()
+                };
+                (s, p)
+            };
+            let (mut s, p) = attach();
+            let next = s.choose(&[moved], p.foot, work, 1., opts);
+            if follow {
+                let Step::Move(shift) = next else { panic!() };
+                assert_eq!(shift.point, (12., -4.));
+                assert_eq!(s.support(1).unwrap().pose, Pose::Hang);
+                assert!(matches!(
+                    s.choose(&[], shift.foot, work, 1., opts),
+                    Step::Lost
+                ));
+            } else {
+                assert!(matches!(next, Step::Lost));
+            }
+            assert!(s.support(1).is_none());
+            let (mut s, p) = attach();
+            s.suspend(true);
+            assert!(s.depart(1) && !s.depart(1));
+            assert!(matches!(s.choose(&[a], p.foot, work, 1., opts), Step::Idle));
+            assert!(s.support(1).is_none());
+            let (mut s, p) = attach();
+            assert!(matches!(
+                s.choose(
+                    &[a],
+                    p.foot,
+                    work,
+                    1.,
+                    Options {
+                        revision: 2,
+                        ..opts
+                    }
+                ),
+                Step::Lost
+            ));
+            assert!(s.support(2).is_none() && s.support(1).is_none());
         }
     }
 

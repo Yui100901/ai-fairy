@@ -48,6 +48,7 @@ pub(crate) enum Outcome {
 #[derive(Clone, Copy, serde::Serialize)]
 pub(crate) struct LedgeCue {
     pub(super) walk: bool,
+    anchor: f64,
     climb: bool,
     side: Option<&'static str>,
 }
@@ -59,6 +60,9 @@ impl LedgeCue {
         };
         (p.jump || p.climb || p.walking()).then_some(Self {
             walk: p.walking(),
+            // The rendered grip follows the upper quarter of the moving
+            // body during a climb. Jumps and strides use the foot baseline.
+            anchor: if p.climb { 0.25 } else { 1. },
             climb: p.climb,
             side: if p.point.0 < 0. {
                 Some("left")
