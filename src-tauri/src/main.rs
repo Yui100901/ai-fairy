@@ -9,6 +9,7 @@ mod core;
 mod credentials;
 mod desktop;
 mod follow;
+mod metrics;
 mod packs;
 mod private_memory;
 mod reminders;
@@ -62,6 +63,9 @@ fn main() {
                 let _ = packs.retain_action_owners(&ids);
             }
             app.manage(packs);
+            app.manage(metrics::Hub::open(
+                app.path().app_local_data_dir()?.join("v7"),
+            ));
             desktop::setup(app.handle());
             calendar::install(
                 app.handle(),
@@ -109,6 +113,11 @@ fn main() {
             adapters::bridge::send_chat,
             adapters::bridge::cancel_chat,
             adapters::bridge::reset_chat,
+            metrics::metric_permissions,
+            metrics::set_metric_permissions,
+            metrics::metric_volumes,
+            metrics::watch_metrics,
+            metrics::unwatch_metrics,
             follow::get_follow_state,
             follow::set_autostart,
             follow::set_follow_executable,
@@ -220,7 +229,14 @@ fn main() {
             desktop::list_visible_pets,
             desktop::set_pet_visible,
         ])
-        .on_window_event(desktop::on_window_event)
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(hub) = window.try_state::<metrics::Hub>() {
+                    hub.remove_window(window.label());
+                }
+            }
+            desktop::on_window_event(window, event);
+        })
         .build(tauri::generate_context!())
         .expect("AI Fairy could not start its desktop runtime")
         .run(|app, event| {
@@ -233,6 +249,7 @@ fn main() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 calendar::shutdown(app);
+                app.state::<metrics::Hub>().shutdown();
                 app.state::<broadcast::Broadcast>().shutdown();
                 app.state::<ai_fairy::session::Sessions>().shutdown();
                 app.state::<adapters::watch::Watches>().clear(None);

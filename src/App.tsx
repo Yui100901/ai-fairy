@@ -15,6 +15,7 @@ import { CloseNotice } from './profiles/HouseClose'
 import { FollowPrograms } from './profiles/FollowPrograms'
 import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
+import { MetricSettings } from './metrics/Settings'
 import { Dashboard, useReview } from './work/Dashboard'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
@@ -499,6 +500,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         )}
         {host?.follow?.setExecutable && <FollowPrograms follow={follow} />}
         {host && (host.status || house) && <SystemInfo host={host} house={tabs.visitedGeneral ? house : undefined} />}
+        {host && isTauri() && tabs.active === 'general' && <MetricSettings />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
       {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}

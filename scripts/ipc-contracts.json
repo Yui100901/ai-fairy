@@ -62,6 +62,22 @@
     "bounds": "一个展示订阅，最多两名参与者",
     "cancel": "换订阅、关闭、到期失效"
   },
+  "metric_permissions": {
+    "client": "src/metrics/client.ts",
+    "input": [],
+    "caller": "小屋",
+    "output": "授权项与修订号",
+    "bounds": "单个快照，至多一卷",
+    "cancel": "收起后丢弃回包"
+  },
+  "metric_volumes": {
+    "client": "src/metrics/client.ts",
+    "input": [],
+    "caller": "小屋",
+    "output": "不透明标识和系统槽位标签",
+    "bounds": "单个后台枚举，至多 128 卷",
+    "cancel": "1.5 秒超时，系统调用结束前保留许可"
+  },
   "quota_attach": {
     "client": "src/reminders/client.ts",
     "input": [
@@ -150,6 +166,16 @@
     "bounds": "并发 1 不排队，双路径各 400 步，单路径至多 120 点、24 阶段和 4 次侧碰",
     "cancel": "结束后丢弃过期响应，关闭面板不写正式状态"
   },
+  "set_metric_permissions": {
+    "client": "src/metrics/client.ts",
+    "input": [
+      "permissions"
+    ],
+    "caller": "小屋",
+    "output": "写入后授权与新修订",
+    "bounds": "校验上次修订，单个写者，不排队",
+    "cancel": "受理后原子提交，旧修订重读"
+  },
   "set_pet_interaction": {
     "client": "src/pet/interaction.ts",
     "input": [
@@ -174,5 +200,26 @@
     "output": "单轮初始计划、阶段增量和终态回执",
     "bounds": "只消费一次当前窗口的松手许可，最多一次真实落地",
     "cancel": "超时、重抓、撤权或窗口失效取消旧回执"
+  },
+  "unwatch_metrics": {
+    "client": "src/metrics/client.ts",
+    "input": [
+      "watchId"
+    ],
+    "caller": "原订阅窗口",
+    "output": "无",
+    "bounds": "单个订阅编号",
+    "cancel": "重复取消无副作用，最后一位离开后停止"
+  },
+  "watch_metrics": {
+    "client": "src/metrics/client.ts",
+    "input": [
+      "metrics",
+      "events"
+    ],
+    "caller": "小屋或已注册精灵，精灵仅能订阅获准网速",
+    "output": "订阅编号及按需读数增量",
+    "bounds": "每次 1–6 项，每窗 64 订阅，总计 256。每来源单并发",
+    "cancel": "取消订阅、撤权、换卷、窗口销毁或退出丢弃旧结果"
   }
 }
