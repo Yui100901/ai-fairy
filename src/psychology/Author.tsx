@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { Trial } from './debugger/Trial'
+import { Replay } from './debugger/Replay'
 import type { Confirm } from '../studio/LibraryEditor'
 import type { Profile } from '../profiles/model'
 import { queryCatalog, type CatalogSnapshot } from '../appearance/catalog'
@@ -19,7 +21,7 @@ interface Props {
   onBusy:(value:boolean)=>void; onDirty:(value:boolean)=>void
 }
 const init=samples[0]!
-const sections=['表单','JSON','预览配方','发布与应用'] as const
+const sections=['表单','JSON','隔离试算','时间轴与对照','发布与应用'] as const
 export function Author({visible,pets,packs=[],confirm,onDirty,onBusy}:Props) {
   const [section,show]=useState<typeof sections[number]>('表单')
   const [recipe,set]=useState(init.module)
@@ -129,7 +131,7 @@ export function Author({visible,pets,packs=[],confirm,onDirty,onBusy}:Props) {
       <button disabled={!future.length||raw!==undefined} onClick={()=>change(future.at(-1)!,'redo')}>重做</button>
     </div>
     <div className="mind-row">
-      {sections.map(s=><button key={s} aria-pressed={s===section} disabled={raw!==undefined&&s!=='JSON'&&s!=='预览配方'}
+      {sections.map(s=><button key={s} aria-pressed={s===section} disabled={raw!==undefined&&s!=='JSON'&&s!=='隔离试算'&&s!=='时间轴与对照'}
         onClick={()=>show(s)}>{s}</button>)}
       <small>{dirty?'未保存 · ':''}{diff.length} 项变化 · 动作目录 {catalog.revision}</small>
     </div>
@@ -147,10 +149,10 @@ export function Author({visible,pets,packs=[],confirm,onDirty,onBusy}:Props) {
       <button onClick={()=>{try{change(parseRecipe(raw??json(recipe)))}catch(e){fail(String(e))}}}>校验并更新表单</button>
       <button onClick={()=>{write(undefined);fail('')}}>放弃文本修改</button>
     </div>}
-    {section==='预览配方'&&<div className="psy-panel mind-debug">
+    {visible&&(section==='隔离试算'||section==='时间轴与对照')&&<div key={json(lastGood)} className="psy-panel mind-debug">
       {blocked&&<p>仍在使用上一个有效配方。</p>}
-      <p>这里显示最近通过校验的公开配方。隔离试算将在原生调试器接入后可用。</p>
-      <pre>{json(lastGood)}</pre>
+      <details><summary>最近通过校验的公开配方</summary><pre>{json(lastGood)}</pre></details>
+      {section==='隔离试算' ? <Trial config={lastGood}/> : <Replay config={lastGood}/>}
     </div>}
     {section==='发布与应用'&&<div className="psy-panel">
       <label>配方名称<input value={name} maxLength={48} onChange={e=>rename(e.target.value)}/></label>

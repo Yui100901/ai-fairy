@@ -62,6 +62,16 @@
     ],
     "output": "订阅号与版本化展示请求"
   },
+  "cancel_psychology_simulation": {
+    "bounds": "单个任务编号",
+    "caller": "主窗口",
+    "cancel": "幂等撤销",
+    "client": "src/psychology/debugger/runTrial.ts",
+    "input": [
+      "jobId"
+    ],
+    "output": "取消指定试算"
+  },
   "export_psychology_recipe": {
     "bounds": "单个公开配方 128 KiB",
     "caller": "主窗口",
@@ -234,6 +244,27 @@
     ],
     "output": "当前抓取可获一次性松手编号和速度分类"
   },
+  "simulate_psychology": {
+    "bounds": "1–3 只、64 步或 100 次",
+    "caller": "主窗口",
+    "cancel": "任务编号取消，过期草稿丢弃",
+    "client": "src/psychology/debugger/runTrial.ts",
+    "input": [
+      "jobId",
+      "request"
+    ],
+    "output": "独立试算摘要与分页结果"
+  },
+  "solo_scene": {
+    "bounds": "仅当前独立精灵",
+    "caller": "独立版精灵窗口",
+    "cancel": "过期或回执取消",
+    "client": "src/solo/scene.ts",
+    "input": [
+      "request"
+    ],
+    "output": "基础场景、票据及结果"
+  },
   "toss_pet": {
     "bounds": "只消费一次当前窗口的松手许可，最多一次真实落地",
     "caller": "签发松手许可的同一窗口",
@@ -246,16 +277,6 @@
       "started"
     ],
     "output": "单轮初始计划、阶段增量和终态回执"
-  },
-  "solo_scene": {
-    "bounds": "仅当前独立精灵",
-    "caller": "独立版精灵窗口",
-    "cancel": "过期或回执取消",
-    "client": "src/solo/scene.ts",
-    "input": [
-      "request"
-    ],
-    "output": "基础场景、票据及结果"
   },
   "unwatch_metrics": {
     "bounds": "单个订阅编号",
