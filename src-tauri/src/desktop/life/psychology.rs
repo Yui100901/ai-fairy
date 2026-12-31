@@ -176,11 +176,17 @@ pub(super) struct Opening {
 }
 struct Ticket {
     idle: bool,
+    touch: Option<crate::core::affinity::Stamp>,
     window: String,
     until: u64,
     actual: Option<Target>,
 }
 impl Ticket {
+    fn started(&mut self, at: u64) -> Option<crate::core::affinity::Stamp> {
+        self.until = at + 63_000;
+        self.touch.take()
+    }
+
     fn accepts(&self, window: &str, at: u64, stage: &str, actual: Option<&Target>) -> bool {
         self.window == window
             && at < self.until
@@ -558,6 +564,29 @@ pub(crate) struct Fact {
     root_id: Option<String>,
 }
 impl Fact {
+    // Only the two signatures admitted by windowTouch. Workbench previews,
+    // house shortcuts, physical actions and mood events carry no credit.
+    fn window_touch(&self, kind: &str) -> bool {
+        self.member.is_some_and(|member| member < 64)
+            && self.mapped != Some(true)
+            && self.body_occupied.is_none()
+            && self.awake.is_none()
+            && self.session_id.is_none()
+            && self.watch_id.is_none()
+            && self.root_id.is_none()
+            && self.phase.is_none()
+            && matches!(
+                (
+                    kind,
+                    self.scene.as_deref(),
+                    self.stage.as_deref(),
+                    self.specific
+                ),
+                ("pet.head", Some("head"), Some("head"), None | Some(false))
+                    | ("pet.interaction", Some("play"), Some("body"), Some(true))
+            )
+    }
+
     fn valid(&self) -> bool {
         [
             &self.session_id,
@@ -707,6 +736,7 @@ pub(crate) async fn report_psychology_fact(
     }
     let policy = effective(&host, &id, &snapshot);
     let mut module = policy["module"].clone();
+    let touch = scene && detail.window_touch(&kind);
     let detail = json!(detail);
     let active = snapshot.enabled && kind != "pet.interaction";
     let first = if active {
@@ -864,6 +894,13 @@ pub(crate) async fn report_psychology_fact(
                 key.into(),
                 Ticket {
                     idle: kind == "pet.idle",
+                    touch: if first && touch {
+                        window
+                            .try_state::<crate::core::affinity::Store>()
+                            .and_then(|store| store.stamp(&id, &event_id))
+                    } else {
+                        None
+                    },
                     window: window.label().into(),
                     until: at + 3000,
                     actual: plan["chosen"].get("target").map(|t| Target {
@@ -940,7 +977,7 @@ pub(crate) async fn acknowledge_psychology(
         return Ok(false);
     }
     let life = window.state::<Life>();
-    let (tracked, write) = {
+    let (tracked, write, touch) = {
         let mut host = life.lock().unwrap();
         let at = now(&host);
         let open = host.openings.get(&id).ok_or("场景未加载")?;
@@ -998,18 +1035,22 @@ pub(crate) async fn acknowledge_psychology(
             host.single.receipt(&id, &decision_id, &stage, at);
         }
         let open = host.openings.get_mut(&id).ok_or(STORAGE)?;
-        if stage == "playing" {
-            if let Some(ticket) = open.pending.get_mut(&decision_id) {
-                ticket.until = at + 63_000;
-            }
+        let touch = if stage == "playing" {
+            open.pending
+                .get_mut(&decision_id)
+                .and_then(|ticket| ticket.started(at))
         } else {
             open.pending.remove(&decision_id);
-        }
+            None
+        };
         // Both native controllers reject repeated starts before reaching here.
         let write = debit.and_then(|usage| host.psychology.as_mut()?.idle_started(&id, usage));
-        (tracking(&snapshot), write)
+        (tracking(&snapshot), write, touch)
     };
     drop(_guard);
+    if let Some(touch) = touch {
+        touch.settle(window.app_handle().clone());
+    }
     if let Some(write) = write {
         // A first frame already happened. A persistence fault must not turn
         // that receipt into a cancellation or refund its in-memory count.
@@ -1303,6 +1344,43 @@ mod boundary_tests {
     }
 
     #[test]
+    fn affinity_only_accepts_real_window_touch_shapes_and_an_acknowledged_start_once() {
+        let mut head = Fact {
+            scene: Some("head".into()),
+            stage: Some("head".into()),
+            member: Some(0),
+            ..Fact::default()
+        };
+        assert!(head.window_touch("pet.head"));
+        assert!(!head.window_touch("touch.poke.confirmed"));
+        assert!(!head.window_touch("pet.interaction"));
+        head.stage = None;
+        assert!(!head.window_touch("pet.head")); // house preview
+        let mut body = Fact {
+            scene: Some("play".into()),
+            stage: Some("body".into()),
+            specific: Some(true),
+            member: Some(2),
+            ..Fact::default()
+        };
+        assert!(body.window_touch("pet.interaction"));
+        body.stage = Some("land".into());
+        assert!(!body.window_touch("pet.interaction"));
+        let mut caption = Ticket {
+            idle: false,
+            touch: Some(crate::core::affinity::tests::stamp()),
+            window: super::super::MAIN.into(),
+            until: 3000,
+            actual: None,
+        };
+        assert!(!caption.accepts("pet-1", 2500, "playing", None));
+        assert!(!caption.accepts(super::super::MAIN, 3000, "playing", None));
+        assert!(caption.accepts(super::super::MAIN, 2999, "playing", None));
+        assert!(caption.started(2999).is_some());
+        assert!(caption.started(3000).is_none());
+    }
+
+    #[test]
     fn only_the_issuing_window_can_ack_the_approved_media_before_expiry() {
         let target = |name: &str| Target {
             source_id: "builtin".into(),
@@ -1310,6 +1388,7 @@ mod boundary_tests {
         };
         let ticket = Ticket {
             idle: false,
+            touch: None,
             window: "pet-1".into(),
             until: 3000,
             actual: Some(target("core:happy")),

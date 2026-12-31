@@ -50,6 +50,10 @@ fn main() {
             let profiles = core::Profiles::open(app.path().app_config_dir()?.join("v7"));
             let memory = private_memory::Memory::new(app.path().app_local_data_dir()?.join("v7"));
             profiles.sync_private(&memory);
+            app.manage(core::affinity::Store::open(
+                app.path().app_local_data_dir()?.join("v7"),
+                profiles.social_ids().as_ref(),
+            ));
             app.state::<adapters::Processes>()
                 .set_dsh_enabled(profiles.dsh_enabled());
             app.state::<adapters::Processes>()
@@ -183,6 +187,9 @@ fn main() {
             core::solo_export::reveal_program,
             core::recover_profiles,
             core::roster::edit_roster,
+            core::affinity::read_touch_affinity,
+            core::affinity::configure_touch_affinity,
+            core::affinity::clear_touch_affinity,
             core::update_profile,
             core::update_group,
             core::studio::edit_studio,
