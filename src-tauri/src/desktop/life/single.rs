@@ -100,6 +100,16 @@ impl Single {
         }
     }
 
+    // A hidden original loses gesture ownership, but keeps its opening,
+    // touch serial, shared idle clock and already committed cooldowns.
+    pub(super) fn offline(&mut self, id: &str) {
+        self.frame_gap(id);
+        if let Some(state) = self.openings.get_mut(id) {
+            state.touch.clear();
+            state.lift = None;
+        }
+    }
+
     pub(super) fn retire(&mut self, id: &str) {
         self.openings.remove(id);
         self.scenes.remove(id);

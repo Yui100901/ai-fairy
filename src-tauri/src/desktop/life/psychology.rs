@@ -436,14 +436,33 @@ pub(crate) fn psychology_activity(
     verify_opening(&window, id, visual_revision)?;
     let life = window.state::<Life>();
     let mut host = life.lock().unwrap();
-    verify_config(&host, id, revision)?;
-    let at = now(&host);
+    let snapshot = host.psychology.as_ref().ok_or(STORAGE)?.read(id);
     let mode = if host.config.prefs(id).paused || host.config.pause_until > super::unix() {
         Activity::Offline
     } else {
         activity
     };
-    host.minds.activity(id, at, mode);
+    activity_edge(&mut host, id, revision, &snapshot, mode)
+}
+
+fn activity_edge(
+    host: &mut super::State,
+    id: &str,
+    revision: u64,
+    snapshot: &Snapshot,
+    mode: Activity,
+) -> Result<(), String> {
+    if snapshot.problem.is_some() || snapshot.revision != revision {
+        return Err("心理配置已变化".into());
+    }
+    // Legacy gestures exist even without an active psychology module.
+    if mode == Activity::Offline {
+        host.single.offline(id);
+    }
+    if snapshot.enabled {
+        let at = now(host);
+        host.minds.activity(id, at, mode);
+    }
     Ok(())
 }
 
@@ -1086,6 +1105,66 @@ pub(crate) fn summary_trace(
 #[cfg(test)]
 mod boundary_tests {
     use super::*;
+
+    #[test]
+    fn hiding_ends_gestures_but_a_frame_gap_preserves_them_with_or_without_a_recipe() {
+        use super::super::{coordinator, Config, Preferences};
+        for enabled in [false, true] {
+            let mut host = coordinator(Default::default(), Config::default(), None, None);
+            let profile = Snapshot {
+                revision: 7,
+                enabled,
+                module: Some(json!({"behavior":{"patience":13}})),
+                ..Default::default()
+            };
+            let effective = resolve(&profile, &Value::Null);
+            let prefs = Preferences {
+                touch_mood: true,
+                ..Default::default()
+            };
+            let poke = |host: &mut super::super::State, at| {
+                single::react(
+                    &mut host.single,
+                    "fox",
+                    "touch.poke.confirmed",
+                    at,
+                    &effective,
+                    &Value::Null,
+                    &Value::Null,
+                    &profile,
+                    &prefs,
+                )["touch"]
+                    .clone()
+            };
+            let mut lift = MindEvent::new("fox", "lift.start", "start", 1);
+            lift.session_id = Some("held".into());
+            let mut land = MindEvent::new("fox", "pet.land", "land", 1000);
+            land.session_id = lift.session_id.clone();
+            host.single.stage(&lift, &effective["module"]).unwrap();
+            assert_eq!(poke(&mut host, 100)["count"], 1);
+            host.single.frame_gap("fox");
+            assert!(activity_edge(&mut host, "fox", 6, &profile, Activity::Offline).is_err());
+            assert_eq!(poke(&mut host, 200)["count"], 2);
+            assert!(host.single.watch("fox", 1, 300).is_some());
+            activity_edge(&mut host, "fox", 7, &profile, Activity::Offline).unwrap();
+            activity_edge(&mut host, "fox", 7, &profile, Activity::Awake).unwrap();
+            assert!(host.single.stage(&land, &effective["module"]).is_err());
+            assert!(host.single.watch("fox", 2, 1000).is_none());
+            let first = poke(&mut host, 1100);
+            assert_eq!(first["count"], 1);
+            assert_eq!(first["round"], 2);
+            assert!(first["mood"].is_null());
+            for i in 2..=13 {
+                assert_eq!(poke(&mut host, 1100 + i * 100)["count"], i);
+            }
+            activity_edge(&mut host, "fox", 7, &profile, Activity::Offline).unwrap();
+            activity_edge(&mut host, "fox", 7, &profile, Activity::Awake).unwrap();
+            let next = poke(&mut host, 2500);
+            assert_eq!(next["count"], 1);
+            assert_eq!(next["round"], 3);
+            assert!(next["mood"].is_null());
+        }
+    }
 
     #[tokio::test]
     async fn catalogue_refresh_waits_for_capacity_and_releases_cancelled_waiters() {
