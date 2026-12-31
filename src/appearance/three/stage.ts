@@ -7,6 +7,7 @@ import {
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action, Gaze } from '../actions'
 import type { avatar } from './vrm'
+import { spatialScene } from './spatial'
 import { playbackClip, type ModelInfo, type ModelSample, type ModelTake, type PlaybackSettings } from '../model3d'
 
 function measure(root: Object3D) {
@@ -128,8 +129,12 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
     return matches === 1 ? found : undefined
   }
   let previousGaze: Gaze | undefined
+  let spatial: ReturnType<typeof spatialScene> | undefined
   return {
     world, camera,
+    get spatial() {
+      if (!disposed) return spatial ??= spatialScene(gltf, camera, () => disposed, human?.bone)
+    },
     project(name: string) {
       if (disposed || !name || name.length > 101) return
       const target = name.startsWith('bone:') ? human?.bone?.(name.slice(5)) : uniqueNode(name.replace(/^node:/, ''))
@@ -199,6 +204,7 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
     },
     dispose() {
       disposed = true
+      spatial = undefined
       human?.clear?.()
       take = undefined
       mixer.stopAllAction()

@@ -1,6 +1,7 @@
 import { frameSample } from './diagnostics'
 import type { Contact } from './atomic'
 import type { Hotspot, Region, Rig } from './pack'
+import type { SpatialProbe } from './spatial'
 
 export const hitThreshold = 24
 
@@ -21,6 +22,7 @@ export interface RenderFrame {
   hotspotAt?(u: number, v: number): Hotspot | undefined
   interaction?: { final?: boolean; request: string; selected: string; media: string; reason?: string; markers?: readonly Contact[] }
   project?(node: string): { x: number; y: number } | undefined
+  spatial?: SpatialProbe
   aspect: number
   rect: { x: number; y: number; width: number; height: number }
   regions: readonly Region[]

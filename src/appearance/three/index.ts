@@ -2,11 +2,13 @@ import { WebGLRenderer } from 'three'
 import type { Action, Gaze } from '../actions'
 import type { resourceSnapshot } from '../diagnostics'
 import type { ModelInfo, ModelSample, ModelTake, PlaybackSettings } from '../model3d'
+import type { SpatialScene } from '../spatial'
 import { loadGlb } from './load'
 import { resources, stage } from './stage'
 
 export interface Scene {
   readonly animated: boolean
+  readonly spatial?: SpatialScene
   project?(name: string): { x: number; y: number } | undefined
   update(action: Action, settings?: PlaybackSettings, reduced?: boolean, take?: ModelTake): void
   seek?(sample: ModelSample): void
@@ -56,6 +58,7 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
     scene.update('idle')
     return {
       project: name => disposed ? undefined : scene.project(name),
+      get spatial() { return disposed ? undefined : scene.spatial },
       get animated() { return !disposed && scene.animated },
       seek(sample) { if (!disposed) scene.seek(sample) },
       update(action, settings, reduced, take) {

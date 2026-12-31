@@ -2,6 +2,7 @@ import { demoElapsed } from './demoTime'
 import { invoke } from '@tauri-apps/api/core'
 import { resourceSnapshot } from './diagnostics'
 import { modelFrame } from './modelFrame'
+import { hitThreshold, pointAlpha } from './frame'
 import { modelClock, modelLimit, modelPool } from './modelBudget'
 import { actionNames, type Action } from './actions'
 import { modelRange, selectModelTake, type ModelInfo, type ModelTake } from './model3d'
@@ -51,6 +52,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   let origin: number | undefined
   let ended = false
   let published: ReturnType<typeof modelFrame> | undefined
+  let pose = 0
   let refreshMask = true
   let scene: Scene | undefined
   const current = () => ctx.current() && !abort.signal.aborted
@@ -94,7 +96,15 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
         }
       }
       const active = published
+      const drawn = pose
       active.frame.project = name => current() && active === published ? scene?.project?.(name) : undefined
+      active.frame.spatial = {
+        pick(u, v, zones) {
+          if (!zones.length || !current() || active !== published || drawn !== pose
+            || pointAlpha(active.frame, u, v) < hitThreshold) return
+          return scene?.spatial?.pick(u, v, zones)
+        },
+      }
       return published.frame
     }, refreshMask || returnedToIdle)
     refreshMask = false
@@ -119,6 +129,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
     settings = next
     if (scene) {
       try {
+        pose++
         if (take) {
           const key = take.action.startsWith('core:') ? take.action.slice(5) : ''
           const pose = Object.hasOwn(actionNames, key) ? key as Action : next.action
