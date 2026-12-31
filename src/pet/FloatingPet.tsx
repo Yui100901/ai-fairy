@@ -328,6 +328,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         localPose: mapped && life.goodnightSide ? 'goodnight-' + life.goodnightSide : undefined,
         round: life.goodnight, sourceId: mapped ? 'builtin' : undefined }
     }
+    if (kind === 'drag' && line?.partReceipt && !line.textOnly && !flying && !life.reduced &&
+        (!free || line.member===index)) {
+      return { size, pose: actionPose(line.action), action:line.action, sourceId:line.sourceId, round:line.round,
+        paint:line.confirm ? linePaint : undefined }
+    }
     if (canLift && lift.pose && kind === 'drag') {
       return { size, pose: feedback.drag.pose, action: mapped ? interactionId(lift.pose.phase) : 'dragging',
         round: lift.pose.round, sourceId: mapped ? 'builtin' : undefined, lift: lift.pose }
@@ -340,7 +345,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       return { size, pose, action, localPose: 'touch:' + sleeper.hotspot, round: sleeper.turn,
         onPoseEnd: () => activity.finishTouch(sleeper.turn) }
     }
-    if (line && (!lift.pose || kind === 'land' && line.sourceId) && !line.textOnly && (!free || line.member === index)) {
+    if (line && !flying && (!lift.pose || kind === 'land' && line.sourceId) && !line.textOnly && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round, paint: line.confirm ? linePaint : undefined }
     }
     if (cue?.frame) return { size, pose: actionPose(cue.frame.action), action: cue.frame.action,

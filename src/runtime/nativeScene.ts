@@ -3,6 +3,8 @@ import type { Opportunity } from './opportunity'
 import type { SingleSequence } from './single'
 
 export interface SceneFacts {
+  partId?: string
+  gesture?: import('../appearance/partBindings').PartGesture
   scene: string
   member: number
   awake?: string
@@ -15,6 +17,7 @@ export interface SceneFacts {
 export interface NativePlan {
   ticket: {
     single?: {
+      part?: import('../psychology/bridge').PartResponse
       textOnly?: boolean
       action?: string
       line?: Line

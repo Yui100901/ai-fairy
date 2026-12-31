@@ -30,6 +30,8 @@ export function resolveBehavior(local?: Behavior, preset?: Behavior, legacySecon
 }
 
 export interface LineSignal extends LineCondition {
+  partId?: string
+  gesture?: import('../appearance/partBindings').PartGesture
   // Pure physical phases keep their own animation and text when no match
   // exists. They must never borrow an unrelated line from an older book.
   specific?: boolean
@@ -43,6 +45,9 @@ export interface WindowCue extends Cue {
   shortcut?: string
   landingEventId?: string
   interactionId?: string
+  // Only a validated part ticket may animate an otherwise text-only body contact.
+  partReceipt?: string
+  packBinding?: boolean
   textOnly?: boolean
   confirm?: boolean
 }
