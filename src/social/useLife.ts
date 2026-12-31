@@ -5,11 +5,15 @@ import { interactionId } from '../appearance/interactions'
 import type { Visual } from '../profiles/model'
 import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
+import { perchBody, type Edge, type PerchAction, type Support } from './perch'
 import { perform } from './scene'
 import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
+  support?: Support
+  target?: Edge | 'none'
+  baseline?: number
   fall?: boolean; beat?: boolean; walking: boolean; pointer: [number, number] | null
   ledge?: { climb: boolean; side: 'left' | 'right' | null }
 }
@@ -141,6 +145,8 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const [reply, set] = useState<Reply>()
   const touch = useRef(0)
   const precise = useRef(false)
+  const placing = useRef(false)
+  const pending = useRef<{ perchAction: PerchAction; sitAnchor?: number } | undefined>(undefined)
   const flight = useRef(flying)
   flight.current = flying
   const blocked = useRef(busy)
@@ -153,6 +159,16 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const physical = on && !compatible && !settings.reduced
   const sampling = on && !compatible && (settings.social || (physical && (prefs?.gravity || prefs?.perch || prefs?.gaze || prefs?.flee || prefs?.escape || prefs?.desktopRhythm)))
   const active = !busy && sampling && reply
+  const perch = !!(physical && prefs?.perch && !prefs.fixed && !visual.group?.copies.length && !hidden)
+  const support = perch && !flying && (!busy || holdPerch) && !reply?.cue ? reply?.support : undefined
+  function choosePerch(perchAction: PerchAction, sitAnchor?: number) {
+    if (!support) return
+    pending.current = { perchAction, ...(perchAction === 'sit' && { sitAnchor }) }
+  }
+  function placement(value: boolean) {
+    placing.current = value
+    if (value) pending.current = undefined
+  }
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
     !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
     active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
@@ -162,6 +178,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const takeFrame = useFirstFrame(root, scene && active && reply.cue ? reply : undefined)
   useEffect(() => {
     set(undefined)
+    pending.current = undefined
     if (!sampling || !settings || hidden) return
     let live = true
     let timer: number | undefined
@@ -181,23 +198,36 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
           (holding.current || (held && !blocked.current && !frame))
         // Freeze the body throughout an action. A fresh bound is required after
         // a resize, a replacement player or a lost frame.
-        if (!frame && !held && !blocked.current && !flight.current && !previous?.cue && !previous?.ledge) body = undefined
+        if (!frame && !held && !blocked.current && !flight.current && !previous?.cue && !previous?.ledge && !previous?.support) body = undefined
         else if (frame && !body && !blocked.current && frame.rect.width && frame.rect.height)
-          body = bodyBox(frame, size, left, top)
+          body = (perch && !reduced ? perchBody : bodyBox)(frame, size, left, top)
         const point = frame && settings.ability && (settings.prefs.lift || settings.prefs.catch) && contactPoint(frame, settings.ability)
         const receipt = receiptFor(previous, blocked.current || !body, !!frame)
         const busy = blocked.current || held || !body || receipt?.[2] === 'refuse'
+        const terrain = perch && !reduced && !flight.current
+        if (!terrain || precise.current || (blocked.current && !holding.current)) pending.current = undefined
+        const command = !busy && previous?.support ? pending.current : undefined
+        if (!busy) pending.current = undefined
+        const preview = terrain && placing.current
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
+          ...command,
+          ...(preview && { placement: true }),
           ...(held && { holdPerch: true }),
           ...(precise.current && { precise: true }),
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
           touch: touch.current, receipt: receipt ?? null,
           firstFrame: !busy && frame ? takeFrame(previous?.cue) : undefined }
         const data = await invoke<Omit<Reply, 'received'>>('life_sample', { sample })
-        const result = { ...data, received: performance.now() }
+        const result: Reply = { ...data, received: performance.now() }
+        if (result.support && body) {
+          result.baseline = (body[1]! - top + body[3]! * result.support.anchor) / size
+        }
+        if (!preview || !placing.current) result.target = undefined
         if (!live) return
         previous = result
         set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
+          old.target === result.target && old.baseline === result.baseline &&
+          sameFields(old.support ?? null, result.support ?? null) &&
           old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
           old.pointer?.[0] === result.pointer?.[0] && old.pointer?.[1] === result.pointer?.[1] ? old : result)
       } catch {
@@ -206,7 +236,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
       }
       // Only speed up the short ready barrier. A waiting partner learns of
       // the shared start promptly, without increasing idle work or rerolling.
-      const tracking = previous?.cue || previous?.ledge || (!reduced && (settings.prefs.gaze || settings.prefs.flee))
+      const tracking = placing.current || previous?.cue || previous?.ledge || (!reduced && (settings.prefs.gaze || settings.prefs.flee))
       if (live) timer = window.setTimeout(poll, previous?.cue?.start === null ? 32 : tracking ? 85 : 210)
     }
     void poll()
@@ -215,7 +245,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
       window.clearTimeout(timer)
       if (document.hidden) void control('stop').catch(() => {})
     }
-  }, [sampling, settings, hidden, key, visual.revision, left, top, size, root, takeFrame])
+  }, [sampling, settings, hidden, perch, key, visual.revision, left, top, size, root, takeFrame])
 
   const cursor = physical && reply?.pointer
   const attention: AttentionHost | undefined = enabled ? { attention: {
@@ -229,7 +259,9 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, ledge, precise, perch: !!(physical && prefs?.perch && !prefs.fixed),
+  return { scene, ledge, precise, perch, support, choosePerch, placement,
+    target: perch && busy && placing.current ? reply?.target : undefined,
+    baseline: support && !reply?.ledge ? reply?.baseline : undefined,
     assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
     watch, affection, paused: !!settings && !on, reduced: !!settings?.reduced, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

@@ -131,7 +131,12 @@ pub(super) fn simulate(
         let to = ((x * unit).round(), (y.min(floor) * unit).round());
         let mut landing = None;
         if let Some((offset, support)) = supports.and_then(|s| {
-            s.crossing(from, to, if gentle { 28. * unit } else { 0. })
+            if gentle {
+                if let Some((p, hit)) = s.nearest(28. * unit, |d| stage.clear(last, body.at(d))) {
+                    return Some(((p.0.round(), p.1.round()), hit));
+                }
+            }
+            s.crossing(from, to)
                 .filter(|(p, _)| stage.clear(last, body.at(*p)))
         }) {
             x = offset.0 / unit;

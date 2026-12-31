@@ -82,7 +82,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       published = modelFrame(canvas, output, plan.regions)
       if (take && plan.requestedAction?.startsWith('interaction:')) {
         published.frame.interaction = {
-          request: plan.requestedAction, selected: take.action,
+          request: plan.requestedAction, selected: take.action, markers: take.clip?.cut.markers,
           media: take.clip && !settings.reduced ? '三维动画' : '三维静态姿态', reason: take.reason,
         }
       }

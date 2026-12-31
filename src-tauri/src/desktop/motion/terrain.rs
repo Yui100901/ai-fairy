@@ -53,7 +53,16 @@ fn windows() -> Option<Vec<Surface>> {
                 return 1;
             }
             let mut r: RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd, &mut r) == 0 {
+            // GetWindowRect includes the invisible resize borders. Use
+            // the visible frame for contact, and keep an unmeasurable
+            // window as an occluder only.
+            let measured = DwmGetWindowAttribute(
+                hwnd,
+                9,
+                (&raw mut r).cast(),
+                std::mem::size_of::<RECT>() as u32,
+            ) >= 0;
+            if !measured && GetWindowRect(hwnd, &mut r) == 0 {
                 return 0;
             }
             if r.right <= r.left || r.bottom <= r.top {
@@ -69,7 +78,8 @@ fn windows() -> Option<Vec<Surface>> {
                     w: f64::from(r.right) - f64::from(r.left),
                     h: f64::from(r.bottom) - f64::from(r.top),
                 },
-                land: style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT) == 0
+                land: measured
+                    && style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT) == 0
                     && frame & WS_CAPTION == WS_CAPTION,
             });
             1
@@ -84,7 +94,8 @@ fn windows() -> Option<Vec<Surface>> {
     None
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 enum Edge {
     Top,
     Bottom,
@@ -106,6 +117,10 @@ impl Ledge {
     }
 
     fn supports(self, all: &[Surface], foot: Rect, work: Rect) -> bool {
+        self.supports_at(all, foot, work, 1.)
+    }
+
+    fn supports_at(self, all: &[Surface], foot: Rect, work: Rect, contact: f64) -> bool {
         let Some(index) = all.iter().position(|s| s.id == self.surface.id) else {
             return false;
         };
@@ -113,8 +128,8 @@ impl Ledge {
             surface: all[index],
             ..self
         };
-        (current.height() - foot.y - foot.h).abs() <= 1.
-            && spans(all, index, self.edge, foot, work)
+        (current.height() - foot.y - foot.h * contact).abs() <= 1.
+            && spans_at(all, index, self.edge, foot, work, contact)
                 .iter()
                 .any(|(l, h)| *l <= foot.x && *h >= foot.x + foot.w)
     }
@@ -126,6 +141,7 @@ pub(crate) struct Perch {
     pub(super) point: (f64, f64),
     pub(crate) jump: bool,
     pub(crate) climb: bool,
+    contact: f64,
     foot: Rect,
     work: Rect,
     generation: u64,
@@ -134,6 +150,21 @@ pub(crate) struct Perch {
 // Top to bottom in z order. Any covering window (even one that cannot
 // support a pet) removes its span, including the space needed above it.
 fn spans(all: &[Surface], index: usize, edge: Edge, body: Rect, work: Rect) -> Vec<(f64, f64)> {
+    spans_at(all, index, edge, body, work, 1.)
+}
+
+// A seat has both a part above the sill and dangling legs. Even on the
+// lower edge the whole drawing must remain reachable and unobstructed.
+fn spans_at(
+    all: &[Surface],
+    index: usize,
+    edge: Edge,
+    body: Rect,
+    work: Rect,
+    contact: f64,
+) -> Vec<(f64, f64)> {
+    let above = body.h * contact;
+    let below = body.h - above;
     let Surface { rect: r, land, .. } = all[index];
     let y = Ledge {
         surface: all[index],
@@ -142,16 +173,17 @@ fn spans(all: &[Surface], index: usize, edge: Edge, body: Rect, work: Rect) -> V
     .height();
     if !land
         || r.h < 32.
-        || y - body.h < work.y
+        || y - above < work.y
+        || y + below > work.y + work.h
         || y >= work.y + work.h
-        || (edge == Edge::Bottom && r.h < body.h)
+        || (edge == Edge::Bottom && r.h < above)
     {
         return vec![];
     }
     let mut free = vec![(r.x.max(work.x), (r.x + r.w).min(work.x + work.w))];
     for cover in &all[..index] {
         let c = cover.rect;
-        if c.y > y || c.y + c.h <= y - body.h {
+        if c.y > y + below || c.y + c.h <= y - above {
             continue;
         }
         free = free
@@ -216,28 +248,53 @@ impl Supports {
         }
     }
 
+    // A gentle drop is a placement, not a swept fall. Prefer the closest
+    // reachable contact, even if a different visible ledge is higher.
+    pub(super) fn nearest(
+        &self,
+        radius: f64,
+        safe: impl Fn((f64, f64)) -> bool,
+    ) -> Option<((f64, f64), Landing)> {
+        let b = self.body;
+        let mut best = None;
+        let mut nearest = f64::INFINITY;
+        for &(ledge, l, h) in &self.visible {
+            let dx = b.x.clamp(l, (h - b.w).max(l)) - b.x;
+            let dy = ledge.height() - b.y - b.h;
+            let distance = dx.hypot(dy);
+            if distance > radius || distance >= nearest || !safe((dx, dy)) {
+                continue;
+            }
+            nearest = distance;
+            best = Some((
+                (dx, dy),
+                Landing {
+                    ledge,
+                    foot: b.at((dx, dy)),
+                    work: self.work,
+                },
+            ));
+        }
+        best
+    }
+
     pub(super) fn crossing(
         &self,
         from: (f64, f64),
         to: (f64, f64),
-        gentle: f64,
     ) -> Option<((f64, f64), Landing)> {
         let base = self.body.y + self.body.h;
         let dy = to.1 - from.1;
-        if dy <= 0. && gentle == 0. {
+        if dy <= 0. {
             return None;
         }
         for &(ledge, l, h) in &self.visible {
             let y = ledge.height() - base;
-            if y < from.1 - gentle || y > to.1 + gentle {
+            if y < from.1 || y > to.1 {
                 continue;
             }
             // Sweep through the edge, including steps that skip over it.
-            let fraction = if dy > 0. {
-                ((y - from.1) / dy).clamp(0., 1.)
-            } else {
-                0.
-            };
+            let fraction = ((y - from.1) / dy).clamp(0., 1.);
             let x = (from.0 + fraction * (to.0 - from.0)).round();
             let offset = (x, y.round());
             let foot = self.body.at(offset);
@@ -256,11 +313,39 @@ impl Supports {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Command {
+    Sit,
+    Stand,
+    Leave,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Pose {
+    #[default]
+    Stand,
+    Sit,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct Support {
+    edge: Edge,
+    pose: Pose,
+    anchor: f64,
+    blocked: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Sessions(Mutex<HashMap<String, Session>>);
 #[derive(Default)]
 struct Session {
     perch: Option<Perch>,
+    pose: Pose,
+    manual: bool,
+    blocked: bool,
+    detached: bool,
     last: Option<Instant>,
     checked: Option<Instant>,
     revision: u64,
@@ -276,6 +361,8 @@ pub(crate) struct Options {
     pub jump: bool,
     pub climb: bool,
     pub revision: u64,
+    pub action: Option<Command>,
+    pub sit_anchor: Option<f64>,
 }
 pub(crate) enum Step {
     Idle,
@@ -284,6 +371,48 @@ pub(crate) enum Step {
 }
 
 impl Session {
+    fn support(&self, revision: u64) -> Option<Support> {
+        let p = self.perch?;
+        (self.revision == revision && !self.detached).then_some(Support {
+            edge: p.ledge.edge,
+            pose: self.pose,
+            anchor: p.contact,
+            blocked: self.blocked,
+        })
+    }
+
+    fn depart(&mut self, revision: u64) -> bool {
+        if self.support(revision).is_none() {
+            return false;
+        }
+        *self = Self {
+            revision,
+            generation: self.generation,
+            detached: true,
+            ..Self::default()
+        };
+        true
+    }
+
+    fn reset_pose(&mut self) {
+        self.pose = Pose::Stand;
+        self.manual = false;
+        self.blocked = false;
+    }
+
+    fn suspend(&mut self, moving: bool) {
+        if let Some(p) = self.perch.filter(|_| moving) {
+            if p.jump || p.climb {
+                self.interrupt();
+            } else {
+                // The menu may interrupt a short correction between frames.
+                // Recheck the actual location before resuming the contact.
+                self.remeasure = true;
+            }
+        }
+        self.hold(self.revision);
+    }
+
     fn hold(&mut self, revision: u64) {
         if self.revision != revision {
             *self = Self::default();
@@ -313,6 +442,7 @@ impl Session {
     }
 
     fn lose(&mut self) -> Step {
+        self.reset_pose();
         self.avoid = None;
         self.turns = 0;
         if self.perch.take().is_some() {
@@ -322,6 +452,7 @@ impl Session {
         }
     }
     fn interrupt(&mut self) {
+        self.reset_pose();
         self.perch = None;
         self.last = None;
         self.interrupted = true;
@@ -377,6 +508,9 @@ impl Session {
         prefs: Options,
         safe: impl Fn((f64, f64), bool, bool) -> bool,
     ) -> Step {
+        if self.detached {
+            return Step::Idle;
+        }
         let remeasure = std::mem::take(&mut self.remeasure);
         let old = self.perch;
         let mut lost = false;
@@ -404,11 +538,11 @@ impl Session {
                 let fraction =
                     ((previous.foot.x - r.x) / (r.w - previous.foot.w).max(1.)).clamp(0., 1.);
                 let x = next.x + fraction * (next.w - body.w);
-                let dy = now.height() - body.y - body.h;
+                let dy = now.height() - body.y - body.h * previous.contact;
                 let resized = r.w != next.w || r.h != next.h;
                 let limit = if resized { 168. } else { 32. };
                 let mut distance = f64::MAX;
-                for (l, h) in spans(all, i, last.edge, body, work) {
+                for (l, h) in spans_at(all, i, last.edge, body, work, previous.contact) {
                     let left = x.clamp(l, (h - body.w).max(l));
                     let dx = left - body.x;
                     let correction = (x - left).abs();
@@ -425,20 +559,51 @@ impl Session {
                 }
             }
             if let Some((ledge, (dx, dy))) = nearby {
-                if dx.abs() > 0.5 || dy.abs() > 0.5 {
+                // Validate follow permission against the *old* contact.
+                // Sitting or standing is a local action, not permission to
+                // follow a window otherwise disallowed by the user.
+                let mut offset = (dx, dy);
+                let mut perch = previous;
+                if let Some(cmd @ (Command::Sit | Command::Stand)) = prefs.action {
                     self.turns = 0;
-                    return self.attach(ledge, body, work, (dx, dy), false, false);
+                    self.manual = true;
+                    let pose = if cmd == Command::Sit {
+                        Pose::Sit
+                    } else {
+                        Pose::Stand
+                    };
+                    let contact = if pose == Pose::Sit {
+                        prefs
+                            .sit_anchor
+                            .filter(|y| (0.0..=1.0).contains(y))
+                            .unwrap_or(1.)
+                    } else {
+                        1.
+                    };
+                    let delta = (dx, ledge.height() - body.y - contact * body.h);
+                    self.blocked = !ledge.supports_at(all, body.at(delta), work, contact)
+                        || !safe(delta, false, false);
+                    if !self.blocked {
+                        self.pose = pose;
+                        perch.contact = contact;
+                        self.perch = Some(perch);
+                        offset = delta;
+                    }
+                }
+                if offset.0.abs() > 0.5 || offset.1.abs() > 0.5 {
+                    self.turns = 0;
+                    return self.attach(ledge, body, work, offset, false, false);
                 }
                 self.perch = Some(Perch {
                     ledge,
                     foot: body,
-                    ..previous
+                    ..perch
                 });
                 if ledge != last {
                     self.turns = 0;
                 }
                 self.turns = self.turns.saturating_add(1);
-                if !prefs.jump || self.turns < 15 {
+                if self.manual || !prefs.jump || self.turns < 15 {
                     return Step::Idle;
                 }
                 self.turns = 0;
@@ -452,6 +617,13 @@ impl Session {
         let mut best = None;
         let mut nearest = f64::MAX;
         let supports = Supports::new(all, body, work);
+        if old.is_none() {
+            if let Some((delta, hit)) = supports.nearest(28. * scale, |d| safe(d, false, false)) {
+                self.revision = prefs.revision;
+                self.reset_pose();
+                return self.attach(hit.ledge, body, work, delta, false, false);
+            }
+        }
         for (ledge, l, h) in supports.visible {
             let handle = ledge.surface.id.0;
             // A replacement window that recycled this handle must not
@@ -466,9 +638,8 @@ impl Session {
             let dx = body.x.clamp(l, (h - body.w).max(l)) - body.x;
             let dy = ledge.height() - body.y - body.h;
             let distance = dx.hypot(dy) / scale;
-            let climb = old.is_none() && dy < -24. * scale;
-            if (climb && (!prefs.climb || dx.abs() > 36. * scale))
-                || (old.is_none() && !climb && distance > 28.)
+            let climb = old.is_none();
+            if (climb && (!prefs.climb || dy >= -24. * scale || dx.abs() > 36. * scale))
                 || distance > if old.is_some() { 168. } else { 112. }
                 || distance >= nearest
                 || !safe((dx, dy), old.is_some(), climb)
@@ -486,6 +657,7 @@ impl Session {
             self.turns = 0;
         }
         self.revision = prefs.revision;
+        self.reset_pose();
         self.attach(ledge, body, work, delta, old.is_some(), climb)
     }
     fn attach(
@@ -500,6 +672,11 @@ impl Session {
         self.generation = self.generation.wrapping_add(1);
         let p = Perch {
             ledge,
+            contact: if self.pose == Pose::Sit {
+                self.perch.map_or(1., |p| p.contact)
+            } else {
+                1.
+            },
             foot: body.at(point),
             work,
             point,
@@ -527,6 +704,16 @@ pub(super) fn interrupted(app: &AppHandle, label: &str, perch: Option<Perch>, mo
         }
     } else {
         guard.entry(label.into()).or_default().interrupt();
+    }
+}
+
+pub(super) fn suspend(app: &AppHandle, label: &str, moving: bool) {
+    let Some(sessions) = app.try_state::<Sessions>() else {
+        return;
+    };
+    let mut guard = sessions.0.lock().unwrap();
+    if let Some(s) = guard.get_mut(label) {
+        s.suspend(moving);
     }
 }
 
@@ -565,6 +752,59 @@ pub(crate) fn clear(app: &AppHandle, label: &str) {
         s.0.lock().unwrap().remove(label);
     }
 }
+pub(crate) fn support(app: &AppHandle, label: &str, revision: u64) -> Option<Support> {
+    app.state::<Sessions>()
+        .0
+        .lock()
+        .unwrap()
+        .get(label)?
+        .support(revision)
+}
+
+pub(crate) fn detached(app: &AppHandle, label: &str, revision: u64) -> bool {
+    app.state::<Sessions>()
+        .0
+        .lock()
+        .unwrap()
+        .get(label)
+        .is_some_and(|s| s.detached && s.revision == revision)
+}
+
+pub(crate) fn depart(app: &AppHandle, label: &str, revision: u64) -> bool {
+    app.state::<Sessions>()
+        .0
+        .lock()
+        .unwrap()
+        .get_mut(label)
+        .is_some_and(|s| s.depart(revision))
+}
+
+// Use an isolated session for a drag preview. It receives only the same
+// local body as normal sampling. No candidate is retained after release.
+pub(crate) fn preview(
+    app: &AppHandle,
+    label: &str,
+    body: [f64; 4],
+    work: [f64; 4],
+    scale: f64,
+    prefs: Options,
+) -> &'static str {
+    let mut preview = Session::default();
+    observe(
+        &mut preview,
+        super::native::perch_space(app, label),
+        body,
+        work,
+        scale,
+        prefs,
+    );
+    match preview.perch.map(|p| p.ledge.edge) {
+        Some(Edge::Top) => "top",
+        Some(Edge::Bottom) => "bottom",
+        None => "none",
+    }
+}
+
 pub(crate) fn sample(
     app: &AppHandle,
     label: &str,
@@ -577,9 +817,29 @@ pub(crate) fn sample(
     let sessions = app.state::<Sessions>();
     let mut guard = sessions.0.lock().unwrap();
     let s = guard.entry(label.into()).or_default();
+    if s.detached {
+        if s.revision == prefs.revision {
+            return Step::Idle;
+        }
+        *s = Session::default();
+    }
+    if prefs.action.is_some() {
+        s.last = None;
+    }
     if let Some(step) = s.due(Instant::now()) {
         return step;
     }
+    observe(s, space, body, work, scale, prefs)
+}
+
+fn observe(
+    s: &mut Session,
+    space: Option<(super::path::Stage, Rect)>,
+    body: [f64; 4],
+    work: [f64; 4],
+    scale: f64,
+    prefs: Options,
+) -> Step {
     let Some(all) = windows() else {
         return s.lose();
     };
@@ -619,7 +879,8 @@ impl Perch {
         }
         s.checked = Some(Instant::now());
         let Some(all) = windows() else { return false };
-        self.ledge.supports(&all, self.foot, self.work)
+        self.ledge
+            .supports_at(&all, self.foot, self.work, self.contact)
     }
 }
 
@@ -642,6 +903,8 @@ mod tests {
             follow: true,
             climb: true,
             revision: 1,
+            action: None,
+            sit_anchor: None,
         }
     }
     #[test]
@@ -709,7 +972,7 @@ mod tests {
         let body = rect(230., 200., 80., 60.);
         let a = window(1, 200., 300., 160.);
         let (_, landing) = Supports::new(&[a], body, work)
-            .crossing((0., 0.), (0., 100.), 0.)
+            .crossing((0., 0.), (0., 100.))
             .unwrap();
         let sessions = Sessions::default();
         let revoked = Ticket::default();
@@ -865,17 +1128,17 @@ mod tests {
         let supports = Supports::new(&[lower, higher], body, work);
         let origin = (0., 0.);
         let end = (0., 400.);
-        assert_eq!(supports.crossing(origin, end, 0.).unwrap().0, (0., 120.));
-        assert!(supports.crossing(end, origin, 0.).is_none());
+        assert_eq!(supports.crossing(origin, end).unwrap().0, (0., 120.));
+        assert!(supports.crossing(end, origin).is_none());
         let cover = Surface {
             land: false,
             ..window(3, 220., 290., 30.)
         };
         let clipped = Supports::new(&[cover, lower, higher], body, work);
-        assert_eq!(clipped.crossing(origin, end, 0.).unwrap().0, (0., 340.));
+        assert_eq!(clipped.crossing(origin, end).unwrap().0, (0., 340.));
         let narrow = Supports::new(&[window(4, 220., 300., 50.)], body, work);
-        assert!(narrow.crossing(origin, end, 0.).is_none());
-        let diagonal = supports.crossing(origin, (300., 240.), 0.).unwrap();
+        assert!(narrow.crossing(origin, end).is_none());
+        let diagonal = supports.crossing(origin, (300., 240.)).unwrap();
         assert_eq!(diagonal.0, (150., 120.));
     }
 
@@ -1099,5 +1362,223 @@ mod tests {
         s.missed(first, false);
         assert!(!s.interrupted);
         assert_eq!(s.perch.unwrap().generation, next.generation);
+    }
+
+    #[test]
+    fn sit_stand_and_menu_hold_use_the_same_visible_edge_even_without_follow() {
+        for scale in [1., 1.5] {
+            let work = rect(-1600., 0., 1600., 1080.);
+            let mut a = window(1, -1200., 400., 600.);
+            a.rect.h = 300.;
+            for edge in [Edge::Top, Edge::Bottom] {
+                let line = Ledge { surface: a, edge }.height();
+                for size in [0.5, 1., 2.] {
+                    let extent = 80. * scale * size;
+                    for x in [-1200., -960., -600. - extent] {
+                        let actor = rect(x, line - extent, extent, extent);
+                        let mut s = Session::default();
+                        let no_follow = Options {
+                            follow: false,
+                            ..prefs()
+                        };
+                        assert!(matches!(
+                            s.choose(&[a], actor, work, scale, no_follow),
+                            Step::Idle
+                        ));
+                        let origin = s.support(1).unwrap();
+                        assert_eq!(origin.edge, edge);
+                        assert_eq!(origin.pose, Pose::Stand);
+                        assert_eq!(origin.anchor, 1.);
+                        s.suspend(false);
+                        let sit = Options {
+                            action: Some(Command::Sit),
+                            sit_anchor: Some(0.7),
+                            ..no_follow
+                        };
+                        let Step::Move(m) = s.choose(&[a], actor, work, scale, sit) else {
+                            panic!()
+                        };
+                        assert_eq!(m.point, (0., 24. * scale * size));
+                        assert_eq!(m.foot.y + m.foot.h * m.contact, line);
+                        assert!(m.foot.y + m.foot.h > line);
+                        assert!(m.ledge.supports_at(&[a], m.foot, work, m.contact));
+                        assert_eq!(s.support(1).unwrap().pose, Pose::Sit);
+                        s.suspend(false);
+                        assert_eq!(s.support(1).unwrap().anchor, 0.7);
+                        for _ in 0..18 {
+                            assert!(matches!(
+                                s.choose(&[a], m.foot, work, scale, no_follow),
+                                Step::Idle
+                            ));
+                        }
+                        let stand = Options {
+                            action: Some(Command::Stand),
+                            ..no_follow
+                        };
+                        let Step::Move(upright) = s.choose(&[a], m.foot, work, scale, stand) else {
+                            panic!()
+                        };
+                        assert_eq!(upright.foot, actor);
+                        assert_eq!(upright.contact, 1.);
+                        assert!(!s.support(1).unwrap().blocked);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keep_standing_if_the_legs_would_be_clipped_covered_or_the_move_has_no_clear_path() {
+        let bottom = window(1, 100., 320., 400.);
+        let actor = rect(140., 380., 80., 80.);
+        let cover = Surface {
+            land: false,
+            ..window(2, 170., 470., 30.)
+        };
+        let sit = Options {
+            action: Some(Command::Sit),
+            sit_anchor: Some(0.7),
+            ..prefs()
+        };
+        for (all, height, allowed) in [
+            (vec![bottom], 472., true),
+            (vec![cover, bottom], 960., true),
+            (vec![bottom], 960., false),
+        ] {
+            let work = rect(0., 0., 1200., height);
+            let mut s = Session::default();
+            s.choose(&all, actor, work, 1., prefs());
+            assert!(matches!(
+                s.choose_safe(&all, actor, work, 1., sit, |d, _, _| allowed
+                    || d == (0., 0.)),
+                Step::Idle
+            ));
+            let status = s.support(1).unwrap();
+            assert!(status.blocked);
+            assert_eq!(status.pose, Pose::Stand);
+            assert_eq!(status.anchor, 1.);
+        }
+    }
+
+    #[test]
+    fn gravity_and_free_placement_prefer_the_nearest_edge_and_allow_an_end_correction() {
+        let work = rect(0., 0., 1200., 900.);
+        let body = rect(92., 300., 80., 80.);
+        let upper = window(1, 100., 220., 500.);
+        let lower = window(2, 100., 386., 500.);
+        // When the upper window is in front it covers the room
+        // above the nearer edge. Reversing Z-order frees both.
+        let hidden = Supports::new(&[upper, lower], body, work);
+        assert_eq!(
+            hidden.nearest(28., |_| true).unwrap().1.ledge.edge,
+            Edge::Bottom
+        );
+        let all = [lower, upper];
+        let preview = Supports::new(&all, body, work);
+        let (offset, landed) = preview.nearest(28., |_| true).unwrap();
+        assert_eq!(offset, (8., 6.));
+        let mut s = Session::default();
+        let Step::Move(p) = s.choose(&all, body, work, 1., prefs()) else {
+            panic!()
+        };
+        assert_eq!(p.ledge, landed.ledge);
+        assert_eq!(p.point, offset);
+        assert_eq!(s.support(1).unwrap().edge, Edge::Top);
+        use super::super::{
+            path::Stage,
+            toss::{simulate, Launch, Preset},
+        };
+        let stage = Stage {
+            work,
+            scale: 1.,
+            obstacles: vec![],
+            visit: None,
+        };
+        let quiet = Launch {
+            velocity: [0., 0.],
+            preset: Preset::Spring,
+            silhouette: None,
+        };
+        let route = simulate(&stage, body, quiet, Some(&preview)).unwrap();
+        assert_eq!(route.sample(1.)[0], offset);
+        assert_eq!(
+            preview.nearest(28., |d| d.1 <= 0.).unwrap().1.ledge.edge,
+            Edge::Bottom
+        );
+    }
+
+    #[test]
+    fn leave_is_one_shot_and_manual_pose_is_scoped_to_a_confirmed_revision_and_opening() {
+        let work = rect(0., 0., 1200., 900.);
+        let body = rect(110., 220., 80., 80.);
+        let all = [window(1, 100., 300., 160.), window(2, 290., 300., 180.)];
+        for anchor in [None, Some(1.), Some(-1.), Some(1.3), Some(f64::NAN)] {
+            let mut s = Session::default();
+            s.choose(&all, body, work, 1., prefs());
+            let fallback = Options {
+                action: Some(Command::Sit),
+                sit_anchor: anchor,
+                ..prefs()
+            };
+            assert!(matches!(
+                s.choose(&all, body, work, 1., fallback),
+                Step::Idle
+            ));
+            assert_eq!(s.support(1).unwrap().anchor, 1.);
+            assert!(s.support(2).is_none());
+            assert!(!s.depart(2));
+            for _ in 0..20 {
+                assert!(matches!(
+                    s.choose(&all, body, work, 1., prefs()),
+                    Step::Idle
+                ));
+            }
+            assert!(s.depart(1));
+            assert!(!s.depart(1));
+            s.suspend(false);
+            assert!(matches!(
+                s.choose(&all, body, work, 1., prefs()),
+                Step::Idle
+            ));
+            assert!(s.support(1).is_none());
+            let mut reopened = Session::default();
+            reopened.choose(&all, body, work, 1., prefs());
+            assert_eq!(reopened.support(1).unwrap().pose, Pose::Stand);
+        }
+    }
+
+    #[test]
+    fn interrupted_sit_rechecks_the_actual_frame_and_lost_support_discards_the_pose() {
+        let work = rect(0., 0., 1200., 900.);
+        let body = rect(110., 220., 80., 80.);
+        let a = window(1, 100., 300., 160.);
+        let mut s = Session::default();
+        s.choose(&[a], body, work, 1., prefs());
+        let sit = Options {
+            action: Some(Command::Sit),
+            sit_anchor: Some(0.7),
+            ..prefs()
+        };
+        let Step::Move(p) = s.choose(&[a], body, work, 1., sit) else {
+            panic!()
+        };
+        s.suspend(true);
+        let Step::Move(resume) = s.choose(&[a], body.at((0., 7.)), work, 1., prefs()) else {
+            panic!()
+        };
+        assert_eq!(resume.foot, p.foot);
+        s.missed(p, false);
+        assert_eq!(s.support(1).unwrap().pose, Pose::Sit);
+        assert!(matches!(
+            s.choose(&[], p.foot, work, 1., prefs()),
+            Step::Lost
+        ));
+        assert!(s.support(1).is_none());
+        assert!(matches!(
+            s.choose(&[], p.foot, work, 1., prefs()),
+            Step::Idle
+        ));
+        s.choose(&[a], body, work, 1., prefs());
+        assert_eq!(s.support(1).unwrap().pose, Pose::Stand);
     }
 }
