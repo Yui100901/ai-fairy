@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { download } from './archive'
 import { guide, sampleHead, starter } from './example'
 import {
   groups, included, issue, match, mirror, pack, validHead, type Head, type Art, type Artwork, type Credit, type Grid, type Group, type Slot,
 } from './kit'
-import { inspect, preview, rasterize } from './paint'
+import { Rehearsal } from './Rehearsal'
+import { Zones } from './Zones'
+import { order } from './sequence'
+import { inspect, rasterize } from './paint'
 import './kit.css'
 
 interface Props {
@@ -48,6 +51,10 @@ function Sheet({ slot, grid, change }: { slot: Slot; grid: Grid; change: (grid: 
     const last = grid.last === max ? columns * rows - 1 : grid.last
     edit({ columns, rows, last })
   }
+  let compiled
+  try { compiled = order(grid) } catch { /* issue() explains invalid input below the editor. */ }
+  const first = compiled ? 0 : grid.first
+  const last = compiled ? compiled.length - 1 : grid.last
   const mark = grid.mark
   const hands = slot.key === 'ledge-hang'
   return <>
@@ -58,16 +65,16 @@ function Sheet({ slot, grid, change }: { slot: Slot; grid: Grid; change: (grid: 
       <NumberInput name="首帧" value={grid.first} set={first => edit({ first })} max={max} />
       <NumberInput name="末帧" value={grid.last} set={last => edit({ last })} max={max} />
     </div>
-    <small>从 0 逐行编号，末帧也会播放。接点按原图帧号定位，开启后停在接点帧，红线按当前帧的可见范围定位。</small>
+    <small>从 0 逐行编号，末帧也会播放。接点按{compiled ? `编排后的播放帧号（0–${last}）` : '原图帧号'}定位，开启后停在接点帧，红线按当前帧的可见范围定位。</small>
     <label className="fs-check"><input type="checkbox" checked={!!mark}
       onChange={e => edit({ mark: e.target.checked ? {
-        id: contact(slot), frame: slot.group === 'duet' ? Math.floor((grid.first + grid.last) / 2) : grid.first, x: .5, y: .9,
+        id: contact(slot), frame: slot.group === 'duet' ? Math.floor((first + last) / 2) : first, x: .5, y: .9,
         ...(hands && { x: .25, y: .2, right: { x: .75, y: .2 } }),
       } : undefined })} />
       添加接点</label>
     {mark && <div className="kit-fields">
       <label>接点编号<input readOnly={!!mark.right} value={mark.id} maxLength={32} onChange={e => edit({ mark: { ...mark, id: e.target.value } })} /></label>
-      <NumberInput name="接点帧" value={mark.frame} set={frame => edit({ mark: { ...mark, frame } })} min={grid.first} max={grid.last} />
+      <NumberInput name="接点帧" value={mark.frame} set={frame => edit({ mark: { ...mark, frame } })} min={first} max={last} />
       <NumberInput name="横坐标" value={mark.x} set={x => edit({ mark: { ...mark, x } })} max={1} step={.01} />
       <NumberInput name="纵坐标" value={mark.y} set={y => edit({ mark: { ...mark, y } })} max={1} step={.01} />
     </div>}
@@ -76,19 +83,6 @@ function Sheet({ slot, grid, change }: { slot: Slot; grid: Grid; change: (grid: 
       <NumberInput name="右手纵坐标" value={mark.right.y} set={y => edit({ mark: { ...mark, right: { x: mark.right!.x, y } } })} max={1} step={.01} />
     </div>}
   </>
-}
-
-function Preview({ item, visible, head }: { item: Art; visible: boolean; head?: Head }) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const [message, show] = useState('')
-  useEffect(() => {
-    show('')
-    if (canvas.current && visible) return preview(canvas.current, item, show, head)
-  }, [item, visible, head])
-  return <div className="kit-stage">
-    <canvas ref={canvas} aria-label="当前帧段预览" />
-    {message && <p role="alert">{message}</p>}
-  </div>
 }
 
 const accept = '.png,.webp'
@@ -237,7 +231,7 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
         }} /></label>
         {reuse.length > 0 && <label>复用其他动作的图和帧段<select value="" onChange={e => {
           const source = art[e.target.value]
-          if (source) assign(slot.group ? { ...source } : { picture: source.picture })
+          if (source) assign(slot.group ? { ...source, hotspots: undefined } : { picture: source.picture })
         }}>
           <option value="">选择后可独立调整</option>
           {reuse.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -251,10 +245,13 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
           {item.grid && <Sheet slot={slot} grid={item.grid} change={grid => assign({ ...item, grid })} />}
           {slot.key === 'ledge-hang' && !item.grid?.mark?.right &&
             <p className="fs-warning">悬挂需要双手接点。选择精灵图，重新勾选「添加接点」以设置双手。缺少接点时跳过悬挂。</p>}
-          {!problem && <Preview item={item} visible={visible} head={head && validHead(head) ? head : undefined} />}
+          {item.grid && <label>原画顺序与停留（可选）<input placeholder="0×2 1×2 2×3" value={item.grid.sequence ?? ''}
+            onChange={e => assign({ ...item, grid: { ...item.grid!, sequence: e.target.value } })} /></label>}
+          {item.grid?.sequence && <small>从所选帧段取原画。接点和热区从编排后的第 0 帧算起，结束后按该阶段规则回到待机或下一动作。</small>}
+          <Zones key={slot.id} slot={slot} change={assign} item={item} visible={visible} head={head && validHead(head) ? head : undefined} />
           <div className="fs-row">
             {opposite && !art[opposite.id] && <button type="button" onClick={() => {
-              edit({ art: { ...art, [opposite.id]: mirror(item) } })
+              edit({ art: { ...art, [opposite.id]: mirror(item, opposite) } })
               select(opposite.id)
             }}>允许镜像到{opposite.side === 'right' ? '右' : '左'}侧</button>}
             <button type="button" onClick={() => assign()}>移除本项图片</button>
@@ -263,6 +260,7 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
         {problem && <p className="fs-warning">{problem}</p>}
       </div>
     </div>
+    <Rehearsal visible={visible} art={Object.fromEntries(rows.map(s => [s.id, art[s.id]]))} />
     <small>仅本次编辑有效，退出前请导出。作品只含公开字段和勾选模块引用的图片，原图文件名与本机设置不会写入。静图不能标记精确接点，模型和视频请在安装后用已有精灵编辑。</small>
     <div className="fs-row">
       <button type="button" disabled={!history.length} onClick={() => {
