@@ -12,13 +12,14 @@ const { pick, head, detail, gesture } = vi.hoisted(() => ({
   pick: vi.fn<() => MemberHit | null>(), head: vi.fn(), detail: vi.fn(), gesture: vi.fn(),
 }))
 let visual: Visual
+let gravity = false
 vi.mock('../profiles/useProfiles', () => ({ useVisual: () => ({ value: visual }) }))
 vi.mock('./gesture', async original => ({ ...await original<typeof import('./gesture')>(), memberHit: pick }))
 vi.mock('./lines', () => ({ useWindowLines: () => ({ detail, gesture }) }))
 vi.mock('../social/useLife', () => ({
   useMyLife: () => undefined,
   useLife: () => ({
-    prefs: { touchMood: true, liftMotion: true, temperament: 'calm' }, head,
+    gravity, prefs: { touchMood: true, liftMotion: true, temperament: 'calm' }, head,
     placement: vi.fn(), control: vi.fn(async () => {}), attention: { attention: { caress: true } },
   }),
 }))
@@ -38,6 +39,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('BroadcastChannel', undefined)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  gravity = false
   visual = { ...defaults().pets[0]!, packId: 'synthetic' }
   pick.mockReturnValue(point(ear))
 })
@@ -52,9 +54,9 @@ afterEach(() => {
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const mouse = { pointerType: 'mouse', pointerId: 7, button: 0, isPrimary: true, clientX: 32, clientY: 32, screenX: 120 }
-function surface(member = 0) {
+function surface(member = 0, toss?: import('../desktop').Desktop['toss']) {
   const host = {
-    list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
+    toss, list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
     openChat: vi.fn(async () => {}), grip: vi.fn(async () => {}), interaction: vi.fn(async () => {}),
   }
   const view = render(<FloatingPet pet={pets[0]} host={host} />)
@@ -201,4 +203,24 @@ it('changes mood once per threshold, then accepts one real head stroke and one o
   await advance(2000)
   expect(canvas.dataset.action).toBe('idle')
   expect(detail).toHaveBeenCalledTimes(3)
+})
+
+it.each([true, false])('keeps the carried expression until the final native receipt then shows the landing cut (hard %s)', async hard => {
+  gravity = true
+  const { down, up, canvas, pointer } = surface(0, async (_velocity, _revision, started) => {
+    started({ ms: 200, spin: 0, hard, glide: false, impacts: [30, 120] })
+    return new Promise(resolve => window.setTimeout(() => resolve(true), 200))
+  })
+  down()
+  pointer('pointermove', 40)
+  await advance(50)
+  up()
+  await advance(0)
+  expect(canvas.dataset.phase).toBe('release')
+  await advance(150)
+  expect(canvas.dataset.phase).toBe('release')
+  await advance(50)
+  expect(canvas.dataset.phase).toBeUndefined()
+  expect(canvas.dataset.action).toBe(hard ? 'interaction:land-hard' : 'interaction:land-soft')
+  expect(gesture.mock.calls.filter(([name]) => name === (hard ? 'dizzy' : 'land'))).toHaveLength(1)
 })

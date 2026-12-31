@@ -54,6 +54,8 @@ function painter(ctx: RenderContext, plan: Plan) {
       if (original && action && zones.length && !plan.reason && (request ? request === action :
         ctx.duet ? ctx.duet === plan.resolvedAction : ctx.action === plan.resolvedAction)) {
         const rect = output.rect
+        if (layers) output.flat.gripAt = (ids, x, y) =>
+          hotspotAt(zones.filter(zone => ids.includes(zone.id) && zone.accepts.includes('grip')), x, y, action, absolute)
         output.hotspotAt = (u, v) => hotspotAt(zones, (u - rect.x) / rect.width, (v - rect.y) / rect.height, action, absolute)
       }
       const still = fallback?.media || (selected && singleFrameStrip(selected) ? '静态图' : undefined)

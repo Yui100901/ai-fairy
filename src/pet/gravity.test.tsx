@@ -11,8 +11,12 @@ import { beginGrip, useFlight, velocity, type Flight } from './gravity'
 
 const placement = vi.hoisted(() => vi.fn())
 const evade = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../social/useLife', () => ({ useMyLife: () => undefined, useLife: () => ({ placement, gravity: true, head: vi.fn(),
-  attention: { attention: { escape: true }, evade }, control: vi.fn(async () => {}) }) }))
+const control = vi.hoisted(() => vi.fn(async (_action: unknown) => {}))
+const sampleLife = vi.hoisted(() => vi.fn((_args: { flying: boolean; busy: boolean }) => {}))
+vi.mock('../social/useLife', () => ({ useMyLife: () => undefined, useLife: (args: { flying: boolean; busy: boolean }) => {
+  sampleLife(args)
+  return { placement, gravity: true, head: vi.fn(), attention: { attention: { escape: true }, evade }, control }
+} }))
 vi.mock('../appearance/Fairy', () => ({
   Fairy: ({ action, sourceId }: { action: string; sourceId?: string }) => <canvas data-action={action} data-source={sourceId} />,
 }))
@@ -29,6 +33,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   evade.mockClear()
   placement.mockClear()
+  control.mockClear()
+  sampleLife.mockClear()
 })
 
 function sample(timeStamp: number, screenX: number, screenY = 0) {
@@ -210,7 +216,7 @@ it('uses confirmed flight progress, suppresses stale collisions and keeps one ro
   expect(hook.result.current.landing).toBeUndefined()
 })
 
-it.each(['soft', 'hard', 'grab'] as const)('renders the selected pack on a native %s release without a late generic pose', async mode => {
+it.each(['soft', 'hard', 'grab', 'seat'] as const)('renders the selected pack on a native %s release without a late generic pose', async mode => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
   const sent = vi.fn()
   const bus = { postMessage: sent, close() {}, onmessage: (_: { data: object }) => {} }
@@ -238,12 +244,30 @@ it.each(['soft', 'hard', 'grab'] as const)('renders the selected pack on a nativ
   await act(async () => vi.advanceTimersByTimeAsync(10))
   expect(key()).toBe('interaction:falling')
   expect(button.querySelector('canvas')?.dataset.source).toBe('builtin')
+  const event = sent.mock.calls.find(([msg]) => msg.type === 'interaction' && msg.stage === 'falling')![0]
+  sampleLife.mockClear()
+  act(() => bus.onmessage({ data: {
+    type: 'show', message: '准备落地！', member: 0, action: 'idle', textOnly: true,
+    interactionId: event.eventId, expires: Date.now() + 3500,
+  } }))
+  // The caption should not turn the next life sample into a cancellation.
+  expect(sampleLife.mock.calls.at(-1)?.[0]).toMatchObject({ flying: true, busy: false })
+  expect(screen.getByRole('status').textContent).toBe('准备落地！')
+  expect(key()).toBe('interaction:falling')
   if (mode === 'grab') fireEvent(button, pointer('pointerdown', 80, { clientX: 52, clientY: 51 }))
   await act(async () => vi.advanceTimersByTimeAsync(150))
   const lands = () => sent.mock.calls.filter(([msg]) => msg.scene === 'land')
   if (mode === 'grab') {
+    expect(control.mock.calls).toEqual([[{ regrab: { revision: visual.revision } }]])
     expect(key()).toBe('idle')
     expect(lands()).toHaveLength(0)
+    return
+  }
+  if (mode === 'seat') {
+    expect(key()).toBe('interaction:land-soft')
+    fireEvent(button, pointer('pointerdown', 240, { clientX: 52, clientY: 51 }))
+    expect(control).not.toHaveBeenCalled()
+    expect(lands()).toHaveLength(1)
     return
   }
   const show = (id: string, message: string) => act(() => bus.onmessage({ data: {

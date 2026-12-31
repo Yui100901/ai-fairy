@@ -10,7 +10,12 @@ export interface RenderFrame {
   // Temporary video posters do not count as playback.
   placeholder?: boolean
   fallback?: string
-  flat?: { layers?: Rig }
+  flat?: {
+    layers?: Rig
+    // Coordinates in the rig's unrotated reference image. Only the source
+    // painter knows which action and absolute sheet frame are on screen.
+    gripAt?(ids: readonly string[], x: number, y: number): Hotspot | undefined
+  }
   localAt?(u: number, v: number): { x: number; y: number }
   hotspotAt?(u: number, v: number): Hotspot | undefined
   interaction?: { final?: boolean; request: string; selected: string; media: string; reason?: string; markers?: readonly Contact[] }
