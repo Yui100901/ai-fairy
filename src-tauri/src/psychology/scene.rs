@@ -416,7 +416,11 @@ impl Scenes {
         } else {
             self.pick_line(scene, now, detail, tag, &mut draw)
         };
-        let explicit = self.index.field(scene, "action").as_str();
+        let explicit = self
+            .index
+            .field(scene, "action")
+            .as_str()
+            .or_else(|| line.and_then(|l| l["action"].as_str()));
         let specific = detail["specific"] == true || kind == "pet.interaction";
         let group_toy =
             if line.is_none() && plan["chosen"].is_null() && (specific || explicit.is_none()) {
@@ -442,14 +446,12 @@ impl Scenes {
         } else if specific || detail["mapped"] == true || caption_only {
             "idle"
         } else {
-            explicit
-                .or_else(|| line.and_then(|l| l["action"].as_str()))
-                .unwrap_or(match scene {
-                    "summon" | "land" => "happy",
-                    "head" => "touched",
-                    "play" => "playing",
-                    _ => "idle",
-                })
+            explicit.unwrap_or(match scene {
+                "summon" | "land" => "happy",
+                "head" => "touched",
+                "play" => "playing",
+                _ => "idle",
+            })
         };
         let member = if kind == "pet.idle" && self.index.profile["group"]["mode"] == "free" {
             let count = 1 + list(&self.index.profile["group"]["copies"]).len() as u64;
@@ -760,9 +762,30 @@ mod tests {
     }
 
     #[test]
+    fn head_hotspot_preserves_standard_and_catalog_actions_from_the_selected_line() {
+        let detail = json!({"stage":"head","hotspot":"ear"});
+        for action in ["happy", "library/picnic:bite"] {
+            let mut i = index();
+            let mut ear = line("ear", 1);
+            ear["hotspot"] = json!("ear");
+            ear["action"] = json!(action);
+            i.lines = json!([line("general", 10), ear]);
+            let mut s = Scenes::default();
+            s.install(i, &Value::Null, 0);
+            let plan = select(&mut s, "pet.head", 1, &detail, 0.);
+            assert_eq!(plan["single"]["line"]["id"], "ear");
+            assert_eq!(plan["single"]["action"], action);
+            assert!(plan["single"]["textOnly"].is_null());
+            confirm(&mut s, &plan, 2);
+            assert!(select(&mut s, "pet.head", 650, &detail, 0.).is_null());
+        }
+    }
+
+    #[test]
     fn head_caption_does_not_replace_an_explicit_action_or_chosen_target() {
         let mut i = index();
         i.lines = json!([line("hello", 1)]);
+        i.lines[0]["action"] = json!("thinking");
         i.preset = json!({"events":{"head":{"action":"happy"}}});
         let mut s = Scenes::default();
         s.install(i, &Value::Null, 0);
