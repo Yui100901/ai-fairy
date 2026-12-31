@@ -124,8 +124,8 @@ it('keeps rehearsal isolated, draws a single ticket and scopes the rule to its o
   const history = ruleHistory()
   const random = vi.fn(() => 0)
   const event = opportunity('house', 'pet.head', pet.id, 0, 'sample', 100)
-  expect(tryRules(library, { event: event.name, elapsed: 100, sinceLast: 60_000, near: false,
-    familiar: false, alone: true, busy: false })[0]?.reason).toBe('')
+  expect(await tryRules(library, { event: event.name, elapsed: 100, sinceLast: 60_000, near: false,
+    familiar: false, alone: true, busy: false })).toBeUndefined()
   const demo = await inspectDemo(library, snack.id, [pet], library.id)
   expect(demo.support).toBe('full')
   expect(random).not.toHaveBeenCalled()
