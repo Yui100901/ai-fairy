@@ -9,6 +9,25 @@ export interface PartDraft {
   other?: Part
 }
 
+export function boundParts(author: Interactions, value: Interactions, used?: readonly string[]) {
+  return new Set(used ?? [
+    ...Object.values({ ...author.zones, ...value.zones }),
+    ...(value.spatial ?? author.spatial ?? []).map(z => z.partId),
+  ])
+}
+
+export function removalError(author: Interactions, value: Interactions, id: string,
+  used: ReadonlySet<string> = boundParts(author, value)) {
+  // Restoring an override leaves the original definition at this ID.
+  if (author.parts?.some(p => p.id === id)) return ''
+  const references: string[] = []
+  if (used.has(id)) references.push('区域绑定')
+  if (value.rules?.some(r => r.partId === id) || author.rules?.some(r => r.partId === id)) references.push('反馈规则')
+  const children = [...partCatalog(author, value).values()].filter(p => p.parent === id)
+  if (children.length) references.push('子部位「' + children.map(p => p.name).join('、') + '」')
+  return references.length ? '请先调整引用该部位的' + references.join('、') + '，再移除定义。' : ''
+}
+
 function catalogError(parts: Map<string, Part>) {
   const custom = Array.from(parts.values()).filter(p => !partById(p.id))
   if (custom.length > 64) return '合并作者设置后最多保留 64 个自定义部位。'
@@ -36,7 +55,8 @@ function catalogError(parts: Map<string, Part>) {
 
 // Both sides must change in a single draft update. Avoid writing a local
 // copy of an author-defined counterpart when the pair is unchanged.
-export function revisePart(author: Interactions, value: Interactions, draft: PartDraft, reset = false):
+export function revisePart(author: Interactions, value: Interactions, draft: PartDraft, reset = false,
+  used?: ReadonlySet<string>):
   { next?: Interactions; error?: string } {
   const { part, creating, other } = draft
   const all = partCatalog(author, value)
@@ -50,6 +70,10 @@ export function revisePart(author: Interactions, value: Interactions, draft: Par
   const before = all.get(part.id)
   if (partById(part.id)) return { error: '不能覆盖标准部位。' }
   if (creating && before) return { error: '此编号已经存在，请选择该部位进行编辑。' }
+  if (reset) {
+    const error = removalError(author, value, part.id, used)
+    if (error) return { error }
+  }
   const replacement = reset ? author.parts?.find(p => p.id === part.id) : other ? { ...part, opposite: other.id } : part
   if (before?.opposite && before.opposite !== replacement?.opposite) {
     const former = all.get(before.opposite)

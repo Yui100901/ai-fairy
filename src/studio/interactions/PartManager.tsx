@@ -2,11 +2,12 @@ import { useState } from 'react'
 import type { Interactions, Part } from '../../appearance/partBindings'
 import { partById } from './parts'
 import { partCatalog } from './partRuleOptions'
-import { revisePart, type PartDraft } from './partCatalogEditor'
+import { removalError, revisePart, type PartDraft } from './partCatalogEditor'
 
 interface Props {
   author: Interactions
   value: Interactions
+  used: ReadonlySet<string>
   initialId: string
   disabled?: boolean
   onSave: (data: Interactions, id: string) => void
@@ -26,7 +27,7 @@ function Identity({ part, change, side = '', fixed }: {
   </div>
 }
 
-export function PartManager({ author, value, initialId, disabled, onSave, onClose }: Props) {
+export function PartManager({ author, value, used, initialId, disabled, onSave, onClose }: Props) {
   const parts = partCatalog(author, value)
   const custom = [...parts.values()].filter(p => !partById(p.id))
   const [selected, select] = useState(() => custom.find(p => p.id === initialId)?.id ?? '')
@@ -35,6 +36,7 @@ export function PartManager({ author, value, initialId, disabled, onSave, onClos
   const existing = custom.find(p => p.id === selected)
   const original = author.parts?.find(p => p.id === selected)
   const override = value.parts?.find(p => p.id === selected)
+  const blocked = override && !draft ? removalError(author, value, selected, used) : ''
   const fallback = { ...empty('body'), id: !parts.has(initialId) ? initialId : '' }
   const part = draft?.part ?? existing ?? fallback
   const candidates = [...parts.values()].filter(p => p.id !== part.id && p.base === part.base)
@@ -46,7 +48,7 @@ export function PartManager({ author, value, initialId, disabled, onSave, onClos
   }
   function apply(reset = false) {
     if (disabled) return
-    const result = revisePart(author, value, draft ?? { part, creating: !existing }, reset)
+    const result = revisePart(author, value, draft ?? { part, creating: !existing }, reset, used)
     if (!result.next) warn(result.error ?? '请检查自定义部位。')
     else onSave(result.next, part.id)
   }
@@ -93,11 +95,12 @@ export function PartManager({ author, value, initialId, disabled, onSave, onClos
     </fieldset>
     <div className="pr-row">
       <button type="button" className="pr-primary" disabled={!draft || disabled} onClick={() => apply()}>应用部位</button>
-      {override && <button type="button" disabled={!!draft || disabled} onClick={() => apply(true)}>
+      {override && <button type="button" disabled={!!draft || !!blocked || disabled} onClick={() => apply(true)}>
         {original ? '恢复作者部位' : '移除部位定义'}
       </button>}
       <button type="button" onClick={onClose}>{draft ? '放弃部位改动' : '返回规则'}</button>
     </div>
-    {override && !original && <small>移除定义后，已标定位置和规则保留原编号，名称与父级不再生效。</small>}
+    {blocked ? <small className="pr-notice">{blocked}</small> : override?.opposite && !original && !draft &&
+      <small>移除后会解除配对，保留另一侧的定义。</small>}
   </div>
 }

@@ -18,6 +18,21 @@ it('preserves authored pairs, detaches both sides and restores author data witho
   expect(right.opposite).toBe(left.id)
 })
 
+it('checks effective 2D, 3D and rule references before removing a local definition, while allowing restoration', () => {
+  const part: Part = { id: 'ref', name: '发绳', base: 'head' }
+  const remove = (author: Interactions, value: Interactions) =>
+    revisePart(author, { parts: [part], ...value }, { part, creating: false }, true)
+  const flat: Interactions = { zones: { top: 'ref' } }
+  const model: Interactions = { spatial: [{ id: 'top', partId: 'ref', base: 'head', priority: 2,
+    target: 'node:Hair', accepts: ['touch'] }] }
+  expect(remove(flat, {}).error).toContain('区域绑定')
+  expect(remove(flat, { zones: { top: 'crown' } }).next?.zones).toEqual({ top: 'crown' })
+  expect(remove({}, model).error).toContain('区域绑定')
+  expect(remove(model, { spatial: [] }).next).toEqual({ spatial: [] })
+  expect(remove({ rules: [{ ...rule, partId: 'ref' }] }, {}).error).toContain('反馈规则')
+  expect(remove({ parts: [{ ...part, name: '作者发绳' }] }, model).next).toEqual(model)
+})
+
 it('rejects registered IDs, accidental duplicates, invalid names, disjoint parents and cycles', () => {
   const create = (part: Part) => revisePart(author, {}, { part, creating: true })
   expect(create({ ...left, id: 'head' }).error).toContain('标准部位')

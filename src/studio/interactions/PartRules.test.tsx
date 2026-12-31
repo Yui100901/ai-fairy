@@ -110,6 +110,36 @@ it('manages paired custom parts atomically with same-base parents and clearly ma
   expect(saved().parts).toEqual([{ id: 'ribbon-r', name: '右发带', base: 'head' }])
 })
 
+it('prevents removing a definition still referenced in the live region list, rules or hierarchy', () => {
+  const data: Interactions = {
+    parts: [{ id: 'rabbit', name: '兔绒', base: 'body' },
+      { id: 'tip', name: '绒毛尖', base: 'body', parent: 'rabbit' }],
+    rules: [{ ...tap, partId: 'rabbit' }],
+  }
+  render(<Host value={data} partIds={['rabbit']} />)
+  click('管理部位')
+  expect(screen.getByText(/区域绑定、反馈规则、子部位「绒毛尖」/)).toBeTruthy()
+  expect(button('移除部位定义').disabled).toBe(true)
+  click('移除部位定义')
+  expect(change).not.toHaveBeenCalled()
+  set('名称', '肩头兔绒')
+  click('应用部位')
+  expect(saved().parts?.[0]?.name).toBe('肩头兔绒')
+  expect(saved().rules).toBe(data.rules)
+})
+
+it('rechecks active bindings while the manager is open and releases a part after the last reference is removed', () => {
+  const data: Interactions = { parts: [{ id: 'rabbit', name: '兔绒', base: 'body' }] }
+  const editor = (partIds: string[]) => <Host value={data} partIds={partIds} />
+  const view = render(editor(['rabbit']))
+  click('管理部位')
+  expect(button('移除部位定义').disabled).toBe(true)
+  view.rerender(editor([]))
+  expect(button('移除部位定义').disabled).toBe(false)
+  click('移除部位定义')
+  expect(saved()).toEqual({})
+})
+
 it('resets an author part by ID and never edits a registered part or parent draft silently', () => {
   const source: Interactions = { parts: [{ id: 'rabbit', name: '兔绒', base: 'body' }] }
   render(<Host author={source} partIds={['rabbit']} />)

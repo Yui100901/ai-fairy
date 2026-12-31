@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Interactions, PartGesture, PartRule } from '../../appearance/partBindings'
 import { PartManager } from './PartManager'
+import { boundParts } from './partCatalogEditor'
 import { PartRuleForm } from './PartRuleForm'
 import {
   feedbackOptions, gestures, group, groupMode, partCatalog, ruleError, ruleSummary, sourceOf,
@@ -35,10 +36,7 @@ function stripFeedback(row: PartRule) {
 export function PartRules({ value, author = {}, onChange, actions = [], lines = [], partIds,
   disabled, onPendingChange }: PartRulesProps) {
   const parts = partCatalog(author, value)
-  const marked = new Set(partIds ?? [
-    ...Object.values({ ...author.zones, ...value.zones }),
-    ...(value.spatial ?? author.spatial ?? []).map(z => z.partId),
-  ])
+  const marked = boundParts(author, value, partIds)
   const ids = new Set([...marked, ...parts.keys(), ...author.rules?.map(r => r.partId) ?? [],
     ...value.rules?.map(r => r.partId) ?? []])
   const [selected, select] = useState(() => [...ids][0] ?? 'head')
@@ -101,7 +99,7 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
     tell('本组已应用到草稿。')
   }
   if (manager) return <section className="part-rules pr-stack" aria-label="管理部位">
-    <PartManager initialId={partId} author={author} value={value} disabled={disabled}
+    <PartManager initialId={partId} author={author} value={value} used={marked} disabled={disabled}
       onClose={() => manage(false)} onSave={(data, id) => {
         onChange(data)
         select(id)
