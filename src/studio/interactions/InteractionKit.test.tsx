@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { InteractionKit } from './InteractionKit'
+import { download } from './archive'
+import { inspect } from './paint'
+
+vi.mock('./archive', () => ({
+  download: vi.fn(),
+  utf8: (s: string) => new TextEncoder().encode(s),
+}))
+vi.mock('./paint', () => ({
+  inspect: vi.fn(async (file: File) => ({ file, width: 14, height: 4 })),
+  rasterize: async () => new Uint8Array([1, 2, 3]),
+  preview: () => () => {},
+}))
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+const png = (key: string) => new File(['synthetic'], key + '.png')
+const button = (name: string | RegExp) => screen.getByText(name, { selector: 'button' })
+function change(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+}
+it('requires confirmation, keeps facing variants independent, and supports replacing then undoing', async () => {
+  const dirty = vi.fn()
+  render(<InteractionKit onDirty={dirty} />)
+  change('角色名称', '薄荷')
+  fireEvent.change(screen.getByLabelText('批量选择 PNG / WebP'), {
+    target: { files: [png('idle'), png('edge-peek-left'), png('land-soft'), png('extra')] },
+  })
+  expect(inspect).not.toHaveBeenCalled()
+  expect(screen.getByText(/跳过 1 张/)).toBeDefined()
+  fireEvent.click(screen.getByLabelText(/idle.png →/))
+  fireEvent.click(screen.getByLabelText(/edge-peek-left.png →/))
+  fireEvent.click(button('确认所选匹配'))
+  await screen.findByText(/已绑定 2 张/)
+  expect(inspect).toHaveBeenCalledTimes(2)
+  expect(button(/侧身露头 · 右/).textContent).toContain('使用替代')
+  fireEvent.click(button(/侧身露头 · 左/))
+  fireEvent.click(button('允许镜像到右侧'))
+  expect(button(/侧身露头 · 右/).textContent).toContain('静图')
+  fireEvent.click(button('撤销上一步'))
+  expect(button(/侧身露头 · 右/).textContent).toContain('使用替代')
+  fireEvent.click(screen.getByLabelText('设置全包头部安全区'))
+  change('区域宽度', '0.99')
+  expect(screen.getByRole('alert').textContent).toContain('不能越界')
+  change('区域宽度', '0.58')
+  fireEvent.click(button('导出 v3 角色包'))
+  await waitFor(() => expect(download).toHaveBeenCalledOnce())
+  const [files] = vi.mocked(download).mock.calls[0]!
+  const look = JSON.parse(new TextDecoder().decode(files.get('appearance.json')))
+  expect(look.regions).toEqual([{ id: 'head', x: .17, y: .15, width: .58, height: .56 }])
+  expect(files.has('art/edge-peek-left.png')).toBe(true)
+  expect(files.has('art/edge-peek-right.png')).toBe(false)
+  expect(files.has('art/land-soft.png')).toBe(false)
+  expect(dirty).toHaveBeenLastCalledWith(false)
+})
+
+it('edits a strip without altering another binding that reuses its pixels', async () => {
+  render(<InteractionKit />)
+  change('角色名称', '薄荷')
+  fireEvent.change(screen.getByLabelText('选择待机图片'), { target: { files: [png('portrait')] } })
+  await screen.findByText(/portrait.png/)
+  fireEvent.click(button(/轻落地/))
+  fireEvent.change(screen.getByLabelText('选择轻落地图片'), { target: { files: [png('fall')] } })
+  await screen.findByText(/fall.png/)
+  fireEvent.click(screen.getByLabelText('按精灵图划分帧段'))
+  change('列数', '7')
+  change('行数', '2')
+  change('末帧', '5')
+  change('帧/秒', '20')
+  fireEvent.click(screen.getByLabelText('添加接点'))
+  fireEvent.click(button(/重落地/))
+  change('复用其他动作的图和帧段', 'interaction:land-soft')
+  change('末帧', '13')
+  change('首帧', '6')
+  expect(screen.getByText(/接点编号须/)).toBeDefined()
+  change('接点帧', '6')
+  fireEvent.click(button('导出 v3 角色包'))
+  await waitFor(() => expect(download).toHaveBeenCalledOnce())
+  const [files] = vi.mocked(download).mock.calls[0]!
+  const bindings = JSON.parse(new TextDecoder().decode(files.get('bindings.json')))
+  expect(bindings['interaction:land-soft'][0]).toMatchObject({ firstFrame: 0, lastFrame: 5, markers: [{ atMs: 0 }] })
+  expect(bindings['interaction:land-hard'][0]).toMatchObject({ firstFrame: 6, lastFrame: 13, markers: [{ atMs: 300 }] })
+})
+
+it('keeps the draft dirty after a cancelled save or a collision until a retry succeeds', async () => {
+  const dirty = vi.fn()
+  vi.mocked(download).mockResolvedValueOnce('cancelled')
+    .mockRejectedValueOnce('保存失败，请选择未使用的文件名。').mockResolvedValueOnce('saved')
+  render(<InteractionKit onDirty={dirty} />)
+  change('角色名称', '薄荷')
+  fireEvent.change(screen.getByLabelText('选择待机图片'), { target: { files: [png('portrait')] } })
+  await screen.findByText(/portrait.png/)
+  const save = button('导出 v3 角色包')
+  fireEvent.click(save)
+  await screen.findByText(/已取消保存/)
+  expect(dirty).toHaveBeenLastCalledWith(true)
+  fireEvent.click(save)
+  await screen.findByText(/未使用的文件名/)
+  expect(dirty).toHaveBeenLastCalledWith(true)
+  expect(screen.getByDisplayValue('薄荷')).toBeDefined()
+  fireEvent.click(save)
+  await screen.findByText(/已保存 ZIP/)
+  expect(dirty).toHaveBeenLastCalledWith(false)
+})

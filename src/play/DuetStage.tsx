@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { stripRange } from '../appearance/atomic'
+import { ScorePreview } from './ScorePreview'
 import { Fairy, WardrobeFrame } from '../appearance/Fairy'
 import { duetName } from '../appearance/duetCatalog'
 import { DuetClock, frameAt } from '../appearance/duetClock'
 import type { Plan } from '../appearance/pack'
 import { petLabel, type Profile } from '../profiles/model'
 import { useDemoPlayback, type DemoPlayer, type Roles } from './desktopDemo'
-import { casting, placement, standardTake, stories, type Pair, type Plans, type Story, type Take } from './duets'
+import { animatedStrip, casting, placement, sheetTake, standardTake, stories, type Pair, type Plans, type Story, type Take } from './duets'
 import './duetStage.css'
 
 type Cast = { player?: DemoPlayer; notices?: Record<string, string>; initial?: number; pets: Profile[]; occupied: string[]; reduced: boolean; close: () => void }
@@ -54,6 +56,7 @@ export function DuetStage({ pets, occupied, reduced, close, initial = 0, player,
 }
 
 function Production({ pair, story, reduced, player }: { player?: DemoPlayer; pair: Pair; story: Story; reduced: boolean }) {
+  const [calibrating, calibrate] = useState(false)
   const [result, set] = useState<Awaited<ReturnType<typeof casting>>>()
   // The stage key includes both identities, appearances, display modes and
   // story. Ordinary dashboard renders must not restart a production.
@@ -68,17 +71,22 @@ function Production({ pair, story, reduced, player }: { player?: DemoPlayer; pai
   }, [story, reduced, player])
   if (!result && !reduced) return <p role="status">正在匹配动作…</p>
   const actors: Pair = result?.reverse ? [pair[1], pair[0]] : pair
+  const exchange = story[1] === 'duet-give' && story[2] === 'duet-open'
   return <>
-    <p className="duet-note">{reduced ? '减动模式，仅展示关键时刻的对话。' : !result?.plans
-      ? '需要两只都配有对应的二维精灵图。当前用通用姿势和对白排练。'
-      : (result.reverse ? '已按素材交换站位。' : '') + '已匹配专属动作。拖动进度检查交接帧。'}</p>
-    <Show player={player} actors={actors} plans={result?.plans} story={story} reduced={reduced} />
+    <p className="duet-note">{result?.reverse && '已按素材交换站位。'}{reduced ? '减动模式，仅展示关键时刻的对话。' : !result?.plans
+      ? '短剧需要两只都配有对应的二维精灵图。当前用通用姿势和对白排练。'
+      : '已匹配专属动作。拖动进度检查交接帧。'}</p>
+    {result?.calibration ? <button type="button" onClick={() => calibrate(true)}>单独校准交接接点</button>
+      : exchange && !reduced && <p className="duet-note">缺少可定位的递出或接收接点，仅排练姿势与对白。</p>}
+    {calibrating && result?.calibration ? <ScorePreview cast={actors} still={false} score={result.calibration}
+      player={player} close={() => calibrate(false)} /> :
+      <Show player={player} actors={actors} plans={result?.plans} story={story} reduced={reduced} />}
   </>
 }
 
 function initial(plan: Plan | undefined, side: number) {
-  const candidate = plan?.candidates.findIndex(c => c.kind === 'strip') ?? 0
-  return { candidate, take: standardTake(plan?.candidates[candidate]?.frameCount ?? 1, side) }
+  const candidate = plan?.candidates.findIndex(animatedStrip) ?? 0
+  return { candidate, take: plan ? sheetTake(plan.candidates[candidate]!, side, plan.resolvedAction) : standardTake(1, side) }
 }
 
 function Show({ actors, plans, story, reduced, player }: {
@@ -198,6 +206,7 @@ function Part({ plan, name, candidate, position, take, side, change, seek }: {
   change: (take: Take, candidate?: number) => void; seek: (point: number) => void
 }) {
   const item = plan.candidates[candidate]!
+  const { first, last } = stripRange(item)
   const control = (label: string, field: 'first' | 'key' | 'last' | 'x' | 'y', min: number, max: number,
     time?: number, offset = time === undefined ? 0 : 1) => <label>{label}
       <input type="range" min={min + offset} max={max + offset} value={take[field] + offset} aria-label={name + label}
@@ -212,14 +221,14 @@ function Part({ plan, name, candidate, position, take, side, change, seek }: {
     {plan.candidates.length > 1 && <label>候选
       <select value={candidate} onChange={e => {
         const next = Number(e.target.value)
-        change(standardTake(plan.candidates[next]!.frameCount, side), next)
+        change(sheetTake(plan.candidates[next]!, side, plan.resolvedAction), next)
       }}>
-        {plan.candidates.map((c, i) => c.kind === 'strip' && <option key={i} value={i}>{i + 1} · {c.frameCount} 帧</option>)}
+        {plan.candidates.map((c, i) => animatedStrip(c) && <option key={i} value={i}>{i + 1} · {c.frameCount} 帧</option>)}
       </select>
     </label>}
-    {control('入场', 'first', 0, take.key, 0)}
+    {control('入场', 'first', first, take.key, 0)}
     {control('关键帧', 'key', take.first, take.last, 500)}
-    {control('收尾', 'last', take.key, item.frameCount - 1, 1000)}
+    {control('收尾', 'last', take.key, last, 1000)}
     {control('接点 X', 'x', 0, 100)}
     {control('接点 Y', 'y', 0, 100)}
     <label>左右镜像<input type="checkbox" checked={take.mirror}

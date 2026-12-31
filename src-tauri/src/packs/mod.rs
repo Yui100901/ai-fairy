@@ -10,6 +10,7 @@ mod decode;
 mod duet;
 mod export;
 mod importers;
+pub(crate) mod interaction_kit;
 pub mod lines;
 mod model;
 mod normalize;

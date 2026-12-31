@@ -1,3 +1,4 @@
+import { InteractionKit } from '../interactions/InteractionKit'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Profile } from '../../profiles/model'
 import type { Pack } from '../../wardrobe/Preview'
@@ -72,7 +73,7 @@ export function ActionWorkbench({ api, packs, pets, confirm, onDirty, onBusy, vi
   useLayoutEffect(() => { onDirty(!!file?.dirty || editing) }, [file?.dirty, editing, onDirty])
   useLayoutEffect(() => { if (main.current) main.current.scrollTop = 0 }, [file?.source, selected])
   return <fieldset className="as-shell" disabled={busy || saving} hidden={!visible} aria-label="动作创作">
-    {opened && <InteractionDesigner visible={design && visible} api={api} pets={pets} packs={packs}
+    {opened && <InteractionDesigner Kit={InteractionKit} visible={design && visible} api={api} pets={pets} packs={packs}
       close={() => show(false)} onDirty={dirty} onBusy={lock} revision={index.revision} />}
     {!design && (pending ? <ReviewPanel editor={editor} check={pending} /> : <>
       <LibraryPanel editor={editor} canWrite={!!api} design={() => { start(true); show(true) }} />

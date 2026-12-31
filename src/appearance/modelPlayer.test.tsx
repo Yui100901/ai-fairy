@@ -327,3 +327,31 @@ it('records the actual static substitute for a missing interaction and clears it
   await run()
   expect(getFrame(canvas)?.interaction).toBeUndefined()
 })
+
+it('switches a live model to its pet-specific wave and retires that take before idle', async () => {
+  const ordinary = scene(), wave = { ...scene(true), seek: vi.fn() }, restored = scene()
+  openScene.mockResolvedValueOnce(ordinary).mockResolvedValueOnce(wave).mockResolvedValueOnce(restored)
+  const host = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd !== 'resolve_pack_action' || args.action !== 'duet:wave') return host(cmd, args)
+    return { ...base, requestedAction: 'duet:wave', resolvedAction: 'core:idle', preferred: '3d',
+      model: { ...model, type: 'vrm', animations: [{ duration: 2, name: 'wave' }] },
+      modelBinding: { packId: 'p', revision: 'wave-2', slots: [{ action: 'duet:wave', clips: [
+        { index: 0, weight: 1, cut: { mode: 'hold', markers: [], inMs: 500, outMs: 900 } },
+      ] }] } }
+  })
+  const display = (action: string) => <Fairy {...input} purpose="desktop" instanceId="codex" action={action} />
+  const view = render(display('idle'))
+  await run()
+  view.rerender(display('duet-wave'))
+  await run()
+  expect(ordinary.dispose).toHaveBeenCalledOnce()
+  expect(wave.update).toHaveBeenCalledWith('idle', undefined, false, expect.objectContaining({
+    action: 'duet:wave', revision: 'wave-2',
+  }))
+  expect(wave.seek).toHaveBeenCalled()
+  view.rerender(display('idle'))
+  await run()
+  expect(wave.dispose).toHaveBeenCalledOnce()
+  expect(restored.update).toHaveBeenCalledWith('idle', undefined, false)
+})

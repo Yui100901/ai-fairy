@@ -1,7 +1,7 @@
 import { ACTION_ID, type ActionId } from './actionProtocol'
 import type { DemoTime } from './demoTime'
 import type { Track } from './duetClock'
-import { isDuet, type DuetAction } from './duetCatalog'
+import { isDuet, mappedDuet, type DuetAction } from './duetCatalog'
 import type { ModelSample, ModelTake, PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
@@ -71,6 +71,7 @@ export interface RenderContext extends Viewport {
   pose: VisualInput['pose']
   action: Action
   duet?: DuetAction
+  duetOwner?: PetId
   atomic?: { action: ActionId; petId?: PetId; sourceId?: string }
   packId?: string
   plan?: Plan
@@ -190,6 +191,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         action: standard(action, pose),
         atomic: kind === 'pack' && action && ACTION_ID.test(action)
           ? { action: action as ActionId, petId: input.instanceId, sourceId: input.sourceId } : undefined,
+        duetOwner: !input.sourceId || input.sourceId === 'builtin' ? input.instanceId : undefined,
         duet: kind === 'pack' && (!view.reduced || selection.time?.paused) && isDuet(action) ? action : undefined,
         gaze: () => current() && !view?.reduced && (purpose === 'desktop' || purpose === 'group')
           && input?.pose === 'idle' ? input.gaze : undefined,
@@ -251,7 +253,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
       const newRound = input?.round !== next.round || input?.demoRoll !== next.demoRoll || input?.sourceId !== next.sourceId
-      const atomicChange = !!(input?.action && ACTION_ID.test(input.action)) || !!(next.action && ACTION_ID.test(next.action))
+      const bound = (action?: string) => !!action && (ACTION_ID.test(action) || mappedDuet(action))
+      const atomicChange = bound(input?.action) || bound(next.action)
       const mappingChanged = atomicChange && (input?.modelSettings?.clips !== next.modelSettings?.clips
         || input?.modelSettings?.previewClip !== next.modelSettings?.previewClip)
       const actionChanged = !input || mappingChanged || newRound || modeChanged || (next.action ?? next.pose) !== (input.action ?? input.pose)
