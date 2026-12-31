@@ -1,5 +1,6 @@
 //! Request ownership is local. Never use the selected tab or the runtime alone
 //! to route a delta. Each turn owns one disposable connection and one lease.
+pub mod sentiment;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
