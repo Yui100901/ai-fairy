@@ -17,7 +17,7 @@ import { Destination } from '../voice/settings/Audition'
 import { resolveSpeech, type TtsApi, type TtsConfig } from '../voice/tts'
 import { BookSelect, LibraryEditor, failure, useLibrary, type Confirm, type Shelf } from './LibraryEditor'
 import type { Run } from './LineAudio'
-import { actions, defaultDialogue, lookKey, newId, scenes, voiceModes, type Dialogue, type Grant,
+import { actions, defaultDialogue, lookKey, newId, lineLabel, voiceModes, type Dialogue, type Grant,
   type Studio, type StudioApi, type StudioEdit, type Work } from './model'
 import { actionPose, sceneAction } from './scenes'
 import { ApplyPersona, PublicEditor, moduleError } from './Modules'
@@ -319,7 +319,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                 action={action} sourceId={atom?.sourceId} size={126} />
             </div>
             <strong>{work.name.trim() || '未命名作品'}</strong>
-            <span>{lookName} · {line && scenes[line.scene] + ' / '}{actionName}</span>
+            <span>{lookName} · {line && lineLabel(line) + ' / '}{actionName}</span>
           </div>
           <label>目标精灵<select aria-label="目标精灵" value={pet?.id ?? ''}
             onChange={event => { setTarget(event.target.value); setStatus(undefined) }}>

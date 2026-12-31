@@ -11,6 +11,7 @@ export interface StoryFrame {
   elapsed: number | null; segment: Segment | null
 }
 export type Input = { kind: 'ready' | 'done' | 'near' | 'refuse' } | { kind: 'answer'; id: string | null }
+  | { kind: 'receive'; hotspot: string }
 export interface StoryApi {
   watch: (start: (session: number) => void) => Promise<() => void>
   poll: (session: number, message?: { ticket: Ticket; input: Input }) => Promise<StoryFrame | null>

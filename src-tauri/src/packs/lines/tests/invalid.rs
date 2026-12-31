@@ -37,6 +37,10 @@ fn closed_schema_checks_identifiers_fields_ranges_links_and_duplicate_keys() {
         ("id", json!("a".repeat(65))),
         ("id", json!("a.b")),
         ("scene", json!("bad")),
+        ("stage", json!("lift")),
+        ("stage", Value::Null),
+        ("hotspot", json!("ear")),
+        ("hotspot", Value::Null),
         ("text", json!(" ")),
         ("text", json!("字".repeat(201))),
         ("text", json!("https://example.invalid")),
@@ -236,4 +240,33 @@ fn modified_clips_or_sidecars_fail_closed_without_losing_appearance_or_user_file
     packs.delete_library(&profiles, &lib).unwrap();
     packs.remove(&pack).unwrap();
     assert_eq!(packs.dir.read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn interaction_conditions_are_specific_to_scene_and_visible_touch() {
+    let root = tempdir().unwrap();
+    for (scene, stage, valid) in [
+        ("play", "lift", true),
+        ("play", "body", true),
+        ("head", "soothed", true),
+        ("land", "collision", true),
+        ("idle", "sleep-call", true),
+        ("play", "sleep-call", false),
+        ("idle", "lift", false),
+        ("head", "耳朵", false),
+    ] {
+        let mut data = json!({"name":"星星","lines":[line()]});
+        data["lines"][0]["scene"] = json!(scene);
+        data["lines"][0]["stage"] = json!(stage);
+        write(root.path(), &data);
+        assert_eq!(Source::open(root.path(), 0).is_ok(), valid);
+        for zone in ["tail", "", "中文", "test/name"] {
+            data["lines"][0]["hotspot"] = json!(zone);
+            write(root.path(), &data);
+            assert_eq!(
+                Source::open(root.path(), 0).is_ok(),
+                matches!(stage, "body" | "soothed") && zone == "tail"
+            );
+        }
+    }
 }

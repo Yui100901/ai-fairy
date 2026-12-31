@@ -434,3 +434,61 @@ fn interactive_validation_rejects_unbounded_invalid_and_executable_inputs() {
         assert!(validate_json(&invalid.to_string()).is_err(), "{key}");
     }
 }
+
+#[test]
+fn receipt_cannot_cross_pose_question_round_actor_or_button_claim() {
+    let mut raw = serde_json::to_value(story()).unwrap();
+    raw["composites"][0]["segments"][0]["choice"]["receive"] = json!({
+        "option":"offer","hotspot":"star","action":"picnic:bite","idleHotspot":"idle-star",
+        "atMs":800,"durationMs":2100
+    });
+    for (key, value) in [
+        ("option", json!("removed")),
+        ("hotspot", json!("星星")),
+        ("idleHotspot", serde_json::Value::Null),
+        ("action", json!("picnic:other")),
+        ("durationMs", json!(0)),
+        ("atMs", json!(4500)),
+        ("extra", json!(true)),
+    ] {
+        let mut bad = raw.clone();
+        bad["composites"][0]["segments"][0]["choice"]["receive"][key] = value;
+        assert!(validate_json(&bad.to_string()).is_err());
+    }
+    let lib = validate_json(&raw.to_string()).unwrap();
+    let live = actors();
+    let mut c = Coordinator::default();
+    for (at, button, accepted) in [
+        (799, false, false),
+        (800, true, false),
+        (800, false, true),
+        (2899, false, true),
+        (2900, false, false),
+    ] {
+        let ticket = start(
+            &mut c,
+            inspect(&lib, "picnic:snack", &live[..1], &[], 1).unwrap(),
+            &live,
+        );
+        assert!(!c.receive(ticket, &live[0], "star", at));
+        ack(&mut c, ticket, &live, 0, 0, Ack::Ready);
+        assert!(!c.receive(ticket, &live[0], "sleeve", at));
+        assert!(!c.receive(ticket, &live[1], "star", at));
+        assert!(!c.receive(
+            Ticket {
+                round: ticket.round + 1,
+                ..ticket
+            },
+            &live[0],
+            "star",
+            at
+        ));
+        if button {
+            assert!(c.answer(ticket, &live[0], Some("hide"), at));
+        }
+        assert_eq!(c.receive(ticket, &live[0], "star", at), accepted);
+        assert!(!c.receive(ticket, &live[0], "star", at));
+        assert_eq!(c.answer(ticket, &live[0], None, at), !accepted && !button);
+        assert!(c.cancel(ticket, Priority::Recall));
+    }
+}

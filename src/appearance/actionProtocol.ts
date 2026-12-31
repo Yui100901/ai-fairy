@@ -36,7 +36,17 @@ export interface Step {
   action?: ActionId; marker?: string; slot?: number; optional?: boolean
   text?: string; prop?: 'star' | 'plane' | 'cookie'; route?: 'arc' | 'line'
 }
+// All times are relative to the segment, with an exclusive end.
+export interface PropReceipt {
+  action: ActionId
+  hotspot: string
+  option: string
+  atMs: number
+  durationMs: number
+  idleHotspot?: string
+}
 export interface TimedChoice {
+  receive?: PropReceipt
   version: 1
   slot: number
   question: string
@@ -345,7 +355,7 @@ export function checkBranches(part: Record<string, unknown>, parts: unknown[], s
   })
   if (choice === undefined) return targets
   if (!record(choice) || choice.version !== 1 ||
-    Object.keys(choice).some(k => !['version', 'slot', 'question', 'atMs', 'durationMs', 'options'].includes(k))) {
+    Object.keys(choice).some(k => !['version', 'slot', 'question', 'atMs', 'durationMs', 'options', 'receive'].includes(k))) {
     error('choice', '无效的限时选择或不支持的版本')
     return targets
   }
@@ -365,6 +375,27 @@ export function checkBranches(part: Record<string, unknown>, parts: unknown[], s
       ids.add(option.id)
       target(option.target, field + '.target')
     })
+    if (choice.receive !== undefined) {
+      const receive = choice.receive
+      const field = 'choice.receive'
+      const zone = (id: unknown) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id)
+      if (slots !== 1 || !record(receive)) error(field, '仅单宠剧情可绑定道具')
+      else {
+        keys(receive, ['action', 'hotspot', 'option', 'atMs', 'durationMs', 'idleHotspot'], path + '.' + field, diagnostics)
+        if (!zone(receive.hotspot) || (receive.idleHotspot !== undefined && !zone(receive.idleHotspot)))
+          error(field + '.hotspot', '请填写 1–64 位字母、数字、短横线或下划线的热区编号')
+        if (!identifier(receive.option) || !ids.has(receive.option)) error(field + '.option', '签收选项不存在')
+        const start = Number(receive.atMs)
+        const end = start + Number(receive.durationMs)
+        if (!number(receive.atMs, 0, 59_999) || !number(receive.durationMs, 1, 60_000) || end > Number(part.durationMs) ||
+          !string(receive.action) || !ACTION_ID.test(receive.action) ||
+          !Array.isArray(part.steps) || !part.steps.some(step => record(step) && step.kind === 'body' &&
+            step.slot === 0 && step.action === receive.action &&
+            Math.max(start, Number(choice.atMs), Number(step.atMs)) < Math.min(end,
+              Number(choice.atMs) + Number(choice.durationMs), Number(step.atMs) + Number(step.durationMs))))
+          error(field + '.atMs', '签收时段须在本段内，且与提问及指定身体动作同时出现')
+      }
+    }
   }
   return targets
 }

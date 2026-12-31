@@ -115,6 +115,32 @@ pub struct TimedChoice {
     pub at_ms: u32,
     pub duration_ms: u32,
     pub options: Vec<Answer>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub receive: Option<PropReceipt>,
+}
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PropReceipt {
+    pub action: String,
+    pub hotspot: String,
+    pub option: String,
+    pub at_ms: u32,
+    pub duration_ms: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub idle_hotspot: Option<String>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -241,6 +267,43 @@ fn branch_targets(
                 error(
                     &format!("choice.options[{i}]"),
                     "选项须有唯一编号、1–24 字纯文本和有效的后继段",
+                );
+            }
+        }
+        if let Some(receive) = &q.receive {
+            let zone = |id: &str| {
+                (1..=64).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            };
+            if group.slots != 1
+                || !zone(&receive.hotspot)
+                || receive.idle_hotspot.as_deref().is_some_and(|id| !zone(id))
+            {
+                error(
+                    "choice.receive.hotspot",
+                    "仅单宠剧情可绑定道具，请填写有效热区编号",
+                );
+            }
+            if !ids.contains(&receive.option) {
+                error("choice.receive.option", "签收选项不存在");
+            }
+            let start = receive.at_ms.max(q.at_ms);
+            let end = receive.at_ms.saturating_add(receive.duration_ms);
+            let close = end.min(q.at_ms.saturating_add(q.duration_ms));
+            if end > part.duration_ms
+                || !part.steps.iter().any(|step| {
+                    step.kind == "body"
+                        && step.slot == Some(0)
+                        && step.action.as_ref() == Some(&receive.action)
+                        && start.max(step.at_ms)
+                            < close.min(step.at_ms.saturating_add(step.duration_ms))
+                })
+            {
+                error(
+                    "choice.receive.atMs",
+                    "签收时段须在本段内，且与提问及指定身体动作同时出现",
                 );
             }
         }

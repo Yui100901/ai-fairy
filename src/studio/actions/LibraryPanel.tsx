@@ -68,6 +68,7 @@ export function LibraryPanel({ editor, canWrite, design }: { editor: Author; can
           <button type="button" onClick={() => add('snack')}>单宠点心</button>
           <button type="button" onClick={() => add('duet')}>双宠偷吃</button>
           <button type="button" onClick={() => add('choice')}>单宠限时选择</button>
+          <button type="button" onClick={() => add('receipt')}>星星签收</button>
           <button type="button" onClick={() => add('cookies')}>双宠偷吃与分享</button>
           <button type="button" onClick={() => add('relay')}>三宠接力</button>
         </div>

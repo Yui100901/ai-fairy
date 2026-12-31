@@ -157,6 +157,14 @@ impl Trace<'_> {
                             "{} → {} → {} · {} 改用已声明的 {current}。",
                             composite.id, segment.id, step.id, original
                         ));
+                        // The original item's coordinates never transfer to a substitute.
+                        if let Some(q) = segment
+                            .choice
+                            .as_mut()
+                            .filter(|q| q.receive.as_ref().is_some_and(|r| r.action == original))
+                        {
+                            q.receive = None;
+                        }
                         step.action = Some(current.to_owned());
                     }
                 }

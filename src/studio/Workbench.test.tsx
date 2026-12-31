@@ -739,3 +739,21 @@ it('saves display choices only on request and keeps temporary 3D previews out of
   expect(screen.queryByLabelText('轻量显示')).toBeNull()
   for (const fn of [summon, sample, preview, api.generate, api.readAudio]) expect(fn).not.toHaveBeenCalled()
 })
+
+it('checks and previews local semantic conditions and persists them without playing speech', async () => {
+  const { api, books, preview, sample, summon } = await mount(work, [original])
+  click('台词与语音')
+  set('筛选场景', 'head')
+  click('添加一句')
+  set('台词正文', '左耳收到！')
+  set('互动阶段', 'head')
+  set('触摸热区编号', '左耳')
+  expect(screen.getByText('另存台词库').matches(':disabled')).toBe(true)
+  set('触摸热区编号', 'ear')
+  expect(screen.getByText(/摸头 · ear \//)).toBeTruthy()
+  await submit('另存台词库')
+  expect(books.get('lib-1')?.lines.at(-1)).toMatchObject({
+    scene: 'head', stage: 'head', hotspot: 'ear', voice: 'silent',
+  })
+  for (const fn of [summon, sample, preview, api.generate]) expect(fn).not.toHaveBeenCalled()
+})

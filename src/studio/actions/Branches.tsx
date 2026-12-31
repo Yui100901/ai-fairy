@@ -1,10 +1,12 @@
-import type { CompositeAction, Segment } from '../../appearance/actionProtocol'
+import type { ActionId, CompositeAction, Segment } from '../../appearance/actionProtocol'
 import { checkBranches } from '../../appearance/actionProtocol'
 import { nextKey } from './builder'
 import { NumberField, type Change } from './Fields'
 
 export function exits(part: Segment) {
-  const list = part.choice?.options.map(o => ({ target: o.target, label: '选择「' + o.label + '」' })) ?? []
+  const binding = part.choice?.receive
+  const list = part.choice?.options.map(o => ({ target: o.target,
+    label: '选择「' + o.label + '」' + (binding?.option === o.id ? '或点击 ' + binding.hotspot : '') })) ?? []
   for (const edge of part.next ?? []) {
     const [, kind, a, b, level] = edge.when?.split(':') ?? []
     const label = !edge.when ? '默认' : edge.when === 'near' ? '靠近' : kind === 'chance' ? '概率 ' + a + '%' :
@@ -22,6 +24,8 @@ export function Branches({ group, part, change }: { group: CompositeAction; part
   const destinations = <><option value="">选择后继段</option>
     {later.map(s => <option key={s.id} value={s.id}>{s.id}</option>)}</>
   const choice = part.choice
+  const binding = choice?.receive
+  const bodies = [...new Set(part.steps.flatMap(step => step.kind === 'body' && step.slot === 0 && step.action ? [step.action] : []))]
   const edges = part.next ?? []
   const problems: Parameters<typeof checkBranches>[4] = []
   checkBranches({ ...part }, group.segments, group.slots, part.id, problems)
@@ -51,6 +55,38 @@ export function Branches({ group, part, change }: { group: CompositeAction; part
         <NumberField label="提问起点（毫秒）" value={choice.atMs} change={v => change(p => { p.choice!.atMs = v })} />
         <NumberField label="回答时限（毫秒）" min={1} value={choice.durationMs} change={v => change(p => { p.choice!.durationMs = v })} />
       </div>
+      {(group.slots === 1 || binding) && <label className="fs-check"><input type="checkbox" checked={!!binding}
+        onChange={e => change(p => {
+          if (!e.target.checked) delete p.choice!.receive
+          else p.choice!.receive = { action: bodies[0] ?? 'core:idle', hotspot: 'star',
+            option: choice.options[0]?.id ?? '', atMs: choice.atMs, durationMs: choice.durationMs }
+        })} />点击道具签收</label>}
+      {binding && <>
+        <div className="fs-fields">
+          <label>递物姿势<select value={binding.action} onChange={e => change(p => {
+            p.choice!.receive!.action = e.target.value as ActionId
+          })}>
+            {!bodies.includes(binding.action) && <option value={binding.action}>缺少身体动作</option>}
+            {bodies.map(action => <option key={action}>{action}</option>)}
+          </select></label>
+          <label>签收热区编号<input maxLength={64} value={binding.hotspot} onChange={e => change(p => {
+            p.choice!.receive!.hotspot = e.target.value
+          })} /></label>
+          <label>签收选项<select value={binding.option} onChange={e => change(p => {
+            p.choice!.receive!.option = e.target.value
+          })}>
+            {!choice.options.some(o => o.id === binding.option) && <option value={binding.option}>无效选项</option>}
+            {choice.options.map((o, i) => <option key={i} value={o.id}>{o.label} · {o.id}</option>)}
+          </select></label>
+          <NumberField label="签收起点（毫秒）" value={binding.atMs} change={v => change(p => { p.choice!.receive!.atMs = v })} />
+          <NumberField label="签收时长（毫秒）" min={1} value={binding.durationMs} change={v => change(p => { p.choice!.receive!.durationMs = v })} />
+          <label>待机邀约热区（可选）<input maxLength={64} value={binding.idleHotspot ?? ''} onChange={e => change(p => {
+            if (e.target.value) p.choice!.receive!.idleHotspot = e.target.value
+            else delete p.choice!.receive!.idleHotspot
+          })} /></label>
+        </div>
+        <p>使用角色包中允许道具互动的热区编号。签收时段从本段开始计算，未命中仍可点按钮。待机邀约需设为快捷动作并在该精灵的用户互动中开启。</p>
+      </>}
       {choice.options.map((o, i) => <div key={i} className="fs-row">
         <label>选项编号<input value={o.id} maxLength={32} onChange={e => change(p => { p.choice!.options[i]!.id = e.target.value })} /></label>
         <label>按钮文字<input value={o.label} maxLength={24} onChange={e => change(p => { p.choice!.options[i]!.label = e.target.value })} /></label>

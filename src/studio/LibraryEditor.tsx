@@ -3,7 +3,7 @@ import { useLineAtoms } from './lineActions'
 import { validReference } from '../runtime/single'
 import type { Pack } from '../wardrobe/Preview'
 import { LineAudio, type AudioProps, type Run } from './LineAudio'
-import { actions, bookId, lookKey, newId, scenes, voiceModes, type Book, type BookSummary,
+import { lineLabel, lineStages, validCondition, actions, bookId, lookKey, newId, scenes, voiceModes, type Book, type BookSummary,
   type Library, type Line, type Scene, type Studio, type StudioApi, type Work } from './model'
 
 export type Confirm = (question: string, yes: string, proceed: () => void) => void
@@ -23,6 +23,7 @@ function check(book: Book) {
   if (!book.lines.length) return '至少添加一句台词。'
   for (const [i, line] of book.lines.entries()) {
     const prefix = '第 ' + (i + 1) + ' 句 · ' + scenes[line.scene]
+    if (!validCondition(line.scene, line)) return prefix + '的阶段或热区无效。热区编号限 1–64 位字母、数字、短横线或下划线。'
     if (!line.text.trim() || [...line.text.trim()].length > 200) return prefix + '需要 1–200 个字符。'
     if (!validNumber(line.priority, 0, 100) || !validNumber(line.weight, 1, 100) ||
       !validNumber(line.cooldown, 0, 3600)) return prefix + '的优先级、权重或冷却时间超出范围。'
@@ -125,6 +126,7 @@ export function useLibrary(api: StudioApi | undefined, work: Work, studio: Studi
   }
 
   return {
+    hotspots: packs.find(p => p.packId === work.packId)?.hotspots,
     packs, books, loading, error, book, draft, library, lines, line, atoms, filter, setFilter, setSelected, update, add,
     reset, switchTo, invalid: draft && check(draft),
     reload: () => { setIssue(''); setCatalog(undefined); setSource(undefined); refresh(n => n + 1) },
@@ -218,7 +220,7 @@ export function LibraryEditor({ shelf, confirm, ...audio }: AudioProps & { shelf
           onChange={event => shelf.setSelected(event.target.value)}>
           {!lines.length && <option value="">还没有台词</option>}
           {lines.map(item => <option key={item.id} value={item.id}>
-          {book.lines.indexOf(item) + 1} · {scenes[item.scene]} · {item.text || '待输入'}
+          {book.lines.indexOf(item) + 1} · {lineLabel(item)} · {item.text || '待输入'}
           </option>)}
         </select>
         <button disabled={book.lines.length >= 256} onClick={() => shelf.add(false)}>添加一句</button>
@@ -235,7 +237,7 @@ export function LibraryEditor({ shelf, confirm, ...audio }: AudioProps & { shelf
         </label>
         <div className="fs-fields fs-three">
           <label>触发场景<select aria-label="触发场景" value={line.scene}
-            onChange={event => update({ scene: event.target.value as Scene })}>{options}</select></label>
+            onChange={event => update({ scene: event.target.value as Scene, stage: undefined, hotspot: undefined })}>{options}</select></label>
           <label>对应动作<select aria-label="对应动作" value={line.action ?? ''}
             onChange={event => update({ action: event.target.value || undefined })}>
             <option value="">场景默认</option>
@@ -252,6 +254,23 @@ export function LibraryEditor({ shelf, confirm, ...audio }: AudioProps & { shelf
             {Object.entries(voiceModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
         </div>
+        {line.scene !== 'summon' && <div className="fs-fields">
+          <label>互动阶段<select aria-label="互动阶段" value={line.stage ?? ''} onChange={e => {
+            const stage = (e.target.value || undefined) as Line['stage']
+            update({ stage, hotspot: validCondition(line.scene, { stage, hotspot: 'id' }) ? line.hotspot : undefined })
+          }}>
+            <option value="">场景通用</option>
+            {Object.entries(lineStages).filter(([, [scene]]) => scene === line.scene).map(([key, [, name]]) =>
+              <option key={key} value={key}>{name}</option>)}
+          </select></label>
+          {validCondition(line.scene, { stage: line.stage, hotspot: 'id' }) && <label>触摸热区编号（可选）
+            <input aria-label="触摸热区编号" maxLength={64} list="line-hotspots" placeholder="例如 ear-left" value={line.hotspot ?? ''}
+              onChange={e => update({ hotspot: e.target.value || undefined })} />
+            <datalist id="line-hotspots">{shelf.hotspots?.filter(h => h.accepts.includes('touch')).map(h =>
+              <option key={h.id} value={h.id}>{h.action}</option>)}</datalist>
+          </label>}
+        </div>}
+        {(line.stage || line.hotspot) && <p>优先匹配互动阶段和热区。拖放、睡醒与连续互动保留当前身体动作。仅文字无需语音服务。</p>}
         <details>
           <summary>触发规则 · 优先级 {line.priority || 0} / 权重 {line.weight || 0} / 冷却 {line.cooldown || 0} 秒</summary>
           <p>优先选未冷却的最高级台词。同级按权重随机，有其他候选时避免连说两次。</p>

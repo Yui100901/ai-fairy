@@ -4,6 +4,7 @@ import { reference } from '../../runtime/single'
 import { useEffect, useRef, useState } from 'react'
 import { validateActionLibrary, type ActionId, type ActionLibrary } from '../../appearance/actionProtocol'
 import { resolveAction } from '../../appearance/pack'
+import { displayOrder } from '../../appearance/model3d'
 import { inspectDemo, supportNames, type Inspection } from '../../play/inspectDemo'
 import { ScorePreview } from '../../play/ScorePreview'
 import { petLabel, type Profile } from '../../profiles/model'
@@ -36,7 +37,26 @@ export async function inspectDocument(document: ActionDocument, target: ActionId
     throw new Error(problem.path + ' · ' + problem.message)
   }
   const simulated = simulation(document.library, near, force)
-  if (!drafts) return inspectDemo(simulated, target, cast, source)
+  const inspectReceipts = (result: Inspection) => {
+    // The document can be shared across appearances. Report missing
+    // per-pack hits here and preserve the portable button/keyboard path.
+    const actor = cast[0]
+    const route = simulated.composites.find(g => g.id === target)?.segments
+    if (!actor || !result.score || !route) return result
+    for (const part of document.library.composites.find(g => g.id === target)?.segments ?? []) {
+      const r = part.choice?.receive
+      if (!r || !route.some(s => s.id === part.id)) continue
+      const plan = result.score.plans?.[0]?.get(r.action)
+      const hit = actor.packId && plan && !plan.reason && plan.resolvedAction === r.action &&
+        displayOrder(plan, actor.packId, actor.modelSettings ?? undefined)[0] === '2d' &&
+        plan.hotspots?.some(h => h.id === r.hotspot && h.action === r.action && h.accepts.includes('prop'))
+      result.details.push(part.id + ' · ' + r.hotspot + (hit
+        ? ' → ' + r.option + ' · ' + r.atMs + '–' + (r.atMs + r.durationMs) + ' 毫秒，实际按绘制帧判定'
+        : ' · 当前形象缺少可签收的原姿势热区，仍可用按钮或键盘'))
+    }
+    return result
+  }
+  if (!drafts) return inspectReceipts(await inspectDemo(simulated, target, cast, source))
   const packs = [...new Set(cast.map(p => p.packId).filter((id): id is string => !!id))]
   const atoms = localAtoms(simulated, target)
   const requests = packs.flatMap(appearanceId => atoms.map(atom => ({ appearanceId, actionId: atom.id })))
@@ -48,7 +68,7 @@ export async function inspectDocument(document: ActionDocument, target: ActionId
     if (!plan) throw new Error('请重新检查草稿映射')
     return plan
   })
-  return { ...checked, details: [...checked.details, ...preview.warnings] }
+  return inspectReceipts({ ...checked, details: [...checked.details, ...preview.warnings] })
 }
 
 interface Props {

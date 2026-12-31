@@ -1,3 +1,4 @@
+import { semanticId } from '../appearance/hotspots'
 import type { AuthorApi } from './actions/api'
 import type { ModelSettings } from '../appearance/model3d'
 import { actionNames } from '../appearance/actions'
@@ -7,8 +8,32 @@ import type { Pack, PublicModules } from '../wardrobe/Preview'
 import type { Request } from '../voice/tts'
 
 export type Scene = 'summon' | 'head' | 'idle' | 'play' | 'land'
+// Stable protocol keys. Display names never cross a window boundary.
+export const lineStages = {
+  head: ['head', '摸头'], body: ['play', '轻点身体'],
+  curious: ['play', '好奇'], weary: ['play', '疲惫'], upset: ['play', '不悦'], angry: ['play', '生气'],
+  clingy: ['head', '依恋'], soothed: ['head', '安抚'],
+  lift: ['play', '提起'], long: ['play', '久提'], swing: ['play', '悬摆'], shake: ['play', '摇晃'],
+  release: ['play', '松手'], airborne: ['play', '腾空'], falling: ['play', '下落'],
+  collision: ['land', '碰撞'], land: ['land', '落地'], dizzy: ['land', '重落'],
+  'sleep-enter': ['idle', '入睡'], 'sleep-deep': ['idle', '熟睡'],
+  'sleep-call': ['idle', '轻唤'], 'sleep-rise': ['idle', '醒来'],
+} as const satisfies Record<string, readonly [Scene, string]>
+export type LineStage = keyof typeof lineStages
+export interface LineCondition { stage?: LineStage; hotspot?: string }
+export function validCondition(scene: Scene, { stage, hotspot }: LineCondition) {
+  return (stage === undefined || (typeof stage === 'string' && Object.hasOwn(lineStages, stage) &&
+      lineStages[stage][0] === scene)) &&
+    (hotspot === undefined || ((scene === 'head' || scene === 'play') && typeof hotspot === 'string' &&
+      semanticId.test(hotspot) && (!stage || ['head', 'body', 'curious', 'weary', 'upset', 'angry', 'clingy', 'soothed'].includes(stage))))
+}
+export function lineLabel(line: Line) {
+  const scene = scenes[line.scene]
+  const phase = line.stage && lineStages[line.stage]?.[1]
+  return [scene, phase !== scene && phase, line.hotspot].filter(Boolean).join(' · ')
+}
 export type VoiceMode = 'silent' | 'audio' | 'tts' | 'preferAudio' | 'preferTts'
-export interface Line {
+export interface Line extends LineCondition {
   id: string
   scene: Scene
   text: string

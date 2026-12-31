@@ -44,6 +44,8 @@ fn fixture() -> TempDir {
     let mut second = first.clone();
     second["id"] = json!("pet");
     second["scene"] = json!("head");
+    second["stage"] = json!("soothed");
+    second["hotspot"] = json!("ear-left");
     second["text"] = json!("哇！");
     second["audio"] = json!("copy.wav");
     second["voice"] = json!("audio");
@@ -69,6 +71,8 @@ fn assert_book(packs: &Packs, id: &str) -> Book {
     assert_eq!(value["name"], "见面");
     let first = &value["lines"][0];
     assert_eq!(first["action"], "happy");
+    assert_eq!(value["lines"][1]["stage"], "soothed");
+    assert_eq!(value["lines"][1]["hotspot"], "ear-left");
     assert_eq!(first["priority"], 100);
     assert_eq!(first["audio"], value["lines"][1]["audio"]);
     assert!(!value.to_string().contains(".wav"));

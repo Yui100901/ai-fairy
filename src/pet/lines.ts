@@ -1,39 +1,50 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Visual } from '../profiles/model'
-import { actions } from '../studio/model'
+import { actions, newId, type LineStage } from '../studio/model'
 import { validProp, validReference } from '../runtime/single'
 import type { WindowCue } from '../studio/scenes'
 import { useEnvironment } from '../runtime/environment'
 import { feedback, type Activity } from './Play'
 
+export interface LinePhase { stage: LineStage; round: number }
+
 // The whole window shares a single cue. Only the host selects a line,
 // owns cooldowns and plays a voice, regardless of the number of surfaces.
-export function useWindowLines({ id, revision, group }: Visual, enabled: boolean, blocked: boolean) {
+export function useWindowLines({ id, revision, group }: Visual, enabled: boolean, blocked: boolean,
+  phase?: LinePhase, hardBlocked = blocked) {
   const env = useEnvironment()
   const [cue, setCue] = useState<WindowCue>()
   const bus = useRef<BroadcastChannel>(undefined)
   const paused = useRef(blocked)
+  const silent = useRef(hardBlocked)
   const landing = useRef<{ eventId: string; mapped: boolean }>(undefined)
+  const interaction = useRef<string>(undefined)
+  const issued = useRef(new Map<LineStage, number>())
+  const serial = useRef(0)
   const count = 1 + (group?.copies.length ?? 0)
 
   useLayoutEffect(() => {
     setCue(undefined)
-    landing.current = undefined
+    landing.current = interaction.current = undefined
+    issued.current.clear()
     if (!enabled) return
     const channel = env.channel(id, revision)
     if (!channel) return
     bus.current = channel
     const unwatch = env.watch(() => {
       if (!env.visible()) {
+        interaction.current = landing.current = undefined
         setCue(undefined)
         channel.postMessage({ type: 'stop' })
       }
     })
     channel.onmessage = ({ data }) => {
       if (bus.current !== channel) return
-      if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current })
+      if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current, hardBlocked: silent.current })
       if (data?.type === 'clear') setCue(undefined)
-      if (data?.type !== 'show' || paused.current || !env.visible() ||
+      if (data?.type !== 'show' || silent.current || !env.visible() ||
+        (data.interactionId !== undefined
+          ? data.interactionId !== interaction.current || data.textOnly !== true : paused.current) ||
         typeof data.action !== 'string' ||
         (data.prop !== undefined && (!data.sourceId || !validProp(data.prop))) ||
         (data.sourceId === undefined ? !Object.hasOwn(actions, data.action) :
@@ -46,12 +57,13 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
         // A generic landing line can outlast the physical pose by several
         // seconds. Keep its text and speech but never replay its pose later.
         if (!landing.current || data.landingEventId !== landing.current.eventId) return
-        if (landing.current.mapped) return setCue({ ...data, action: 'idle' })
+        if (landing.current.mapped) return setCue({ ...data, action: 'idle', textOnly: true })
       }
       setCue(data)
     }
     return () => {
       unwatch()
+      if (interaction.current) channel.postMessage({ type: 'retire', eventId: interaction.current })
       bus.current = undefined
       channel.close()
     }
@@ -59,9 +71,13 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
 
   useLayoutEffect(() => {
     paused.current = blocked
-    if (blocked) setCue(undefined)
-    bus.current?.postMessage({ type: 'state', blocked })
-  }, [env, blocked, enabled, id, revision, count])
+    silent.current = hardBlocked
+    if (hardBlocked) {
+      interaction.current = landing.current = undefined
+      setCue(undefined)
+    } else if (blocked) setCue(previous => previous?.interactionId ? previous : undefined)
+    bus.current?.postMessage({ type: 'state', blocked, hardBlocked })
+  }, [env, blocked, hardBlocked, enabled, id, revision, count])
 
   useLayoutEffect(() => {
     if (!cue) return
@@ -69,15 +85,51 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     return () => env.cancel(timer)
   }, [cue, env])
 
-  const gesture = useCallback((kind: Activity, member = 0, mapped = false) => {
+  const detail = useCallback((stage: LineStage, round: number, hotspot?: string, member = 0) => {
+    if (!bus.current || silent.current || !env.visible() || issued.current.get(stage) === round) return
+    issued.current.set(stage, round)
+    landing.current = undefined
+    const at = env.now(), eventId = newId()
+    interaction.current = eventId
+    bus.current.postMessage({ type: 'interaction', stage, round, hotspot, member, eventId, at, expires: at + 1200 })
+    return eventId
+  }, [env])
+
+  const active = useRef<string>(undefined)
+  useLayoutEffect(() => {
+    if (phase) active.current = detail(phase.stage, phase.round)
+    else if (active.current && active.current === interaction.current) {
+      bus.current?.postMessage({ type: 'retire', eventId: active.current })
+      interaction.current = active.current = undefined
+      setCue(previous => previous?.interactionId ? undefined : previous)
+    }
+  }, [detail, phase?.stage, phase?.round, id, revision, count, enabled])
+
+  const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string) => {
+    if (kind === 'body') {
+      detail('body', ++serial.current, hotspot, member)
+      return
+    }
+    interaction.current = undefined
     const scene = kind === 'dizzy' ? 'land' : kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
     // If the event is cooling down, the host keeps the previous
     // presentation. Only clear it when the scheduler actually interrupts.
     if (!scene) setCue(undefined)
-    const eventId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(3)).join('-')
+    const eventId = newId()
     landing.current = scene === 'land' ? { eventId, mapped } : undefined
     const at = env.now()
-    bus.current?.postMessage(scene ? { type: 'gesture', scene, member, eventId, at, expires: at + 3000 } : { type: 'stop' })
-  }, [env])
-  return { cue: blocked ? undefined : cue, gesture }
+    const stage = scene === 'play' ? undefined : kind
+    const channel = bus.current
+    if (!channel) return
+    if (!scene) return channel.postMessage({ type: 'stop' })
+    const message = { type: 'gesture', scene, member, eventId, at, expires: at + 3000,
+      stage, hotspot: kind === 'head' ? hotspot : undefined, mapped: scene === 'land' && mapped }
+    // Selecting a menu item closes that menu in the same React commit.
+    // Deliver after its unlock and discard if any other lock is still live.
+    if (silent.current) queueMicrotask(() => {
+      if (bus.current === channel && !silent.current && env.visible()) channel.postMessage(message)
+    })
+    else channel.postMessage(message)
+  }, [env, detail])
+  return { cue: hardBlocked || (blocked && !cue?.interactionId) ? undefined : cue, gesture, detail }
 }

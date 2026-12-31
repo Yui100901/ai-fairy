@@ -244,6 +244,35 @@ impl Coordinator {
         }
         false
     }
+    /// The window sends only the hit ID. The clock, actor, resolved body and
+    /// option all come from the active plan, never from the pointer event.
+    pub fn receive(&mut self, t: Ticket, actor: &Actor, hotspot: &str, now: u64) -> bool {
+        let Some((part, Some(start))) = self.current(t) else {
+            return false;
+        };
+        let Some(binding) = part
+            .segment
+            .choice
+            .as_ref()
+            .and_then(|q| q.receive.as_ref())
+        else {
+            return false;
+        };
+        let open = start.saturating_add(binding.at_ms.into());
+        if hotspot != binding.hotspot
+            || now < open
+            || now - open >= u64::from(binding.duration_ms)
+            || !part.at((now - start) as u32).any(|cue| {
+                cue.step.kind == "body"
+                    && cue.step.action.as_ref() == Some(&binding.action)
+                    && cue.choice.as_ref().is_some_and(|c| c.chain.len() == 1)
+            })
+        {
+            return false;
+        }
+        let id = binding.option.clone();
+        self.answer(t, actor, Some(&id), now)
+    }
     /// An explicit cancellation consumes the choice too. The 3 s grace
     /// period for frame receipts never extends the public input deadline.
     pub fn answer(&mut self, t: Ticket, actor: &Actor, answer: Option<&str>, now: u64) -> bool {

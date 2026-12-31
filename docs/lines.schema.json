@@ -27,6 +27,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id","scene","text","priority","weight","cooldown","voice"],
+      "allOf": [
+        {"if":{"required":["stage"]},"then":{"oneOf":[
+          {"properties":{"scene":{"const":"head"},"stage":{"enum":["head","clingy","soothed"]}}},
+          {"properties":{"scene":{"const":"play"},"stage":{"enum":["body","curious","weary","upset","angry"]}}},
+          {"properties":{"scene":{"const":"play"},"stage":{"enum":["lift","long","swing","shake","release","airborne","falling"]}},"not":{"required":["hotspot"]}},
+          {"properties":{"scene":{"const":"land"},"stage":{"enum":["collision","land","dizzy"]}}},
+          {"properties":{"scene":{"const":"idle"},"stage":{"enum":["sleep-enter","sleep-deep","sleep-call","sleep-rise"]}}}
+        ]}},
+        {"if":{"required":["hotspot"]},"then":{"properties":{"scene":{"enum":["head","play"]}}}}
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -34,6 +44,8 @@
           "maxLength": 64,
           "pattern": "^[A-Za-z0-9_-]+$"
         },
+        "stage": {"type":"string"},
+        "hotspot": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},
         "scene": {
           "enum": ["summon","head","idle","play","land"]
         },

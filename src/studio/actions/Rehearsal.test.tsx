@@ -100,3 +100,11 @@ it('matches a calibrated strip and model at both handoff boundaries, rejecting m
   delete cut.markers[0]!.node
   expect((await inspect()).support).toBe('unavailable')
 })
+
+it('keeps an ordinary choice and reports a missing receipt zone during silent rehearsal', async () => {
+  const doc = blankDocument('mail')
+  const group = addGroup(doc.library, 'receipt')
+  const result = await inspectDocument(doc, group.id, 'mail', [defaults().pets[0]!], false)
+  expect(result.details.join(' ')).toContain('star · 当前形象缺少可签收的原姿势热区')
+  expect(result.score?.steps.some(step => step.text === '那我先收好啦。')).toBe(true)
+})

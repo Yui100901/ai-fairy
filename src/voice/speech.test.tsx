@@ -563,3 +563,20 @@ it('uses actual utterance boundaries once, with no callbacks after stop or remot
   expect(clear).toHaveBeenCalledTimes(3)
   expect(play).toHaveBeenCalledTimes(3)
 })
+
+it('keeps a missing interaction sound local even with an existing remote reading grant', async () => {
+  const { api } = audio()
+  const pet = { ...remotePet, grant }
+  const { result, rerender } = renderHook((p: Profile) => useSpeech(true, config, [p], api), { initialProps: pet as Profile })
+  const load = vi.fn(async () => new ArrayBuffer(20))
+  const item: Line = { ...sentence, scene: 'play', stage: 'lift', voice: 'preferAudio', audio: undefined }
+  await act(async () => { result.current.line(pet, libraryId, item, load) })
+  rerender(remotePet)
+  await act(async () => { result.current.line(pet, libraryId, { ...item, voice: 'tts' }, load) })
+  expect(result.current.phase).toBe('idle')
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(load).not.toHaveBeenCalled()
+  rerender(pet)
+  await act(async () => { result.current.line(pet, libraryId, { ...item, voice: 'tts' }, load) })
+  expect(api.synthesize).toHaveBeenCalledOnce()
+})
