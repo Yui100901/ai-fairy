@@ -1,3 +1,4 @@
+import { ProgramEditor } from './social/ProgramEditor'
 import { useState } from 'react'
 import { traitKeys, limits, type Local, type Trait, type Setting, type Override } from './config'
 import { builtinPresets, applyTemplate, asPreset, editableTraits, traitNames } from './presets'
@@ -97,7 +98,7 @@ export function TraitsEditor({draft,change,shelf,setShelf,report,busy}:{
       <strong>套用「{pending.name}」将替换模板规则</strong>
       <p>{traitKeys.map(k=>traitNames[k]+' '+traits[k]+' → '+(preview?.[k] ?? 50)).join('　')}</p>
       <label><input type="checkbox" checked={retain} onChange={e=>keep(e.target.checked)}/>保留本只微调</label>
-      <p>保留锁定维度和本只单项策略。</p>
+      <p>保留锁定维度、单项策略与成长偏移。如需重置，展开下方「习惯与性格成长」。</p>
       <div className="mind-row"><button type="button" onClick={()=>{edit(applyTemplate(draft,pending,retain));choose(undefined)}}>应用到草稿</button>
       <button type="button" onClick={()=>choose(undefined)}>取消替换</button></div>
     </div>}
@@ -113,6 +114,7 @@ export function TraitsEditor({draft,change,shelf,setShelf,report,busy}:{
       <label>随机种子 <input type="number" value={seed} onChange={e=>setSeed(Number(e.target.value)>>>0)}/></label>
       <button type="button" disabled={!isTauri()} onClick={()=>void randomize()}>随机未锁定维度</button>
     </div>
+    <ProgramEditor value={local.programs} change={programs=>update({programs})}/>
     <details><summary>高级响应参数 · {Object.keys(local.overrides??{}).length} 项单独调整</summary>
       <p>跟随性格会按八维特征重算。相对值乘一次，固定值直接生效，关闭保留原有手动操作。</p>
       {(Object.keys(limits) as Setting[]).map(k=>{
