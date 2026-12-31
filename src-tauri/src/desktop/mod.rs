@@ -34,6 +34,18 @@ pub(crate) fn pet_id(window: &WebviewWindow) -> Result<PetId, String> {
         })
 }
 
+pub(crate) fn quota_windows(app: &AppHandle) -> std::collections::BTreeMap<PetId, String> {
+    app.state::<Registry>()
+        .all()
+        .into_iter()
+        .filter_map(|pet| {
+            let window = app.get_webview_window(&pet.label)?;
+            (window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true))
+                .then_some((pet.id, pet.label))
+        })
+        .collect()
+}
+
 fn pet_window(window: &WebviewWindow) -> Result<Pet, String> {
     Ok(Pet {
         id: pet_id(window)?,

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { audit } from './check-architecture.mjs'
 
@@ -53,4 +54,12 @@ test('rejects production decisions, cross-layer imports and window-owned busines
 test('requires a contract when exposing a new native command even without a TS caller', () => {
   assert.match(inspect('', undefined, host, {}), /缺少契约/)
   assert.match(inspect('', undefined, host.replaceAll('report_event', 'commit_mind_state'), {}), /正式状态/)
+})
+
+test('allows only the pinned one-time deletion after calendar import', () => {
+  const path = 'src/calendar/migration.ts'
+  const code = readFileSync(path, 'utf8')
+  assert.equal(inspect(code, path, '', {}), '')
+  assert.match(inspect(code.replace('imported !== true', 'false'), path, '', {}), /共享存储/)
+  assert.match(inspect(code, 'src/calendar/other.ts', '', {}), /共享存储/)
 })

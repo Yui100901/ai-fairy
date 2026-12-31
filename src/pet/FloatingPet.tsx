@@ -166,7 +166,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   // Incoming work must be able to retire even an active question.
   const companionBusy = useRef(true)
   const live = useWindowReaction(visual, flying || !host || menu || hidden ||
-    (!stroking && kind !== 'idle' && kind !== 'chat' && kind !== 'sleep'), companionBusy)
+    (!stroking && kind !== 'idle' && kind !== 'chat' && kind !== 'sleep'), companionBusy, host?.quota?.reminders)
   const pins = usePublishedPins(visual, host, menu, !!live || flying || occupied || failed || error, hovered)
   const replyReserved = useRef(false)
   const reply = useReplyFrame(visual, flying || !host || menu || occupied || !!pins.frame || failed || error ||
@@ -276,7 +276,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useLayoutEffect(() => {
     demo.check(!!live || !!line || !!scene || life.reserved || !!origin.current, life.paused || life.quiet)
     replyReserved.current = story.active || life.reserved || !!line || !!scene || !!origin.current || !!cue
-    companionBusy.current = !!cue || story.active || life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
+    companionBusy.current = muted || life.quiet || life.paused || !!cue || story.active || life.reserved || !!custom || !!line || !!scene || kind !== 'idle' || !!origin.current || failed || !!error
   })
   const toy = custom ?? line
   const frames = members.map(({ size }, index) => {

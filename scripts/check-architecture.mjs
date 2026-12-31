@@ -18,6 +18,10 @@ const typesOnly = node => ts.isInterfaceDeclaration(node) || ts.isTypeAliasDecla
 
 function inspect(file, text, report, record) {
   if (!/\.[cm]?[jt]sx?$/.test(file) || /\.(?:test|spec|d)\.[cm]?[jt]sx?$/.test(file)) return
+  // #533 permits only deleting the unchanged v1 diary after native import.
+  // Pin the entire adapter. Remove this exception together with the v1 importer.
+  const calendarImport = file === 'src/calendar/migration.ts' &&
+    hash(text) === 'b3c175507f20457a4e63f064d1d1104701157bf50a51181dc87af702ada5010d'
   const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   const here = posix.dirname(file)
   const fail = (node, why) => report(file + ':' + (ast.getLineAndCharacterOfPosition(node.getStart()).line + 1) + ' ' + why)
@@ -103,7 +107,8 @@ function inspect(file, text, report, record) {
       const callee = node.expression.getText()
       if ((callee === 'import' || callee === 'require') && node.arguments[0]) dependency(node, node.arguments[0])
       if (managed.test(file) && /^(?:window\.)?(?:setInterval|localStorage\.(?:setItem|removeItem|clear)|openChannel|Math\.random)$/.test(callee)) {
-        record(file, 'state ' + callee, node, '共享存储、轮询或抽签应归原生宿主')
+        if (!(calendarImport && callee === 'localStorage.removeItem'))
+          record(file, 'state ' + callee, node, '共享存储、轮询或抽签应归原生宿主')
       }
     }
     if (managed.test(file) && ts.isNewExpression(node) && /BroadcastChannel$/.test(node.expression.getText()))

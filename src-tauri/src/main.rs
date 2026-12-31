@@ -2,12 +2,16 @@
 
 mod adapters;
 mod broadcast;
+mod calendar;
+#[path = "calendar/house.rs"]
+mod calendar_host;
 mod core;
 mod credentials;
 mod desktop;
 mod follow;
 mod packs;
 mod private_memory;
+mod reminders;
 #[cfg(test)]
 mod test_paths;
 mod tts;
@@ -59,10 +63,22 @@ fn main() {
             }
             app.manage(packs);
             desktop::setup(app.handle());
+            calendar::install(
+                app.handle(),
+                app.path().app_local_data_dir()?.join("v7"),
+                None,
+            );
             follow::setup(app.handle());
+            reminders::install(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            calendar::calendar_open,
+            calendar::calendar_edit,
+            calendar::calendar_watch,
+            calendar::calendar_unwatch,
+            calendar::calendar_vote,
+            calendar::calendar_claim,
             broadcast::start_broadcast,
             broadcast::broadcast_status,
             broadcast::broadcast_frame,
@@ -84,8 +100,12 @@ fn main() {
             adapters::bridge::open_official_app,
             adapters::quota::read_quota,
             adapters::quota::quota_sources,
-            adapters::watch::watch_quota,
-            adapters::watch::stop_quota_watch,
+            reminders::quota_listen,
+            reminders::quota_presence,
+            reminders::quota_dispose,
+            reminders::quota_preferences,
+            reminders::quota_attach,
+            reminders::quota_response,
             adapters::bridge::send_chat,
             adapters::bridge::cancel_chat,
             adapters::bridge::reset_chat,
@@ -212,6 +232,7 @@ fn main() {
                 desktop::begin_exit(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                calendar::shutdown(app);
                 app.state::<broadcast::Broadcast>().shutdown();
                 app.state::<ai_fairy::session::Sessions>().shutdown();
                 app.state::<adapters::watch::Watches>().clear(None);

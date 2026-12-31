@@ -3,7 +3,8 @@ import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { demoAction, openDemo } from '../../tests/demoHelpers'
-import { fresh } from '../calendar/clock'
+import { fresh, type Diary } from '../calendar/clock'
+import * as calendarClient from '../calendar/client'
 import { reminderTargets, useDiary, useReminders } from '../calendar/runtime'
 import { standard, type Settings } from '../social/model'
 import { FloatingPet } from '../pet/FloatingPet'
@@ -46,7 +47,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
-  localStorage.removeItem('ai-fairy:calendar:v1:background')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -85,10 +85,35 @@ const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(
 function calendar(open = true) {
   const { options, pet, line, loadBook } = fixture()
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
-  const reminder = { ...fresh(pet.id, Date.now() - 55_000), id: 'now', kind: 'delay', minutes: 1,
+  const reminder = { ...fresh(pet.id, Date.now() - 55_000), id: 'now', kind: 'delay' as const, minutes: 1,
     action: 'builtin/core:happy', message: '喝水啦' }
   const later = { ...reminder, id: 'later', minutes: 20 }
-  localStorage.setItem('ai-fairy:calendar:v1:background', JSON.stringify({ plans: [reminder, later] }))
+  let book: Diary = { plans: [reminder, later], revision: 1 }
+  let changed: (revision: number) => void = () => {}
+  vi.spyOn(calendarClient, 'nativeCalendar').mockReturnValue(true)
+  vi.spyOn(calendarClient, 'openDiary').mockImplementation(async () => book)
+  vi.spyOn(calendarClient, 'onChange').mockImplementation(async callback => {
+    changed = callback
+    return () => {}
+  })
+  vi.spyOn(calendarClient, 'editDiary').mockImplementation(async () =>
+    book = { plans: [later], revision: book.revision + 1 })
+  let offer: (event: calendarClient.Offer) => void = () => {}
+  vi.spyOn(calendarClient, 'watch').mockImplementation(present => {
+    offer = present
+    return () => { offer = () => {} }
+  })
+  async function deliver() {
+    await advance()
+    await act(async () => offer({ id: 'now', ticket: 7, actors: [pet.revision], revision: book.revision }))
+    await advance()
+  }
+  vi.spyOn(calendarClient, 'claim').mockImplementation(async (_, accepted) => {
+    if (!accepted || book.revision !== 1) return false
+    book = { revision: 2, plans: [{ ...reminder, through: 'fixture', delivered: true }, later] }
+    changed(book.revision)
+    return true
+  })
   const view = renderHook(state => {
     const diary = useDiary('background')
     const speech = useSpeech(true, options.tts, options.pets)
@@ -108,12 +133,12 @@ function calendar(open = true) {
     const message = data as { type: string; action: string }
     return message.type === 'show' ? [message.action] : []
   })
-  return { view, pet, hide, line, loadBook, actions }
+  return { view, pet, hide, line, loadBook, actions, deliver }
 }
 
 it('delivers one due sequence to the desktop while hidden without random lines, voice or replay', async () => {
-  const { view, pet, hide, line, loadBook, actions } = calendar()
-  await advance(5000)
+  const { view, pet, hide, line, loadBook, actions, deliver } = calendar()
+  await deliver()
   expect([...Channel.all].map(c => c.name)).toEqual(['ai-fairy:lines:v1:' + pet.id + '/' + pet.revision])
   expect(actions()).toEqual(['core:happy'])
   const claimed = view.result.current.diary.book!.plans[0]!.through
@@ -132,9 +157,9 @@ it('delivers one due sequence to the desktop while hidden without random lines, 
 })
 
 it('finishes a foreground reminder on the desktop when the house is hidden between beats', async () => {
-  const { hide, actions } = calendar()
+  const { hide, actions, deliver } = calendar()
   hide(false)
-  await advance(5000)
+  await deliver()
   expect(actions()).toEqual(['core:happy'])
   hide(true)
   await advance(1250)
@@ -142,22 +167,22 @@ it('finishes a foreground reminder on the desktop when the house is hidden betwe
 })
 
 it('keeps closed actors off the bus and unclaimed until they appear', async () => {
-  const { view, actions } = calendar(false)
+  const { view, actions, deliver } = calendar(false)
   await advance(10_000)
   expect(Channel.all.size).toBe(0)
   expect(view.result.current.diary.book!.plans[0]!.through).toBeUndefined()
   view.rerender('open')
-  await advance(5000)
+  await deliver()
   expect(actions()).toEqual(['core:happy'])
 })
 
 it.each(['recalled', 'quiet', 'busy', 'paused', 'revoked'])('interrupts a hidden reminder when %s', async reason => {
-  const { view, actions } = calendar()
-  await advance(5000)
+  const { view, actions, deliver } = calendar()
+  await deliver()
   expect(actions()).toEqual(['core:happy'])
   if (reason === 'revoked') {
     const diary = view.result.current.diary
-    act(() => { diary.save({ ...diary.book!, plans: diary.book!.plans.slice(1) }) })
+    await act(async () => { await diary.save('now') })
   } else view.rerender(reason)
   expect(Channel.sent).toContainEqual({ type: 'clear' })
   view.rerender('open')

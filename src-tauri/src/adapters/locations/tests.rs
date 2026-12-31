@@ -100,7 +100,6 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
     // Connect a real pipe. The watch shares the query child, drops raw
     // fields and stops immediately on the first account invalidation.
     use crate::adapters::watch::Watches;
-    use tauri::ipc::{Channel, InvokeResponseBody};
     for (mode, expected) in [
         ("events", vec!["limits", "account"]),
         ("disconnect", vec!["disconnected"]),
@@ -108,13 +107,15 @@ async fn native_desktop_runtime_roundtrip_without_a_path_entry() {
         fs::write(dir.join("mode"), mode).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let watches = Watches::default();
-        let serial = watches.register(Channel::new(move |packet| {
-            let InvokeResponseBody::Json(raw) = packet else {
-                panic!()
-            };
-            tx.send(serde_json::from_str::<String>(&raw).unwrap())
-                .unwrap();
-            Ok(())
+        let serial = watches.register(std::sync::Arc::new(move |packet| {
+            tx.send(
+                serde_json::to_value(packet)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+            .is_ok()
         }));
         codex::quota(
             &pool,

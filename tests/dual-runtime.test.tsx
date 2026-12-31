@@ -8,6 +8,8 @@ import { desktop } from '../src/desktop'
 import type { Report } from '../src/diagnostics/Diagnostics'
 import type { ChatRequest } from '../src/panels/chat/api'
 import type { Snapshot } from '../src/quota/api'
+import type { Event } from '../src/reminders/client'
+import { config, view } from './quotaFixture'
 import type { Builtin } from '../src/preview/model'
 import { appNames, defaults } from '../src/profiles/model'
 
@@ -59,6 +61,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+let publish!: (event: Event) => void
 function replay() {
   const account: Record<Builtin, string | null> = {
     codex: 'acct-' + '0123456789abcdef'.repeat(4), antigravity: 'acct-fedcba9876543210', dsh: null,
@@ -83,7 +86,24 @@ function replay() {
           pauseUntil: 0, pets: {}, abilities: {}, exclusions: [] },
         storage: true, pairs: [],
       }
-      case 'quota_sources': return ['codex', 'antigravity', 'claude', 'qwen', 'glm', 'zai']
+      case 'quota_listen':
+        publish = args.events.onmessage
+        publish(config({ candidates: ['codex', 'antigravity', 'claude', 'qwen', 'glm', 'zai'],
+          active: ['codex', 'antigravity'], assigned: { codex: 'codex', antigravity: 'antigravity' } }))
+        return 1
+      case 'quota_presence':
+      case 'quota_dispose':
+      case 'quota_response': return
+      case 'quota_preferences': {
+        if (args.edit.kind !== 'refresh') return
+        const source = args.edit.source as Builtin
+        const error = errors[source]
+        if (error === 'signedOut') publish({ kind: 'account', source, accountRef: null })
+        if (typeof error === 'string') {
+          publish({ kind: 'view', source, reading: 2, snapshot: null, busy: false, error, limits: [], status: null })
+        } else publish(view(snapshot(source), error?.reason))
+        return
+      }
       case 'get_follow_state': return { running: {}, autostart: false, fullscreen: false }
       case 'list_visible_pets': return ['codex', 'antigravity']
       case 'probe_runtime': return {
@@ -92,10 +112,6 @@ function replay() {
         login: !args.metadata ? 'unknown' : id === 'codex' ? 'chatgpt' : 'signedIn',
         chat: args.metadata ? chat[id] : 'unverified',
       } satisfies Report
-      case 'read_quota':
-        if (['claude', 'qwen', 'glm', 'zai'].includes(id)) return { ...snapshot('codex'), runtime: id, accountRef: null }
-        if (errors[id]) throw errors[id]
-        return snapshot(id)
       case 'send_chat': return new Promise<void>((finish, fail) => {
         turns.push({ ...args, finish, fail })
       })
@@ -106,9 +122,9 @@ function replay() {
   return { account, chat, remaining, errors, turns, snapshot }
 }
 
-// Replay the earlier manual-query bridge for account, permission and stream races.
+// Replay selected native facts independently of authorization and chat streams.
 async function boot() {
-  const ui = render(<Workbench host={{ ...desktop!, quota: { ...desktop!.quota!, sources: undefined }, welcome: false }} />)
+  const ui = render(<Workbench host={{ ...desktop!, welcome: false }} />)
   await act(async () => {})
   tab('对话设置')
   fireEvent.click(screen.getByText('本机 AI 检测'))
@@ -176,8 +192,8 @@ it('retires just the changed binding on quota account switch and logout during t
   await diagnose('codex')
   await diagnose('antigravity')
   tab('提醒设置')
-  await click('启用查询', balance('codex'))
-  await click('启用查询', balance('antigravity'))
+  await click('刷新', balance('codex'))
+  await click('刷新', balance('antigravity'))
   emit('open-chat', 'codex')
   await send('A-question')
   write('A-draft')
@@ -194,7 +210,10 @@ it('retires just the changed binding on quota account switch and logout during t
   })
   await tick(1)
   account.codex = 'acct-aaaaaaaaaaaaaaaa'
-  emit('quota-updated', snapshot('codex'))
+  act(() => {
+    publish({ kind: 'account', source: 'codex', accountRef: account.codex })
+    publish(view(snapshot('codex')))
+  })
   expect(ipc.invoke).toHaveBeenCalledWith('cancel_chat', { request: a.request })
   expect(ipc.invoke).not.toHaveBeenCalledWith('cancel_chat', { request: b.request })
   await act(async () => {
@@ -238,7 +257,7 @@ it('requires manual retry after disconnect and gates an unknown upgrade independ
   await diagnose('antigravity')
   await diagnose('codex')
   tab('提醒设置')
-  await click('启用查询', balance('antigravity'))
+  await click('刷新', balance('antigravity'))
   tab('我的精灵')
   await click('和星星聊天')
   await send('B-first')
@@ -287,24 +306,34 @@ it('defers alerts while chatting, survives network loss and restarts without rep
   const ui = await boot()
   await diagnose('codex')
   tab('提醒设置')
-  await click('启用查询', balance('codex'))
+  await click('刷新', balance('codex'))
   tab('我的精灵')
   await click('和小白聊天')
   await send('private-question')
   remaining.codex = 8
-  emit('quota-updated', snapshot('codex'))
+  act(() => {
+    publish({ kind: 'account', source: 'codex', accountRef: account.codex })
+    publish(view(snapshot('codex')))
+  })
   const urgent = () => effects.filter(e => e.action === 'urgent')
+  act(() => publish({ kind: 'offer', id: 'codex', revision: 0, ticket: 74 }))
+  expect(ipc.invoke).toHaveBeenCalledWith('quota_response', { ticket: 74, accepted: false })
   expect(urgent()).toHaveLength(0)
   await act(async () => { turns[0]!.fail('network') })
   expect(draft().value).toBe('private-question')
   await click('关闭对话')
   await tick(300_000)
-  expect(urgent()).toEqual([{ id: 'codex', revision: 0, action: 'urgent', percent: 8 }])
+  act(() => publish({ kind: 'offer', id: 'codex', revision: 0, ticket: 75 }))
+  expect(ipc.invoke).toHaveBeenCalledWith('quota_response', { ticket: 75, accepted: true })
+  act(() => publish({ kind: 'show', ticket: 75, id: 'codex', revision: 0, level: 'urgent',
+    percent: 8, item: snapshot('codex').items[0]!, motion: null, expires: Date.now() + 4500, voiceUntil: null }))
+  expect(urgent()).toEqual([])
   expect(screen.getByRole('article', { name: '小白' }).textContent).toContain('额度还剩 8%')
   // The current App Server verified the same account before losing its connection.
   errors.codex = { reason: 'network', accountRef: account.codex! }
   await tick(300_000)
   tab('提醒设置')
+  await click('刷新', balance('codex'))
   expect(balance('codex').textContent).toMatch(/已过期.*8%/)
   expect(turns).toHaveLength(1)
   ui.unmount()
@@ -315,12 +344,14 @@ it('defers alerts while chatting, survives network loss and restarts without rep
   await boot()
   tab('提醒设置')
   expect(balance('codex').textContent).not.toContain('8%')
-  await click('启用查询', balance('codex'))
+  await click('刷新', balance('codex'))
   expect(balance('codex').textContent).toContain('8%')
-  expect(urgent()).toHaveLength(1)
+  expect(urgent()).toHaveLength(0)
   remaining.codex = 85
   await tick(300_000)
-  expect(effects.filter(e => e.action === 'restored')).toHaveLength(1)
+  act(() => publish(view(snapshot('codex'))))
+  expect(balance('codex').textContent).toContain('85%')
+  expect(effects.filter(e => e.action === 'restored')).toHaveLength(0)
   tab('对话设置')
   await diagnose('codex')
   tab('我的精灵')
@@ -335,7 +366,7 @@ it('revokes anonymous access even when logout carries the same null account refe
   account.antigravity = null
   await boot()
   tab('提醒设置')
-  await click('启用查询', balance('antigravity'))
+  await click('刷新', balance('antigravity'))
   tab('对话设置')
   await diagnose('antigravity')
   emit('open-chat', 'antigravity')
@@ -358,7 +389,7 @@ it('discards a successful login probe overtaken by a different account before al
   const { account, snapshot, turns } = replay()
   await boot()
   tab('提醒设置')
-  await click('启用查询', balance('codex'))
+  await click('刷新', balance('codex'))
   tab('对话设置')
   const row = region('Codex 检测')
   await click('检测版本', row)
@@ -368,7 +399,10 @@ it('discards a successful login probe overtaken by a different account before al
   await click('检测登录与额度', row)
   await tick(1)
   account.codex = 'acct-aaaaaaaaaaaaaaaa'
-  emit('quota-updated', snapshot('codex'))
+  act(() => {
+    publish({ kind: 'account', source: 'codex', accountRef: account.codex })
+    publish(view(snapshot('codex')))
+  })
   await act(async () => {
     complete({ accountRef: previous, cli: 'ready', version: 'fixture', transport: 'ready',
       quota: 'ready', login: 'chatgpt', chat: 'ready' })
@@ -389,13 +423,16 @@ it.each(['signedOut', 'stale'])('a direct chat %s response revokes the old quota
   await boot()
   await diagnose('codex')
   tab('提醒设置')
-  await click('启用查询', balance('codex'))
+  await click('刷新', balance('codex'))
   expect(balance('codex').textContent).toContain('60%')
   emit('open-chat', 'codex')
   await send('before-logout')
   act(() => turns[0]!.stream.onmessage('old-partial'))
   write('old-draft')
-  await act(async () => turns[0]!.fail(reason))
+  await act(async () => {
+    turns[0]!.fail(reason)
+    publish({ kind: 'view', source: 'codex', reading: 3, busy: false, snapshot: null, error: reason, limits: [], status: null })
+  })
   act(() => turns[0]!.stream.onmessage('after-logout'))
   expect(history()).not.toMatch(/old-partial|before-logout|after-logout/)
   expect(draft().value).toBe('')
@@ -404,7 +441,7 @@ it.each(['signedOut', 'stale'])('a direct chat %s response revokes the old quota
   expect(turns).toHaveLength(1)
   await click('关闭对话')
   expect(balance('codex').textContent).not.toContain('60%')
-  expect(balance('codex').textContent).toContain('启用查询')
+  expect(balance('codex').textContent).toContain('刷新')
 })
 
 it('denied usage access does not interrupt an authorized ACP stream', async () => {
@@ -416,7 +453,7 @@ it('denied usage access does not interrupt an authorized ACP stream', async () =
   await click('关闭对话')
   errors.antigravity = 'restricted'
   tab('提醒设置')
-  await click('启用查询', balance('antigravity'))
+  await click('刷新', balance('antigravity'))
   expect(balance('antigravity').textContent).toContain('账号权限不足')
   expect(ipc.invoke).not.toHaveBeenCalledWith('cancel_chat', { request: turns[0]!.request })
   await act(async () => {
@@ -427,15 +464,22 @@ it('denied usage access does not interrupt an authorized ACP stream', async () =
   expect(history()).toContain('still-working')
 })
 
-it('dispatches automatic sources through the desktop bridge without using chat or mixing plan identities', async () => {
-  const { errors } = replay()
-  errors.antigravity = 'signedOut'
+it('receives native plan identities and sends an edit without asking for extra reads or chat', async () => {
+  const { snapshot } = replay()
   render(<Workbench host={{ ...desktop!, welcome: false }} />)
   await tick(0)
   const calls = (name: string) => ipc.invoke.mock.calls.filter(([cmd]) => cmd === name).map(([, args]) => args)
-  expect(calls('read_quota').map(a => a.runtime).sort()).toEqual(['antigravity', 'claude', 'codex', 'glm', 'qwen', 'zai'])
+  expect(calls('quota_listen')).toHaveLength(1)
+  expect(calls('read_quota')).toHaveLength(0)
   expect(calls('send_chat')).toEqual([])
   expect(calls('probe_runtime')).toEqual([])
+  const plans = config({ candidates: ['codex', 'claude', 'qwen'], active: ['codex', 'claude'],
+    assigned: { codex: 'codex', antigravity: 'claude' } })
+  act(() => {
+    publish(plans)
+    publish(view({ ...snapshot('codex'), runtime: 'claude', accountRef: null }))
+    publish(view(snapshot('codex')))
+  })
   tab('提醒设置')
   expect(screen.queryByRole('region', { name: 'Antigravity 额度' })).toBeNull()
   expect(region('Claude Code 额度').textContent).toContain('60%')
@@ -445,7 +489,13 @@ it('dispatches automatic sources through the desktop bridge without using chat o
   await click('设置星星')
   fireEvent.change(screen.getByLabelText('星星的额度来源'), { target: { value: 'qwen' } })
   await click('保存')
+  expect(calls('quota_preferences')).toContainEqual({ key: 1, revision: 1,
+    edit: { kind: 'select', id: 'antigravity', value: 'qwen' } })
+  act(() => {
+    publish({ ...plans, assigned: { codex: 'codex', antigravity: 'qwen' }, active: ['codex', 'qwen'] })
+    publish(view({ ...snapshot('codex'), runtime: 'qwen', accountRef: null }))
+  })
   expect(screen.getByRole('article', { name: '星星' }).textContent).toContain('千问 · 百炼')
-  expect(calls('read_quota')).toHaveLength(6)
+  expect(calls('read_quota')).toHaveLength(0)
   expect(calls('send_chat')).toHaveLength(0)
 })

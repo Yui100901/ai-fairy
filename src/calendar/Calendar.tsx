@@ -5,7 +5,7 @@ import { queryCatalog, type CatalogItem } from '../appearance/catalog'
 import { beatAt, permitted as playable, reference } from '../runtime/single'
 import { petLabel, shortId, type Profile } from '../profiles/model'
 import type { Settings } from '../social/model'
-import { cards, edit, fresh, occurrence, ornaments, permitted, schedules, valid, type Plan } from './clock'
+import { cards, fresh, ornaments, permitted, schedules, valid, type Plan } from './clock'
 import { resolve, type Calendar } from './runtime'
 import './calendar.css'
 
@@ -45,17 +45,16 @@ const labels = { story: '合演剧情', paper: '接纸团', counter: '回应', c
 function nextTime(p: Plan, settings?: Settings) {
   if (!permitted(p, settings)) return '关系不可用，已暂停'
   if (!p.enabled) return '已停用'
-  const now = Date.now()
-  const current = occurrence(p, now, false, settings)
-  if (current && current.at + p.window * 60000 > now) return '正在等待空闲'
-  const next = occurrence(p, now, true, settings)
-  return next ? '下次 ' + new Date(next.at).toLocaleString() : '已结束'
+  if (p.waiting) return '正在等待空闲'
+  if (p.nextAt) return '下次 ' + new Date(p.nextAt).toLocaleString()
+  return p.waiting === false ? '已结束' : '按本机时间安排'
 }
 export function CalendarPanel({ diary, pets, settings, program }: {
   diary: Calendar; pets: Profile[]; settings?: Settings; program?: (plan: Plan, close: () => void) => ReactNode
 }) {
   const { book, solo, save } = diary
   const [draft, set] = useState<Plan>()
+  const [base, setBase] = useState<Plan>()
   const [preview, show] = useState<Plan>()
   const [message, notify] = useState('')
   const [plays, stages] = useState<CatalogItem[]>([])
@@ -82,17 +81,24 @@ export function CalendarPanel({ diary, pets, settings, program }: {
   useEffect(() => {
     if (!ready) show(undefined)
   }, [ready])
-  if (!book) return <p role="status">本机日历不可读取或保存，提醒已暂停。请检查本地存储。</p>
+  if (diary.failed) return <p role="status">本机日历暂不可用，提醒已暂停。请检查存储权限后重新打开。</p>
+  if (!book) return <p role="status">正在读取本机日历…</p>
   const missed = book.plans.find(p => p.id === book.missed?.id)
   function change(diff: Partial<Plan>) {
-    if (draft) set({ ...draft, ...diff, through: undefined, since: Date.now() })
+    if (draft) set({ ...draft, ...diff, through: undefined, nextAt: undefined, waiting: undefined })
     show(undefined)
     notify('')
   }
-  function finish(id: string, value?: Plan) {
-    if (!save(edit(book!, id, value))) { notify('保存失败，日历可能已有更新，请核对。'); return }
+  async function finish(id: string, value?: Plan, editing = false) {
+    if (base && draft?.id === id && editing && JSON.stringify(base) !==
+      JSON.stringify(book!.plans.find(p => p.id === id))) {
+      notify('安排已更新，请取消草稿并重新打开。')
+      return
+    }
+    if (!await save(id, value)) { notify('保存失败，日历可能已有更新，请核对。'); return }
     show(undefined)
     set(undefined)
+    setBase(undefined)
     notify('')
   }
   function name(id: string) {
@@ -101,14 +107,15 @@ export function CalendarPanel({ diary, pets, settings, program }: {
   }
   return <details className="calendar">
     <summary>精灵日历 · {book.plans.length} 项{missed && ' · 有错过的提醒'}</summary>
+    {!diary.native && <p role="status">浏览器仅可编辑草稿和预演。请使用桌面版保存日历并接收定时提醒。</p>}
     <p>只保存在本机。按本地时间安排，倒计时从保存起算。不会唤起已收回的精灵，错过的演出不会补播。</p>
     {missed && book.missed && <p role="status">最近错过 · {new Date(book.missed.at).toLocaleString()} · {missed.message}
-      <button onClick={() => save({ ...book, missed: undefined })}>知道了</button></p>}
+      <button onClick={async () => { if (!await diary.dismiss()) notify('保存失败，请核对日历。') }}>知道了</button></p>}
     {book.plans.map(p => <div key={p.id} className="calendar-entry">
       <span>{name(p.target)}{p.partner && ' 与 ' + name(p.partner)} · {schedules[p.kind]} · {p.message}
         <small>{nextTime(p, settings)}</small></span>
-      <button onClick={() => { set(p); show(undefined); notify('') }}>修改</button>
-      <button onClick={() => finish(p.id, { ...p, enabled: !p.enabled, since: Date.now() })}>{p.enabled ? '停用' : '启用'}</button>
+      <button onClick={() => { setBase(p); set(p); show(undefined); notify('') }}>修改</button>
+      <button onClick={() => finish(p.id, { ...p, enabled: !p.enabled })}>{p.enabled ? '停用' : '启用'}</button>
       <button onClick={() => finish(p.id)}>删除</button>
     </div>)}
     {!draft && <button disabled={!enabled.length || book.plans.length >= 64} onClick={() => set({
@@ -155,8 +162,8 @@ export function CalendarPanel({ diary, pets, settings, program }: {
         : missingCard ? <small role="status">伙伴或纪念卡不可用，请恢复后重试或另选纪念卡。</small>
           : <small>{ready ? nextTime(draft, settings) : '请填入台词并核对对象、时间和范围。'}</small>}
       <button disabled={!ready} onClick={() => show({ ...draft })}>预演安排</button>
-      <button disabled={!ready} onClick={() => finish(draft.id, { ...draft, since: Date.now() })}>保存安排</button>
-      <button onClick={() => { show(undefined); set(undefined) }}>取消</button>
+      <button disabled={!ready || !diary.native} onClick={() => void finish(draft.id, draft, true)}>保存安排</button>
+      <button onClick={() => { show(undefined); set(undefined); setBase(undefined) }}>取消</button>
     </fieldset>}
     {ready && preview && (preview.program ? program?.(preview, () => show(undefined)) : <Preview plan={preview} pets={pets} />)}
     {message && <p role="alert">{message}</p>}
