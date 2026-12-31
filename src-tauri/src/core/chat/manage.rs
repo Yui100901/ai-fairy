@@ -292,6 +292,16 @@ impl Profiles {
     }
 
     pub(crate) fn direct_service(&self, target: &Target) -> Result<Service, Fault> {
+        self.direct_service_at(target, None)
+    }
+
+    // Annotation binds the displayed image to the same original and visual
+    // revision as the destination. Resolve both under the same snapshot lock.
+    pub(super) fn direct_service_at(
+        &self,
+        target: &Target,
+        original_revision: Option<u64>,
+    ) -> Result<Service, Fault> {
         let id = PetId::parse(&target.pet_id).map_err(|_| Fault::Invalid)?;
         let store = self.store().map_err(|_| Fault::Stale)?;
         let cfg = &store.snapshot.config;
@@ -310,6 +320,7 @@ impl Profiles {
         };
         if store.snapshot.status != Status::Ready
             || !active(p)
+            || original_revision.is_some_and(|revision| revision != p.revision)
             || target.account_ref.is_some()
             || p.chat.generation != target.generation
             || d.service_id != service_id

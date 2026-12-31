@@ -41,6 +41,7 @@ fn main() {
         .manage(tts::Tts::default())
         .manage(core::chat::Keyring::default())
         .manage(core::chat::context::Previews::default())
+        .manage(core::chat::vision::Jobs::default())
         .manage(adapters::Processes::default())
         .manage(broadcast::Broadcast::default())
         .manage(adapters::watch::Watches::default())
@@ -197,6 +198,9 @@ fn main() {
             core::chat::sentiment::preview_sentiment,
             core::chat::sentiment::discard_sentiment,
             core::chat::photo::preview_photo,
+            core::chat::vision::preview_part_vision,
+            core::chat::vision::annotate_parts,
+            core::chat::vision::cancel_part_vision,
             core::speech::save_tts,
             core::speech::tts_status,
             core::speech::synthesize_tts,

@@ -58,7 +58,12 @@ const JSON: &str = "application/json";
 const COMPLETE: &str =
     "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n";
 
-async fn reply(server: &TcpListener, code: u16, mime: &str, body: &str) -> (String, Value) {
+pub(super) async fn reply(
+    server: &TcpListener,
+    code: u16,
+    mime: &str,
+    body: &str,
+) -> (String, Value) {
     let (mut socket, headers, request) = incoming(server).await;
     let head=format!("HTTP/1.1 {code} Test\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len());
     socket.write_all(head.as_bytes()).await.unwrap();

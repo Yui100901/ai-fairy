@@ -16,6 +16,16 @@
     ],
     "output": "是否接受执行回执或只读语音诊断"
   },
+  "annotate_parts": {
+    "bounds": "仅限已授权原件的图片服务。一张单次凭据绑定 1 至 4 张预览图，单轮最多 64 KiB 文本和 92 个区域候选",
+    "caller": "小屋",
+    "cancel": "主动取消、60 秒超时、换装、撤权或目标变化均停止接收，晚到结果不能应用",
+    "client": "src/studio/vision/client.ts",
+    "input": [
+      "confirm"
+    ],
+    "output": "按已选姿势过滤的部位候选、无效区域和建议计数，无自动执行或保存"
+  },
   "begin_interaction_kit": {
     "bounds": "版本 1，3 至 1024 个有序生成项，图片编号至多 64 字符，单个任务",
     "caller": "仅小屋主窗口，任务绑定当前页面",
@@ -98,6 +108,16 @@
       "id"
     ],
     "output": "已释放对应任务和临时文件"
+  },
+  "cancel_part_vision": {
+    "bounds": "只销毁与随机令牌匹配的本轮预览或传输，重复取消无副作用",
+    "caller": "小屋",
+    "cancel": "释放待发凭据或中断正在进行的请求，不重试",
+    "client": "src/studio/vision/client.ts",
+    "input": [
+      "token"
+    ],
+    "output": "空"
   },
   "cancel_psychology_simulation": {
     "bounds": "单个任务编号",
@@ -217,6 +237,17 @@
       "rules"
     ],
     "output": "候选顺序与排除原因"
+  },
+  "preview_part_vision": {
+    "bounds": "一次预览 1 至 4 张 256 方形 PNG，各至多 900000 字节，清除元数据，凭据 5 分钟有效",
+    "caller": "小屋",
+    "cancel": "仅本机预览，取消、替换或过期即丢弃，迟到的凭据不触发请求",
+    "client": "src/studio/vision/client.ts",
+    "input": [
+      "captures",
+      "scope"
+    ],
+    "output": "净化后的 PNG 及绑定原件、服务、姿势和图片顺序的单次随机令牌"
   },
   "preview_psychology": {
     "bounds": "256 KiB 单份只读",

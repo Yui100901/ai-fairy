@@ -93,7 +93,7 @@ struct Approval {
 #[derive(Default)]
 pub(crate) struct Approvals(Mutex<BTreeMap<String, Approval>>);
 
-fn canonical(encoded: &str, count: usize) -> Result<String, Fault> {
+pub(super) fn canonical(encoded: &str, count: usize) -> Result<String, Fault> {
     if !(1..=3).contains(&count) || encoded.len() > MAX_BYTES * 4 / 3 {
         return Err(Fault::Invalid);
     }
