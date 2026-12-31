@@ -6,6 +6,7 @@ import type { PsychologyModule } from './config'
 import { readPsychology, savePsychology, readShelf, saveShelf, type Shelf, type Snapshot } from './repository'
 import { applyTemplate, builtinPresets } from './presets'
 import { parseRecipe } from './validation'
+import { BatchApply } from './author/BatchApply'
 import { Dependencies } from './author/Dependencies'
 import { Fields } from './author/Fields'
 import { blank, changed, exportRecipe, fromFile, inspect, json, samples } from './author/recipes'
@@ -180,6 +181,9 @@ export function Author({visible,pets,packs=[],confirm,onDirty,onBusy}:Props) {
         <button disabled={!snapshot.module} onClick={()=>open(snapshot.module!,snapshot.local.sourceName??snapshot.module!.id)}>读取本只模板</button>
         <button className="psy-save" disabled={blocked||reading||!!snapshot.problem} onClick={apply}>应用到本只</button>
       </>}
+      <BatchApply key={JSON.stringify([recipe,name,catalog.revision,pets.map(p=>[p.id,p.revision])])}
+        pets={pets} preset={{module:recipe,name:name.trim()||recipe.id}} revision={catalog.revision}
+        disabled={blocked||reading} confirm={confirm} run={run} refresh={()=>update(n=>n+1)}/>
       <h4>交换公开配方</h4>
       <p>包含性格基线、事件、曲线、意图、表现和公开引用。不含本只配置、授权、状态或经历。缺少依赖的表现保持禁用。</p>
       <Dependencies recipe={recipe} catalog={catalog} change={change}/>
