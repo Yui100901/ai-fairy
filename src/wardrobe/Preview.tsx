@@ -28,6 +28,8 @@ export interface PublicModules {
 }
 export interface Pack extends PublicModules, ModelSource {
   packId: string
+  // Native installation handle for the editor, independent of profile edits.
+  modelRevision?: string
   displayName: string
   attribution: string
   description?: string

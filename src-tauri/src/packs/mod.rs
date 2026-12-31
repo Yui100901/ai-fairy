@@ -117,6 +117,7 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
     }
     if let Some(model) = &info.model {
         map.serialize_entry("model", &model.details)?;
+        map.serialize_entry("modelRevision", &model.revision(&info.pack_id))?;
     }
     if let Some(preferred) = &info.preferred {
         map.serialize_entry("preferred", preferred)?;
