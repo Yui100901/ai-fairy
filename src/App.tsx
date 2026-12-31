@@ -18,7 +18,7 @@ import { useCompanion } from './work/companion'
 import { Dashboard, useReview } from './work/Dashboard'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { DesktopLifeSettings } from './social/Settings'
 import { useLifeSettings } from './social/useLife'
@@ -82,7 +82,7 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
   label: string
   pet: Profile
   onToggle?: () => void
-  onEdit?: () => void
+  onEdit?: (page?: 'actions') => void
   visible: boolean
   busy: boolean
 }) {
@@ -129,7 +129,7 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
           <h2 title={label}>{pet.name}</h2>
           {label !== pet.name && <small title={pet.id} className="owner-id">{label.slice(pet.name.length + 3)}</small>}
           <span className="app-name">{appNames[pet.runtime]}</span>
-          <button className="edit" onClick={onEdit} disabled={!onEdit} aria-label={'设置' + label}>设置</button>
+          <button className="edit" onClick={() => onEdit?.()} disabled={!onEdit} aria-label={'设置' + label}>设置</button>
         </div>
         <div className="sky" aria-hidden="true"><i /><i /><i /><i /></div>
         <button className="touch" aria-label={'打开' + label + '的对话'} title="双击打开对话"
@@ -156,6 +156,8 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
           <strong>{state.remaining}%</strong>
         </div>}
         <div className="pet-links">
+          <button className="summon" aria-label={label + '的动作'} aria-haspopup="dialog"
+            onClick={() => onEdit?.('actions')} disabled={!onEdit}>动作</button>
           {wallet && onWallet && <button className="summon" aria-haspopup="dialog" onClick={onWallet} disabled={!onEdit}>钱包设置</button>}
           {!wallet && balance?.source && <CardQuotaButton show={showAlerts} runtime={balance.source} {...balance} />}
           <button className="summon" onClick={onChat} aria-label={'和' + label + '聊天'}>聊天</button>
@@ -200,7 +202,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       document.getElementById('tab-chat-' + section)?.focus()
     }
   }, [tabs.active, section])
-  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' | 'voice' | 'work' }>()
+  const [editor, setEditor] = useState<{ pet: Profile; initialPage?: 'model' | 'voice' | 'work' | 'actions'; actionJump?: number; requested?: string }>()
   const editing = editor?.pet
   const [studioOpen, setStudioOpen] = useState(false)
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
@@ -222,6 +224,23 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     if (editing && !pets.some(p => p.id === editing.id)) setEditor(undefined)
   }, [pets, editing])
   const access = useAccess(host, pets)
+  // Stay subscribed once per host. Never replace another editor's unsaved work.
+  const openActions = useEffectEvent((id: PetId) => {
+    if (!canEdit || profiles.saving || studioOpen || rosterWizard || access.focus || duetOpen || playPanel) return
+    const pet = pets.find(p => p.id === id)
+    if (!pet) return
+    setEditor(previous => !previous ? { pet, initialPage: 'actions' }
+      : previous.pet.id === id ? { ...previous, requested: undefined, actionJump: (previous.actionJump ?? 0) + 1 }
+      : { ...previous, requested: petLabel(pet, pets) })
+  })
+  useEffect(() => {
+    if (!host?.watchActions) return
+    let live = true
+    let dispose: (() => void) | undefined
+    void host.watchActions(id => { if (live) openActions(id) })
+      .then(off => { if (live) dispose = off; else off() }).catch(() => {})
+    return () => { live = false; dispose?.() }
+  }, [host])
   const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
   const routing = useRouting(host?.quota, pets, canEdit, windows.open, access.quotaEpochs, roster)
   const assigned = (pet: Profile) => routing ? routing.source(pet)
@@ -372,7 +391,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                 count={1 + (profiles.snapshot.groups?.[pet.id]?.copies.length ?? 0)}
                 visible={windows.open.includes(pet.id)} busy={busy}
                 onWallet={host?.profiles ? () => setEditor({ pet, initialPage: 'model' }) : undefined}
-                onEdit={canEdit && !profiles.saving ? () => setEditor({ pet }) : undefined}
+                onEdit={canEdit && !profiles.saving ? initialPage => setEditor({ pet, initialPage }) : undefined}
                 onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined}>
                 <button className="conversation-link" type="button" aria-label={petLabel(pet, pets) + '的对话与朗读'}
                   onClick={() => {
@@ -514,6 +533,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
         summon={windows.summon} close={() => setStudioOpen(false)} />}
       {editing && <Editor key={editing.id} original={editing} initialPage={editor.initialPage}
+        actionJump={editor.actionJump} requested={editor.requested}
         life={host?.life && host.profiles ? life : undefined} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
         group={profiles.snapshot.groups?.[editing.id]} canScaleGroups={!!profiles.saveGroup} persistent={!!host?.profiles}
         workTarget={canEdit && <WorkTarget id={editing.id} setTarget={work.setTarget} />}

@@ -780,6 +780,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           </div>}
           {pins.issue && <span className="fairy-pin-error" role="alert">{pins.issue}</span>}
           {selectedKind !== 'idle' && <button className="fairy-stop" type="button" onClick={() => play('idle', selected)}>取消动作</button>}
+          {host?.openActions && !host.solo && <button type="button" onClick={() => {
+            setPanel(undefined)
+            void host.openActions!().catch(fail)
+          }}>{grouped ? '原件动作设置' : '动作设置'}</button>}
           {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
           {life.quota && selectedKind === 'idle' && <button type="button" onClick={() => {
             knockQuota(visual)

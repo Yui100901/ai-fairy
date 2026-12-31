@@ -49,6 +49,8 @@ export interface Desktop {
   tts?: TtsApi
   chat?: ChatApi
   quota?: QuotaApi
+  openActions?: () => Promise<void>
+  watchActions?: (focus: (id: PetId) => void) => Promise<() => void>
   openChat?: () => Promise<void>
   watchChat?: (focus: (id: PetId) => void) => Promise<() => void>
   openOfficial?: (runtime: Builtin) => Promise<void>
@@ -70,6 +72,8 @@ export interface Desktop {
   interaction?: (active: boolean, choice?: boolean) => Promise<void>
 }
 
+const sendPetControl = (action: 'settings' | 'recall' | 'actions') => invoke<void>('pet_control', { action })
+
 export const desktop: Desktop | undefined = isTauri() ? {
   shortcut: (key, revision) => invoke('get_pet_shortcut', { key, revision }),
   watchCatalog: onCatalogChanged,
@@ -90,8 +94,12 @@ export const desktop: Desktop | undefined = isTauri() ? {
   edge: request => invoke('pet_edge', { request }),
   edgeNear: (right, expanded) => invoke('pet_edge_near', { right, expanded }),
   watchRecall: clear => listen('edge-reset', clear, { target: getCurrentWindow().label }),
-  petControl: action => invoke('pet_control', { action }),
+  petControl: sendPetControl,
   // Native commands resolve the calling window in the live registry.
+  openActions: () => sendPetControl('actions'),
+  watchActions: focus => listen<PetId>('open-pet-actions', ({ payload }) => {
+    if (isPetId(payload)) focus(payload)
+  }, { target: 'main' }),
   openChat: () => invoke('open_pet_chat'),
   watchChat: focus => listen<PetId>('open-chat', ({ payload }) => {
     if (isPetId(payload)) focus(payload)
