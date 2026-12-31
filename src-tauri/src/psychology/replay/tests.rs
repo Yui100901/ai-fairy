@@ -724,3 +724,30 @@ fn role_capabilities_are_validated_and_shared_by_steps_and_samples() {
         assert!(run(input.clone(), || false).is_err());
     }
 }
+
+#[test]
+fn timed_awake_recovery_matches_seeking_and_stops_at_the_last_frame() {
+    for (outcome, status) in [("complete", "completed"), ("interrupt", "cancelled")] {
+        let mut stop = step("sim.finish", 15_000);
+        stop["outcome"] = json!(outcome);
+        let mut input = feedback(vec![
+            step("lift.shake.confirmed", 0),
+            step("sim.handoff", 2000),
+            step("sim.wait", 15_000),
+            stop,
+            step("sim.wait", 15_000),
+        ]);
+        input["config"]["needs"] = json!({"attention":{"initial":80,"intents":["after-shake-observe"],
+            "recoveryPerMinute":4,"recovery":50}});
+        let pages = checked_pages(input, 2..=5);
+        let state = |n: usize| &pages[n]["left"]["cast"]["A"]["state"];
+        assert_eq!(pages[2]["left"]["frame"]["status"], "playing");
+        assert_eq!(state(2)["needReadings"]["attention"]["perMinute"], -4.);
+        close(&state(3)["needs"]["attention"], 79.);
+        assert_eq!(pages[4]["left"]["frame"]["status"], status);
+        for n in [4, 5] {
+            close(&state(n)["needs"]["attention"], 78.);
+            assert_eq!(state(n)["needReadings"]["attention"]["perMinute"], 0.);
+        }
+    }
+}

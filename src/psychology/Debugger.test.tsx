@@ -116,6 +116,9 @@ test('receipts show painted resources and distinguish a capped need from a recov
     {...row,at:80,stage:'settlement',reason:'completed',rows:[
       {id:'needs.play',reason:'recovered',metrics:{before:80,after:60,delta:-20}},
       {id:'needs.attention',reason:'daily-limit',metrics:{before:40,after:40,delta:0}},
+      {id:'needs.social',reason:'interval-recovery',metrics:{before:80,after:78,delta:-2}},
+      {id:'needs.social',reason:'interval-only',metrics:{before:78,after:78,delta:0}},
+      {id:'needs.food',reason:'not-recovering',metrics:{before:20,after:20,delta:0}},
     ]},
   ]})
   render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
@@ -123,6 +126,10 @@ test('receipts show painted resources and distinguish a capped need from a recov
   expect(screen.getByText(/需求已恢复/)).toBeTruthy()
   expect(screen.getByText(/原值 80 · 新值 60 · 增量 -20/)).toBeTruthy()
   expect(screen.getByText(/今日次数已用完/)).toBeTruthy()
+  expect(screen.getByText(/按实际时长恢复/)).toBeTruthy()
+  expect(screen.getByText(/原值 80 · 新值 78 · 增量 -2/)).toBeTruthy()
+  expect(screen.getByText(/按时间恢复，不额外结算/)).toBeTruthy()
+  expect(screen.getByText(/未进入有效恢复时段/)).toBeTruthy()
   expect(invoke).not.toHaveBeenCalled()
 })
 

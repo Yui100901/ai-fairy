@@ -13,6 +13,21 @@ const NEEDS: [&str; 7] = [
     "food",
 ];
 
+/// At most one confirmed presentation. Each of the seven needs can have
+/// one starting deficit. Preserve these across intermediate events so the
+/// settlement trace explains the whole interval, independent of reads.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Recovery {
+    pub(super) until: u64,
+    pub(super) starts: BTreeMap<&'static str, f64>,
+}
+
+impl Mind {
+    fn recovering(&self, key: &str) -> bool {
+        self.recovery.until > self.at && self.recovery.starts.contains_key(key)
+    }
+}
+
 pub fn initial(owner: &str, module: &Value, revision: u64, now: u64) -> Mind {
     let mut s = Mind {
         owner: owner.into(),
@@ -32,7 +47,7 @@ pub fn initial(owner: &str, module: &Value, revision: u64, now: u64) -> Mind {
         needs: BTreeMap::new(),
         urgent: Vec::new(),
         need_usage: Vec::new(),
-        rest_until: 0,
+        recovery: Recovery::default(),
         recent: Vec::new(),
         seen: Vec::new(),
         history: Vec::new(),
@@ -72,19 +87,19 @@ pub(super) fn advance(s: &mut Mind, module: &Value, now: u64, activity: Activity
     }
     let elapsed = (now - s.at) as f64;
     affect::relax(s, module, elapsed);
-    // A painted rest pose may overlap a real nap. Treat that overlap as
-    // one sleep interval, never charge awake time or restore twice.
-    if activity == Activity::Awake && s.rest_until > s.at {
-        let end = now.min(s.rest_until);
-        advance_needs(s, module, (end - s.at) as f64, Activity::Sleep);
-        if end < now {
-            advance_needs(s, module, (now - end) as f64, activity);
-        }
-    } else {
-        advance_needs(s, module, elapsed, activity);
+    // Split the interval exactly once at expiry or revocation. A painted
+    // nap overlapping a sleep transition is still a single sleep interval.
+    let covered = now.min(s.recovery.until).saturating_sub(s.at);
+    if covered > 0 {
+        let effective = mode(s, activity);
+        advance_needs(s, module, covered as f64, effective);
     }
-    if now >= s.rest_until {
-        s.rest_until = 0;
+    if now >= s.recovery.until {
+        s.recovery = Recovery::default();
+    }
+    let remaining = now - s.at - covered;
+    if remaining > 0 {
+        advance_needs(s, module, remaining as f64, activity);
     }
     s.seen.retain(|v| v.until > now);
     s.recent.retain(|v| v.expires > now);
@@ -107,6 +122,9 @@ fn rate(s: &Mind, key: &str, rule: &Value, activity: Activity) -> f64 {
         } else {
             0.
         };
+    }
+    if s.recovering(key) {
+        return -number(&rule["recoveryPerMinute"], 0.);
     }
     let factor = match key {
         "social" => s.traits["extraversion"],
@@ -142,7 +160,7 @@ fn advance_needs(s: &mut Mind, module: &Value, ms: f64, activity: Activity) {
 fn mode(s: &Mind, activity: Activity) -> Activity {
     if s.paused || activity == Activity::Offline {
         Activity::Offline
-    } else if s.rest_until > s.at {
+    } else if s.recovering("rest") {
         Activity::Sleep
     } else {
         activity
@@ -172,7 +190,9 @@ pub fn next_threshold_ms(s: &Mind, module: &Value, key: &str, activity: Activity
     // separately reported sleep interval is independent of that deadline.
     if !ms.is_finite()
         || ms > MAX_SAFE as f64
-        || (activity == Activity::Awake && s.rest_until > s.at && ms > (s.rest_until - s.at) as f64)
+        || (activity == Activity::Awake
+            && s.recovering(key)
+            && ms > (s.recovery.until - s.at) as f64)
     {
         return None;
     }
@@ -240,19 +260,35 @@ pub(super) fn demand(s: &Mind, module: &Value, intent: &str, contributions: &mut
     }
 }
 
-/// A rest intent may use a custom atom or sequence. A generic fallback
-/// cannot establish rest merely because the requested variant meant rest.
-pub(super) fn resting(s: &Mind, module: &Value, chosen: &Value) -> bool {
-    let rule = &module["needs"]["rest"];
+/// Resolve eligible needs only at confirmed paint. An idle fallback
+/// cannot earn time. Only an actual nap may substitute for a rest pose.
+pub(super) fn begin_recovery(s: &Mind, module: &Value, chosen: &Value, until: u64) -> Recovery {
     let target = &chosen["target"];
     let variant = &chosen["variant"];
-    s.needs.contains_key("rest")
-        && list(&rule["intents"]).contains(&chosen["intentId"])
-        && quota(s, "rest", rule).is_ok()
-        && !(target["sourceId"] == "builtin" && target["actionId"] == "core:idle")
-        && ((target["sourceId"] == variant["sourceId"]
-            && target["actionId"] == variant["actionId"])
-            || (target["sourceId"] == "builtin" && target["actionId"] == "core:sleep"))
+    let builtin = target["sourceId"] == "builtin";
+    let exact =
+        target["sourceId"] == variant["sourceId"] && target["actionId"] == variant["actionId"];
+    let mut result = Recovery::default();
+    if builtin && target["actionId"] == "core:idle" {
+        return result;
+    }
+    for key in NEEDS {
+        let Some(&value) = s.needs.get(key) else {
+            continue;
+        };
+        let rule = &module["needs"][key];
+        if key != "rest" && number(&rule["recoveryPerMinute"], 0.) <= 0. {
+            continue;
+        }
+        if !(exact || (key == "rest" && builtin && target["actionId"] == "core:sleep")) {
+            continue;
+        }
+        if list(&rule["intents"]).contains(&chosen["intentId"]) && quota(s, key, rule).is_ok() {
+            result.starts.insert(key, value);
+            result.until = until;
+        }
+    }
+    result
 }
 
 pub(super) fn recover(
@@ -270,10 +306,6 @@ pub(super) fn recover(
         let benefit = list(&rule["intents"]).iter().any(|v| v == intent);
         let continuous = number(&rule["recoveryPerMinute"], 0.) != 0.;
         if benefit {
-            if key == "rest" && s.rest_until <= s.at {
-                observe(key, "not-resting", before, value);
-                continue;
-            }
             let count = match quota(s, key, rule) {
                 Ok(count) => count,
                 Err(reason) => {
@@ -281,6 +313,15 @@ pub(super) fn recover(
                     continue;
                 }
             };
+            if (continuous || key == "rest") && !s.recovering(key) {
+                let reason = if key == "rest" {
+                    "not-resting"
+                } else {
+                    "not-recovering"
+                };
+                observe(key, reason, before, value);
+                continue;
+            }
             s.need_usage.retain(|u| u.need != key);
             s.need_usage.push(Usage {
                 need: key.into(),
@@ -290,7 +331,7 @@ pub(super) fn recover(
                     .at
                     .saturating_add(rule["cooldownMs"].as_u64().unwrap_or(0)),
             });
-            // Continuous recovery comes exclusively from actual sleep intervals.
+            // Continuous recovery was already applied over the painted interval.
             if !continuous {
                 value -= number(&rule["recovery"], 0.)
             }

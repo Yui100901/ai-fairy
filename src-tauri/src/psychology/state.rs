@@ -286,10 +286,10 @@ pub struct Mind {
     pub needs: BTreeMap<String, f64>,
     urgent: Vec<String>,
     need_usage: Vec<Usage>,
-    // Only a confirmed rest ticket can cover the interval after `at`.
+    // Only a confirmed ticket can cover the interval after `at`.
     // Never accept or export in-flight credit through a snapshot.
     #[serde(skip)]
-    rest_until: u64,
+    recovery: life::Recovery,
     origins: Vec<Origin>,
     recent: Vec<Recent>,
     seen: Vec<Seen>,

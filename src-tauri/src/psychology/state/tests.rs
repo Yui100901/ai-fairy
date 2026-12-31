@@ -169,4 +169,5 @@ fn idle(id: &str, at: u64) -> MindEvent {
     MindEvent::new("a", "pet.idle", id, at)
 }
 
+mod recovery;
 mod rest;
