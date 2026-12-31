@@ -1,1 +1,13 @@
-{}
+{
+  "preview_action_rules": {
+    "bounds": "一份规则草稿",
+    "caller": "主窗口",
+    "cancel": "切换草稿丢弃",
+    "client": "src/studio/actions/ruleTrial.ts",
+    "input": [
+      "input",
+      "rules"
+    ],
+    "output": "候选顺序与排除原因"
+  }
+}

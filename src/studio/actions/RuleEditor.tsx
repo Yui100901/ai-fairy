@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ActionId, ActionLibrary, ActionRule } from '../../appearance/actionProtocol'
 import { events, conditions, ruleTargets } from './builder'
 import { NumberField, type Change } from './Fields'
@@ -11,7 +11,21 @@ export function RuleEditor({ rule, library, change }: {
     elapsed: 90_000, sinceLast: 90_000, near: false, familiar: false, alone: true, busy: false,
   })
   const choices = ruleTargets(library)
-  const results = tryRules(library, { event: rule.event, ...trial })
+  const [results, show] = useState<Awaited<ReturnType<typeof tryRules>>>()
+  const [notice, tell] = useState('')
+  useEffect(() => {
+    let active = true
+    show(undefined)
+    tell('')
+    const timer = window.setTimeout(() => {
+      void tryRules(library, { event:rule.event, ...trial }).then(rows => {
+        if (!active) return
+        if (rows) show(rows)
+        else tell('未连接 Rust 行为内核，仍可编辑。请在桌面工作台试算规则。')
+      }, () => { if (active) tell('暂时无法试算，请检查规则。') })
+    },120)
+    return () => { active = false; window.clearTimeout(timer) }
+  },[library, rule.event, trial])
   return <>
     <div className="fs-fields">
       <label>触发事件<select value={rule.event} onChange={event => change(next => { next.event = event.target.value })}>
@@ -49,7 +63,8 @@ export function RuleEditor({ rule, library, change }: {
           {key === 'busy' ? '忙碌' : conditions[key]}
         </label>)}
       </div>
-      <ul aria-live="polite">{results.map(item => <li key={item.rule.id}>
+      {notice && <p role="status">{notice}</p>}
+      <ul aria-live="polite">{results?.map(item => <li key={item.rule.id}>
         {item.rule.name} · {item.reason || '可参与，权重 ' + (item.rule.weight ?? 1)}
       </li>)}</ul>
     </section>
