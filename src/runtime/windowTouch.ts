@@ -2,6 +2,18 @@ import type { Profile } from '../profiles/model'
 import { validCondition } from '../studio/model'
 import { localDeadline } from './localDeadline'
 import { opportunity } from './opportunity'
+import type { PartGesture } from '../appearance/partBindings'
+
+const gestures: Record<PartGesture, true> = {
+  tap:true, double:true, hold:true, stroke:true, tickle:true, repeat:true, grip:true, release:true, prop:true,
+}
+
+function readPart({partId,gesture}:Record<string, unknown>) {
+  if (partId === undefined && gesture === undefined) return {}
+  if (typeof partId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(partId) ||
+      typeof gesture !== 'string' || !Object.hasOwn(gestures, gesture)) return
+  return { partId, gesture: gesture as PartGesture }
+}
 
 // The channel, not the sender, binds the owner and its current revision.
 // Only the two wire shapes produced by useWindowLines get local clock slack.
@@ -12,6 +24,8 @@ export function windowTouch(owner: Pick<Profile, 'id' | 'revision' | 'group'>, d
   const body = type === 'interaction' && stage === 'body' && scene === undefined &&
     typeof round === 'number' && Number.isSafeInteger(round) && round >= 0
   const name = head ? 'pet.head' : 'pet.interaction'
+  const part = readPart(data)
+  if (!part) return 'invalid'
   if ((!head && !body) || (data.source !== undefined && data.source !== 'window') ||
       (data.phase !== undefined && data.phase !== 'instant') || (data.name !== undefined && data.name !== name) ||
       (data.petId !== undefined && data.petId !== owner.id) ||
@@ -32,6 +46,6 @@ export function windowTouch(owner: Pick<Profile, 'id' | 'revision' | 'group'>, d
   return {
     event: opportunity('window', name, owner.id, member, eventId, time.start, time.until),
     scene: head ? 'head' as const : 'play' as const,
-    signal: { stage, hotspot, ...(body && { round, specific: true }) } as const,
+    signal: { stage, hotspot, ...part, ...(body && { round, specific: true }) } as const,
   }
 }

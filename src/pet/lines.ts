@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { getFrame } from '../appearance/frame'
+import { ACTION_ID } from '../appearance/actionProtocol'
 import type { Visual } from '../profiles/model'
 import { actions, newId, type LineStage } from '../studio/model'
 import { validProp, validReference } from '../runtime/single'
@@ -37,6 +38,14 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   // Pending body replies share a presentation across all members. A new
   // hotspot request may be rejected, so only a shown plan retires older IDs.
   const touch = useRef<{ member: number; eventId: string }[]>(undefined)
+  // Reply capability scoped to one member, revision and visible contact.
+  const parts = useRef(new Map<string, {member:number; until:number; round?:number}>())
+  function markPart(eventId:string, member:number, until:number) {
+    const ledger=parts.current
+    for (const [id,entry] of ledger) if (entry.until<=env.now()) ledger.delete(id)
+    if (ledger.size>=32) ledger.delete(ledger.keys().next().value!)
+    ledger.set(eventId,{member,until})
+  }
   const issued = useRef(new Map<LineStage, number>())
   const serial = useRef(0)
   const count = 1 + (group?.copies.length ?? 0)
@@ -46,6 +55,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     painted.current = undefined
     landing.current = interaction.current = undefined
     touch.current = undefined
+    parts.current.clear()
     issued.current.clear()
     if (!enabled) return
     const channel = env.channel(id, revision)
@@ -55,6 +65,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       if (!env.visible()) {
         interaction.current = landing.current = undefined
         touch.current = undefined
+        parts.current.clear()
         setCue(undefined)
         channel.postMessage({ type: 'stop' })
       }
@@ -66,14 +77,22 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       if (data?.type !== 'show' || silent.current || !env.visible()) return
       const pending = touch.current
       const index = pending?.findIndex(p => p.member === data.member && p.eventId === data.interactionId) ?? -1
+      const entry=parts.current.get(data.partReceipt)
+      const authorized=!!entry && entry.member===data.member && data.confirm===true &&
+        Number.isSafeInteger(data.round) && data.round>0 &&
+        (entry.round===undefined ? entry.until>env.now() : entry.round===data.round)
+      const detail=data.interactionId!==undefined && authorized && data.partReceipt===data.interactionId
       if (
+        (data.partReceipt!==undefined && !authorized) ||
         (data.interactionId !== undefined
-          ? (pending ? index < 0 : data.interactionId !== interaction.current) || data.textOnly !== true
+          ? (pending ? index < 0 && !(detail && data.interactionId===interaction.current) :
+            data.interactionId !== interaction.current) || (data.textOnly !== true && !detail)
           : paused.current && !freeToy(data)) ||
         typeof data.action !== 'string' ||
         (data.shortcut !== undefined && !validToy(data.shortcut,data.action)) ||
         (data.prop !== undefined && (!data.sourceId || !validProp(data.prop))) ||
-        (data.sourceId === undefined ? !Object.hasOwn(actions, data.action) :
+        (data.packBinding ? !authorized || !ACTION_ID.test(data.action) || data.sourceId!==undefined :
+          data.sourceId === undefined ? !Object.hasOwn(actions, data.action) :
           typeof data.sourceId !== 'string' || !validReference(data.sourceId + '/' + data.action) ||
           !Number.isSafeInteger(data.round) || data.round < 0) ||
         typeof data.message !== 'string' || data.message.length > 400 ||
@@ -87,9 +106,11 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       }
       // Once shown, the same or any earlier reply must not replace it.
       if (pending && index >= 0) {
+        for (const earlier of pending.slice(0,index)) parts.current.delete(earlier.eventId)
         pending.splice(0, index + 1)
         interaction.current = data.interactionId
       }
+      if(entry) entry.round=data.round
       setCue(data)
     }
     return () => {
@@ -107,6 +128,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     if (hardBlocked) {
       interaction.current = landing.current = undefined
       touch.current = undefined
+      parts.current.clear()
       setCue(undefined)
     } else if (blocked) setCue(previous => previous?.interactionId || freeToy(previous) ? previous : undefined)
     bus.current?.postMessage({ type: 'state', blocked, hardBlocked, awake })
@@ -138,6 +160,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       interaction.current = eventId
     }
     if (stage === 'body') touchTrace(eventId)?.('sent')
+    if (part) markPart(eventId,member,at+1200)
     bus.current.postMessage({ type: 'interaction', stage, round, hotspot, member, eventId, at, expires: at + 1200,
       ...(part && { partId: part.partId, gesture: part.gesture }) })
     return eventId
@@ -159,7 +182,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
       detail('body', ++serial.current, hotspot, member, part)
       return
     }
-    if (kind !== 'head' || !hotspot) {
+    if (kind !== 'head' || (!hotspot && !part)) {
       interaction.current = undefined
       touch.current = undefined
     }
@@ -181,6 +204,11 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     // Selecting a menu item closes that menu in the same React commit.
     // Deliver after its unlock and discard if any other lock is still live.
     const send = () => {
+      if (part) markPart(eventId,member,at+3000)
+      if (part?.gesture==='grip' || part?.gesture==='release') {
+        touch.current=[{member,eventId}]
+        interaction.current=eventId
+      }
       if (scene === 'head') touchTrace(eventId)?.('sent')
       channel.postMessage(message)
     }
@@ -192,7 +220,8 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   const painted = useRef<number>(undefined)
   const paint = useCallback((canvas: HTMLCanvasElement) => {
     if (!cue?.confirm || !cue.round || cue.round === painted.current ||
-        (paused.current && !freeToy(cue)) || silent.current || !canvas.isConnected || !env.visible() || env.now() >= cue.expires) return
+        (paused.current && !freeToy(cue) && !(cue.partReceipt && cue.partReceipt===cue.interactionId)) ||
+        silent.current || !canvas.isConnected || !env.visible() || env.now() >= cue.expires) return
     const frame = getFrame(canvas)
     if (!frame || frame.placeholder || frame.fallback || frame.interaction && frame.interaction.selected !== cue.action) return
     painted.current = cue.round

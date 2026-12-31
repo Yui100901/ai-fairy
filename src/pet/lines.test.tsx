@@ -6,6 +6,33 @@ import { RuntimeEnvironment, pageEnvironment } from '../runtime/environment'
 import { useWindowLines, type LinePhase } from './lines'
 
 afterEach(cleanup)
+it('accepts an exact part action only for a live receipt on the same member',()=>{
+  const pet={...defaults().pets[0]!,group:{mode:'free' as const,copies:[1]}}
+  const bus={postMessage:vi.fn(),close:vi.fn(),onmessage:(_e:{data:unknown})=>{}}
+  const env={...pageEnvironment,now:()=>100,channel:()=>bus as unknown as BroadcastChannel}
+  const {result,rerender}=renderHook(({silent})=>useWindowLines(pet,true,false,undefined,silent),{
+    initialProps:{silent:false},
+    wrapper:({children})=><RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
+  })
+  act(()=>result.current.gesture('body',1,false,'sack',undefined,{partId:'bag',gesture:'tap'}))
+  const request=bus.postMessage.mock.calls.find(([d])=>d.type==='interaction')![0]
+  const reply={type:'show',member:1,action:'email:wave',round:17,message:'信件',confirm:true,expires:1000,
+    packBinding:true,partReceipt:request.eventId,interactionId:request.eventId}
+  const receive=(fields:Record<string,unknown>)=>act(()=>bus.onmessage({data:{...reply,...fields}}))
+  for(const fields of [{partReceipt:'fake'},{member:0},{action:'no/slash'},{sourceId:'library'},{confirm:false}]){
+    receive(fields)
+    expect(result.current.cue).toBeUndefined()
+  }
+  receive({})
+  expect(result.current.cue?.action).toBe('email:wave')
+  receive({round:18})
+  expect(result.current.cue?.round).toBe(17)
+  rerender({silent:true})
+  rerender({silent:false})
+  receive({})
+  expect(result.current.cue).toBeUndefined()
+})
+
 it('sends only part/gesture on the existing head and body envelopes, guarding a real prop receipt separately', () => {
   const pet = { ...defaults().pets[0]!, group: { mode: 'free' as const, copies: [1] } }
   const bus = { onmessage: (_event: { data: unknown }) => {}, postMessage: vi.fn(), close: vi.fn() }
