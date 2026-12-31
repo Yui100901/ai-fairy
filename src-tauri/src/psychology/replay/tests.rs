@@ -684,3 +684,20 @@ fn unavailable_and_blocked_candidates_do_not_advance_an_actors_stream() {
         .iter()
         .any(|r| r["reason"] == "unavailable"));
 }
+
+#[test]
+fn need_readings_match_in_single_step_and_timeline_results() {
+    let mut input = request(vec![step("sim.wait", 25 * 60_000)]);
+    let without = play(&input);
+    assert_eq!(
+        without["pages"][0]["left"]["cast"]["A"]["state"]["needReadings"],
+        json!({})
+    );
+    input["config"]["needs"] = json!({"rest":{"initial":20,"perMinute":2,"enter":70,"exit":32}});
+    let pages = checked_pages(input, [1]);
+    let rest = |i: usize| &pages[i]["left"]["cast"]["A"]["state"]["needReadings"]["rest"];
+    assert_eq!(rest(0)["etaMs"], 1_500_000);
+    assert_eq!(rest(1)["edge"], "exit");
+    assert_eq!(rest(1)["threshold"], 32.);
+    assert!(rest(1)["etaMs"].is_null());
+}

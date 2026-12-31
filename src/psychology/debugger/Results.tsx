@@ -4,6 +4,14 @@ import type { Snapshot } from '../repository'
 import { emotions, events, needs, number, percent, reason, traits } from './labels'
 import type { TrialResult, Readout } from './runTrial'
 
+const activities = {awake:'清醒', sleep:'休息中', offline:'离线'}
+
+function estimate(ms: number | null) {
+  if (ms === null) return '当前状态下无法到达'
+  if (ms < 1000) return '预计不足 1 秒'
+  return ms < 60_000 ? '预计 ' + number(ms / 1000) + ' 秒' : '预计 ' + number(ms / 60_000) + ' 分钟'
+}
+
 export function Readings({state, config, snapshot}: {state: Readout; config: PsychologyModule; snapshot?: Snapshot}) {
   const last = state.recent.at(-1)
   return <>
@@ -37,8 +45,14 @@ export function Readings({state, config, snapshot}: {state: Readout; config: Psy
       {needKeys.map(key => {
         const value = state.needs[key]
         if (value === undefined) return null
+        const timing = state.needReadings?.[key]
         return <p key={key}>{needs[key]} {number(value)}{state.urgent.includes(key) && ' · 急需'}
-          {config.needs?.[key]?.enter!==undefined && ' · 门槛 ' + config.needs[key]?.enter}</p>
+          {timing && <>
+            {' · '}{activities[timing.activity]} {timing.perMinute > 0 ? '+' : ''}{number(timing.perMinute)} 点/分钟
+            {' · '}{timing.edge === 'enter' ? '进入急需' : '退出急需'}门槛 {number(timing.threshold)}
+            {' · '}{estimate(timing.etaMs)}
+            {timing.blocked && (timing.blocked === 'cooldown' ? ' · 恢复冷却中' : ' · 今日恢复次数已用完')}
+          </>}</p>
       })}
     </details>}
   </>

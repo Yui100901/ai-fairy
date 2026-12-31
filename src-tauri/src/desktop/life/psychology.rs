@@ -388,8 +388,16 @@ pub(crate) fn read_psychology_state(
     } else {
         host.minds.view(&id, at, snapshot.revision, false)
     };
+    let readings = view
+        .state
+        .as_ref()
+        .map(|s| host.minds.need_readings(s, &policy["module"]));
     drop(host);
-    Ok(diagnostics(view, before))
+    let mut result = diagnostics(view, before);
+    if let Some(readings) = readings {
+        result["state"]["needReadings"] = readings;
+    }
+    Ok(result)
 }
 
 fn diagnostics(mut view: ai_fairy::psychology::state::View, before: Option<usize>) -> Value {
