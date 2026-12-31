@@ -31,7 +31,7 @@ export function editDiary(revision: number, change: Change) {
   return invoke<Diary>('calendar_edit', { revision, change })
 }
 
-export function onChange(refresh: (revision: number) => void) {
+export async function onChange(refresh: (revision: number) => void) {
   return listen<number>('calendar-changed', event => refresh(event.payload), { target: getCurrentWindow().label })
 }
 
