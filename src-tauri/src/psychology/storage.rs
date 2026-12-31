@@ -74,6 +74,8 @@ impl Settings {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preset {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<Value>,
     pub name: String,
     pub module: Value,
 }
@@ -103,6 +105,13 @@ impl Collection {
         for p in &self.presets {
             if let Some(fault) = validate(&p.module).first() {
                 return Err(format!("{} {}", fault.path, fault.message));
+            }
+            if p.history.len() > 4
+                || p.history
+                    .iter()
+                    .any(|h| h["id"] != p.module["id"] || !validate(h).is_empty())
+            {
+                return Err("仅可保存同一配方的四份有效历史版本".into());
             }
             if p.name.is_empty()
                 || p.name.trim() != p.name
@@ -357,6 +366,7 @@ mod tests {
         let path = dir.path().join("psychology.sqlite");
         let mut store = Store::open(&path).unwrap();
         let preset = Preset {
+            history: vec![],
             name: "安静".into(),
             module: module(),
         };

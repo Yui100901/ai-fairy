@@ -1,3 +1,4 @@
+import { isTauri, invoke } from '@tauri-apps/api/core'
 import slow from '../../../schemas/psychology/slow-warmup.json'
 import comfort from '../../../schemas/psychology/comfort.json'
 import { builtinPresets } from '../presets'
@@ -67,10 +68,12 @@ export async function fromFile(file:File) {
   if(file.size>131072)throw Error('心理配方不能超过 128 KiB')
   return parseRecipe(await file.text())
 }
-export function exportRecipe(recipe:PsychologyModule) {
+export async function exportRecipe(recipe:PsychologyModule) {
+  if(isTauri())return invoke<boolean>('export_psychology_recipe',{module:parseRecipe(JSON.stringify(recipe))})
   const text=JSON.stringify(parseRecipe(JSON.stringify(recipe)))
   const url=URL.createObjectURL(new Blob([text],{type:'application/json'}))
   const a=document.createElement('a')
   a.href=url;a.download='psychology.json';a.click()
   setTimeout(()=>URL.revokeObjectURL(url),2000)
+  return true
 }

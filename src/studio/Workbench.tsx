@@ -1,3 +1,4 @@
+import { readShelf, type Preset } from '../psychology/repository'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ModelActions, type ActionPreview } from './ModelActions'
@@ -84,6 +85,19 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   apply: (summon: boolean, choices: Choices) => void
   run: Run
 }) {
+  const [companions,setCompanions]=useState<Preset[]>([])
+  const [companion,setCompanion]=useState<Preset>()
+  const [share,include]=useState(false)
+  const [loadError,warn]=useState('')
+  useEffect(()=>{
+    setCompanion(undefined);include(false);warn('')
+  },[work.id,work.packId])
+  useEffect(()=>{
+    if(!share)return
+    let active=true
+    void readShelf().then(s=>{if(active){setCompanions(s.presets);warn(s.problem??'')}},()=>{if(active)warn('无法读取配方库')})
+    return ()=>{active=false}
+  },[share])
   const [allow, setAllow] = useState(false)
   const [dialogue, setDialogue] = useState(false)
   const [details, setDetails] = useState(false)
@@ -101,7 +115,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   const pack = work.packId
   const selected = shelf.packs.find(p => p.packId === pack)
   const files = ['manifest.json', 'appearance.json', '动作素材', ...(library ? ['lines.json', ...(library.lines.some(l => l.audio) ? ['台词原音'] : [])] : []),
-    ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : [])]
+    ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : []), ...(share&&companion?['psychology.json']:[])]
   return <>
     {create && <div className="fs-module">
       <strong>新建 · {work.name}</strong>
@@ -138,6 +152,17 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     {pet && work.persona && !disabled && <ApplyPersona run={run} pet={pet} persona={work.persona} />}
     <ExportProgram api={api?.solo} item={saved} kind="work" dirty={dirty} />
     <strong>导出素材</strong>
+    {api&&pack&&!selected?.model&&<div className="fs-module">
+      <label><input type="checkbox" checked={share} onChange={e=>{include(e.target.checked);setCompanion(undefined)}}/>随形象包附带公开心理配方</label>
+      {share&&<>
+        <select aria-label="随包心理配方" value={companion?.module.id??''} onChange={e=>setCompanion(companions.find(p=>p.module.id===e.target.value))}>
+          <option value="">选择已另存的配方</option>
+          {companions.map(p=><option key={p.module.id} value={p.module.id}>{p.name} · v{p.module.revision}</option>)}
+        </select>
+        <p>{loadError||'独立程序不采用心理附件。配方仅包含公开设置，不带本只调整、经历、授权或历史版本。'}</p>
+        {companion?.module.dependencies?.map(d=><p key={d.sourceId}>{d.sourceId} v{d.major} · {d.actions.join('、')}</p>)}
+      </>}
+    </div>}
     {pack && !selected?.model && <p>分享清单 · {files.join('、')}</p>}
     <p>{selected?.model ? '含三维模型的形象包不自动分享，可单独导出台词库。'
       : pack ? '形象包包含形象、动作、当前选定的台词库及其原音。' : '内置形象由程序绘制，仅支持单独导出台词库。'}
@@ -146,8 +171,12 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
       {api && library && <button disabled={!!shelf.draft} onClick={() => run(async () => {
         if (await api.exportBook(library.id)) return '已导出台词库和原音。'
       })}>导出台词库</button>}
-      {api && pack && !selected?.model && <button disabled={disabled} onClick={() => run(async () => {
-        if (await api.exportPack(pack, library?.id ?? 'none', { persona: work.persona, behavior: work.behavior })) return '已导出形象包。'
+      {api && pack && !selected?.model && <button disabled={disabled||(share&&!companion)} onClick={() => run(async () => {
+        if(share&&companion) {
+          const current=(await readShelf()).presets.find(p=>p.module.id===companion.module.id)
+          if(JSON.stringify(current?.module)!==JSON.stringify(companion.module))throw Error('配方已变化，请重新选择。')
+        }
+        if (await api.exportPack(pack, library?.id ?? 'none', { persona: work.persona, behavior: work.behavior, ...(share&&companion?{psychology:companion.module}:{}) })) return '已导出形象包。'
       })}>导出作品形象包</button>}
     </div>
   </>
@@ -341,7 +370,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
             </button>)}
           </div>
           {openedMind && <Suspense fallback={page === 5 ? <p role="status">正在打开心理配方…</p> : null}>
-            <MindWorkbench visible={page === 5} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
+            <MindWorkbench visible={page === 5} packs={packs} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
           </Suspense>}
           {openedActions && <Suspense fallback={page === 4 ? <p role="status">正在打开动作库…</p> : null}>
             <ActionWorkbench visible={page === 4} api={api?.author} packs={packs} pets={pets}

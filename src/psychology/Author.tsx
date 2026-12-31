@@ -8,18 +8,20 @@ import { applyTemplate, builtinPresets } from './presets'
 import { parseRecipe } from './validation'
 import { PsychologyDebugger } from './Debugger'
 import { Trial } from './debugger/Trial'
+import { Dependencies } from './author/Dependencies'
 import { Fields } from './author/Fields'
 import { blank, changed, exportRecipe, fromFile, inspect, json, samples } from './author/recipes'
 import './debugger/debugger.css'
 import './author/author.css'
 
 interface Props {
+  packs?:import('../wardrobe/Preview').Pack[]
   pets:Profile[]; visible:boolean; confirm:Confirm
   onBusy:(value:boolean)=>void; onDirty:(value:boolean)=>void
 }
 const init=samples[0]!
 const sections=['表单','JSON','隔离试算','发布与应用','心理状态调试器'] as const
-export function Author({visible,pets,confirm,onDirty,onBusy}:Props) {
+export function Author({visible,pets,packs=[],confirm,onDirty,onBusy}:Props) {
   const [section,show]=useState<typeof sections[number]>('表单')
   const [recipe,set]=useState(init.module)
   const [lastGood,preview]=useState(recipe)
@@ -44,7 +46,8 @@ export function Author({visible,pets,confirm,onDirty,onBusy}:Props) {
   const dirty=!!diff.length||name!==base.name||raw!==undefined
   const {warnings,errors}=inspect(recipe,catalog.items)
   const blocked=!!problem||!!errors.length||raw!==undefined
-  const templates=[...samples,...builtinPresets,...shelf.presets]
+  const available=packs.flatMap(pack=>pack.psychology?[{name:pack.displayName+' · '+pack.packId.slice(-6),module:pack.psychology}]:[])
+  const templates=[...samples,...builtinPresets,...available,...shelf.presets]
   const prior=shelf.presets.find(p=>p.module.id===source)
   useEffect(()=>{onDirty(dirty)},[dirty,onDirty])
   useEffect(()=>{
@@ -95,7 +98,7 @@ export function Author({visible,pets,confirm,onDirty,onBusy}:Props) {
       if(!copy&&(!prior||prior.module.revision!==base.module.revision||prior.name!==base.name))
         throw Error('库中版本已变化，可以另存或重新打开')
       const module={...recipe,id:copy?'recipe-'+crypto.randomUUID():source!,revision:copy?1:prior!.module.revision+1}
-      const preset={name:title,module}
+      const preset={name:title,module,history:copy?[]:[prior!.module,...prior!.history??[]].slice(0,4)}
       const presets=copy?[...shelf.presets,preset]:shelf.presets.map(x=>x===prior?preset:x)
       const result=await saveShelf({...shelf,presets})
       sync(result);baseline(preset);rename(title);set(module);preview(module);origin(module.id)
@@ -117,7 +120,7 @@ export function Author({visible,pets,confirm,onDirty,onBusy}:Props) {
       <strong>心理配方</strong>
       <select aria-label="打开配方" value="" onChange={e=>{
         const i=Number(e.target.value),preset=templates[i]
-        if(preset)open(preset.module,preset.name,i>=samples.length+builtinPresets.length)
+        if(preset)open(preset.module,preset.name,i>=samples.length+builtinPresets.length+available.length)
       }}>
         <option disabled value="">选择示例或我的配方</option>
         {templates.map((p,i)=><option key={i} value={i}>{p.name} · v{p.module.revision}</option>)}
@@ -162,6 +165,13 @@ export function Author({visible,pets,confirm,onDirty,onBusy}:Props) {
       <details><summary>与打开版本比较 · {diff.length} 项</summary>{diff.map((x,i)=><p key={i}>{x}</p>)}</details>
       {shelf.problem&&<p role="alert">{shelf.problem}</p>}
       <div className="mind-row">
+        {!!prior?.history?.length&&<select aria-label="历史配方" value="" onChange={e=>{
+          const old=prior.history?.[Number(e.target.value)]
+          if(old){change(old);report('已载入旧版草稿。更新配方将创建新版本，实例和授权不变。')}
+        }}>
+          <option disabled value="">回滚到历史草稿</option>
+          {prior.history.map((m,i)=><option key={i} value={i}>版本 {m.revision}</option>)}
+        </select>}
         <button disabled={blocked||reading||!prior} onClick={()=>store(false)}>更新我的配方</button>
         <button disabled={blocked||reading} onClick={()=>store(true)}>另存一份</button>
         <button onClick={()=>update(n=>n+1)}>刷新目录与目标</button>
@@ -180,12 +190,12 @@ export function Author({visible,pets,confirm,onDirty,onBusy}:Props) {
       </>}
       <h4>交换公开配方</h4>
       <p>包含性格基线、事件、曲线、意图、表现和公开引用。不含本只配置、授权、状态或经历。缺少依赖的表现保持禁用。</p>
-      {recipe.dependencies?.map((d,i)=><p key={i}>{d.sourceId} v{d.major} · {d.actions.join('、')}</p>)}
+      <Dependencies recipe={recipe} catalog={catalog} change={change}/>
       <label>导入 JSON<input type="file" accept=".json,application/json" onChange={e=>{
         const file=e.target.files?.[0];e.target.value=''
         if(file)void run(async()=>{const next=await fromFile(file);open(next,next.id)})
       }}/></label>
-      <button disabled={blocked} onClick={()=>exportRecipe(recipe)}>导出 psychology.json</button>
+      <button disabled={blocked} onClick={()=>void run(async()=>{if(await exportRecipe(recipe))report('已请求保存公开配方')})}>导出 psychology.json</button>
     </div>}
   </div>
 }
