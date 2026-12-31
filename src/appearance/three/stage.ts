@@ -8,7 +8,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action, Gaze } from '../actions'
 import type { avatar } from './vrm'
 import { spatialScene } from './spatial'
-import { framingFailure, playbackClip, type ModelInfo, type ModelSample, type ModelTake,
+import { framingFailure, invisibleModelFrame, playbackClip, type ModelInfo, type ModelSample, type ModelTake,
   type ModelView, type PlaybackSettings } from '../model3d'
 
 function measure(root: Object3D, initial: ModelView | 'inspect') {
@@ -20,11 +20,21 @@ function measure(root: Object3D, initial: ModelView | 'inspect') {
   let left = Infinity, right = -Infinity
   let anchorX = 0, anchorZ = 0
   let axisX = 0, axisZ = 0, thickness = 0
+  let clipped = false
   root.updateMatrixWorld(true)
   root.traverseVisible(node => {
     if (!(node instanceof Mesh)) return
     const materials = Array.isArray(node.material) ? node.material : [node.material]
-    if (!materials.some(m => m.visible && (!m.transparent || m.opacity > 0))) return
+    if (!materials.some(m => {
+      if (!m.visible) return false
+      // Texture and vertex alpha can only lower glTF base opacity. MASK
+      // discards strictly below the cutoff, never at equality.
+      if (m.opacity < m.alphaTest || (m.transparent && m.opacity === 0)) {
+        clipped = true
+        return false
+      }
+      return true
+    })) return
     // Ignore untrusted accessor min/max. Include the initial skin and morph
     // pose once, then keep the same pivot during animation and DPI changes.
     const count = node.geometry.getAttribute('position').count
@@ -50,6 +60,7 @@ function measure(root: Object3D, initial: ModelView | 'inspect') {
   const { x, y, z } = box.getSize(point)
   const diameter = Math.hypot(x, z)
   const span = Math.max(y, diameter)
+  if (box.isEmpty() && clipped) throw new Error(invisibleModelFrame)
   if (box.isEmpty() || !Number.isFinite(span) || span < 1e-10 || span > 1e10) {
     throw new Error('模型没有可显示的网格，或尺寸异常。')
   }
@@ -117,6 +128,7 @@ export function resources(gltf: GLTF) {
   }
   return {
     geometries: geometries.size, textures: textures.size, estimatedBytes,
+    checkAlpha: [...materials].some(m => m.alphaTest > 0 || m.transparent),
     dispose() {
       for (const items of [materials, geometries, textures, skeletons]) {
         items.forEach(item => item.dispose())

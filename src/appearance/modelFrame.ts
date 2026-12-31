@@ -29,8 +29,8 @@ function bounds({ data, width, height }: Pixels) {
 }
 
 // One lazy readback of the composited output per sampled frame. Static
-// members and all copies share this cache; previews that don't hit-test
-// never read pixels. Retiring a frame severs access to the reused surface.
+// members and all copies share this cache, including alpha validation at
+// startup. Retiring a frame severs access to the reused surface.
 export function modelFrame(canvas: HTMLCanvasElement, output: CanvasRenderingContext2D, regions: readonly Region[]) {
   let source: RenderFrame | undefined = canvasFrame(canvas, output)
   let pixels: Pixels | undefined
@@ -48,6 +48,12 @@ export function modelFrame(canvas: HTMLCanvasElement, output: CanvasRenderingCon
   }
   return {
     frame,
+    hasPixels() {
+      // A translucent surface can still be visible below the hit threshold.
+      const { data } = mask()
+      for (let i = 3; i < data.length; i += 4) if (data[i]) return true
+      return false
+    },
     retire() {
       source = undefined
       pixels = empty

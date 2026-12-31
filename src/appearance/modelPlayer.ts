@@ -5,7 +5,8 @@ import { modelFrame } from './modelFrame'
 import { hitThreshold, pointAlpha } from './frame'
 import { modelClock, modelLimit, modelPool } from './modelBudget'
 import { actionNames, type Action } from './actions'
-import { framingFailure, modelRange, selectModelTake, type ModelInfo, type ModelTake, type OpeningView } from './model3d'
+import { framingFailure, invisibleModelFrame, modelRange, selectModelTake,
+  type ModelInfo, type ModelTake, type OpeningView } from './model3d'
 import type { Plan } from './pack'
 import type { ModelUpdate, Player, RenderContext } from './renderer'
 import type { Scene } from './three'
@@ -51,6 +52,8 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   let take: ModelTake | undefined
   let origin: number | undefined
   let ended = false
+  let moving = false
+  let blankFrames = 0
   let published: ReturnType<typeof modelFrame> | undefined
   let pose = 0
   let refreshMask = true
@@ -78,12 +81,23 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
     if (!current()) return
     const output = canvas.getContext('2d')
     if (!output) throw Error()
+    published?.retire()
+    if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
+    else output.clearRect(0, 0, edge, edge)
+    output.drawImage(frame, 0, 0, edge, edge)
+    const active = modelFrame(canvas, output, plan.regions)
+    // A texture may discard even an opaque base color. Let a short animated
+    // lead-in advance on the existing clock without reporting a blank frame.
+    // A new static view may crop away the only opaque part of a texture.
+    // Never poll a running animation or an explicitly sampled timeline.
+    const inspect = !published || (!moving && refreshMask && !settings.modelSample && !ctx.selection.time)
+    if (inspect && scene.checkAlpha && !active.hasPixels()) {
+      active.retire()
+      if (!moving || ended || ++blankFrames >= 3) fail(invisibleModelFrame)
+      return
+    }
     ctx.publish(() => {
-      published?.retire()
-      if (canvas.width !== edge || canvas.height !== edge) canvas.width = canvas.height = edge
-      else output.clearRect(0, 0, edge, edge)
-      output.drawImage(frame, 0, 0, edge, edge)
-      published = modelFrame(canvas, output, plan.regions)
+      published = active
       if (take && plan.requestedAction?.startsWith('interaction:')) {
         // A completed one-shot now draws idle. Retire the old joints even
         // when the same bones are still projectable in the neutral pose.
@@ -95,7 +109,6 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
           media: take.clip && !settings.reduced ? '三维动画' : '三维静态姿态', reason: take.reason,
         }
       }
-      const active = published
       const drawn = pose
       active.frame.project = name => current() && active === published ? scene?.project?.(name) : undefined
       active.frame.spatial = {
@@ -140,7 +153,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
         // Static models may never draw again. Refresh even inside the normal
         // hit-map throttle when a pose, view, pixel ratio or size changes.
         refreshMask = true
-        const moving = take ? !!take.clip && !next.modelSample && !next.reduced : scene.animated
+        moving = !next.reduced && (take ? !!take.clip && !next.modelSample : scene.animated)
         clock.refresh({ ...next, lightweight: next.modelSettings?.lightweight }, moving)
       } catch (error) {
         fail(error instanceof Error && error.message === framingFailure ? framingFailure : '模型动作或取景不可用，请重试。')
