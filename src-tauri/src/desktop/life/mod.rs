@@ -3,6 +3,7 @@
 mod goodnight;
 pub(crate) mod psychology;
 mod relay;
+pub(crate) mod replay;
 mod rhythm;
 pub(crate) mod rules;
 pub(crate) mod runtime;

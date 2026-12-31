@@ -203,6 +203,8 @@ fn main() {
             desktop::life::voice_preview::preview_voice_expression,
             desktop::life::psychology::read_psychology_presets,
             desktop::life::psychology::save_psychology_presets,
+            desktop::life::replay::simulate_psychology,
+            desktop::life::replay::cancel_psychology_simulation,
             desktop::life::save_life,
             desktop::life::manage_pair,
             desktop::life::my_life,
