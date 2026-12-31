@@ -63,3 +63,15 @@ test('allows only the pinned one-time deletion after calendar import', () => {
   assert.match(inspect(code.replace('imported !== true', 'false'), path, '', {}), /共享存储/)
   assert.match(inspect(code, 'src/calendar/other.ts', '', {}), /共享存储/)
 })
+
+test('requires an explicit raw frame, Uint8Array and a native Request for binary uploads', () => {
+  const rust = host.replace("hub: State<'_, Service>, event_id: u32", "request: Request<'_>")
+  const binary = call.replace('{ eventId }', 'new Uint8Array(packet)')
+  const rule = { report_event: { ...contract.report_event, input: [], transport: 'binary', frame: 'fixture v1' } }
+  assert.equal(inspect(binary, undefined, rust, rule), '')
+  assert.match(inspect(binary, undefined, host, rule), /未登记/)
+  assert.match(inspect(binary, undefined, rust, contract), /未登记/)
+  assert.match(inspect(binary, undefined, rust, { report_event: { ...rule.report_event, frame: '' } }), /未登记/)
+  for (const expr of ['packet', '{}', "{ '@binary': packet }", 'new Uint8Array(packet), options', 'new DataView(packet)'])
+    assert.match(inspect(binary.replace('new Uint8Array(packet)', expr), undefined, rust, rule), /未登记/)
+})

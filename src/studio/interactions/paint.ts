@@ -39,7 +39,7 @@ function context(width: number, height: number) {
 async function png(ctx: CanvasRenderingContext2D) {
   const blob = await new Promise<Blob | null>(resolve => ctx.canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw Error('生成 PNG 失败，请缩小图片后重试。')
-  return new Uint8Array(await blob.arrayBuffer())
+  return blob
 }
 
 function frame(ctx: CanvasRenderingContext2D, art: Art, image: ImageBitmap, index: number, w: number, h: number) {

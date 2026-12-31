@@ -1,4 +1,4 @@
-import { utf8 } from './archive'
+import { utf8 } from './wire'
 import { included, json, pack, type Artwork, type Group, type Slot } from './kit'
 import { diagram, exampleImage } from './paint'
 
@@ -6,9 +6,9 @@ import { diagram, exampleImage } from './paint'
 export const sampleHead = { x: .17, y: .15, width: .66, height: .56 }
 const credit = { name: '芽芽', author: 'AI Fairy', license: 'CC0' }
 
-async function asset(key: string) {
+function asset(key: string) {
   const sheet = key === 'land-soft'
-  const file = new File([await exampleImage(key)], key + '.png', { type: 'image/png' })
+  const file = new File([], key + '.png', { type: 'image/png' })
   return { file, width: sheet ? 896 : 128, height: sheet ? 256 : 128 }
 }
 
@@ -18,13 +18,13 @@ export function guide(slot: Slot) {
 }
 
 export async function starter(selection: Group[], sample: boolean) {
-  const art: Artwork = { 'core:idle': { picture: await asset('idle') } }
+  const art: Artwork = { 'core:idle': { picture: asset('idle') } }
   if (sample) {
     art['core:idle']!.hotspots = [{ id: 'leaf', action: 'core:idle', x: .35, y: .05, width: .30, height: .17,
       priority: 5, shape: 'ellipse', base: 'head', accepts: ['touch', 'grip'] }]
-    const picture = await asset('land-soft')
+    const picture = asset('land-soft')
     for (const side of ['left', 'right']) {
-      art['interaction:edge-peek-' + side] = { picture: await asset('edge-peek-' + side) }
+      art['interaction:edge-peek-' + side] = { picture: asset('edge-peek-' + side) }
     }
     for (const [key, first, last] of [['land-soft', 0, 5], ['land-hard', 6, 13]] as const) {
       art['interaction:' + key] = {
@@ -33,8 +33,8 @@ export async function starter(selection: Group[], sample: boolean) {
     }
   }
   const modules: Group[] = sample ? ['edge', 'flight'] : selection
-  const files = await pack(credit, modules, art, async item => new Uint8Array(await item.picture.file.arrayBuffer()), sample ? sampleHead : undefined)
-  files.set('guide/rebound.png', await exampleImage('rebound'))
+  const files = await pack(credit, modules, art, item => exampleImage(item.picture.file.name.slice(0, -4)), sample ? sampleHead : undefined)
+  files.set('guide/rebound.png', () => exampleImage('rebound'))
   const list = included(modules)
   const lines = [
     sample ? '# 芽芽 · 探头与落地示例' : '# 从待机图开始制作精灵',
@@ -49,10 +49,9 @@ export async function starter(selection: Group[], sample: boolean) {
     ...(sample ? ['头部安全区基于整帧，左上角为 (0.17, 0.15)，宽 0.66、高 0.56。换图后请重新校准。', '轻落和重落共用 art/land-soft.png。设为 7 列 2 行，每秒 20 帧。轻落用 0–5 帧，重落用 6–13 帧。两个 ground 接点分别在原图第 0 和第 6 帧。'] : []),
     '',
   ]
-  const drawings = await Promise.all(list.map(diagram))
-  for (const [i, slot] of list.entries()) {
+  for (const slot of list) {
     const path = 'guide/' + slot.key + '.png'
-    files.set(path, drawings[i]!)
+    files.set(path, () => diagram(slot))
     lines.push('## ' + slot.name + ' · ' + slot.key + '.png', '', '![' + slot.name + '](' + path + ')', '',
       slot.enter + ' → ' + slot.exit + '。' + guide(slot),
       '播放方式 ' + ({ once: '单次', loop: '循环', hold: '保持末帧' })[slot.mode] +
