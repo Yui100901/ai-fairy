@@ -1,8 +1,8 @@
 //! Works are reusable visual presets. Applying one never takes ownership of
 //! the target's runtime identity, speech preferences or temporary copies.
 use super::{
-    main_only, valid_pack, Config, ModelSettings, PetId, Profile, ProfilePatch, Profiles, Provider,
-    Shortcut, Snapshot, Status, MAX_JS_INTEGER, PACK_WRITES,
+    main_only, valid_pack, Config, ModelSettings, PartDesign, PetId, Profile, ProfilePatch,
+    Profiles, Provider, Shortcut, Snapshot, Status, MAX_JS_INTEGER, PACK_WRITES,
 };
 use crate::{packs::Packs, tts::model::Kind};
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,8 @@ pub struct Work {
     pack_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_settings: Option<ModelSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    part_design: Option<Box<PartDesign>>,
     scale: f64,
     shortcuts: Vec<Shortcut>,
     dialogue: Dialogue,
@@ -124,6 +126,16 @@ impl Work {
         }
     }
 
+    // Keep this out of look_patch: a wardrobe change alone must preserve
+    // the target's own overlay, even when the work contains a design.
+    fn apply_parts(&self, pet: &mut Profile) -> Result<(), String> {
+        let design = self.part_design.as_deref().ok_or("作品没有保存部位设计")?;
+        pet.apply(ProfilePatch {
+            part_design: Some(Some(design.clone())),
+            ..Default::default()
+        })
+    }
+
     fn validate(&self) -> Result<(), String> {
         if !(1..=64).contains(&self.id.len())
             || !self
@@ -135,6 +147,13 @@ impl Work {
         }
         if self.name.trim() != self.name {
             return Err("作品名称首尾不能含空白".into());
+        }
+        if self
+            .part_design
+            .as_ref()
+            .is_some_and(|d| self.pack_id.as_deref() != Some(d.pack_id.as_str()) || !d.bounded())
+        {
+            return Err("部位设计与作品形象不符或内容超限，请重新选择".into());
         }
         if let Some(p) = &self.persona {
             p.validate()?;
@@ -149,6 +168,9 @@ impl Work {
 
     fn check_assets(&self, studio: &Studio, packs: &Packs) -> Result<bool, String> {
         self.validate()?;
+        if let Some(design) = &self.part_design {
+            packs.check_design(design)?;
+        }
         if let Some(settings) = &self.model_settings {
             packs.check_model_settings(&settings.pack_id, settings.mode, &settings.clips)?;
         }
@@ -195,6 +217,9 @@ impl Config {
             .ok_or("作品已删除")?;
         work.check_assets(&self.studio, packs)?;
         p.apply(work.patch())?;
+        if work.part_design.is_some() {
+            work.apply_parts(p)?;
+        }
         p.dialogue = work.dialogue.clone();
         p.behavior = work.behavior.clone();
         Ok(())
@@ -331,6 +356,8 @@ pub enum StudioEdit {
         dialogue: bool,
         #[serde(default)]
         behavior: bool,
+        #[serde(default)]
+        parts: bool,
     },
     Revoke {
         pet_id: PetId,
@@ -463,6 +490,7 @@ impl Profiles {
                 details,
                 dialogue,
                 behavior,
+                parts,
                 ..
             } => {
                 let work = studio
@@ -482,6 +510,11 @@ impl Profiles {
                     work.look_patch()
                 };
                 pet.apply(patch)?;
+                if parts {
+                    // Both patches affect the same checked snapshot. A stale
+                    // design or a full overlay list aborts the entire change.
+                    work.apply_parts(pet)?;
+                }
                 if behavior {
                     pet.behavior = work.behavior;
                 }

@@ -23,6 +23,7 @@ import { actions, defaultDialogue, lookKey, newId, lineLabel, voiceModes, type D
   type Studio, type StudioApi, type StudioEdit, type Work } from './model'
 import { actionPose, sceneAction } from './scenes'
 import { ApplyPersona, PublicEditor, moduleError } from './Modules'
+import { PartWorkEditor, usePartWorkApply } from './interactions/PartWork'
 import './studio.css'
 
 const MindWorkbench = lazy(async () => ({ default: (await import('../psychology/Author')).Author }))
@@ -72,7 +73,7 @@ function Ask({ question, yes, proceed, cancel }: Question & { cancel: () => void
   </dialog>
 }
 
-type Choices = { grant?: Grant; dialogue?: boolean; details?: boolean; behavior?: boolean }
+type Choices = { grant?: Grant; dialogue?: boolean; details?: boolean; behavior?: boolean; parts?: boolean }
 function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, saved, dirty }: {
   saved?: Work
   dirty: boolean
@@ -104,6 +105,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   const [dialogue, setDialogue] = useState(false)
   const [details, setDetails] = useState(false)
   const [behavior, setBehavior] = useState(false)
+  const { option, parts } = usePartWorkApply(work, pet)
   const { library } = shelf
   const { service, error, params, capabilities } = resolveSpeech(tts, pet)
   const strategy = work.dialogue.voice
@@ -114,7 +116,8 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     usesTts
   const grant = network && dialogue && allow ? { libraryId: library.id, serviceId: service.serviceId,
     revision: service.revision, ...(expressive && { expressive }) } : undefined
-  const choices: Choices = { ...(dialogue && { dialogue, grant }), ...(details && { details }), ...(behavior && { behavior }) }
+  const choices: Choices = { ...(dialogue && { dialogue, grant }), ...(details && { details }),
+    ...(behavior && { behavior }), ...(parts && { parts }) }
   const pack = work.packId
   const selected = shelf.packs.find(p => p.packId === pack)
   const files = ['manifest.json', 'appearance.json', '动作素材', ...(library ? ['lines.json', ...(library.lines.some(l => l.audio) ? ['台词原音'] : [])] : []),
@@ -123,6 +126,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     {create && <div className="fs-module">
       <strong>新建 · {work.name}</strong>
       <p>使用作品的形象、大小、快捷动作、台词和行为。新身份默认关闭聊天，使用空白私人空间。人设需另行确认。</p>
+      {work.partDesign && <p>新精灵会带入作品中已保存的部位设计。</p>}
       <button disabled={disabled} onClick={create}>从作品新建独立精灵</button>
     </div>}
     <strong>应用到{pet ? ' ' + pet.name + ' · ' + shortId(pet.id) : '已有精灵'}</strong>
@@ -137,6 +141,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
       }} />同时应用台词与语音 · {library?.name ?? '无自定义台词'} · {strategy === 'line' ? '按每句设置' : voiceModes[strategy]}</label>
       <label className="fs-check"><input type="checkbox" checked={behavior} onChange={e => setBehavior(e.target.checked)} />
         同时应用行为 · {work.behavior ? '以作品预设替换本机覆盖' : '清除本机覆盖，恢复继承'}</label>
+      {option}
     </> : <p>从左侧选择要更新的精灵。临时分身随原件同步。</p>}
     {pet?.grant && <p>当前已授权自动联网。替换台词时将重置，库或服务变更后失效。可在精灵卡片的「设置 → 语音」撤销授权。</p>}
     {pet && usesTts && error && <p className="fs-warning">{error}</p>}
@@ -411,10 +416,11 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                       setFraming(false)
                       setAudition(undefined)
                       patch({ ...(source ? { packId: id } : { appearance: id as Builtin, packId: null }),
-                        modelSettings: undefined, persona: source?.persona, behavior: source?.behavior })
+                        modelSettings: undefined, partDesign: undefined, persona: source?.persona, behavior: source?.behavior })
                       if (work.modelSettings) setStatus({ text: '形象已更换，按新形象重新选择显示方式、取景和动作。' })
                     }
-                    if (work.modelSettings?.clips) confirm('切换形象会清除当前作品的动画映射，重新载入新形象的公开人设和行为。已应用的精灵不受影响。', '切换形象', select)
+                    if (work.partDesign) confirm('切换形象会移除作品草稿中的部位设计和动画映射，并重新载入公开人设和行为。已应用的精灵不受影响。', '切换形象', select)
+                    else if (work.modelSettings?.clips) confirm('切换形象会清除当前作品的动画映射，重新载入新形象的公开人设和行为。已应用的精灵不受影响。', '切换形象', select)
                     else if (work.persona || work.behavior) confirm('切换形象会重新载入对应公开人设和行为，替换当前作品草稿中的两项设置。', '切换形象', select)
                     else select()
                   }}>
@@ -479,6 +485,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                   value={Number.isFinite(seconds) ? seconds : ''}
                   onChange={event => update({ idleSeconds: event.target.valueAsNumber })} /></label>
               </div>
+              <PartWorkEditor work={work} pet={pet} patch={patch} />
               <Shortcuts value={work.shortcuts} onChange={shortcuts => patch({ shortcuts })} />
             </> : page === 1 ? <>
               {work.dialogue.voice !== 'line' && <div className="fs-row">
