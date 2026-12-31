@@ -23,6 +23,7 @@ use groups::{Group, GroupEdit};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Mutex};
 use storage::Store;
+pub(crate) const READBACK_ERROR: &str = "精灵配置回读不一致，已保留原配置";
 use tauri::{Emitter, Manager, State, WebviewWindow};
 
 // Never hold this lock across an await. Serialize the binding change

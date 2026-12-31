@@ -333,7 +333,7 @@ impl Store {
             p.tts.validate(&next.config.tts)?;
         }
         if decode(&bytes).as_ref() != Ok(disk.as_ref()) {
-            return Err("无法回读精灵配置，请检查语音设置".into());
+            return Err(super::READBACK_ERROR.into());
         }
         fs::create_dir_all(&self.dir).map_err(|_| IO_ERROR)?;
         let lock = OpenOptions::new()

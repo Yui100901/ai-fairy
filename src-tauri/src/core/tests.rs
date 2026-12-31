@@ -339,6 +339,25 @@ fn future_schema_or_unreadable_path_is_never_overwritten() {
 }
 
 #[test]
+fn failed_position_write_keeps_both_the_loaded_and_on_disk_position() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    profiles.save_position("codex", Some(location())).unwrap();
+    let file = dir.path().join("profiles.json");
+    let original = fs::read(&file).unwrap();
+    fs::create_dir(dir.path().join("profiles.backup.json")).unwrap();
+    let new = Position {
+        x: 815.0 / 1.5,
+        y: 160.0 / 1.5,
+        ..location()
+    };
+    let error = profiles.save_position("codex", Some(new)).unwrap_err();
+    assert_ne!(error, READBACK_ERROR);
+    assert_eq!(profiles.position("codex"), Some(location()));
+    assert_eq!(fs::read(file).unwrap(), original);
+}
+
+#[test]
 fn interrupted_writes_and_concurrent_writers_keep_last_good_data() {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -498,8 +517,8 @@ fn a05_two_positions_survive_reopen_and_explicit_backup_recovery() {
     }
     let right = Position {
         monitor: "primary".into(),
-        x: 852.5,
-        y: 330.0,
+        x: 815.0 / 1.5,
+        y: 160.0 / 1.5,
     };
     profiles.save_position("codex", Some(location())).unwrap();
     profiles
