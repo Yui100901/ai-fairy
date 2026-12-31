@@ -5,7 +5,7 @@ mod tests;
 // supply arbitrary asset indices, paths or executable playback definitions.
 use super::{related, Candidate, Info, Packs, Plan, BROKEN};
 use crate::packs::{
-    actions::Library,
+    actions::{self, Library},
     bindings::{self, Contact},
     duet::flat_action,
     valid_action,
@@ -108,6 +108,18 @@ struct ModelCut {
     cut: Cut,
 }
 
+// Hanging without two locatable hand contacts would leave the body floating.
+// Other poses can degrade to a conventional, unanchored drawing.
+fn supported_contacts(id: &str, markers: &[Contact]) -> bool {
+    id != "interaction:ledge-hang"
+        || ["left-hand", "right-hand"].iter().all(|hand| {
+            markers.iter().any(|m| {
+                m.id == *hand
+                    && ((m.x.is_some() && m.y.is_some()) || m.node.is_some() || m.bone.is_some())
+            })
+        })
+}
+
 impl Info {
     fn model_slot(
         &self,
@@ -146,6 +158,9 @@ impl Info {
                     {
                         marker.bone = None
                     }
+                }
+                if !supported_contacts(id, &cut.markers) {
+                    continue;
                 }
                 clips.push(ModelCut {
                     index,
@@ -229,6 +244,10 @@ impl Info {
                     {
                         continue;
                     }
+                    if !supported_contacts(&id, &binding.markers) {
+                        reason.push(format!("{id} 缺少双手接点"));
+                        continue;
+                    }
                     let asset_id = *assets.get(key).ok_or(BROKEN)?;
                     let mut item =
                         Candidate::new(asset_id, self.assets.get(&asset_id).ok_or(BROKEN)?);
@@ -282,6 +301,20 @@ impl Packs {
             // Resolve all fallback keys from a single published revision. A
             // pending wardrobe import can still audition its own package.
             let shelf = self.shelf()?;
+            // A bindings-only v3 pack does not need a private copy of the
+            // protocol. Resolve its builtin IDs against the same shelf revision.
+            let builtin = source_id.is_none()
+                && request.starts_with("interaction:")
+                && actions::builtin()
+                    .atoms
+                    .iter()
+                    .any(|atom| atom.id == request)
+                && !info
+                    .action_pack
+                    .as_ref()
+                    .and_then(|pack| pack.library.as_ref())
+                    .is_some_and(|lib| lib.atoms.iter().any(|atom| atom.id == request));
+            let source_id = source_id.or(builtin.then_some("builtin"));
             let library = source_id.map(|id| shelf.library(id)).transpose()?;
             let source = source_id.unwrap_or_else(|| {
                 if legacy(request).is_some() {

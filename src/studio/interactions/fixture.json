@@ -1,0 +1,19 @@
+{
+  "manifest.json": {
+    "format": "ai-fairy", "schemaVersion": 3, "name": "落地测试", "appearance": "appearance.json",
+    "author": "AI Fairy", "license": "CC0", "actionBindings": "bindings.json"
+  },
+  "appearance.json": {
+    "assets": {
+      "idle": { "type": "image", "src": "art/idle.png" },
+      "edge-peek-left": { "type": "image", "src": "art/edge-peek-left.png" },
+      "land-soft": { "type": "spritesheet", "src": "art/land-soft.png", "columns": 7, "rows": 2, "fps": 20, "frameCount": 14, "frameWidth": 2, "frameHeight": 2 }
+    },
+    "actions": { "idle": ["idle"] }
+  },
+  "bindings.json": {
+    "interaction:edge-peek-left": [{ "asset": "edge-peek-left", "mode": "hold" }],
+    "interaction:land-soft": [{ "asset": "land-soft", "mode": "once", "firstFrame": 0, "lastFrame": 5, "markers": [{ "id": "ground", "atMs": 0, "x": 0.5, "y": 0.9 }] }],
+    "interaction:land-hard": [{ "asset": "land-soft", "mode": "once", "firstFrame": 6, "lastFrame": 13, "markers": [{ "id": "ground", "atMs": 300, "x": 0.5, "y": 0.9 }] }]
+  }
+}
