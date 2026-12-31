@@ -6,14 +6,10 @@ use super::{
     Mode, PetId, Provider,
 };
 use crate::{
-    adapters::{
-        quota::QuotaAdapter,
-        work::{Signal, SoloWork},
-        Processes,
-    },
+    adapters::{quota::QuotaAdapter, work::SoloWork, Processes},
     follow::companion::Companion,
 };
-use ai_fairy::session::{Fault, Runtime};
+use ai_fairy::session::{work::Update, Fault, Runtime};
 use ai_fairy::{
     session::Sessions,
     solo::{scope::Instance, Manifest},
@@ -26,7 +22,10 @@ use std::{
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use tauri::{ipc::Invoke, AppHandle, Emitter, Manager, WebviewWindow, Wry};
+use tauri::{
+    ipc::{Channel, Invoke},
+    AppHandle, Emitter, Manager, WebviewWindow, Wry,
+};
 
 mod login;
 #[cfg(test)]
@@ -141,7 +140,7 @@ struct Live {
     follow: Option<Companion>,
     next: Instant,
     chat: bool,
-    work: Option<SoloWork>,
+    work: Option<Arc<SoloWork>>,
     quota: Option<Quota>,
 }
 struct Links {
@@ -165,7 +164,7 @@ impl Live {
     }
     fn surface(&self) -> Surface {
         let mut s = Surface {
-            work: self.work.as_ref().map(|w| Binding {
+            work: self.work.as_ref().filter(|w| w.live()).map(|w| Binding {
                 runtime: w.runtime,
                 generation: w.generation,
             }),
@@ -181,13 +180,12 @@ impl Live {
         }
         s
     }
-    fn work(&self, grant: u64) -> Result<Vec<Signal>, String> {
+    fn work(&self, grant: u64) -> Result<Arc<SoloWork>, String> {
         self.work
             .as_ref()
-            .filter(|w| w.generation == grant)
-            .ok_or(DENIED)?
-            .read()
-            .map_err(|_| "本次工作桥接已失效，请重新授权。".into())
+            .filter(|w| w.generation == grant && w.live())
+            .cloned()
+            .ok_or_else(|| DENIED.into())
     }
 }
 impl Links {
@@ -201,6 +199,26 @@ impl Links {
         if !self.offered.allows(&change) {
             return Err(DENIED.into());
         }
+        // Create the private directory outside the live settings lock.
+        // A concurrent edit invalidates the candidate before installation.
+        let prepared = if let Change::Work {
+            runtime: Some(runtime),
+        } = change
+        {
+            if runtime == Runtime::Dsh {
+                return Err("此程序未配置独立的 DSH 工作授权。".into());
+            }
+            if self.lock()?.revision != revision {
+                return Err(DENIED.into());
+            }
+            Some(Arc::new(
+                SoloWork::new(self.id.as_str(), runtime, revision + 1)
+                    .map_err(|_| "无法创建本次工作桥接。")?,
+            ))
+        } else {
+            None
+        };
+        let mut retired = None;
         let mut live = self.lock()?;
         if live.revision != revision {
             return Err("授权状态已改变，请重新核对。".into());
@@ -222,14 +240,11 @@ impl Links {
                 self.login.as_ref().ok_or(DENIED)?.set(enabled, repair)?
             }
             Change::Chat { enabled } => live.chat = enabled,
-            Change::Work { runtime } => {
-                if runtime == Some(Runtime::Dsh) {
-                    return Err("此程序未配置独立的 DSH 工作授权。".into());
+            Change::Work { .. } => {
+                if let Some(work) = &live.work {
+                    work.invalidate();
                 }
-                live.work = runtime
-                    .map(|r| SoloWork::new(self.id.as_str(), r, revision + 1))
-                    .transpose()
-                    .map_err(|_| "无法创建本次工作桥接。")?;
+                retired = std::mem::replace(&mut live.work, prepared);
             }
             Change::Quota { source } => {
                 if source == Some(QuotaAdapter::Runtime(Runtime::Dsh)) {
@@ -240,7 +255,12 @@ impl Links {
         }
         live.next = Instant::now();
         live.revision += 1;
-        Ok(self.snapshot(&live))
+        let snapshot = self.snapshot(&live);
+        drop(live);
+        if let Some(work) = retired {
+            work.close();
+        }
+        Ok(snapshot)
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Live>, String> {
@@ -255,6 +275,7 @@ impl Links {
             .login
             .as_ref()
             .map_or(login::Status::Unavailable, |l| l.status());
+        let work = live.work.as_ref().filter(|w| w.live());
         Snapshot {
             revision: live.revision,
             offered: self.offered,
@@ -266,11 +287,11 @@ impl Links {
                 follow: live.follow.is_some(),
                 autostart: login == login::Status::On,
                 chat: live.chat,
-                work: live.work.is_some(),
+                work: work.is_some(),
                 quota: live.quota.is_some(),
             },
-            code: live.work.as_ref().map(|w| w.code.clone()),
-            runtime: live.work.as_ref().map(|w| w.runtime),
+            code: work.map(|w| w.code.clone()),
+            runtime: work.map(|w| w.runtime),
             source: live.quota.as_ref().map(|q| q.source),
             surface: live.surface(),
         }
@@ -331,14 +352,32 @@ pub fn surface(app: &AppHandle) -> Option<Surface> {
     let live = slot.lock().ok()?;
     Some(live.surface())
 }
+/// Only a reload of the pet document retires the old presentation. A
+/// settings document reload must leave both the source and its views intact.
+pub fn retire_work_view(app: &AppHandle) {
+    let work = app
+        .try_state::<Links>()
+        .and_then(|slot| slot.lock().ok().and_then(|live| live.work.clone()));
+    if let Some(work) = work {
+        work.retire_view();
+    }
+}
+
 pub fn close(app: &AppHandle) {
     if let Some(slot) = app.try_state::<Links>() {
         if let Ok(mut live) = slot.lock() {
-            live.work = None;
+            if let Some(work) = &live.work {
+                work.invalidate();
+            }
+            let work = live.work.take();
             live.quota = None;
             live.chat = false;
             live.follow = None;
             live.revision += 1;
+            drop(live);
+            if let Some(work) = work {
+                work.close();
+            }
         }
     }
 }
@@ -461,7 +500,16 @@ async fn solo_link(
     let Some((View::Settings, shown)) = (slot.owner)(&window) else {
         return Err(DENIED.into());
     };
-    let snapshot = slot.change(revision, change, shown, path)?;
+    let snapshot = if matches!(change, Change::Work { .. }) {
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<Links>().change(revision, change, shown, None)
+        })
+        .await
+        .map_err(|_| FAILED)??
+    } else {
+        slot.change(revision, change, shown, path)?
+    };
     let app = window.app_handle();
     if matches!(change, Change::Chat { enabled: false }) {
         recipient_services::close(app, false);
@@ -470,24 +518,31 @@ async fn solo_link(
     Ok(snapshot)
 }
 
-#[tauri::command]
-fn solo_work(window: WebviewWindow, grant: u64) -> Result<Vec<Signal>, String> {
+fn pet_work(window: &WebviewWindow, grant: u64) -> Result<Arc<SoloWork>, String> {
     let slot = window.try_state::<Links>().ok_or(DENIED)?;
-    if !matches!((slot.owner)(&window), Some((View::Pet, _))) {
+    if !matches!((slot.owner)(window), Some((View::Pet, _))) {
         return Err(DENIED.into());
     }
-    let mut live = slot.lock()?;
-    if live.work.as_ref().is_none_or(|w| w.generation != grant) {
-        return Err(DENIED.into());
-    }
-    let batch = live.work(grant);
-    if batch.is_err() {
-        live.work = None;
-        live.revision += 1;
-        drop(live);
-        let _ = window.app_handle().emit("solo-changed", ());
-    }
-    batch
+    let work = slot.lock()?.work(grant)?;
+    Ok(work)
+}
+
+#[tauri::command]
+fn solo_work(
+    window: WebviewWindow,
+    grant: u64,
+    consumer: String,
+    stream: Channel<Update>,
+) -> Result<(), String> {
+    pet_work(&window, grant)?
+        .watch(consumer, stream)
+        .map_err(|_| "本次工作桥接已失效，请重新授权。".into())
+}
+
+#[tauri::command]
+fn solo_work_unwatch(window: WebviewWindow, grant: u64, consumer: String) -> Result<(), String> {
+    pet_work(&window, grant)?.unwatch(&consumer);
+    Ok(())
 }
 
 #[tauri::command]
@@ -534,12 +589,17 @@ async fn solo_quota(window: WebviewWindow, revision: u64) -> Result<Snapshot, St
 pub fn handler(
     next: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
-    let links: fn(Invoke<Wry>) -> bool =
-        tauri::generate_handler![solo_links, solo_link, solo_work, solo_quota];
+    let links: fn(Invoke<Wry>) -> bool = tauri::generate_handler![
+        solo_links,
+        solo_link,
+        solo_work,
+        solo_work_unwatch,
+        solo_quota
+    ];
     move |invoke| {
         if matches!(
             invoke.message.command(),
-            "solo_links" | "solo_link" | "solo_work" | "solo_quota"
+            "solo_links" | "solo_link" | "solo_work" | "solo_work_unwatch" | "solo_quota"
         ) && invoke.message.webview().try_state::<Links>().is_some()
         {
             links(invoke)
