@@ -172,6 +172,9 @@ impl State {
         }
         config.advance_from(&self.config);
         config.write(&self.path)?;
+        if self.config.memory != config.memory {
+            self.refresh_memory_permission(config.memory);
+        }
         if self.config.memory && !config.memory {
             self.minds.clear_partners();
             self.signals = Default::default();
@@ -295,6 +298,7 @@ pub(super) fn prune(app: &AppHandle) {
     let mut state = state.lock().unwrap();
     if state.book.as_mut().is_some_and(|b| b.retain(&ids).is_err()) {
         state.book = None;
+        state.refresh_memory_permission(false);
     }
     if state
         .psychology

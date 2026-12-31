@@ -224,17 +224,40 @@ fn now(state: &super::State) -> u64 {
     state.origin.elapsed().as_millis() as u64
 }
 
-fn effective(state: &super::State, id: &str, snapshot: &Snapshot) -> Value {
-    let offsets = if state.config.memory && snapshot.local["growth"] == "enabled" {
-        state
-            .book
-            .as_ref()
-            .map(|b| json!(b.development(id).offsets))
-            .unwrap_or_default()
+fn growth_offsets(book: Option<&super::Book>, id: &str, snapshot: &Snapshot) -> Value {
+    if snapshot.local["growth"] == "enabled" {
+        json!(book.and_then(|b| b.growth_offsets(id)))
     } else {
         Value::Null
-    };
-    resolve(snapshot, &offsets)
+    }
+}
+
+fn effective(state: &super::State, id: &str, snapshot: &Snapshot) -> Value {
+    let book = state.book.as_ref().filter(|_| state.config.memory);
+    resolve(snapshot, &growth_offsets(book, id, snapshot))
+}
+
+impl super::State {
+    fn refresh_growth_at(&mut self, id: &str, memory: bool, at: u64) {
+        let Some(snapshot) = self.psychology.as_ref().and_then(|p| p.active(id)) else {
+            return;
+        };
+        let offsets = growth_offsets(self.book.as_ref().filter(|_| memory), id, snapshot);
+        self.minds.refresh_traits(id, snapshot, &offsets, at);
+    }
+
+    pub(super) fn refresh_growth(&mut self, id: &str) {
+        self.refresh_growth_at(id, self.config.memory, now(self));
+    }
+
+    // The same monotonic boundary applies to every original, including
+    // those without an opening. Only the in-memory book is queried here.
+    pub(super) fn refresh_memory_permission(&mut self, memory: bool) {
+        let at = now(self);
+        for id in self.minds.initialized_owners() {
+            self.refresh_growth_at(&id, memory, at);
+        }
+    }
 }
 
 #[tauri::command]
@@ -982,13 +1005,13 @@ async fn reconcile(window: &WebviewWindow, id: &str) -> Result<(), String> {
             .await
             .map_err(|_| GROWTH)?
             .map_err(|_| GROWTH)?;
-        if life
-            .lock()
-            .unwrap()
+        let mut state = life.lock().unwrap();
+        if state
             .book
             .as_mut()
             .is_some_and(|b| b.publish_development(update))
         {
+            state.refresh_growth(id);
             return Ok(());
         }
     }
@@ -1034,6 +1057,7 @@ pub(crate) async fn reset_psychology_growth(
             return Err(GROWTH.into());
         }
         let view = book.development(&id);
+        state.refresh_growth(&id);
         if !state.config.memory {
             return Err(GROWTH.into());
         }

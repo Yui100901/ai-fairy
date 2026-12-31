@@ -148,6 +148,57 @@ impl Host {
         }
     }
 
+    /// Include originals with a dormant or closed window. Revocation
+    /// still applies to their retained in-process state.
+    pub fn initialized_owners(&self) -> Vec<String> {
+        self.runs
+            .iter()
+            .filter(|(_, r)| !r.simulation && r.state.is_some())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Apply a newly authorized trait vector exactly at the change of
+    /// permission or settlement. The previous rates apply only up to now.
+    pub fn refresh_traits(
+        &mut self,
+        id: &str,
+        snapshot: &Snapshot,
+        offsets: &Value,
+        now: u64,
+    ) -> bool {
+        let Some(module) = snapshot
+            .module
+            .as_ref()
+            .filter(|_| snapshot.enabled && snapshot.problem.is_none())
+        else {
+            return false;
+        };
+        let Some(run) = self.runs.get_mut(id).filter(|r| !r.simulation) else {
+            return false;
+        };
+        let Some(s) = run
+            .state
+            .as_ref()
+            .filter(|s| s.revision == snapshot.revision && s.at <= now && now <= MAX_SAFE)
+        else {
+            return false;
+        };
+        let traits = effective::traits(module, &snapshot.local, offsets);
+        if s.traits == traits {
+            return false;
+        }
+        let mut next = s.clone();
+        run.advance(&mut next, module, now);
+        next.traits = traits;
+        next.version += 1;
+        // A tentative decision used the old inputs. A confirmed presentation
+        // retains its history and the right to finish under the usual checks.
+        run.pending = None;
+        run.write(next);
+        true
+    }
+
     pub fn projected(
         &self,
         id: &str,

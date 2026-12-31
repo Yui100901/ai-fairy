@@ -271,6 +271,12 @@ impl Book {
         self.get(owner, partner).is_none_or(|pair| !pair.paused)
     }
 
+    /// Avoid scanning the habit ledger when only the owner's offsets
+    /// are needed to refresh a live policy.
+    pub fn growth_offsets(&self, owner: &str) -> Option<&BTreeMap<String, f64>> {
+        self.growth.get(owner).map(|row| &row.offsets)
+    }
+
     pub fn development(&self, owner: &str) -> GrowthView {
         let Some(p) = self.growth.get(owner) else {
             return GrowthView::default();
