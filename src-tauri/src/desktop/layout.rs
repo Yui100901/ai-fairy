@@ -767,6 +767,66 @@ mod tests {
     }
 
     #[test]
+    fn positions_survive_fresh_processes_at_150_percent() {
+        // Each reader starts with no shared profile, window or in-memory cache.
+        // Include both regrabs, the Shift placement and the two-pet control.
+        let points = [(815, 160), (815, 163), (775, 157), (894, 230)];
+        let other = PhysicalPosition::new(1539, 652);
+        let area = Area {
+            origin: PhysicalPosition::new(0, 0),
+            size: PhysicalSize::new(2160, 1440),
+            name: "primary".into(),
+            scale: 1.5,
+        };
+        let size = LogicalSize::new(176.0, 200.0);
+        const READER: &str = "AI_FAIRY_TEST_POSITION_READER";
+        if let Some(root) = std::env::var_os(READER) {
+            for (i, (x, y)) in points.into_iter().enumerate() {
+                let profiles = Profiles::open(std::path::Path::new(&root).join(i.to_string()));
+                let restore = |id| area.restore(size, &profiles.position(id).unwrap());
+                assert_eq!(restore("codex"), PhysicalPosition::new(x, y));
+                assert_eq!(restore("antigravity"), other);
+            }
+            println!("verified all fractional positions");
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..10 {
+            for (i, (x, y)) in points.into_iter().enumerate() {
+                let profiles = Profiles::open(dir.path().join(i.to_string()));
+                if round == 0 {
+                    profiles
+                        .save_position("antigravity", Some(area.logical(other)))
+                        .unwrap();
+                }
+                let save = |point| {
+                    profiles
+                        .save_position("codex", Some(area.logical(point)))
+                        .unwrap()
+                };
+                save(PhysicalPosition::new(578, 129));
+                save(PhysicalPosition::new(x, y));
+            }
+            let reader = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "desktop::layout::tests::positions_survive_fresh_processes_at_150_percent",
+                    "--nocapture",
+                ])
+                .env(READER, dir.path())
+                .output()
+                .unwrap();
+            assert!(
+                reader.status.success()
+                    && String::from_utf8_lossy(&reader.stdout)
+                        .contains("verified all fractional positions"),
+                "round {round}: {reader:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a09_reopening_and_restarting_restore_the_same_relative_offsets() {
         let dir = tempfile::tempdir().unwrap();
         let profiles = Profiles::open(dir.path().into());

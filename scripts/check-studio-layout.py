@@ -85,6 +85,18 @@ def check(browser, url, width, first):
                 const r = el.getBoundingClientRect()
                 return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
             }""")
+        elif index >= 2:
+            button("按互动设计角色").click()
+            stage = page.locator('[aria-label="互动试演"]')
+            stage.wait_for()
+            button("连续试演").click()
+            assert button("回到选中步骤").is_enabled()
+            button("中途抓取").click()
+            assert '重新抓取' in stage.inner_text()
+            button("返回动作库").click()
+            stage.wait_for(state="detached")
+    tab("心理与行为").click()
+    assert page.get_by_label("配方名称").input_value() == "页面草稿"
     assert not page.evaluate("window.writes")
     for name in ["形象搭配", "台词与语音", "应用与导出", "人设与行为"]:
         tab(name).click()
