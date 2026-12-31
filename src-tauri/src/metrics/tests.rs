@@ -413,3 +413,39 @@ async fn extensions_share_one_reader_per_counter_and_device_failures_do_not_stop
     assert_eq!(probes.load(SeqCst), 1);
     hub.shutdown();
 }
+
+// Feed the real native sampler/owner boundary from a virtual event clock.
+// Calls run without yielding to the OS probe loop. No host device is queried.
+impl Hub {
+    pub(crate) fn cross_525_hub(path: PathBuf) -> Self {
+        let mut hub = Self::open(path);
+        hub.probe =
+            Arc::new(|_, _| panic!("unexpected system query in synthetic subscription test"));
+        hub.apply(Permissions {
+            network: true,
+            memory: true,
+            ..Default::default()
+        });
+        for original in ["a", "b"] {
+            capture(&hub, original, vec![Metric::Download, Metric::Upload]);
+        }
+        hub
+    }
+    pub(crate) fn cross_525_network(&self, at: u64, value: Option<f64>) {
+        let mut book = self.book();
+        let reading = Reading::new(
+            Metric::Download,
+            None,
+            at,
+            value.map(|v| (v, 0.)).ok_or(Status::Offline),
+        );
+        book.cache.insert(Metric::Download, reading);
+        book.notify(None, Some(Kind::Network));
+        drop(book);
+        self.flush();
+    }
+    pub(crate) fn cross_525_counts(&self) -> (usize, usize) {
+        let state = self.book();
+        (state.clients.len(), state.runners.len())
+    }
+}

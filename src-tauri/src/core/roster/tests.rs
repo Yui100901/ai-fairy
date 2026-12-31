@@ -243,11 +243,7 @@ fn tombstones_win_over_a_restored_backup_or_an_interrupted_profile_publish() {
     assert!(h.profiles.active_instance(other));
 }
 
-#[tokio::test]
-async fn same_pack_same_name_independent_settings_private_context_and_loopback_requests() {
-    let mut h = House::new();
-    let (server, service) = local().await;
-    let sessions = Sessions::default();
+fn shared_work(h: &House) -> (String, Value) {
     let pack = h.packs.fixture_id();
     let work = json!({"id":"fox","name":"同名","appearance":"codex","packId":pack,"scale":1.2,"shortcuts":["ball"],
         "persona":{"style":"公开模板"},"behavior":{"idleSeconds":45},"dialogue":{"voice":"line","idleSeconds":90}});
@@ -259,6 +255,15 @@ async fn same_pack_same_name_independent_settings_private_context_and_loopback_r
         )
         .unwrap();
     let create = json!({"type":"create","name":"同名","appearance":"codex","workId":"fox","studioRevision":1});
+    (pack, create)
+}
+
+#[tokio::test]
+async fn same_pack_same_name_independent_settings_private_context_and_loopback_requests() {
+    let mut h = House::new();
+    let (server, service) = local().await;
+    let sessions = Sessions::default();
+    let (pack, create) = shared_work(&h);
     let a = h.change(create.clone()).config.pets[3].id;
     let b = h.change(create.clone()).config.pets[4].id;
     assert_ne!(a, b);
@@ -442,4 +447,109 @@ fn model_view_is_copied_independently_when_creating_from_work_or_another_pet() {
         current.config.pet(b).model_settings,
         current.config.pet(c).model_settings
     );
+}
+
+#[test]
+fn cross_525_same_pack_and_preset_keep_private_traits_and_touch_after_reopening() {
+    use crate::core::NetworkStrip;
+    use ai_fairy::{
+        psychology::{
+            self,
+            state::{apply_template, resolve, Host, MindEvent},
+            touch::Touch,
+        },
+        social::Temperament,
+    };
+    let mut h = House::new();
+    let (pack, create) = shared_work(&h);
+    let a = h.change(create.clone()).config.pets.last().unwrap().id;
+    let b = h.change(create).config.pets.last().unwrap().id;
+    assert_ne!(a, b);
+    let mut shared: Value = serde_json::from_str(include_str!(
+        "../../../../schemas/psychology/slow-warmup.json"
+    ))
+    .unwrap();
+    shared["traits"]["courage"] = json!(90);
+    shared["behavior"] = json!({"patience":13,"comfort":2,"anger":0.4});
+    let preset = psychology::Preset {
+        name: "共享起点".into(),
+        module: shared,
+        history: vec![],
+    };
+    let database = h.root.path().join("isolated-minds.sqlite");
+    {
+        let mut minds = psychology::Store::open(&database).unwrap();
+        for id in [a, b] {
+            assert_eq!(h.current().config.pet(id).pack_id.as_ref(), Some(&pack));
+            let mut copy = apply_template(&minds.read(id.as_str()), &preset, false);
+            if id == a {
+                copy.local["traits"]["courage"] = json!(20);
+                copy.local["overrides"] = json!({
+                    "patience":{"mode":"fixed","value":7},"anger":{"mode":"fixed","value":0.85},
+                    "comfort":{"mode":"fixed","value":1},"chance":{"mode":"off"}
+                });
+            }
+            minds
+                .save(id.as_str(), 0, true, copy.module, Some(copy.local))
+                .unwrap();
+        }
+        let mut profiles = h.profiles.store().unwrap();
+        let revision = profiles.snapshot.config.pet(a).revision;
+        profiles
+            .edit_profile(
+                a,
+                revision,
+                serde_json::from_value(json!({"packId":null,"networkStrip":"always"})).unwrap(),
+                |_, _| Ok(()),
+            )
+            .unwrap();
+    }
+    h.change(json!({"type":"move","petId":b,"index":0}));
+    h.reopen();
+    let minds = psychology::Store::open(&database).unwrap();
+    let mut host = Host::default();
+    for id in [a, b] {
+        let snapshot = minds.active(id.as_str()).unwrap();
+        assert_eq!(snapshot.module.as_ref(), Some(&preset.module));
+        let resolved = resolve(snapshot, &Value::Null);
+        let module = &resolved["module"];
+        let pet = h.current().config.pet(id).clone();
+        assert_eq!(pet.pack_id.is_none(), id == a);
+        assert_eq!(pet.network_strip == NetworkStrip::Always, id == a);
+        assert_eq!(resolved["settings"]["chance"]["off"], id == a);
+        let event = MindEvent::new(id.as_str(), "lift.shake.confirmed", "lift-1", 0);
+        host.report(&event, module, snapshot.revision, 0, &Value::Null)
+            .unwrap();
+        let fear = host.current(id.as_str()).unwrap().emotion["fear"];
+        assert!((fear - if id == a { 50.7 } else { 23.4 }).abs() < 1e-7);
+        let mut touch = Touch::default();
+        let mut draws = 0;
+        let mut feed = |at, kind| {
+            touch
+                .feed(
+                    at,
+                    kind,
+                    &Value::Null,
+                    module,
+                    snapshot,
+                    Temperament::Calm,
+                    || {
+                        draws += 1;
+                        0.849
+                    },
+                )
+                .unwrap()
+        };
+        for i in 1..=7 {
+            let state = feed(i * 300, "touch.poke.confirmed");
+            assert_eq!(state["locked"], id == a && i == 7);
+            assert_eq!(state["anger"], if id == a { 0.85 } else { 0.4 });
+            if i == 7 && id == a {
+                assert_eq!(state["mood"], "angry");
+            }
+        }
+        let head = feed(2400, "pet.head");
+        assert_eq!(head["mood"] == "soothed", id == a);
+        assert_eq!(draws, usize::from(id == a));
+    }
 }

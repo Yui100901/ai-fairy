@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { describe as feedback, useReactions } from '../pet/reactions'
+import { workPoses } from '../work/model'
 import { defaults } from '../profiles/model'
 import { config, fixture } from '../../tests/quotaFixture'
 import { useQuotaReminders } from './dispatch'
@@ -61,4 +63,35 @@ it('does not invent a fallback when the native capability is absent or fails', a
   expect(broken.result.current.prefs.error).toContain('暂停')
   expect(reminders.edit).not.toHaveBeenCalled()
   expect(reminders.presence).not.toHaveBeenCalled()
+})
+
+it('keeps a work confirmation visible while a second original receives the resource alert', async () => {
+  const { reminders, emit } = fixture()
+  const base = input()
+  const [first, second] = [base.pets[0]!, base.pets[1]!]
+  const ui = renderHook(() => {
+    const actions = useReactions()
+    useQuotaReminders(reminders, { ...base, blocked: [first.id], show: actions.quota, clear: actions.clearQuota })
+    return actions
+  })
+  await act(async () => emit(config()))
+  const offer = { kind: 'offer', id: first.id, revision: first.revision, ticket: 100 } as const
+  act(() => emit(offer))
+  expect(reminders.respond).toHaveBeenCalledWith(100, false)
+  const next = { ...offer, id: second.id, revision: second.revision, ticket: 101 }
+  act(() => emit(next))
+  expect(reminders.respond).toHaveBeenCalledWith(101, true)
+  const answer = { ...next, kind: 'show', motion: 'idle', item: null, percent: null, level: 'low',
+    resource: '物理内存已用持续超限 · 96.0 %', voiceUntil: null, expires: Date.now() + 4500 } as const
+  act(() => {
+    emit({ ...answer, ...offer, kind: 'show' })
+    emit(answer)
+    emit({ kind: 'clear', id: second.id, ticket: 100 })
+  })
+  expect(ui.result.current.current[first.id]).toBeUndefined()
+  const prompt = feedback(ui.result.current.current[first.id] ?? { action: 'work-waiting' })
+  expect(prompt.message).toBe(workPoses['work-waiting'].message)
+  expect(feedback(ui.result.current.current[second.id]!).message).toBe(answer.resource)
+  act(() => emit({ kind: 'clear', id: second.id, ticket: 101 }))
+  expect(ui.result.current.current[second.id]).toBeUndefined()
 })
