@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { onCatalogChanged, patchRule, type RuleOverride } from '../appearance/catalog'
-import { reference } from '../runtime/single'
-import { lookKey } from '../studio/model'
-import type { Profile } from './model'
+import { prepareSingle, reference, resolveSingle } from '../runtime/single'
+import { lookKey, newId, type Scene } from '../studio/model'
+import { petLabel, type Profile } from './model'
 import { checkRule, eventLabel, events, getRuleView, newRule, numbers, type RuleView } from './ruleDraft'
 import './publishedRules.css'
 
 interface Props {
+  scenes?: readonly Scene[]
+  roster?: Profile[]
   pet: Profile
   draft: Profile
   onBusy: (busy: boolean) => void
@@ -17,7 +19,7 @@ function describe(error: unknown) {
   return typeof error === 'string' ? error : error instanceof Error ? error.message : '无法读取动作库'
 }
 
-export function PublishedRules({ pet, draft, onBusy, onDirty }: Props) {
+export function PublishedRules({ pet, draft, onBusy, onDirty, scenes, roster }: Props) {
   const [open, expand] = useState(false)
   const [view, setView] = useState<RuleView>()
   const [editing, edit] = useState<RuleOverride>()
@@ -36,6 +38,11 @@ export function PublishedRules({ pet, draft, onBusy, onDirty }: Props) {
   const key = editing && reference(editing)
   const missing = key && !view?.items.has(key)
   const error = editing && checkRule(editing)
+  const inScope = (event: string) => !scenes || scenes.some(scene => event === 'pet.' + scene ||
+    (scene === 'summon' && event === 'pet.arrive'))
+  const rows = view?.rules.filter(r => inScope(r.event)) ?? []
+  const templates = view?.templates.filter(t => t.rule && inScope(t.rule.event)) ?? []
+  const choices = events.filter(e => inScope(e.event) || e.event === editing?.event)
 
   useEffect(() => { onDirty(!!editing) }, [editing, onDirty])
   useEffect(() => {
@@ -123,9 +130,11 @@ export function PublishedRules({ pet, draft, onBusy, onDirty }: Props) {
         <button type="button" disabled={busy} onClick={() => void refresh()}>重新读取并核对</button>
       </div>}
       {view && !editing && <>
-        {!view.rules.length && <p>还没有为这只精灵启用规则。</p>}
+        {roster && scenes && !disabled && !busy && !stale && <CopyRule key={scenes.join('/')} pet={pet}
+          roster={roster} view={view} accepts={inScope} create={start} />}
+        {!rows.length && <p>还没有为这只精灵启用规则。</p>}
         <div className="published-list">
-          {view.rules.map(r => <button type="button" key={r.ruleId} disabled={busy || disabled}
+          {rows.map(r => <button type="button" key={r.ruleId} disabled={busy || disabled}
             onClick={() => start(r)}>
             <b>{eventLabel(r.event)} · {view.items.get(reference(r))?.name ?? '动作缺失或入口停用'}</b>
             <small>{r.enabled ? '已启用' : '已停用'} · 优先级 {r.priority} · 权重 {r.weight} · {reference(r)}</small>
@@ -133,25 +142,34 @@ export function PublishedRules({ pet, draft, onBusy, onDirty }: Props) {
         </div>
         <div className="fs-row">
           <button type="button" disabled={busy || disabled || !view.items.size || stale}
-            onClick={() => start(newRule(pet, view))}>添加动作规则</button>
-          {view.templates.length > 0 && <select aria-label="从已发布模板添加" value=""
+            onClick={() => {
+              const rule = newRule(pet, view)
+              if (!inScope(rule.event) && choices[0]) {
+                rule.event = choices[0].event
+                rule.afterMs = 0
+                rule.cooldownMs = 0
+              }
+              start(rule)
+            }}>添加动作规则</button>
+          {templates.length > 0 && <select aria-label="从已发布模板添加" value=""
             disabled={busy || disabled || stale} onChange={event => {
-              const template = view.templates.find(t => reference(t) === event.target.value)
+              const template = templates.find(t => reference(t) === event.target.value)
               if (template) start(newRule(pet, view, template))
             }}>
             <option value="">从已发布模板添加…</option>
-            {view.templates.map(t => <option key={reference(t)} value={reference(t)}>{t.name} · {t.sourceId}</option>)}
+            {templates.map(t => <option key={reference(t)} value={reference(t)}>{t.name} · {t.sourceId}</option>)}
           </select>}
         </div>
       </>}
-      {view && editing && <>
+      {view && editing && !inScope(editing.event) && <p role="status">已保留其他分类的规则草稿，请返回原分类或「行为规则」继续。</p>}
+      {view && editing && inScope(editing.event) && <>
         {compare && <p role="status">已保留草稿。{current
           ? '当前保存的是 ' + eventLabel(current.event) + ' · ' + reference(current) + ' · 权重 ' + current.weight
           : '当前无同编号规则'}。请核对后再保存。</p>}
         <fieldset className="published-edit" disabled={busy || disabled}>
           <label>事件<select value={editing.event} onChange={e => update({ event: e.target.value,
             afterMs: e.target.value === 'pet.idle' ? 90_000 : 0 })}>
-            {events.map(({ event, label }) => <option key={event} value={event}>{label}</option>)}
+            {choices.map(({ event, label }) => <option key={event} value={event}>{label}</option>)}
             {editing.event === 'pet.arrive' && <option value="pet.arrive">到达</option>}
           </select></label>
           <label className="published-action">单宠动作<select value={key} onChange={e => {
@@ -189,4 +207,73 @@ export function PublishedRules({ pet, draft, onBusy, onDirty }: Props) {
       </>}
     </>}
   </section>
+}
+
+function CopyRule({ pet, view, roster, accepts, create }: {
+  pet: Profile
+  view: RuleView
+  roster: Profile[]
+  accepts(event: string): boolean
+  create(rule: RuleOverride): void
+}) {
+  const [from, choose] = useState('')
+  const [result, show] = useState<{ source: Profile; rules?: RuleOverride[] }>()
+  const [selected, check] = useState('')
+  const [availability, setAvailability] = useState<{ key: string; message: string; ready: boolean }>()
+  const others = roster.filter(p => p.enabled && p.id !== pet.id)
+  const source = others.find(p => p.id === from)
+  const current = source && result?.source.id === source.id && result.source.revision === source.revision &&
+    lookKey(source) === lookKey(result.source) ? result : undefined
+  const eligible = current?.rules?.filter(r => accepts(r.event)) ?? []
+  const candidate = eligible.find(r => r.ruleId === selected)
+  const item = candidate && view.items.get(reference(candidate))
+  useEffect(() => {
+    if (!source) return
+    let live = true
+    void getRuleView(source).then(other => {
+      if (live) show({ source, rules: other.revision === view.revision ? other.rules : undefined })
+    }).catch(() => { if (live) show({ source }) })
+    return () => { live = false }
+  }, [source, view.revision])
+  useEffect(() => {
+    if (!item || !candidate) return
+    let live = true
+    const key = candidate.ruleId
+    void prepareSingle(item, pet, 'rule', candidate.allowFallback,
+      (target, library, action) => resolveSingle(target, library, action, view.revision))
+      .then(plan => {
+        if (live) setAvailability({ key, ready: true, message: (plan.substitute ? '允许替代 · ' : '可用 · ') +
+          plan.actionId + ' · 目录修订 ' + view.revision })
+      }).catch(() => {
+        if (live) setAvailability({ key, ready: false, message: '此形象缺少必要素材，请在形象页补充映射。' })
+      })
+    return () => { live = false }
+  }, [item, candidate, pet, view.revision])
+  if (!others.length) return null
+  const verdict = candidate && item && availability?.key === candidate.ruleId ? availability : undefined
+  return <details className="action-copy">
+    <summary>从其他原件复制一条动作库规则</summary>
+    <label>规则来源<select value={source?.id ?? ''} onChange={e => {
+      choose(e.target.value); show(undefined); check(''); setAvailability(undefined)
+    }}>
+      <option value="">选择原件…</option>
+      {others.map(p => <option key={p.id} value={p.id}>{petLabel(p, roster)}</option>)}
+    </select></label>
+    {source && (!current ? <p>正在读取来源…</p> : !current.rules ? <p>目录变化或读取失败，请重新读取。</p>
+      : !eligible.length ? <p>该原件在本类没有规则。</p> :
+      <label>来源规则<select value={candidate?.ruleId ?? ''} onChange={e => {
+        check(e.target.value); setAvailability(undefined)
+      }}>
+        <option value="">选择动作…</option>
+        {eligible.map(r => <option key={r.ruleId} value={r.ruleId}>{eventLabel(r.event)} · {reference(r)} · {r.ruleId}</option>)}
+      </select></label>)}
+    {candidate && <>
+      <p>新增一条停用草稿 · 权重 {candidate.weight} · 冷却 {candidate.cooldownMs} 毫秒。保留已有规则和权限。</p>
+      <p>{item ? verdict?.message ?? '正在检查素材…' : '动作已下架或入口不可用'}</p>
+      <button type="button" disabled={!verdict?.ready} onClick={() => create({
+        ...candidate, petId: pet.id, appearanceId: lookKey(pet), enabled: false,
+        ruleId: ('local:r' + newId().replaceAll('-', '').slice(0, 24)) as RuleOverride['ruleId'],
+      })}>核对后新建草稿</button>
+    </>}
+  </details>
 }

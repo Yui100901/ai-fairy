@@ -40,6 +40,7 @@ struct State {
     config: Config,
     book: Option<Book>,
     psychology: Option<ai_fairy::psychology::Store>,
+    minds: ai_fairy::psychology::state::Host,
     engine: Engine,
     night: goodnight::Night,
     timings: timing::Timings,
@@ -150,6 +151,7 @@ pub(super) fn setup(app: &AppHandle) {
         config,
         book,
         psychology,
+        minds: Default::default(),
         origin: Instant::now(),
         engine: Engine::new(random()),
         night: goodnight::Night::default(),
@@ -184,6 +186,7 @@ pub(super) fn prune(app: &AppHandle) {
     {
         state.psychology = None;
     }
+    state.minds.retain(&ids);
     let mut next = state.config.clone();
     next.retain(&ids);
     if next.pets.len() != state.config.pets.len()

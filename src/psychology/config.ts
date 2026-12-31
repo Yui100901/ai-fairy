@@ -43,6 +43,8 @@ export interface Variant {
   weight: number
   allowFallback: boolean
   slots?: number
+  roles?: ('initiator' | 'responder' | 'observer' | 'relay')[]
+  interrupt?: 'yield' | 'whenIdle'
   intensityMin?: number
   intensityMax?: number
   lineTag?: string
@@ -82,6 +84,10 @@ export interface PsychologyModule {
   expressions?: Expression[]
   needs?: Needs
   development?: DevelopmentRule[]
+  relationship?: {
+    trustGiven?: number; trustReceived?: number; affection?: number; retreatFear?: number
+    repeatFactor?: number; halfLifeMs?: number; windowMs?: number; cap?: number
+  }
   social?: SocialRule[]
 }
 export interface Local {

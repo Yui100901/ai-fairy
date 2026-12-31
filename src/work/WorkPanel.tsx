@@ -117,7 +117,7 @@ export function WorkDemo({ pets, demo, disabled, rehearse, onSimulation }: {
 }
 
 interface SessionProps { pet: Profile; api?: WorkApi; change: Change; register: Demo['register']; observe: Observe }
-function WorkSession({ pet, api, change, register, element, observe }: SessionProps & { element?: HTMLElement }) {
+function WorkSession({ pet, api, change, register, element, observe, roster }: SessionProps & { element?: HTMLElement; roster: Profile[] }) {
   useLayoutEffect(() => () => observe(pet.id), [observe, pet.id])
   const [enabled, toggle] = useState(false)
   const [demo, preview] = useState(!api)
@@ -143,7 +143,7 @@ function WorkSession({ pet, api, change, register, element, observe }: SessionPr
       onChange={e => { mark(false); toggle(e.currentTarget.checked) }} /></label>
     <p className="follow-note">{!demo && <>当前绑定 {appNames[pet.runtime]}。仅接收匿名任务状态，不读取正文或代为审批。</>}
       开关立即生效，关闭设置后继续联动，重启或换绑后需重新开启。</p>
-    <MappingPanel id={pet.id} />
+    <MappingPanel id={pet.id} roster={roster} />
     {error && <p role="alert">工作状态桥已关闭，请重新开启。</p>}
     {enabled && <>
       <p role="status" className="follow-note">{demo ? '模拟状态' : !code ? '正在打开…' : received ? '已收到本地状态' : '状态桥已打开，等待事件'}
@@ -166,7 +166,7 @@ export function WorkPanel({ pets, epochs, api = native, change, demo, target }: 
     const source = supportsBridge(pet, api) ? api : undefined
     const element = target?.id === pet.id ? target.element : undefined
     return <WorkSession key={[pet.id, pet.runtime, pet.generation, epochs[pet.runtime], !!source].join('/')}
-      register={demo.register} observe={demo.observe} element={element} api={source} change={change}
+      roster={enabled} register={demo.register} observe={demo.observe} element={element} api={source} change={change}
       pet={element ? { ...pet, name: petLabel(pet, enabled) } : pet} />
   })
 }
