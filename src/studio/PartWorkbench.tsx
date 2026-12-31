@@ -4,7 +4,7 @@ import { shortId, type Profile, type Snapshot } from '../profiles/model'
 import { AffinitySettings } from './affinity/AffinitySettings'
 import { PartStudio } from './interactions/PartStudio'
 import type { Shelf } from './LibraryEditor'
-import { bookId, defaultDialogue, type Library, type Studio, type StudioApi } from './model'
+import { bookId, defaultDialogue, type Library, type Studio, type StudioApi, type StudioEdit } from './model'
 
 interface Props {
   studio: Studio
@@ -18,6 +18,7 @@ interface Props {
   onSelect: (id: string) => void
   onSave?: (design: PartDesign | null) => Promise<void>
   onDirty: (dirty: boolean) => void
+  edit?: (change: StudioEdit) => Promise<Snapshot>
   onAffinityDirty: (dirty: boolean) => void
   onAffinityBusy: (busy: boolean) => void
 }
@@ -46,7 +47,7 @@ function usePetLines(api: StudioApi | undefined, id: string | undefined, saved?:
   }
 }
 
-export function PartWorkbench({ studio, shelf, api, pets, pet, chat, busy, status,
+export function PartWorkbench({ studio, shelf, api, pets, pet, chat, busy, status, edit,
   onSelect, onSave, onDirty, onAffinityDirty, onAffinityBusy }: Props) {
   const originals = pets.filter(item => item.enabled)
   const pack = shelf.packs.find(item => item.packId === pet?.packId)
@@ -54,7 +55,7 @@ export function PartWorkbench({ studio, shelf, api, pets, pet, chat, busy, statu
   const { lines, failed, retry } = usePetLines(api, id, shelf.library)
   return <div className="fs-body">
     <div className="fs-row">
-      <label>原件 <select aria-label="部位互动精灵" value={pet?.id ?? ''} disabled={!originals.length}
+      <label>原件 <select aria-label="部位互动精灵" value={pet?.id ?? ''} disabled={busy || !originals.length}
         onChange={event => onSelect(event.target.value)}>
         {!pet && <option value="">请选择精灵</option>}
         {originals.map(item => <option key={item.id} value={item.id}>{item.name} · {shortId(item.id)}</option>)}
@@ -75,6 +76,7 @@ export function PartWorkbench({ studio, shelf, api, pets, pet, chat, busy, statu
           <button onClick={retry}>重新读取台词</button>
         </div>}
         <PartStudio key={pet.id + '/' + pet.packId + '/' + pet.revision} pet={pet} pack={pack} chat={chat}
+          edit={edit} packNames={new Map(shelf.packs.map(p => [p.packId, p.displayName]))}
           lines={lines} disabled={busy} onDirty={onDirty} onSave={onSave} />
       </>}
     {api && onSave && pet && <AffinitySettings pet={pet} onDirty={onAffinityDirty} onBusy={onAffinityBusy} />}

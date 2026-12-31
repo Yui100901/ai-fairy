@@ -348,6 +348,18 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
     else select()
   }
 
+  async function savePartWork(change: StudioEdit) {
+    if (lock.current) throw Error('正在保存，请稍后重试。')
+    lock.current = true
+    setBusy(true)
+    try {
+      return await edit(change)
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
   async function saveParts(design: PartDesign | null) {
     if (!selectedPet?.packId || !saveProfile || (design && selectedPet.packId !== design.packId)) {
       throw Error('当前精灵或形象已变化，请重新选择。')
@@ -467,7 +479,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
             </button>)}
           </div>
           {page === partPage && <Suspense fallback={<p role="status">正在打开部位互动…</p>}>
-            <PartWorkbench studio={studio} pets={pets} pet={selectedPet} api={api} chat={chat} shelf={shelf}
+            <PartWorkbench studio={studio} pets={pets} pet={selectedPet} api={api} chat={chat} shelf={shelf} edit={savePartWork}
               onSelect={value => changeParts(() => setTarget(value))}
               onSave={saveProfile && saveParts} onDirty={setPartDirty} busy={busy} status={partDirty ? undefined : status?.text}
               onAffinityDirty={setAffinityDirty} onAffinityBusy={setAffinityBusy} />
