@@ -423,3 +423,41 @@ it('renders the calibrated desktop handoff from the chosen local strip and freez
   await advance()
   expect(drawImage.mock.calls[1]?.[1]).toBe(20)
 })
+
+it('uses the wearing pet’s duet binding and never reuses stale desktop cuts on fallback', async () => {
+  const { paint, view } = setup(18)
+  view.unmount()
+  invoke.mockClear()
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'resolve_pack_action') {
+      if (args.action === 'duet:give') return { requestedAction: args.action, resolvedAction: args.action, regions,
+        candidates: [{ kind: 'strip', assetId: 7, frameCount: 18, fps: 12, perStrip: 6,
+          cut: { firstFrame: 6, lastFrame: 11, mode: 'hold', markers: [] } }] }
+      return { resolvedAction: args.action === 'duet:wave' ? 'core:idle' : 'happy', regions,
+        candidates: [{ assetId: 1, kind: 'still', frameCount: 1 }] }
+    }
+    if (cmd === 'read_pack_strip') return { png: btoa('part'), frames: 6 }
+    if (cmd === 'read_pack_still') return btoa('still')
+    throw Error(cmd)
+  })
+  const show = (action: string, first: number) => <Fairy purpose="desktop" target="desktop/1"
+    packId="demo" instanceId="codex" action={action} pose="happy" appearance="codex" size={120} round={first}
+    demoTime={first < 0 ? undefined : { sent: Date.now(), durationMs: 2000, offset: 1000, paused: true,
+      markers: [], index: 0, cut: { first, key: first + 3, last: first + 5 } }} />
+  const ui = render(show('duet-give', 6))
+  await advance()
+  expect(invoke).toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'duet:give',
+    sourceId: 'builtin', petId: 'codex' })
+  expect(invoke).toHaveBeenLastCalledWith('read_pack_strip', { packId: 'demo', assetId: 7, index: 1 })
+  expect(paint.mock.calls[0]?.[1]).toBe(60)
+  expect(getFrame(ui.container.querySelector('canvas')!)?.fallback).toBeUndefined()
+  ui.rerender(show('duet-give', 0))
+  await advance()
+  expect(invoke).toHaveBeenLastCalledWith('read_pack_still', { packId: 'demo', assetId: 1 })
+  ui.rerender(show('duet-wave', -1))
+  await advance()
+  expect(invoke).toHaveBeenCalledWith('resolve_pack_action', { packId: 'demo', action: 'duet:wave',
+    sourceId: 'builtin', petId: 'codex' })
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_strip')).toHaveLength(1)
+  expect(invoke.mock.calls.filter(([cmd, args]) => cmd === 'resolve_pack_action' && args.action === 'happy')).toHaveLength(2)
+})

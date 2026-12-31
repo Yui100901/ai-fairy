@@ -38,7 +38,7 @@ const change = async (label: string, value: string) => act(async () => {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 })
 const click = async (name: string | RegExp) => act(async () => {
-  fireEvent.click(screen.getByRole('button', { name }))
+  fireEvent.click(screen.getByText(name, { selector: 'button' }))
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.resetAllMocks() })
 
@@ -91,7 +91,10 @@ it('opens from the action workbench, matches a cut, undoes changes and updates o
   render(<ActionWorkbench api={api} pets={pets} packs={[]} confirm={vi.fn()} visible onBusy={vi.fn()} onDirty={onDirty} />)
   await click('按互动设计角色')
   await click('抛掷落地')
-  await click(/轻落地.*同名建议/)
+  const list = within(screen.getByLabelText('互动制作清单'))
+  const landing = () => list.getByText('轻落地', { selector: 'strong' }).closest('button')!
+  expect(landing().textContent).toContain('同名建议')
+  await act(async () => { fireEvent.click(landing()) })
   expect(screen.getByTestId('preview').textContent).toContain('pack-0/interaction:land-soft/muted')
   await click(/采用同名建议/)
   await change('末帧', '5')
@@ -109,10 +112,9 @@ it('opens from the action workbench, matches a cut, undoes changes and updates o
     ] },
   }))
   expect(onDirty).toHaveBeenLastCalledWith(false)
-  const list = within(screen.getByLabelText('互动制作清单'))
-  expect(list.getByRole('button', { name: /轻落地.*专用素材/ })).toBeTruthy()
+  expect(landing().textContent).toContain('专用素材')
   await change('检查对象', 'pet/' + pets[1]!.id)
-  expect(list.getByRole('button', { name: /轻落地.*复用或替代/ })).toBeTruthy()
+  expect(landing().textContent).toContain('复用或替代')
   await change('检查对象', 'pet/' + pets[0]!.id)
   await change('映射方式', 'inherit')
   await click('确认保存这一步')
@@ -126,8 +128,7 @@ it('retains unsaved changes on a stale revision without granting permission to w
   vi.mocked(resolveAction).mockResolvedValue(plan('core:idle'))
   const panel = (revision: number) => <InteractionDesigner api={api} pets={pets} packs={[]} close={vi.fn()}
     revision={revision} visible onBusy={vi.fn()} onDirty={vi.fn()} />
-  const view = render(panel(1))
-  await screen.findByLabelText('映射方式')
+  const view = await act(async () => render(panel(1)))
   await change('映射方式', 'skip')
   await act(async () => view.rerender(panel(2)))
   expect((screen.getByLabelText('映射方式') as HTMLSelectElement).value).toBe('skip')

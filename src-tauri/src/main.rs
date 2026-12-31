@@ -112,6 +112,7 @@ fn main() {
             packs::catalog::api::switch_action_library,
             packs::catalog::api::import_action_library,
             packs::catalog::api::export_action_library,
+            packs::interaction_kit::export_interaction_kit,
             packs::preview_pack,
             packs::commit_pack,
             packs::cancel_pack,

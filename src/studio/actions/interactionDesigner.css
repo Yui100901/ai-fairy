@@ -8,6 +8,8 @@
 .as-design [hidden], .as-design[hidden] { display: none; }
 .as-design-nav { padding: 8px 12px; border-bottom: 1px solid #dfeaed; }
 .as-design-grid { display: grid; grid-template-columns: minmax(220px, 30%) minmax(0, 1fr); min-height: 0; }
+.as-design h3 { margin: 0; }
+.as-design .as-card { gap: 8px; }
 .as-design .as-items button { grid-template-columns: 1fr auto; }
 .as-modules { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .as-design :where(code, small, p) { overflow-wrap: anywhere; }
@@ -34,5 +36,20 @@
 .as-reticle::before { width: 96px; height: 1px; }
 .as-reticle::after { width: 1px; height: 96px; }
 @media (max-width: 580px) {
-  .as-design-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0, 38%) minmax(0,1fr); }
+  .as-design-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0, 40%) minmax(0,1fr); }
+  .as-design-grid .as-library {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(150px, 1.12fr);
+    align-content: start;
+    gap: 5px;
+    padding-block: 6px;
+  }
+  .as-design-grid .as-library > :is(p, details, .as-items) { grid-column: 1 / -1; }
+  .as-design-grid .as-library > p { margin: 0; font-size: 12px; }
+  .as-design-grid .as-items { display: flex; overflow-x: auto; }
+  .as-design-grid .as-items button { flex: 0 0 156px; padding: 5px; }
+  .as-design-grid .as-modules { gap: 3px; }
+  .as-design-grid .as-modules button { padding: 4px 1px; font-size: 12px; }
+  .as-design-nav { padding: 5px 8px; }
+  .as-design-nav strong { flex-basis: auto; }
 }

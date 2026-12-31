@@ -39,7 +39,7 @@ function painter(ctx: RenderContext, plan: Plan) {
             ? '精灵图' : '静态图')
         output.interaction = { request, selected: plan.resolvedAction, media, reason: plan.reason }
       }
-      const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction)
+      const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction.replace(':', '-'))
       return { ...output, placeholder, fallback: fallback || (substitute ? plan.resolvedAction : undefined) }
     }, force)
   }
@@ -65,7 +65,9 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
   // A video's asset still is its own poster. Other candidates expose a
   // normalized picture or first sprite frame through the same command.
   const stillIds = new Set<number | null>()
-  if (asset.kind !== 'video' || asset.hasPoster) stillIds.add(assetId)
+  // The native still for a shared sheet is frame zero, which can belong
+  // to another actor's role. Prefer a neutral image if this cut starts later.
+  if ((asset.kind !== 'video' || asset.hasPoster) && !asset.cut?.firstFrame) stillIds.add(assetId)
   if (plan.posterAvailable) stillIds.add(null)
   if (plan.idleStillId != null) stillIds.add(plan.idleStillId)
 
@@ -202,8 +204,19 @@ export const packAdapter: Adapter = {
     async function load() {
       const { packId, action } = ctx
       if (!packId) throw new Error('未选择形象')
-      const duet = !ctx.plan && ctx.duet ? await exactDuet(packId, ctx.duet, ctx.modelSettings) : undefined
+      let duet = !ctx.plan && ctx.duet ? await exactDuet(packId, ctx.duet, ctx.modelSettings, ctx.duetOwner) : undefined
       if (!ctx.current()) return
+      const time = ctx.selection.time
+      if (ctx.duet && time?.cut) {
+        // A linked rehearsal may arrive after an outfit or layer change.
+        // Never apply the old indices to a different clip or generic pose.
+        const item = duet?.candidates[time.index ?? 0]
+        if (!duet || displayOrder(duet, packId, ctx.modelSettings)[0] !== '2d' || item?.kind !== 'strip' ||
+          time.cut.first < (item.cut?.firstFrame ?? 0) || time.cut.last > (item.cut?.lastFrame ?? item.frameCount - 1)) {
+          duet = undefined
+          ctx.selection.time = undefined
+        }
+      }
       const { atomic } = ctx
       const plan = ctx.plan ?? duet ?? (atomic
         ? await resolveAction(packId, atomic.action, { petId: atomic.petId, sourceId: atomic.sourceId })

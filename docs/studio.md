@@ -88,3 +88,5 @@ node scripts/generate-test-pack.mjs --minimal --lines --persona --behavior
 4. 模拟舞台不移动系统窗口，也不调用对话或语音模型。个人覆盖只保存在本机，不写回原包。真实桌面触发取决于系统、当前支撑和用户已授权的互动设置。
 
 详见[互动定义与方向回退](action-catalog.md#互动阶段与角色映射)。
+
+在同一页选择「新建与导出」，可从单张图片建立 v3 角色，下载所选模块的空白模板或试装芽芽。参见[互动创作图解与轻重落地示例](interaction-kit.md)。
