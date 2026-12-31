@@ -46,7 +46,7 @@ pub fn trial_draw(seed: u32, index: u64) -> f64 {
 }
 
 impl Run {
-    fn mode(&self, at: u64) -> Activity {
+    pub(super) fn mode(&self, at: u64) -> Activity {
         self.transitions.iter().rev().find(|r| r.at <= at).map_or(
             if self.transitions.len() == 128 {
                 Activity::Offline
@@ -57,7 +57,7 @@ impl Run {
         )
     }
 
-    fn advance(&self, s: &mut Mind, module: &Value, now: u64) {
+    pub(super) fn advance(&self, s: &mut Mind, module: &Value, now: u64) {
         if now <= s.at {
             return;
         }
@@ -72,7 +72,7 @@ impl Run {
         life::advance(s, module, now, activity);
     }
 
-    fn write(&mut self, s: Mind) {
+    pub(super) fn write(&mut self, s: Mind) {
         while self.transitions.get(1).is_some_and(|r| r.at <= s.at) {
             self.transitions.pop_front();
         }
@@ -87,6 +87,7 @@ impl Run {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.deferred = None;
         self.pending = None;
         self.playing = None;
         if let Some(s) = &mut self.state {
@@ -240,7 +241,11 @@ impl Host {
         let mut trace = json!({"traceId":event.root(),"before":before,"after":before,"reason":event.phase,"rules":[],"effects":[],"changes":[]});
         if !stimulate {
             state.sequence += 1;
-            self.runs.entry(id.into()).or_default().write(state);
+            let run = self.runs.entry(id.into()).or_default();
+            if event.phase == "cancel" {
+                run.cancel_feedback(event);
+            }
+            run.write(state);
             return Ok(json!({"kind":event.kind,"version":before,"trace":trace,"decision":null}));
         }
         run.advance(&mut state, module, event.at);
@@ -273,13 +278,36 @@ impl Host {
         trace["reason"] = json!("perceived");
         trace["after"] = json!(state.version);
 
+        let choice = self.offer(&state, module, event, options)?;
+        let run = self.runs.entry(id.into()).or_default();
+        run.defer_feedback(event, module, options);
+        let version = state.version;
+        run.write(state);
+        if options["tracking"] == true {
+            self.record_event(event, now, &trace, &choice)
+        }
+        Ok(json!({"kind":event.kind,"version":version,"trace":trace,"decision":choice}))
+    }
+
+    pub(super) fn offer(
+        &mut self,
+        state: &Mind,
+        module: &Value,
+        event: &MindEvent,
+        options: &Value,
+    ) -> Result<Value, String> {
+        let id = event.owner.as_str();
+        let now = state.at;
+        let revision = state.revision;
+        let empty = Run::default();
+        let run = self.runs.get(id).unwrap_or(&empty);
         let mut seed = run.seed;
         let index = if run.simulation {
             options["randomIndex"].as_u64().unwrap_or(run.index)
         } else {
             run.index
         };
-        let mut choice = decision::decide(&state, module, event, options, index, || {
+        let mut choice = decision::decide(state, module, event, options, index, || {
             if let Some(x) = options["seedRandom"].as_f64() {
                 return Ok(x);
             }
@@ -318,12 +346,7 @@ impl Host {
                     .clamp(1, 3_600_000),
             });
         }
-        let version = state.version;
-        run.write(state);
-        if options["tracking"] == true {
-            self.record_event(event, now, &trace, &choice)
-        }
-        Ok(json!({"kind":event.kind,"version":version,"trace":trace,"decision":choice}))
+        Ok(choice)
     }
 
     /// The host has already checked the caller's window and actual resource.
@@ -424,7 +447,13 @@ impl Host {
         Ok(before + 1)
     }
 
-    fn record_event(&mut self, event: &MindEvent, now: u64, trace: &Value, choice: &Value) {
+    pub(super) fn record_event(
+        &mut self,
+        event: &MindEvent,
+        now: u64,
+        trace: &Value,
+        choice: &Value,
+    ) {
         let mut rows = Vec::new();
         for change in list(&trace["changes"]) {
             let metrics: BTreeMap<_, _> = [
@@ -452,7 +481,9 @@ impl Host {
         rows.truncate(64);
         let mut record = json!({"traceId":event.root(),"kind":event.kind,"source":event.source,"at":now,
             "before":trace["before"],"after":trace["after"],"stage":"event","reason":"perceived","rows":rows});
-        self.trace(&event.owner, now, record.clone());
+        if trace["reason"] == "perceived" {
+            self.trace(&event.owner, now, record.clone());
+        }
         let mut rows = Vec::new();
         for row in list(&choice["candidates"]) {
             rows.push(json!({"id":row["intentId"],"reason":"candidate","metrics":{"utility":row["utility"],

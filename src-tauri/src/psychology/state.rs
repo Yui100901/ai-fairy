@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod affect;
 mod decision;
 mod effective;
+mod handoff;
 mod life;
 mod runner;
 pub use effective::{apply_template, field, interpolate, matches, resolve, roll, suggest};
@@ -68,7 +69,7 @@ fn source_for(kind: &str) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MindEvent {
     pub owner: String,
@@ -163,9 +164,13 @@ impl MindEvent {
         match self.phase.as_str() {
             "start" | "instant" => {
                 if current.is_some()
-                    || seen
-                        .iter()
-                        .any(|r| r.kind == self.kind && r.root_id == self.root())
+                    || seen.iter().any(|r| {
+                        r.kind == self.kind
+                            && (r.root_id == self.root()
+                                || (self.kind == "lift.shake.confirmed"
+                                    && self.session_id.is_some()
+                                    && self.session_id == r.session_id))
+                    })
                 {
                     return Err("duplicate".into());
                 }
@@ -381,6 +386,7 @@ pub struct Run {
     index: u64,
     simulation: bool,
     pending: Option<Ticket>,
+    deferred: Option<handoff::Deferred>,
     playing: Option<Ticket>,
     transitions: VecDeque<Transition>,
     state: Option<Mind>,
