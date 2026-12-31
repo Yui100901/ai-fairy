@@ -281,6 +281,7 @@ pub(crate) async fn edit_roster(
     let gate = app.state::<tauri::async_runtime::Mutex<()>>();
     let _guard = gate.lock().await;
     let _recipe_guard = super::RECIPE_WRITES.lock().await;
+    let removing = matches!(&edit, RosterEdit::Remove { .. });
     let affected = match &edit {
         RosterEdit::Remove { pet_id }
         | RosterEdit::Enable {
@@ -301,6 +302,13 @@ pub(crate) async fn edit_roster(
             &worker.state::<Memory>(),
         );
         if let Some(id) = affected.filter(|id| !profiles.active_instance(*id)) {
+            if removing
+                && profiles
+                    .social_ids()
+                    .is_some_and(|ids| !ids.contains(id.as_str()))
+            {
+                worker.state::<super::affinity::Store>().remove(id.as_str());
+            }
             previews.discard(id);
             worker.state::<Sessions>().invalidate(id.as_str());
             worker.state::<crate::voice::Voice>().detach(id.as_str());

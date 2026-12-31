@@ -139,6 +139,17 @@
     ],
     "output": "清空指定原件的记录"
   },
+  "clear_touch_affinity": {
+    "bounds": "只清除一个现有原件的好感、当日计数和回执摘要，保留启用状态与设置",
+    "caller": "小屋主窗口",
+    "cancel": "清除时更换设置修订，旧起播票据无法写回。未提交的操作无副作用",
+    "client": "src/studio/affinity/client.ts",
+    "input": [
+      "petId",
+      "revision"
+    ],
+    "output": "重置后的本机设置与好感度摘要"
+  },
   "close_work": {
     "bounds": "小屋至多 8 个租约，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
     "caller": "小屋主窗口",
@@ -148,6 +159,18 @@
       "lease"
     ],
     "output": "关闭本租约，最后一条触发停止与清理"
+  },
+  "configure_touch_affinity": {
+    "bounds": "每次只改一个原件，冷却 1 至 86400 秒，总上限 1 至 1000，每日上限 1 至 100，每 0 至 365 天衰减一点，0 关闭衰减。无客户端加分入口",
+    "caller": "小屋主窗口",
+    "cancel": "原件消失或修订冲突拒绝保存。停用、清除与变更策略作废此前签发的回执",
+    "client": "src/studio/affinity/client.ts",
+    "input": [
+      "petId",
+      "policy",
+      "revision"
+    ],
+    "output": "保存后的设置、修订及当前计数"
   },
   "discard_sentiment": {
     "bounds": "每窗口一次性凭据",
@@ -412,6 +435,16 @@
       "petId"
     ],
     "output": "只读钱包快照"
+  },
+  "read_touch_affinity": {
+    "bounds": "仅读取本机单个原件的好感摘要，不返回事件、伙伴、关系列表或回执摘要",
+    "caller": "小屋主窗口",
+    "cancel": "无写入，界面切换原件后丢弃迟到结果",
+    "client": "src/studio/affinity/client.ts",
+    "input": [
+      "petId"
+    ],
+    "output": "设置、修订、当前好感度、当日新增点数与剩余冷却秒数"
   },
   "rehearse_toss": {
     "bounds": "并发 1 不排队，双路径各 400 步，单路径至多 120 点、24 阶段和 4 次侧碰",

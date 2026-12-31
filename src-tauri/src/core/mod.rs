@@ -1,4 +1,5 @@
 //! Profile identity is independent of appearance. Only this module writes profiles.json.
+pub(crate) mod affinity;
 pub(crate) mod chat;
 mod groups;
 pub(crate) mod roster;
