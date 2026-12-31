@@ -147,6 +147,41 @@ it('suppresses a click after dragging and ignores its completion after hide', as
   expect(screen.getByRole('status').textContent).toBe('')
 })
 
+it.each([
+  { x: 16, y: 188, moved: true, shift: false },
+  { x: 28, y: 38.666687, moved: true, shift: true },
+  { x: 90, y: 90, moved: false, shift: false },
+])('checks a compressed Windows release ($x, $y) before landing', async ({ x, y, moved, shift }) => {
+  vi.stubGlobal('devicePixelRatio', 1.5)
+  const host = { ...bridge(), confirmDrag: vi.fn(async () => moved), toss: vi.fn() }
+  let ready!: () => void
+  host.interaction.mockImplementationOnce(() => new Promise(resolve => { ready = resolve }))
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  const touch = screen.getByLabelText('摸摸小白的头')
+  Object.assign(touch, { hasPointerCapture: () => true })
+  pixels(touch.querySelector('canvas')!)
+  const down = { pointerId: 1, button: 0, buttons: 1, isPrimary: true, clientX: 90, clientY: 90, shiftKey: shift }
+  const end = { ...down, clientX: x, clientY: y }
+  fireEvent.pointerDown(touch, down)
+  fireEvent.pointerMove(touch, { ...down, clientX: 94 })
+  expect(host.drag).not.toHaveBeenCalled()
+  fireEvent.pointerMove(touch, moved ? end : { ...down, clientX: 28 })
+  fireEvent.pointerMove(touch, end)
+  fireEvent.pointerUp(touch, { ...end, buttons: 0 })
+  fireEvent.lostPointerCapture(touch, end)
+  await act(async () => {})
+  expect(host.drag).toHaveBeenCalledOnce()
+  expect(host.confirmDrag).not.toHaveBeenCalled()
+  expect(screen.queryByText('安全着陆！')).toBeNull()
+  await act(async () => ready())
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+  expect(host.confirmDrag).toHaveBeenCalledWith({ schema: 1, revision: expect.any(Number), grip: false,
+    sample: { anchor: [90, 90], local: [x, y], scale: 1.5, at: expect.any(Number) } })
+  expect(!!screen.queryByText('安全着陆！')).toBe(moved)
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+  expect(host.toss).not.toHaveBeenCalled()
+})
+
 it('interrupts play on a visual change and gives a recording priority over play and drag', async () => {
   const host = bridge()
   const current = defaults().pets[0]!

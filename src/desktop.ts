@@ -1,4 +1,5 @@
 import { setInteraction } from './pet/interaction'
+import type { DragCheck } from './pet/drag'
 import type { PlaceMembers } from './pet/memberPlacement'
 import { storyApi, type StoryApi } from './play/story'
 import type { EdgeRequest, EdgeReply } from './pet/dock'
@@ -61,6 +62,7 @@ export interface Desktop {
   watch: (changed: () => void) => Promise<() => void>
   show: (petId: PetId, visible: boolean) => Promise<void>
   drag: () => Promise<void>
+  confirmDrag?: (request: DragCheck) => Promise<boolean | null>
   grip?: (anchor: Vector, revision: number) => Promise<void>
   releaseGrip?: (velocity: Vector, revision: number) => Promise<ReleaseGrant | undefined>
   toss?: (grant: ReleaseGrant, revision: number, started: (flight: Flight) => void) => Promise<TossFinish>
@@ -157,6 +159,10 @@ export const desktop: Desktop | undefined = isTauri() ? {
   watch: changed => listen('pets-changed', changed),
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),
   drag: () => getCurrentWindow().startDragging(),
+  confirmDrag: async request => {
+    const moved = await invoke<unknown>('confirm_pet_drag', { request })
+    return moved === null ? null : moved === true
+  },
   grip: (anchor, revision) => invoke('track_grip', { anchor, revision }),
   releaseGrip, toss,
   watchMove: moved => getCurrentWindow().onMoved(moved),

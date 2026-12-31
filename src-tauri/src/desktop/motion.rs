@@ -336,6 +336,18 @@ pub(super) fn controlled(window: &WebviewWindow) -> bool {
         .is_some_and(|track| track.control.is_some())
 }
 
+pub(super) fn drag_origin(window: &WebviewWindow) -> Option<Point> {
+    window
+        .state::<State>()
+        .0
+        .lock()
+        .unwrap()
+        .get(window.label())?
+        .control
+        .as_ref()?
+        .start
+}
+
 pub(super) fn may_save(window: &WebviewWindow, point: Point, inside: bool) -> bool {
     window
         .state::<State>()

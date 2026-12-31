@@ -5,6 +5,7 @@ use super::{
     WebviewWindow,
 };
 use crate::desktop::edge;
+pub(crate) mod placement;
 use motion::toss::{preview, Flight, Launch, Progress, SideImpact};
 use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, PhysicalPosition};
@@ -21,6 +22,17 @@ pub(crate) async fn rehearse_toss(
     preview::run(window.label(), request).map_err(str::to_owned)
 }
 
+fn allows_grip(window: &WebviewWindow, owner: &str) -> bool {
+    let state = window.state::<Life>();
+    let s = state.lock().unwrap();
+    let p = s.config.prefs(owner);
+    (p.gravity || p.lift_motion || (p.perch && cfg!(windows)))
+        && !p.fixed
+        && !p.paused
+        && !s.config.reduced
+        && s.config.pause_until <= unix()
+}
+
 #[tauri::command]
 pub(crate) fn track_grip(
     window: WebviewWindow,
@@ -29,17 +41,7 @@ pub(crate) fn track_grip(
 ) -> Result<(), String> {
     let owner = pet_id(&window)?;
     let actual = window.state::<Profiles>().social_identity(owner);
-    let state = window.state::<Life>();
-    let allowed = {
-        let s = state.lock().unwrap();
-        let p = s.config.prefs(owner.as_str());
-        (p.gravity || p.lift_motion || (p.perch && cfg!(windows)))
-            && !p.fixed
-            && !p.paused
-            && !s.config.reduced
-            && s.config.pause_until <= unix()
-    };
-    if !allowed
+    if !allows_grip(&window, owner.as_str())
         || !actual.is_some_and(|(rev, _, single)| single && rev == revision)
         || !motion::controlled(&window)
     {
