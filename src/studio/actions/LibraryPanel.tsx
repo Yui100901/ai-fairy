@@ -7,7 +7,7 @@ import type { Header } from './api'
 const identity = (row: Header) => row.kind + '/' + row.sourceId
 const label = (row: Header) => category[row.kind] + ' · ' + (row.kind === 'builtin' ? '内置动作' : row.name) + ' · v' + row.version
 
-export function LibraryPanel({ editor, canWrite }: { editor: Author; canWrite: boolean }) {
+export function LibraryPanel({ editor, canWrite, design }: { editor: Author; canWrite: boolean; design: () => void }) {
   const { file, index, selected } = editor
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Section | 'all'>('all')
@@ -31,6 +31,7 @@ export function LibraryPanel({ editor, canWrite }: { editor: Author; canWrite: b
     clear()
   }
   return <aside className="as-library">
+    <button type="button" className="fs-primary" onClick={design}>按互动设计角色</button>
     <label>选择动作库<select aria-label="选择动作库" value={key}
       onChange={event => {
         const row = menus.find(row => identity(row) === event.target.value)

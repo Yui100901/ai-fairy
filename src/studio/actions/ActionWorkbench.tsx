@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { Profile } from '../../profiles/model'
 import type { Pack } from '../../wardrobe/Preview'
 import type { Confirm } from '../LibraryEditor'
+import { InteractionDesigner } from './InteractionDesigner'
 import { ActionDetail } from './ActionDetail'
 import { LibraryPanel, LibraryTools } from './LibraryPanel'
 import type { AuthorApi } from './api'
@@ -63,12 +64,18 @@ export function ActionWorkbench({ api, packs, pets, confirm, onDirty, onBusy, vi
   const editable = file?.kind === 'draft' && !!api
   const item = file && definitions(file.document.library).find(item => item.id === selected)
   const main = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => { onBusy(busy) }, [busy, onBusy])
-  useLayoutEffect(() => { onDirty(!!file?.dirty) }, [file?.dirty, onDirty])
+  const [design, show] = useState(false)
+  const [opened, start] = useState(false)
+  const [editing, dirty] = useState(false)
+  const [saving, lock] = useState(false)
+  useLayoutEffect(() => { onBusy(busy || saving) }, [busy, saving, onBusy])
+  useLayoutEffect(() => { onDirty(!!file?.dirty || editing) }, [file?.dirty, editing, onDirty])
   useLayoutEffect(() => { if (main.current) main.current.scrollTop = 0 }, [file?.source, selected])
-  return <fieldset className="as-shell" disabled={busy} hidden={!visible} aria-label="动作创作">
-    {pending ? <ReviewPanel editor={editor} check={pending} /> : <>
-      <LibraryPanel editor={editor} canWrite={!!api} />
+  return <fieldset className="as-shell" disabled={busy || saving} hidden={!visible} aria-label="动作创作">
+    {opened && <InteractionDesigner visible={design && visible} api={api} pets={pets} packs={packs}
+      close={() => show(false)} onDirty={dirty} onBusy={lock} revision={index.revision} />}
+    {!design && (pending ? <ReviewPanel editor={editor} check={pending} /> : <>
+      <LibraryPanel editor={editor} canWrite={!!api} design={() => { start(true); show(true) }} />
       <div className="as-main" ref={main}>
         {!api && <p className="fs-warning">浏览器仅预览内置动作。创作、导入和发布请使用桌面版。</p>}
         <LibraryTools editor={editor} canWrite={!!api} />
@@ -90,6 +97,6 @@ export function ActionWorkbench({ api, packs, pets, confirm, onDirty, onBusy, vi
           <button type="button" className="fs-primary" onClick={editor.preflight}>检查并发布</button>
         </>}
       </div>
-    </>}
+    </>)}
   </fieldset>
 }
