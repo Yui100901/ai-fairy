@@ -204,7 +204,8 @@ impl Lab {
     fn view(&self, frame: Option<Value>) -> Value {
         let mut cast = json!({});
         for (&id, actor) in &self.cast {
-            let mut state = json!(actor.mind(id, self.now));
+            let mind = actor.mind(id, self.now);
+            let mut state = json!(mind);
             let fields = state.as_object_mut().unwrap();
             fields.retain(|k, _| {
                 matches!(
@@ -220,6 +221,10 @@ impl Lab {
                         | "recent"
                 )
             });
+            fields.insert(
+                "needReadings".into(),
+                actor.host.need_readings(&mind, &actor.module),
+            );
             if let Some(events) = fields.get_mut("recent").and_then(Value::as_array_mut) {
                 if events.len() > 1 {
                     events.drain(..events.len() - 1);

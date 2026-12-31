@@ -131,28 +131,79 @@ fn advance_needs(s: &mut Mind, module: &Value, ms: f64, activity: Activity) {
             .unwrap_or_else(|| number(&rule["initial"], 0.));
         let v = (initial + ms / MINUTE * rate(s, key, rule, activity)).clamp(0., 100.);
         s.needs.insert(key.into(), v);
-        let active = s.urgent.iter().any(|name| name == key);
-        if if active {
-            v > number(&rule["exit"], 35.)
-        } else {
-            v >= number(&rule["enter"], 70.)
-        } {
+        let (active, threshold) = boundary(s, key, rule);
+        if v > threshold || (!active && v == threshold) {
             urgent.push(key.into())
         }
     }
     s.urgent = urgent;
 }
 
+fn mode(s: &Mind, activity: Activity) -> Activity {
+    if s.paused || activity == Activity::Offline {
+        Activity::Offline
+    } else if s.rest_until > s.at {
+        Activity::Sleep
+    } else {
+        activity
+    }
+}
+
+fn boundary(s: &Mind, key: &str, rule: &Value) -> (bool, f64) {
+    let urgent = s.urgent.iter().any(|name| name == key);
+    let threshold = if urgent {
+        number(&rule["exit"], 35.)
+    } else {
+        number(&rule["enter"], 70.)
+    };
+    (urgent, threshold)
+}
+
 pub fn next_threshold_ms(s: &Mind, module: &Value, key: &str, activity: Activity) -> Option<u64> {
     let v = *s.needs.get(key)?;
     let rule = &module["needs"][key];
-    let speed = rate(s, key, rule, activity);
-    let threshold = match s.urgent.iter().any(|name| name == key) {
-        true if speed < 0. => number(&rule["exit"], 35.),
-        false if speed > 0. => number(&rule["enter"], 70.),
-        _ => return None,
-    };
-    Some(((threshold - v) * MINUTE / speed).ceil() as u64)
+    let speed = rate(s, key, rule, mode(s, activity));
+    let (urgent, threshold) = boundary(s, key, rule);
+    if (urgent && speed >= 0.) || (!urgent && speed <= 0.) {
+        return None;
+    }
+    let ms = ((threshold - v) * MINUTE / speed).ceil();
+    // A temporary pose is only confirmed up to its ticket deadline. A
+    // separately reported sleep interval is independent of that deadline.
+    if !ms.is_finite()
+        || ms > MAX_SAFE as f64
+        || (activity == Activity::Awake && s.rest_until > s.at && ms > (s.rest_until - s.at) as f64)
+    {
+        return None;
+    }
+    Some(ms as u64)
+}
+
+impl Host {
+    /// Diagnostics for an already projected view. No new wakeup, mutation,
+    /// partner history or callback into a window is needed.
+    pub fn need_readings(&self, s: &Mind, module: &Value) -> Value {
+        let activity = self
+            .runs
+            .get(&s.owner)
+            .map_or(Activity::Awake, |r| r.mode(s.at));
+        let effective = mode(s, activity);
+        let mut readings = json!({});
+        for key in s.needs.keys() {
+            let rule = &module["needs"][key];
+            if !rule.is_object() || rule["enabled"] == false {
+                continue;
+            }
+            let (urgent, threshold) = boundary(s, key, rule);
+            readings[key] = json!({
+                "activity": effective, "perMinute": rate(s, key, rule, effective),
+                "edge": if urgent {"exit"} else {"enter"}, "threshold": threshold,
+                "etaMs": next_threshold_ms(s, module, key, activity),
+                "blocked": quota(s, key, rule).err()
+            });
+        }
+        readings
+    }
 }
 
 fn quota(s: &Mind, key: &str, rule: &Value) -> Result<u64, &'static str> {

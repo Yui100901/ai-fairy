@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emotionKeys, traitKeys, type Emotion, type Local, type PsychologyModule, type Traits, type Variant } from '../config'
-import { needKeys, type EventKind } from '../protocol'
+import { needKeys, type EventKind, type Need } from '../protocol'
 import type { MindState } from '../engine'
 import type { Snapshot } from '../repository'
 import type { Actor, Contrast, ReplayView, Scenario, Statistics, Step } from './timeline'
 
 export const unavailable = '当前环境未连接 Rust 心理内核。请在桌面工作台运行试算。'
-export type Readout = Pick<MindState, 'traits'|'emotion'|'mood'|'needs'|'urgent'|'active'|'recent'|'at'|'origins'>
+interface NeedReading {
+  activity: 'awake' | 'sleep' | 'offline'
+  perMinute: number
+  edge: 'enter' | 'exit'
+  threshold: number
+  etaMs: number | null
+  blocked: 'cooldown' | 'daily-limit' | null
+}
+export type Readout = Pick<MindState, 'traits'|'emotion'|'mood'|'needs'|'urgent'|'active'|'recent'|'at'|'origins'> & {
+  needReadings?: Partial<Record<Need, NeedReading>>
+}
 export type Numeric = { [K in 'traits'|'emotion'|'mood'|'needs']?: Partial<Readout[K]> }
 
 export function trialCopy(state: Readout): Numeric {

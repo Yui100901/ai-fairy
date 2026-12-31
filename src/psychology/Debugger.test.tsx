@@ -7,7 +7,8 @@ import { defaults } from '../profiles/model'
 import { emptySnapshot } from './repository'
 import { clearTraces, readMindState } from './bridge'
 import type { MindState } from './engine'
-import { simulationSettings, trialCopy } from './debugger/runTrial'
+import { simulationSettings, trialCopy, type Readout } from './debugger/runTrial'
+import { Readings } from './debugger/Results'
 import { PsychologyDebugger } from './Debugger'
 import slow from '../../schemas/psychology/slow-warmup.json'
 import { traitKeys, emotionKeys, type PsychologyModule, type Emotions, type Traits } from './config'
@@ -188,4 +189,25 @@ test('copy to replay is local and does not include tracking, labels or disabled 
   expect(sent).not.toContain('private')
   expect(sent).not.toContain('tracking')
   expect(sent).not.toContain(pet!.id)
+})
+
+test('需求计时按原生速率和下个门槛展示，试算副本不带预测', () => {
+  const awake: Readout = {...state, needs:{rest:20}, needReadings:{
+    rest:{activity:'awake',perMinute:2,edge:'enter',threshold:70,etaMs:1_500_000,blocked:null},
+  }}
+  const view = render(<Readings state={state} config={config}/>)
+  expect(screen.getByText('需求未启用')).toBeDefined()
+  view.rerender(<Readings state={awake} config={config}/>)
+  expect(screen.getByText(/清醒 \+2 点\/分钟.*进入急需门槛 70.*预计 25 分钟/)).toBeDefined()
+  expect(trialCopy(awake)).not.toHaveProperty('needReadings')
+  const asleep: Readout = {...awake, needs:{rest:70}, urgent:['rest'], needReadings:{
+    rest:{activity:'sleep',perMinute:-5,edge:'exit',threshold:35,etaMs:420_000,blocked:null},
+  }}
+  view.rerender(<Readings state={asleep} config={config}/>)
+  expect(screen.getByText(/休息中 -5 点\/分钟.*退出急需门槛 35.*预计 7 分钟/)).toBeDefined()
+  view.rerender(<Readings state={{...asleep, needReadings:{
+    rest:{activity:'offline',perMinute:0,edge:'exit',threshold:35,etaMs:null,blocked:'daily-limit'},
+  }}} config={config}/>)
+  expect(screen.getByText(/离线 0 点\/分钟.*当前状态下无法到达.*今日恢复次数已用完/)).toBeDefined()
+  expect(screen.queryByText(/进入急需门槛/)).toBeNull()
 })

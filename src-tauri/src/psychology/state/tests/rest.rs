@@ -105,3 +105,61 @@ fn idle_fallback_and_observation_never_grant_rest_credit() {
         assert_eq!(s.need_usage.len(), usize::from(expected == 40.));
     }
 }
+
+#[test]
+fn need_projection_explains_the_next_reachable_edge_without_advancing() {
+    let m = json!({"traits":{"extraversion":100},"needs":{
+        "rest":{"initial":20,"perMinute":2,"recoveryPerMinute":5},
+        "social":{"perMinute":1,"enter":60,"dailyLimit":0},
+        "food":{"enabled":false}
+    }});
+    let mut host = Host::simulation(initial("a", &m, 1, 0), 7);
+    let read = |host: &Host, now| {
+        let s = host.projected("a", &m, now, 1, false).state.unwrap();
+        host.need_readings(&s, &m)
+    };
+    let start = read(&host, 0);
+    assert_eq!(
+        start["rest"],
+        json!({"activity":"awake","perMinute":2.,
+        "edge":"enter","threshold":70.,"etaMs":1_500_000,"blocked":null})
+    );
+    assert_eq!(start["social"]["perMinute"], 1.5);
+    assert_eq!(start["social"]["etaMs"], 2_400_000);
+    assert_eq!(start["social"]["blocked"], "daily-limit");
+    assert!(start.get("food").is_none());
+    assert!(start.get("play").is_none());
+    let urgent = read(&host, START);
+    assert_eq!(urgent["rest"]["edge"], "exit");
+    assert_eq!(urgent["rest"]["threshold"], 35.);
+    assert!(urgent["rest"]["etaMs"].is_null());
+
+    host.activity("a", START, Activity::Sleep);
+    let asleep = read(&host, START);
+    assert_eq!(
+        asleep["rest"],
+        json!({"activity":"sleep","perMinute":-5.,
+        "edge":"exit","threshold":35.,"etaMs":420_000,"blocked":null})
+    );
+    assert!(asleep["social"]["etaMs"].is_null());
+    let woke = START + 420_000;
+    host.activity("a", woke, Activity::Awake);
+    assert_eq!(read(&host, woke)["rest"]["edge"], "enter");
+    host.activity("a", woke + 1, Activity::Offline);
+    let offline = read(&host, woke + 1);
+    assert_eq!(offline["rest"]["activity"], "offline");
+    assert_eq!(offline["rest"]["perMinute"], 0.);
+    assert!(offline["rest"]["etaMs"].is_null());
+    assert_eq!(host.current("a").unwrap().at, 0);
+    assert_eq!(host.current("a").unwrap().version, 0);
+}
+
+#[test]
+fn a_short_rest_ticket_does_not_promise_an_unreachable_threshold() {
+    let (mut host, m, id, opts) = proposal("rest", "core:sleep", 4.);
+    host.ack("a", &m, 1, START, &id, "playing", &opts).unwrap();
+    let details = host.need_readings(host.current("a").unwrap(), &m);
+    assert_eq!(details["rest"]["activity"], "sleep");
+    assert_eq!(details["rest"]["perMinute"], -4.);
+    assert!(details["rest"]["etaMs"].is_null());
+}
