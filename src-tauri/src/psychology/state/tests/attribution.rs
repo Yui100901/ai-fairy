@@ -99,6 +99,37 @@ fn partial_soothe_no_cross_debit_and_expiry() {
     near(contribution(s, "p:A"), 40.);
 }
 #[test]
+fn replaying_one_soothe_in_another_window_cannot_spend_either_source_twice() {
+    let mut m = module();
+    m["appraisal"][2]["effects"][0]["delta"] = json!(-40);
+    let mut host = pair(&m, false);
+    let mut event = soothe("A", 0);
+    event.root_id = Some("stroke".into());
+    host.report(&event, &m, 1, 0, &Value::Null).unwrap();
+    let version = host.current("B").unwrap().version;
+    for target in ["A", "C"] {
+        let mut replay = event.clone();
+        replay.event_id = format!("another-window-{target}");
+        replay.subject = Some(target.into());
+        assert_eq!(
+            host.report(&replay, &m, 1, 0, &Value::Null).unwrap_err(),
+            "duplicate"
+        );
+    }
+    let mut late = soothe("C", 0);
+    late.event_id = "late".into();
+    assert_eq!(
+        host.report(&late, &m, 1, 3_000, &Value::Null).unwrap_err(),
+        "expired"
+    );
+    let state = host.current("B").unwrap();
+    assert_eq!(state.version, version);
+    near(state.emotion["fear"], 90.);
+    near(contribution(state, "p:A"), 40.);
+    near(contribution(state, "p:C"), 50.);
+}
+
+#[test]
 fn clipped_mood_uses_plateau_and_unclipped_tail_across_chunk_sizes() {
     for half_life in [15_000, 300_000] {
         let mut m = module();

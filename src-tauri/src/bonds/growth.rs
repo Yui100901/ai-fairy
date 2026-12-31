@@ -308,6 +308,34 @@ impl Book {
     }
 }
 
+// This in-memory ledger has no database connection, and cannot reach a
+// desktop Book. Both callers use the same evidence and receipt rules.
+#[derive(Default)]
+pub(crate) struct Simulation(BTreeMap<String, Progress>);
+
+impl Simulation {
+    pub(crate) fn settle(
+        &mut self,
+        clock: Clock,
+        ids: [&str; 2],
+        receipt: (i64, u64, u8),
+        event: Event,
+        policies: &[Option<Policy>; 2],
+    ) {
+        let updates = learn(&self.0, clock, ids, receipt, event, policies);
+        self.0.extend(updates);
+    }
+    pub(crate) fn view(&self, owner: &str) -> serde_json::Value {
+        let empty = Progress::default();
+        let p = self.0.get(owner).unwrap_or(&empty);
+        serde_json::json!({"day":p.day,"offsets":p.offsets,"habitCount":p.habits.len(),
+            "sessions":p.habits.iter().map(|h|h.sessions).sum::<usize>()})
+    }
+    pub(crate) fn habit(&self, owner: &str, partner: &str, at: i64) -> f64 {
+        strength(self.0.get(owner), partner, at)
+    }
+}
+
 fn strength(progress: Option<&Progress>, partner: &str, at: i64) -> f64 {
     progress
         .into_iter()
