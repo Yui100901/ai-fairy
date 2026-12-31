@@ -2,6 +2,7 @@
 //! The caller supplies trusted native geometry; no window handles, profile
 //! files, chat transcripts or audio services are available in this module.
 mod library;
+pub mod memory;
 mod play;
 mod proximity;
 mod relay;
