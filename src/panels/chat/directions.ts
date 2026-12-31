@@ -59,6 +59,7 @@ export function replyStream(size: number, voice: boolean, play: (slot: number) =
   const cues: Array<[number, number]> = []
   let sequence = 0
   let length = 0
+  let displayed = 0
   let next = 0
   let started = false
   let closed = false
@@ -83,11 +84,19 @@ export function replyStream(size: number, voice: boolean, play: (slot: number) =
         Number.isSafeInteger(slot) && slot >= 0 && slot < size) cues.push([at, slot])
     }
     length += text.length
+    // An anchor-only packet may refer to the last committed character.
+    // It won't cause a text render, and must never advance past that commit.
+    if (!voice && displayed && !text) advance(displayed)
     return text
   }
   return {
     append, finish,
-    visible(offset: number) { if (!voice) advance(offset) },
+    get sequence() { return sequence },
+    visible(offset: number) {
+      if (voice || !Number.isSafeInteger(offset) || offset <= 0 || offset > length) return
+      displayed = offset
+      advance(offset)
+    },
     speech: voice ? {
       start() {
         if (started || closed) return

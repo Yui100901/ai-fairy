@@ -479,3 +479,216 @@ fn phase_evidence_follows_the_active_lease_and_only_its_actual_outcome() {
     sessions.invalidate("codex");
     assert!(claim(&third.request_id, "chat.ended").is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn dense_stream_reduces_ipc_without_losing_the_first_or_last_byte() {
+    let sessions = Sessions::default();
+    let (driver, tx, _) = fake();
+    for _ in 0..1000 {
+        tx.send(Event::Text("a".into())).unwrap();
+    }
+    tx.send(Event::Done).unwrap();
+    let mut out = vec![];
+    sessions
+        .run_prepared(
+            request("dense"),
+            "q".into(),
+            async { Ok(driver) },
+            |_| true,
+            |frames| {
+                out.push(frames);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, vec![vec![String::from("a")], vec!["a".repeat(999)]]);
+    let json_bytes: usize = out
+        .iter()
+        .map(|v| serde_json::to_vec(v).unwrap().len())
+        .sum();
+    assert_eq!(json_bytes, 1008);
+    assert_eq!(sessions.lock()["codex"].history[0].answer, "a".repeat(1000));
+}
+
+#[tokio::test(start_paused = true)]
+async fn pending_read_flushes_after_16ms_without_extending_silence() {
+    let s = Sessions::default();
+    let (driver, tx, trace) = fake();
+    for part in ["首", "字", "🌙"] {
+        tx.send(Event::Text(part.into())).unwrap();
+    }
+    let start = tokio::time::Instant::now();
+    let mut out = vec![];
+    let result = s
+        .run_prepared(
+            request("timer"),
+            "q".into(),
+            async { Ok(driver) },
+            |_| true,
+            |frames| {
+                out.push((start.elapsed(), frames.concat()));
+                Ok(())
+            },
+        )
+        .await;
+    assert_eq!(result, Err(Fault::Timeout));
+    assert_eq!(start.elapsed(), SILENCE);
+    assert_eq!(
+        out,
+        vec![
+            (Duration::ZERO, "首".into()),
+            (Duration::from_millis(16), "字🌙".into())
+        ]
+    );
+    assert!(trace.closed.load(Ordering::SeqCst) && !s.busy("codex"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn staged_batches_preserve_independent_envelopes_and_text_only_history() {
+    let s = Sessions::default();
+    let (driver, tx, _) = fake();
+    let mut frames = vec![];
+    for (i, (text, anchors)) in [
+        ("", vec![[0, 0]]),
+        ("🌙", vec![]),
+        ("", vec![[2, 1]]),
+        ("好", vec![]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let frame = serde_json::json!({"text": text, "seq": i+1, "anchors": anchors}).to_string();
+        frames.push(frame.clone());
+        tx.send(Event::Staged {
+            text: text.into(),
+            frame,
+        })
+        .unwrap();
+    }
+    tx.send(Event::Done).unwrap();
+    let mut out = vec![];
+    s.run_prepared(
+        request("stage"),
+        "q".into(),
+        async { Ok(driver) },
+        |_| true,
+        |batch| {
+            out.push(batch);
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        out,
+        vec![
+            frames[..1].to_vec(),
+            frames[1..2].to_vec(),
+            frames[2..].to_vec()
+        ]
+    );
+    assert_eq!(s.lock()["codex"].history[0].answer, "🌙好");
+}
+
+#[tokio::test(start_paused = true)]
+async fn byte_threshold_large_frame_and_ordinary_failure_keep_order_without_history_commit() {
+    let s = Sessions::default();
+    let (driver, tx, _) = fake();
+    for n in [1, 8191, 1, 2, 8193, 3] {
+        tx.send(Event::Text("b".repeat(n))).unwrap();
+    }
+    drop(tx);
+    let mut sizes = vec![];
+    let result = s
+        .run_prepared(
+            request("bytes"),
+            "q".into(),
+            async { Ok(driver) },
+            |_| true,
+            |frames| {
+                sizes.push(frames.concat().len());
+                Ok(())
+            },
+        )
+        .await;
+    assert_eq!(sizes, [1, 8192, 2, 8193, 3]);
+    assert_eq!(result, Err(Fault::Disconnected));
+    assert!(s.lock()["codex"].history.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_discards_pending_batch_and_a_failed_channel_never_commits() {
+    let s = Sessions::default();
+    let (driver, tx, _) = fake();
+    tx.send(Event::Text("first".into())).unwrap();
+    tx.send(Event::Text("pending".into())).unwrap();
+    let mut out = vec![];
+    let run = s.run_prepared(
+        request("cancel"),
+        "q".into(),
+        async { Ok(driver) },
+        |_| true,
+        |frames| {
+            out.push(frames.concat());
+            Ok(())
+        },
+    );
+    let (result, ()) = tokio::join!(run, async {
+        tokio::time::sleep(Duration::from_millis(8)).await;
+        s.cancel(&request("cancel"));
+    });
+    assert_eq!(result, Err(Fault::Cancelled));
+    assert_eq!(out, ["first"]);
+    let (driver, tx, trace) = fake();
+    tx.send(Event::Text("first".into())).unwrap();
+    tx.send(Event::Text("tail".into())).unwrap();
+    tx.send(Event::Done).unwrap();
+    let result = s
+        .run_prepared(
+            request("disconnect"),
+            "q".into(),
+            async { Ok(driver) },
+            |_| true,
+            |frames| {
+                if frames[0] == "tail" {
+                    Err(Fault::Disconnected)
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .await;
+    assert_eq!(result, Err(Fault::Disconnected));
+    assert!(trace.interrupted.load(Ordering::SeqCst));
+    assert!(s.lock()["codex"].history.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn large_unicode_frame_is_indivisible_and_total_bound_is_in_bytes() {
+    let s = Sessions::default();
+    for over in [false, true] {
+        let (driver, tx, _) = fake();
+        tx.send(Event::Text("🌙".repeat(65536))).unwrap();
+        if over {
+            tx.send(Event::Text("x".into())).unwrap();
+        }
+        tx.send(Event::Done).unwrap();
+        let mut sizes = vec![];
+        let result = s
+            .run_prepared(
+                request(if over { "over" } else { "exact" }),
+                "q".into(),
+                async { Ok(driver) },
+                |_| true,
+                |frames| {
+                    sizes.push(frames[0].len());
+                    Ok(())
+                },
+            )
+            .await;
+        assert_eq!(sizes, [256 * 1024]);
+        assert_eq!(result, if over { Err(Fault::Invalid) } else { Ok(()) });
+    }
+    assert_eq!(s.lock()["codex"].history.len(), 1);
+}

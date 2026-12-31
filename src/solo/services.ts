@@ -1,16 +1,19 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useMemo, useState } from 'react'
 import type { ChatApi } from '../panels/chat/api'
+import { cancelDelivery, sendChat } from '../panels/chat/bridge'
 import type { Profile, Snapshot } from '../profiles/model'
 import { ttsApi } from '../voice/ttsApi'
 import { profile, type Info } from './host'
 
 const networkTts = { ...ttsApi, requireExplicitLineTts: true }
 export const chat: ChatApi = {
-  send: ({ previewId, omitMemory, ...request }, text, receive) =>
-    invoke('send_chat', { request, text, stream: new Channel<string>(receive), previewId, omitMemory }),
-  cancel: request => invoke('cancel_chat', { request }),
+  send: sendChat,
+  cancel: request => {
+    cancelDelivery(request.requestId)
+    return invoke('cancel_chat', { request })
+  },
   reset: target => invoke('reset_chat', { target }),
 }
 

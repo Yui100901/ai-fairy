@@ -13,6 +13,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { ChatApi } from './panels/chat/api'
+import { cancelDelivery, sendChat } from './panels/chat/bridge'
 import { quota } from './adapters/quota'
 import type { QuotaApi } from './quota/api'
 import { isPetId, type PetId, type Builtin } from './preview/model'
@@ -143,12 +144,11 @@ export const desktop: Desktop | undefined = isTauri() ? {
   }),
   openOfficial: runtime => invoke('open_official_app', { runtime }),
   chat: {
-    send: (request, text, onDelta) => {
-      const stream = new Channel<string>(onDelta)
-      const { previewId, omitMemory, ...owned } = request
-      return invoke('send_chat', { request: owned, text, stream, previewId, omitMemory })
+    send: sendChat,
+    cancel: request => {
+      cancelDelivery(request.requestId)
+      return invoke('cancel_chat', { request })
     },
-    cancel: request => invoke('cancel_chat', { request }),
     reset: target => invoke('reset_chat', { target }),
   },
   quota,
