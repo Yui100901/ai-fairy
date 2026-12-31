@@ -28,6 +28,10 @@ pub struct Plan {
     #[serde(skip_serializing_if = "Option::is_none")]
     preferred: Option<super::avatar::Preferred>,
     regions: Vec<Region>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hotspots: Vec<super::hotspots::Hotspot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    layers: Option<super::layers::Rig<u16>>,
     pub(super) poster_available: bool,
     pub(super) idle_still_id: Option<u16>,
     pub(super) candidates: Vec<Candidate>,
@@ -149,6 +153,12 @@ impl Info {
             model_binding: None,
             preferred: self.preferred,
             regions: self.regions.clone(),
+            layers: self.layers.clone(),
+            hotspots: if name == requested {
+                self.hotspots.clone()
+            } else {
+                Vec::new()
+            },
             poster_available: self.poster.is_some(),
             idle_still_id: self.idle_still(),
             candidates,

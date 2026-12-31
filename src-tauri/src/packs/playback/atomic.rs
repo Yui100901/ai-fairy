@@ -265,6 +265,10 @@ impl Info {
                 }
             }
             if !plan.candidates.is_empty() {
+                // User remapping can change the picture even on an exact action.
+                if selected.is_some() || id != request {
+                    plan.hotspots.clear();
+                }
                 plan.resolved_action = id;
                 if !reason.is_empty() {
                     plan.reason = Some(format!(

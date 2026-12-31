@@ -9,8 +9,10 @@ pub(crate) mod catalog;
 mod decode;
 mod duet;
 mod export;
+pub(crate) mod hotspots;
 mod importers;
 pub(crate) mod interaction_kit;
+mod layers;
 pub mod lines;
 mod model;
 mod normalize;
@@ -135,6 +137,12 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
     map.serialize_entry("hasPoster", &info.poster.is_some())?;
     map.serialize_entry("warnings", &info.warnings)?;
     map.serialize_entry("regions", &info.regions)?;
+    if !info.hotspots.is_empty() {
+        map.serialize_entry("hotspots", &info.hotspots)?;
+    }
+    if let Some(rig) = &info.layers {
+        map.serialize_entry("layers", rig)?;
+    }
     map.serialize_entry("bytes", &info.bytes)?;
     map.end()
 }

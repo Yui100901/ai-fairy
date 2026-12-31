@@ -6,7 +6,8 @@ import type { ModelSample, ModelTake, PlaybackSettings } from './model3d'
 import type { Builtin, PetId } from '../preview/model'
 import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
 import { canvasFrame, type RenderFrame } from './frame'
-import type { Candidate, Plan } from './pack'
+import { createLiftRenderer } from './liftRenderer'
+import type { Candidate, LiftInput, Plan } from './pack'
 
 // A live renderer and an offscreen rehearsal must agree on the visible
 // rectangle. The transparent edges stay in the mask, outside that rectangle.
@@ -40,6 +41,7 @@ export interface VisualInput {
   pose: Pose
   action?: string
   gaze?: Gaze
+  lift?: LiftInput
   packId?: string | null
   revision?: string | number
   plan?: Plan
@@ -141,7 +143,11 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
   let disposed = false
   let listening = false
 
-  function stop() {
+  const lifting = createLiftRenderer(canvas, frame => events.frame(frame, false))
+  const lift = () => input?.purpose === 'desktop' && !view?.reduced ? input.lift : undefined
+
+  function stop(keepRound = false) {
+    lifting.invalidate(keepRound)
     const previous = active
     active = undefined
     previous?.abort.abort()
@@ -213,7 +219,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         publish(draw, force = false) {
           if (!current()) return
           try {
-            const frame = draw()
+            const frame = lifting.commit(draw(), lift(), packId ?? undefined)
             if (kind === 'builtin' && action?.startsWith('interaction:')) {
               frame.interaction = { request: action, selected: pose, media: '内置形象', reason: '没有可显示的角色素材' }
             }
@@ -233,8 +239,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     } catch { fail('无法启动形象。') }
   }
 
-  function refresh() {
-    stop()
+  function refresh(keepRound = false) {
+    stop(keepRound)
     if (input && visible && !paused && !disposed) {
       events.notice?.('')
       start(input.packId ? 'pack' : 'builtin')
@@ -276,6 +282,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       view = viewport
       // Pointer updates cannot change the action, reset a clock or reload a pack.
       if (!changed) {
+        lifting.update(lift(), next.packId ?? undefined)
         if (gazeChanged && !view.reduced) active?.player?.gazeChanged?.()
         return
       }
@@ -289,7 +296,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           history: resourceChanged || next.demoRoll !== undefined ? new Map() : selection.history,
           modelFailure: selection.modelFailure }
       }
-      refresh()
+      refresh(!resourceChanged && !modeChanged && !!lift())
     },
     visible(value: boolean) {
       if (disposed || visible === value) return

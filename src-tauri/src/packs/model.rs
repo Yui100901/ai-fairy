@@ -60,6 +60,14 @@ pub(super) struct Info {
     pub bytes: u64,
     pub warnings: Vec<String>,
     pub regions: Vec<Region>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hotspots: Vec<super::hotspots::Hotspot>,
+    #[serde(
+        default,
+        deserialize_with = "super::hotspots::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub layers: Option<super::layers::Rig<u16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<super::avatar::install::Installed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,6 +237,11 @@ impl Info {
         if let Some(custom) = &self.action_pack {
             custom.validate(&self.assets, self.model.as_ref())?;
             used.extend(custom.assets.values().copied());
+        }
+        self.validate_hotspots()?;
+        self.validate_layers()?;
+        if let Some(rig) = &self.layers {
+            used.extend(rig.keys().copied());
         }
         if used.len() != self.assets.len() {
             return Err(BROKEN.into());

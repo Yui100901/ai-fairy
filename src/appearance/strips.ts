@@ -22,7 +22,7 @@ export async function readStrip(packId: string, asset: Candidate, index: number,
 // Buffer only the active strip and the next one. A late decode owns its own
 // bitmap until it can hand it over to the current player or close it.
 export function playStrips(packId: string, asset: Candidate,
-  paint: (bitmap: ImageBitmap, frames: number, frame: number) => void,
+  paint: (bitmap: ImageBitmap, frames: number, frame: number, absolute: number) => void,
   fallback: () => void, track?: Track, finished?: () => void, demo?: DemoTime) {
   const { frameCount, fps, perStrip } = asset
   const count = Math.ceil(frameCount / perStrip)
@@ -75,7 +75,8 @@ export function playStrips(packId: string, asset: Candidate,
         }
       }
       if (!current) throw new Error()
-      paint(current.bitmap, current.frames, local++)
+      paint(current.bitmap, current.frames, local, index * perStrip + local)
+      local++
       if (disposed) return
       deadline = Math.max(performance.now() + 1, deadline + interval)
       timer = window.setTimeout(tick, Math.max(0, deadline - performance.now()))
@@ -110,7 +111,7 @@ export function playStrips(packId: string, asset: Candidate,
     return () => {
       if (!disposed && current && requested === index) {
         try {
-          paint(current.bitmap, current.frames, frame % perStrip)
+          paint(current.bitmap, current.frames, frame % perStrip, frame)
           last = frame
         } catch { unavailable() }
       }

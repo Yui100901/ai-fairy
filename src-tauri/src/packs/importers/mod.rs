@@ -115,6 +115,11 @@ fn validate(mut pack: PackSpec) -> Result<PackSpec, String> {
             used.insert(key);
         }
     }
+    if let Some(rig) = &pack.layers {
+        rig.map(|key| matches!(pack.assets.get(key), Some(Source::Image { .. })).then_some(()))
+            .map_err(|reason| format!("{module}.{reason}"))?;
+        used.extend(rig.keys().cloned());
+    }
     let unused = pack.assets.len() - used.len();
     if unused > 0 {
         pack.assets.retain(|id, _| used.contains(id));

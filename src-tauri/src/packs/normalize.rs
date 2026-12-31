@@ -195,7 +195,12 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
     let bound = action_pack.as_ref().map(|p| p.keys()).unwrap_or_default();
     // The extra pool is never part of the legacy action map. It shares the
     // same frame limits, deduplication and aggregate source/storage budgets.
-    let extra = (!bound.is_empty()).then(|| (None, bound.into_iter().collect::<Vec<_>>()));
+    let mut all = bound.clone();
+    let mut local = BTreeMap::new();
+    if let Some(rig) = &spec.layers {
+        all.extend(rig.keys().cloned());
+    }
+    let extra = (!all.is_empty()).then(|| (None, all.into_iter().collect::<Vec<_>>()));
     let normal = idle
         .into_iter()
         .chain(ordered)
@@ -228,7 +233,8 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
                 id
             };
             if action.is_none() {
-                if let Some(custom) = &mut action_pack {
+                local.insert(name.clone(), id);
+                if let Some(custom) = action_pack.as_mut().filter(|_| bound.contains(&name)) {
                     custom.assets.insert(name, id);
                 }
             }
@@ -255,7 +261,7 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
     if let Some(custom) = &action_pack {
         custom.validate(&assets, model.as_ref())?;
     }
-    Ok(Info {
+    let info = Info {
         action_pack,
         lines,
         schema_version: 2,
@@ -271,10 +277,20 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         bytes: output.bytes,
         warnings,
         regions: spec.regions,
+        hotspots: spec.hotspots,
+        layers: spec
+            .layers
+            .map(|rig| rig.map(|key| local.get(key).copied()))
+            .transpose()?,
         poster,
         assets,
         actions,
-    })
+    };
+    info.validate_hotspots()
+        .map_err(|reason| format!("{module}.{reason}"))?;
+    info.validate_layers()
+        .map_err(|reason| format!("{module}.{reason}"))?;
+    Ok(info)
 }
 
 #[cfg(test)]
