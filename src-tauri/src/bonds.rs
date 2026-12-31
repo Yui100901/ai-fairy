@@ -1,5 +1,7 @@
 //! Local, bounded pair history. Only the native coordinator confirms a segment.
 //! No names, model data, window coordinates or conversation text are stored.
+mod attitude;
+pub use attitude::{Attitude, Experience, Policy};
 use rusqlite::{params, Connection, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +24,7 @@ pub enum Event {
     Retreat,
     Counter,
     Tease,
+    Comfort,
 }
 
 impl Event {
@@ -45,6 +48,8 @@ pub struct Keepsake {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bond {
+    #[serde(default, skip_serializing_if = "no_directions")]
+    directions: [Option<attitude::Record>; 2],
     pub score: u8,
     pub paused: bool,
     pub recent: Vec<Event>,
@@ -63,6 +68,10 @@ pub struct Bond {
     story_watermark: (i64, u64, u8),
 }
 
+fn no_directions(pair: &[Option<attitude::Record>; 2]) -> bool {
+    pair.iter().all(Option::is_none)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Clock {
     pub seconds: i64,
@@ -74,6 +83,8 @@ pub struct Book {
     db: Connection,
     launch: i64,
     pairs: BTreeMap<Key, Bond>,
+    // A late callback from this launch cannot undo a clear. Never persisted.
+    cleared: BTreeMap<Key, [(i64, u64, u8); 2]>,
 }
 
 fn key(a: &str, b: &str) -> Key {
@@ -106,7 +117,16 @@ impl Book {
                 pairs.insert((row.get(0)?, row.get(1)?), bond);
             }
         }
-        Ok(Self { db, launch, pairs })
+        Ok(Self {
+            db,
+            launch,
+            pairs,
+            cleared: BTreeMap::new(),
+        })
+    }
+
+    pub fn launch(&self) -> i64 {
+        self.launch
     }
 
     pub fn clock(&self) -> Result<Clock> {
@@ -130,12 +150,14 @@ impl Book {
     }
 
     fn store(&mut self, k: Key, bond: Bond) -> Result<()> {
-        // A single SQLite statement commits the receipt, budget and score together.
+        // Commit both directions with the pair receipt before replacing the cache.
+        let tx = self.db.transaction()?;
         let data = serde_json::to_string(&bond).map_err(|_| rusqlite::Error::InvalidQuery)?;
-        self.db.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO friends VALUES (?1,?2,?3)",
             params![k.0, k.1, data],
         )?;
+        tx.commit()?;
         self.pairs.insert(k, bond);
         Ok(())
     }
@@ -148,9 +170,14 @@ impl Book {
 
     pub fn forget(&mut self, a: &str, b: &str) -> Result<()> {
         let k = key(a, b);
-        self.db
-            .execute("DELETE FROM friends WHERE a=?1 AND b=?2", params![k.0, k.1])?;
-        self.pairs.remove(&k);
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM friends WHERE a=?1 AND b=?2", params![k.0, k.1])?;
+        tx.commit()?;
+        if let Some(pair) = self.pairs.remove(&k) {
+            let watermarks = self.cleared.entry(k).or_default();
+            watermarks[0] = watermarks[0].max(pair.watermark);
+            watermarks[1] = watermarks[1].max(pair.story_watermark);
+        }
         Ok(())
     }
 
@@ -163,6 +190,7 @@ impl Book {
         }
         tx.commit()?;
         self.pairs.retain(|k, _| keep(k));
+        self.cleared.retain(|k, _| keep(k));
         Ok(())
     }
 
@@ -174,6 +202,32 @@ impl Book {
         segment: u8,
         event: Event,
     ) -> Result<bool> {
+        self.complete_with(clock, ids, scene, segment, event, [None, None])
+    }
+
+    pub fn complete_with(
+        &mut self,
+        clock: Clock,
+        ids: [&str; 2],
+        scene: u64,
+        segment: u8,
+        event: Event,
+        policies: [Option<Policy>; 2],
+    ) -> Result<bool> {
+        self.complete_episode(clock, ids, (scene, segment), event, policies, scene)
+    }
+
+    /// A continuation has its own deduplication watermark, but the same
+    /// originating cue as the previous encounter in the experience history.
+    pub fn complete_episode(
+        &mut self,
+        clock: Clock,
+        ids: [&str; 2],
+        (scene, segment): (u64, u8),
+        event: Event,
+        policies: [Option<Policy>; 2],
+        root: u64,
+    ) -> Result<bool> {
         let [a, b] = ids;
         let mut pair = self.get(a, b).cloned().unwrap_or_default();
         let receipt = (self.launch, scene, segment);
@@ -182,7 +236,14 @@ impl Book {
         } else {
             &mut pair.watermark
         };
-        if a == b || pair.paused || receipt <= *watermark {
+        if a == b
+            || pair.paused
+            || receipt <= *watermark
+            || self
+                .cleared
+                .get(&key(a, b))
+                .is_some_and(|v| receipt <= v[usize::from(event == Event::Story)])
+        {
             return Ok(false);
         }
         *watermark = receipt;
@@ -223,6 +284,7 @@ impl Book {
                 },
             );
         }
+        pair.update_attitudes(clock, ids, (self.launch, root, segment), event, policies);
         pair.recent.insert(0, event);
         pair.recent.truncate(5);
         self.store(key(a, b), pair)?;
