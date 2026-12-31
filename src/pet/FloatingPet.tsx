@@ -180,8 +180,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const blockLines = story.active || hidden || !!custom || menu || !!cue || !!live || recording || muted
   const stage = flight.frame?.phase ? { stage: flight.frame.phase, round: flight.frame.round }
     : lift.pose && !flight.landing ? { stage: lift.pose.phase, round: lift.pose.round } : activity.sleepEvent
-  const { cue: line, gesture, detail } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
-    kind === 'chat' || kind === 'body' || kind === 'sleep', stage, blockLines)
+  const awake = free && kind === 'sleep' ? activity.plays.map(p => p.kind === 'idle' ? '1' : '0').join('') : undefined
+  const { cue: line, gesture, detail, paint: linePaint } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
+    kind === 'chat' || kind === 'body' || kind === 'sleep', stage, blockLines, awake)
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   // Only the workbench performs queries. Pinning and hovering change the
   // presentation of the same two authorized, expiring summaries.
@@ -223,7 +224,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
   usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
   const wave = !mapped && motionAllowed && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
-  useRandomActivity(members.length, free, story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved || !!life.support, activity.play)
+  useRandomActivity(members.length, free, !!host?.solo || story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved || !!life.support, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   useLayoutEffect(() => {
@@ -301,7 +302,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         round: lift.pose.round, sourceId: mapped ? 'builtin' : undefined, lift: lift.pose }
     }
     if (line && !lift.pose && !line.textOnly && (!free || line.member === index)) {
-      return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
+      return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round, paint: line.confirm ? linePaint : undefined }
     }
     if (cue?.frame) return { size, pose: actionPose(cue.frame.action), action: cue.frame.action,
       sourceId: cue.frame.sourceId, still: life.reduced || cue.frame.still || cue.frame.paused,
@@ -718,6 +719,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               <span aria-hidden="true" className="fairy-keyboard" />}
             {!menu && cue?.frame?.toy && !cue.frame.still && !cue.frame.paused && !life.reduced &&
               <i key={cue.round} aria-hidden="true" className={'fairy-toy fairy-' + cue.frame.toy} />}
+            {!menu && line?.shortcut && !life.reduced && plays[index]!.kind === 'idle' && (!free || line.member === index) &&
+              <i key={line.round} aria-hidden="true" className={'fairy-toy fairy-' + line.shortcut} />}
             {!menu && toy?.prop && (!free || toy.member === index) &&
               <i key={String(toy.round) + '/' + toy.prop.at} aria-hidden="true"
                 style={{ animationDuration: toy.prop.duration + 'ms', animationIterationCount: 1 }}

@@ -212,6 +212,16 @@
     ],
     "output": "单轮初始计划、阶段增量和终态回执"
   },
+  "solo_scene": {
+    "bounds": "仅当前独立精灵",
+    "caller": "独立版精灵窗口",
+    "cancel": "过期或回执取消",
+    "client": "src/solo/scene.ts",
+    "input": [
+      "request"
+    ],
+    "output": "基础场景、票据及结果"
+  },
   "unwatch_metrics": {
     "bounds": "单个订阅编号",
     "caller": "原订阅窗口",

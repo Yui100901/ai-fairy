@@ -9,7 +9,6 @@ import { ActionPicker } from '../src/solo/ActionPicker'
 import { profile, type Info } from '../src/solo/host'
 import { readSolo } from '../src/solo/manifest'
 import type { Selection } from '../src/solo/export'
-import { forScene } from '../src/runtime/rules'
 
 afterEach(cleanup)
 const snack: CatalogItem = {
@@ -43,12 +42,15 @@ it('shares the recipient catalog across shortcuts, idle rules and lines with no 
       event: 'pet.idle', actionId: 'picnic:snack', enabled: true, order: 0, weight: 1, priority: 0,
       cooldownMs: 0, afterMs: 0, allowFallback: false }],
   }
-  const { shortcut, rules, lineAction } = bindActions(pet, catalog)
+  const { shortcut, resolveRule, lineAction } = bindActions(pet, catalog)
   expect(await shortcut('cafe/picnic:snack', 1)).toBe(snack)
   await expect(shortcut('cafe/core:happy', 1)).rejects.toThrow()
   await expect(shortcut('cafe/picnic:snack', 2)).rejects.toThrow()
-  expect(forScene(rules, 'idle')).toHaveLength(1)
-  const sequence = await rules?.resolve(catalog.candidates[0]!)
+  const rule = catalog.candidates[0]!
+  const choice = { variant: rule, target: rule }
+  expect(await resolveRule(choice, 2)).toBeUndefined()
+  expect(await resolveRule({ ...choice, target: happy }, 1)).toBeUndefined()
+  const sequence = await resolveRule(choice, 1)
   expect(sequence?.beats.filter(b => b.message)).toEqual([{ action: 'core:happy', at: 0, message: '来一口',
     prop: { kind: 'cookie', at: 0, duration: 500 } }])
   expect((await lineAction(pet, 'cafe/core:happy'))?.actionId).toBe('core:happy')
