@@ -72,6 +72,15 @@ impl Login {
     }
 }
 impl<T: Registration> Login<T> {
+    pub(super) fn unregister(&self) -> Result<(), String> {
+        if self.registration.enabled()? {
+            self.registration.set(false)?;
+            if self.registration.enabled()? {
+                return Err(REGISTRATION.into());
+            }
+        }
+        Ok(())
+    }
     pub(super) fn status(&self) -> Status {
         let saved = match self.mark.symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Status::Off,
@@ -132,6 +141,21 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn unregister_is_idempotent_even_after_moving_and_does_not_need_an_active_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Login {
+            registration: Fake::default(),
+            mark: dir.path().join("login-location"),
+            current: "a".repeat(64),
+        };
+        slot.set(true, false).unwrap();
+        slot.unregister().unwrap();
+        slot.unregister().unwrap();
+        assert_eq!(slot.status(), Status::Off);
+        assert_eq!(slot.registration.changes.get(), 2);
+    }
+
     #[test]
     fn solo_login_never_registers_implicitly_and_requires_explicit_repair() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 // Separate binary and IPC allowlist. No house startup, profile discovery,
 // protocol handlers, authoring interfaces or login plugins run here.
+mod cleanup;
 #[path = "../desktop/edge.rs"]
 mod edge;
 #[path = "../desktop/input.rs"]
@@ -105,7 +106,10 @@ fn solo_status(window: WebviewWindow) -> Result<platform::Status> {
 
 #[tauri::command]
 async fn solo_action(window: WebviewWindow, action: Action) -> Result {
-    let state = window.state::<Host>();
+    if action == Action::Quit && window.try_state::<Host>().is_none() {
+        return cleanup::quit(&window);
+    }
+    let state = window.try_state::<Host>().ok_or(DENIED)?;
     let _guard = state.changes.lock().await;
     owner(&window)?.allow(action)?;
     windows::action(window.app_handle(), action)
@@ -113,7 +117,7 @@ async fn solo_action(window: WebviewWindow, action: Action) -> Result {
 
 #[tauri::command]
 async fn solo_change(window: WebviewWindow, change: Change) -> Result {
-    let state = window.state::<Host>();
+    let state = window.try_state::<Host>().ok_or(DENIED)?;
     let _guard = state.changes.lock().await;
     owner(&window)?.require(Role::Settings)?;
     windows::change(window.app_handle(), change)
@@ -130,7 +134,7 @@ async fn solo_edge(
     window: WebviewWindow,
     request: edge::Request,
 ) -> std::result::Result<edge::Reply, String> {
-    let state = window.state::<Host>();
+    let state = window.try_state::<Host>().ok_or(DENIED)?;
     let _guard = state.changes.lock().await;
     owner(&window)?.require(Role::Pet)?;
     edge::apply(&window, request, &[])
@@ -147,7 +151,7 @@ async fn solo_members(
     window: WebviewWindow,
     drag: Option<members::Drag>,
 ) -> std::result::Result<members::Projection, String> {
-    let host = window.state::<Host>();
+    let host = window.try_state::<Host>().ok_or(DENIED)?;
     let _guard = host.changes.lock().await;
     owner(&window)?.require(Role::Pet)?;
     let scales = host.session().scales();
@@ -186,6 +190,9 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
         app.exit(0);
         return Ok(());
     };
+    if instance.cleanup_requested().map_err(|_| session::STORAGE)? {
+        return cleanup::review(app, instance, bundle.manifest);
+    }
     let media = Content::open(
         &bundle,
         &instance.cache_dir().map_err(|_| session::STORAGE)?,
@@ -281,6 +288,9 @@ fn embedded() -> Result<(Bundle, Scope)> {
 fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .invoke_handler(links::handler(services::handler(tauri::generate_handler![
+            cleanup::solo_request_cleanup,
+            cleanup::solo_cleanup_review,
+            cleanup::solo_finish_cleanup,
             solo_info,
             solo_status,
             solo_action,
@@ -301,10 +311,18 @@ fn builder() -> tauri::Builder<tauri::Wry> {
         ])))
         .on_window_event(|w, event| {
             let app = w.app_handle();
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if cleanup::running(app) {
+                    api.prevent_close();
+                }
+            }
             if !matches!(event, WindowEvent::Destroyed) {
                 return;
             }
             let Some(host) = app.try_state::<Host>() else {
+                if w.label() == PANEL {
+                    app.exit(0);
+                }
                 return;
             };
             if w.label() == PANEL {
@@ -402,6 +420,7 @@ fn main() {
                 });
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                cleanup::close(app);
                 links::close(app);
                 services::close(app, true);
                 if let Some(host) = app.try_state::<Host>() {

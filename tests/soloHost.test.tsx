@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { Companion } from '../src/solo/Companion'
 import { Settings } from '../src/solo/Settings'
+import { Cleanup } from '../src/solo/Cleanup'
 import { profile, soloHost, type Info } from '../src/solo/host'
 import { readSolo } from '../src/solo/manifest'
 
@@ -164,4 +165,52 @@ it('provides a visible recovery route without a tray and keeps author attributio
   expect(invoke).not.toHaveBeenCalledWith('solo_change', { change: { restore: 'defaults' } })
   await act(async () => { fireEvent.click(screen.getByText('确认恢复本只默认值')) })
   expect(invoke).toHaveBeenCalledWith('solo_change', { change: { restore: 'defaults' } })
+})
+
+it('requests a separate scope-bound confirmation without clearing or resetting anything', async () => {
+  const state = fixture()
+  localStorage.setItem(dockKey, customDock)
+  render(<Settings state={state} />)
+  expect(screen.getByText(/另行导出的精灵和小屋/)).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByText('退出并前往清除确认')) })
+  expect(invoke).toHaveBeenCalledWith('solo_request_cleanup', { confirmed: state.key })
+  expect(invoke).not.toHaveBeenCalledWith('solo_finish_cleanup', expect.anything())
+  expect(invoke).not.toHaveBeenCalledWith('solo_change', expect.anything())
+  expect(localStorage.getItem(dockKey)).toBe(customDock)
+})
+
+it('canceling the separate confirmation leaves the current and other releases untouched', async () => {
+  const state = fixture()
+  localStorage.setItem(dockKey, customDock)
+  render(<Cleanup review={{ ...state.manifest, key: state.key, petId: profile(state).id, name: state.manifest.pet.name }} />)
+  expect(screen.getByText(/本机标识 aaaaaaaaaaaa/)).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByText('取消并退出')) })
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('solo_finish_cleanup', { confirmed: state.key, erase: false })
+  expect(localStorage.getItem(dockKey)).toBe(customDock)
+})
+
+it('cleans only the confirmed scope, reports a partial failure and prevents duplicate submission', async () => {
+  const state = fixture()
+  const calendar = 'ai-fairy:calendar:v1:' + state.key
+  const preserve = [dockKey + '-other', calendar + '-other', 'ai-fairy:calendar:v1:house']
+  for (const key of [dockKey, calendar, ...preserve]) localStorage.setItem(key, 'fixture')
+  render(<Cleanup review={{ ...state.manifest, key: state.key, petId: profile(state).id, name: state.manifest.pet.name }} />)
+  expect(screen.getByText(/同一成品的所有副本/)).toBeTruthy()
+  expect(invoke).not.toHaveBeenCalled()
+  vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(() => { throw Error() })
+  await act(async () => { fireEvent.click(screen.getByText('确认清除本只私人资料')) })
+  expect(screen.getByRole('alert').textContent).toContain('重试')
+  expect(invoke).not.toHaveBeenCalled()
+  invoke.mockRejectedValueOnce('本只资料未全部清除')
+  await act(async () => { fireEvent.click(screen.getByText('重试清除')) })
+  expect(screen.getByRole('alert').textContent).toContain('未全部清除')
+  expect(screen.getByText('稍后重试')).toBeTruthy()
+  expect(localStorage.getItem(dockKey)).toBeNull()
+  expect(localStorage.getItem(calendar)).toBeNull()
+  for (const key of preserve) expect(localStorage.getItem(key)).toBe('fixture')
+  const retry = screen.getByText('重试清除')
+  await act(async () => { fireEvent.click(retry); fireEvent.click(retry) })
+  expect(invoke).toHaveBeenCalledTimes(2)
+  expect(invoke).toHaveBeenLastCalledWith('solo_finish_cleanup', { confirmed: state.key, erase: true })
+  expect(screen.queryByRole('alert')).toBeNull()
 })

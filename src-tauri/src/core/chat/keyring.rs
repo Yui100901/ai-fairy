@@ -29,10 +29,14 @@ pub(super) fn valid_secret(s: &str) -> bool {
 
 impl Keyring {
     #[cfg(any(feature = "solo-host", test))]
-    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope) -> Self {
+    pub(crate) fn cleanup_account(s: &Service, key: &str) -> String {
+        account(s, key)
+    }
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope, dir: &std::path::Path) -> Self {
         Self(
             Mutex::default(),
-            crate::credentials::Partition::new(scope, ai_fairy::solo::scope::Domain::Chat),
+            crate::credentials::Partition::tracked(scope, ai_fairy::solo::scope::Domain::Chat, dir),
         )
     }
 
@@ -51,7 +55,7 @@ impl Keyring {
                 .lock()
                 .map_err(|_| UNAVAILABLE)?
                 .insert(id, secret.into());
-        } else if !credentials::put("chat", &id, secret) {
+        } else if !self.1.store("chat", &id, secret) {
             return Err(UNAVAILABLE.into());
         }
         Ok(key)
@@ -86,7 +90,7 @@ impl Keyring {
                 map.remove(&id);
             }
         } else {
-            credentials::remove("chat", &id);
+            self.1.retire("chat", &id);
         }
     }
 }

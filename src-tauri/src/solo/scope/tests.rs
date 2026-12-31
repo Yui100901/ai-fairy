@@ -206,3 +206,107 @@ fn read_only_settings_keep_their_saved_values_and_are_not_replaced() {
     assert!(b.restore(Restore::Defaults).is_err());
     fs::set_permissions(path, original).unwrap();
 }
+
+#[test]
+fn cleanup_requires_the_right_release_and_closes_before_retrying_a_partial_failure() {
+    struct Locked(bool);
+    impl Cleanup for Locked {
+        fn unregister(&mut self, _: &str) -> Result<(), Problem> {
+            Ok(())
+        }
+        fn forget(&mut self, domain: Domain, _: &str) -> Result<(), Problem> {
+            if self.0 && domain == Domain::Tts {
+                return Err(problem("locked", "$.tts"));
+            }
+            Ok(())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = owner(dir.path(), scope());
+    let key = first.scope().key().to_string();
+    let mut prefs = first.preferences().clone();
+    prefs.muted = true;
+    first.save(prefs.clone()).unwrap();
+    let private = first.private_dir().unwrap();
+    let webview = first.webview_dir().unwrap();
+    fs::write(private.join("profiles.json"), "fixture").unwrap();
+    assert!(first.request_cleanup("other").is_err());
+    assert!(!first.cleanup_requested().unwrap());
+    first.request_cleanup(&key).unwrap();
+    first.cancel_cleanup().unwrap();
+    assert!(!first.cleanup_requested().unwrap());
+    assert!(private.exists() && webview.exists());
+    first.request_cleanup(&key).unwrap();
+    first.request_cleanup(&key).unwrap();
+    assert!(matches!(
+        Instance::acquire(scope(), dir.path()).unwrap(),
+        Launch::Activate
+    ));
+    drop(first);
+    let second = owner(dir.path(), scope());
+    assert!(second.cleanup_requested().unwrap());
+    assert!(second.purge(&key, &mut Locked(true)).is_err());
+    assert!(second.cleanup_requested().unwrap());
+    assert!(private.join("profiles.json").is_file() && webview.exists());
+    drop(second);
+    let third = owner(dir.path(), scope());
+    assert!(third.cleanup_requested().unwrap());
+    third.purge(&key, &mut Locked(false)).unwrap();
+    third.purge(&key, &mut Locked(false)).unwrap();
+    assert!(!third.cleanup_requested().unwrap());
+    assert!(!private.exists() && !webview.exists());
+    drop(third);
+    let reopened = owner(dir.path(), scope());
+    assert_eq!(reopened.preferences(), &prefs);
+    assert!(!reopened.cleanup_requested().unwrap());
+}
+
+#[test]
+fn cleanup_retries_partially_removed_files_without_following_a_stale_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = owner(dir.path(), scope());
+    let key = host.scope().key();
+    let pending = host.root.join("cleanup-request");
+    fs::write(&pending, b"another release").unwrap();
+    assert!(host.cleanup_requested().is_err());
+    assert!(host.request_cleanup(key).is_err());
+    assert!(host.cancel_cleanup().is_err());
+    fs::remove_file(&pending).unwrap();
+    host.request_cleanup(key).unwrap();
+    let stale = host.root.join(".retired-private");
+    fs::create_dir(&stale).unwrap();
+    fs::write(stale.join("partial"), b"leftover").unwrap();
+    let other = host.root.join("unrelated");
+    fs::write(&other, b"preserve").unwrap();
+    host.purge(key, &mut MockServices::default()).unwrap();
+    assert!(!stale.exists() && !pending.exists());
+    assert!(other.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_refuses_redirected_subtrees_before_revoking_or_removing_anything() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let recipient = owner(dir.path(), scope());
+    let external = tempfile::tempdir().unwrap();
+    fs::write(external.path().join("keep"), "house").unwrap();
+    let private = recipient.private_dir().unwrap();
+    let cache = recipient.cache_dir().unwrap();
+    let link = cache.join("nested");
+    symlink(external.path(), &link).unwrap();
+    let mut services = MockServices::default();
+    services.0.insert(recipient.scope().identifier());
+    assert!(recipient
+        .purge(recipient.scope().key(), &mut services)
+        .is_err());
+    assert!(services.0.contains(&recipient.scope().identifier()));
+    assert!(external.path().join("keep").exists() && private.exists());
+    fs::remove_file(link).unwrap();
+    fs::remove_dir(&private).unwrap();
+    symlink(external.path(), private).unwrap();
+    assert!(recipient
+        .purge(recipient.scope().key(), &mut services)
+        .is_err());
+    assert!(external.path().join("keep").exists() && cache.exists());
+}

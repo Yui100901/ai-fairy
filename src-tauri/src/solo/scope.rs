@@ -226,7 +226,21 @@ impl Instance {
             .write(true)
             .open(path)
             .map_err(|_| storage())?;
-        match file.try_lock() {
+        // A restart may start the confirmation process before the previous
+        // process releases its lock. Never proceed without exclusive ownership.
+        let mut acquired = file.try_lock();
+        if matches!(acquired, Err(fs::TryLockError::WouldBlock))
+            && read(&root.join(cleanup::REQUEST))?.as_deref() == Some(scope.key().as_bytes())
+        {
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                acquired = file.try_lock();
+                if !matches!(acquired, Err(fs::TryLockError::WouldBlock)) {
+                    break;
+                }
+            }
+        }
+        match acquired {
             Ok(()) => (),
             Err(fs::TryLockError::WouldBlock) => {
                 match File::create_new(root.join("activate")) {
@@ -367,30 +381,10 @@ impl Instance {
         };
         self.replace(next, true)
     }
+}
 
-    /// Called after services have been stopped. Clear exactly the named
-    /// release, never an arbitrary id, account slot or path from the webview.
-    pub fn purge(&self, confirmed: &str, services: &mut impl Cleanup) -> Result<(), Problem> {
-        if self.scope.key() != confirmed {
-            return Err(problem("confirmation", "$.scope"));
-        }
-        services.unregister(&self.scope.identifier())?;
-        for domain in [Domain::Chat, Domain::Tts, Domain::Memory] {
-            services.forget(domain, &self.scope.credential(domain))?;
-        }
-        for name in ["private", "cache", "logs", "webview"] {
-            let path = self.root.join(name);
-            if valid(&path, true)? {
-                fs::remove_dir_all(path).map_err(|_| storage())?;
-            }
-        }
-        Ok(())
-    }
-}
-pub trait Cleanup {
-    fn unregister(&mut self, identifier: &str) -> Result<(), Problem>;
-    fn forget(&mut self, domain: Domain, slot: &str) -> Result<(), Problem>;
-}
+mod cleanup;
+pub use cleanup::Cleanup;
 
 #[cfg(test)]
 mod tests;

@@ -206,6 +206,15 @@ impl Database {
         Self::read(&tx, &cipher, id, chat)
     }
 
+    #[cfg(any(feature = "solo-host", test))]
+    pub(super) fn cleanup_slot(dir: &Path) -> Result<Option<String>, String> {
+        let Some(db) = Self::open(dir, false)? else {
+            return Ok(None);
+        };
+        // A pending first write can already have a system key.
+        Self::slot(&db.0).map(|(key, _)| Some(key))
+    }
+
     fn contains(db: &Connection, id: &str) -> Result<bool, String> {
         db.query_row(
             "SELECT EXISTS(SELECT 1 FROM owners WHERE pet_id=?)",

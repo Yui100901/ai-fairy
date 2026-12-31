@@ -1,3 +1,4 @@
+import { requestCleanup } from './Cleanup'
 import { resetDockSettings } from '../pet/dock'
 import { DockSettings } from '../pet/DockSettings'
 import { useDiary } from '../calendar/runtime'
@@ -102,6 +103,10 @@ export function Settings({ state }: { state: Info }) {
           void run(restoreDefaults)
         }}>确认恢复本只默认值</button>
       </div> : <button disabled={waiting || unavailable} onClick={() => setConfirm(true)}>恢复默认值</button>}
+      <h2>清除本只私人资料</h2>
+      <p>将关闭「{manifest.pet.name}」及其分身，重开本只确认窗。确认后清除服务、凭据、记忆、本机提醒、浏览数据和登录启动。另行导出的精灵和小屋不受影响。</p>
+      <p>若未自动打开确认窗，请再次运行这份程序。</p>
+      <button disabled={waiting} onClick={() => void run(() => requestCleanup(state.key))}>退出并前往清除确认</button>
     </details>
     <div className="solo-actions">
       <button disabled={waiting} onClick={() => void run(() => action('recall'))}>找回并重置位置</button>

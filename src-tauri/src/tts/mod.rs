@@ -8,6 +8,8 @@ pub mod resolve;
 pub(crate) mod tests;
 mod transport;
 mod vault;
+#[cfg(any(feature = "solo-host", test))]
+pub(crate) use vault::account as cleanup_account;
 
 use model::{Change, Kind, Params, Service};
 use request::endpoint;
@@ -85,9 +87,9 @@ fn valid_id(id: &str) -> bool {
 
 impl Tts {
     #[cfg(any(feature = "solo-host", test))]
-    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope) -> Self {
+    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope, dir: &std::path::Path) -> Self {
         Self {
-            vault: Arc::new(vault::Vault::scoped(scope)),
+            vault: Arc::new(vault::Vault::scoped(scope, dir)),
             ..Self::default()
         }
     }

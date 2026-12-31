@@ -128,7 +128,7 @@ fn solo_chat_session_secret_never_reaches_json_or_other_recipients() {
     let (m, scope, access) = fixture("ai");
     let dir = tempdir().unwrap();
     let p = profiles(dir.path().into(), &m, &access).unwrap();
-    let keys = chat::Keyring::scoped(&scope);
+    let keys = chat::Keyring::scoped(&scope, dir.path());
     let sessions = Sessions::default();
     let save = |revision, edit: Value| {
         p.save(
@@ -146,7 +146,9 @@ fn solo_chat_session_secret_never_reaches_json_or_other_recipients() {
         Some("local-fixture")
     );
     assert!(chat::Keyring::default().read(service).is_err());
-    assert!(chat::Keyring::scoped(&scope).read(service).is_err());
+    assert!(chat::Keyring::scoped(&scope, dir.path())
+        .read(service)
+        .is_err());
     assert!(!std::fs::read_to_string(dir.path().join("profiles.json"))
         .unwrap()
         .contains("local-fixture"));
@@ -174,7 +176,7 @@ async fn solo_paid_line_is_exact_single_use_and_never_resumes_after_revocation()
         let (m, scope, a) = fixture("ai");
         let tmp = tempdir().unwrap();
         let p = profiles(tmp.path().into(), &m, &a).unwrap();
-        let tts = Tts::scoped(&scope);
+        let tts = Tts::scoped(&scope, tmp.path());
         allow_voice(&p, &a, 0, true).unwrap();
         let (server, mut service) = listener().await;
         service.revision = 0;

@@ -29,6 +29,11 @@ pub(crate) struct Memory {
 }
 
 impl Memory {
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn cleanup_slot(dir: &std::path::Path) -> Result<Option<String>, String> {
+        Database::cleanup_slot(dir)
+    }
+
     pub(crate) fn new(directory: PathBuf) -> Self {
         Self {
             directory,
