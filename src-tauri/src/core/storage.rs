@@ -78,6 +78,17 @@ fn read(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, Status> {
     Ok(Some(bytes))
 }
 
+#[cfg(any(feature = "solo-host", test))]
+pub(super) fn cleanup_configs(dir: &Path) -> Result<Vec<Config>, Status> {
+    let mut configs = Vec::new();
+    for file in [PRIMARY, BACKUP] {
+        if let Some(bytes) = read(dir, file)? {
+            configs.push(decode(&bytes)?);
+        }
+    }
+    Ok(configs)
+}
+
 fn staged_file(dir: &Path, prefix: &str, bytes: &[u8]) -> std::io::Result<NamedTempFile> {
     let mut pending = Builder::new().prefix(prefix).tempfile_in(dir)?;
     pending.write_all(bytes)?;

@@ -3,14 +3,51 @@
 /// A recipient slot includes the verified release digest even if two
 /// independent programs have copied the same system credential handle.
 #[derive(Default)]
-pub(crate) struct Partition(Option<String>);
+pub(crate) struct Partition(Option<String>, Option<std::path::PathBuf>);
 impl Partition {
     #[cfg(any(feature = "solo-host", test))]
     pub(crate) fn new(
         scope: &ai_fairy::solo::scope::Scope,
         domain: ai_fairy::solo::scope::Domain,
     ) -> Self {
-        Self(Some(scope.credential(domain)))
+        Self(Some(scope.credential(domain)), None)
+    }
+    #[cfg(any(feature = "solo-host", test))]
+    pub(crate) fn tracked(
+        scope: &ai_fairy::solo::scope::Scope,
+        domain: ai_fairy::solo::scope::Domain,
+        dir: &std::path::Path,
+    ) -> Self {
+        Self(Some(scope.credential(domain)), Some(dir.to_owned()))
+    }
+
+    // An empty marker names only the opaque per-service account. Keep it
+    // across interrupted profile rotation, never write a secret or endpoint.
+    pub(crate) fn store(&self, domain: &str, id: &str, value: &str) -> bool {
+        let marker = self.1.as_ref().map(|dir| dir.join(format!("key-{id}")));
+        if let Some(path) = &marker {
+            if std::fs::File::create_new(path)
+                .and_then(|file| file.sync_all())
+                .is_err()
+            {
+                return false;
+            }
+        }
+        if put(domain, id, value) {
+            return true;
+        }
+        if let Some(path) = marker {
+            let _ = std::fs::remove_file(path);
+        }
+        false
+    }
+    pub(crate) fn retire(&self, domain: &str, id: &str) {
+        let Some(dir) = &self.1 else {
+            return remove(domain, id);
+        };
+        if platform::delete(domain, id) {
+            let _ = std::fs::remove_file(dir.join(format!("key-{id}")));
+        }
     }
     pub(crate) fn account(&self, name: &str) -> String {
         self.0
@@ -18,6 +55,8 @@ impl Partition {
             .map_or_else(|| name.to_owned(), |prefix| format!("{prefix}-{name}"))
     }
 }
+#[cfg(any(feature = "solo-host", test))]
+pub(crate) use platform::delete;
 pub(crate) use platform::{put, read, remove};
 fn name(domain: &str) -> &'static str {
     match domain {
@@ -76,9 +115,15 @@ mod platform {
         }
     }
     pub(crate) fn remove(domain: &str, id: &str) {
+        let _ = delete(domain, id);
+    }
+    pub(crate) fn delete(domain: &str, id: &str) -> bool {
+        use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
+        let target = name(domain, id);
         // SAFETY: the terminated target remains alive throughout the call.
         unsafe {
-            CredDeleteW(name(domain, id).as_ptr(), CRED_TYPE_GENERIC, 0);
+            CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) != 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(ERROR_NOT_FOUND as i32)
         }
     }
 }
@@ -96,7 +141,13 @@ mod platform {
         String::from_utf8(get_generic_password(super::name(domain), id).ok()?).ok()
     }
     pub(crate) fn remove(domain: &str, id: &str) {
-        let _ = delete_generic_password(super::name(domain), id);
+        let _ = delete(domain, id);
+    }
+    pub(crate) fn delete(domain: &str, id: &str) -> bool {
+        match delete_generic_password(super::name(domain), id) {
+            Ok(()) => true,
+            Err(error) => error.code() == -25300, // errSecItemNotFound
+        }
     }
 }
 
@@ -177,5 +228,34 @@ mod platform {
     }
     pub(crate) fn remove(domain: &str, id: &str) {
         let _ = run(domain, "clear", id, None);
+    }
+    pub(crate) fn delete(domain: &str, id: &str) -> bool {
+        if run(domain, "clear", id, None).is_some() {
+            return true;
+        }
+        // "clear" can also fail when an earlier attempt already removed
+        // the item. Require an explicit empty match in both locked and
+        // unlocked sets. Never retrieve the secret to test for absence.
+        if !id.starts_with("solo-")
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        {
+            return false;
+        }
+        let mut command = Command::new("/usr/bin/gdbus");
+        command.args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.secrets",
+            "--object-path",
+            "/org/freedesktop/secrets",
+            "--method",
+            "org.freedesktop.Secret.Service.SearchItems",
+            &format!("{{'application': 'ai-fairy-{domain}', 'slot': '{id}'}}"),
+        ]);
+        bounded(command, None, Duration::from_secs(5))
+            .is_some_and(|answer| answer == "(@ao [], @ao [])")
     }
 }

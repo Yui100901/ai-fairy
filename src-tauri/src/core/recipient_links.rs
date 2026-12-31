@@ -302,6 +302,30 @@ pub fn install(
     });
     Ok(())
 }
+// Reconstruct only this release's registration without bringing any live
+// connection, linked software or service back online.
+pub(super) fn unregister(
+    app: &AppHandle,
+    manifest: &Manifest,
+    home: &std::path::Path,
+    identifier: &str,
+) -> Result<(), String> {
+    if !Capabilities::offered(manifest).is_some_and(|c| c.autostart) {
+        return Ok(());
+    }
+    if let Some(login) = login::Login::new(app, home, identifier) {
+        login.unregister()
+    } else if home
+        .join("login-location")
+        .try_exists()
+        .is_ok_and(|found| !found)
+    {
+        Ok(())
+    } else {
+        Err(FAILED.into())
+    }
+}
+
 pub fn surface(app: &AppHandle) -> Option<Surface> {
     let slot = app.try_state::<Links>()?;
     let live = slot.lock().ok()?;

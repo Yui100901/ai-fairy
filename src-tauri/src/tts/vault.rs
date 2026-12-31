@@ -35,7 +35,7 @@ pub(super) fn valid_ref(value: &str) -> bool {
 
 // Include the complete destination, not only the host. A copied reference
 // cannot authorize a different URL, service, auth scheme or header name.
-fn account(service: &Service, key: &str) -> Option<String> {
+pub(crate) fn account(service: &Service, key: &str) -> Option<String> {
     if !valid_ref(key) {
         return None;
     }
@@ -62,10 +62,10 @@ fn account(service: &Service, key: &str) -> Option<String> {
 
 impl Vault {
     #[cfg(any(feature = "solo-host", test))]
-    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope) -> Self {
+    pub(crate) fn scoped(scope: &ai_fairy::solo::scope::Scope, dir: &std::path::Path) -> Self {
         Self(
             Mutex::default(),
-            crate::credentials::Partition::new(scope, ai_fairy::solo::scope::Domain::Tts),
+            crate::credentials::Partition::tracked(scope, ai_fairy::solo::scope::Domain::Tts, dir),
         )
     }
 
@@ -88,7 +88,7 @@ impl Vault {
                 .lock()
                 .map_err(|_| UNAVAILABLE)?
                 .insert(id, value.to_owned());
-        } else if !crate::credentials::put("tts", &id, value) {
+        } else if !self.1.store("tts", &id, value) {
             return Err(UNAVAILABLE.into());
         }
         Ok(key)
@@ -122,7 +122,7 @@ impl Vault {
                 map.remove(&id);
             }
         } else {
-            crate::credentials::remove("tts", &id);
+            self.1.retire("tts", &id);
         }
     }
 

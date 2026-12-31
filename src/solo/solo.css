@@ -53,3 +53,4 @@
 .solo-links h2 { margin: 0; }
 .solo-links select { min-width: 0; max-width: 100%; flex: 1; padding: 5px; border: 1px solid #dce8e4; border-radius: 7px; }
 .solo-links code { user-select: all; color: #205047; }
+.solo-panel .solo-erase { color: white; background: #9a3a28; }

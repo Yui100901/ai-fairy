@@ -23,8 +23,16 @@ use tauri::{
     AppHandle, Emitter, Manager, WebviewWindow, Wry,
 };
 
+mod cleanup;
 #[cfg(test)]
 mod tests;
+pub fn purge(
+    app: &AppHandle,
+    manifest: &Manifest,
+    instance: &Instance,
+) -> Result<(), &'static str> {
+    cleanup::purge(app, manifest, instance)
+}
 
 const DENIED: &str = "当前程序或窗口没有此权限。";
 const UNAVAILABLE: &str = "本只的服务设置不可用，已保留本机原件。仍可离线陪伴。";
@@ -170,17 +178,17 @@ pub fn install(
     let dir = instance.private_dir().map_err(|_| UNAVAILABLE)?;
     let profiles = profiles(dir.clone(), manifest, &access)?;
     if features.chat || features.memory {
-        let memory = Memory::scoped(dir, scope);
+        let memory = Memory::scoped(dir.clone(), scope);
         profiles.sync_private(&memory);
         if !profiles.active_instance(id) {
             return Err(UNAVAILABLE.into());
         }
         app.manage(memory);
         app.manage(chat::context::Previews::default());
-        app.manage(chat::Keyring::scoped(scope));
+        app.manage(chat::Keyring::scoped(scope, &dir));
         app.manage(Sessions::default());
     }
-    app.manage(Tts::scoped(scope));
+    app.manage(Tts::scoped(scope, &dir));
     app.manage(profiles);
     app.manage(access);
     Ok(())

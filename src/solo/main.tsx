@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
 import { Companion } from './Companion'
 import { action, info } from './host'
+import { Cleanup, cleanupReview } from './Cleanup'
 import { Settings } from './Settings'
 import '../style.css'
 import './solo.css'
@@ -31,8 +32,17 @@ async function refresh() {
   } catch { if (turn === serial) fail() }
 }
 
-// Subscribe before reading. A settings change can arrive during window setup.
-void listen('solo-changed', refresh).then(stop => {
+async function start() {
+  if (label === 'solo-settings') {
+    const review = await cleanupReview()
+    if (review) {
+      root.render(<Cleanup review={review} />)
+      return
+    }
+  }
+  // Subscribe before reading. A settings change can arrive during window setup.
+  const stop = await listen('solo-changed', refresh)
   window.addEventListener('pagehide', () => { serial++; stop(); root.unmount() }, { once: true })
-  return refresh()
-}, fail)
+  await refresh()
+}
+void start().catch(fail)
