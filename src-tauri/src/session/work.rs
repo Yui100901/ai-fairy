@@ -1,6 +1,8 @@
 //! Grant one anonymous phase fact for each real transition seen by the native
 //! work inbox. No files, paths, subscriber codes or external IDs are exposed
 //! to the psychology engine. Synthetic boards do not receive grants.
+mod aggregate;
+pub use aggregate::{Board, Update};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -47,18 +49,17 @@ impl Kind {
         }
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Signal {
     pub task: u16,
     pub at: u64,
     pub kind: Kind,
 }
-#[derive(Serialize)]
-pub struct Observed {
-    #[serde(flatten)]
+// Private to this module. IPC exposes only the aggregate and opaque grants.
+struct Observed {
     signal: Signal,
-    #[serde(skip_serializing_if = "Option::is_none")]
     proof: Option<String>,
+    previous: Option<Signal>,
 }
 
 struct Task {
@@ -73,7 +74,7 @@ struct Grant {
     sequence: u64,
 }
 
-pub struct Stages {
+struct Stages {
     opened: u64,
     tasks: BTreeMap<u16, Task>,
     grants: BTreeMap<String, Grant>,
@@ -92,7 +93,7 @@ impl Stages {
         self.grants
             .retain(|_, grant| grant.signal.at.saturating_add(3_000) > now);
     }
-    pub fn observe(&mut self, mut batch: Vec<Signal>, now: u64) -> Vec<Observed> {
+    fn observe(&mut self, mut batch: Vec<Signal>, now: u64) -> Vec<Observed> {
         static NEXT_TASK: AtomicU64 = AtomicU64::new(1);
         self.prune(now);
         batch.truncate(64);
@@ -107,7 +108,10 @@ impl Stages {
             {
                 continue;
             }
-            if signal.at < self.opened || signal.at > now || signal.at.saturating_add(60_000) <= now
+            if !(1..=9999).contains(&signal.task)
+                || signal.at < self.opened
+                || signal.at > now
+                || signal.at.saturating_add(60_000) <= now
             {
                 continue;
             }
@@ -153,7 +157,11 @@ impl Stages {
                 );
                 proof = Some(id);
             }
-            rows.push(Observed { signal, proof });
+            rows.push(Observed {
+                signal,
+                proof,
+                previous,
+            });
         }
         rows
     }

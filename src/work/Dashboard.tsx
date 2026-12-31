@@ -48,7 +48,7 @@ export function status(feed: WorkFeed | undefined, disconnected: boolean, now: n
   if (disconnected) return '已断开'
   if (!feed) return '未启用'
   if (feed.updated === undefined) return '等待接入'
-  if (!feed.phase || !feed.expires || now >= feed.expires || feed.updated > now) return '已过期'
+  if (!feed.phase || feed.source === 'simulation' && (!feed.expires || now >= feed.expires || feed.updated > now)) return '已过期'
   return '活动'
 }
 

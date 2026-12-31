@@ -1,5 +1,5 @@
 import type { VisualCue } from '../work/visual'
-import { invoke } from '@tauri-apps/api/core'
+import { soloWork } from '../work/client'
 import { useCallback, useMemo, useState } from 'react'
 import { usePublishQuota } from '../panels/quota/petQuota'
 import { useReactionDisplay, type Reaction } from '../pet/reactions'
@@ -7,7 +7,7 @@ import type { Builtin, PetId, Provider } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import type { SourceId, Snapshot } from '../quota/api'
 import type { Phase } from '../work/model'
-import { useSubscription, type WorkApi } from '../work/subscription'
+import { useSubscription } from '../work/subscription'
 import { isCapabilityGranted, CAPABILITY_VERSION, type Capability, type CapabilityFlags } from './capabilities'
 
 export interface Surface {
@@ -46,12 +46,6 @@ export function granted(links: Links, name: Capability) {
     { nonce: String(links.revision), grants: links.enabled[name] ? { [name]: true } : {} }, name)
 }
 
-const work: WorkApi = {
-  open: async binding => String(binding.generation),
-  poll: grant => invoke('solo_work', { grant: Number(grant) }),
-  // Revocation drops the native inbox before a new grant can be issued.
-  close: async () => {},
-}
 const noDemo = () => () => {}
 const noop = () => {}
 
@@ -67,7 +61,7 @@ export function useLinks(pet: Profile, live: Surface | undefined, shown: boolean
   const binding = live?.work
   useSubscription({
     pet: { id: pet.id, runtime: binding?.runtime ?? 'unbound', generation: binding?.generation ?? 0 },
-    api: work, change, register: noDemo, failed: noop, enabled: !!binding,
+    api: soloWork, change, register: noDemo, failed: noop, enabled: !!binding,
   })
   useReactionDisplay(pet, binding ? effect : undefined, shown, noop)
   const view = useMemo(() => live?.quota ? {
