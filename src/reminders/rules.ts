@@ -20,7 +20,31 @@ export interface Rules {
   routes: Partial<Record<SourceId, Route>>
 }
 
+export type MonitorMetric = 'cpu' | 'memory' | 'diskUsed' | 'download' | 'upload'
+export interface MonitorRule {
+  enabled: boolean
+  scope: string
+  unit: '%' | 'MB/s' | 'MiB/s'
+  high: number
+  low: number
+  highSeconds: number
+  lowSeconds: number
+  cooldown: number
+  quiet: { from: number; until: number } | null
+  feedback: Presentation
+}
+export interface MonitorView {
+  id: PetId
+  metric: MonitorMetric
+  rule: MonitorRule
+  high: boolean
+  by?: PetId
+  reason: string
+}
+
 export interface Preferences {
+  monitors: MonitorView[]
+  monitor(id: PetId, metric: MonitorMetric, value: MonitorRule | null): void
   rules: Rules
   failed: boolean
   unavailable: boolean

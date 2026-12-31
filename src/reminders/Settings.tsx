@@ -11,6 +11,7 @@ import type { Routing } from '../panels/quota/routing'
 import type { Settings } from '../social/model'
 import type { Status } from './client'
 import { modes, standard, type Preferences, type Presentation } from './rules'
+import { MonitorRules, monitorLabel } from './MonitorRules'
 import './settings.css'
 
 const sources = { quota: '额度', calendar: '日历', rest: '周期休息', monitor: '电脑指标' }
@@ -97,6 +98,7 @@ export function ReminderOverview({ center, edit }: {
   const [filter, set] = useState({ source: '', target: '', state: '' })
   const rows = center.roster.filter(p => p.enabled && (!filter.target || p.id === filter.target)).flatMap(pet => {
     const quota = quotaInfo(pet, center)
+    const monitors = center.prefs.monitors.filter(row => row.id === pet.id)
     const plans = center.diary.book?.plans.filter(p => p.target === pet.id) ?? []
     const items: (Focus & { enabled: boolean; summary: React.ReactNode })[] = [
       { source: 'quota', enabled: quota.enabled, summary: quota.status },
@@ -104,7 +106,9 @@ export function ReminderOverview({ center, edit }: {
         summary: <CalendarState plan={plan} center={center} /> })),
       ...(!plans.some(p => !p.rest) ? [{ source: 'calendar' as const, enabled: false, summary: '未安排' }] : []),
       ...(!plans.some(p => p.rest) ? [{ source: 'rest' as const, enabled: false, summary: '未安排' }] : []),
-      { source: 'monitor', enabled: false, summary: '指标提醒尚未接入' },
+      ...monitors.map(row => ({ source: 'monitor' as const, enabled: row.rule.enabled, plan: row.metric,
+        summary: monitorLabel(row) + (row.by ? ' · 播报者 ' + name(row.by, center) : '') })),
+      ...(!monitors.length ? [{ source: 'monitor' as const, enabled: false, summary: '未设置' }] : []),
     ]
     return items.filter(row => (!filter.source || row.source === filter.source) &&
       (!filter.state || row.enabled === (filter.state === 'on'))).map(row => {
@@ -211,6 +215,6 @@ export function PetReminders({ center, pet, focus, quota }: {
       diary={center.diary} pets={center.roster} settings={center.settings}
       filter={{ pet: pet.id, source: kind, focus: focus?.plan }}
       program={(plan, close) => <CalendarProgram plan={plan} pets={center.roster} close={close} />} />}
-    {kind === 'monitor' && <p>电脑指标提醒尚未接入。此页不会启动采样。</p>}
+    {kind === 'monitor' && <MonitorRules prefs={center.prefs} pet={pet} focus={focus?.plan} />}
   </section>
 }

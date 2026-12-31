@@ -237,10 +237,10 @@
       "events",
       "legacy"
     ],
-    "output": "订阅编号及规则、读数与送达增量"
+    "output": "订阅编号及额度、资源阈值规则和派发状态，资源原始计数器不经页面"
   },
   "quota_preferences": {
-    "bounds": "单条规则或查询请求，信箱 64 条",
+    "bounds": "单条规则或查询请求，资源规则上限 128，信箱 64 条",
     "caller": "小屋",
     "cancel": "拒绝旧订阅与过期修订",
     "client": "src/reminders/client.ts",
