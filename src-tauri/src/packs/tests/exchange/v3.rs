@@ -347,3 +347,73 @@ fn offline_interaction_kit_roundtrips_without_an_embedded_action_library() {
     let problem = store.stage(root, Kind::Folder).err().unwrap();
     assert!(problem.contains("interaction:land-hard[0]"), "{problem}");
 }
+
+#[test]
+fn studio_example_preserves_both_edge_images_and_head_zone_after_manifest_reimport() {
+    // Same three documents as the downloadable example. Generate distinct
+    // pixels at the published dimensions instead of checking in artwork.
+    let docs: Value = serde_json::from_str(include_str!(
+        "../../../../../src/studio/interactions/example.fixture.json"
+    ))
+    .unwrap();
+    let source = tempdir().unwrap();
+    let root = source.path();
+    for (file, data) in docs.as_object().unwrap() {
+        write(root, file, data);
+    }
+    fs::create_dir(root.join("art")).unwrap();
+    for (name, color) in [
+        ("idle", 10),
+        ("edge-peek-left", 40),
+        ("edge-peek-right", 200),
+    ] {
+        RgbaImage::from_pixel(128, 128, Rgba([color, 24, 48, 255]))
+            .save(root.join(format!("art/{name}.png")))
+            .unwrap();
+    }
+    RgbaImage::from_fn(896, 256, |x, y| {
+        Rgba([(x / 128) as u8, (y / 128) as u8, 20, 255])
+    })
+    .save(root.join("art/land-soft.png"))
+    .unwrap();
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let original = store
+        .stage(&root.join("manifest.json"), Kind::Native)
+        .unwrap()
+        .info;
+    let id = &original.pack_id;
+    assert_eq!(original.display_name, "芽芽");
+    assert_eq!(json!(original.regions), docs["appearance.json"]["regions"]);
+    store.finish(id, true).unwrap();
+    drop(source);
+
+    let edge = |packs: &Packs, pack: &str, side: &str| {
+        let key = format!("interaction:edge-peek-{side}");
+        let plan = packs
+            .atomic_plan(pack, &key, false, None, Some("builtin"))
+            .unwrap();
+        assert_eq!(plan.resolved_action, key);
+        packs
+            .still(pack, Some(plan.candidates[0].asset_id), false)
+            .unwrap()
+    };
+    let left = edge(&store, id, "left");
+    let right = edge(&store, id, "right");
+    assert_ne!(left, right);
+
+    let dest = tempdir().unwrap();
+    let out = dest.path().join(store.export(id, dest.path()).unwrap());
+    let other = tempdir().unwrap();
+    let receiver = Packs::new(other.path().into());
+    let copy = receiver
+        .stage(&out.join("manifest.json"), Kind::Native)
+        .unwrap()
+        .info;
+    assert_eq!(json!(copy.regions), json!(original.regions));
+    assert_eq!(copy.attribution, original.attribution);
+    receiver.finish(&copy.pack_id, true).unwrap();
+    drop(dest);
+    assert_eq!(edge(&receiver, &copy.pack_id, "left"), left);
+    assert_eq!(edge(&receiver, &copy.pack_id, "right"), right);
+}

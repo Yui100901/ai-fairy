@@ -5,6 +5,7 @@ import { archive, utf8, type Files } from './archive'
 import { included, issue, match, mirror, pack, slots, type Art, type Artwork, type Group } from './kit'
 import { starter } from './example'
 import fixture from './fixture.json'
+import example from './example.fixture.json'
 
 // Native tests generate PNGs for the exact same metadata. Here the raster
 // function returns opaque test bytes so the archive checks do not need a GPU.
@@ -98,6 +99,12 @@ it('exports selected module instructions without author data, plus an independen
   })
   expect(sample.has('art/edge-peek-right.png')).toBe(true)
   expect(sample.has('art/edge-peek-left.png')).toBe(true)
+})
+
+it('keeps the actual example in sync with the native manifest import and re-export fixture', async () => {
+  const files = await starter([], true)
+  for (const [path, expected] of Object.entries(example)) expect(parse(files, path)).toEqual(expected)
+  for (const asset of Object.values(example['appearance.json'].assets)) expect(files.has(asset.src)).toBe(true)
 })
 
 it('writes standard stored ZIP records with correct CRC, lengths and offsets, never external paths', async () => {
