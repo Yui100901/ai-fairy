@@ -3,6 +3,7 @@ import type { Interactions, PartGesture, PartRule } from '../../appearance/partB
 import { PartManager } from './PartManager'
 import { boundParts } from './partCatalogEditor'
 import { PartRuleForm } from './PartRuleForm'
+import { ReviewSuggestion, RuleSuggestions, type Suggestions } from './RuleSuggestions'
 import {
   feedbackOptions, gestures, group, groupMode, partCatalog, ruleError, ruleSummary, sourceOf,
   tableError, uniqueRuleId, withGroup, type Choice,
@@ -18,6 +19,7 @@ export interface PartRulesProps {
   partIds?: readonly string[]
   disabled?: boolean
   onPendingChange?: (pending: boolean) => void
+  suggestions?: Suggestions
 }
 
 type Mode = ReturnType<typeof groupMode>
@@ -34,7 +36,7 @@ function stripFeedback(row: PartRule) {
 }
 
 export function PartRules({ value, author = {}, onChange, actions = [], lines = [], partIds,
-  disabled, onPendingChange }: PartRulesProps) {
+  disabled, onPendingChange, suggestions }: PartRulesProps) {
   const parts = partCatalog(author, value)
   const marked = boundParts(author, value, partIds)
   const ids = new Set([...marked, ...parts.keys(), ...author.rules?.map(r => r.partId) ?? [],
@@ -42,6 +44,7 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
   const [selected, select] = useState(() => [...ids][0] ?? 'head')
   const [gesture, setGesture] = useState<PartGesture>('tap')
   const [manager, manage] = useState(false)
+  const [reviewing, review] = useState<Suggestions['items'][number]>()
   const [draft, edit] = useState<Draft>()
   const [index, show] = useState(0)
   const [notice, tell] = useState('')
@@ -55,7 +58,8 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
   const mode = draft?.mode ?? groupMode(local)
   const current = Math.max(0, Math.min(rows.length - 1, index))
   const row = rows[current]
-  const pending = !!draft || manager
+  const offer = suggestions?.items.find(item => item === reviewing)
+  const pending = !!draft || manager || !!offer
   const report = useRef(onPendingChange)
   useEffect(() => { report.current = onPendingChange })
   useEffect(() => { report.current?.(pending) }, [pending])
@@ -65,6 +69,7 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
   const snapshot = JSON.stringify([partId, gesture, value.parts, value.rules, author.parts, author.rules])
   useEffect(() => {
     edit(undefined)
+    review(undefined)
     show(0)
     manage(false)
   }, [snapshot])
@@ -98,6 +103,11 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
     edit(undefined)
     tell('本组已应用到草稿。')
   }
+  if (offer && suggestions) return <ReviewSuggestion item={offer} value={value} author={author}
+    options={options} disabled={disabled} cancel={() => review(undefined)} append={table => {
+      suggestions.resolve(offer, table)
+      review(undefined)
+    }} />
   if (manager) return <section className="part-rules pr-stack" aria-label="管理部位">
     <PartManager initialId={partId} author={author} value={value} used={marked} disabled={disabled}
       onClose={() => manage(false)} onSave={(data, id) => {
@@ -109,6 +119,8 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
   </section>
 
   return <section className="part-rules pr-stack" aria-label="部位反馈规则">
+    {suggestions && suggestions.items.length > 0 && <RuleSuggestions {...suggestions} review={review}
+      options={options} disabled={disabled || pending} />}
     <div className="pr-row">
       <strong>部位与手势</strong>
       <button type="button" disabled={!!draft || disabled} onClick={() => manage(true)}>管理部位</button>

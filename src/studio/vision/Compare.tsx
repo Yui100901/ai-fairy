@@ -69,7 +69,8 @@ function Item({ label, edit, image, original, update }: {
       {!valid(item) && <p role="alert">请将范围留在图内，宽高均至少为一像素。</p>}
       {suggestion && <label><input type="checkbox" checked={includeSuggestion}
         onChange={e => update({ ...edit, includeSuggestion: e.target.checked })} />
-        一并保留建议 · {[suggestion.action && actionNames[suggestion.action], suggestion.emotion && emotions[suggestion.emotion],
+        {item.view === 'flat' ? '一并保留建议，稍后复核' : '仅在投影旁显示建议，不加入规则'} · {
+          [suggestion.action && actionNames[suggestion.action], suggestion.emotion && emotions[suggestion.emotion],
           suggestion.line && '「' + suggestion.line + '」'].filter(Boolean).join(' · ')}
       </label>}
       <div className="pv-options">
