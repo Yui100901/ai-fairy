@@ -41,7 +41,7 @@ impl Rect {
         Point::new(self.x.round() as i32, self.y.round() as i32)
     }
 
-    fn contains(self, child: Self) -> bool {
+    pub(super) fn contains(self, child: Self) -> bool {
         self.x <= child.x
             && self.y <= child.y
             && self.x + self.w >= child.x + child.w
@@ -127,6 +127,13 @@ impl Stage {
     // Its one inward segment stays in the original footprint plus the
     // clamped window. Check the entire sweep, including the off-screen part.
     pub(super) fn toss_start(&self, from: Rect) -> Option<Rect> {
+        let to = self.reentry(from)?;
+        ((from.x - to.x).hypot(from.y - to.y) <= 8. * self.scale).then_some(to)
+    }
+
+    // A later layout recovery may also have to bring back a more distant
+    // release. It must pass exactly the same full-window occupancy checks.
+    pub(super) fn reentry(&self, from: Rect) -> Option<Rect> {
         if !from.valid() || !self.work.valid() || from.w > self.work.w || from.h > self.work.h {
             return None;
         }
@@ -137,10 +144,7 @@ impl Stage {
             ..from
         };
         let swept = from.sweep(to);
-        ((from.x - to.x).hypot(from.y - to.y) <= 8. * self.scale
-            && self.clear(to, to)
-            && self.obstacles.iter().all(|r| !r.intersects(swept)))
-        .then_some(to)
+        (self.clear(to, to) && self.obstacles.iter().all(|r| !r.intersects(swept))).then_some(to)
     }
 
     pub fn clear(&self, from: Rect, to: Rect) -> bool {

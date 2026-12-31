@@ -624,7 +624,7 @@ pub(crate) async fn life_control(window: WebviewWindow, action: Control) -> Resu
         motion::cancel(app, window.label());
     }
     if matches!(action, Control::Home) {
-        motion::interaction(&window, false);
+        motion::interaction(&window, false, false);
         motion::home(app, window.label());
     }
     changed(app);
