@@ -26,7 +26,7 @@ export function useHouseMinds(pets: Profile[], enabled: boolean, studioRevision=
         while (live && serial === generation) {
           const pet = queue.shift()
           if (!pet) return
-          const view = await loadMind(pet)
+          const view = await loadMind(pet, serial > 1)
           if (view) recipes.set(pet.id, {revision:view.revision,idleMs:view.idleMs,catalogRevision:view.catalogRevision})
         }
       }
@@ -56,13 +56,15 @@ export function useWindowMind(visual: Visual, enabled: boolean):Subscription {
   const key = enabled && isTauri() ? visual.id + '/' + visual.revision : ''
   const [result,set] = useState<{key:string; mind?:LiveMind}>()
   useEffect(() => {
+    // Clear only when attaching to a different opening. A broadcast about
+    // another original must not detach this window while we refresh.
+    set(undefined)
     if (!key) return
     let serial = 0
     async function refresh() {
       if (!mounted) return
       const request = ++serial
-      set(undefined)
-      const mind = await loadMind(visual)
+      const mind = await loadMind(visual, request > 1)
       if (serial === request) set({key,mind})
     }
     const listeners = [listen('desktop-life-changed',refresh),onCatalogChanged(refresh)]
