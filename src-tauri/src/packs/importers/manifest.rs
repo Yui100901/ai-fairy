@@ -119,7 +119,12 @@ pub(in crate::packs) fn unique_json(data: &[u8]) -> Option<Value> {
 }
 
 pub(in crate::packs) fn metadata(root: &Path, file: &str) -> Result<Value, String> {
-    let data = bytes(&child(root, file)?, MAX_JSON)?;
+    let limit = if file == "psychology.json" {
+        128 * 1024
+    } else {
+        MAX_JSON
+    };
+    let data = bytes(&child(root, file)?, limit)?;
     let value = unique_json(&data)
         .ok_or_else(|| format!("{file} 不是有效的角色清单，请检查 JSON 格式和重复字段。"))?;
     if !safe(&value, file == "character.json") {
