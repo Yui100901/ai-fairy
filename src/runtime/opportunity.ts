@@ -44,7 +44,7 @@ export function inbox(petId: string) {
     for (const [key, deadline] of seen) if (now >= deadline) seen.delete(key)
     return ended
   }
-  function receive(e: Opportunity, now: number, permitted: boolean) {
+  function receive(e: Opportunity, now: number, permitted: boolean, reject?: (why: 'duplicate' | 'capacity') => void) {
     if (!permitted || !Object.hasOwn(ownership, e.source) || !ownership[e.source].includes(e.name)) return false
     expire(now)
     if (e.petId !== petId || !Number.isSafeInteger(e.member) || e.member < 0 || e.member >= 64 ||
@@ -60,7 +60,11 @@ export function inbox(petId: string) {
       seen.set(key, now + 60_000)
       return false
     }
-    if ((e.phase !== 'instant' && e.phase !== 'start') || seen.has(key) || seen.size >= 1024) return false
+    if (e.phase !== 'instant' && e.phase !== 'start') return false
+    if (seen.has(key) || seen.size >= 1024) {
+      reject?.(seen.has(key) ? 'duplicate' : 'capacity')
+      return false
+    }
     seen.set(key, now + 60_000)
     if (e.phase === 'start') active.set(key, e)
     return true
