@@ -122,6 +122,14 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
         map.serialize_entry("preferred", preferred)?;
     }
     map.serialize_entry("actions", &info.actions.keys().collect::<Vec<_>>())?;
+    // The installed-frame editor needs semantic names, never the asset
+    // table, raw binding targets, filenames or local paths behind them.
+    if let Some(pack) = &info.action_pack {
+        let ids = pack.bindings.keys().collect::<Vec<_>>();
+        if !ids.is_empty() {
+            map.serialize_entry("interactionActions", &ids)?;
+        }
+    }
     let counts: BTreeMap<_, _> = info
         .actions
         .iter()

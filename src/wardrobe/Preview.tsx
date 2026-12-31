@@ -33,6 +33,7 @@ export interface Pack extends PublicModules, ModelSource {
   description?: string
   bytes: number
   actions: string[]
+  interactionActions?: string[]
   counts: Record<string, number>
   warnings: string[]
   regions: Region[]

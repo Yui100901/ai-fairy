@@ -37,6 +37,10 @@ fn standalone_2d_plan_pins_an_installed_custom_sheet_without_reopening_author_me
     let store = Packs::new(home.path().into());
     let preview = store.stage(src.path(), Kind::Folder).unwrap();
     let id = &preview.info.pack_id;
+    let summary = serde_json::to_value(&preview).unwrap();
+    assert_eq!(summary["interactionActions"], json!(["picnic:bite"]));
+    assert!(summary.get("actionPack").is_none());
+    assert!(summary.get("assets").is_none());
     let plan = store
         .atomic_plan(id, "picnic:bite", true, None, None)
         .unwrap();
