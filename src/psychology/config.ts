@@ -1,4 +1,4 @@
-import type { DevelopmentRule, EventKind, IntentOptions, MoodOptions, Needs } from './engine/options'
+import type { DevelopmentRule, EventKind, IntentOptions, MoodOptions, Needs } from './protocol'
 import type { ActionId } from '../appearance/actionProtocol'
 
 export const traitKeys = ['extraversion','courage','curiosity','friendliness','activity','sensitivity','attachment','mischief'] as const
@@ -37,14 +37,25 @@ export interface Intent extends IntentOptions, Conditions {
   score?: Curve[]
   expression: string
 }
+export const voiceStyles = {neutral:'', bright:'轻快', warm:'温柔', calm:'平静', serious:'认真'} as const
+export interface VoiceRule extends Conditions {
+  mode: 'follow' | 'relative' | 'fixed' | 'off'
+  lineTag?: string
+  speed?: number
+  pitch?: number
+  style?: keyof typeof voiceStyles
+}
 export interface Variant {
   sourceId: string
   actionId: ActionId
   weight: number
   allowFallback: boolean
   slots?: number
+  roles?: ('initiator' | 'responder' | 'observer' | 'relay')[]
+  interrupt?: 'yield' | 'whenIdle'
   intensityMin?: number
   intensityMax?: number
+  voice?: VoiceRule[]
   lineTag?: string
 }
 export interface Expression { id: string; variants: Variant[] }
@@ -82,9 +93,27 @@ export interface PsychologyModule {
   expressions?: Expression[]
   needs?: Needs
   development?: DevelopmentRule[]
+  relationship?: {
+    trustGiven?: number; trustReceived?: number; affection?: number; retreatFear?: number
+    repeatFactor?: number; halfLifeMs?: number; windowMs?: number; cap?: number
+    memoryRole?: 'initiator' | 'responder' | 'observer'
+  }
   social?: SocialRule[]
 }
+export type ProgramId = 'greet' | 'paper' | 'relay' | 'comfort-in-place'
+export interface ProgramBinding {
+  version: 1
+  enabled: boolean
+  sourceId: string
+  actionId: ActionId
+  catalogRevision: number
+  libraryRevision: number
+  slots: number[]
+  handoffs: string[]
+  allowFallback: boolean
+}
 export interface Local {
+  programs?: Partial<Record<ProgramId,ProgramBinding>>
   traits?: Partial<Traits>
   overrides?: Partial<Record<Setting,Override>>
   locked?: Trait[]
