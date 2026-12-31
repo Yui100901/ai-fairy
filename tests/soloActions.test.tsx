@@ -36,18 +36,13 @@ it('shares the recipient catalog across shortcuts, idle rules and lines with no 
     status: 'fresh', copies: { extra: 2, mode: 'sync' }, shown: true, tray: false, canThrough: false, canTopmost: true,
   }
   const pet = profile(state)
-  const catalog: SoloCatalog = {
-    revision: 1, items: [snack, happy],
-    candidates: [{ petId: pet.id, appearanceId: pet.appearance, sourceId: 'cafe', ruleId: 'local:snack',
-      event: 'pet.idle', actionId: 'picnic:snack', enabled: true, order: 0, weight: 1, priority: 0,
-      cooldownMs: 0, afterMs: 0, allowFallback: false }],
-  }
+  const catalog: SoloCatalog = { revision: 1, items: [snack, happy] }
   const { shortcut, resolveRule, lineAction } = bindActions(pet, catalog)
   expect(await shortcut('cafe/picnic:snack', 1)).toBe(snack)
   await expect(shortcut('cafe/core:happy', 1)).rejects.toThrow()
   await expect(shortcut('cafe/picnic:snack', 2)).rejects.toThrow()
-  const rule = catalog.candidates[0]!
-  const choice = { variant: rule, target: rule }
+  const target = { sourceId: snack.sourceId, actionId: snack.actionId }
+  const choice = { variant: { ...target, allowFallback: false }, target }
   expect(await resolveRule(choice, 2)).toBeUndefined()
   expect(await resolveRule({ ...choice, target: happy }, 1)).toBeUndefined()
   const sequence = await resolveRule(choice, 1)

@@ -238,7 +238,7 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
     }
     app.manage(Host {
         manifest: bundle.manifest,
-        content,
+        content: content.into_renderer(),
         services,
         session: Mutex::new(Session::new(instance)),
         changes: tauri::async_runtime::Mutex::new(()),
@@ -320,7 +320,6 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_hit_map,
             solo_members,
             solo_interaction,
-            media::solo_book,
             scene::solo_scene,
             media::solo_audio,
             media::resolve_pack_action,
