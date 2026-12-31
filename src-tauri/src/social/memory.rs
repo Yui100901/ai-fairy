@@ -21,6 +21,20 @@ pub fn recall(
     now: u64,
     unix_now: i64,
 ) -> Recall {
+    recall_before(config, mind, subject, attitude, now, unix_now, None)
+}
+
+/// A recently persisted completion may already be present when the renderer
+/// acknowledges delivery of its corresponding stimulus. Exclude that root.
+pub fn recall_before(
+    config: &Snapshot,
+    mind: Option<&Mind>,
+    subject: &str,
+    attitude: Option<&Attitude>,
+    now: u64,
+    unix_now: i64,
+    current_root: Option<&str>,
+) -> Recall {
     let policy = config.module.as_ref().and_then(|m| m.get("relationship"));
     let role = policy.and_then(|p| p["memoryRole"].as_str());
     let window = policy
@@ -57,6 +71,7 @@ pub fn recall(
     let mut counts = [0, 0];
     for (stamp, row) in rows {
         if role.is_some_and(|required| row.role != required)
+            || current_root == Some(row.root_id.as_str())
             || row.root_id.is_empty()
             || row.at < 0
             || row.at > stamp
@@ -102,7 +117,7 @@ pub fn recall(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
     #[test]
     fn no_cross_partner_reads_double_counting_or_time_travel() {
         let profile = Snapshot::default();
@@ -125,6 +140,19 @@ mod tests {
             .unwrap();
         let result = recall(&profile, None, "b", Some(&attitude), 60000, 120000);
         assert_eq!(result.cooperation, Some(75.));
+        assert_eq!(
+            recall_before(
+                &profile,
+                None,
+                "b",
+                Some(&attitude),
+                60000,
+                120000,
+                Some("r1")
+            )
+            .cooperation,
+            Some(50.)
+        );
         assert_eq!(result.threat, None);
         assert_eq!(
             recall(&profile, None, "b", Some(&attitude), 60000, 180000).cooperation,
@@ -154,5 +182,43 @@ mod tests {
             recall(&short, None, "b", Some(&attitude), 60000, 120000).cooperation,
             None
         );
+    }
+
+    #[test]
+    fn active_root_is_never_a_prior_experience_in_either_clock_domain() {
+        use crate::psychology::state::{Host, MindEvent};
+        let profile = Snapshot::default();
+        let mut host = Host::default();
+        let mut event = MindEvent::new("a", "social.cooperation.completed", "delivered", 1_000);
+        event.subject = Some("b".into());
+        event.root_id = Some("round-1".into());
+        host.report(&event, &json!({}), 1, 1_000, &Value::Null)
+            .unwrap();
+        let stored:Attitude=serde_json::from_value(json!({"version":1,
+            "updatedAt":120000,"lastEvent":"paper","halfLifeMs":60000,
+            "experiences":[{"rootId":"round-1","kind":"social.cooperation.completed","subject":"b","role":"initiator","result":"completed","at":120000,"expires":240000,"salience":1}]
+        })).unwrap();
+        for durable in [None, Some(&stored)] {
+            let before = recall_before(
+                &profile,
+                host.current("a"),
+                "b",
+                durable,
+                1000,
+                120000,
+                Some("round-1"),
+            );
+            assert_eq!(before.cooperation, None);
+            let later = recall_before(
+                &profile,
+                host.current("a"),
+                "b",
+                durable,
+                61000,
+                180000,
+                Some("round-2"),
+            );
+            assert_eq!(later.cooperation, Some(50.));
+        }
     }
 }
