@@ -52,7 +52,7 @@ interface Props { pet: Pet; host?: Desktop; recording?: boolean }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 type Panel = 'play' | 'desktop'
 type Pointer = { candidate?: MemberHit; at?: number; member?: number; pointerId: number; clientX: number; clientY: number;
-  shiftKey?: boolean; prop?: boolean; drifted?: boolean }
+  shiftKey?: boolean; prop?: boolean; drifted?: boolean; captured?: boolean }
 
 // No audio, transcripts or account data cross window boundaries. A crashed
 // recorder must never leave this pet permanently locked in listening mode.
@@ -558,7 +558,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     play('drag')
     life.placement(!!grip && !fromMenu)
     const escape = pointerId === undefined || fromMenu ? undefined : attention.escape
-    const finish = async (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => {
+    const finish = async (result: boolean | 'stationary', confirmed: boolean, grant?: ReleaseGrant) => {
+      const ok = result === true
       life.placement(false)
       const owner = dragging.current
       const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !grant?.fast &&
@@ -566,7 +567,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       if (dragging.current !== owner) return
       dragging.current = undefined
       if (ok && confirmed) released()
-      if (!ok && !grip) fail()
+      if (result === false && !grip) fail()
       // A precise or cancelled placement must also suppress the next idle
       // terrain pass. A new normal drag re-enables window attachment.
       if (life.precise) life.precise.current = !ok || !confirmed || fromMenu || pointerId === undefined || snapped === undefined
@@ -588,7 +589,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       }
     }
     dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false), started)
-      : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt, started })
+      : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt, started },
+        start && !fromMenu && !grouped && !compatible && !host.solo && host.interaction ? {
+          pointerId: start.pointerId, anchor: [start.clientX, start.clientY], captured: !!start.captured, revision: visual.revision,
+        } : undefined)
   }
 
   function toggle(index = 0, byKey = false) {
@@ -760,7 +764,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               if (start.candidate?.partId && !sameHit(start.candidate, hit({ ...start, currentTarget: event.currentTarget })))
                 start.drifted = true
               const force = event.shiftKey || start.shiftKey
-              const grip: Grip | undefined = !force && capture && event.currentTarget.hasPointerCapture?.(event.pointerId)
+              start.captured = !!event.currentTarget.hasPointerCapture?.(event.pointerId)
+              const grip: Grip | undefined = !force && capture && start.captured
                 ? { anchor: [start.clientX, start.clientY], first: event.nativeEvent } : undefined
               origin.current = null
               suppressed.current = true

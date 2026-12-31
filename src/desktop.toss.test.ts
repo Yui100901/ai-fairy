@@ -48,6 +48,15 @@ it('drops stale terminal responses and unsupported Boolean receipts', async () =
   }
 })
 
+it('accepts only a true displacement proof or an explicit platform fallback', async () => {
+  const request = { schema: 1 as const, revision: 2, grip: false }
+  for (const value of [true, false, null, undefined, { moved: true }]) {
+    invoke.mockResolvedValueOnce(value)
+    expect(await desktop!.confirmDrag!(request)).toBe(value === null ? null : value === true)
+    expect(invoke).toHaveBeenLastCalledWith('confirm_pet_drag', { request })
+  }
+})
+
 it('submits the raw velocity only when unlocking the grip and never reuses a retired revision', async () => {
   invoke.mockResolvedValueOnce(grant)
   expect(await desktop!.releaseGrip!([9000, -300], 9)).toEqual(grant)

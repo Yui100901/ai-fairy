@@ -4,6 +4,7 @@ import type { WallHit } from '../social/physics'
 import type { Desktop } from '../desktop'
 import type { Action } from '../appearance/actions'
 import { interactionFor } from '../appearance/interactions'
+import { releaseSample } from './drag'
 
 export type Vector = [number, number]
 export type ReleaseGrant = { schema: 1; requestId: number; revision: number; fast: boolean }
@@ -94,6 +95,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     window.clearTimeout(limit)
     window.clearTimeout(long)
     listeners.abort()
+    window.removeEventListener('blur', abort)
     void unlock().catch(() => {})
   }
   function abort() {
@@ -141,7 +143,19 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     listeners.abort()
     window.clearTimeout(long)
     const speed = forced || e.shiftKey || scale !== window.devicePixelRatio ? undefined : velocity(samples, e)
-    void pending.then(() => unlock(speed)).then(grant => {
+    // A complete press/move/release may precede the native lock. Never
+    // issue a delayed track_grip against a cursor that has since moved.
+    const sample = releaseSample(anchor, scale, e)
+    void pending.then(async () => {
+      if (!active) return
+      if (host.confirmDrag) {
+        const moved = await host.confirmDrag({ schema: 1, revision, grip: true, sample: placed ? undefined : sample })
+        if (!active) return
+        if (moved && !placed && !forced && !e.shiftKey) started?.()
+        placed = moved ?? placed
+      }
+      return unlock(speed)
+    }).then(grant => {
       if (!active) return
       cancel()
       done(placed, placed && !!grant, grant)
@@ -153,7 +167,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   window.addEventListener('pointerup', release, { signal })
   window.addEventListener('pointercancel', lost, { signal })
   window.addEventListener('lostpointercapture', lost, { signal })
-  window.addEventListener('blur', abort, { signal })
+  window.addEventListener('blur', abort)
   return cancel
 }
 

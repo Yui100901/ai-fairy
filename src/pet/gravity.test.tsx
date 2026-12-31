@@ -94,6 +94,49 @@ it('waits for the captured primary pointer, drops the native lock, then emits ju
   expect(host.drag).not.toHaveBeenCalled()
 })
 
+it.each(['placed', 'unchanged', 'shift', 'blur', 'cancel', 'stale'])(
+  'closes the early-release race before the grip lock arrives (%s)', async mode => {
+    vi.stubGlobal('devicePixelRatio', 1.5)
+    let lock!: () => void
+    const host = {
+      interaction: vi.fn(async (_active: boolean) => {}),
+      grip: vi.fn(), releaseGrip: vi.fn(async () => grant(2, false)), drag: vi.fn(),
+      confirmDrag: vi.fn(async () => mode !== 'unchanged'), watch: vi.fn(), show: vi.fn(), list: vi.fn(),
+    } satisfies Desktop
+    host.interaction.mockImplementationOnce(() => new Promise(resolve => { lock = resolve }))
+    if (mode === 'stale') host.confirmDrag.mockRejectedValueOnce('已换装')
+    const done = vi.fn(), started = vi.fn()
+    const end = { clientX: 28, clientY: 38.666687, screenX: 1266, screenY: 418.666687 }
+    const first = pointer('pointermove', 568450, end)
+    const cancel = beginGrip(host, { anchor: [90, 90], first }, 2, done, undefined, undefined, started)
+    window.dispatchEvent(pointer('pointermove', 568468, end))
+    window.dispatchEvent(pointer('pointerup', 568472, { ...end, buttons: 0, shiftKey: mode === 'shift' }))
+    window.dispatchEvent(pointer('lostpointercapture', 568474))
+    if (mode === 'blur') window.dispatchEvent(new Event('blur'))
+    if (mode === 'cancel') cancel()
+    lock()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(host.grip).not.toHaveBeenCalled()
+    expect(host.drag).not.toHaveBeenCalled()
+    if (mode === 'blur' || mode === 'cancel') expect(host.confirmDrag).not.toHaveBeenCalled()
+    else expect(host.confirmDrag).toHaveBeenCalledWith({ schema: 1, revision: 2, grip: true,
+      sample: { anchor: [90, 90], local: [28, 38.666687], scale: 1.5, at: expect.any(Number) } })
+    if (mode === 'placed') {
+      expect(host.releaseGrip).toHaveBeenCalledWith([0, 0], 2)
+      expect(done).toHaveBeenCalledWith(true, true, grant(2, false))
+      expect(started).toHaveBeenCalledOnce()
+    } else {
+      expect(host.releaseGrip).not.toHaveBeenCalled()
+      expect(started).not.toHaveBeenCalled()
+      expect(host.interaction).toHaveBeenLastCalledWith(false)
+      if (mode === 'cancel') expect(done).not.toHaveBeenCalled()
+      else if (mode === 'shift') expect(done).toHaveBeenCalledWith(true, false, undefined)
+      else expect(done.mock.calls[0]?.slice(0, 2)).toEqual([false, false])
+    }
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
 it('keeps an established primary grip past the watchdog until a real release', async () => {
   const button = document.createElement('button')
   Object.assign(button, { hasPointerCapture: (id: number) => id === 3 })

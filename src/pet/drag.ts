@@ -1,10 +1,25 @@
 import type { Desktop } from '../desktop'
+import type { Vector } from './gravity'
+
+export type DragCheck = {
+  schema: 1
+  revision: number
+  grip: boolean
+  sample?: { anchor: Vector; local: Vector; scale: number; at: number }
+}
+type Origin = { pointerId: number; anchor: Vector; revision: number; captured: boolean }
+
+export function releaseSample(anchor: Vector, scale: number, e: PointerEvent): DragCheck['sample'] {
+  if (e.isPrimary && !document.hidden && scale === window.devicePixelRatio) {
+    return { anchor, local: [e.clientX, e.clientY], scale, at: Date.now() }
+  }
+}
 
 // startDragging may resolve as soon as the OS takes over the pointer.
 // Prefer a local release. If the window manager swallows it, wait for
 // movement to settle. Even a stalled IPC must release the interaction lock.
-export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean) => void,
-  tug?: { pointerId: number; attempt?: () => void; started?: () => void }) {
+export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', confirmed: boolean) => void,
+  tug?: { pointerId: number; attempt?: () => void; started?: () => void }, origin?: Origin) {
   let active = true
   let stop: (() => void) | undefined
   let quiet: number | undefined
@@ -12,6 +27,13 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
   let released = false
   let confirmed = false
   let cancelled = false
+  let checking = false
+  let observed = false
+  let started = false
+  let sample: DragCheck['sample']
+  const scale = window.devicePixelRatio
+  const pointer = origin?.pointerId ?? tug?.pointerId
+  const verify = origin && host.confirmDrag
   const longDrag = tug?.attempt && window.setTimeout(tug.attempt, 1_200)
   const limit = window.setTimeout(() => finish(false), 30_000)
 
@@ -22,46 +44,81 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
     window.clearTimeout(quiet)
     window.removeEventListener('pointerup', release)
     window.removeEventListener('pointercancel', abortPointer)
+    window.removeEventListener('lostpointercapture', abortPointer)
+    window.removeEventListener('blur', loseFocus)
     stop?.()
     void host.interaction?.(false).catch(() => {})
   }
-  function finish(ok: boolean) {
+  function finish(ok: boolean | 'stationary') {
     if (!active) return
     cancel()
-    done(ok, confirmed)
+    done(ok, ok === true && confirmed)
   }
-  function abortPointer(event: PointerEvent) {
-    if (released || !tug || event.pointerId !== tug.pointerId) return
+  function start() {
+    if (started || cancelled || (released && !confirmed)) return
+    started = true
+    tug?.started?.()
+  }
+  function check() {
+    if (!active || checking) return
+    if (!origin || !verify) return finish(true)
+    checking = true
+    window.clearTimeout(quiet)
+    void locking.then(async locked => {
+      if (!active) return
+      if (!locked) return finish(false)
+      const moved = await verify({ schema: 1, revision: origin.revision, grip: false,
+        sample: !cancelled && !observed ? sample : undefined })
+      if (!active) return
+      if (moved !== false) start()
+      finish(moved === false ? 'stationary' : true)
+    }).catch(() => finish(false))
+  }
+  function loseFocus() {
     cancelled = true
+    confirmed = false
     window.clearTimeout(longDrag)
   }
+  function abortPointer(event: PointerEvent) {
+    if (!released && event.pointerId === pointer) loseFocus()
+  }
   function release(event: PointerEvent) {
-    if (released || event.button !== 0 || (tug && event.pointerId !== tug.pointerId)) return
+    if (released || event.button !== 0 || (pointer !== undefined && event.pointerId !== pointer)) return
     window.clearTimeout(longDrag)
     // A quiet position stream is sufficient to unlock, but never grants
     // permission to move away while the OS may still have the pointer.
     confirmed = !cancelled && !event.shiftKey
     released = true
-    if (accepted) finish(true)
+    if (origin?.captured) sample = releaseSample(origin.anchor, scale, event)
+    if (accepted) check()
   }
   function settle() {
-    if (!active || !accepted) return
+    if (!active || !accepted || checking) return
     window.clearTimeout(quiet)
-    quiet = window.setTimeout(() => finish(true), 350)
+    quiet = window.setTimeout(check, 350)
   }
 
   window.addEventListener('pointerup', release)
   window.addEventListener('pointercancel', abortPointer)
-  void host.watchMove?.(settle).then(off => {
+  if (verify) {
+    window.addEventListener('lostpointercapture', abortPointer)
+    window.addEventListener('blur', loseFocus)
+  }
+  void host.watchMove?.(() => {
+    if (!active) return
+    observed = true
+    if (accepted) start()
+    settle()
+  }).then(off => {
     if (active) stop = off
     else off()
   }).catch(() => {}) // Still have the pointer event and the quiet timer.
-  void host.interaction?.(true).catch(() => {})
+  const locking = host.interaction?.(true).then(() => true, () => false) ?? Promise.resolve(false)
   void host.drag().then(() => {
     if (!active) return
     accepted = true
-    if (!cancelled && (!released || confirmed)) tug?.started?.()
-    if (released) finish(true)
+    if (!verify || observed) start()
+    if (released) check()
     else settle()
   }, () => finish(false))
   return cancel
