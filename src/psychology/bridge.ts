@@ -3,7 +3,7 @@ import type { ActionId } from '../appearance/actionProtocol'
 import type { Visual } from '../profiles/model'
 import type { Line } from '../studio/model'
 import type { FrozenVoice } from '../voice/expression'
-import type { Variant } from './config'
+import type { Emotion, Variant } from './config'
 import type { Activity, EventKind, MindEvent, MindState } from './engine'
 
 type Metrics=Record<string,number>
@@ -28,7 +28,19 @@ export interface LiveMind {
   revision:number; enabled:boolean; events:EventKind[]; idleRate:number; idleMs:number
   tracking:boolean; catalogRevision:number
 }
+export type PartGesture = 'tap' | 'double' | 'hold' | 'stroke' | 'tickle' | 'repeat' | 'grip' | 'release' | 'prop'
+export interface PartResponse {
+  ruleId: string
+  partId: string
+  gesture: PartGesture
+  action?: string
+  emotion?: Emotion
+  inline?: boolean
+  blocked?: boolean
+}
 export interface FactDetails {
+  partId?: string
+  gesture?: PartGesture
   sessionId?:string; watchId?:number; bodyOccupied?:boolean; scene?:string; member?:number; awake?:string
   stage?:string; mapped?:boolean; hotspot?:string; specific?:boolean
   phase?:MindEvent['phase']; rootId?:string
@@ -39,6 +51,7 @@ export interface Plan {
   voice?:FrozenVoice
   single?:{
     textOnly?: boolean
+    part?: PartResponse
     touch?:{round:number;count:number;quick:number;mood?:string;remainingMs:number;announce:boolean}
     avoid?:boolean; watch?:{requestMs:number;sulkMs:number}; line?:Line; libraryId?:string
     action?:string; member?:number; soothed?:boolean; shortcut?:{id:string;durationMs:number}
