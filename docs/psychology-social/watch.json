@@ -1,0 +1,13 @@
+{
+  "format":"ai-fairy-psychology","version":1,"revision":1,"id":"quiet-observer",
+  "traits":{"sensitivity":55,"attachment":75},
+  "response":{"jealousy":{"halfLifeMs":60000,"enter":12,"exit":5,"maxDelta":16}},
+  "appraisal":[
+    {"id":"a-little-jealous","on":"social.watch.started","effects":[
+      {"field":"emotion.jealousy","delta":14,"multiply":[{"field":"traits.attachment","points":[[0,0.25],[75,1],[100,1.2]]}]}
+    ]},
+    {"id":"reassured","on":"touch.soothe.confirmed","effects":[
+      {"field":"emotion.jealousy","delta":-14},{"field":"emotion.affection","delta":6}
+    ]}
+  ]
+}

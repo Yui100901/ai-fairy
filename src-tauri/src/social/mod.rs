@@ -6,6 +6,7 @@ pub mod memory;
 pub mod motivation;
 pub use motivation::Motivation;
 mod play;
+pub mod program;
 mod proximity;
 mod relay;
 pub use relay::{Relay, Response};

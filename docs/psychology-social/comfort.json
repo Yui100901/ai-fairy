@@ -1,0 +1,23 @@
+{
+  "format":"ai-fairy-psychology","version":1,"revision":1,"id":"comfort-after-retreat",
+  "traits":{"friendliness":80,"sensitivity":50,"extraversion":70},
+  "response":{"fear":{"halfLifeMs":90000}},
+  "appraisal":[
+    {"id":"startle","on":"social.threat.started","effects":[{"field":"emotion.fear","delta":40}]},
+    {"id":"supported","on":"social.comfort.completed","effects":[
+      {"field":"emotion.fear","delta":-25},{"field":"emotion.affection","delta":10}
+    ]}
+  ],
+  "social":[{
+    "id":"comfort-after-retreat","on":"social.retreat.completed",
+    "roles":{"actor":"previous.initiator","guest":"previous.responder","helper":"eligibleObserver"},
+    "observer":{"sameScreen":true,"distance":"near","limit":1},
+    "offer":{"by":"helper","to":"guest","all":[
+      {"field":"self.traits.friendliness","gte":65},{"field":"cue.intensity","gte":30}
+    ]},
+    "accept":{"by":"guest","all":[{"field":"self.relationship.toHelper.trust","gte":60,"missing":"reject"}]},
+    "program":"comfort-in-place",
+    "limits":{"maxHops":1,"maxParticipants":3,"ttlMs":120000,"cooldownMs":180000},
+    "onUnavailable":"quiet"
+  }]
+}
