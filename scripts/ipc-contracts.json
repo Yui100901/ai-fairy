@@ -112,6 +112,18 @@
     ],
     "output": "草稿派生值、单位与来源"
   },
+  "preview_voice_expression": {
+    "bounds": "单个配方，最多 18 个数值",
+    "caller": "主窗口",
+    "cancel": "切换草稿丢弃",
+    "client": "src/psychology/author/VoicePreview.tsx",
+    "input": [
+      "fields",
+      "index",
+      "module"
+    ],
+    "output": "冻结的表达参数与强度"
+  },
   "quota_attach": {
     "bounds": "每窗口保留一个通道",
     "caller": "当前注册精灵窗口",

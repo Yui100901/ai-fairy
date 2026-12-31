@@ -14,6 +14,7 @@ import { Shortcuts } from '../pet/Shortcuts'
 import type { Builtin, PetId } from '../preview/model'
 import { shortId, type CreatePet, type Profile, type Snapshot } from '../profiles/model'
 import type { Speech } from '../voice/speech'
+import { voiceRange } from '../voice/expression'
 import { Destination } from '../voice/settings/Audition'
 import { resolveSpeech, type TtsApi, type TtsConfig } from '../voice/tts'
 import { BookSelect, LibraryEditor, failure, useLibrary, type Confirm, type Shelf } from './LibraryEditor'
@@ -99,18 +100,20 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     return ()=>{active=false}
   },[share])
   const [allow, setAllow] = useState(false)
+  const [expressive, setExpressive] = useState(false)
   const [dialogue, setDialogue] = useState(false)
   const [details, setDetails] = useState(false)
   const [behavior, setBehavior] = useState(false)
   const { library } = shelf
-  const { service, error } = resolveSpeech(tts, pet)
+  const { service, error, params, capabilities } = resolveSpeech(tts, pet)
   const strategy = work.dialogue.voice
   const usesTts = strategy === 'line'
     ? library?.lines.some(line => line.voice !== 'audio' && line.voice !== 'silent')
     : strategy !== 'audio' && strategy !== 'silent'
   const network = !!pet && !!library && service && !error && service.kind !== 'system' &&
     usesTts
-  const grant = network && dialogue && allow ? { libraryId: library.id, serviceId: service.serviceId, revision: service.revision } : undefined
+  const grant = network && dialogue && allow ? { libraryId: library.id, serviceId: service.serviceId,
+    revision: service.revision, ...(expressive && { expressive }) } : undefined
   const choices: Choices = { ...(dialogue && { dialogue, grant }), ...(details && { details }), ...(behavior && { behavior }) }
   const pack = work.packId
   const selected = shelf.packs.find(p => p.packId === pack)
@@ -130,6 +133,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
       <label className="fs-check"><input type="checkbox" checked={dialogue} onChange={e => {
         setDialogue(e.target.checked)
         setAllow(false)
+        setExpressive(false)
       }} />同时应用台词与语音 · {library?.name ?? '无自定义台词'} · {strategy === 'line' ? '按每句设置' : voiceModes[strategy]}</label>
       <label className="fs-check"><input type="checkbox" checked={behavior} onChange={e => setBehavior(e.target.checked)} />
         同时应用行为 · {work.behavior ? '以作品预设替换本机覆盖' : '清除本机覆盖，恢复继承'}</label>
@@ -138,10 +142,20 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     {pet && usesTts && error && <p className="fs-warning">{error}</p>}
     {dialogue && network && <div className="fs-confirm">
       <Destination service={service} />
+      <details><summary>核对服务版本 {service.revision} · 台词与参数</summary>
+        <p>跟随原件 · 语速 {params.speed} · 音高 {params.pitch} · 音量 {params.volume} · 情感 {params.emotion || '中性'}
+          {params.instructions && ' · '+params.instructions}</p>
+        <ul>{library.lines.filter(line => strategy !== 'line' || !['silent','audio'].includes(line.voice))
+          .map(line => <li key={line.id}>{line.text}</li>)}</ul>
+      </details>
       <p>允许后，互动和空闲时可自动发送“{library.name}”中的台词及合成参数给“{service.name}”，可能产生费用。
         变更库或服务后需重新授权。未勾选时可显示文字或使用原音。</p>
       <label className="fs-check"><input type="checkbox" checked={allow}
-        onChange={event => setAllow(event.target.checked)} />允许此精灵自动联网朗读该库</label>
+        onChange={event => {setAllow(event.target.checked); setExpressive(false)}} />允许此精灵自动联网朗读该库</label>
+      {allow && (capabilities.speed || capabilities.pitch || capabilities.emotion || capabilities.instructions) &&
+        <label className="fs-check"><input type="checkbox" checked={expressive}
+          onChange={event => setExpressive(event.target.checked)} />同时允许心理表现调整服务支持的参数（{voiceRange}）。
+          未勾选或超出范围时，参数有变化的台词跳过联网。</label>}
     </div>}
     <div className="fs-row">
       <button disabled={!pet || disabled} onClick={() => apply(false, choices)}>仅应用</button>

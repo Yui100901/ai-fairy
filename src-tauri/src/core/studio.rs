@@ -79,6 +79,8 @@ impl Dialogue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Grant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expressive: Option<bool>,
     pub(super) library_id: String,
     pub(super) service_id: String,
     pub(super) revision: u64,
