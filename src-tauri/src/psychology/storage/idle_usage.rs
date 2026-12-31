@@ -89,7 +89,7 @@ mod tests {
     use super::*;
     #[test]
     fn idle_quota_survives_reload_revision_and_reverse_write_order() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::test_paths::tempdir().unwrap();
         let path = folder.path().join("psychology.sqlite");
         let mut store = Store::open(&path).unwrap();
         let local = Some(json!({"idlePolicy":{"maxPerDay":2}}));
