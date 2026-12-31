@@ -4,6 +4,7 @@
 mod library;
 pub mod memory;
 pub mod motivation;
+pub mod observer;
 pub use motivation::Motivation;
 mod play;
 pub mod program;
