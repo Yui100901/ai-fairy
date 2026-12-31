@@ -8,6 +8,7 @@ import { resources, stage } from './stage'
 
 export interface Scene {
   readonly animated: boolean
+  readonly checkAlpha?: boolean
   readonly spatial?: SpatialScene
   project?(name: string): { x: number; y: number } | undefined
   update(action: Action, settings?: PlaybackSettings, reduced?: boolean, take?: ModelTake): void
@@ -58,6 +59,7 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
     signal?.addEventListener('abort', dispose, { once: true })
     scene.update('idle', settings?.view && { packId: settings.packId, view: settings.view })
     return {
+      checkAlpha: assets.checkAlpha,
       project: name => disposed ? undefined : scene.project(name),
       get spatial() { return disposed ? undefined : scene.spatial },
       get animated() { return !disposed && scene.animated },

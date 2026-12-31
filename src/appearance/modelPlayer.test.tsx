@@ -59,6 +59,82 @@ afterEach(() => {
 })
 const reads = () => invoke.mock.calls.filter(([name]) => name === 'read_pack_model')
 
+function alphaScene(animated: boolean) {
+  const instance = { ...scene(animated), checkAlpha: true }
+  openScene.mockResolvedValue(instance)
+  const read = vi.fn(() => ({ width: 1, height: 1, data: new Uint8ClampedArray(4) }))
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(), clearRect: vi.fn(), getImageData: read,
+  } as unknown as CanvasRenderingContext2D)
+  return { instance, read }
+}
+
+it.each(['both', 'p'])('never publishes a transparent texture before the actual fallback for %s', async packId => {
+  const { instance, read } = alphaScene(false)
+  const notice = vi.fn()
+  const view = render(<Fairy {...input} packId={packId} onNotice={notice} />)
+  const canvas = view.container.querySelector('canvas')!
+  const scenes: boolean[] = []
+  canvas.addEventListener('fairy-frame-ready', () => {
+    const frame = getFrame(canvas)
+    if (frame) scenes.push(!!frame.spatial)
+  })
+  await run()
+  expect(instance.dispose).toHaveBeenCalledOnce()
+  expect(scenes).toEqual([false])
+  expect(notice.mock.calls.at(-1)![0]).toContain('首帧不可见')
+  expect(reads()).toHaveLength(1)
+  expect(read).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.some(([cmd]) => cmd === 'read_pack_still')).toBe(packId === 'both')
+})
+
+it('allows a transparent lead-in and shares the first nonzero alpha sample without polling later frames', async () => {
+  const { instance, read } = alphaScene(true)
+  const view = render(<Fairy {...input} />)
+  const canvas = view.container.querySelector('canvas')!
+  await run()
+  expect(getFrame(canvas)).toBeNull()
+  read.mockReturnValueOnce({ width: 1, height: 1, data: new Uint8ClampedArray([0, 0, 0, 20]) })
+  await run(90)
+  const first = getFrame(canvas)!
+  expect(first.spatial).toBeDefined()
+  expect(first.alphaAt(.5, .5)).toBe(20)
+  expect(first.rect.width).toBe(0) // Visible, below the threshold for touch.
+  await run(800)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(instance.draw.mock.calls.length).toBeGreaterThan(3)
+  expect(instance.dispose).not.toHaveBeenCalled()
+})
+
+it('invalidates a previously visible static model when a new view leaves only transparent texels', async () => {
+  const { instance, read } = alphaScene(false)
+  read.mockReturnValueOnce({ width: 1, height: 1, data: new Uint8ClampedArray([0, 0, 0, 255]) })
+  const view = render(<Fairy {...input} packId="both" />)
+  const canvas = view.container.querySelector('canvas')!
+  await run()
+  const previous = getFrame(canvas)!
+  expect(previous.spatial).toBeDefined()
+  view.rerender(<Fairy {...input} packId="both"
+    modelSettings={{ packId: 'both', view: { ...autoView, x: 1 } }} />)
+  await run()
+  expect(previous.alphaAt(.5, .5)).toBe(0)
+  expect(instance.dispose).toHaveBeenCalledOnce()
+  expect(getFrame(canvas)?.spatial).toBeUndefined()
+  expect(reads()).toHaveLength(1)
+})
+
+it('bounds a permanently transparent animated opening on its existing clock', async () => {
+  const { instance, read } = alphaScene(true)
+  const view = render(<Fairy {...input} packId="both" />)
+  await run()
+  expect(getFrame(view.container.querySelector('canvas')!)).toBeNull()
+  await run(2000)
+  expect(instance.dispose).toHaveBeenCalledOnce()
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(instance.draw).toHaveBeenCalledTimes(3)
+  expect(reads()).toHaveLength(1)
+})
+
 it('passes the model revision, seeks without restarting and retires the previous round on replay', async () => {
   const one = { ...scene(true), seek: vi.fn() }
   const two = { ...scene(true), seek: vi.fn() }
