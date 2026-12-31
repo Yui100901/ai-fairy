@@ -12,6 +12,7 @@ import { applyTemplate, builtinPresets } from './presets'
 import { parseRecipe } from './validation'
 import { BatchApply } from './author/BatchApply'
 import { Dependencies } from './author/Dependencies'
+import { RecipeSteps } from './author/RecipeSteps'
 import { Fields } from './author/Fields'
 import { blank, changed, exportRecipe, fromFile, inspect, json, samples } from './author/recipes'
 import './debugger/debugger.css'
@@ -74,10 +75,11 @@ export function Author({visible,pets,packs=[],tts,confirm,onDirty,onBusy}:Props)
     if(!inspect(next,catalog.items).errors.length)preview(next)
     set(next);write(undefined);fail('');report('')
   }
-  function open(module:PsychologyModule,title:string,stored=false) {
+  function open(module:PsychologyModule,title:string,stored=false,jump?:string) {
     const load=()=>{
       set(module);preview(module);baseline({module,name:title});rename(title);origin(stored?module.id:undefined)
       history([]);redo([]);write(undefined);fail('');report('');search('');show('表单')
+      if(jump)focus(jump)
     }
     if(dirty)confirm('替换尚未保存的心理草稿？','替换草稿',load)
     else load()
@@ -88,7 +90,7 @@ export function Author({visible,pets,packs=[],tts,confirm,onDirty,onBusy}:Props)
       const el=document.getElementById(path)
       for(let node=el;node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true
       el?.scrollIntoView?.({block:'center'})
-      ;(el?.matches('input,select')?el:el?.querySelector<HTMLElement>('input,select,button'))?.focus()
+      ;(el?.matches('input,select')?el:el?.querySelector<HTMLElement>('input,select')??el?.querySelector<HTMLElement>('button'))?.focus()
     })
   }
   async function run(action:()=>Promise<void>){
@@ -145,6 +147,7 @@ export function Author({visible,pets,packs=[],tts,confirm,onDirty,onBusy}:Props)
     {section==='表单'&&<div className="psy-panel">
       <label>搜索字段<input aria-label="搜索字段" placeholder="例如 勇敢、halfLifeMs" value={filter} onChange={e=>search(e.target.value)}/></label>
       <p>先编辑事件评价，再让意图引用表现编号。需求采用 0–100 缺口，数值越高越迫切。点击 ↶ 恢复继承。</p>
+      <RecipeSteps recipe={recipe} change={change}/>
       <Fields recipe={recipe} items={catalog.items} filter={filter} change={change}/>
     </div>}
     {section==='JSON'&&<div className="psy-panel">
@@ -166,7 +169,10 @@ export function Author({visible,pets,packs=[],tts,confirm,onDirty,onBusy}:Props)
         {pets.map(p=><option key={p.id} value={p.id}>{p.name} · {p.id.slice(-6)}</option>)}
       </select>
       <button onClick={()=>update(n=>n+1)}>重新读取配置</button>
-      {pet&&snapshot&&<PsychologyDebugger pet={pet} visible={visible} snapshot={snapshot} onEdit={()=>show('发布与应用')}/>}
+      {pet&&snapshot&&<PsychologyDebugger pet={pet} visible={visible} snapshot={snapshot} onEdit={()=>{
+        if(!snapshot.module){show('发布与应用');return}
+        open(snapshot.module,pet.name+' · 本只配方',false,snapshot.module.traits?'$.traits':'$')
+      }}/>}
     </div>}
     {section==='发布与应用'&&<div className="psy-panel">
       <label>配方名称<input value={name} maxLength={48} onChange={e=>rename(e.target.value)}/></label>
