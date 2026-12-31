@@ -119,7 +119,7 @@ impl Sheet {
         self.check(width, height)
     }
 
-    fn check(&self, width: u32, height: u32) -> Result<(), String> {
+    pub(super) fn check(&self, width: u32, height: u32) -> Result<(), String> {
         if self.frame_width == 0
             || self.frame_height == 0
             || self.columns == 0
@@ -136,7 +136,7 @@ impl Sheet {
     }
 }
 
-fn check_size(width: u32, height: u32) -> Result<(), String> {
+pub(super) fn check_size(width: u32, height: u32) -> Result<(), String> {
     if width == 0
         || height == 0
         || width > MAX_SIDE
