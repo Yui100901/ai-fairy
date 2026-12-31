@@ -81,6 +81,10 @@ opt-level = "s"
 lto = "thin"
 strip = true
 
+# Importing a sprite sheet encodes its first frame and every strip.
+[profile.release.package.png]
+opt-level = 3
+
 [dev-dependencies]
 plist = "1.11"
 tokio = { version = "1", features = ["test-util", "rt"] }
