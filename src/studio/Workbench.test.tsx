@@ -2,17 +2,48 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
+import { useState, type ComponentProps } from 'react'
+import type { PartStudio } from './interactions/PartStudio'
+import type { AffinitySettings } from './affinity/AffinitySettings'
 import { defaults, type Snapshot } from '../profiles/model'
 import { useSpeech } from '../voice/speech'
 import { defaultTts, initialService } from '../voice/tts'
 import { builtinLibrary } from '../appearance/builtinLibrary'
 import type { ModelInfo } from '../appearance/model3d'
 import { FairyStudio } from './Workbench'
+import { studioApi } from './api'
 import { mockAuthor } from './actions/fixture.test-helper'
 import { defaultDialogue, defaultStudio, type Library, type StudioApi, type StudioEdit, type Work } from './model'
 
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+}))
+
+vi.mock('./interactions/PartStudio', () => ({
+  PartStudio({ pet, pack, lines, chat, onSave, onDirty }: ComponentProps<typeof PartStudio>) {
+    const [draft, setDraft] = useState('')
+    const [error, setError] = useState('')
+    return <div>
+      <p>{pet.id + '/' + pack.packId + '/' + pet.revision}</p>
+      <p>{JSON.stringify(lines)}</p>
+      <p>{chat ? '已传对话设置' : ''}</p>
+      <input aria-label="部位草稿" value={draft}
+        onChange={event => { setDraft(event.target.value); onDirty?.(!!event.target.value) }} />
+      <button onClick={() => void onSave({ packId: pack.packId, interactions: {} })
+        .catch(reason => setError(String(reason)))}>保存部位</button>
+      <button onClick={() => void onSave(null)}>恢复部位</button>
+      <p>{error}</p>
+    </div>
+  },
+}))
+vi.mock('./affinity/AffinitySettings', () => ({
+  AffinitySettings({ pet, onDirty, onBusy }: ComponentProps<typeof AffinitySettings>) {
+    return <>
+      <span>{pet.id + ' 的好感度'}</span>
+      <button onClick={() => onDirty?.(true)}>修改好感度设置</button>
+      <button onClick={() => onBusy?.(true)}>写入好感度</button>
+    </>
+  },
 }))
 
 beforeEach(() => {
@@ -37,7 +68,8 @@ const original: Library = { name: '森林', id: pack, lines: [
 const work: Work = { name: '小树', appearance: 'codex', id: 'first', packId: pack, scale: 1,
   shortcuts: ['ball'], dialogue: defaultDialogue() }
 
-async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelInfo) {
+async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelInfo,
+  initialPartPet?: ComponentProps<typeof FairyStudio>['initialPartPet']) {
   let snapshot: Snapshot = { ...defaults(), studio: { ...defaultStudio(), works: saved ? [saved] : [] } }
   const config = defaultTts()
   config.services.push({ ...initialService('openai'), serviceId: 'demo', enabled: true, revision: 7, speed: true,
@@ -71,6 +103,7 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
   const ttsApi = { synthesize: vi.fn(), status: vi.fn(), cancel: vi.fn(async () => {}) }
   const create = vi.fn(async () => ({ ...snapshot.pets[0]!, id: 'pet-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }))
   const close = vi.fn()
+  const saveProfile = vi.fn<NonNullable<ComponentProps<typeof FairyStudio>['saveProfile']>>(async () => {})
   const summon = vi.fn(async () => {})
   const preview = vi.fn()
   const sample = vi.fn((load: () => Promise<ArrayBuffer>) => { void load() })
@@ -90,7 +123,8 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
 
   function Main({ turn }: { turn: number }) {
     const speech = useSpeech(true, config, snapshot.pets, ttsApi)
-    return <FairyStudio key={turn} create={create} api={api} pets={snapshot.pets} studio={snapshot.studio!} edit={async change => {
+    return <FairyStudio key={turn} create={create} api={api} pets={snapshot.pets} studio={snapshot.studio!}
+      initialPartPet={initialPartPet} chat={snapshot.chat} saveProfile={saveProfile} edit={async change => {
       const result = await edit(change)
       view.rerender(<Main turn={turn} />)
       return result
@@ -101,7 +135,7 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
   const refresh = () => view.rerender(<Main turn={0} />)
   let turn = 0
   const reopen = async () => act(async () => { view.rerender(<Main turn={++turn} />) })
-  return { api, ttsApi, create, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view }
+  return { api, ttsApi, create, edit, preview, sample, close, summon, books, reopen, state: () => snapshot, refresh, view, saveProfile }
 }
 
 async function authoring() {
@@ -447,6 +481,111 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   expect(api.generate).toHaveBeenCalledTimes(1)
 })
 
+it('keeps the worn pack and saved lines separate from work drafts and guards switching and closing', async () => {
+  const other = { ...original, id: 'worn-library', lines: [{ ...original.lines[0]!, text: '本只台词' }] }
+  const { state, api, saveProfile, close, refresh } = await mount(work, [original, other])
+  const [first, second] = state().pets
+  Object.assign(first!, { packId: pack, dialogue: { ...defaultDialogue(), libraryId: other.id } })
+  refresh()
+  set('目标精灵', first!.id)
+  set('形象', 'codex')
+  set('作品名称', '工作台草稿')
+  click('部位互动')
+  await screen.findByText(first!.id + '/' + pack + '/0', {}, { timeout: 10000 })
+  expect(await screen.findByText('[{"id":"a","name":"本只台词"}]')).toBeTruthy()
+  expect(screen.getByText('已传对话设置')).toBeTruthy()
+  expect(api.readAudio).not.toHaveBeenCalled()
+  set('部位草稿', '未保存')
+  set('部位互动精灵', second!.id)
+  click('取消')
+  expect(field('部位草稿').value).toBe('未保存')
+  expect(field('部位互动精灵').value).toBe(first!.id)
+  click('关闭工作台')
+  click('取消')
+  expect(close).not.toHaveBeenCalled()
+  saveProfile.mockRejectedValueOnce('写入失败')
+  await submit('保存部位')
+  expect(screen.getByText('写入失败')).toBeTruthy()
+  click('形象搭配')
+  click('取消')
+  expect(field('部位草稿').value).toBe('未保存')
+  await submit('保存部位')
+  expect(saveProfile).toHaveBeenLastCalledWith(first, { partDesign: { packId: pack, interactions: {} } })
+  first!.revision++
+  refresh()
+  expect(field('部位草稿').value).toBe('')
+  await submit('恢复部位')
+  expect(saveProfile).toHaveBeenLastCalledWith(first, { partDesign: null })
+  click('形象搭配')
+  expect(field('作品名称').value).toBe('工作台草稿')
+  expect(field('形象').value).toBe('codex')
+  click('部位互动')
+  click('修改好感度设置')
+  set('部位互动精灵', second!.id)
+  click('放弃修改')
+  expect(screen.getByText(second!.id + ' 的好感度')).toBeTruthy()
+  expect(screen.getByText(/内置形象使用默认互动/)).toBeTruthy()
+  expect(screen.queryByLabelText('部位草稿')).toBeNull()
+  click('形象搭配')
+  expect(field('目标精灵').value).toBe(second!.id)
+})
+
+it('preselects the settings original, ignores stale book replies and blocks Escape during writes', async () => {
+  const { api, refresh, state, close } = await mount(work, [original], undefined, 'antigravity')
+  const [first, second] = state().pets
+  expect((await screen.findByLabelText('部位互动精灵') as HTMLSelectElement).value).toBe('antigravity')
+  Object.assign(first!, { packId: pack })
+  Object.assign(second!, { packId: pack, dialogue: { ...defaultDialogue(), libraryId: 'past' } })
+  let finish!: (book: Library) => void
+  api.loadBook.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  refresh()
+  expect(api.loadBook).toHaveBeenLastCalledWith('past')
+  set('部位互动精灵', first!.id)
+  await act(async () => finish({ ...original, id: 'past', lines: [{ ...original.lines[0]!, text: '旧回复' }] }))
+  expect(screen.queryByText(/旧回复/)).toBeNull()
+  expect(screen.getByText(/早上好/)).toBeTruthy()
+  click('写入好感度')
+  const dialog = screen.getByRole('dialog', { name: '精灵工作台' })
+  fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  expect(close).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('关闭工作台').matches(':disabled')).toBe(true)
+})
+
+it('only merges saved part bindings on explicit opt-in for the exact wearer and outfit', async () => {
+  const { api, state, refresh } = await mount(work, [original])
+  const [first, second] = state().pets
+  const design = { packId: pack, interactions: { rules: [
+    { id: 'tap', partId: 'head', gesture: 'tap' as const, line: '小树' },
+    { id: 'tap-body', partId: 'body', gesture: 'tap' as const, lineId: 'my-line' },
+  ] } }
+  Object.assign(first!, { packId: pack, partDesigns: { [pack]: design } })
+  Object.assign(second!, { packId: 'other', partDesigns: { [pack]: design } })
+  refresh()
+  click('应用与导出')
+  set('目标精灵', second!.id)
+  expect(screen.queryByLabelText('合并当前精灵的部位互动')).toBeNull()
+  set('目标精灵', first!.id)
+  expect(field('合并当前精灵的部位互动').checked).toBe(false)
+  expect(screen.getByText(/2 条规则 · 1 句自定义短句/)).toBeTruthy()
+  expect(screen.queryByText(/额外附带本只台词库/)).toBeNull()
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenLastCalledWith(pack, pack, {})
+  fireEvent.click(field('合并当前精灵的部位互动'))
+  expect(screen.getByText(/分享清单.*本只部位互动/)).toBeTruthy()
+  expect(screen.getByText(/1 条规则引用了作品台词库中没有的台词/)).toBeTruthy()
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenLastCalledWith(pack, pack, {}, design)
+  first!.revision++
+  refresh()
+  expect(field('合并当前精灵的部位互动').checked).toBe(false)
+  fireEvent.click(field('合并当前精灵的部位互动'))
+  set('目标精灵', second!.id)
+  set('目标精灵', first!.id)
+  expect(field('合并当前精灵的部位互动').checked).toBe(false)
+  await studioApi.exportPack(pack, pack, {}, design)
+  expect(invoke).toHaveBeenLastCalledWith('export_pack', { packId: pack, libraryId: pack, modules: {}, schemaVersion: 3, partDesign: design })
+})
+
 it('cancels a stale confirmation and pending synthesis, discards late audio and keeps errors recoverable', async () => {
   const { api, ttsApi, close } = await mount()
   click('台词与语音')
@@ -691,11 +830,16 @@ it('locates stale line references and permits explicit repair before exporting',
 })
 
 it('keeps a local model out of sharing while allowing the selected dialogue library to be exported', async () => {
-  const { api } = await mount(work, [original], {
+  const { api, state, refresh } = await mount(work, [original], {
     assetId: 0, type: 'glb', view: { yaw: 0, zoom: 1, x: 0, y: 0 },
     animations: [], expressions: [], clips: {},
   })
+  const owner = state().pets[0]!
+  Object.assign(owner, { packId: pack, partDesigns: { [pack]: { packId: pack, interactions: {} } } })
+  refresh()
+  set('目标精灵', owner.id)
   click('应用与导出')
+  expect(screen.queryByLabelText('合并当前精灵的部位互动')).toBeNull()
   expect(screen.queryByText('导出作品形象包')).toBeNull()
   expect(screen.getByText(/含三维模型的形象包不自动分享/)).toBeTruthy()
   await submit('导出台词库')

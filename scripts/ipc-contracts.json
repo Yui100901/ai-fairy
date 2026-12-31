@@ -193,6 +193,20 @@
     ],
     "output": "销毁本轮摘要授权"
   },
+  "export_pack": {
+    "bounds": "角色包 v3，仅限已安装且可分享的形象。本只部位互动需显式勾选，原生端校验形象一致性和全部绑定，拒绝带模型的形象。",
+    "caller": "小屋工作台",
+    "cancel": "取消目录选择时不写入文件，返回空值。",
+    "client": "src/studio/api.ts",
+    "input": [
+      "libraryId",
+      "modules",
+      "packId",
+      "partDesign",
+      "schemaVersion"
+    ],
+    "output": "新建角色包目录的本地路径或空值"
+  },
   "export_psychology_recipe": {
     "bounds": "单个公开配方 128 KiB",
     "caller": "主窗口",

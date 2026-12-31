@@ -106,7 +106,7 @@ export interface StudioApi {
   discardAudio(audio: string): Promise<void>
   generate(request: Request): Promise<string>
   exportBook(id: string): Promise<string | null>
-  exportPack(packId: string, libraryId?: string, modules?: PublicModules): Promise<string | null>
+  exportPack(packId: string, libraryId?: string, modules?: PublicModules, partDesign?: PartDesign): Promise<string | null>
 }
 
 export const scenes: Record<Scene, string> = {

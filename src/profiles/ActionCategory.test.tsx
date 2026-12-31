@@ -7,6 +7,7 @@ import { FloatingPet } from '../pet/FloatingPet'
 import { pets } from '../preview/model'
 import { standard, type Settings } from '../social/model'
 import { defaultStudio } from '../studio/model'
+import { studioApi } from '../studio/api'
 import { MappingPanel } from '../work/MappingPanel'
 import { readMapping, saveMapping } from '../work/visual'
 import { Editor } from './Editor'
@@ -44,6 +45,44 @@ function setup() {
   render(<Editor {...props} group={{ mode: 'free', copies: [1] }} initialPage="actions" />)
   return { target, source, save, props }
 }
+
+it('opens the same original in the part editor only after pending profile changes are accepted', async () => {
+  const original = defaults().pets[0]!
+  const onOpenParts = vi.fn()
+  const onClose = vi.fn()
+  const onSave = vi.fn(async () => {}).mockRejectedValueOnce('形象已更新')
+  render(<Editor original={original} persistent onOpenParts={onOpenParts} onClose={onClose} onSave={onSave} />)
+  set('昵称', ' ')
+  go('互动')
+  click('部位互动')
+  expect(screen.getByRole('tab', { name: '基础设置', selected: true })).toBeTruthy()
+  expect(onOpenParts).not.toHaveBeenCalled()
+  set('昵称', '小树')
+  go('互动')
+  click('部位互动')
+  click('取消')
+  expect(onSave).not.toHaveBeenCalled()
+  expect(onOpenParts).not.toHaveBeenCalled()
+  click('部位互动')
+  await act(async () => { click('保存并打开部位互动') })
+  expect(screen.getByText('形象已更新')).toBeTruthy()
+  expect(onOpenParts).not.toHaveBeenCalled()
+  click('部位互动')
+  await act(async () => { click('保存并打开部位互动') })
+  expect(onSave).toHaveBeenLastCalledWith(original, { name: '小树' })
+  expect(onOpenParts).toHaveBeenCalledTimes(1)
+  expect(onClose).not.toHaveBeenCalled()
+})
+
+it('opens part editing immediately when the profile is clean', () => {
+  const onOpenParts = vi.fn()
+  const onSave = vi.fn()
+  render(<Editor original={defaults().pets[0]!} persistent onOpenParts={onOpenParts} onClose={vi.fn()} onSave={onSave} />)
+  go('互动')
+  click('部位互动')
+  expect(onSave).not.toHaveBeenCalled()
+  expect(onOpenParts).toHaveBeenCalledOnce()
+})
 
 it('routes six categories by keyboard and reuses one draft through old and new deep links', async () => {
   const { props, target, save } = setup()
@@ -114,6 +153,29 @@ it('never copies library IDs into a foreign book, external pins, or credentials 
   expect(plan.patch).toEqual({ behavior: { events: { head: { lineIds: ['kept'], cooldown: 0, action: 'touched' } } } })
   expect(planCopy('daily', source, target, defaultStudio()).patch).toEqual({})
   expect(planCopy('notices', source, target, defaultStudio()).patch).toEqual({})
+})
+
+it('routes same-name pets from settings to the correct original and clears the deep link on close', async () => {
+  const snapshot = defaults()
+  const target = snapshot.pets[1]!
+  target.name = snapshot.pets[0]!.name
+  const update = vi.fn(async () => snapshot)
+  const host = {
+    profiles: { list: async () => snapshot, visual: async () => snapshot.pets[0]!, update,
+      editStudio: async () => snapshot, recover: async () => snapshot, watch: async () => () => {} },
+    studio: { ...studioApi, listPacks: async () => [], listBooks: async () => [], loadBook: async () => null },
+    list: async () => [], watch: async () => () => {}, show: async () => {}, drag: async () => {},
+  } satisfies Desktop
+  render(<Workbench host={host} />)
+  fireEvent.click(await screen.findByRole('button', { name: '小白 · antigravity的动作' }))
+  click('部位互动')
+  expect((await screen.findByLabelText('部位互动精灵', {}, { timeout: 10000 }) as HTMLSelectElement).value).toBe(target.id)
+  expect(screen.queryByRole('dialog', { name: '精灵设置' })).toBeNull()
+  expect(update).not.toHaveBeenCalled()
+  click('关闭工作台')
+  await act(async () => { click('精灵工作台') })
+  expect(screen.getByLabelText('我的作品')).toBeTruthy()
+  expect(screen.queryByLabelText('部位互动精灵')).toBeNull()
 })
 
 it('opens only the selected original from card and caller-bound menu events without replacing another draft', async () => {
