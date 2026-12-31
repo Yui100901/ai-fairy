@@ -32,7 +32,7 @@ export function useScorePlayback(player: DemoPlayer, cast: Profile[], score: Sco
       substitute: !calibrated && !!id && !pet.packId && !!legacyKeys.get(id) && legacyKeys.get(id) !== role.action,
       toy: name === 'cookie' ? 'snack' : name === 'star' ? 'star' : undefined,
       roll: demoRoll(round + (onset ?? 0)),
-      time: timing ? { ...timing, index, clip, paused: !playing, sent: Date.now(),
+      time: timing ? { ...timing, index, clip, paused: !playing || (!!calibrated && !started), sent: Date.now(),
         offset: calibrated?.elapsedMs ?? ms - role.body!.atMs } : undefined,
     }
   })
