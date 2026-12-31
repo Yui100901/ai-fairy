@@ -1,3 +1,4 @@
+import { IdlePolicyEditor } from './IdlePolicyEditor'
 import { ProgramEditor } from './social/ProgramEditor'
 import { useState } from 'react'
 import { traitKeys, limits, type Local, type Trait, type Setting, type Override } from './config'
@@ -114,6 +115,12 @@ export function TraitsEditor({draft,change,shelf,setShelf,report,busy}:{
       <label>随机种子 <input type="number" value={seed} onChange={e=>setSeed(Number(e.target.value)>>>0)}/></label>
       <button type="button" disabled={!isTauri()} onClick={()=>void randomize()}>随机未锁定维度</button>
     </div>
+    <IdlePolicyEditor value={local.idlePolicy} change={idlePolicy=>{
+      const next={...local}
+      if(idlePolicy) next.idlePolicy=idlePolicy
+      else delete next.idlePolicy
+      edit({...draft,local:next})
+    }}/>
     <ProgramEditor value={local.programs} change={programs=>update({programs})}/>
     <details><summary>高级响应参数 · {Object.keys(local.overrides??{}).length} 项单独调整</summary>
       <p>跟随性格会按八维特征重算。相对值乘一次，固定值直接生效，关闭保留原有手动操作。</p>

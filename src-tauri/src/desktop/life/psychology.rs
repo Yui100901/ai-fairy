@@ -175,6 +175,7 @@ pub(super) struct Opening {
     pending: BTreeMap<String, Ticket>,
 }
 struct Ticket {
+    idle: bool,
     window: String,
     until: u64,
     actual: Option<Target>,
@@ -761,6 +762,30 @@ pub(crate) async fn report_psychology_fact(
     } else {
         scene && first && host.single.prepare(&id, &kind, at, &detail, &mut module)?
     };
+    // Consume the shared opportunity before checking local limits. A blocked
+    // interval cannot be replayed by a remounted renderer or another copy.
+    if kind == "pet.idle" {
+        if let Err(reason) = host.psychology.as_ref().ok_or(STORAGE)?.idle_permit(&id) {
+            let version = host.minds.current(&id).map_or(0, |s| s.version);
+            if tracking(&snapshot)
+                && host.minds.trace(
+                    &id,
+                    at,
+                    json!({
+                        "traceId":format!("idle-{at}"),"at":at,"kind":"pet.idle","source":"clock",
+                        "stage":"decision","reason":reason,"before":version,"after":version
+                    }),
+                )
+            {
+                drop(host);
+                notify(&window);
+            }
+            return Ok(
+                json!({"kind":kind,"revision":revision,"catalogRevision":catalog_revision,
+                "reason":reason,"version":version}),
+            );
+        }
+    }
     if scene && !choose {
         options["blocked"] = json!("base-scene")
     }
@@ -838,6 +863,7 @@ pub(crate) async fn report_psychology_fact(
             host.openings.get_mut(&id).ok_or(STORAGE)?.pending.insert(
                 key.into(),
                 Ticket {
+                    idle: kind == "pet.idle",
                     window: window.label().into(),
                     until: at + 3000,
                     actual: plan["chosen"].get("target").map(|t| Target {
@@ -914,61 +940,87 @@ pub(crate) async fn acknowledge_psychology(
         return Ok(false);
     }
     let life = window.state::<Life>();
-    let mut host = life.lock().unwrap();
-    let at = now(&host);
-    let open = host.openings.get(&id).ok_or("场景未加载")?;
-    open.check(revision, catalog_revision, visual_revision)?;
-    if !open
-        .pending
-        .get(&decision_id)
-        .is_some_and(|ticket| ticket.accepts(window.label(), at, &stage, actual.as_ref()))
-    {
-        return Ok(false);
-    }
-    if stage != "cancelled"
-        && (host.config.prefs(&id).paused || host.config.pause_until > super::unix())
-    {
-        return Ok(false);
-    }
-    let snapshot = host.psychology.as_ref().ok_or(STORAGE)?.read(&id);
-    if snapshot.revision != revision {
-        return Ok(false);
-    }
-    if decision_id.starts_with("scene-") {
-        if !host.single.receipt(&id, &decision_id, &stage, at) {
+    let (tracked, write) = {
+        let mut host = life.lock().unwrap();
+        let at = now(&host);
+        let open = host.openings.get(&id).ok_or("场景未加载")?;
+        open.check(revision, catalog_revision, visual_revision)?;
+        if !open
+            .pending
+            .get(&decision_id)
+            .is_some_and(|ticket| ticket.accepts(window.label(), at, &stage, actual.as_ref()))
+        {
             return Ok(false);
         }
-    } else {
-        if stage != "cancelled" && actual.is_none() {
+        if stage != "cancelled"
+            && (host.config.prefs(&id).paused || host.config.pause_until > super::unix())
+        {
             return Ok(false);
         }
-        let policy = effective(&host, &id, &snapshot);
-        let mut options = json!({"tracking":tracking(&snapshot),"catalogRevision":catalog_revision,
+        let snapshot = host.psychology.as_ref().ok_or(STORAGE)?.read(&id);
+        if snapshot.revision != revision {
+            return Ok(false);
+        }
+        // The local day/window can change while assets load. A ticket is bound
+        // to its issuing scene, never to a member id or a client-supplied type.
+        let debit = if stage == "playing" && open.pending.get(&decision_id).is_some_and(|t| t.idle)
+        {
+            let Ok(next) = host.psychology.as_ref().ok_or(STORAGE)?.idle_permit(&id) else {
+                return Ok(false);
+            };
+            next
+        } else {
+            None
+        };
+        if decision_id.starts_with("scene-") {
+            if !host.single.receipt(&id, &decision_id, &stage, at) {
+                return Ok(false);
+            }
+        } else {
+            if stage != "cancelled" && actual.is_none() {
+                return Ok(false);
+            }
+            let policy = effective(&host, &id, &snapshot);
+            let mut options = json!({"tracking":tracking(&snapshot),"catalogRevision":catalog_revision,
             "visualRevision":visual_revision,"voiceReceipt":window.label() == super::MAIN});
-        if let Some(actual) = actual {
-            options["actual"] = json!(actual)
+            if let Some(actual) = actual {
+                options["actual"] = json!(actual)
+            }
+            host.minds.ack(
+                &id,
+                &policy["module"],
+                revision,
+                at,
+                &decision_id,
+                &stage,
+                &options,
+            )?;
+            host.single.receipt(&id, &decision_id, &stage, at);
         }
-        host.minds.ack(
-            &id,
-            &policy["module"],
-            revision,
-            at,
-            &decision_id,
-            &stage,
-            &options,
-        )?;
-        host.single.receipt(&id, &decision_id, &stage, at);
-    }
-    let open = host.openings.get_mut(&id).ok_or(STORAGE)?;
-    if stage == "playing" {
-        if let Some(ticket) = open.pending.get_mut(&decision_id) {
-            ticket.until = at + 63_000;
+        let open = host.openings.get_mut(&id).ok_or(STORAGE)?;
+        if stage == "playing" {
+            if let Some(ticket) = open.pending.get_mut(&decision_id) {
+                ticket.until = at + 63_000;
+            }
+        } else {
+            open.pending.remove(&decision_id);
         }
-    } else {
-        open.pending.remove(&decision_id);
+        // Both native controllers reject repeated starts before reaching here.
+        let write = debit.and_then(|usage| host.psychology.as_mut()?.idle_started(&id, usage));
+        (tracking(&snapshot), write)
+    };
+    drop(_guard);
+    if let Some(write) = write {
+        // A first frame already happened. A persistence fault must not turn
+        // that receipt into a cancellation or refund its in-memory count.
+        if !matches!(
+            tauri::async_runtime::spawn_blocking(move || write.commit()).await,
+            Ok(Ok(()))
+        ) {
+            eprintln!("空闲次数未能写入磁盘，本次运行仍按已起播处理");
+        }
     }
-    drop(host);
-    if tracking(&snapshot) {
+    if tracked {
         notify(&window)
     }
     Ok(true)
@@ -1257,6 +1309,7 @@ mod boundary_tests {
             action_id: name.into(),
         };
         let ticket = Ticket {
+            idle: false,
             window: "pet-1".into(),
             until: 3000,
             actual: Some(target("core:happy")),

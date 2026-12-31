@@ -751,3 +751,44 @@ fn timed_awake_recovery_matches_seeking_and_stops_at_the_last_frame() {
         }
     }
 }
+
+#[test]
+fn idle_limits_apply_before_selection_and_count_even_interrupted_starts() {
+    let mut missing = step("pet.idle", 60_000);
+    missing["outcome"] = json!("missing");
+    let mut interrupted = step("pet.idle", 60_000);
+    interrupted["outcome"] = json!("interrupt");
+    let mut other = step("pet.idle", 0);
+    other["who"] = json!("B");
+    other["peer"] = json!("A");
+    let mut input = request(vec![
+        step("pet.idle", 0),
+        missing,
+        interrupted,
+        step("pet.idle", 60_000),
+        other,
+        step("pet.idle", 86_400_000),
+    ]);
+    input["config"]["intents"][0]["fixedWeight"] = json!(0);
+    input["config"]["behavior"] = json!({"chance":1});
+    input["local"] = json!({"idlePolicy":{"window":{"startMinute":1,"endMinute":5},"maxPerDay":1}});
+    let pages = &play(&input)["pages"];
+    assert_eq!(pages[1]["left"]["frame"]["status"], "idle-window");
+    assert!(pages[2]["left"]["frame"]["detail"]["decision"]["chosen"].is_null());
+    assert_eq!(pages[3]["left"]["frame"]["status"], "interrupt");
+    assert_eq!(
+        pages[3]["left"]["frame"]["detail"]["decision"]["randomIndex"],
+        0
+    );
+    assert_eq!(pages[4]["left"]["frame"]["status"], "idle-daily-limit");
+    assert_eq!(pages[5]["left"]["frame"]["status"], "completed");
+    assert_eq!(pages[6]["left"]["frame"]["status"], "completed");
+    input["script"]["steps"] = json!([]);
+    input["until"] = json!(0);
+    input["batch"] = json!({"actor":"A","total":100,"continuous":true});
+    assert_eq!(play(&input)["stats"]["counts"]["started"], 1);
+    input["batch"]["continuous"] = json!(false);
+    assert_eq!(play(&input)["stats"]["counts"]["started"], 0);
+    input["local"]["idlePolicy"]["window"]["startMinute"] = json!(0);
+    assert_eq!(play(&input)["stats"]["counts"]["started"], 100);
+}

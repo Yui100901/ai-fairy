@@ -79,8 +79,8 @@ export interface SimulationResult {
 
 export function simulationSettings(snapshot?:Snapshot) {
   if(!snapshot) return {}
-  const {growth, traits, overrides, locked} = snapshot.local
-  return {local:{growth,traits,overrides,locked},offsets:growth==='enabled'?snapshot.development?.offsets:undefined}
+  const {growth, traits, overrides, locked, idlePolicy} = snapshot.local
+  return {local:{growth,traits,overrides,locked,idlePolicy},offsets:growth==='enabled'?snapshot.development?.offsets:undefined}
 }
 
 // A new seek supersedes its predecessor. The identifier also protects against

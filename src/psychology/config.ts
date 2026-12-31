@@ -112,7 +112,13 @@ export interface ProgramBinding {
   handoffs: string[]
   allowFallback: boolean
 }
+export const maxIdleStarts = 10_000
+export interface IdlePolicy {
+  window?: {startMinute: number; endMinute: number}
+  maxPerDay?: number
+}
 export interface Local {
+  idlePolicy?: IdlePolicy
   programs?: Partial<Record<ProgramId,ProgramBinding>>
   traits?: Partial<Traits>
   overrides?: Partial<Record<Setting,Override>>

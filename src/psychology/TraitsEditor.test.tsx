@@ -46,3 +46,29 @@ test('preview, undo, lock and save only the selected original',async()=>{
   expect(await readPsychology(pet.id)).toMatchObject({revision:1,enabled:true,local:{locked:['courage']}})
   expect(dirty).toHaveBeenLastCalledWith(false)
 })
+
+test('本只空闲上限允许零与跨日时段，停用配方时仍可编辑，模板不带出',async()=>{
+  const pet={...defaults().pets[0]!,id:'idle-policy-test'}
+  const busy=vi.fn()
+  render(<PsychologyPanel mode="traits" visible pet={pet} onBusy={busy} onDirty={vi.fn()} temperament="shy"/>)
+  const window=await screen.findByLabelText('限制空闲时段')
+  const limit=screen.getByLabelText('限制每日主动次数')
+  fireEvent.click(window)
+  fireEvent.click(limit)
+  fireEvent.change(screen.getByLabelText('开始时间'),{target:{value:'22:00'}})
+  fireEvent.change(screen.getByLabelText('结束时间'),{target:{value:'02:20'}})
+  fireEvent.change(screen.getByLabelText(/每天最多/),{target:{value:'0'}})
+  const save=async()=>{
+    fireEvent.click(screen.getByText('保存本只心理设置',{selector:'button'}))
+    await waitFor(()=>expect(busy).toHaveBeenLastCalledWith(false))
+    return readPsychology(pet.id)
+  }
+  const snapshot=await save()
+  const idlePolicy={window:{startMinute:1320,endMinute:140},maxPerDay:0}
+  expect(snapshot).toMatchObject({revision:1,enabled:false,local:{idlePolicy}})
+  expect(applyTemplate(snapshot,suggest('calm')).local.idlePolicy).toEqual(idlePolicy)
+  expect(asPreset(snapshot,'副本','copy').module).not.toHaveProperty('idlePolicy')
+  fireEvent.click(screen.getByLabelText('限制空闲时段'))
+  fireEvent.click(screen.getByLabelText('限制每日主动次数'))
+  expect((await save()).local).not.toHaveProperty('idlePolicy')
+})

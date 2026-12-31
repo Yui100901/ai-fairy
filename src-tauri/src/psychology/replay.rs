@@ -92,6 +92,7 @@ struct Participant {
     touch_index: u64,
     feedback: Feedback,
     actions: Option<Vec<String>>,
+    idle: super::idle::IdleUse,
 }
 impl Participant {
     fn mind(&self, who: Actor, now: u64) -> Mind {
@@ -184,6 +185,7 @@ impl Lab {
                     touch_index: 0,
                     feedback: Feedback::default(),
                     actions: input.actions.clone(),
+                    idle: Default::default(),
                 },
             );
             for &other in &ACTORS[..script.size] {
@@ -390,6 +392,20 @@ impl Lab {
             frame["status"] = json!(item.outcome);
             return Ok(frame);
         }
+        let idle = if kind == "pet.idle" {
+            match row
+                .idle
+                .check(&row.snapshot.local["idlePolicy"], (now / 1000) as i64)
+            {
+                Ok(permit) => permit,
+                Err(reason) => {
+                    frame["status"] = json!(reason);
+                    return Ok(frame);
+                }
+            }
+        } else {
+            None
+        };
         let mut event = MindEvent::new(who, kind, &format!("trial-{index}"), now);
 
         if social || item.targeted {
@@ -474,6 +490,9 @@ impl Lab {
                 decision,
                 interrupted,
             )?;
+            if let Some(usage) = idle {
+                row.idle = usage;
+            }
             frame["status"] = if interrupted {
                 json!(item.outcome)
             } else {
@@ -556,11 +575,13 @@ fn batch(lab: &Lab, b: &Batch, cancelled: &impl Fn() -> bool) -> Result<Value, S
     let mut rows: BTreeMap<String, (f64, u32)> = BTreeMap::new();
     let (mut eligible, mut selected, mut started, mut completed) = (0, 0, 0, 0);
     let mut opts = options(None, row.actions.as_deref());
+    let mut idle = row.idle;
     for i in 0..b.total {
         if cancelled() {
             return Err(CANCELLED.into());
         }
         if !b.continuous && i != 0 {
+            idle = row.idle;
             host = Host::simulation(initial.clone(), row.seed)
         }
         let at = lab.now
@@ -572,6 +593,9 @@ fn batch(lab: &Lab, b: &Batch, cancelled: &impl Fn() -> bool) -> Result<Value, S
         if !b.continuous {
             opts["randomIndex"] = json!(i);
         }
+        let Ok(permit) = idle.check(&row.snapshot.local["idlePolicy"], (at / 1000) as i64) else {
+            continue;
+        };
         let event = MindEvent::new(who, "pet.idle", &format!("sample-{i}"), at);
         let result = host.report(&event, &row.module, row.snapshot.revision, at, &opts)?;
         let d = &result["decision"];
@@ -602,6 +626,9 @@ fn batch(lab: &Lab, b: &Batch, cancelled: &impl Fn() -> bool) -> Result<Value, S
                 .is_ok()
             {
                 started += 1;
+                if let Some(usage) = permit {
+                    idle = usage;
+                }
                 if host
                     .ack(
                         who,

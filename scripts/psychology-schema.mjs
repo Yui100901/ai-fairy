@@ -1,6 +1,6 @@
 // Regenerate with Node 24. The desktop host and browser consume the same closed schema.
 import { writeFileSync } from 'node:fs'
-import { traitKeys, emotionKeys, limits, voiceStyles } from '../src/psychology/config.ts'
+import { traitKeys, emotionKeys, limits, maxIdleStarts, voiceStyles } from '../src/psychology/config.ts'
 import { needKeys, eventKinds } from '../src/psychology/protocol.ts'
 const obj = (properties, required = []) => ({ type:'object', properties, required, additionalProperties:false })
 const ref = name => ({$ref:'#/$defs/'+name})
@@ -30,6 +30,10 @@ const defs={
     slots:list(int(0,2),3,2),handoffs:list(id,2),allowFallback:bool},
     ['version','enabled','sourceId','actionId','catalogRevision','libraryRevision','slots','handoffs','allowFallback']),
   local:obj({
+    idlePolicy:obj({
+      window:obj({startMinute:int(0,1439),endMinute:int(0,1439)},['startMinute','endMinute']),
+      maxPerDay:int(0,maxIdleStarts),
+    }),
     programs:obj(named(['greet','paper','relay','comfort-in-place'],ref('program'))),
     traits:ref('traits'), locked:list(choice(...traitKeys),8), tracking:bool,
     growth:choice('off','habits','enabled'),sourceName:{type:'string',minLength:1,maxLength:48},

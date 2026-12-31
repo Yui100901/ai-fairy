@@ -99,6 +99,7 @@ function Lab({recipe:base,copy,snapshot,portable}:{recipe:PsychologyModule; copy
     } catch {tell('无法载入。请检查版本、角色、数值和事件。')}
   }
   return <>
+    {snapshot?.local.idlePolicy && <p>本只空闲限制按虚拟时间试算，从 00:00 开始。各角色的计数从零起算，不读取桌面的次数。</p>}
     {!available && <p role="status">{unavailable} 仍可编辑和导出合成时间轴。</p>}
     {error && <p role="alert">{error}</p>}
     {available && (pending ? <button type="button" onClick={cancel}>取消试算</button>
