@@ -17,6 +17,7 @@ import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
 import { MetricSettings } from './metrics/Settings'
 import { Dashboard, useReview } from './work/Dashboard'
+import { InspectionContext, useInspection } from './psychology/inspection'
 import { reportPhase, type ReportPhase } from './psychology/phases'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
@@ -269,8 +270,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const work = useWork()
   const review = useReview({ pets, feeds: work.demo.feeds, offline: work.demo.offline, epochs: access.epochs, ready: canEdit })
   const thinking = Object.values(current).some(effect => effect?.action === 'thinking')
-  const muted = !canEdit || !!follow.status?.fullscreen || quiet || !!editing || !!access.focus ||
-    recording || thinking || studioOpen || rosterWizard
+  const inspection = useInspection()
+  const editingScene = !!editing || studioOpen
+  const silenced = !canEdit || !!follow.status?.fullscreen || quiet || !!access.focus ||
+    recording || thinking || rosterWizard
+  const muted = silenced || editingScene
   const previews = usePreviews(pets)
   const occupied = pets.filter(({ id }) => {
     const { state } = previews[id]!
@@ -307,7 +311,8 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   })
   const blocked = pets.filter(({ id }) => {
     const { state } = previews[id]!
-    return state.sleeping || (state.reaction && state.reaction !== 'pet') || current[id] || companion?.id === id || (work.effects[id] && !work.demo.targets[id]) || speech.speaking === id
+    return state.sleeping || (editingScene && lifeConfig?.pets[id]?.paused) ||
+      (state.reaction && state.reaction !== 'pet') || current[id] || companion?.id === id || (work.effects[id] && !work.demo.targets[id]) || speech.speaking === id
   }).map(p => p.id)
   const playBlocked = demoDisabled || !!paper.ball
   useEffect(() => { if (playBlocked) setPlayPanel(undefined) }, [playBlocked])
@@ -321,13 +326,17 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const packs = usePackPresets(pets, host?.studio)
   const diary = useDiary()
   const remindersReady = !windows.error && !life.failed && (!host?.life || !!lifeConfig)
+  const performing = link.active && (!!paper.ball || !!playPanel || duetOpen)
+  const page = inspection.page
+  const observing = page && (studioOpen || editing?.id === page.id) ? page : null
   const lines = useLines({
+    inspection: editingScene && !silenced && !performing && !paused && remindersReady ? observing : undefined,
     psychology:canEdit && !!host?.life && !!host.profiles,
     reminders: remindersReady ? reminderTargets(diary, life.value) : new Map(),
     presets: packs.presets,
     listRules: canEdit ? host?.profiles?.listRules : undefined,
     api: host?.studio, studio, pets, groups: profiles.snapshot.groups, open: windows.open, speech, tts, blocked,
-    muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
+    muted: muted || performing, busy: busy || profiles.loading || packs.loading,
   })
   useReminders({ diary, pets, remind: speech.remind, settings: life.value, celebrate: lines.celebrate, story: startStory,
     eligible: id => windows.open.includes(id) && !blocked.includes(id) && !occupied.includes(id) && !lines.cues[id],
@@ -535,20 +544,22 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </CoveredPreviews.Provider>
       {!playBlocked && playPanel === 'sling' && <Slingshot {...players} />}
       {!playBlocked && playPanel === 'gather' && <Gathering {...players} />}
-      {studioOpen && <FairyStudio create={profiles.create} studio={studio} pets={pets} api={host?.studio}
-        tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
-        summon={windows.summon} close={() => setStudioOpen(false)} />}
-      {editing && <Editor key={editing.id} original={editing} initialPage={editor.initialPage}
-        actionJump={editor.actionJump} requested={editor.requested}
-        life={host?.life && host.profiles ? life : undefined} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
-        group={profiles.snapshot.groups?.[editing.id]} canScaleGroups={!!profiles.saveGroup} persistent={!!host?.profiles}
-        workTarget={canEdit && <WorkTarget id={editing.id} setTarget={work.setTarget} />}
-        reminders={center} reminderFocus={editor.reminderFocus}
-        routing={routing} quota={host?.quota} walletEpoch={access.quotaEpochs.dsh}
-        addressPrefs={addressPrefs}
-        studio={host?.studio && host.profiles?.editStudio ?
-          { api: host.studio, studio, edit: profiles.editStudio, presets: packs.presets } : undefined}
-        onClose={() => setEditor(undefined)} onSave={profiles.save} />}
+      <InspectionContext.Provider value={inspection.observe}>
+        {studioOpen && <FairyStudio create={profiles.create} studio={studio} pets={pets} api={host?.studio}
+          tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
+          summon={windows.summon} close={() => setStudioOpen(false)} />}
+        {editing && <Editor key={editing.id} original={editing} initialPage={editor.initialPage}
+          actionJump={editor.actionJump} requested={editor.requested}
+          life={host?.life && host.profiles ? life : undefined} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
+          group={profiles.snapshot.groups?.[editing.id]} canScaleGroups={!!profiles.saveGroup} persistent={!!host?.profiles}
+          workTarget={canEdit && <WorkTarget id={editing.id} setTarget={work.setTarget} />}
+          reminders={center} reminderFocus={editor.reminderFocus}
+          routing={routing} quota={host?.quota} walletEpoch={access.quotaEpochs.dsh}
+          addressPrefs={addressPrefs}
+          studio={host?.studio && host.profiles?.editStudio ?
+            { api: host.studio, studio, edit: profiles.editStudio, presets: packs.presets } : undefined}
+          onClose={() => setEditor(undefined)} onSave={profiles.save} />}
+      </InspectionContext.Provider>
     </main>
   )
 }

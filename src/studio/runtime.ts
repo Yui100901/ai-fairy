@@ -5,13 +5,14 @@ import type { Profile, Snapshot } from '../profiles/model'
 import type { Speech } from '../voice/speech'
 import type { TtsConfig } from '../voice/tts'
 import { bookId, defaultDialogue, type Behavior, type Studio, type StudioApi } from './model'
-import { useScenes } from '../runtime/presenter'
+import { useScenes, type Playback } from '../runtime/presenter'
 import { resolveLineAction } from './lineActions'
 
 export { actionPose, sceneAction } from './scenes'
 
 interface Options {
   psychology?: boolean
+  inspection?: Playback['inspection']
   reminders?: boolean | ReadonlyMap<string, readonly PetId[]>
   api?: StudioApi
   listRules?: typeof import('../appearance/catalog').listRules
@@ -49,7 +50,7 @@ export function useLines(options: Options) {
   const minds = useHouseMinds(pets, !!options.psychology, studio.revision)
   const reminderTargets = typeof options.reminders === 'object' ? options.reminders : undefined
   return useScenes({ reminders: options.reminders === true || !!reminderTargets?.size, reminderTargets,
-    api, speech, voiceRevision: tts.revision, muted, busy: busy || minds.loading,
+    api, speech, voiceRevision: tts.revision, muted, inspection: options.inspection, busy: busy || minds.loading,
     lineAction: resolveLineAction }, pets.map(pet => ({
     pet,
     mind: minds.recipes?.get(pet.id),

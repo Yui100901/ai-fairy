@@ -10,6 +10,7 @@ import type { MindState } from './engine'
 import { simulationSettings, trialCopy, type Readout } from './debugger/runTrial'
 import { Readings } from './debugger/Results'
 import { PsychologyDebugger } from './Debugger'
+import { InspectionContext } from './inspection'
 import slow from '../../schemas/psychology/slow-warmup.json'
 import { traitKeys, emotionKeys, type PsychologyModule, type Emotions, type Traits } from './config'
 
@@ -260,4 +261,70 @@ test('需求计时按原生速率和下个门槛展示，试算副本不带预�
   }}} config={config}/>)
   expect(screen.getByText(/离线 0 点\/分钟.*当前状态下无法到达.*今日恢复次数已用完/)).toBeDefined()
   expect(screen.queryByText(/进入急需门槛/)).toBeNull()
+})
+
+test('freezing, switching originals and leaving live view retire late reads without replay',async()=>{
+  const waits: ((at:number)=>void)[]=[]
+  vi.mocked(readMindState).mockImplementation(id=>new Promise(resolve=>{
+    waits.push(at=>resolve({revision:1,now:at,version:at,state:{...state,owner:id,at,version:at},traces:[]}))
+  }))
+  const view=render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
+  await waitFor(()=>expect(waits).toHaveLength(1))
+  await act(async()=>waits[0]!(1))
+  click('刷新现场')
+  await waitFor(()=>expect(waits).toHaveLength(2))
+  click('冻结视图')
+  await act(async()=>waits[1]!(2))
+  expect(screen.getByText(/状态 1 · 取样 1/)).toBeTruthy()
+  click('继续更新')
+  await waitFor(()=>expect(waits).toHaveLength(3))
+  view.rerender(<PsychologyDebugger pet={{...other!,name:pet!.name}} visible snapshot={snapshot}/>)
+  await waitFor(()=>expect(waits).toHaveLength(4))
+  await act(async()=>{ waits[3]!(4); waits[2]!(3) })
+  expect(screen.getByText(/状态 4 · 取样 4/)).toBeTruthy()
+  click('刷新现场')
+  await waitFor(()=>expect(waits).toHaveLength(5))
+  click('隔离试算')
+  await act(async()=>waits[4]!(5))
+  click('现场只读')
+  await waitFor(()=>expect(waits).toHaveLength(6))
+  expect(screen.queryByText(/状态 5 · 取样 5/)).toBeNull()
+  view.unmount()
+  await act(async()=>waits[5]!(6))
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+test('only a visible page with a matching saved projection can observe window gestures', async () => {
+  const stop = vi.fn()
+  const observe = vi.fn(() => stop)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  try {
+    const row = { state, version: 0, revision: 1, now: 200, traces: [] }
+    vi.mocked(readMindState).mockResolvedValue(row).mockRejectedValueOnce(Error('offline'))
+    const view = render(<InspectionContext.Provider value={observe}>
+      <PsychologyDebugger pet={pet!} visible snapshot={snapshot} />
+    </InspectionContext.Provider>)
+    await screen.findByText(/暂时无法读取现场状态/)
+    expect(observe).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: '冻结视图' }) as HTMLButtonElement).disabled).toBe(true)
+    click('刷新现场')
+    await waitFor(() => expect(observe).toHaveBeenCalledWith({ id: pet!.id, visualRevision: pet!.revision, revision: 1 }))
+    click('冻结视图')
+    expect(stop).not.toHaveBeenCalled()
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(stop).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(observe).toHaveBeenCalledTimes(2)
+    expect(readMindState).toHaveBeenCalledTimes(2)
+    vi.mocked(readMindState).mockResolvedValueOnce({ ...row, revision: 2 })
+    click('继续更新')
+    await screen.findByText(/配置已变/)
+    expect(stop).toHaveBeenCalledTimes(2)
+    view.unmount()
+    expect(observe).toHaveBeenCalledTimes(2)
+  } finally {
+    hidden.mockRestore()
+  }
 })

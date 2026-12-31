@@ -400,6 +400,66 @@ it('uses the saved slot and a single system voice for both a cabin card and its 
   expect(screen.queryAllByText('head 台词')).toHaveLength(0)
 })
 
+it('retains a single window listener while inspecting, but no idle, house triggers, reminders or stale replies', async () => {
+  const { setup, options, pet, line } = fixture()
+  const { report, receipt } = nativeScene()
+  const view = setup()
+  await advance(3500)
+  const name = 'ai-fairy:lines:v1:' + pet.id + '/' + pet.revision
+  const owner = [...Channel.all].find(bus => bus.name === name)!
+  const sender = new Channel(name)
+  const page = { id: pet.id, visualRevision: pet.revision, revision: 1 }
+  const edit = { ...options, muted: true, reminders: true, inspection: null }
+  const live = { ...edit, inspection: page }
+  const tap = (eventId: string) => act(async () => sender.postMessage({
+    type: 'gesture', scene: 'head', stage: 'head', member: 0, eventId, at: Date.now(), expires: Date.now() + 3000,
+  }))
+  report.mockClear()
+  receipt.mockClear()
+  line.mockClear()
+  for (let i = 0; i < 3; i++) {
+    view.rerender(edit)
+    await tap('editing-' + i)
+    view.rerender(live)
+    view.result.current.trigger(pet.id, 'head')
+    const claim = vi.fn(() => true)
+    expect(view.result.current.celebrate({ cast: [{ id: pet.id }], action: 'happy', message: '', ornament: undefined }, claim)).toBe(false)
+    expect(claim).not.toHaveBeenCalled()
+    await advance(25_000)
+    expect([...Channel.all].filter(bus => bus.name === name)).toEqual([owner, sender])
+    view.rerender(options)
+  }
+  for (const inspection of [{ ...page, revision: 2 }, { ...page, visualRevision: 9 }, { ...page, id: 'antigravity' }]) {
+    view.rerender({ ...live, inspection })
+    await tap('other-' + inspection.id)
+  }
+  expect(report).not.toHaveBeenCalled()
+  view.rerender(live)
+  await tap('once')
+  await tap('once')
+  expect(report).toHaveBeenCalledTimes(1)
+  expect(line).toHaveBeenCalledTimes(1)
+  await advance(3500)
+  expect(receipt.mock.calls.map(row => row[2])).toEqual(['playing', 'completed'])
+  let finish!: (plan: Plan) => void
+  report.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await tap('delayed')
+  view.rerender(edit)
+  view.rerender(live)
+  await act(async () => finish(proposal('delayed', 'head')))
+  expect(receipt.mock.calls.map(row => row[2])).toEqual(['playing', 'completed', 'cancelled'])
+  expect(line).toHaveBeenCalledTimes(1)
+  view.rerender({ ...live, blocked: [pet.id] })
+  await tap('work')
+  expect(Channel.all.has(owner)).toBe(false)
+  view.rerender({ ...live, pets: [{ ...pet, enabled: false }] })
+  await tap('revoked')
+  expect(report).toHaveBeenCalledTimes(2)
+  sender.close()
+  view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions in a %s group to one speaker', async mode => {
   const { setup, options, pet, line } = fixture()
   nativeScene()
