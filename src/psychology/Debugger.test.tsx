@@ -5,7 +5,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { defaults } from '../profiles/model'
 import { emptySnapshot } from './repository'
-import { clearTraces, readMindState } from './bridge'
+import { clearTraces, readMindState, type NativeTrace } from './bridge'
 import type { MindState } from './engine'
 import { simulationSettings, trialCopy, type Readout } from './debugger/runTrial'
 import { Readings } from './debugger/Results'
@@ -86,7 +86,7 @@ test('the live chain shows the voice source, fallback and cancellation without r
 })
 
 test('live decisions display and filter native score terms, targets and cooldown',async()=>{
-  const decision={traceId:'choice',at:70,source:'clock' as const,kind:'pet.idle' as const,
+  const decision:NativeTrace={traceId:'choice',at:70,source:'clock' as const,kind:'pet.idle' as const,
     before:1,after:2,stage:'decision' as const,reason:'selected',
     metrics:{temperature:0.75,omitted:2},rows:[
       {id:'observe',reason:'candidate',metrics:{preference:1.2,probability:.73},
