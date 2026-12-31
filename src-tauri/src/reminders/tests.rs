@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 const A: PetId = PetId::Codex;
 const B: PetId = PetId::Antigravity;
-fn owner(id: PetId) -> QuotaOwner {
+pub(super) fn owner(id: PetId) -> QuotaOwner {
     QuotaOwner {
         id,
         generation: 1,
@@ -24,7 +24,7 @@ fn owner(id: PetId) -> QuotaOwner {
         wallet: false,
     }
 }
-fn sample(value: f64, reset_at: Option<u64>) -> Snapshot {
+pub(super) fn sample(value: f64, reset_at: Option<u64>) -> Snapshot {
     Snapshot {
         runtime: source("codex").unwrap(),
         observed_at: 10_000,

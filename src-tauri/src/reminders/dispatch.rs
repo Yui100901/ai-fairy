@@ -29,6 +29,7 @@ impl Facts {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct Ticket {
     pub number: u64,
     pub id: PetId,

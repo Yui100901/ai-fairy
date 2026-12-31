@@ -35,6 +35,9 @@ fn clock() -> u64 {
 struct Slot {
     reading: u64,
     busy: bool,
+    // A change during I/O can retain an authorized display, but that old
+    // observation may never alert a newly eligible recipient.
+    display_only: bool,
     due: u64,
     failures: u32,
     throttle: u64,
@@ -45,6 +48,7 @@ struct Slot {
     ephemeral: Ledger,
     delivery: Option<Delivery>,
     showing: Option<Ticket>,
+    mirror: Option<String>,
     status: Option<Status>,
     watch: Option<u32>,
 }
@@ -124,6 +128,16 @@ fn emit(w: &Windows, label: &str, e: Event) -> bool {
 fn cancel(w: &Windows, slot: &mut Slot) {
     slot.delivery = None;
     if let Some(t) = slot.showing.take() {
+        if let Some(label) = slot.mirror.take() {
+            emit(
+                w,
+                &label,
+                Event::Clear {
+                    ticket: t.number,
+                    id: t.id,
+                },
+            );
+        }
         emit(
             w,
             &t.label,
@@ -195,17 +209,33 @@ impl Owner {
         let changed = self.roster != roster;
         self.slots.retain(|key, slot| {
             let bound = |p: &&QuotaOwner| rules.assigned(p, key);
-            let keep = self.available.contains(key)
+            let mut keep = self.available.contains(key)
                 && roster
                     .iter()
                     .filter(bound)
-                    .any(|p| facts.house || facts.windows.contains_key(&p.id))
-                && (!changed
-                    || self
-                        .roster
-                        .iter()
-                        .filter(bound)
-                        .eq(roster.iter().filter(bound)));
+                    .any(|p| facts.house || facts.windows.contains_key(&p.id));
+            if keep
+                && changed
+                && !self
+                    .roster
+                    .iter()
+                    .filter(bound)
+                    .eq(roster.iter().filter(bound))
+            {
+                // A presentation-only revision cannot start another network request.
+                // Actual changes to the authorized binding retire the connection.
+                let identity = |p: &QuotaOwner| (p.id, p.generation, p.runtime, p.wallet);
+                keep = self
+                    .roster
+                    .iter()
+                    .filter(bound)
+                    .map(identity)
+                    .eq(roster.iter().filter(bound).map(identity));
+                if keep {
+                    cancel(w, slot);
+                    slot.display_only = true;
+                }
+            }
             if !keep {
                 revoke(app, w, slot);
                 emit(w, HOUSE, Slot::default().view(key, &self.store));
@@ -300,6 +330,7 @@ impl Owner {
         }
         for (key, slot) in &mut self.slots {
             cancel(w, slot);
+            slot.display_only = true;
             slot.status = slot
                 .snapshot
                 .as_ref()
@@ -360,7 +391,15 @@ impl Owner {
                 slot.failures = 0;
                 slot.error = None;
                 self.store.remember(&s, now);
-                if let Some(event) = slot.ledger_mut(&mut self.store, &s).prepare(&s, now) {
+                // Only durable account records and the fixed Codex history can
+                // change on a read. Local file polling performs no disk writes.
+                self.dirty |= ledger::durable(&s) || key == "codex";
+                let event = if slot.display_only {
+                    None
+                } else {
+                    slot.ledger_mut(&mut self.store, &s).prepare(&s, now)
+                };
+                if let Some(event) = event {
                     let rules = &self.store.rules;
                     let mut delivery =
                         Delivery::new(event, &rules.order(&self.roster, key), &self.roster, facts);
@@ -369,20 +408,16 @@ impl Owner {
                             .commit(delivery.event, None);
                         delivery.status.silent = true;
                         delivery.status.waiting = false;
-                    } else if !facts.busy {
+                        slot.status = Some(delivery.status);
+                    } else {
                         slot.status = Some(delivery.status.clone());
-                        slot.delivery = Some(delivery);
-                        slot.snapshot = Some(s);
-                        slot.schedule(key, now);
-                        self.dirty = true;
-                        emit(w, HOUSE, slot.view(key, &self.store));
-                        return;
+                        if !facts.busy {
+                            slot.delivery = Some(delivery);
+                        }
                     }
-                    slot.status = Some(delivery.status)
                 } else {
                     slot.status = slot.ledger(&self.store, &s).receipt(&s, now)
                 }
-                self.dirty = true;
                 slot.snapshot = Some(s);
             }
             Err(e) => {
@@ -396,8 +431,15 @@ impl Owner {
                 };
                 slot.error = Some(reason);
                 slot.snapshot = None;
+                if reason == Fault::Disconnected && slot.account.is_none() {
+                    slot.ephemeral = Ledger::default();
+                }
                 if let Some(account) = confirmed.filter(|_| key == "codex") {
                     slot.snapshot = self.store.history(&account, now);
+                    if slot.snapshot.is_none() {
+                        self.store.forget();
+                        self.dirty = true;
+                    }
                     if slot.account.as_ref() != Some(&account) {
                         slot.account = Some(account);
                         emit(
@@ -474,13 +516,28 @@ impl Owner {
             let mut completed = slot.delivery.take().unwrap();
             let mut t = completed.ticket.take().unwrap();
             t.until = completed.event.expires.min(now + 4500);
+            if label == HOUSE {
+                if let Some(window) = facts.windows.get(&t.id) {
+                    let mirror = Ticket {
+                        label: window.clone(),
+                        ..t.clone()
+                    };
+                    if emit(
+                        w,
+                        window,
+                        mirror.show(&completed.event, s, &self.store.rules, now),
+                    ) {
+                        slot.mirror = Some(window.clone());
+                    }
+                }
+            }
             let ledger = if ledger::durable(s) {
                 &mut self.store.ledger
             } else {
                 &mut slot.ephemeral
             };
             ledger.commit(completed.event, Some(t.id));
-            self.dirty = true;
+            self.dirty |= ledger::durable(s);
             completed.status.waiting = false;
             completed.status.by = Some(t.id);
             slot.status = Some(completed.status);
@@ -633,6 +690,7 @@ impl Driver {
                 s.snapshot = None;
             }
             s.reading = n;
+            s.display_only = false;
             s.busy = true;
             emit(w, HOUSE, s.view(key, &o.store));
             self.inflight.insert(key.clone(), n);
@@ -819,3 +877,6 @@ pub(super) async fn run(app: AppHandle, tx: Sender, mut rx: Receiver<Message>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
