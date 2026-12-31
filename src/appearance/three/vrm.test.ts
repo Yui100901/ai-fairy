@@ -60,6 +60,32 @@ async function fixture(bytes: ArrayBuffer) {
   return { scene, vrm, dispose() { scene.dispose(); assets.dispose(); close() } }
 }
 
+it('prefers the verified raw VRM head over its node alias and moves the hit surface with the clip', async () => {
+  const { gltf, avatar, close } = await loadGlb(pilot(true, true), undefined, 'vrm')
+  const scene = stage(gltf, { ...model, animations: [{ name: 'head', duration: 1 }] }, avatar)
+  try {
+    scene.update('idle', { packId: 'vrm', view: { ...autoView, zoom: .5 } }, false, {
+      action: 'core:idle', revision: 'vrm',
+      clip: { index: 0, weight: 1, cut: { mode: 'hold', markers: [] } },
+    })
+    const picker = scene.spatial!
+    const candidates = picker.suggest()
+    expect(picker.resolve('node:head')?.target).toBe('bone:head')
+    expect(picker.resolve('bone:leftFoot')?.surface).toBe(false)
+    expect(picker.resolve('bone:tail')).toBeUndefined()
+    for (const elapsedMs of [0, 875]) {
+      scene.seek({ elapsedMs })
+      const center = scene.project('bone:head')!
+      expect(picker.guide('bone:head').center?.x).toBeCloseTo(center.x)
+      expect(picker.pick(center.x, center.y, candidates)?.zone).toMatchObject({ partId: 'head', target: 'bone:head' })
+    }
+  } finally {
+    scene.dispose()
+    resources(gltf).dispose()
+    close()
+  }
+})
+
 it('samples a real VRM bone, protects its head animation and clears transient expressions', async () => {
   const { gltf, close, avatar } = await loadGlb(pilot(true, true), undefined, 'vrm')
   const scene = stage(gltf, { ...model, animations: [{ name: 'head', duration: 1 }] }, avatar)

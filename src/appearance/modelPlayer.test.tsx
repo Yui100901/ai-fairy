@@ -113,6 +113,34 @@ it('loads only the selected model and keeps a still scene through resize, action
   expect(instance.dispose).toHaveBeenCalledOnce()
 })
 
+it('queries only live published opaque model pixels, and never scans empty bindings', async () => {
+  const pick = vi.fn()
+  openScene.mockResolvedValue({ ...scene(), spatial: { pick } })
+  const read = vi.fn(() => ({ width: 2, height: 1, data: new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 0]) }))
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
+    drawImage: vi.fn(), clearRect: vi.fn(), getImageData: read,
+  } as unknown as CanvasRenderingContext2D)
+  const zone = { id: '1', partId: 'head', target: 'bone:head', priority: 10, base: 'head' as const,
+    accepts: ['touch' as const] }
+  const view = render(<Fairy {...input} />)
+  await run()
+  const canvas = view.container.querySelector('canvas')!
+  const first = getFrame(canvas)!.spatial!
+  first.pick(.2, .5, [])
+  expect(read).not.toHaveBeenCalled()
+  first.pick(.7, .5, [zone])
+  first.pick(.2, .5, [zone])
+  expect(pick).toHaveBeenCalledExactlyOnceWith(.2, .5, [zone])
+  view.rerender(<Fairy {...input} size={200} />)
+  await run()
+  const next = getFrame(canvas)!.spatial!
+  expect(next).not.toBe(first)
+  first.pick(.2, .5, [zone])
+  view.unmount()
+  next.pick(.2, .5, [zone])
+  expect(pick).toHaveBeenCalledTimes(1)
+})
+
 it('shares input but not poses or clocks, and retires both targets during hidden 5+10 seconds', async () => {
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   const one = scene(true), two = scene(true)
