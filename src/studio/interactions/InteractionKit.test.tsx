@@ -51,7 +51,7 @@ it('requires confirmation, keeps facing variants independent, and supports repla
   fireEvent.click(button('导出 v3 角色包'))
   await waitFor(() => expect(download).toHaveBeenCalledOnce())
   const [files] = vi.mocked(download).mock.calls[0]!
-  const look = JSON.parse(new TextDecoder().decode(files.get('appearance.json')))
+  const look = JSON.parse(new TextDecoder().decode(files.get('appearance.json') as Uint8Array))
   expect(look.regions).toEqual([{ id: 'head', x: .17, y: .15, width: .58, height: .56 }])
   expect(files.has('art/edge-peek-left.png')).toBe(true)
   expect(files.has('art/edge-peek-right.png')).toBe(false)
@@ -84,7 +84,7 @@ it('edits a strip without altering another binding that reuses its pixels', asyn
   fireEvent.click(button('导出 v3 角色包'))
   await waitFor(() => expect(download).toHaveBeenCalledOnce())
   const [files] = vi.mocked(download).mock.calls[0]!
-  const bindings = JSON.parse(new TextDecoder().decode(files.get('bindings.json')))
+  const bindings = JSON.parse(new TextDecoder().decode(files.get('bindings.json') as Uint8Array))
   expect(bindings['interaction:land-soft'][0]).toMatchObject({ firstFrame: 0, lastFrame: 5, markers: [{ atMs: 0 }] })
   expect(bindings['interaction:land-hard'][0]).toMatchObject({ firstFrame: 6, lastFrame: 13, markers: [{ atMs: 300 }] })
 })
@@ -128,7 +128,7 @@ it('edits and undoes an idle hotspot, steps a virtual clock, and exports no rehe
   fireEvent.click(button('导出 v3 角色包'))
   await waitFor(() => expect(download).toHaveBeenCalledOnce())
   const [files] = vi.mocked(download).mock.calls[0]!
-  const source = new TextDecoder().decode(files.get('appearance.json'))
+  const source = new TextDecoder().decode(files.get('appearance.json') as Uint8Array)
   expect(JSON.parse(source).hotspots[0]).toMatchObject({ action: 'core:idle', id: 'leaf', priority: 0 })
   expect(source).not.toMatch(/portrait|offer|等待/)
   await screen.findByText(/已保存 ZIP/)
@@ -162,4 +162,23 @@ it.each([['轻落地', 0], ['递包裹', 1]] as const)('places the first %s cont
   const marker = screen.getByLabelText('接点帧') as HTMLInputElement
   expect([marker.min, marker.valueAsNumber, marker.max]).toEqual(['0', frame, '2'])
   expect(screen.queryByText(/接点编号须/)).toBeNull()
+})
+
+it('shows progress and keeps the edited draft after an active export is cancelled', async () => {
+  const dirty = vi.fn()
+  render(<InteractionKit onDirty={dirty} />)
+  change('角色名称', '合成样例')
+  fireEvent.change(screen.getByLabelText('选择待机图片'), { target: { files: [png('idle')] } })
+  await waitFor(() => expect(button('导出 v3 角色包').hasAttribute('disabled')).toBe(false))
+  vi.mocked(download).mockImplementationOnce(async (_, __, signal, progress) => {
+    progress?.(1, 4)
+    return new Promise(resolve => signal!.addEventListener('abort', () => resolve('cancelled')))
+  })
+  fireEvent.click(button('导出 v3 角色包'))
+  const bar = await screen.findByRole('progressbar')
+  await waitFor(() => expect(bar.getAttribute('value')).toBe('25'))
+  fireEvent.click(button('取消导出'))
+  await screen.findByText(/已取消保存/)
+  expect(dirty).toHaveBeenLastCalledWith(true)
+  expect(screen.queryByRole('progressbar')).toBeNull()
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { download } from './archive'
 import { guide, sampleHead, starter } from './example'
 import {
@@ -102,6 +102,9 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
   const [history, save] = useState<Project[]>([])
   const [selected, select] = useState('core:idle')
   const [busy, wait] = useState(false)
+  const controller = useRef<AbortController | null>(null)
+  const [progress, report] = useState<number>()
+  useEffect(() => () => controller.current?.abort(), [])
   const [notice, say] = useState('')
   const [error, fail] = useState('')
   const [batch, propose] = useState<{ slot: Slot; file: File; checked: boolean }[]>([])
@@ -158,8 +161,18 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
   }
 
   async function generate(kind: 'template' | 'example' | 'project') {
-    const files = kind === 'project' ? await pack(credit, modules, art, rasterize, head) : await starter(modules, kind === 'example')
-    const result = await download(files, 'ai-fairy-' + kind + '.zip')
+    if (controller.current) return
+    const task = controller.current = new AbortController()
+    report(0)
+    let result: Awaited<ReturnType<typeof download>>
+    try {
+      const files = kind === 'project' ? await pack(credit, modules, art, rasterize, head) : await starter(modules, kind === 'example')
+      result = await download(files, 'ai-fairy-' + kind + '.zip', task.signal,
+        (done, total) => report(Math.floor(done * 100 / total)))
+    } finally {
+      controller.current = null
+      report(undefined)
+    }
     if (result === 'cancelled') {
       say('已取消保存，当前修改仍保留。')
       return
@@ -167,7 +180,13 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
     if (kind === 'project') remember(project)
     say((result === 'saved' ? '已保存 ZIP。' : '已请求下载 ZIP，请确认保存。') + '解压后在「本地形象」选择 manifest.json 试装。')
   }
-  return <fieldset className="kit" disabled={busy} aria-label="从待机图新建角色">
+  return <>
+    {progress !== undefined && <div className="fs-row">
+      <progress aria-label="作品导出进度" value={progress} max={100} />
+      <span>{progress === 100 ? '正在复核作品…' : '正在导出 ' + progress + '%'}</span>
+      <button type="button" onClick={() => controller.current?.abort()}>取消导出</button>
+    </div>}
+    <fieldset className="kit" disabled={busy} aria-label="从待机图新建角色">
     <div className="fs-row">
       <h3 className="fs-grow">新建二维角色</h3>
       <button type="button" onClick={() => run(() => generate('template'))}>下载所选模块模板</button>
@@ -273,5 +292,6 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
         onClick={() => run(() => generate('project'))}>导出 v3 角色包</button>
       {error ? <p role="alert">{error}</p> : <p role="status">{busy ? '正在本地处理…' : notice}</p>}
     </div>
-  </fieldset>
+    </fieldset>
+  </>
 }

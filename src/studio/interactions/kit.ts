@@ -3,7 +3,7 @@ import { layout } from './sequence'
 import { validHotspots, type Hotspot, type Region } from '../../appearance/pack'
 import type { BindingCandidate } from '../../appearance/catalog'
 import duet from '../../appearance/duetActions.json'
-import { utf8, type Bytes, type Files } from './archive'
+import { utf8, type Resource, type Files } from './wire'
 
 export const groups = { edge: '屏边探头', flight: '抛掷与落地', ledge: '窗沿', hold: '提起与悬摆', mood: '连戳与安抚', nap: '打盹与晚安', duet: '双宠交接' }
 export type Group = keyof typeof groups
@@ -89,7 +89,7 @@ export const json = (value: unknown) => utf8(JSON.stringify(value, null, 2) + '\
 
 // Only confirmed, enabled slots are included. Different cuts of one sheet
 // share its image and geometry, yet still get separate marker tracks.
-export async function pack(credit: Credit, selection: Group[], art: Artwork, rasterize: (a: Art) => Promise<Bytes>, head?: Head) {
+export async function pack(credit: Credit, selection: Group[], art: Artwork, rasterize: (a: Art) => Promise<Resource>, head?: Head) {
   if (head && !validHead(head)) throw Error('appearance.json · 头部热区须在画布内，宽度和高度须大于 0。')
   const manifest = {
     format: 'ai-fairy', schemaVersion: 3, name: field(credit.name, 'name'), appearance: 'appearance.json',
@@ -103,7 +103,6 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
   const bindings: Record<string, BindingCandidate[]> = {}
   const files: Files = new Map()
   const media: { picture: Picture; spec: string; key: string }[] = []
-  let bytes = 0
   for (const slot of included(selection)) {
     const item = art[slot.id]
     const problem = issue(slot, item)
@@ -116,11 +115,7 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
     const asset = media.find(r => r.picture === picture && r.spec === spec)?.key ?? slot.key
     if (!assets[asset]) {
       const src = 'art/' + asset + '.png'
-      const image = await rasterize(item)
-      if (image.length > 32 * 1024 * 1024) throw Error(src + ' · 转为 PNG 后超过 32 MiB')
-      bytes += image.length
-      if (bytes > 256 * 1024 * 1024) throw Error('作品超过 256 MiB，请减小图片尺寸。')
-      files.set(src, image)
+      files.set(src, () => rasterize(item))
       assets[asset] = g ? {
         type: 'spritesheet', src, columns: g.columns, rows: g.rows, fps: g.fps,
         frameCount: g.frameCount, frameWidth: g.width, frameHeight: g.height,
