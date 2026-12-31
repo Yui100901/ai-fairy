@@ -4,6 +4,7 @@ import type { Profile } from './model'
 import type { Preferences } from '../social/model'
 import { readPsychology, readShelf, savePsychology, type Snapshot, type Shelf } from '../psychology/repository'
 import { applyTemplate, suggest } from '../psychology/presets'
+import { GrowthEditor } from '../psychology/GrowthEditor'
 import { TraitsEditor } from '../psychology/TraitsEditor'
 
 const Debugger = lazy(async()=>({default:(await import('../psychology/Debugger')).PsychologyDebugger}))
@@ -75,6 +76,10 @@ function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:Psych
     {!isTauri()&&<p>浏览器预览无法读取桌面心理配置，演示更改仅保留在当前页面。</p>}
     {onEdit&&<button type="button" onClick={onEdit}>前往伙伴互动</button>}
     <TraitsEditor key={key} draft={draft} change={edit} shelf={shelf} setShelf={setShelf} report={report} busy={busy}/>
+    <GrowthEditor key={'growth-'+key} petId={pet.id} snapshot={draft} change={edit} busy={busy} report={report}
+      onReset={development => {
+        setCurrent({...current,development});edit({...draft,development});remount(n=>n+1)
+      }}/>
     <label><input type="checkbox" checked={!!draft.local.tracking}
       onChange={e=>edit({...draft,local:{...draft.local,tracking:e.target.checked}})}/>记录本次运行的决策明细（最多 100 条）</label>
     {message&&<p role="status">{message}</p>}
