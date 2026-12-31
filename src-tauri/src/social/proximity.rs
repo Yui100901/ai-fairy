@@ -85,6 +85,15 @@ impl Member {
                 .is_some_and(|age| age <= FRESH)
     }
 
+    /// Same-monitor entry distance, in physical pixels at this opening's DPI.
+    pub fn near(&self, other: &Self) -> bool {
+        !self.screen.is_empty()
+            && self.screen == other.screen
+            && self.scale > 0.
+            && self.scale == other.scale
+            && self.body.gap(other.body) <= self.thresholds(other).0
+    }
+
     pub(super) fn thresholds(&self, other: &Self) -> (f64, f64) {
         let width = (self.body.width + other.body.width) / (2. * self.scale);
         (

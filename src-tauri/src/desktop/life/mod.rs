@@ -1,5 +1,6 @@
 //! One coordinator for all registered openings. The workbench edits preferences,
 //! but closing or hiding it has no effect on the lifetime of an encounter.
+mod goodnight;
 mod relay;
 mod rhythm;
 pub(crate) mod runtime;
@@ -38,6 +39,7 @@ struct State {
     config: Config,
     book: Option<Book>,
     engine: Engine,
+    night: goodnight::Night,
     timings: timing::Timings,
     origin: Instant,
     samples: BTreeMap<String, Member>,
@@ -55,12 +57,14 @@ type Life = Mutex<State>;
 impl State {
     fn clear(&mut self, app: &AppHandle) {
         self.engine.clear();
+        self.night.clear();
         self.relay = None;
         if let Some(ticket) = self.moving.take() {
             ticket.cancel();
         }
         self.dock = None;
         for m in self.samples.values() {
+            motion::quota::remove(app, &m.label);
             motion::cancel(app, &m.label);
             motion::terrain::clear(app, &m.label);
         }
@@ -77,7 +81,9 @@ impl State {
             }
         }
         self.engine.cancel(id);
+        self.night.retire(id);
         if let Some(member) = self.samples.remove(id) {
+            motion::quota::remove(app, &member.label);
             motion::cancel(app, &member.label);
             motion::terrain::clear(app, &member.label);
         }
@@ -140,6 +146,7 @@ pub(super) fn setup(app: &AppHandle) {
         book,
         origin: Instant::now(),
         engine: Engine::new(random()),
+        night: goodnight::Night::default(),
         timings: timing::Timings::default(),
         samples: BTreeMap::new(),
         local_bodies: BTreeMap::new(),
@@ -297,6 +304,7 @@ pub(crate) async fn manage_pair(
         PairAction::Resume => book.pause(&a, &b, false),
     }
     .map_err(|_| "无法更新伙伴记录")?;
+    state.night.reset_pair(&a, &b);
     if state
         .engine
         .scene()

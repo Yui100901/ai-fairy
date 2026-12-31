@@ -20,7 +20,7 @@ pub(crate) fn track_grip(
     let allowed = {
         let s = state.lock().unwrap();
         let p = s.config.prefs(owner.as_str());
-        (p.gravity || (p.perch && cfg!(windows)))
+        (p.gravity || p.lift_motion || (p.perch && cfg!(windows)))
             && !p.fixed
             && !p.paused
             && !s.config.reduced
@@ -76,6 +76,7 @@ pub(crate) async fn toss_pet(
             let terrain = cfg!(windows)
                 && !crate::follow::muted(app)
                 && !motion::terrain::detached(app, window.label(), revision);
+            let bar = motion::quota::current(app, window.label(), revision);
             let state = window.state::<Life>();
             let (member, launch) = {
                 let s = state.lock().unwrap();
@@ -98,6 +99,7 @@ pub(crate) async fn toss_pet(
                     Launch {
                         velocity,
                         preset: p.physics,
+                        quota: bar.filter(|_| p.pin_quota),
                         silhouette: if p.perch && terrain {
                             s.local_bodies
                                 .get(id)

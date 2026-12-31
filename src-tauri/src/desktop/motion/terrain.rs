@@ -1385,6 +1385,7 @@ mod tests {
                     velocity,
                     preset: Preset::Spring,
                     silhouette: None,
+                    quota: None,
                 };
                 let route = simulate(&stage, actor, launch, Some(&supports)).unwrap();
                 let end = route.sample(1.)[0];
@@ -2041,6 +2042,7 @@ mod tests {
             velocity: [0., 0.],
             preset: Preset::Spring,
             silhouette: None,
+            quota: None,
         };
         let route = simulate(&stage, body, quiet, Some(&preview)).unwrap();
         assert_eq!(route.sample(1.)[0], offset);

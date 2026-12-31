@@ -1,0 +1,39 @@
+.quota-sample {
+  display: grid;
+  position: relative;
+  height: 126px;
+  place-items: center;
+  margin: 8px 0;
+  border-radius: 8px;
+  background: #eff6f7;
+  color: #24493b;
+}
+.quota-sample span {
+  box-sizing: border-box;
+  width: 136px;
+  height: 28px;
+  line-height: 26px;
+  text-align: center;
+  background: white;
+  border-radius: 7px;
+  border: 1px solid #87ae9e;
+}
+.quota-sample i {
+  position: absolute;
+  top: 15px;
+  left: calc(50% - 17px);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 33% 43%, #304f57 2px, transparent 3px),
+    radial-gradient(circle at 67% 43%, #304f57 2px, transparent 3px), #ffce81;
+}
+.quota-sample[data-step="从下撞击"] i { top: 77px; }
+.quota-sample[data-step="擦边"] i { left: calc(50% + 70px); top: 56px; }
+.quota-sample[data-step="轻敲"] span { background: #bef2d6; }
+.quota-sample[data-step="撤销授权"] i { left: 16px; top: 83px; }
+@media (prefers-reduced-motion: no-preference) {
+  .quota-sample i { transition: top 230ms ease-in, left 230ms ease-out; }
+  .quota-sample[data-step="从下撞击"] i { animation: quota-bump 420ms ease-out; }
+  @keyframes quota-bump { 0%, 80% { top: 92px; } 50% { top: 77px; } }
+}

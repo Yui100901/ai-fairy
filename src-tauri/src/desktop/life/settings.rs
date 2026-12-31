@@ -29,6 +29,12 @@ pub(super) struct Preferences {
     #[serde(default)]
     pub gravity: bool,
     #[serde(default)]
+    pub touch_mood: bool,
+    #[serde(default)]
+    pub lift_motion: bool,
+    #[serde(default)]
+    pub prop_invites: bool,
+    #[serde(default)]
     pub perch: bool,
     #[serde(default)]
     pub follow_edge: bool,
@@ -50,6 +56,12 @@ pub(super) struct Preferences {
     pub caress: bool,
     #[serde(default)]
     pub affection: bool,
+    #[serde(default)]
+    pub goodnight: bool,
+    #[serde(default)]
+    pub sleep_nest: bool,
+    #[serde(default)]
+    pub pin_quota: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -200,7 +212,14 @@ mod tests {
     #[test]
     fn legacy_pets_do_not_enable_strokes() {
         let mut value = serde_json::to_value(Preferences::default()).unwrap();
-        for key in ["catch", "returnThrow", "rescue"] {
+        for key in [
+            "catch",
+            "returnThrow",
+            "rescue",
+            "goodnight",
+            "sleepNest",
+            "pinQuota",
+        ] {
             value.as_object_mut().unwrap().remove(key);
         }
         value.as_object_mut().unwrap().remove("gravity");
@@ -208,6 +227,7 @@ mod tests {
         value.as_object_mut().unwrap().remove("caress");
         value.as_object_mut().unwrap().remove("affection");
         let old: Preferences = serde_json::from_value(value.clone()).unwrap();
+        assert!(!old.goodnight && !old.sleep_nest && !old.pin_quota);
         assert!(!old.catch && !old.return_throw && !old.rescue);
         assert!(!old.caress && !old.affection && !old.gravity);
         value["caress"] = true.into();

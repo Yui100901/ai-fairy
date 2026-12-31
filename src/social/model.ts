@@ -3,6 +3,8 @@ import type { RenderFrame } from '../appearance/frame'
 
 export type Mode = 'off' | 'quiet' | 'daily' | 'lively'
 export interface Preferences {
+  touchMood?: boolean; liftMotion?: boolean; propInvites?: boolean
+  goodnight?: boolean; sleepNest?: boolean; pinQuota?: boolean
   perch?: boolean; followEdge?: boolean; walkEdge?: boolean; leap?: boolean; climb?: boolean
   catch?: boolean; returnThrow?: boolean; rescue?: boolean
   gravity?: boolean; physics?: import('./physics').Physics
@@ -34,6 +36,8 @@ export interface FrameTimings {
 }
 export interface Settings { timings?: FrameTimings; desktopRhythm?: boolean; config: Config; pairs: Pair[]; storage: boolean }
 export const standard: Preferences = {
+  touchMood: false, liftMotion: false, propInvites: false,
+  goodnight: false, sleepNest: false, pinQuota: false,
   paused: false, fixed: false, initiate: true, respond: true, temperament: 'calm',
   move: false, wander: false, contact: false, lift: false, threat: false,
   affection: false, caress: false, gaze: false, flee: false, typing: false, desktopRhythm: false, escape: false,

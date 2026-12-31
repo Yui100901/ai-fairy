@@ -2,6 +2,7 @@
 //! the immutable route at its own frame rate and checks each actual sweep too.
 use super::{
     path::{Rect, Route, Stage},
+    quota::{Bar, Contact},
     terrain::{Landing, Supports},
 };
 use serde::{Deserialize, Serialize};
@@ -21,11 +22,13 @@ pub(crate) struct Launch {
     pub velocity: [f64; 2],
     pub preset: Preset,
     pub silhouette: Option<[f64; 4]>,
+    pub quota: Option<Bar>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Progress {
     falling: bool,
+    quota: bool,
     hits: usize,
     step: usize,
 }
@@ -43,6 +46,10 @@ pub(crate) struct Flight {
     pub glide: bool,
     #[serde(skip)]
     pub(super) landing: Option<Landing>,
+    #[serde(skip)]
+    pub(super) seat: bool,
+    #[serde(skip)]
+    pub(super) bump: Option<u64>,
 }
 
 impl Flight {
@@ -53,6 +60,7 @@ impl Flight {
         let hits = self.impacts.partition_point(|&time| time <= ms);
         let next = Progress {
             falling: self.turns[turns - 1].1,
+            quota: self.bump.is_some_and(|hit| ms >= hit),
             hits,
             step: hits + turns,
         };
@@ -105,6 +113,8 @@ pub(super) fn simulate(
     let mut impacts = Vec::new();
     let mut turns = vec![(0, vy >= 0.)];
     let mut peak: f64 = 0.;
+    let mut bump = None;
+    let mut seat = false;
     let mut last = body;
     for ms in (STEP..=LIMIT).step_by(STEP as usize) {
         let mut hit = false;
@@ -130,7 +140,25 @@ pub(super) fn simulate(
         let from = (last.x - body.x, last.y - body.y);
         let to = ((x * unit).round(), (y.min(floor) * unit).round());
         let mut landing = None;
-        if let Some((offset, support)) = supports.and_then(|s| {
+        let quota = launch
+            .quota
+            .filter(|_| bump.is_none())
+            .and_then(|bar| bar.crossing(last, body.at(to), gentle))
+            .filter(|(_, y)| stage.clear(last, body.at((to.0, *y - body.y))));
+        if let Some((contact, target)) = quota {
+            y = (target - body.y) / unit;
+            match contact {
+                Contact::Top => {
+                    landed = true;
+                    seat = true;
+                }
+                Contact::Bottom => {
+                    bump = Some(ms);
+                    vy = vy.abs() * 0.3;
+                    hit = true;
+                }
+            }
+        } else if let Some((offset, support)) = supports.and_then(|s| {
             if gentle {
                 if let Some(contact) = s.nearest(28. * unit, |d| stage.clear(last, body.at(d))) {
                     return Some(contact);
@@ -174,7 +202,11 @@ pub(super) fn simulate(
         }
         last = next;
         // Settle near-edge placements without a bounce or a one-frame jump.
-        let ms = if gentle && landing.is_some() { 140 } else { ms };
+        let ms = if gentle && (landing.is_some() || seat) {
+            140
+        } else {
+            ms
+        };
         knots.push((ms as f64, [offset, (0., 0.)]));
         if landed {
             for (t, _) in &mut knots {
@@ -188,7 +220,9 @@ pub(super) fn simulate(
                     turns,
                     ms,
                     impacts,
-                    hard: peak > 1000.,
+                    hard: !seat && peak > 1000.,
+                    seat,
+                    bump,
                     spin: if ms > 480 && launch.velocity[0].abs() >= 650. {
                         turn * dir
                     } else {
@@ -239,6 +273,7 @@ mod tests {
                 preset,
                 velocity,
                 silhouette: None,
+                quota: None,
             },
         )
         .unwrap()
@@ -310,6 +345,7 @@ mod tests {
             velocity: [0., 0.],
             preset: Preset::Normal,
             silhouette: None,
+            quota: None,
         };
         stage.obstacles.push(Rect {
             x: pet.x + pet.w - 1.,

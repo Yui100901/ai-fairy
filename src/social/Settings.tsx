@@ -1,3 +1,4 @@
+import { QuotaDemo } from './QuotaDemo'
 import { useEffect, useState, type ReactNode } from 'react'
 import { petLabel, type Profile } from '../profiles/model'
 import { AnchorEditor } from './AnchorEditor'
@@ -14,6 +15,8 @@ interface Props {
 }
 
 const labels = {
+  touchMood: '连戳情绪与摸头安抚', liftMotion: '提起、悬摆与久提表情', propInvites: '慢点道具发起邀约',
+  goodnight: '和伙伴道晚安', sleepNest: '打盹时显示睡窝', pinQuota: '固定额度条参与互动',
   perch: '允许停在窗沿', followEdge: '跟随窗口移动', walkEdge: '沿窗自主行走', leap: '允许跨窗短跳', climb: '允许沿边攀爬',
   catch: '允许接住与避让', returnThrow: '允许反抛一次', rescue: '允许飞行救援',
   paused: '暂停这只的互动', fixed: '固定位置', initiate: '主动邀请', respond: '回应伙伴',
@@ -109,9 +112,9 @@ function Partners({ pets, source, value, run }: {
 
 export type LifePage = 'user' | 'social'
 
-const pointer = ['gaze', 'caress', 'flee', 'escape', 'gravity'] as const
+const pointer = ['gaze', 'caress', 'touchMood', 'liftMotion', 'propInvites', 'flee', 'escape', 'gravity'] as const
 const keyboard = ['typing', 'desktopRhythm'] as const
-const personal = [...pointer, ...keyboard, 'physics', 'perch', 'followEdge', 'walkEdge', 'leap', 'climb'] as const
+const personal = [...pointer, ...keyboard, 'sleepNest', 'pinQuota', 'physics', 'perch', 'followEdge', 'walkEdge', 'leap', 'climb'] as const
 
 function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
   page: LifePage
@@ -131,6 +134,13 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
   if (page === 'user') return <>
     <h3>鼠标与拖动</h3>
     {toggles(...pointer)}
+    {pref.touchMood && <p>分开轻点身体或挠痒，摸头可安抚。双击仍可聊天，情绪只在本次出场中短暂保留。</p>}
+    {pref.liftMotion && <p>提起后可停住或来回轻晃。精确摆放、固定、减动和兼容窗口仍用原有拖动。</p>}
+    {pref.propInvites && <p>需要已发布并放在快捷栏的道具剧情。空闲时慢点两次同一道具，等它主动递出。</p>}
+    {toggles('sleepNest')}
+    <QuotaDemo />
+    {toggles('pinQuota')}
+    {pref.pinQuota && <p>额度条全程点透。可将精灵拖到条上方松开，或在精灵右键菜单中轻敲。关闭此项或撤销额度来源即可撤掉。</p>}
     <details>
       <summary>窗口地形 · Windows</summary>
       <p>开启后只在本机读取可见窗口的几何和遮挡顺序。拖动单只精灵时按提示轻放在窗口上沿或下沿，右键可坐下、站立或离开。按住 Shift 拖动可跳过停靠。固定、兼容窗口、降低动态效果或不支持定位时保持原位。其他平台仅可预演。</p>
@@ -169,7 +179,8 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
     {toggles('paused', 'fixed', 'move', 'wander')}
     <p>固定位置会停用自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
     <h3 className="life-divider">伙伴互动</h3>
-    {toggles('initiate', 'respond', 'contact', 'lift', 'threat', 'affection')}
+    {toggles('initiate', 'respond', 'contact', 'lift', 'threat', 'affection', 'goodnight')}
+    {pref.goodnight && <p>两只都开启社交和晚安后，附近一位允许主动邀请的伙伴可以向允许回应的熟睡精灵道晚安。不会播放语音或改变关系分。</p>}
     {toggles('catch', 'returnThrow', 'rescue')}
     {(pref.catch || pref.returnThrow || pref.rescue) && <p>双方都要允许社交移动并开启对应玩法。实际接住需要双方同意接触、设置形象接点。双方允许反抛时最多回抛一次。救援还需开启互动记忆、低空搭乘实验和双方离地许可，熟悉的伙伴必须会飞且承重足够。被抛的一方还需在用户互动开启重力。</p>}
     {pref.affection && <p>社交开启时，看到伙伴被摸头可能会撒娇。摸摸它就能哄好，忙着没回应也会自己消气。</p>}

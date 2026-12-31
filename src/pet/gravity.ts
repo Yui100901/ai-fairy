@@ -6,7 +6,7 @@ import { interactionFor } from '../appearance/interactions'
 export type Vector = [number, number]
 export type Flight = {
   ms: number; impacts: number[]; spin: number; hard: boolean; glide: boolean
-  progress?: { falling: boolean; hits: number; step: number }
+  progress?: { falling: boolean; hits: number; step: number; quota?: boolean }
 }
 export type Grip = { anchor: Vector; first: PointerEvent }
 type Sample = Pick<PointerEvent, 'timeStamp' | 'screenX' | 'screenY'>
@@ -166,9 +166,9 @@ export function useFlight(identity: string) {
     timers.current.push(waiting)
     let air: Frame
     let collision: number | undefined
-    function impact(flight: Flight) {
+    function impact(flight: Flight, quota = false) {
       window.clearTimeout(collision)
-      set({ action: 'touched', phase: 'collision', message: '咚！', flight, round })
+      set({ action: 'touched', phase: 'collision', message: quota ? '哎呀，碰到额度条啦！' : '咚！', flight, round })
       collision = window.setTimeout(() => {
         collision = undefined
         if (token.current === round) set(air)
@@ -189,12 +189,14 @@ export function useFlight(identity: string) {
           timers.current.push(window.setTimeout(() => impact(flight), ms))
         }
       }
+      const quota = next?.quota && !received?.progress?.quota
       const hits = received?.progress?.hits ?? 0
       received = flight
       const falling = next?.falling ?? drop
       air = { action: 'moving', phase: falling ? 'falling' : 'airborne', round,
         message: drop ? '轻轻放下' : flight.glide ? '滑翔中…' : falling ? '下落中…' : '腾空啦！', flight }
-      if (next && next.hits > hits) impact(flight)
+      if (quota) impact(flight, true)
+      else if (next && next.hits > hits && !next.quota) impact(flight)
       else if (collision === undefined) set(air)
     }).catch(() => false).then(valid => {
       if (token.current !== round) return

@@ -114,6 +114,7 @@ impl State {
             .filter(|b| {
                 a.id != b.id
                     && !b.busy
+                    && !self.night.reserved(&b.id)
                     && fresh(now, b.sampled_at)
                     && a.screen == b.screen
                     && a.scale == b.scale

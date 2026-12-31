@@ -11,12 +11,12 @@ import { beginGrip, useFlight, velocity, type Flight } from './gravity'
 
 const placement = vi.hoisted(() => vi.fn())
 const evade = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../social/useLife', () => ({ useLife: () => ({ placement, gravity: true, head: vi.fn(),
+vi.mock('../social/useLife', () => ({ useMyLife: () => undefined, useLife: () => ({ placement, gravity: true, head: vi.fn(),
   attention: { attention: { escape: true }, evade }, control: vi.fn(async () => {}) }) }))
 vi.mock('../appearance/Fairy', () => ({
   Fairy: ({ action, sourceId }: { action: string; sourceId?: string }) => <canvas data-action={action} data-source={sourceId} />,
 }))
-vi.mock('./gesture', async importOriginal => ({ ...await importOriginal<typeof import('./gesture')>(), zoneAt: () => 'head' }))
+vi.mock('./gesture', async importOriginal => ({ ...await importOriginal<typeof import('./gesture')>(), memberHit: () => ({ zone: 'head', member: 0, grip: { x: .5, y: .5 } }) }))
 beforeEach(() => {
   vi.useFakeTimers()
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)

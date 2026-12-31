@@ -6,10 +6,12 @@ import { Fairy } from '../appearance/Fairy'
 import type { Profile } from '../profiles/model'
 import type { Work } from '../studio/model'
 import { presets, type Physics } from '../social/physics'
+import type { LiftInput } from '../appearance/pack'
+import { suspension } from '../pet/lift'
 import { useStill } from './Playroom'
 import './toss.css'
 
-type Point = { x: number; y: number; phase?: 'airborne' | 'falling' | 'collision' | 'land-hard' | 'land-soft' }
+type Point = { x: number; y: number; tilt?: number; phase?: 'lift' | 'swing' | 'shake' | 'long' | 'release' | 'airborne' | 'falling' | 'collision' | 'land-hard' | 'land-soft' }
 const stepMs = 10
 const impactSteps = Math.ceil(interactionFor('collision')!.durationMs / stepMs)
 
@@ -59,9 +61,20 @@ export function rehearse(preset: Physics, speed: number, height: number) {
   return frames
 }
 
+export function rehearseLift(height: number) {
+  const sample = suspension(0)
+  const frames: Point[] = []
+  for (let ms = 0; ms < 3300; ms += stepMs) {
+    const dx = ms === 380 || ms === 540 ? 34 : ms === 460 ? -36 : 0
+    frames.push({ x: 0, y: height, ...sample(ms, dx) })
+  }
+  return frames.concat(Array.from({ length: 20 }, () => ({ x: 0, y: height, phase: 'release' as const })))
+}
+
 export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boolean }) {
   const reduced = useStill(still)
   const [preset, choose] = useState<Physics>('normal')
+  const [held, hold] = useState(false)
   const [speed, setSpeed] = useState(950)
   const [height, setHeight] = useState(340)
   const [frames, run] = useState<Point[]>([])
@@ -104,15 +117,22 @@ export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boole
       onChange={e => { setSpeed(e.target.valueAsNumber); run([]) }} /></label>
     <label>起始高度 {height} 像素<input type="range" min={20} max={600} step={20} value={height}
       onChange={e => { setHeight(e.target.valueAsNumber); run([]) }} /></label>
-    <button type="button" onClick={() => { seek(0); restart(n => n + 1); run(rehearse(preset, speed, height)) }}>开始试抛</button>
+    <label><input type="checkbox" checked={held} onChange={e => { hold(e.target.checked); run([]) }} />先提起、急晃、久提再松手</label>
+    {held && <small>缺图时按目录回退。停止或换装会取消本轮，减动时只显示终点。</small>}
+    <button type="button" onClick={() => { seek(0); restart(n => n + 1)
+      run([...(held && !reduced ? rehearseLift(height) : []), ...rehearse(preset, speed, height)])
+    }}>开始试抛</button>
     {frame && <>
       <button type="button" onClick={() => run([])}>停止试抛</button>
       <div className="toss-stage">
         <div style={{ left: 50 + frame.x / 14 + '%', bottom: frame.y / 9 + '%',
-          rotate: (turn ? Math.sign(speed) * 360 * Math.min(index, end) / end : 0) + 'deg' }}>
+          rotate: (turn ? Math.sign(speed) * 360 * Math.max(0, Math.min(index, end) - (held ? 350 : 0)) /
+            Math.max(1, end - (held ? 350 : 0)) : 0) + 'deg' }}>
           <Fairy {...('generation' in pet ? { target: 'home', instanceId: pet.id, revision: pet.generation }
             : { target: 'work/' + pet.id })} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
             appearance={pet.appearance} pose={actionPose(action?.fallback ?? 'dragging')}
+            lift={held && !reduced && frame.phase && ['lift','swing','shake','long','release'].includes(frame.phase)
+              ? { round, grip: { x: .43, y: .26 }, phase: frame.phase as LiftInput['phase'], tilt: frame.tilt ?? 0 } : undefined}
             action={action?.id ?? 'dragging'} sourceId={action ? 'builtin' : undefined} round={round} still={reduced} size={54} />
         </div>
       </div>

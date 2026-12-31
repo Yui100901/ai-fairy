@@ -11,7 +11,7 @@ import { readSolo } from '../src/solo/manifest'
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(async (_cmd: string, _args?: unknown) => undefined) }))
 vi.mock('@tauri-apps/api/core', async original => ({ ...(await original<object>()), invoke }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onMoved: async () => () => {} }) }))
-vi.mock('../src/pet/gesture', async original => ({ ...(await original<object>()), zoneAt: () => 'body' }))
+vi.mock('../src/pet/gesture', async original => ({ ...(await original<object>()), memberHit: () => ({ zone: 'body', member: 0, grip: { x: .5, y: .5 } }) }))
 
 function fixture(): Info {
   return {

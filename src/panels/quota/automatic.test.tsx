@@ -467,3 +467,30 @@ it('focuses the only calendar from play and preserves the unfinished entry acros
   alerts()
   expect(screen.getAllByDisplayValue('喝一杯水')).toHaveLength(1)
 })
+
+it('projects the same two sanitized rows to a pinned strip without reading anything on knock', async () => {
+  const { QuotaStrip, knockQuota } = await import('./QuotaStrip')
+  const pet = defaults().pets[0]!
+  const snapshot = sample('codex', 0, Date.now() + 2000)
+  const view = { busy: false, snapshot }
+  const publisher = renderHook(({ on }) => usePublishQuota(pet, on, view), { initialProps: { on: true } })
+  const pin = render(<QuotaStrip id={pet.id} revision={pet.revision} />)
+  expect(pin.container.textContent).toContain('余 0%')
+  expect(pin.container.textContent).not.toContain('private.invalid')
+  expect(pin.container.textContent).not.toContain('sensitive-ref')
+  const sent = packets.length
+  act(() => knockQuota(pet))
+  expect(pin.container.querySelector('[data-tap]')).toBeTruthy()
+  await tick(550)
+  expect(pin.container.querySelector('[data-tap]')).toBeNull()
+  expect(packets).toHaveLength(sent)
+  publisher.rerender({ on: false })
+  expect(pin.container.textContent).toBe('')
+  publisher.rerender({ on: true })
+  expect(pin.container.textContent).toContain('余 0%')
+  await tick(1500)
+  expect(pin.container.textContent).toBe('')
+  pin.unmount()
+  publisher.unmount()
+  expect(Bus.all.size).toBe(0)
+})

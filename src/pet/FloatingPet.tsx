@@ -4,11 +4,12 @@ import { useReplyFrame } from './replyFrame'
 import { openChannel } from '../runtime/channel'
 import { PerchControls, usePerchAlignment } from './Perch'
 import { hang, perchHint, seat } from '../social/perch'
-import { useLife } from '../social/useLife'
+import { useLife, useMyLife } from '../social/useLife'
 import { useFrameMeter } from '../appearance/frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Desktop } from '../desktop'
 import { usePetQuota } from '../panels/quota/petQuota'
+import { knockQuota, SummaryRows } from '../panels/quota/QuotaStrip'
 import { usePublishedPins } from './publishedPins'
 import { validReference } from '../runtime/single'
 import { useDesktopCue } from '../play/desktopDemo'
@@ -16,6 +17,8 @@ import type { Pet } from '../preview/model'
 import { appNames, type Visual } from '../profiles/model'
 import { useVisual } from '../profiles/useProfiles'
 import { actionPose } from '../studio/scenes'
+import { napFrame } from './nap'
+import { Nest } from './Nest'
 import { useGroupActivity, useRandomActivity } from './groupActivity'
 import { useGroupFrames } from './groupFrames'
 import { groupLayout } from './groupLayout'
@@ -29,7 +32,10 @@ import { useDock, usePeek } from './dock'
 import { useEdgeStage, usePeekOffset } from './interactionPhase'
 import { useInteractionReceipt } from './interactionReceipt'
 import { interactionId } from '../appearance/interactions'
-import { zoneAt, type Zone } from './gesture'
+import { useLift, liftMessages } from './lift'
+import { useTouchMood, moods } from './touchMood'
+import { usePropOffers } from './propOffers'
+import { memberHit, sameHit, type MemberHit, type Zone } from './gesture'
 import { publishMask, useHitMap } from './hitMap'
 import { useWindowLines } from './lines'
 import { useWindowReaction } from './reactions'
@@ -40,7 +46,7 @@ const dragDistance = 6
 interface Props { pet: Pet; host?: Desktop; recording?: boolean }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 type Panel = 'play' | 'desktop'
-type Pointer = { member?: number; pointerId: number; clientX: number; clientY: number; shiftKey?: boolean }
+type Pointer = { candidate?: MemberHit; at?: number; member?: number; pointerId: number; clientX: number; clientY: number; shiftKey?: boolean }
 
 // No audio, transcripts or account data cross window boundaries. A crashed
 // recorder must never leave this pet permanently locked in listening mode.
@@ -135,7 +141,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const [hidden, setHidden] = useState(document.hidden)
   const [hovered, setHovered] = useState(false)
   const keyboard = useRef(false)
-  const interaction = [visual.revision, visual.scale, group?.mode, group?.copies.join(',')].join('/')
+  const interaction = [visual.id, visual.revision, visual.scale, group?.mode, group?.copies.join(',')].join('/')
   const activity = useGroupActivity(members.length, free, interaction)
   const compatible = new URLSearchParams(location.search).get('compat') === '1' ||
     (status !== undefined && status.mode !== 'desktop')
@@ -144,6 +150,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const root = useRef<HTMLElement>(null)
   const receipt = useInteractionReceipt(root, [pet.id, packId, interaction, hidden].join('/'))
   const origin = useRef<Pointer | null>(null)
+  const approved = useRef<MemberHit>(undefined)
   const suppressed = useRef(false)
   const firstClick = useRef<Zone | null | undefined>(undefined)
   const dragging = useRef<(() => void) | undefined>(undefined)
@@ -153,24 +160,37 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const flight = useFlight(interaction)
   const flying = !!flight.frame
-  const pins = usePublishedPins(visual, host, menu, flying || occupied || failed || error, hovered)
+  const settings = useMyLife(visual, !!host?.life && !hidden)
+  const muted = !!(settings?.muted || settings?.prefs.paused || settings && settings.pauseUntil * 1000 > Date.now())
+  const lift = useLift(interaction, kind === 'drag', flying || !!flight.landing || kind === 'land')
+  // Incoming work must be able to retire even an active question.
+  const companionBusy = useRef(true)
+  const live = useWindowReaction(visual, flying || !host || menu || hidden ||
+    (!stroking && kind !== 'idle' && kind !== 'chat' && kind !== 'sleep'), companionBusy)
+  const pins = usePublishedPins(visual, host, menu, !!live || flying || occupied || failed || error, hovered)
   const replyReserved = useRef(false)
   const reply = useReplyFrame(visual, flying || !host || menu || occupied || !!pins.frame || failed || error ||
     (kind !== 'idle' && kind !== 'chat'), replyReserved)
   const story = useStory(host?.story, visual.revision, root,
-    flying || menu || occupied || failed || error || !!pins.frame || !!reply || kind !== 'idle', hovered)
+    !!live || flying || menu || occupied || failed || error || !!pins.frame || !!reply || kind !== 'idle', hovered)
   const question = story.question ?? pins.question
   const custom = story.frame ?? pins.frame ?? reply
   const demo = useDesktopCue(visual, !host || story.active || flying || menu || !!custom || hidden || failed || error || kind !== 'idle')
   const cue = demo.display
-  const companionBusy = useRef(true)
-  // Keep listening for real work during a demo. Optional buddy responses
-  // still respect companionBusy, while a real event retires the full cast.
-  const live = useWindowReaction(visual, story.active || flying || !host || menu || !!custom || hidden || (!stroking && kind !== 'idle' && kind !== 'chat'), companionBusy)
-  const { cue: line, gesture } = useWindowLines(visual, !!host, story.active || flying || occupied || !!custom || menu || !!cue || !!live ||
-    kind === 'chat' || kind === 'body' || kind === 'sleep')
+  const blockLines = story.active || hidden || !!custom || menu || !!cue || !!live || recording || muted
+  const stage = flight.frame?.phase ? { stage: flight.frame.phase, round: flight.frame.round }
+    : lift.pose ? { stage: lift.pose.phase, round: lift.pose.round } : activity.sleepEvent
+  const { cue: line, gesture, detail } = useWindowLines(visual, !!host, blockLines || flying || occupied ||
+    kind === 'chat' || kind === 'body' || kind === 'sleep', stage, blockLines)
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
-  const life = useLife({ enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
+  // Only the workbench performs queries. Pinning and hovering change the
+  // presentation of the same two authorized, expiring summaries.
+  const rows = usePetQuota(visual, !!(host && (!host.solo || host.solo.quota)))
+  const pinSummary = !!(rows.length && host?.life && !host.solo && host.grip && host.toss && host.interaction &&
+    status?.canPosition && !grouped && !dock.active && !hidden && !failed && !error)
+  const life = useLife({ settings, pinSummary, enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
+    sleepBlocked: menu || !!live || !!custom || !!failed || !!error || hidden || recording,
+    sleepTurn: activity.sleepEvent?.stage === 'sleep-deep' ? activity.sleepEvent.round : undefined,
     holdPerch: !dock.active && !hidden && !failed && !error &&
       (menu || ((!!cue || !!live || !!line) && kind === 'idle') ||
         (!story.active && !custom && !['idle', 'drag', 'escape', 'record'].includes(kind))),
@@ -179,9 +199,17 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
-  const resting = !!life.support && !dock.active && !story.active && !custom && !cue && !live && !line && kind === 'idle' && !life.ledge
+  const onStrip = life.quota === 'seat'
+  const [knocking, knock] = useState(false)
+  useLayoutEffect(() => {
+    if (!knocking) return
+    if (!life.quota || kind !== 'idle' || menu || live || custom || cue || line) { knock(false); return }
+    const timer = window.setTimeout(() => knock(false), 650)
+    return () => window.clearTimeout(timer)
+  }, [knocking, life.quota, kind, menu, live, custom, cue, line])
+  const resting = (onStrip || !!life.support) && !dock.active && !story.active && !custom && !cue && !live && !line && kind === 'idle' && !life.ledge
   const hanging = resting && mapped && (life.tryingHang || life.support?.pose === 'hang')
-  const seated = resting && !hanging && life.support?.pose === 'sit' && life.support.anchor < 1
+  const seated = resting && !hanging && (onStrip || (life.support?.pose === 'sit' && life.support.anchor < 1))
   const strideHint = usePerchAlignment(root, resting || life.ledge ? life.baseline : undefined,
     members[0]!.size, seated, life.stride, mapped, hanging ? hang : life.stride ? undefined : life.ledge)
   const edge = useEdgeStage(mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
@@ -191,13 +219,26 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useRandomActivity(members.length, free, story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved || !!life.support, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
+  useLayoutEffect(() => {
+    if (live || failed || error || life.paused) activity.cancelNaps()
+  }, [live, failed, error, life.paused, activity.cancelNaps])
+  function wake(index: number) {
+    if (!plays[index]?.nap) return false
+    firstClick.current = null
+    activity.wake(index)
+    setPanel(undefined)
+    return true
+  }
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
     owner: pet.id,
     blocked: story.active || flying || dock.active || life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
   const gravity = !!(life.gravity && attention.motion && !grouped && host?.grip && host.toss && host.interaction)
-  const capture = !!((gravity || life.perch) && attention.motion && !grouped && host?.grip && host.interaction &&
+  const canLift = !!(life.prefs?.liftMotion && motionAllowed && attention.motion && !grouped &&
+    !host?.solo && !compatible && !hidden && !recording && !failed && !error && !life.quiet)
+  useLayoutEffect(() => { if (!canLift) lift.clear() }, [canLift])
+  const capture = !!((gravity || life.perch || canLift) && attention.motion && !grouped && host?.grip && host.interaction &&
     !menu && !hidden && !error && !failed && !recording)
   const authorized = gravity && capture
   useLayoutEffect(() => {
@@ -206,14 +247,20 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [authorized, flying, flight.landing, kind, flight.stop])
   const available = !story.active && !flying && !menu && !custom && !hidden && !cue && !live && !line && !failed && !error
   const handFree = available && (!life.reserved || !!life.watch?.playing)
+  const offers = usePropOffers(question, pins, !!life.prefs?.propInvites && !grouped && !host?.solo &&
+    !life.quiet && !life.paused && handFree && kind === 'idle', interaction, story.active || !!pins.frame)
   const affection = useAffection({
     enabled: life.affection && attention.motion, revision: interaction,
     available: available && kind === 'idle' && (!life.reserved || !!life.watch),
     watch: life.watch, temperament: life.prefs?.temperament,
   })
+  const mood = useTouchMood(interaction, !!life.prefs?.touchMood && !host?.solo && !life.quiet && !life.paused && !hidden,
+    blockLines || flying || life.reserved || !!affection.reaction || failed || error ||
+      !['idle', 'head', 'body', 'pat', 'tickle'].includes(kind), life.prefs?.temperament, detail)
   const scene = life.assisting ? life.scene : flight.frame ?? affection.reaction ?? (life.watch ? undefined : life.scene)
   const message = affection.soothed && (kind === 'pat' || kind === 'head') && plays[0]!.kind === kind
-    ? '好啦，不生气啦！' : feedback[kind].message
+    ? '好啦，不生气啦！' : activity.latest.nap?.stage === 'sleep-call' ? '嗯…听到了。'
+      : activity.latest.nap?.stage === 'sleep-rise' ? '起床啦！' : activity.latest.nap?.stage === 'return' ? '' : feedback[kind].message
   const caress = useCaress(attention.caress && handFree && kind === 'idle' && plays[0]!.kind === 'idle', interaction)
   useLayoutEffect(() => {
     if (stroking && (!attention.caress || !handFree)) activity.play('idle', 0)
@@ -231,21 +278,41 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
     // The line still owns its bubble and sound. An ordinary line's generic
     // pose must not displace an acknowledged landing or start a second one.
-    if (mapped && authorized && flight.landing && !line?.sourceId && (kind === 'land' || kind === 'dizzy')) {
-      return { size, pose: feedback[kind].pose, action: interactionId(flight.landing.phase), sourceId: 'builtin', round: flight.landing.round }
+    if (mapped && authorized && flight.landing && (!line?.sourceId || line.textOnly) && (kind === 'land' || kind === 'dizzy')) {
+      return { size, pose: feedback[kind].pose, action: interactionId(flight.landing.phase), sourceId: 'builtin', round: flight.landing.round, lift: lift.pose }
     }
-    if (line && (!free || line.member === index)) {
+    const sleeper = plays[index]!
+    if (sleeper.nap && !live && !recording) {
+      return { size, ...napFrame(sleeper.nap, sleeper.turn, mapped, activity.painted) }
+    }
+    if (life.goodnight && index === 0) {
+      return { size, pose: 'idle' as const, action: mapped ? interactionId('goodnight') : 'idle',
+        round: life.goodnight, sourceId: mapped ? 'builtin' : undefined }
+    }
+    if (canLift && lift.pose && kind === 'drag') {
+      return { size, pose: feedback.drag.pose, action: mapped ? interactionId(lift.pose.phase) : 'dragging',
+        round: lift.pose.round, sourceId: mapped ? 'builtin' : undefined, lift: lift.pose }
+    }
+    if (line && !lift.pose && !line.textOnly && (!free || line.member === index)) {
       return { size, pose: actionPose(line.action), action: line.action, sourceId: line.sourceId, round: line.round }
     }
     if (cue?.frame) return { size, pose: actionPose(cue.frame.action), action: cue.frame.action,
       sourceId: cue.frame.sourceId, still: life.reduced || cue.frame.still || cue.frame.paused,
       demoRoll: cue.frame.roll, demoTime: cue.frame.time, round: cue.round, paint: cue.paint }
     if (mapped && !life.assisting && flight.frame?.phase) {
-      return { size, pose: actionPose(flight.frame.action), action: interactionId(flight.frame.phase), sourceId: 'builtin', round: flight.frame.round }
+      return { size, pose: actionPose(flight.frame.action), action: interactionId(flight.frame.phase), sourceId: 'builtin', round: flight.frame.round, lift: lift.pose }
+    }
+    if (mapped && mood.feedback && !index) {
+      return { size, pose: feedback.head.pose, action: interactionId(mood.feedback), sourceId: 'builtin', round: mood.state?.round }
+    }
+    if (mapped && lift.pose?.phase === 'release' && !flight.frame?.phase && !flight.landing) {
+      return { size, pose: feedback.drag.pose, action: interactionId('release'), sourceId: 'builtin',
+        round: lift.pose.round, lift: lift.pose }
     }
     if (mapped && life.ledge && scene === life.scene) {
       return { size, pose: actionPose('moving'), action: life.ledge, sourceId: 'builtin' }
     }
+    if (knocking && !live && !scene) return { size, pose: 'happy' as const, action: 'touched' }
     if (hanging) return { size, pose: 'idle' as const, action: hang, sourceId: 'builtin' }
     if (seated && mapped) return { size, pose: 'idle' as const, action: seat, sourceId: 'builtin' }
     if (edge) return { size, pose: collapsed ? 'idle' as const : 'happy' as const, ...edge, sourceId: 'builtin' }
@@ -269,6 +336,17 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     })
   }, [])
   const images = useGroupFrames(visual, frames, root, report)
+  useLayoutEffect(() => {
+    // A static fallback may retain the same sleep/idle bitmap across two
+    // stages. Reuse that actual paint only after the player has synchronized.
+    if (mapped) return
+    for (const [i, p] of activity.plays.entries()) {
+      if (!p.nap || p.nap.painted) continue
+      const canvas = root.current?.querySelector<HTMLCanvasElement>(`[data-member="${i}"] canvas`)
+      if (canvas) napFrame(p.nap, p.turn, false, activity.painted).paint(canvas)
+      if (!free) break
+    }
+  }, [mapped, free, activity.plays, activity.painted])
   const modelReason = [...new Set(failures.values())].join(' ')
   const idleHint = modelReason ? [hint, '三维显示失败，右键重试'].filter(Boolean).join(' · ') : hint
   const actions = shortcuts(visual.shortcuts)
@@ -282,14 +360,14 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const mask = [positions, life.baseline, question?.key, collapsed, motionAllowed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
-  const play = useCallback((next: Activity, index?: number, member = index, physical = false) => {
+  const play = useCallback((next: Activity, index?: number, member = index, physical = false, hotspot?: string, silent = false) => {
     flight.stop()
     pins.stop()
-    if ((next === 'head' || next === 'pat') && !member) {
+    if (!hotspot && (next === 'head' || next === 'pat') && !member) {
       life.head()
       affection.head()
     }
-    if (next !== 'pat' && next !== 'tickle') gesture(next, member, physical)
+    if (!silent && next !== 'pat' && next !== 'tickle') gesture(next, member, physical, hotspot)
     activity.play(next, index)
     setPanel(undefined)
   }, [activity.play, gesture, life.head, affection.head, pins.stop, flight.stop])
@@ -323,7 +401,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   useLayoutEffect(() => {
     const invalidate = () => {
-      if (origin.current) suppressed.current = true
+      if (origin.current || approved.current) suppressed.current = true
+      approved.current = undefined
       origin.current = null
       firstClick.current = undefined
       dragging.current?.()
@@ -339,6 +418,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       }
     }
     const dismiss = () => {
+      if (origin.current || approved.current) invalidate()
+      offers.cancel()
+      mood.cancel()
       keyboard.current = false
       setHovered(false)
       setPanel(undefined)
@@ -367,7 +449,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     setPanel(undefined)
     setError(false)
     return () => {
-      if (origin.current || dragging.current) suppressed.current = true
+      if (origin.current || dragging.current || approved.current) suppressed.current = true
+      approved.current = undefined
       origin.current = null
       firstClick.current = undefined
       firstMember.current = undefined
@@ -416,7 +499,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       const away = escape?.release(ok && confirmed && !snapped)
       if (snapped) return play('idle')
       if (away) return play('escape', undefined, member)
-      if (!grip || !gravity) return play(ok && (!gravity || confirmed) ? 'land' : 'idle', undefined, member)
+      if (ok && confirmed) lift.release()
+      else lift.clear()
+      if (!grip || !gravity) return play(ok && (grip ? confirmed : !gravity || confirmed) ? 'land' : 'idle', undefined, member)
       play('idle')
       if (ok && confirmed && velocity && host.toss) {
         flight.launch(host.toss, velocity, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped))
@@ -428,6 +513,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   function toggle(index = 0, byKey = false) {
     if (occupied) return
+    offers.cancel()
+    mood.cancel()
+    approved.current = undefined
     setSelected(index)
     keyboard.current = byKey
     setHovered(false)
@@ -457,10 +545,23 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     for (let i = index; i >= 0; i--) {
       const button = i === index ? event.currentTarget : root.current?.querySelector(`[data-member="${i}"]`)
       const canvas = button?.querySelector('canvas')
-      const zone = canvas && zoneAt(canvas, event.clientX, event.clientY)
-      if (zone) return { member: i, zone }
+      const point = canvas && memberHit(canvas, event.clientX, event.clientY, pet.id, i, visual.revision)
+      if (point) return point
     }
     return null
+  }
+
+  function abortPress() {
+    approved.current = undefined
+    caress.reset()
+    offers.cancel()
+    firstClick.current = null
+    origin.current = null
+    suppressed.current = true
+  }
+  function comfort(index: number) {
+    const soothed = !index && !affection.reaction && mood.feed('comfort')
+    play('head', index, index, false, undefined, soothed)
   }
 
   function moved(event: Pointer) {
@@ -475,9 +576,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       onContextMenu={event => { event.preventDefault(); toggle() }}
       style={{ width, height, '--member-x': anchor.left + anchor.size / 2 + 'px',
         '--member-y': anchor.top + anchor.size / 2 + 'px' } as CSSProperties}>
-      <div className="fairy-stage" data-tug={attention.escape?.struggling || undefined} style={{ height: height - 36 }}>
+      <div className="fairy-stage" data-tug={!lift.pose && attention.escape?.struggling || undefined} style={{ height: height - 36 }}>
         {members.map(({ left, top, size }, index) => (
           <button type="button" key={images[index]?.key ?? index} className="touch" data-member={index}
+            data-sleep-stage={plays[index]?.nap?.stage}
+            data-pressable={canLift && kind !== 'drag' || undefined}
             data-spin={!!flight.frame?.flight?.spin || undefined}
             style={{ left, top, width: size, height: size,
               '--flight-turn': (flight.frame?.flight?.spin ?? 0) + 'deg', '--flight-time': (flight.frame?.flight?.ms ?? 0) + 'ms' } as CSSProperties}
@@ -497,29 +600,33 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               : '拖动移动，按住 Shift 拖动不会挣脱。双击身体聊天，右键或按 Shift+F10 打开快捷菜单'}
             onMouseEnter={() => { if (!occupied && !menu) setHovered(true) }}
             onMouseLeave={() => setHovered(false)}
-            onPointerLeave={caress.reset}
+            onPointerLeave={() => { caress.reset(); offers.cancel() }}
             onPointerDown={event => {
               caress.reset()
               if (event.button !== 0 || !event.isPrimary || occupied) return
               const point = hit(event)
+              approved.current = undefined
+              mood.cancel()
               suppressed.current = !point
               origin.current = null
-              if (suppressed.current) {
-                firstClick.current = null
-                return
-              }
-              if (flying) {
+              if (!point) return abortPress()
+              offers.press(point.hotspot, point.member)
+              if (flying || flight.landing) {
+                lift.clear()
                 flight.stop()
                 void life.control('stop').catch(() => {})
               }
               const { clientX, clientY, pointerId } = event
-              origin.current = { member: point?.member, clientX, clientY, pointerId, shiftKey: event.shiftKey }
+              origin.current = { member: point.member, at: performance.now(), candidate: point, clientX, clientY, pointerId, shiftKey: event.shiftKey }
               event.currentTarget.setPointerCapture?.(pointerId)
             }}
             onPointerMove={event => {
               if (!index && !origin.current) {
                 const stroke = caress.move(event)
-                if (stroke) play(stroke, 0)
+                if (stroke) {
+                  play(stroke, 0)
+                  if (!affection.reaction) mood.feed(stroke === 'pat' ? 'comfort' : 'poke', undefined, true)
+                }
               }
               if (!event.isPrimary || !(event.buttons & 1) || !moved(event)) return
               const start = origin.current!
@@ -528,18 +635,25 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 ? { anchor: [start.clientX, start.clientY], first: event.nativeEvent } : undefined
               origin.current = null
               suppressed.current = true
+              offers.cancel()
+              mood.cancel()
+              if (canLift && grip && start.candidate) lift.start(start.candidate, event.nativeEvent)
               drag(false, start.member ?? index, force ? undefined : event.pointerId, grip, start)
             }}
-            onPointerCancel={() => {
-              caress.reset()
-              firstClick.current = null
-              origin.current = null
-              suppressed.current = true
-            }}
+            onPointerCancel={event => { if (origin.current?.pointerId === event.pointerId) abortPress() }}
+            onLostPointerCapture={event => { if (origin.current?.pointerId === event.pointerId) abortPress() }}
             onPointerUp={event => {
-              if (!event.isPrimary) return
-              if (moved(event)) suppressed.current = true
+              const press = origin.current
+              if (!event.isPrimary || !press || press.pointerId !== event.pointerId) return
+              const point = hit(event)
+              if (!point || !sameHit(press.candidate, point) || moved(event) || menu ||
+                performance.now() - press.at! > 500) return abortPress()
               origin.current = null
+              approved.current = point
+              if (offers.release(point.hotspot, point.member)) {
+                suppressed.current = true
+                firstClick.current = null
+              }
             }}
             onKeyDown={event => {
               if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -549,24 +663,44 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               if (event.key === 'Enter' || event.key === ' ') suppressed.current = false
             }}
             onClick={event => {
-              if (suppressed.current || occupied || menu) return
-              if (!event.detail) return play('head', index)
-              const point = hit(event)
-              if (event.detail === 1) {
-                firstClick.current = point?.zone ?? null
-                firstMember.current = point?.member
+              const release = approved.current
+              approved.current = undefined
+              if (suppressed.current || occupied || menu || question) return
+              if (!event.detail) {
+                if (!wake(index)) comfort(index)
+                return
               }
-              if (point) play(point.zone, point.member)
+              const point = hit(event)
+              if (!point || (release && !sameHit(release, point)) || (point.hotspot && !release)) return abortPress()
+              if (wake(point.member)) return
+              const spot = point.hotspot?.accepts.includes('touch') && !host?.solo ? point.hotspot.id : undefined
+              if (event.detail === 1) {
+                firstClick.current = spot ? null : point.zone
+                firstMember.current = point.member
+              }
+              if (!spot && point.zone === 'head') return comfort(point.member)
+              if (spot) {
+                const stage = !point.member && !affection.reaction && mood.feed('poke', spot)
+                play(point.zone, point.member, point.member, false, spot, stage)
+              } else {
+                const deferred = !point.member && !affection.reaction && mood.enabled
+                play('body', point.member, point.member, false, undefined, deferred)
+                if (deferred) mood.body(event.detail, () => gesture('body', point.member))
+              }
             }}
             onDoubleClick={event => {
-              if (occupied || menu || suppressed.current) return
+              if (occupied || menu || suppressed.current || question) return
               const point = hit(event)
-              if (point?.zone !== 'body') return
+              if (!point || wake(point.member) || point.zone !== 'body' || (!host?.solo && point.hotspot?.accepts.includes('touch'))) return
+              mood.cancel()
               if (firstClick.current !== undefined && (firstClick.current !== 'body' || firstMember.current !== point.member)) return
               firstClick.current = null
               chat(point.member)
             }}>
             {images[index]}
+            {life.prefs?.sleepNest && !life.paused && !recording && !live && !custom && plays[index]!.nap &&
+              plays[index]!.nap!.stage !== 'return' && plays[index]!.nap!.stage !== 'sleep-rise' &&
+              <Nest stage={plays[index]!.nap!.stage} turn={plays[index]!.turn} />}
             {!menu && !index && line?.ornament && line.ornament !== 'none' && Object.hasOwn(ornaments, line.ornament) &&
               <span aria-hidden="true" style={{ position: 'absolute', top: '1%', left: '40%', fontSize: size / 5, pointerEvents: 'none' }}>
                 {ornaments[line.ornament]}</span>}
@@ -583,13 +717,15 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             {grouped && <span aria-hidden="true" className="member-label">{memberName(index)}</span>}
           </button>
         ))}
-        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || scene?.message || (line ? line.message :
+        <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || (life.goodnight && '晚安，做个好梦。') || scene?.message || (knocking && '叩叩！') || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
-            attention.escape?.struggling ? '扭一扭，想溜走…' : perchHint(life.target) || strideHint || life.perchNote ||
+            attention.escape?.struggling ? '扭一扭，想溜走…' : offers.guarding ? '让我先护好它…' :
+            lift.pose && kind === 'drag' ? liftMessages[lift.pose.phase] : mood.feedback ? moods[mood.feedback] : perchHint(life.target) || strideHint || life.perchNote ||
             (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
-      {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} label={displayName} show={hovered && !menu && !occupied && !failed} />}
+      {host && (!host.solo || host.solo.quota) && !life.quota && hovered && !menu && !occupied && !failed && rows.length > 0 &&
+        <div className="pet-quota" role="group" aria-label={displayName + '的剩余额度'}><SummaryRows rows={rows} /></div>}
       {question && <StoryChoice key={question.key} question={question} />}
       {menu && <Menu label={panel === 'play' ? '精灵快捷菜单' : '管理精灵'}
         back={panel === 'desktop' ? () => setPanel('play') : undefined}
@@ -631,16 +767,21 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 title={item ? label + ' · ' + id : item === null ? id + ' · 请在用户互动里重新选择已发布的单宠动作' : '正在读取快捷动作'}
                 onClick={() => void pins.start(id, selected, () => play('idle', selected))}><span>{caption}</span></button>
             }
-            const wake = id === 'sleep' && selectedKind === 'sleep'
+            const wakeButton = id === 'sleep' && selectedKind === 'sleep'
             return <button key={id} type="button" className="fairy-action"
-              aria-keyshortcuts={String(index + 1)} aria-label={wake ? '叫醒' : actionName(id)}
-              title={`${wake ? '叫醒' : actionName(id)} (${index + 1})`}
-              onClick={() => play(wake ? 'idle' : id, selected)}>{wake ? '叫醒' : actionName(id)}</button>
+              aria-keyshortcuts={String(index + 1)} aria-label={wakeButton ? '叫醒' : actionName(id)}
+              title={`${wakeButton ? '叫醒' : actionName(id)} (${index + 1})`}
+              onClick={() => wakeButton ? wake(selected) : play(id, selected)}>{wakeButton ? '叫醒' : actionName(id)}</button>
           })}
           </div>}
           {pins.issue && <span className="fairy-pin-error" role="alert">{pins.issue}</span>}
           {selectedKind !== 'idle' && <button className="fairy-stop" type="button" onClick={() => play('idle', selected)}>取消动作</button>}
           {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
+          {life.quota && selectedKind === 'idle' && <button type="button" onClick={() => {
+            knockQuota(visual)
+            knock(true)
+            setPanel(undefined)
+          }}>敲敲额度条</button>}
           {life.support && !dock.active && !grouped && !host?.solo && <PerchControls visual={visual} support={life.support}
             select={(action, anchor) => { life.choosePerch(action, anchor); setPanel(undefined) }} />}
           {host?.edge && (dock.enabled ? <>
@@ -674,16 +815,4 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       </Menu>}
     </main>
   )
-}
-
-function PetQuota({ visual, label, show }: { visual: Visual; label: string; show: boolean }) {
-  // Only the workbench performs queries. Hover changes presentation alone.
-  const rows = usePetQuota(visual)
-  if (!show || !rows.length) return null
-  return <div className="pet-quota" role="group" aria-label={label + '的剩余额度'}>
-    {rows.slice(0, 2).map(({ label, value, low }, index) =>
-      <div key={index} data-low={low || undefined}>
-        <span>{label}</span><strong>余 {value}</strong>
-      </div>)}
-  </div>
 }

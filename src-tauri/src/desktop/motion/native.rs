@@ -349,6 +349,20 @@ impl Performance {
         self.last = now;
         let labels: Vec<_> = self.labels.iter().map(String::as_str).collect();
         let stage = stage(app, &self.screen, &labels, None, &self.zones)?;
+        if let Kind::Toss(launch) = &self.travel.kind {
+            if self
+                .route
+                .flight
+                .as_ref()
+                .is_some_and(|f| f.seat || f.bump.is_some())
+            {
+                let label = labels[0];
+                let revision = self.travel.opening(label)?.revision;
+                if super::quota::current(app, label, revision) != launch.quota {
+                    return None;
+                }
+            }
+        }
         let previous = self.route.sample(self.sent);
         let next = next_fraction(
             self.sent,
@@ -449,6 +463,15 @@ impl Performance {
     }
 
     fn complete(&self, app: &AppHandle) {
+        if let Kind::Toss(launch) = &self.travel.kind {
+            if let Some(bar) = launch
+                .quota
+                .filter(|_| self.route.flight.as_ref().is_some_and(|f| f.seat))
+            {
+                let point = self.actors[0].at(self.route.sample(1.)[0]).point();
+                super::quota::finish(app, &self.labels[0], bar, point);
+            }
+        }
         if let (Kind::Toss(_), Some(landing)) = (
             &self.travel.kind,
             self.route.flight.as_ref().and_then(|f| f.landing),
@@ -647,6 +670,7 @@ mod tests {
             velocity: [0., 0.],
             preset: Preset::Normal,
             silhouette: None,
+            quota: None,
         };
         let route = plan(&stage, body, launch).unwrap();
         assert_eq!(route.sample(1.)[0], (0., 540.));
