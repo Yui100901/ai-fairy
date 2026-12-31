@@ -9,7 +9,7 @@ import type { Patch, Profile } from './model'
 import { TabList } from './Tabs'
 import { PsychologyPanel } from './PsychologyPanel'
 import { categoryLabels, categoryScenes, isCategory } from './actionCategories'
-import { CategoryGuide, CopyCategory } from './ActionCategory'
+import { CategoryGuide } from './ActionCategory'
 import './interaction.css'
 
 const legacy = { user: '用户互动', social: '精灵间互动', work: '工作联动', rules: '行为规则' } as const
@@ -99,9 +99,8 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
       ref={node => { if (node && node.dataset.page !== active) { node.dataset.page = active; node.scrollTop = 0 } }}>
       {group && <p className="follow-note">正在设置原件。临时分身共用本只偏好，不单独建档。</p>}
       {category && <CategoryGuide key={category} category={category} draft={draft} visible={visible}
-        preset={draft.packId ? studio?.presets?.[draft.packId] : undefined} reveal={reveal}>
-        {!!scope?.length && rules && <CopyCategory category={category} roster={roster}
-          draft={draft} studio={studio?.studio} change={change} />}
+        change={rules ? change : undefined} preset={draft.packId ? studio?.presets?.[draft.packId] : undefined} reveal={reveal}>
+        {!!scope?.length && rules && <p>场景响应与台词用底部「保存」。动作库规则单独保存，临时打断由桌面统一处理。</p>}
         {!!scope?.length && !rules && <p>当前未提供动作库规则编辑，仅预演基础姿势。</p>}
         {!life && (social || user) && <p>桌面互动需在支持的桌面版设置。</p>}
         {showWork && !available.work && <p>当前未提供工作状态联动。</p>}
@@ -117,7 +116,7 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
       {rules && <Section active={showRules} visible={visible}>{rules(scope)}</Section>}
       {(['traits', 'debug'] as const).map(mode => <Section key={mode} active={active === mode} visible={visible}>
         <PsychologyPanel pet={pet} mode={mode} temperament={preferences?.config.pets[pet.id]?.temperament}
-          onEdit={()=>select('traits')} visible={visible && active === mode} onBusy={onBusy}
+          onEdit={() => select('partners')} visible={visible && active === mode} onBusy={onBusy}
           onDirty={mode === 'traits' ? onPsychologyDirty : ignoreDraft} />
       </Section>)}
     </div>
