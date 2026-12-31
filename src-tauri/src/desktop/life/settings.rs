@@ -85,6 +85,9 @@ pub(crate) struct Config {
     pub(super) revision: u64,
     pub(super) mode: Mode,
     pub(super) memory: bool,
+    // Scoped to this process, like the active performances it authorizes.
+    #[serde(skip)]
+    pub(super) memory_epoch: u64,
     pub(super) reduced: bool,
     pub(super) pause_until: i64,
     pub(super) experimental: bool,
@@ -94,6 +97,19 @@ pub(crate) struct Config {
 }
 
 impl Config {
+    pub(super) fn advance_from(&mut self, previous: &Self) {
+        self.revision = previous.revision + 1;
+        self.memory_epoch = if self.memory == previous.memory {
+            previous.memory_epoch
+        } else {
+            self.revision
+        };
+    }
+
+    pub(super) fn memory_grant(&self) -> Option<u64> {
+        self.memory.then_some(self.memory_epoch)
+    }
+
     // A workbench save carries the whole roster, even when the user has
     // only paused one bystander. Keep other pairs and their receipts live.
     pub(super) fn global_change(&self, next: &Self) -> bool {
