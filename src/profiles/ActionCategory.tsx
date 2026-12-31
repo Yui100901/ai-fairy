@@ -127,7 +127,7 @@ export function CategoryGuide({ category, draft, preset, visible, reveal, change
       <button type="button" onClick={() => reveal('voice')}>朗读与音色</button>
     </div>}
     {category === 'notices' && <>
-      <p>额度提醒 · {draft.alerts ? '本只已允许' : '本只已关闭'}。周期休息和本机资源的逐只动作尚未接入。</p>
+      <p>额度提醒 · {draft.alerts ? '本只已允许' : '本只已关闭'}。</p>
       <button type="button" onClick={() => reveal('basic')}>前往本只额度设置</button>
     </>}
     {children}

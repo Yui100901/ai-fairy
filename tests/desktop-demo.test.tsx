@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useScorePlayback } from '../src/play/desktopScore'
+import { useDesktopSession, type DemoFrame } from '../src/play/desktopDemo'
+import type { Score } from '../src/play/score'
+import type { StagePlan } from '../src/play/stagePlan'
 import * as catalog from '../src/appearance/catalog'
 import type { AtomicAction } from '../src/appearance/actionProtocol'
 import { Workbench } from '../src/App'
@@ -291,4 +295,74 @@ it('keeps optional partner responses out of a performance but yields to a real w
   expect(b!.bubble()).toBe('')
   expect(panel().textContent).toContain('正在忙')
   bus.close()
+})
+
+function heldSteps(lag: number, omit = false) {
+  const cast = defaults().pets.slice(0, 2).map(p => ({ ...p, packId: 'synthetic' }))
+  const step = (slot: number, id: string, atMs: number, durationMs: number) =>
+    ({ id, slot, atMs, durationMs, action: 'test:wave', kind: 'body' } as const)
+  const bodies = [step(0, 'a', 0, 5550), step(1, 'b', 800, 900), step(1, 'same', 1700, 1600),
+    step(1, 'last', 4360, 1150)]
+  const score: Score = {
+    title: 'synthetic', duration: 5550, actions: [new Map(), new Map()], lines: {},
+    steps: [...bodies, { id: 'text', atMs: 5350, durationMs: 160, kind: 'dialogue', slot: 1, text: 'a' }],
+  }
+  const plan: StagePlan = {
+    flights: [], props: [], parts: cast.map((_, slot) => ({
+      slot, packId: 'synthetic', cues: bodies.filter(b => b.slot === slot).map(b => ({
+        stepId: b.id, atMs: b.atMs, action: b.action, timing: { durationMs: b.durationMs, markers: [] },
+        media: { kind: 'strip', candidate: 0, asset: { assetId: 1, kind: 'strip', frameCount: 12, fps: 10,
+          perStrip: 4, hasAudio: false, hasPoster: false } },
+      })),
+    })),
+  }
+  const peer = new Bus('ai-fairy:demo:v1')
+  const sends: { pet: string; cue: string; frame?: DemoFrame; seq: number; round: string }[] = []
+  peer.onmessage = ({ data }) => {
+    if (data.cue === 'check' || data.cue === 'probe') peer.postMessage({ ...data, cue: 'ready' })
+    if (data.cue === 'keep') peer.postMessage({ ...data, cue: 'alive' })
+    if (data.cue === 'show' || data.cue === 'decorate') sends.push(data)
+    if (data.cue === 'show' && !(omit && data.frame.beat === 'last')) {
+      window.setTimeout(() => peer.postMessage({ ...data, cue: 'paint' }), lag)
+    }
+  }
+  const hook = renderHook(({ ms, round }) => {
+    const { player, notices } = useDesktopSession(cast, cast.map(p => p.id), true)
+    useScorePlayback(player, cast, score, ms, true, round, true, plan)
+    return notices
+  }, { initialProps: { ms: 0, round: 1 } })
+  let at = 0
+  function tick(ms: number, round = 1) {
+    advance(Math.max(0, ms - at))
+    hook.rerender({ ms, round })
+    at = ms
+  }
+  for (const ms of [800, 1700, 3300, 4360, 5350, 5509]) tick(ms)
+  return { tick, peer, sends: () => sends.filter(s => s.pet === 'antigravity'),
+    status: () => hook.result.current.antigravity }
+}
+
+it.each([30, 45, 80].flatMap(ms => [[ms, true], [ms, false]] as const))(
+  'keeps the painted beat through a 40ms hold with %i ms lag (sample tail %s)', (lag, tail) => {
+    const app = heldSteps(lag)
+    if (tail) app.tick(5510)
+    app.tick(5550)
+    const shows = app.sends().filter(s => s.cue === 'show')
+    expect(shows.map(s => s.frame?.beat)).toEqual([undefined, 'b', 'same', 'last'])
+    expect(new Set(shows.map(s => s.seq)).size).toBe(4)
+    expect(app.sends().at(-1)?.cue).toBe('decorate')
+    expect(app.sends().at(-1)?.frame?.roll).toBe(shows.at(-1)?.frame?.roll)
+    expect(app.status()).toBe('已播放 · 首帧 ' + lag + ' ms')
+  })
+
+it('still rejects a missing last paint and a stale acknowledgement on replay', () => {
+  const app = heldSteps(45, true)
+  const old = app.sends().filter(s => s.cue === 'show').at(-1)!
+  app.tick(5510)
+  app.tick(5550)
+  expect(app.status()).toBe('未确认播放')
+  app.tick(4360, 2)
+  act(() => app.peer.postMessage({ ...old, cue: 'paint', seq: app.sends().at(-1)!.seq }))
+  app.tick(5550, 2)
+  expect(app.status()).toBe('未确认播放')
 })

@@ -1,29 +1,29 @@
 import { sampleFrame, stripRange } from './atomic'
 import { frameAt, type Track } from './duetClock'
 import { demoElapsed, type DemoTime } from './demoTime'
-import { invoke } from '@tauri-apps/api/core'
-import { decode, type Candidate } from './pack'
+import { readPng } from './png'
+import type { Candidate } from './pack'
 
 interface Strip {
   bitmap: ImageBitmap
   frames: number
 }
 
-export async function readStrip(packId: string, asset: Candidate, index: number, current: () => boolean) {
+export async function readStrip(packId: string, asset: Candidate, index: number, current: () => boolean, catalogRevision?: number) {
   if (!current() || !Number.isInteger(index) || index < 0 || index * asset.perStrip >= asset.frameCount) return
-  const { png, frames } = await invoke<{ png: string; frames: number }>(
-    'read_pack_strip', { packId, assetId: asset.assetId, index })
-  if (!current() || !png || frames !== Math.min(asset.perStrip, asset.frameCount - index * asset.perStrip)) return
-  const bitmap = await decode(png)
-  if (current()) return { bitmap, frames }
-  bitmap.close()
+  const frames = Math.min(asset.perStrip, asset.frameCount - index * asset.perStrip)
+  const bitmap = await readPng(packId, asset.assetId, catalogRevision, current, { index, frames })
+  if (bitmap) {
+    if (current()) return { bitmap, frames }
+    bitmap.close()
+  }
 }
 
 // Buffer only the active strip and the next one. A late decode owns its own
 // bitmap until it can hand it over to the current player or close it.
 export function playStrips(packId: string, asset: Candidate,
   paint: (bitmap: ImageBitmap, frames: number, frame: number, absolute: number) => void,
-  fallback: () => void, track?: Track, finished?: () => void, demo?: DemoTime) {
+  fallback: () => void, track?: Track, finished?: () => void, demo?: DemoTime, catalogRevision?: number) {
   const { frameCount, fps, perStrip } = asset
   const count = Math.ceil(frameCount / perStrip)
   const interval = 1000 / fps
@@ -37,7 +37,7 @@ export function playStrips(packId: string, asset: Candidate,
 
   async function load(index: number): Promise<Strip | undefined> {
     try {
-      return await readStrip(packId, asset, index, () => !disposed)
+      return await readStrip(packId, asset, index, () => !disposed, catalogRevision)
     } catch { /* The caller will render this asset's approved first frame. */ }
   }
 

@@ -12,6 +12,7 @@ export interface RenderFrame {
   fallback?: string
   flat?: {
     layers?: Rig
+    catalogRevision?: number
     // Coordinates in the rig's unrotated reference image. Only the source
     // painter knows which action and absolute sheet frame are on screen.
     gripAt?(ids: readonly string[], x: number, y: number): Hotspot | undefined

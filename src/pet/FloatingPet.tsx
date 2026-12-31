@@ -37,6 +37,7 @@ import { useTouchPsychology } from './touchPsychology'
 import { useTouchMood, moods } from './touchMood'
 import { usePropOffers } from './propOffers'
 import { memberHit, sameHit, type MemberHit, type Zone } from './gesture'
+import { NetworkStrip } from './NetworkStrip'
 import { publishMask, useHitMap } from './hitMap'
 import { useActivity, useWindowMind } from '../psychology/useMind'
 import { useWindowLines } from './lines'
@@ -776,6 +777,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             lift.pose && kind === 'drag' ? liftMessages[lift.pose.phase] : mood.feedback ? moods[mood.feedback] : perchHint(life.target) || strideHint || life.perchNote ||
             (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || flight.notice || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
+      {host?.setMask && !host.solo && !compatible && !hidden && !failed && !error && !menu && !question &&
+        !story.active && !custom && !cue && !dock.active && !collapsed && !flying && kind !== 'drag' &&
+        (visual.networkStrip === 'always' || (visual.networkStrip === 'hover' && hovered)) &&
+        <NetworkStrip key={visual.id} host={host} />}
       {host && (!host.solo || host.solo.quota) && !life.quota && hovered && !menu && !occupied && !failed && rows.length > 0 &&
         <div className="pet-quota" role="group" aria-label={displayName + '的剩余额度'}><SummaryRows rows={rows} /></div>}
       {question && <StoryChoice key={question.key} question={question} />}

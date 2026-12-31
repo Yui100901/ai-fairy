@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from '../appearance/pngFixture'
 import { Blob as TestBlob } from 'node:buffer'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -33,7 +34,7 @@ beforeEach(() => {
     clearRect: vi.fn(), drawImage: (bitmap: { id: number }, sx: number) => painted.push([bitmap.id, sx]),
   } as unknown as CanvasRenderingContext2D)
   vi.stubGlobal('createImageBitmap', vi.fn(async (blob: Blob) => {
-    const id = Number(await blob.text())
+    const id = Number(await blob.slice(8).text())
     active.add(id)
     return { width: 60, height: 12, id, close: () => active.delete(id) }
   }))
@@ -44,7 +45,7 @@ beforeEach(() => {
       return { requestedAction: action, resolvedAction: match ? action : 'idle', candidates: match ? [first ? sheet(1, 180) : sheet(2, 12)] : [],
         regions: [], posterAvailable: false, idleStillId: null }
     }
-    if (command === 'read_pack_strip') return { frames: 6, png: btoa(String(100 * assetId + index)) }
+    if (command === 'read_pack_strip') return testPng(String(100 * assetId + index), 6)
     throw Error('unexpected command')
   })
 })

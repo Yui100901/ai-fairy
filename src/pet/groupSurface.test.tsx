@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from '../appearance/pngFixture'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { drawFairy } from '../appearance/drawFairy'
@@ -216,7 +217,7 @@ it('shares one decoded pack asset and its touch metadata across differently size
     if (name === 'resolve_pack_action') return {
       resolvedAction: 'idle', regions, candidates: [{ assetId: 1, kind: 'still', hasAudio: true }],
     }
-    if (name === 'read_pack_still') return btoa('synthetic')
+    if (name === 'read_pack_still') return testPng('synthetic')
     throw new Error('Unexpected command')
   })
   const close = vi.fn()
@@ -241,7 +242,7 @@ it('keeps a still candidate through revision, maximum source and mode changes wh
     }
     if (name !== 'read_pack_still') throw new Error('no audio or additional commands')
     chosen.push(args.assetId)
-    return btoa('synthetic')
+    return testPng('synthetic')
   })
   vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 60, height: 60, close: vi.fn() })))
   const { change, ui } = await setup('sync', [0.75], 'local')
@@ -290,7 +291,7 @@ it('retires a rejected owner and ignores late window and decoded frames after a 
   invoke.mockImplementation(async (name, args) => {
     if (name === 'resolve_pack_action') return { resolvedAction: 'idle', regions: [],
       candidates: [{ kind: 'still', assetId: args.packId === 'first' ? 1 : 2 }] }
-    if (name === 'read_pack_still') return btoa('image')
+    if (name === 'read_pack_still') return testPng('image')
     throw new Error('unrelated IPC')
   })
   vi.stubGlobal('createImageBitmap', vi.fn()
@@ -343,7 +344,7 @@ function models() {
         : packId === 'mixed' ? [{ kind: 'still', assetId: 1 }] : [],
     }
     if (name === 'read_pack_model') return new ArrayBuffer(16)
-    if (name === 'read_pack_still') return btoa('synthetic')
+    if (name === 'read_pack_still') return testPng('synthetic')
     throw Error('unexpected command')
   })
 }

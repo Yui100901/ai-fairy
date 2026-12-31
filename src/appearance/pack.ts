@@ -77,12 +77,3 @@ export function selectAsset(plan: Plan, history: Map<string, number>, mode = '2d
   }
   throw new Error('没有可用的动作素材')
 }
-
-// The native normalizer returns only approved PNG data. No path or URL from
-// an imported manifest reaches a browser decoder.
-export async function decode(payload: string) {
-  const raw = atob(payload)
-  const bytes = new Uint8Array(raw.length)
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-  return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
-}

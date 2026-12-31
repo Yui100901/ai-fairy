@@ -402,3 +402,17 @@ it('removing the selected third pet drops its queued reply without stopping the 
   act(() => speak.mock.calls[0]![0].onend!(new Event('end') as SpeechSynthesisEvent))
   expect(speak).toHaveBeenCalledOnce()
 })
+
+it('keeps a draft when the sample cap arrives between release and the final acknowledgement', async () => {
+  const { api, start, finish } = mount()
+  automatic()
+  await down()
+  finish.mockImplementationOnce(async () => {
+    start.mock.calls[0]![2]('limit')
+    return '最后一块'
+  })
+  await up()
+  expect(finish).toHaveBeenCalledOnce()
+  expect(api.send).not.toHaveBeenCalled()
+  expect(draft().value).toBe('最后一块')
+})

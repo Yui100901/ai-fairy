@@ -51,8 +51,14 @@ fn native_mixed_pool_survives_removal_of_originals_and_preserves_audio_boundarie
     let plan = store.plan(id, "idle", true).unwrap();
     assert!(plan.poster_available && plan.candidates[0].has_poster);
     assert_eq!(plan.idle_still_id, Some(1));
-    assert_eq!(store.still(id, Some(0), true).unwrap(), preview.preview);
-    assert_ne!(store.still(id, None, true).unwrap(), preview.preview);
+    assert_eq!(
+        store.still(id, Some(0), true).unwrap(),
+        STANDARD.decode(&preview.preview).unwrap()
+    );
+    assert_ne!(
+        store.still(id, None, true).unwrap(),
+        STANDARD.decode(&preview.preview).unwrap()
+    );
     let audio = store.media(id, 1, true, true).unwrap();
     assert!(!audio.is_empty());
     assert!(store.media(id, 1, true, false).is_err());

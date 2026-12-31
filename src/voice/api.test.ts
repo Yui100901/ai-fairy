@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ChatRequest } from '../panels/chat/api'
 import { voiceApi } from './api'
+import { voiceProcessor, type Packet } from '../../tests/support/voiceProcessor'
 
 const invoke = vi.hoisted(() => vi.fn())
 const listen = vi.hoisted(() => vi.fn())
@@ -13,6 +14,7 @@ const request: ChatRequest = {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   invoke.mockReset()
   listen.mockReset()
   vi.unstubAllGlobals()
@@ -40,13 +42,31 @@ function hardware() {
     close = close
     createMediaStreamSource = () => ({ connect: vi.fn() })
   })
-  const port = { onmessage: null as null | ((message: { data: Float32Array }) => void), close: vi.fn() }
-  vi.stubGlobal('AudioWorkletNode', class { port = port; disconnect = vi.fn() })
+  let worklet!: ReturnType<typeof voiceProcessor>
+  const queue: Packet[] = []
+  const port = {
+    pause: false, close: vi.fn(),
+    postMessage: (data: unknown) => worklet.control(data),
+    onmessage: null as null | ((message: { data: Packet }) => void),
+    flush: () => { for (const data of queue.splice(0)) port.onmessage?.({ data }) },
+  }
+  vi.stubGlobal('AudioWorkletNode', class {
+    port = port
+    disconnect = vi.fn()
+    constructor(_: unknown, __: string, { processorOptions }: { processorOptions: { id: string } }) {
+      worklet = voiceProcessor(processorOptions.id, data => {
+        queue.push(data)
+        if (!port.pause) port.flush()
+      })
+    }
+  })
   const controller = new AbortController()
-  const interrupt = vi.fn(() => controller.abort())
-  const start = () => voiceApi!.start(request, controller.signal, interrupt)
-  const samples = (...data: number[]) => port.onmessage!({ data: new Float32Array(data) })
-  return { nativeInterrupt, unlisten, getUserMedia, permission, stream, track, close, port, controller, interrupt, start, samples }
+  const interrupt = vi.fn((reason: string) => { if (reason !== 'limit') controller.abort() })
+  const start = (target = request) => voiceApi!.start(target, controller.signal, interrupt)
+  const process = (input: Float32Array) => worklet.process(input)
+  const samples = (...data: number[]) => process(new Float32Array(data))
+  return { nativeInterrupt, unlisten, getUserMedia, permission, stream, track, close, port, controller, interrupt,
+    start, samples, process }
 }
 
 it('checks installation before seeking permission and does not touch a device on refusal', async () => {
@@ -107,9 +127,13 @@ it.each(['ended', 'mute', 'permission'])('drops capture on %s and releases the n
 })
 
 it('limits a stream to exactly one minute, even without timer delivery', async () => {
-  const { start, interrupt, port } = hardware()
-  await start()
-  port.onmessage!({ data: new Float32Array(16_000 * 60 + 128) })
+  const { start, interrupt, process, track } = hardware()
+  const capture = await start()
+  process(new Float32Array(16_000 * 60 + 128))
+  await capture.finish()
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(invoke).toHaveBeenCalledTimes(3)
+  expect(invoke.mock.calls[2]![1].byteLength).toBe(1_920_000)
   expect(interrupt).toHaveBeenCalledExactlyOnceWith('limit')
 })
 
@@ -126,6 +150,7 @@ it('can still cancel an active local transcription and rejects late results', as
   samples(0.5)
   invoke.mockResolvedValueOnce('too late')
   const pending = recording.finish()
+  await Promise.resolve()
   controller.abort()
   await expect(pending).rejects.toBe('cancelled')
   expect(invoke).toHaveBeenLastCalledWith('cancel_voice', { request })
@@ -186,6 +211,7 @@ it.each(['permission', 'lock'])('cancels a pending transcription on %s after the
   samples(0.5)
   invoke.mockResolvedValueOnce('must not be delivered')
   const result = capture.finish()
+  await Promise.resolve()
   expect(track.stop).toHaveBeenCalledOnce()
   expect(unlisten).not.toHaveBeenCalled()
   if (event === 'lock') nativeInterrupt(request.requestId)
@@ -217,4 +243,104 @@ it('treats revocation to prompt as a loss during recording but allows a spent on
   oneShot.permission.dispatchEvent(new Event('change'))
   await expect(pending).resolves.toBe('草稿')
   expect(oneShot.interrupt).not.toHaveBeenCalled()
+})
+
+it('stops immediately but drains the in-flight full block and short tail once', async () => {
+  const { start, process, port, close, track } = hardware()
+  const capture = await start()
+  port.pause = true
+  process(new Float32Array(1025).fill(0.5))
+  const result = capture.finish()
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(close).not.toHaveBeenCalled()
+  expect(invoke).toHaveBeenCalledTimes(2)
+  await expect(capture.finish()).rejects.toBe('cancelled')
+  invoke.mockImplementationOnce(async (name, data) => {
+    expect(name).toBe('transcribe_voice')
+    expect(close).toHaveBeenCalledOnce()
+    expect(data.byteLength).toBe(2050)
+    expect([...data.slice(-2)]).toEqual([0, 64])
+    return '完整'
+  })
+  port.flush()
+  await expect(result).resolves.toBe('完整')
+  expect(invoke).toHaveBeenCalledTimes(3)
+})
+
+it.each(['timeout', 'cancel', 'denied', 'consumer stall'])('rejects pending audio on %s', async mode => {
+  vi.useFakeTimers()
+  const { start, process, port, close, controller, permission, interrupt } = hardware()
+  const capture = await start()
+  port.pause = true
+  process(new Float32Array(mode === 'consumer stall' ? 8193 : 1))
+  const result = capture.finish()
+  if (mode === 'timeout') vi.advanceTimersByTime(1000)
+  if (mode === 'cancel') controller.abort()
+  if (mode === 'denied') {
+    permission.state = 'denied'
+    permission.dispatchEvent(new Event('change'))
+  }
+  port.flush()
+  await expect(result).rejects.toBe(mode === 'timeout' || mode === 'consumer stall' ? 'capture' : 'cancelled')
+  if (mode === 'consumer stall') expect(interrupt).toHaveBeenCalledExactlyOnceWith('capture')
+  expect(close).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(['begin_voice', 'arm_voice', 'cancel_voice'])
+})
+
+it.each(['wrong id', 'missing', 'duplicate', 'long', 'unaligned', 'after tail', 'wrong count'])(
+  'rejects an invalid capture sequence (%s)', async fault => {
+    const { start, port } = hardware()
+    const capture = await start()
+    port.pause = true
+    const result = capture.finish()
+    const block = (seq: number, size: number) => port.onmessage!({ data: {
+      id: fault === 'wrong id' ? 'other' : request.requestId, kind: 'block', seq, pcm: new ArrayBuffer(size),
+    } })
+    block(fault === 'missing' ? 1 : 0, fault === 'long' ? 2050 : fault === 'unaligned' ? 3 :
+      fault === 'after tail' ? 2 : 2048)
+    if (fault === 'duplicate') block(0, 2048)
+    if (fault === 'after tail') block(1, 2)
+    if (fault === 'wrong count') port.onmessage!({ data: { id: request.requestId, kind: 'done', seq: 1, samples: 1 } })
+    await expect(result).rejects.toBe('capture')
+    expect(invoke.mock.calls.map(([name]) => name)).toEqual(['begin_voice', 'arm_voice', 'cancel_voice'])
+  })
+
+it('never delivers cancelled audio to a later recipient', async () => {
+  const first = hardware()
+  await first.start()
+  first.port.pause = true
+  first.process(new Float32Array(1025).fill(1))
+  first.controller.abort()
+  const next = hardware()
+  const recording = await next.start({ ...request, requestId: 'voice-2', petId: 'antigravity' })
+  first.port.flush()
+  next.samples(-0.5)
+  invoke.mockImplementationOnce(async (_, data, options) => {
+    expect([...data]).toEqual([0, 192])
+    expect(options.headers['x-fairy-id']).toBe('voice-2')
+    return '独立'
+  })
+  await expect(recording.finish()).resolves.toBe('独立')
+})
+
+it('never invokes transcription for an empty turn', async () => {
+  const { start, track, close } = hardware()
+  const recording = await start()
+  await expect(recording.finish()).rejects.toBe('empty')
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(['begin_voice', 'arm_voice', 'cancel_voice'])
+})
+
+it('releases all resources if the worklet port fails', async () => {
+  const { start, port, process, track, close, interrupt } = hardware()
+  const recording = await start()
+  port.postMessage = () => { throw new Error() }
+  process(new Float32Array(1024))
+  await expect(recording.finish()).rejects.toBe('cancelled')
+  expect(interrupt).toHaveBeenCalledExactlyOnceWith('capture')
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(['begin_voice', 'arm_voice', 'cancel_voice'])
 })

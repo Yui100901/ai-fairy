@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from './pngFixture'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Fairy } from './Fairy'
@@ -66,8 +67,8 @@ it('retires both players after hiding and keeps the 2D idle path offline through
       resolvedAction: 'idle', regions: [], candidates: [{ kind: packId, assetId: 0,
         frameCount: 2, perStrip: 2, fps: 12, hasAudio: true }],
     }
-    if (cmd === 'read_pack_strip') return { frames: 2, png: btoa('strip') }
-    if (cmd === 'read_pack_still') return btoa('still')
+    if (cmd === 'read_pack_strip') return testPng('strip', 2)
+    if (cmd === 'read_pack_still') return testPng('still')
     throw new Error('unexpected command')
   })
 

@@ -5,7 +5,8 @@ mod sample;
 mod tests;
 
 use platform::Volume;
-use sample::{Baseline, Kind, Metric, Raw, Reading, Status};
+use sample::{Baseline, Kind, Raw, Status};
+pub(crate) use sample::{Metric, Reading};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -37,6 +38,13 @@ pub(crate) struct Permissions {
 }
 
 impl Permissions {
+    pub(crate) fn permits(&self, metric: Metric, scope: &str) -> bool {
+        self.allows(metric.kind())
+            && match metric.kind() {
+                Kind::Disk => self.volume.as_deref() == Some(scope),
+                _ => scope == "machine",
+            }
+    }
     fn allows(&self, kind: Kind) -> bool {
         match kind {
             Kind::Cpu => self.cpu,
@@ -88,6 +96,7 @@ type Emit = Box<dyn Fn(Vec<Reading>) -> bool + Send + Sync>;
 struct Consumer {
     owner: String,
     requested: BTreeSet<Metric>,
+    scopes: Option<BTreeSet<(Metric, String)>>,
     emit: Arc<dyn Fn(Vec<Reading>) -> bool + Send + Sync>,
 }
 
@@ -125,7 +134,18 @@ impl StateBook {
     fn demand(&self) -> BTreeSet<Kind> {
         self.clients
             .values()
-            .flat_map(|c| c.requested.iter().map(|m| m.kind()))
+            .flat_map(|c| {
+                c.requested
+                    .iter()
+                    .filter(move |m| {
+                        c.scopes.as_ref().is_none_or(|scopes| {
+                            scopes.iter().any(|(metric, scope)| {
+                                metric == *m && self.grants.permits(*metric, scope)
+                            })
+                        })
+                    })
+                    .map(|m| m.kind())
+            })
             .filter(|kind| self.grants.allows(*kind))
             .collect()
     }
@@ -267,7 +287,38 @@ impl Hub {
         self.flush();
     }
 
+    pub(crate) fn grants(&self) -> Permissions {
+        self.book().grants.clone()
+    }
+    pub(crate) fn watch_rules(
+        &self,
+        scopes: BTreeSet<(Metric, String)>,
+        emit: Emit,
+    ) -> Result<u32, String> {
+        let metrics = scopes
+            .iter()
+            .map(|(metric, _)| *metric)
+            .collect::<BTreeSet<_>>();
+        self.register(
+            "native-alerts".into(),
+            metrics.into_iter().collect(),
+            Some(scopes),
+            emit,
+        )
+    }
+    pub(crate) fn stop_rules(&self, watch_id: u32) {
+        self.remove("native-alerts", Some(watch_id))
+    }
     fn subscribe(&self, owner: String, metrics: Vec<Metric>, emit: Emit) -> Result<u32, String> {
+        self.register(owner, metrics, None, emit)
+    }
+    fn register(
+        &self,
+        owner: String,
+        metrics: Vec<Metric>,
+        scopes: Option<BTreeSet<(Metric, String)>>,
+        emit: Emit,
+    ) -> Result<u32, String> {
         let mut book = self.book();
         if book.closed
             || book.clients.len() >= 256
@@ -288,6 +339,7 @@ impl Hub {
             id,
             Consumer {
                 owner,
+                scopes,
                 requested: metrics.into_iter().collect(),
                 emit: Arc::from(emit),
             },

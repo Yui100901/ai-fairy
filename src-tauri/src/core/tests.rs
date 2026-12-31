@@ -38,7 +38,7 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
         0,
         json!({
             "name": " 雪球 ", "appearance":"antigravity", "voice":" 柔和 ",
-            "alerts":false, "mode":"resident", "scale":1.25
+            "networkStrip":"hover", "alerts":false, "mode":"resident", "scale":1.25
         }),
     )
     .unwrap();
@@ -54,6 +54,21 @@ fn a05_same_appearance_but_independent_identity_position_and_settings() {
     drop(store);
     let reopened = Profiles::open(dir.path().into());
     assert_eq!(reopened.store().unwrap().snapshot, b);
+    assert_eq!(
+        reopened.visual(id).unwrap().network_strip,
+        NetworkStrip::Hover
+    );
+    assert_eq!(
+        reopened.visual(other).unwrap().network_strip,
+        NetworkStrip::Off
+    );
+    assert!(change(
+        &mut reopened.store().unwrap(),
+        id,
+        1,
+        json!({"networkStrip":"grant"})
+    )
+    .is_err());
     assert_eq!(reopened.position("codex"), Some(location()));
     assert_eq!(reopened.position("antigravity"), None);
     assert_eq!(reopened.group_scales("codex"), [1.25]);
@@ -110,6 +125,7 @@ fn visual_projection_exposes_runtime_and_shortcuts_but_no_account_data() {
         serde_json::to_value(visual).unwrap(),
         json!({
             "name":"星星", "id":"antigravity", "appearance":"antigravity",
+            "networkStrip":"off",
             "scale":1.0,"app":"antigravity","revision":0,"packId":null,
             "group":{"mode":"sync","copies":[]},
             "runtime":"antigravity","shortcuts":["ball","snack","sleep"]
@@ -323,6 +339,25 @@ fn future_schema_or_unreadable_path_is_never_overwritten() {
 }
 
 #[test]
+fn failed_position_write_keeps_both_the_loaded_and_on_disk_position() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    profiles.save_position("codex", Some(location())).unwrap();
+    let file = dir.path().join("profiles.json");
+    let original = fs::read(&file).unwrap();
+    fs::create_dir(dir.path().join("profiles.backup.json")).unwrap();
+    let new = Position {
+        x: 815.0 / 1.5,
+        y: 160.0 / 1.5,
+        ..location()
+    };
+    let error = profiles.save_position("codex", Some(new)).unwrap_err();
+    assert_ne!(error, READBACK_ERROR);
+    assert_eq!(profiles.position("codex"), Some(location()));
+    assert_eq!(fs::read(file).unwrap(), original);
+}
+
+#[test]
 fn interrupted_writes_and_concurrent_writers_keep_last_good_data() {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -482,8 +517,8 @@ fn a05_two_positions_survive_reopen_and_explicit_backup_recovery() {
     }
     let right = Position {
         monitor: "primary".into(),
-        x: 852.5,
-        y: 330.0,
+        x: 815.0 / 1.5,
+        y: 160.0 / 1.5,
     };
     profiles.save_position("codex", Some(location())).unwrap();
     profiles

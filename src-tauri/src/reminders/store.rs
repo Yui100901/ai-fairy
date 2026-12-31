@@ -1,4 +1,4 @@
-//! Only fixed Codex window identifiers, an opaque account reference and numbers
+//! Only approved settings, alert receipts and fixed Codex history
 //! may survive a restart. History is never used for a reminder.
 use super::{
     ledger::Ledger,
@@ -68,6 +68,8 @@ pub(super) struct Store {
     version: u8,
     pub rules: Rules,
     pub ledger: Ledger,
+    #[serde(default)]
+    pub monitors: super::monitor::Book,
     recent: Option<History>,
 }
 impl Store {
@@ -87,6 +89,7 @@ impl Store {
                     version: 1,
                     rules,
                     ledger: Ledger::default(),
+                    monitors: Default::default(),
                     recent: None,
                 };
                 first.write(path)?;
@@ -101,13 +104,17 @@ impl Store {
             }
             _ => return Err(()),
         };
-        if store.version != 1 || !store.rules.valid() || !store.ledger.valid() {
+        if store.version != 1
+            || !store.rules.valid()
+            || !store.ledger.valid()
+            || !store.monitors.valid()
+        {
             return Err(());
         }
         Ok(store)
     }
     fn write(&self, path: &Path) -> Result<(), ()> {
-        if !self.rules.valid() || !self.ledger.valid() {
+        if !self.rules.valid() || !self.ledger.valid() || !self.monitors.valid() {
             return Err(());
         }
         let data = serde_json::to_vec(self).map_err(|_| ())?;
