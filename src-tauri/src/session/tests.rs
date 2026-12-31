@@ -433,3 +433,49 @@ fn address_and_draft_reservations_cannot_send_and_reset_invalidates_old_micropho
     sessions.reset(&live.target);
     assert!(!sessions.accepts_recording(&live.target));
 }
+
+#[test]
+fn phase_evidence_follows_the_active_lease_and_only_its_actual_outcome() {
+    let sessions = Sessions::default();
+    let first = request("private-turn-a");
+    let (mut turn, _) = sessions.reserve(&first).unwrap();
+    let claim = |proof: &str, kind: &str| {
+        sessions
+            .claim_chat_phase("codex", kind, proof)
+            .map(|(_, id)| id)
+    };
+    let a = first.request_id.as_str();
+    assert!(claim("other", "chat.thinking").is_none());
+    assert!(claim(a, "chat.replied").is_none());
+    assert!(sessions
+        .claim_chat_phase("dsh", "chat.thinking", a)
+        .is_none());
+    assert_eq!(claim(a, "chat.thinking").as_deref(), Some("chat-1-1"));
+    for _ in 0..20 {
+        assert!(claim(a, "chat.thinking").is_none())
+    }
+    turn.finish("question".into(), "answer".into()).unwrap();
+    assert!(claim(a, "chat.failed").is_none());
+    assert_eq!(claim(a, "chat.replied").as_deref(), Some("chat-1-2"));
+    assert!(claim(a, "chat.ended").is_none());
+    assert!(claim(a, "chat.speaking").is_some());
+    assert!(claim(a, "chat.ended").is_some());
+    assert!(claim(a, "chat.speaking").is_none());
+
+    let second = request("private-turn-b");
+    let (b, _) = sessions.reserve(&second).unwrap();
+    sessions.cancel(&second);
+    drop(b);
+    assert!(claim(a, "chat.ended").is_none());
+    assert!(claim(&second.request_id, "chat.replied").is_none());
+    assert!(claim(&second.request_id, "chat.failed").is_none());
+    assert!(claim(&second.request_id, "chat.ended").is_some());
+    assert!(claim(&second.request_id, "chat.ended").is_none());
+
+    let third = request("private-turn-c");
+    drop(sessions.reserve(&third).unwrap());
+    assert!(claim(&third.request_id, "chat.replied").is_none());
+    assert!(claim(&third.request_id, "chat.failed").is_some());
+    sessions.invalidate("codex");
+    assert!(claim(&third.request_id, "chat.ended").is_none());
+}
