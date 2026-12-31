@@ -46,3 +46,13 @@ test('the comfort example grants two separate synthetic roles and preserves revo
   expect(copy.initial.B?.comfort).toBeUndefined()
   expect(copy.initial.C?.comfort).toBe(true)
 })
+
+test('per-role capabilities only narrow the portable built-in catalog',()=>{
+  const input=scenario('ball')
+  input.initial={A:{actions:[]},B:{actions:['core:thinking']}}
+  expect(parseScenario(exportScenario(input))).toEqual(input)
+  for(const actions of [['core:unknown'],['core:idle','core:idle'],['duet:give'],['private:local']]){
+    input.initial.A={actions}
+    expect(()=>exportScenario(input)).toThrow('无效模拟动作')
+  }
+})

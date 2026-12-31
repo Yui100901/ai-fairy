@@ -8,6 +8,9 @@ import type { TrialResult, Readout } from './runTrial'
 
 // A portable replay accepts only anonymous roles, enum events, and synthetic
 // initial values. Version 2 records the move to the Rust engine.
+export const simulatedActions = builtinLibrary.atoms.filter(atom =>
+  atom.id.startsWith('core:') && atom.entries.includes('rule') &&
+  (atom.requiredSlots ?? 1)===1 && (atom.capabilities ?? []).every(c=>c==='body'))
 export const actors = ['A','B','C'] as const
 export type Actor = typeof actors[number]
 export const outcomes = ['complete','missing','busy','refuse','interrupt','work-takeover'] as const
@@ -22,6 +25,7 @@ export interface Step {
   targeted?: boolean
 }
 export type ActorInput = {
+  actions?: string[]
   comfort?: boolean
   courage?: number
   sensitivity?: number
@@ -151,6 +155,12 @@ export function parseScenario(raw:string): Scenario {
     const row=input.initial[key]
     if(!row) continue
     const current:ActorInput={}
+    if(row.actions!==undefined){
+      const ids=row.actions
+      if(!Array.isArray(ids)||ids.length>simulatedActions.length||new Set(ids).size!==ids.length||
+        ids.some(id=>!simulatedActions.some(action=>action.id===id))) throw Error('无效模拟动作')
+      current.actions=[...ids]
+    }
     if(row.comfort!==undefined){
       if(typeof row.comfort!=='boolean') throw Error('无效原地安慰许可')
       current.comfort=row.comfort

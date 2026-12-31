@@ -205,7 +205,7 @@ fn slow_warmup_matches_native_host_and_cursor_seeks() {
             &format!("trial-{i}"),
             now,
         );
-        let mut context = options(None);
+        let mut context = options(None, None);
         context["seedRandom"] = json!(super::super::state::trial_draw(
             42,
             (i as u64).saturating_sub(2)
@@ -700,4 +700,27 @@ fn need_readings_match_in_single_step_and_timeline_results() {
     assert_eq!(rest(1)["edge"], "exit");
     assert_eq!(rest(1)["threshold"], 32.);
     assert!(rest(1)["etaMs"].is_null());
+}
+
+#[test]
+fn role_capabilities_are_validated_and_shared_by_steps_and_samples() {
+    let mut second = step("pet.idle", 0);
+    second["who"] = json!("B");
+    let mut input = request(vec![step("pet.idle", 0), second]);
+    input["script"]["initial"] = json!({"A":{"actions":[]},"B":{"actions":["core:thinking"]}});
+    let pages = checked_pages(input.clone(), [1, 2]);
+    assert_eq!(pages[1]["left"]["frame"]["status"], "empty");
+    let candidates = &pages[2]["left"]["frame"]["detail"]["decision"]["candidates"];
+    assert_eq!(candidates.as_array().unwrap().len(), 1);
+    input["batch"] = json!({"actor":"A","total":100,"continuous":false});
+    let result = play(&input);
+    assert_eq!(result["stats"]["counts"]["eligible"], 0);
+    for actions in [
+        json!(["core:unknown"]),
+        json!(["duet:give"]),
+        json!(["core:idle", "core:idle"]),
+    ] {
+        input["script"]["initial"]["A"]["actions"] = actions;
+        assert!(run(input.clone(), || false).is_err());
+    }
 }

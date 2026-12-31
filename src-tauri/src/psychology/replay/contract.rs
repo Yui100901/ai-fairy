@@ -34,6 +34,7 @@ pub(super) enum Outcome {
 #[serde(deny_unknown_fields)]
 pub(super) struct Start {
     pub(super) comfort: Option<bool>,
+    pub(super) actions: Option<Vec<String>>,
     pub(super) courage: Option<u8>,
     pub(super) sensitivity: Option<u8>,
     pub(super) friendliness: Option<u8>,
@@ -168,6 +169,12 @@ impl Request {
                 15.,
             )
             || s.initial.values().any(|v| {
+                if v.actions
+                    .as_ref()
+                    .is_some_and(|ids| !super::valid_actions(ids))
+                {
+                    return true;
+                }
                 [
                     v.courage,
                     v.sensitivity,

@@ -55,7 +55,7 @@ function NativeTrial({config,copy,snapshot}: {config: PsychologyModule; copy?: N
   }
   const base = state ?? copy
   return <section aria-label="单步试算">
-    <p>此处只使用模拟事件和假设的素材状态。更改不会影响桌面、伙伴、语音或正式冷却。</p>
+    <p>单宠试算只使用内置身体动作，不检测自制资源或真实设备。更改不会影响桌面、伙伴、语音或正式冷却。</p>
     <fieldset disabled={pending} className="mind-controls">
       <label>模拟事件<select value={kind} onChange={e => choose(e.target.value as Step['kind'])}>
         {simulationKinds.map(key => <option value={key} key={key}>{simulationEvents[key]}</option>)}
@@ -69,7 +69,7 @@ function NativeTrial({config,copy,snapshot}: {config: PsychologyModule; copy?: N
       <NumberField label="推进时间（毫秒）"  value={wait} max={86400000} set={setWait}/>
       <NumberField label="随机种子" value={seed} max={2147483647} set={n => {setSeed(n); reset()}}/>
       <label>执行条件<select value={mode} onChange={e => setMode(e.target.value)}>
-        <option value="ready">假设素材齐全</option>
+        <option value="ready">内置单宠动作可用</option>
         <option value="missing">缺少素材</option>
         <option value="busy">正在忙碌</option>
       </select></label>
