@@ -150,8 +150,16 @@
     ],
     "output": "复核后原子发布成功，目标存在时报错"
   },
+  "metric_devices": {
+    "bounds": "小屋按需列出每项至多 64 个设备，与卷枚举和授权复核共用单并发",
+    "caller": "小屋",
+    "cancel": "1.5 秒超时，系统调用返回前保留许可",
+    "client": "src/metrics/client.ts",
+    "input": [],
+    "output": "各指标可用性、不透明设备标识、槽位标签和受限原因"
+  },
   "metric_permissions": {
-    "bounds": "单个快照，至多一卷",
+    "bounds": "单个快照，至多一卷及各扩展指标一个设备",
     "caller": "小屋",
     "cancel": "收起后丢弃回包",
     "client": "src/metrics/client.ts",
@@ -420,9 +428,9 @@
     "output": "有序字符串数组通道，动作帧逐个解析。结束返回批次数 batches 和可空的 fault"
   },
   "set_metric_permissions": {
-    "bounds": "校验上次修订，单个写者，不排队",
+    "bounds": "新增或更换扩展授权共用单个枚举许可，写锁内复核修订，单写者不排队",
     "caller": "小屋",
-    "cancel": "受理后原子提交，旧修订重读",
+    "cancel": "枚举 1.5 秒超时，丢弃迟到结果，撤权跳过枚举。复核后原子提交，旧修订重读",
     "client": "src/metrics/client.ts",
     "input": [
       "permissions"
@@ -486,9 +494,9 @@
     "output": "无"
   },
   "watch_metrics": {
-    "bounds": "每次 1–6 项，每窗 64 订阅，总计 256。每来源单并发",
+    "bounds": "每次 1–9 项，每窗 64 订阅，总计 256。每来源单并发",
     "caller": "小屋或已注册精灵，精灵仅能订阅获准网速",
-    "cancel": "取消订阅、撤权、换卷、窗口销毁或退出丢弃旧结果",
+    "cancel": "取消订阅、撤权、换卷或换设备、窗口销毁或退出丢弃旧结果",
     "client": "src/metrics/client.ts",
     "input": [
       "metrics",

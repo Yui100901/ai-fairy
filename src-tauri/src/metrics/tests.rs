@@ -339,3 +339,77 @@ async fn channel_delivery_releases_book_and_retires_failed_sinks() {
     let book = hub.book();
     assert!(book.clients.is_empty() && book.dirty.is_empty() && !book.draining);
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn extensions_share_one_reader_per_counter_and_device_failures_do_not_stop_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::open(dir.path().into());
+    let probes = Arc::new(AtomicUsize::new(0));
+    let calls = probes.clone();
+    hub.probe = Arc::new(move |kind, _| match kind {
+        Kind::Memory => Ok(Raw::Capacity {
+            available: 20,
+            total: 100,
+        }),
+        Kind::Gpu => {
+            calls.fetch_add(1, SeqCst);
+            Err(Status::Denied)
+        }
+        Kind::Vram => Ok(Raw::Vram {
+            used: 80,
+            total: 100,
+        }),
+        _ => panic!("unexpected probe"),
+    });
+    let grants = Permissions {
+        memory: true,
+        gpu: Some("a".repeat(64)),
+        vram: Some("b".repeat(64)),
+        ..Default::default()
+    };
+    hub.apply(grants.clone());
+    let (_, memory) = capture(&hub, "main", vec![Metric::Memory]);
+    until(|| memory.lock().unwrap().iter().any(|v| v.value == Some(80.))).await;
+    assert_eq!(probes.load(SeqCst), 0);
+    let (_, gpu) = capture(&hub, "main", vec![Metric::Gpu, Metric::Vram]);
+    let (_, again) = capture(&hub, "main", vec![Metric::Gpu]);
+    until(|| {
+        gpu.lock().unwrap().iter().any(|v| v.used_bytes == Some(80))
+            && again
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|v| v.status == Status::Denied)
+    })
+    .await;
+    assert_eq!(probes.load(SeqCst), 1);
+    let values = gpu.lock().unwrap().clone();
+    assert!(values
+        .iter()
+        .any(|v| v.total_bytes == Some(100) && v.value == Some(80.)));
+    assert!(values
+        .iter()
+        .filter(|v| v.metric == Metric::Gpu)
+        .all(|v| v.value.is_none()));
+    advance(Duration::from_secs(5)).await;
+    until(|| memory.lock().unwrap().len() >= 3).await;
+    assert_eq!(probes.load(SeqCst), 1);
+    hub.apply(Permissions {
+        gpu: None,
+        vram: None,
+        ..grants
+    });
+    assert_eq!(
+        hub.book().runners.keys().copied().collect::<Vec<_>>(),
+        [Kind::Memory]
+    );
+    assert_eq!(
+        again.lock().unwrap().last().unwrap().status,
+        Status::Disabled
+    );
+    advance(Duration::from_secs(65)).await;
+    yield_now().await;
+    assert_eq!(probes.load(SeqCst), 1);
+    hub.shutdown();
+}

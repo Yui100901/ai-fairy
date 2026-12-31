@@ -117,6 +117,7 @@ fn main() {
             metrics::metric_permissions,
             metrics::set_metric_permissions,
             metrics::metric_volumes,
+            metrics::metric_devices,
             metrics::watch_metrics,
             metrics::unwatch_metrics,
             follow::get_follow_state,

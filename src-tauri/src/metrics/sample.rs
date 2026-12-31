@@ -12,6 +12,9 @@ pub(crate) enum Metric {
     DiskFree,
     Download,
     Upload,
+    Gpu,
+    Vram,
+    DiskBusy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +23,9 @@ pub(super) enum Kind {
     Memory,
     Disk,
     Network,
+    Gpu,
+    Vram,
+    DiskBusy,
 }
 
 impl Kind {
@@ -27,6 +33,7 @@ impl Kind {
         match self {
             Self::Network => 1_000,
             Self::Cpu | Self::Memory => 3_000,
+            Self::Gpu | Self::Vram | Self::DiskBusy => 5_000,
             Self::Disk => 30_000,
         }
     }
@@ -39,6 +46,9 @@ impl Metric {
             Self::Memory => Kind::Memory,
             Self::DiskUsed | Self::DiskFree => Kind::Disk,
             Self::Download | Self::Upload => Kind::Network,
+            Self::Gpu => Kind::Gpu,
+            Self::Vram => Kind::Vram,
+            Self::DiskBusy => Kind::DiskBusy,
         }
     }
     fn unit(self) -> &'static str {
@@ -63,7 +73,7 @@ pub(super) enum Status {
     Timeout,
 }
 impl Status {
-    fn reason(self) -> Option<&'static str> {
+    pub(super) fn reason(self) -> Option<&'static str> {
         Some(match self {
             Self::Ready => return None,
             Self::Warming => "正在建立采样基线",
@@ -92,7 +102,7 @@ impl From<std::io::Error> for Status {
 pub(crate) struct Reading {
     pub(crate) metric: Metric,
     pub(crate) scope: String,
-    unit: &'static str,
+    pub(super) unit: &'static str,
     pub(crate) sampled_at: u64,
     pub(crate) expires_at: u64,
     pub(super) status: Status,
@@ -100,6 +110,10 @@ pub(crate) struct Reading {
     pub(crate) reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) used_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) total_bytes: Option<u64>,
 }
 
 pub(super) type Values = Result<(f64, f64), Status>;
@@ -136,10 +150,10 @@ impl Reading {
             ),
             Err(status) => (status, None),
         };
-        let scope = if metric.kind() == Kind::Disk {
-            volume.unwrap_or("volume")
-        } else {
-            "machine"
+        let scope = match metric.kind() {
+            Kind::Disk => volume.unwrap_or("volume"),
+            Kind::Gpu | Kind::Vram | Kind::DiskBusy => volume.unwrap_or("device"),
+            _ => "machine",
         };
         Self {
             metric,
@@ -149,6 +163,8 @@ impl Reading {
             expires_at: sampled_at.saturating_add(3 * metric.kind().interval()),
             status,
             reason: status.reason(),
+            used_bytes: None,
+            total_bytes: None,
             value,
         }
     }
@@ -162,10 +178,25 @@ pub(super) type Counters = BTreeMap<u64, (u64, u64)>;
 
 #[derive(Debug)]
 pub(super) enum Raw {
-    Cpu { busy: u64, total: u64 },
+    Cpu {
+        busy: u64,
+        total: u64,
+    },
     Network(Counters),
+    #[cfg(target_os = "linux")]
+    Gpu(u64),
+    #[cfg(target_os = "linux")]
+    Vram {
+        used: u64,
+        total: u64,
+    },
+    #[cfg(target_os = "linux")]
+    DiskBusy(u64),
     // Physical memory and user-available capacity are instantaneous.
-    Capacity { available: u64, total: u64 },
+    Capacity {
+        available: u64,
+        total: u64,
+    },
 }
 
 #[derive(Default)]
@@ -190,6 +221,24 @@ impl Baseline {
                     (total - available) as f64 * 100. / total as f64,
                     available as f64,
                 ));
+            }
+            #[cfg(target_os = "linux")]
+            Raw::Gpu(busy) => {
+                return if busy <= 100 {
+                    Ok((busy as f64, 0.))
+                } else {
+                    Err(Status::Missing)
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Raw::Vram { used, total } => {
+                if total == 0 {
+                    return Err(Status::Unsupported);
+                }
+                if used > total || total > 1 << 53 {
+                    return Err(Status::Missing);
+                }
+                return Ok((used as f64 * 100. / total as f64, 0.));
             }
             Raw::Network(ref counters) if counters.is_empty() => return Err(Status::Offline),
             _ => (),
@@ -220,6 +269,16 @@ impl Baseline {
                     return Err(Status::Warming);
                 }
                 Ok((active as f64 * 100. / ticks as f64, 0.))
+            }
+            #[cfg(target_os = "linux")]
+            (Raw::DiskBusy(now), Raw::DiskBusy(old)) => {
+                let busy = now.checked_sub(old).ok_or(Status::Warming)?;
+                // Kernel accounting rounds to ticks. Larger discrepancies
+                // indicate an invalid interval rather than sustained activity.
+                if busy > elapsed + 50 {
+                    return Err(Status::Warming);
+                }
+                Ok((busy.min(elapsed) as f64 * 100. / elapsed as f64, 0.))
             }
             (Raw::Network(now), Raw::Network(old)) if now.keys().eq(old.keys()) => {
                 let mut rx = 0u64;
