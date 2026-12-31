@@ -38,7 +38,9 @@ function painter(ctx: RenderContext, plan: Plan) {
   const edge = Math.max(1, Math.round(size * dpr))
   const layers = validLayers(plan.layers) ? plan.layers : undefined
   const zones = validHotspots(plan.hotspots) ? plan.hotspots : []
-  const action = plan.resolvedAction.includes(':') ? plan.resolvedAction :
+  // Legacy model fallback plans have no action identity. They can paint
+  // the original flat media but may not claim a pose-specific hit.
+  const action = !plan.resolvedAction ? undefined : plan.resolvedAction.includes(':') ? plan.resolvedAction :
     plan.resolvedAction.startsWith('duet-') ? plan.resolvedAction.replace('-', ':') : 'core:' + plan.resolvedAction
   return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: Still, absolute = frame) => {
     ctx.publish(() => {
@@ -49,7 +51,7 @@ function painter(ctx: RenderContext, plan: Plan) {
       // Posters, returned idle and alternate poses must not inherit a requested prop.
       const original = !!selected && !fallback?.selected && !fallback?.placeholder && !fallback?.reason &&
         selected.kind !== 'video' && (!fallback || selected.kind === 'still' || selected.frameCount === 1)
-      if (original && zones.length && !plan.reason && (request ? request === action :
+      if (original && action && zones.length && !plan.reason && (request ? request === action :
         ctx.duet ? ctx.duet === plan.resolvedAction : ctx.action === plan.resolvedAction)) {
         const rect = output.rect
         output.hotspotAt = (u, v) => hotspotAt(zones, (u - rect.x) / rect.width, (v - rect.y) / rect.height, action, absolute)
@@ -61,6 +63,8 @@ function painter(ctx: RenderContext, plan: Plan) {
           reason: fallback?.reason ?? plan.reason }
         if (original && selected && absolute === (selected.cut?.lastFrame ?? selected.frameCount - 1))
           output.interaction.final = true
+        else if (request.startsWith('interaction:sleep-') && original && selected?.kind === 'strip')
+          output.interaction.final = false
         if (!fallback && selected?.cut?.markers.length) output.interaction.markers = selected.cut.markers
       }
       const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction.replace(':', '-'))
