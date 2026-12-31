@@ -9,6 +9,8 @@ import { InstalledFrames } from './InstalledFrames'
 import { adoptVision, type InstalledFrame } from './installedVision'
 import { PartRehearsal } from './PartRehearsal'
 import { PartRules } from './PartRules'
+import { SavePartWork } from './PartWork'
+import { ReusePartRules } from './ReusePartRules'
 import { partCatalog, type Choice } from './partRuleOptions'
 import './partStudio.css'
 
@@ -17,6 +19,8 @@ export interface PartStudioProps {
   pack: Pack
   chat: Snapshot['chat']
   lines?: readonly Choice[]
+  edit?: (change: import('../model').StudioEdit) => Promise<Snapshot>
+  packNames?: ReadonlyMap<string, string>
   disabled?: boolean
   onDirty?: (dirty: boolean) => void
   onSave: (design: PartDesign | null) => Promise<void>
@@ -28,7 +32,7 @@ export function PartStudio(props: PartStudioProps) {
   return <Editor key={JSON.stringify([pet.id, pet.revision, pack.packId])} {...props} />
 }
 
-function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudioProps) {
+function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packNames }: PartStudioProps) {
   const { packId, model } = pack
   const [saved, remember] = useState(() => sheet(pack, pet.partDesigns?.[packId] ?? null))
   const [history, change] = useReducer(changeSheet, { past: [], present: saved, future: [], version: 0 })
@@ -37,6 +41,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudi
   const [saving, wait] = useState(false)
   const active = useRef(false)
   const [pendingRule, setRule] = useState(false)
+  const [pendingReuse, setReuse] = useState(false)
   const [pendingZone, setZone] = useState(false)
   const [frames, capture] = useState<InstalledFrame[]>([])
   const [session, setSession] = useState<SpatialVision>()
@@ -47,7 +52,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudi
   const [dimension, view] = useState<'2d' | '3d'>(() =>
     model && (!hasFlat || pet.modelSettings?.mode === '3d') ? '3d' : '2d')
   const locked = saving || !!disabled
-  const pending = pendingRule || pendingZone
+  const pending = pendingRule || pendingZone || pendingReuse
   const dirty = present.design !== saved.design || pending
   const problemDraft = draftError(present)
   const parts = useMemo(() => partCatalog(pack.interactions ?? {}, design?.interactions ?? {}), [pack, design])
@@ -116,7 +121,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudi
         <button type="button" className="part-save" disabled={locked || pending || !dirty || !!problemDraft}
           onClick={() => void save()}>{saving ? '正在保存…' : '保存部位互动'}</button>
       </div>
-      {pending && <span role="status">请先应用或放弃正在编辑的{pendingRule ? '规则或部位' : '三维绑定'}。</span>}
+      {pending && <span role="status">请先应用或放弃正在编辑的{pendingZone ? '三维绑定' : '规则或部位'}。</span>}
       {notice && <span role="status">{notice}</span>}
       {(problemDraft || problem) && <span role="alert">{problemDraft || problem}</span>}
     </div>
@@ -130,7 +135,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudi
           view(mode)
         }}>{mode === '2d' ? '二维热区' : '三维骨骼'}</button>)}
     </div>}
-    <fieldset className="part-board" disabled={locked || pendingRule}>
+    <fieldset className="part-board" disabled={locked || pendingRule || pendingReuse}>
       <legend>{dimension === '2d' ? '二维热区' : '三维骨骼与网格'}</legend>
       {dimension === '2d' ?
         <InstalledFrames {...flat} pack={pack} petId={pet.id} revision={pet.revision}
@@ -138,7 +143,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudi
           onChange={(zones, parts, notes) => apply(updateFlat(present, packId, { zones, parts, notes }))} />
         : model && <SpatialEditor model={model} packId={packId} revision={String(pet.revision)}
           visionOwner={pet.id} visionRevision={version} onVisionChange={setSession} zones={spatial}
-          partOptions={options} reservedIds={flat.zones.map(z => z.id)} disabled={locked || pendingRule}
+          partOptions={options} reservedIds={flat.zones.map(z => z.id)} disabled={locked || pendingRule || pendingReuse}
           onPendingChange={setZone} onHit={z => select(z?.id)}
           onChange={zones => apply(updateSpatial(present, packId, zones))}
           annotations={{
@@ -154,8 +159,13 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudi
         partName={id => parts.get(id)?.name} onApply={accept} />
       : session && <PartVision {...session} pet={pet} chat={chat} partName={id => parts.get(id)?.name} />)}
     <PartRules value={design?.interactions ?? {}} author={pack.interactions}
-      disabled={locked || pendingZone || !!problemDraft} onPendingChange={setRule}
+      disabled={locked || pendingZone || pendingReuse || !!problemDraft} onPendingChange={setRule}
       onChange={table => apply(updateTable(present, packId, table))}
       actions={actions} lines={lines} partIds={marked} />
+    <ReusePartRules pet={pet} pack={pack} value={design?.interactions ?? {}} packNames={packNames}
+      actions={actions} lines={lines} partIds={marked} onPendingChange={setReuse}
+      disabled={locked || pendingRule || pendingZone || !!problemDraft}
+      onChange={table => apply(updateTable(present, packId, table), '已把本组规则加入草稿，确认后请保存。')} />
+    {edit && <SavePartWork pet={pet} edit={edit} disabled={dirty || locked} />}
   </section>
 }

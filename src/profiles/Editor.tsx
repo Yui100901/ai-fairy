@@ -58,11 +58,12 @@ interface EditorProps {
   studio?: PetStudio
   addressPrefs?: AddressPreferences
   onSave: (pet: Profile, changes: Patch) => Promise<void>
+  onOpenParts?: () => void
   onClose: () => void
 }
 
 export function Editor({ original, modelSettings, persistent, workTarget, routing, quota, walletEpoch,
-  studio, addressPrefs, onSave, onClose, reminders, reminderFocus,
+  studio, addressPrefs, onSave, onClose, onOpenParts, reminders, reminderFocus,
   tts, ttsApi, speech, group, canScaleGroups, initialPage = 'basic', life, actionJump, requested }: EditorProps) {
   const prefix = useId() + '-'
   const [page, select] = useState<Page>(initialPage === 'work' || initialPage === 'actions' || initialPage === 'notices' ? 'interaction' : initialPage)
@@ -80,6 +81,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const grouped = !!group?.copies.length
   const [size, resize] = useState<SizeChoice>({ target: 0 })
   const ref = useRef<HTMLDialogElement>(null)
+  const saveFirst = useRef<HTMLDialogElement>(null)
   const voices = useLocalVoices(!tts && active === 'voice')
   const [lifePending, setLifePending] = useState<LifePage>()
   const [memoryDirty, setMemoryDirty] = useState(false)
@@ -162,8 +164,9 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
     else if (switching) setResetDisplay(!!draft.modelSettings)
     setDraft(prev => ({ ...prev, ...(switching && { modelSettings: undefined }), ...patch }))
   }
-  const submit = async () => {
-    if (busy || blocked) return
+  const submit = async (destination: 'close' | 'parts' | 'saveParts' = 'close') => {
+    if (busy) return
+    if (blocked) return revealBlocked()
     const patch: Patch = {}
     const aliases = [...new Set(aliasList.split(/[,，、]/).map(a => a.trim()).filter(Boolean))]
     const aliasesEdited = aliasList !== initialAliases
@@ -212,14 +215,20 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
       draft.shortcuts.some((id, index) => id !== previousShortcuts[index]))) {
       patch.shortcuts = draft.shortcuts
     }
+    const routeChanged = routing && source !== (routing.pref.selected[original.id] ?? '')
+    if (destination === 'parts' && (Object.keys(patch).length || (aliasesEdited && legacy) || routeChanged)) {
+      saveFirst.current?.showModal()
+      return
+    }
     setBusy(true)
     setMessage('')
     try {
       if (Object.keys(patch).length) await onSave(base, patch)
       // Commit WebView-only choices after the native profile accepted all its changes.
       if (aliasesEdited && legacy) addressPrefs?.clearLegacy(original.id)
-      if (routing && source !== (routing.pref.selected[original.id] ?? '')) routing.select(original.id, source)
-      onClose()
+      if (routeChanged) routing.select(original.id, source)
+      if (destination !== 'close' && onOpenParts) onOpenParts()
+      else onClose()
     } catch (reason) {
       setMessage(typeof reason === 'string' ? reason : '未保存。请关闭后重新打开设置，检查是否有更新或写入错误。')
       setBusy(false)
@@ -346,6 +355,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           </>)}
 
           {panel('interaction', <InteractionSettings prefix={interactionPrefix} page={interaction} select={selectInteraction}
+            openParts={onOpenParts && (() => void submit('parts'))}
             visible={active === 'interaction'} pet={current} draft={draft} group={grouped}
             roster={modelSettings?.snapshot.pets ?? [current]} studio={studio} change={change}
             onPsychologyDirty={setPsychologyDraft} reveal={reveal} life={life} onPending={setLifePending} onBusy={lock}
@@ -391,6 +401,16 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           </div>
         </footer>
       </form>
+      {onOpenParts && <dialog className="fs-question" ref={saveFirst} aria-labelledby={prefix + 'parts'}
+        onCancel={event => event.stopPropagation()}>
+        <p id={prefix + 'parts'}>精灵设置有未保存的修改。保存后将打开当前精灵所穿形象的部位互动。</p>
+        <div className="fs-row">
+          <button type="button" onClick={() => saveFirst.current?.close()}>取消</button>
+          <button type="button" disabled={busy} onClick={() => { saveFirst.current?.close(); void submit('saveParts') }}>
+            保存并打开部位互动
+          </button>
+        </div>
+      </dialog>}
     </dialog>
   )
 }

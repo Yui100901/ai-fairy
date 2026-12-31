@@ -16,11 +16,17 @@ function failure(error: unknown) {
     ? error : '本机好感度记录暂不可用，其他互动不受影响。'
 }
 
-export function AffinitySettings({ pet }: { pet: Profile }) {
-  return isTauri() ? <Settings key={pet.id} pet={pet} /> : null
+interface Props {
+  pet: Profile
+  onDirty?: (dirty: boolean) => void
+  onBusy?: (busy: boolean) => void
 }
 
-function Settings({ pet }: { pet: Profile }) {
+export function AffinitySettings(props: Props) {
+  return isTauri() ? <Settings key={props.pet.id} {...props} /> : null
+}
+
+function Settings({ pet, onBusy, onDirty }: Props) {
   const [view, setView] = useState<View>()
   const [draft, setDraft] = useState<Pick<View, 'revision' | 'policy'>>()
   const [error, setError] = useState('')
@@ -28,6 +34,8 @@ function Settings({ pet }: { pet: Profile }) {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const session = useRef({ version: 0, writing: false })
+  useEffect(() => { onDirty?.(!!draft) }, [draft, onDirty])
+  useEffect(() => { onBusy?.(busy) }, [busy, onBusy])
 
   function refresh() {
     if (session.current.writing) return

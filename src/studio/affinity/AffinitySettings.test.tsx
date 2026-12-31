@@ -43,9 +43,12 @@ it('is house-only and never enables recording merely by opening settings', async
 })
 
 it('validates before explicitly saving only local policy fields against the original revision', async () => {
-  render(<AffinitySettings pet={owner!} />)
+  const onDirty = vi.fn()
+  const onBusy = vi.fn()
+  render(<AffinitySettings pet={owner!} onDirty={onDirty} onBusy={onBusy} />)
   await screen.findByText(/关闭时保留/)
   click(/记录我和这只精灵/)
+  expect(onDirty).toHaveBeenLastCalledWith(true)
   input('冷却秒数', '0')
   const save = screen.getByText('保存好感度设置')
   expect(save.hasAttribute('disabled')).toBe(true)
@@ -59,7 +62,10 @@ it('validates before explicitly saving only local policy fields against the orig
   expect(invoke).toHaveBeenCalledTimes(1)
   invoke.mockResolvedValueOnce({ ...initial, revision: 1, policy: next })
   fireEvent.click(save)
+  expect(onBusy).toHaveBeenLastCalledWith(true)
   await screen.findByText(/已保存本只/)
+  expect(onDirty).toHaveBeenLastCalledWith(false)
+  expect(onBusy).toHaveBeenLastCalledWith(false)
   expect(invoke).toHaveBeenLastCalledWith('configure_touch_affinity', {
     petId: owner!.id, revision: 0, policy: next,
   })

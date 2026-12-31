@@ -8,11 +8,12 @@ import { ModelViewControls } from '../appearance/ModelViewControls'
 import { useModelRetry } from '../appearance/useModelRetry'
 import { TossPreview } from '../play/TossPreview'
 import { Fairy } from '../appearance/Fairy'
+import type { PartDesign } from '../appearance/partBindings'
 import { ExportProgram } from '../solo/ExportDialog'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
 import type { Builtin, PetId } from '../preview/model'
-import { shortId, type CreatePet, type Profile, type Snapshot } from '../profiles/model'
+import { shortId, type CreatePet, type Patch, type Profile, type Snapshot } from '../profiles/model'
 import type { Speech } from '../voice/speech'
 import { voiceRange } from '../voice/expression'
 import { Destination } from '../voice/settings/Audition'
@@ -28,11 +29,16 @@ import './studio.css'
 
 const MindWorkbench = lazy(async () => ({ default: (await import('../psychology/Author')).Author }))
 const ActionWorkbench = lazy(async () => ({ default: (await import('./actions/ActionWorkbench')).ActionWorkbench }))
+const PartWorkbench = lazy(async () => ({ default: (await import('./PartWorkbench')).PartWorkbench }))
+const partPage = 6
 
 interface Props {
   create?: (value: CreatePet) => Promise<Profile>
   studio: Studio
   pets: Profile[]
+  chat?: Snapshot['chat']
+  initialPartPet?: PetId
+  saveProfile?: (pet: Profile, patch: Patch) => Promise<void>
   api?: StudioApi
   tts: TtsConfig
   ttsApi?: TtsApi
@@ -43,7 +49,7 @@ interface Props {
 }
 
 const builtins: Record<Builtin, string> = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
-const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为', '动作库', '心理与行为']
+const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为', '动作库', '心理与行为', '部位互动']
 
 function blank(id: string = newId()): Work {
   return { id, name: '', appearance: 'codex', packId: null, scale: 1,
@@ -90,9 +96,11 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   const [companions,setCompanions]=useState<Preset[]>([])
   const [companion,setCompanion]=useState<Preset>()
   const [share,include]=useState(false)
+  const [shareParts, setShareParts] = useState(false)
   const [loadError,warn]=useState('')
   useEffect(()=>{
     setCompanion(undefined);include(false);warn('')
+    setShareParts(false)
   },[work.id,work.packId])
   useEffect(()=>{
     if(!share)return
@@ -120,7 +128,14 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     ...(behavior && { behavior }), ...(parts && { parts }) }
   const pack = work.packId
   const selected = shelf.packs.find(p => p.packId === pack)
+  const local = pack && selected && !selected.model && pet?.packId === pack ? pet.partDesigns?.[pack] : undefined
+  const design = local && local.packId === pack ? local : undefined
+  const merge = shareParts && design
+  const rules = design?.interactions.rules ?? []
+  const phrases = rules.flatMap(rule => rule.line ? [rule.line] : [])
+  const unresolved = rules.filter(rule => rule.lineId && !library?.lines.some(line => line.id === rule.lineId))
   const files = ['manifest.json', 'appearance.json', '动作素材', ...(library ? ['lines.json', ...(library.lines.some(l => l.audio) ? ['台词原音'] : [])] : []),
+    ...(merge ? ['本只部位互动'] : []),
     ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : []), ...(share&&companion?['psychology.json']:[])]
   return <>
     {create && <div className="fs-module">
@@ -172,6 +187,19 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     <ExportProgram api={api?.solo} item={saved} kind="work" dirty={dirty} />
     <strong>导出素材</strong>
     {api&&pack&&!selected?.model&&<div className="fs-module">
+      {design && <>
+        <label className="fs-check"><input type="checkbox" checked={shareParts}
+          onChange={event => setShareParts(event.target.checked)} />合并当前精灵的部位互动</label>
+        <p>默认只保留形象包原有的部位互动。勾选后会合并本只已保存的设置，替换同部位、同手势的规则。</p>
+        <details>
+          <summary>核对将公开的部位设置 · {rules.length} 条规则 · {phrases.length} 句自定义短句</summary>
+          <p>包含部位名称、热区、手势、条件、动作、情绪和台词引用。标注来源、锁定状态及本只好感度留在本机。</p>
+          {phrases.length > 0 && <ul>{phrases.map((line, index) => <li key={index}>{line}</li>)}</ul>}
+        </details>
+        {merge && unresolved.length > 0 && <p className="fs-warning">
+          有 {unresolved.length} 条规则引用了作品台词库中没有的台词。导出会保留引用，不会额外附带本只台词库或原音。
+        </p>}
+      </>}
       <label><input type="checkbox" checked={share} onChange={e=>{include(e.target.checked);setCompanion(undefined)}}/>随形象包附带公开心理配方</label>
       {share&&<>
         <select aria-label="随包心理配方" value={companion?.module.id??''} onChange={e=>setCompanion(companions.find(p=>p.module.id===e.target.value))}>
@@ -195,19 +223,25 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
           const current=(await readShelf()).presets.find(p=>p.module.id===companion.module.id)
           if(JSON.stringify(current?.module)!==JSON.stringify(companion.module))throw Error('配方已变化，请重新选择。')
         }
-        if (await api.exportPack(pack, library?.id ?? 'none', { persona: work.persona, behavior: work.behavior, ...(share&&companion?{psychology:companion.module}:{}) })) return '已导出形象包。'
+        const modules = { persona: work.persona, behavior: work.behavior, ...(share && companion ? { psychology: companion.module } : {}) }
+        if (await api.exportPack(pack, library?.id ?? 'none', modules, ...(merge ? [merge] : []))) return '已导出形象包。'
       })}>导出作品形象包</button>}
     </div>
   </>
 }
 
-export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, edit, summon, close }: Props) {
+export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, edit, summon, close,
+  chat, initialPartPet, saveProfile }: Props) {
   const dialog = useModal()
   const body = useRef<HTMLDivElement>(null)
   const [initial, setInitial] = useState<Work | undefined>(studio.works[0])
   const [work, setWork] = useState(() => initial ?? blank())
-  const [target, setTarget] = useState('')
-  const [page, setPage] = useState(0)
+  const [target, setTarget] = useState<string>(initialPartPet ?? '')
+  const [page, setPage] = useState(initialPartPet ? partPage : 0)
+  const [partDirty, setPartDirty] = useState(false)
+  const [affinityDirty, setAffinityDirty] = useState(false)
+  const [affinityBusy, setAffinityBusy] = useState(false)
+  const partsChanged = partDirty || affinityDirty
   const [openedMind, openMind] = useState(false)
   const [mindDirty, setMindDirty] = useState(false)
   const [mindBusy, setMindBusy] = useState(false)
@@ -247,6 +281,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   const shelf = useLibrary(api, work, studio, libraryId => update({ libraryId }), run, confirm)
   const { line, draft, library, packs } = shelf
   const pet = pets.find(item => item.enabled && item.id === target)
+  const selectedPet = pet ?? (target ? undefined : pets.find(item => item.enabled && item.packId) ?? pets.find(item => item.enabled))
   const look = lookKey(work)
   const sourcePack = packs.find(pack => pack.packId === work.packId)
   const play = page === 0 && sourcePack?.model ? audition : undefined
@@ -282,11 +317,65 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   }
 
   function leave(proceed: () => void) {
-    if (busy || actionBusy || mindBusy) return
-    if (mindDirty) confirm('放弃未保存的心理配方和工作台中的其他草稿？', '放弃修改', proceed)
+    if (busy || actionBusy || mindBusy || affinityBusy) return
+    if (partsChanged) confirm('放弃未保存的部位互动、好感度设置和工作台中的其他草稿？', '放弃修改', proceed)
+    else if (mindDirty) confirm('放弃未保存的心理配方和工作台中的其他草稿？', '放弃修改', proceed)
     else if (actionDirty) confirm(dirty || generating ? '放弃未保存的动作、作品和台词修改并清理临时语音？' :
       '放弃未保存的动作修改并离开工作台？', '放弃修改', proceed)
     else guard(proceed)
+  }
+
+  function changeParts(proceed: () => void) {
+    const change = () => {
+      setPartDirty(false)
+      setAffinityDirty(false)
+      setStatus(undefined)
+      proceed()
+    }
+    if (partsChanged) confirm('放弃本只未保存的部位互动和好感度设置？', '放弃修改', change)
+    else change()
+  }
+
+  function changePage(index: number) {
+    if (index === page) return
+    const select = () => {
+      if (index === 4) openActions(true)
+      if (index === 5) openMind(true)
+      setPage(index)
+      setStatus(undefined)
+    }
+    if (page === partPage) changeParts(select)
+    else select()
+  }
+
+  async function savePartWork(change: StudioEdit) {
+    if (lock.current) throw Error('正在保存，请稍后重试。')
+    lock.current = true
+    setBusy(true)
+    try {
+      return await edit(change)
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  async function saveParts(design: PartDesign | null) {
+    if (!selectedPet?.packId || !saveProfile || (design && selectedPet.packId !== design.packId)) {
+      throw Error('当前精灵或形象已变化，请重新选择。')
+    }
+    if (lock.current) throw Error('正在保存，请稍后重试。')
+    lock.current = true
+    setBusy(true)
+    setStatus(undefined)
+    try {
+      await saveProfile(selectedPet, { partDesign: design })
+      setPartDirty(false)
+      setStatus({ text: design ? '已保存本只精灵的部位互动。' : '已恢复形象自带的部位互动。' })
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
   }
 
   function open(next?: Work) {
@@ -336,7 +425,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
       event.preventDefault()
       leave(close)
     }}>
-    <fieldset className="fs-shell" disabled={busy || actionBusy || mindBusy}>
+    <fieldset className="fs-shell" disabled={busy || actionBusy || mindBusy || affinityBusy}>
       <div className="fs-top fs-row">
         <h2 id="fs-title">精灵工作台</h2>
         {page >= 4 ? <span className="fs-grow">{pages[page]}</span> : <>
@@ -384,10 +473,17 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
         <div className="fs-main">
           <div className="fs-tabs" role="group" aria-label="工作台页面">
             {pages.map((label, index) => <button key={index} aria-pressed={page === index}
-              onClick={() => { if (index === 4) openActions(true); if (index === 5) openMind(true); setPage(index); setStatus(undefined) }}>
-              {label}{((index === 4 && actionDirty) || (index === 5 && mindDirty)) && <span aria-hidden="true" title="有未保存修改"> •</span>}
+              onClick={() => changePage(index)}>
+              {label}{((index === 4 && actionDirty) || (index === 5 && mindDirty) || (index === partPage && partsChanged)) &&
+                <span aria-hidden="true" title="有未保存修改"> •</span>}
             </button>)}
           </div>
+          {page === partPage && <Suspense fallback={<p role="status">正在打开部位互动…</p>}>
+            <PartWorkbench studio={studio} pets={pets} pet={selectedPet} api={api} chat={chat} shelf={shelf} edit={savePartWork}
+              onSelect={value => changeParts(() => setTarget(value))}
+              onSave={saveProfile && saveParts} onDirty={setPartDirty} busy={busy} status={partDirty ? undefined : status?.text}
+              onAffinityDirty={setAffinityDirty} onAffinityBusy={setAffinityBusy} />
+          </Suspense>}
           {openedMind && <Suspense fallback={page === 5 ? <p role="status">正在打开心理配方…</p> : null}>
             <MindWorkbench visible={page === 5} tts={tts} packs={packs} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
           </Suspense>}

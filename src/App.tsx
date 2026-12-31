@@ -220,6 +220,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   }>()
   const editing = editor?.pet
   const [studioOpen, setStudioOpen] = useState(false)
+  const [partTarget, setPartTarget] = useState<PetId>()
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
   const [rosterWizard, setRosterWizard] = useState(false)
   const [playPanel, setPlayPanel] = useState<'gather' | 'sling'>()
@@ -546,8 +547,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       {!playBlocked && playPanel === 'gather' && <Gathering {...players} />}
       <InspectionContext.Provider value={inspection.observe}>
         {studioOpen && <FairyStudio create={profiles.create} studio={studio} pets={pets} api={host?.studio}
+          initialPartPet={partTarget} chat={profiles.snapshot.chat} saveProfile={host?.profiles && canEdit ? profiles.save : undefined}
           tts={tts} ttsApi={host?.tts} speech={speech} edit={profiles.editStudio}
-          summon={windows.summon} close={() => setStudioOpen(false)} />}
+          summon={windows.summon} close={() => { setPartTarget(undefined); setStudioOpen(false) }} />}
         {editing && <Editor key={editing.id} original={editing} initialPage={editor.initialPage}
           actionJump={editor.actionJump} requested={editor.requested}
           life={host?.life && host.profiles ? life : undefined} modelSettings={modelSettings} tts={tts} speech={speech} ttsApi={host?.tts}
@@ -558,6 +560,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           addressPrefs={addressPrefs}
           studio={host?.studio && host.profiles?.editStudio ?
             { api: host.studio, studio, edit: profiles.editStudio, presets: packs.presets } : undefined}
+          onOpenParts={host?.studio && host.profiles?.editStudio && canEdit ? () => {
+            setEditor(undefined)
+            setPartTarget(editing.id)
+            setStudioOpen(true)
+          } : undefined}
           onClose={() => setEditor(undefined)} onSave={profiles.save} />}
       </InspectionContext.Provider>
     </main>

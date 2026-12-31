@@ -34,6 +34,7 @@ interface Props {
   onPending: (page?: LifePage) => void
   onBusy: (busy: boolean) => void
   onPsychologyDirty: (dirty: boolean) => void
+  openParts?: () => void
   shortcuts: ReactNode
   work?: ReactNode
   reminderSettings?: ReactNode
@@ -52,7 +53,7 @@ function Section({ active, visible, children }: { active: boolean; visible: bool
 }
 
 export function InteractionSettings({ prefix, page, select, visible, pet, life, onPending, onBusy,
-  shortcuts, work, reminderSettings, rules, draft, group, roster, studio, change, reveal, onPsychologyDirty }: Props) {
+  shortcuts, work, reminderSettings, rules, draft, group, roster, studio, change, reveal, onPsychologyDirty, openParts }: Props) {
   const [lastLife, rememberLife] = useState(life?.value)
   useEffect(() => { if (life?.value) rememberLife(life.value) }, [life?.value])
   const preferences = life?.value ?? lastLife
@@ -83,6 +84,7 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
   }
   return <div className="interaction-settings">
     <div className="action-switch">
+      {openParts && <button type="button" onClick={openParts}>部位互动</button>}
       <button type="button" onClick={() => select(category ? 'user' : 'daily')}>
         {category ? '原互动分区' : '按六类动作设置'}</button>
       {!psychological && <>
