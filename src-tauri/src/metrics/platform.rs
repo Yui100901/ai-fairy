@@ -28,13 +28,18 @@ struct Mount {
     root: String,
 }
 
+pub(super) fn opaque(identity: impl AsRef<[u8]>) -> String {
+    use std::fmt::Write;
+    let mut id = String::with_capacity(64);
+    for byte in Sha256::digest(identity) {
+        write!(id, "{byte:02x}").unwrap();
+    }
+    id
+}
+
 impl Mount {
     fn new(root: String, label: String, identity: impl AsRef<[u8]>) -> Self {
-        use std::fmt::Write;
-        let mut id = String::with_capacity(64);
-        for byte in Sha256::digest(identity) {
-            write!(id, "{byte:02x}").unwrap();
-        }
+        let id = opaque(identity);
         Self {
             volume: Volume { id, label },
             root,
@@ -52,6 +57,9 @@ pub(super) fn volumes() -> Result<Vec<Volume>, Status> {
 
 pub(super) fn sample(kind: Kind, volume: Option<&str>) -> Result<Raw, Status> {
     match kind {
+        Kind::Gpu | Kind::Vram | Kind::DiskBusy => {
+            super::devices::probe(kind, volume.ok_or(Status::Disabled)?)
+        }
         Kind::Cpu => os::cpu(),
         Kind::Memory => os::memory(),
         Kind::Network => os::network().map(Raw::Network),

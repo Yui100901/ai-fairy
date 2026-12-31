@@ -1,10 +1,15 @@
-import { useEffect, useState } from 'react'
-import { readGrants, saveGrants, listVolumes, type Volume, currentValue, useMetrics, type Metric, type Permissions, type Reading } from './client'
+import { Fragment, useEffect, useState } from 'react'
+import { extensions, listDevices, type Device, type Extension, readGrants, saveGrants, listVolumes, type Volume, currentValue, useMetrics, type Metric, type Permissions, type Reading } from './client'
 import './settings.css'
 
+const extra = Object.keys(extensions) as Extension[]
 function display(reading?: Reading) {
   const value = currentValue(reading)
   if (!reading || value === undefined) return reading?.reason ?? '等待读数'
+  if (reading.metric === 'vram' && reading.usedBytes != null && reading.totalBytes) {
+    const gib = (bytes: number) => (bytes / 2 ** 30).toFixed(2)
+    return value.toFixed(1) + '% · ' + gib(reading.usedBytes) + ' / ' + gib(reading.totalBytes) + ' GiB'
+  }
   if (reading.unit === '%') return value.toFixed(1) + '%'
   const unit = reading.unit === 'B' ? 1024 : 1000
   const labels = reading.unit === 'B' ? ['B', 'KiB', 'MiB', 'GiB', 'TiB'] : ['B/s', 'kB/s', 'MB/s', 'GB/s']
@@ -19,6 +24,8 @@ function Preview({ grants }: { grants: Permissions }) {
   if (grants.memory) requested.push('memory')
   if (grants.network) requested.push('download', 'upload')
   if (grants.volume) requested.push('diskUsed', 'diskFree')
+  const extended = extra.filter(key => !!grants[key])
+  requested.push(...extended)
   const read = useMetrics(requested)
   if (!requested.length) return null
   const disk = (m: 'diskUsed' | 'diskFree') => read[m]?.scope === grants.volume ||
@@ -30,7 +37,44 @@ function Preview({ grants }: { grants: Permissions }) {
       <dt>上传</dt><dd>{display(read.upload)}</dd></>}
     {grants.volume && <><dt>卷已用</dt><dd>{disk('diskUsed')}</dd>
       <dt>可用空间</dt><dd>{disk('diskFree')}</dd></>}
+    {extended.map(key => <Fragment key={key}>
+      <dt>{extensions[key]}</dt>
+      <dd>{read[key]?.scope === grants[key] ? display(read[key]) : read[key]?.reason ?? '等待读数'}</dd>
+    </Fragment>)}
   </dl>
+}
+
+function Devices({ grants, change }: { grants: Permissions; change: (next: Permissions) => void }) {
+  const [items, set] = useState<Device[]>()
+  const [error, fail] = useState(false)
+  const [busy, wait] = useState(false)
+  async function refresh() {
+    wait(true)
+    fail(false)
+    try { set(await listDevices()) } catch { fail(true) }
+    finally { wait(false) }
+  }
+  return <>
+    <div><button type="button" disabled={busy} onClick={() => void refresh()}>{items ? '刷新扩展设备' : '列出扩展设备'}</button></div>
+    {error && <p role="alert">无法读取设备列表，请稍后重试。</p>}
+    {(items || extra.some(k => grants[k])) && <p>GPU 使用驱动的整卡利用率。显存只统计有明确容量的本地 VRAM 池，可能含集成显卡的固定预留，不含动态共享内存。磁盘繁忙度是物理设备正在处理 I/O 的时间比例。</p>}
+    {extra.map(key => {
+      if (!items && !grants[key]) return null
+      const devices = items?.filter(d => d.metric === key) ?? []
+      const unavailable = devices.filter(d => !d.id || d.status !== 'ready')
+      return <Fragment key={key}>
+        <label>{extensions[key]}<select value={grants[key] ?? ''}
+          onChange={e => change({ ...grants, [key]: e.target.value || null })}>
+          <option value="">关闭</option>
+          {grants[key] && !devices.some(d => d.id === grants[key]) &&
+            <option disabled value={grants[key]!}>{items ? '原设备不可用' : '已选择设备'} · {grants[key]!.slice(0, 8)}</option>}
+          {devices.map(d => d.id && d.status === 'ready' &&
+            <option value={d.id} key={d.id}>{d.label} · {d.id.slice(0, 8)}</option>)}
+        </select></label>
+        {unavailable.map((d, i) => <small key={i}>{extensions[key]} · {d.label} · {d.reason ?? '暂不支持'}</small>)}
+      </Fragment>
+    })}
+  </>
 }
 
 function Controls() {
@@ -73,7 +117,7 @@ function Controls() {
   }
 
   return <section className="metric-settings" aria-label="监控授权">
-    <p>选择可用于本机资源提醒和网速显示的指标。默认全部关闭，只有下方预览或其他功能订阅时才采样。取消勾选或关闭卷监控即可撤权。</p>
+    <p>选择可用于本机资源提醒和网速显示的指标。扩展设备需手动列出和选择。默认全部关闭，只有下方预览或其他功能订阅时才采样。取消勾选或关闭卷监控即可撤权。</p>
     <p>只在本机计算汇总值，不读取网络内容、连接对象、文件名、窗口标题或进程列表。不会上传或发给模型。</p>
     {grants ? <>
       <fieldset disabled={busy}>
@@ -92,6 +136,7 @@ function Controls() {
           </label>
           <button type="button" onClick={() => void loadVolumes()}>{volumes ? '刷新列表' : '列出本地卷'}</button>
         </div>
+        <Devices grants={grants} change={next => void change(next)} />
       </fieldset>
       <p>选卷后读取该卷已用比例和当前用户可用字节数。网速按已连接的受支持网卡汇总，使用十进制字节单位。</p>
       {visible && <Preview grants={grants} />}

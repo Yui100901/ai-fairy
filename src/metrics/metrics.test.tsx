@@ -121,3 +121,30 @@ it('shows an unavailable disk subscription instead of waiting for a selected vol
   expect(await screen.findAllByText('本机监控暂不可用')).toHaveLength(2)
   expect(screen.queryByText(/private details/)).toBeNull()
 })
+
+it('discovers extension counters only on request and keeps unavailable devices distinct from a real zero', async () => {
+  render(<MetricSettings />)
+  fireEvent.click(screen.getByText('本机资源监控'))
+  const list = await screen.findByText('列出扩展设备')
+  expect(invoke).not.toHaveBeenCalledWith('metric_devices')
+  const id = 'a'.repeat(64)
+  invoke.mockResolvedValueOnce([
+    { metric: 'gpu', id: null, label: 'GPU 0', status: 'denied', reason: '系统拒绝访问' },
+    { metric: 'vram', id, label: 'GPU 1', status: 'ready', reason: null },
+    { metric: 'diskBusy', id: null, label: '磁盘 0', status: 'unsupported', reason: '暂不支持' },
+  ])
+  fireEvent.click(list)
+  expect(await screen.findByText(/GPU 0 · 系统拒绝访问/)).toBeTruthy()
+  expect(screen.getByText(/磁盘 0 · 暂不支持/)).toBeTruthy()
+  expect(watches()).toHaveLength(0)
+  fireEvent.change(screen.getByLabelText('本地显存已用'), { target: { value: id } })
+  await waitFor(() => expect(watches()).toHaveLength(1))
+  expect(watches()[0]![1].metrics).toEqual(['vram'])
+  push(0, { ...rate(0), metric: 'vram', scope: id, unit: '%', usedBytes: 0, totalBytes: 2 ** 33 })
+  expect(screen.getByText(/0.0% · 0.00 \/ 8.00 GiB/)).toBeTruthy()
+  push(0, { ...rate(0), metric: 'vram', scope: id, unit: '%', value: undefined, status: 'missing', reason: '设备不可用' })
+  expect(screen.queryByText(/8.00 GiB/)).toBeNull()
+  expect(screen.getByText('设备不可用')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('本地显存已用'), { target: { value: '' } })
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('unwatch_metrics', { watchId: 1 }))
+})

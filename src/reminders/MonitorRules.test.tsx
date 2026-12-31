@@ -56,3 +56,19 @@ it('renders the native reading without inferring a completed download or a quota
   expect(result.message).toBe('下载速率已回落 · 10.0 MB/s')
   expect(result.action).toBe('idle')
 })
+
+it('keeps unsupported extensions preview-only and saves the chosen GPU with editable defaults', async () => {
+  const settings = prefs()
+  const id = 'a'.repeat(64)
+  const grants = { revision: 2, volume: '', network: false, gpu: id }
+  invoke.mockResolvedValueOnce(grants)
+  await act(async () => { render(<MonitorRules prefs={settings} pet={pet} focus="vram" />) })
+  expect(screen.getByText<HTMLButtonElement>('保存资源规则').disabled).toBe(true)
+  expect(screen.getByText(/配置预览/)).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('电脑指标'), { target: { value: 'gpu' } })
+  fireEvent.click(screen.getByLabelText('启用这条提醒'))
+  fireEvent.click(screen.getByText('保存资源规则'))
+  expect(settings.monitor).toHaveBeenCalledWith(pet.id, 'gpu', expect.objectContaining({
+    scope: id, enabled: true, high: 95, low: 85, highSeconds: 60, lowSeconds: 30,
+  }))
+})

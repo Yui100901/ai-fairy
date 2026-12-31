@@ -55,7 +55,7 @@ impl Rule {
         let rate = matches!(metric, Metric::Download | Metric::Upload);
         let scope = match metric {
             Metric::DiskFree => false,
-            Metric::DiskUsed => {
+            Metric::DiskUsed | Metric::Gpu | Metric::Vram | Metric::DiskBusy => {
                 self.scope.len() == 64
                     && self
                         .scope
@@ -224,7 +224,10 @@ impl Row {
     }
     fn motion(&self) -> String {
         if self.high
-            && matches!(self.metric, Metric::Cpu | Metric::Memory)
+            && matches!(
+                self.metric,
+                Metric::Cpu | Metric::Memory | Metric::Gpu | Metric::Vram | Metric::DiskBusy
+            )
             && self.live.value.is_some_and(|v| v >= 95.)
         {
             return "idle".into();
@@ -237,6 +240,9 @@ impl Row {
     fn text(&self) -> String {
         let metric = match self.metric {
             Metric::Cpu => "CPU 总使用率",
+            Metric::Gpu => "GPU 使用率",
+            Metric::Vram => "本地显存已用",
+            Metric::DiskBusy => "物理磁盘繁忙度",
             Metric::Memory => "物理内存已用",
             Metric::DiskUsed => "本地卷已用",
             Metric::DiskFree => "本地卷可用",
