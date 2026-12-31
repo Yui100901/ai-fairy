@@ -133,7 +133,7 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
     {toggles(...pointer)}
     <details>
       <summary>窗口地形 · Windows</summary>
-      <p>开启后只在本机读取可见窗口的几何和遮挡顺序。将单只精灵放在窗沿附近即可尝试停靠。固定、兼容窗口、降低动态效果或不支持定位时保持原位。其他平台仅可预演。</p>
+      <p>开启后只在本机读取可见窗口的几何和遮挡顺序。拖动单只精灵时按提示轻放在窗口上沿或下沿，右键可坐下、站立或离开。按住 Shift 拖动可跳过停靠。固定、兼容窗口、降低动态效果或不支持定位时保持原位。其他平台仅可预演。</p>
       {toggles('perch')}
       {pref.perch && toggles('followEdge', 'climb', 'leap')}
       <TerrainDemo />
@@ -384,14 +384,27 @@ export function DesktopLifeSettings({ pets, value, save, pair, refreshTimings }:
 
 function TerrainDemo() {
   const [step, seek] = useState(0)
+  const [pose, setPose] = useState<'stand' | 'sit'>('stand')
+  const [bottom, setBottom] = useState(false)
   const poses = [[43, 74], [43, 42], [56, 42], [107, 10], [145, 54], [145, 88]]
-  const [x, y] = poses[step]!
+  const [x, edge] = poses[step]!
+  const attached = step === 1 || step === 2 || step === 4
+  const sitting = attached && pose === 'sit'
+  const y = attached && bottom ? 96 : edge!
   return <div>
-    <div role="img" aria-label="只用模拟矩形的窗沿预演" style={{ position: 'relative', width: 220, height: 100 }}>
+    <div role="img" aria-label="只用模拟矩形的窗沿预演" style={{ position: 'relative', width: 220, height: 108 }}>
       <span style={{ position: 'absolute', left: step >= 2 ? 42 : 29, top: 42, width: 58, height: 54, borderRadius: 3, background: '#a4c9cc' }} />
       {step !== 5 && <span style={{ position: 'absolute', left: 130, top: 54, width: 76, height: 42, borderRadius: 3, background: '#e4caab' }} />}
-      <span style={{ position: 'absolute', left: x! - 8, top: y! - 16, width: 16, height: 16, borderRadius: '50%', background: '#315771' }} />
+      <span style={{ position: 'absolute', left: x! - 6, top: y - (sitting ? 12 : 18), width: 12, height: 12, borderRadius: '50%', background: '#315771' }} />
+      <span style={{ position: 'absolute', left: x! - (sitting ? 0 : 4), top: y - (sitting ? 3 : 7),
+        border: '3px solid #315771', borderTopRightRadius: 4, borderBottom: 0, borderLeft: 0, width: 9, height: 8 }} />
     </div>
+    <label>模拟支撑<select value={bottom ? 'bottom' : 'top'} onChange={e => { setBottom(e.target.value === 'bottom'); seek(1) }}>
+      <option value="top">上沿</option><option value="bottom">下沿</option>
+    </select></label>
+    <label>模拟姿势<select value={pose} onChange={e => { setPose(e.target.value === 'sit' ? 'sit' : 'stand'); seek(1) }}>
+      <option value="stand">站立</option><option value="sit">坐下</option>
+    </select></label>
     <label>模拟窗口预演 · {['靠近', '攀爬停靠', '跟随', '跨窗跳跃', '着陆', '窗口消失'][step]}
       <input type="range" min="0" max="5" value={step} onChange={e => seek(Number(e.target.value))} />
     </label>

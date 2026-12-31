@@ -22,6 +22,10 @@ pub(crate) struct Sample {
     precise: bool,
     #[serde(default)]
     hold_perch: bool,
+    #[serde(default)]
+    placement: bool,
+    perch_action: Option<motion::terrain::Command>,
+    sit_anchor: Option<f64>,
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
     first_frame: Option<super::timing::FirstFrame>,
@@ -36,6 +40,10 @@ pub(crate) struct Reply {
     walking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     ledge: Option<motion::LedgeCue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    support: Option<motion::terrain::Support>,
     fall: bool,
     beat: bool,
 }
@@ -407,6 +415,8 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             pointer: None,
             walking: false,
             ledge: None,
+            target: None,
+            support: None,
             fall: false,
             beat: false,
         });
@@ -495,52 +505,82 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     };
     let mut fall = false;
     let mut travel = travel;
-    let terrain = !sample.precise
+    use motion::terrain::{self, Command, Options, Step};
+    let controlled = motion::controlled(&window);
+    let placing = sample.placement && controlled && sample.busy;
+    let terrain = (!sample.precise || placing)
         && prefs.perch
         && !prefs.fixed
         && !reduce
         && single
         && cfg!(windows)
         && !crate::follow::muted(app);
-    if !terrain || travel.is_some() || motion::controlled(&window) {
-        motion::terrain::clear(app, label);
-    } else if sample.busy {
-        // Playback may defer the next observation of a settled support. It
-        // cannot retain a route in progress or override an actual takeover.
-        if sample.hold_perch && !moving {
-            motion::terrain::hold(app, label, revision);
-        } else {
-            motion::terrain::clear(app, label);
-        }
-    } else if !moving && !member.busy && !life.lock().unwrap().engaged(id) {
-        if let Some(monitor) = window.current_monitor().ok().flatten() {
-            use motion::terrain::{self, Options, Step};
-            let work = monitor.work_area();
-            let b = member.body;
-            let options = Options {
-                follow: prefs.follow_edge,
-                jump: prefs.leap,
-                climb: prefs.climb,
-                revision,
-            };
-            match terrain::sample(
+    let mut target = None;
+    let options = Options {
+        follow: prefs.follow_edge,
+        jump: prefs.leap,
+        climb: prefs.climb,
+        revision,
+        action: sample.perch_action,
+        sit_anchor: sample.sit_anchor,
+    };
+    let b = member.body;
+    let body = [b.x, b.y, b.width, b.height];
+    let work = || {
+        let monitor = window.current_monitor().ok().flatten()?;
+        let area = monitor.work_area();
+        Some([
+            area.position.x.into(),
+            area.position.y.into(),
+            area.size.width.into(),
+            area.size.height.into(),
+        ])
+    };
+    if travel
+        .as_ref()
+        .is_some_and(|t| matches!(t.kind, Kind::Wander { .. }))
+        && terrain
+        && terrain::support(app, label, revision).is_some()
+    {
+        travel = None;
+    }
+    if !terrain || travel.is_some() {
+        terrain::clear(app, label);
+    } else if placing {
+        terrain::clear(app, label);
+        target = Some(work().map_or("none", |area| {
+            terrain::preview(
                 app,
                 label,
-                [b.x, b.y, b.width, b.height],
-                [
-                    work.position.x.into(),
-                    work.position.y.into(),
-                    work.size.width.into(),
-                    work.size.height.into(),
-                ],
+                body,
+                area,
                 g.scale,
-                options,
-            ) {
+                Options {
+                    climb: !prefs.gravity && prefs.climb,
+                    ..options
+                },
+            )
+        }));
+    } else if controlled || sample.busy {
+        // A menu or short cue does not revoke the grip's settled contact.
+        // The first idle sample rechecks the external window from scratch.
+        if controlled || (sample.hold_perch && !moving) || terrain::detached(app, label, revision) {
+            terrain::hold(app, label, revision);
+        } else {
+            terrain::clear(app, label);
+        }
+    } else if !moving && !member.busy && !life.lock().unwrap().engaged(id) {
+        if sample.perch_action == Some(Command::Leave) {
+            fall = terrain::depart(app, label, revision) && prefs.gravity;
+        } else if let Some(area) = work() {
+            match terrain::sample(app, label, body, area, g.scale, options) {
                 Step::Move(p) => travel = Some(Travel::single(&member, Kind::Perch(p))),
                 Step::Idle => {}
                 Step::Lost if prefs.gravity => fall = true,
                 Step::Lost => motion::home(app, label),
             }
+        } else {
+            terrain::clear(app, label);
         }
     }
     if let Some(travel) = travel {
@@ -622,6 +662,11 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     } else {
         None
     };
+    let support = if terrain && !placing && ledge.is_none() {
+        terrain::support(app, label, revision)
+    } else {
+        None
+    };
     let mut s = life.lock().unwrap();
     let cue = s.engine.cue(&member);
     // The native work above can include route and storage checks. Stamp the
@@ -643,6 +688,8 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         now: dispatch,
         walking: (moving || ledge.is_some()) && cue.is_none(),
         ledge,
+        target,
+        support,
         fall,
         beat,
         cue,

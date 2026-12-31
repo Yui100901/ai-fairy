@@ -2,6 +2,8 @@ import { ornaments } from '../calendar/clock'
 import { StoryChoice, useStory } from './StoryChoice'
 import { useReplyFrame } from './replyFrame'
 import { openChannel } from '../runtime/channel'
+import { PerchControls, usePerchAlignment } from './Perch'
+import { perchHint, seat } from '../social/perch'
 import { useLife } from '../social/useLife'
 import { useFrameMeter } from '../appearance/frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
@@ -169,18 +171,22 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     kind === 'chat' || kind === 'body' || kind === 'sleep')
   const dock = useDock(pet.id, host, compatible || placement.start ? undefined : status, hidden, kind === 'drag', [interaction, width, height].join('/'))
   const life = useLife({ enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
-    holdPerch: !dock.active && !menu && !hidden && !failed && !error &&
-      (((!!cue || !!live || !!line) && kind === 'idle') || kind === 'land' || kind === 'dizzy'),
+    holdPerch: !dock.active && !hidden && !failed && !error &&
+      (menu || ((!!cue || !!live || !!line) && kind === 'idle') ||
+        (!story.active && !custom && !['idle', 'drag', 'escape', 'record'].includes(kind))),
     busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
+  const resting = !!life.support && !dock.active && !story.active && !custom && !cue && !live && !line && kind === 'idle' && !life.ledge
+  const seated = resting && life.support?.pose === 'sit' && life.support.anchor < 1
+  usePerchAlignment(root, resting ? life.baseline : undefined, members[0]!.size, seated)
   const edge = useEdgeStage(mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
   usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
   const wave = !mapped && motionAllowed && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
-  useRandomActivity(members.length, free, story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved, activity.play)
+  useRandomActivity(members.length, free, story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved || !!life.support, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   const attention = useAttention(life.attention ?? (host as AttentionHost | undefined), members[0]!, {
@@ -238,6 +244,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (mapped && life.ledge && scene === life.scene) {
       return { size, pose: actionPose('moving'), action: life.ledge, sourceId: 'builtin' }
     }
+    if (seated && mapped) return { size, pose: 'idle' as const, action: seat, sourceId: 'builtin' }
     if (edge) return { size, pose: collapsed ? 'idle' as const : 'happy' as const, ...edge, sourceId: 'builtin' }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     if (wave) return { size, pose: 'happy' as const, action: 'duet-wave' }
@@ -269,7 +276,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const fail = useCallback(() => setError(true), [])
 
   const positions = members.map(m => [m.left, m.top, m.size].join(',')).join(';')
-  const mask = [positions, question?.key, collapsed, motionAllowed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
+  const mask = [positions, life.baseline, question?.key, collapsed, motionAllowed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index, physical = false) => {
@@ -389,8 +396,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       return
     }
     play('drag')
+    life.placement(!!grip && !fromMenu)
     const escape = pointerId === undefined || fromMenu ? undefined : attention.escape
     const finish = async (ok: boolean, confirmed: boolean, velocity?: Vector) => {
+      life.placement(false)
       const owner = dragging.current
       const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !velocity?.some(Boolean) &&
         !life.prefs?.fixed && !life.prefs?.paused && await dock.tryDock()
@@ -410,7 +419,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         flight.launch(host.toss, velocity, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped))
       }
     }
-    dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt)
+    dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false))
       : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt })
   }
 
@@ -574,7 +583,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || scene?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
-            attention.escape?.struggling ? '扭一扭，想溜走…' : dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
+            attention.escape?.struggling ? '扭一扭，想溜走…' : perchHint(life.target) || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
       {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} label={displayName} show={hovered && !menu && !occupied && !failed} />}
       {question && <StoryChoice key={question.key} question={question} />}
@@ -628,6 +637,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           {pins.issue && <span className="fairy-pin-error" role="alert">{pins.issue}</span>}
           {selectedKind !== 'idle' && <button className="fairy-stop" type="button" onClick={() => play('idle', selected)}>取消动作</button>}
           {host?.openChat && <button type="button" onClick={() => chat(selected)}>聊天</button>}
+          {life.support && !dock.active && !grouped && !host?.solo && <PerchControls visual={visual} support={life.support}
+            select={(action, anchor) => { life.choosePerch(action, anchor); setPanel(undefined) }} />}
           {host?.edge && (dock.enabled ? <>
             {dock.mode !== 'edge' && <button type="button" onClick={() => { dock.select('edge'); setPanel(undefined) }}>贴边驻留</button>}
             {dock.mode !== 'peek' && <button type="button" onClick={() => { dock.select('peek'); setPanel(undefined) }}>边缘探头</button>}

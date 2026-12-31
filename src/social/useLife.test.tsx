@@ -396,3 +396,60 @@ it('tracks real climb and jump direction without treating ordinary following as 
   await nextPoll()
   expect(hook.result.current.ledge).toBeUndefined()
 })
+
+it('keeps a menu support, sends the chosen contact once and ignores stale controls after detaching', async () => {
+  const standing = { ...empty, support: { edge: 'bottom', pose: 'stand', anchor: 1 } }
+  const answer = vi.fn().mockReturnValue(standing)
+  const hook = await mount(() => ({ ...mine, prefs: { ...standard, perch: true } }), answer)
+  const held = { ...hook.options, busy: true, holdPerch: true }
+  hook.rerender(held)
+  await nextPoll()
+  expect(hook.result.current.support?.edge).toBe('bottom')
+  hook.result.current.choosePerch('sit', .64)
+  hook.rerender(hook.options)
+  answer.mockReturnValue({ ...empty, support: { edge: 'bottom', pose: 'sit', anchor: .64 } })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ perchAction: 'sit', sitAnchor: .64 })
+  const box = hook.samples()[0].body
+  expect(hook.result.current.baseline).toBeCloseTo((box[1] - 10 + .64 * box[3]) / 200)
+  setFrame(hook.canvas, null)
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ body: box, busy: false })
+  expect(hook.samples().at(-1)).not.toHaveProperty('perchAction')
+  setFrame(hook.canvas, frame)
+  hook.result.current.choosePerch('leave')
+  answer.mockReturnValue(empty)
+  await nextPoll()
+  expect(hook.samples().at(-1).perchAction).toBe('leave')
+  expect(hook.result.current.support).toBeUndefined()
+  hook.result.current.choosePerch('stand')
+  await nextPoll()
+  expect(hook.samples().at(-1)).not.toHaveProperty('perchAction')
+})
+
+it('limits placement hints to live drag samples and clears commands on takeover', async () => {
+  const active = { ...empty, support: { edge: 'top', pose: 'stand', anchor: 1 } }
+  const answer = vi.fn().mockReturnValue(active)
+  const hook = await mount(() => ({ ...mine, prefs: { ...standard, perch: true, gravity: true } }), answer)
+  hook.result.current.choosePerch('sit', .65)
+  hook.result.current.placement(true)
+  hook.rerender({ ...hook.options, busy: true })
+  answer.mockReturnValue({ ...empty, target: 'bottom' })
+  await nextPoll()
+  expect(hook.samples().at(-1)).toMatchObject({ busy: true, placement: true })
+  expect(hook.result.current.target).toBe('bottom')
+  expect(hook.result.current.support).toBeUndefined()
+  hook.result.current.placement(false)
+  hook.rerender(hook.options)
+  await nextPoll()
+  expect(hook.result.current.target).toBeUndefined()
+  expect(hook.samples().at(-1)).not.toHaveProperty('placement')
+  expect(hook.samples().some(s => s.perchAction)).toBe(false)
+})
+
+it.each([{ fixed: true }, { paused: true }, { perch: false }])('never enables a support under %j', async change => {
+  const hook = await mount(() => ({ ...mine, prefs: { ...standard, perch: true, ...change } }),
+    () => ({ ...empty, support: { edge: 'top', pose: 'sit', anchor: .7 } }))
+  expect(hook.result.current.perch).toBe(false)
+  expect(hook.result.current.support).toBeUndefined()
+})

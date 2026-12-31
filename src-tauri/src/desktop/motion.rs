@@ -305,6 +305,8 @@ pub(super) fn interaction(window: &WebviewWindow, active: bool) {
     let state = window.state::<State>();
     let mut tracks = state.0.lock().unwrap();
     let track = tracks.entry(window.label().to_owned()).or_default();
+    let moving = track.running();
+    let moved = !active && track.control.as_ref().is_some_and(|c| c.start != point);
     let rollback = if let Some(point) = point {
         track.interact(active, point)
     } else {
@@ -314,9 +316,12 @@ pub(super) fn interaction(window: &WebviewWindow, active: bool) {
         None
     };
     drop(tracks);
-    // Revoke first so a concurrent final frame cannot repopulate the session.
-    if active {
+    // A stationary menu owns the input but can still change posture on
+    // its support. A genuine drag must never resume the old contact.
+    if moved || point.is_none() {
         terrain::clear(window.app_handle(), window.label());
+    } else if active {
+        terrain::suspend(window.app_handle(), window.label(), moving);
     }
     if let Some(rollback) = rollback {
         rollback.restore(window.app_handle(), window.label());

@@ -113,3 +113,37 @@ it.each(['click', 'stroke'])('soothes the watcher by %s without sending mood, po
   expect(sample).not.toHaveProperty('pointer')
   expect(sample).not.toHaveProperty('message')
 })
+
+it.each([['head', 45], ['body', 125]] as const)('retains a seated contact during a %s click and rechecks it at idle', async (_, y) => {
+  const support = { edge: 'bottom', pose: 'sit', anchor: .72 }
+  invoke.mockImplementation(async (name: string) => {
+    if (name === 'my_life') return {
+      prefs: { ...standard, perch: true }, reduced: false, social: false, pauseUntil: 0,
+    }
+    if (name === 'life_sample') return { now: 0, walking: false, pointer: null, cue: null, support }
+    throw Error(name)
+  })
+  const host = { life: true, list: vi.fn(async () => []), watch: vi.fn(async () => vi.fn()),
+    show: vi.fn(async () => {}), drag: vi.fn(async () => {}), interaction: vi.fn(async () => {}) }
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  const button = screen.getByLabelText('摸摸小白的头')
+  const canvas = button.querySelector('canvas')!
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 160, 160))
+  const pixels = { width: 2, height: 2, data: new Uint8ClampedArray(16).fill(255) }
+  const ready = () => setFrame(canvas, canvasFrame(canvas, { getImageData: () => pixels } as unknown as CanvasRenderingContext2D))
+  ready()
+  await act(async () => {})
+  const last = () => invoke.mock.calls.filter(([name]) => name === 'life_sample').at(-1)![1].sample
+  const body = last().body
+  expect(body).not.toBeNull()
+  fireEvent.click(button, { detail: 1, clientX: 75, clientY: y })
+  await act(async () => { await vi.advanceTimersByTimeAsync(245) })
+  expect(last()).toMatchObject({ body, busy: true, holdPerch: true })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2500) })
+  ready()
+  await act(async () => { await vi.advanceTimersByTimeAsync(245) })
+  expect(last()).toMatchObject({ body, busy: false })
+  expect(last()).not.toHaveProperty('holdPerch')
+  fireEvent.contextMenu(button)
+  expect(screen.getByRole('button', { name: '离开窗沿' })).toBeDefined()
+})

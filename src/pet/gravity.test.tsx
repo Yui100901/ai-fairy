@@ -9,8 +9,9 @@ import { defaults } from '../profiles/model'
 import { TossPreview, rehearse } from '../play/TossPreview'
 import { beginGrip, useFlight, velocity, type Flight } from './gravity'
 
+const placement = vi.hoisted(() => vi.fn())
 const evade = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../social/useLife', () => ({ useLife: () => ({ gravity: true, head: vi.fn(),
+vi.mock('../social/useLife', () => ({ useLife: () => ({ placement, gravity: true, head: vi.fn(),
   attention: { attention: { escape: true }, evade }, control: vi.fn(async () => {}) }) }))
 vi.mock('../appearance/Fairy', () => ({
   Fairy: ({ action, sourceId }: { action: string; sourceId?: string }) => <canvas data-action={action} data-source={sourceId} />,
@@ -27,6 +28,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   evade.mockClear()
+  placement.mockClear()
 })
 
 function sample(timeStamp: number, screenX: number, screenY = 0) {
@@ -58,9 +60,10 @@ async function start() {
   } satisfies Desktop
   const done = vi.fn()
   const attempt = vi.fn()
-  const cancel = beginGrip(host, { anchor: [12, 10], first: pointer('pointermove', 10) }, 42, done, attempt)
+  const precise = vi.fn()
+  const cancel = beginGrip(host, { anchor: [12, 10], first: pointer('pointermove', 10) }, 42, done, attempt, precise)
   await vi.advanceTimersByTimeAsync(0)
-  return { host, done, attempt, cancel }
+  return { host, done, attempt, cancel, precise }
 }
 
 it('waits for the captured primary pointer, drops the native lock, then emits just one release', async () => {
@@ -151,7 +154,10 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   await act(async () => { await vi.advanceTimersByTimeAsync(mode === 'long' ? 1250 : 20) })
   fireEvent(touch, pointer('pointerup', 65, { screenX: ['gentle', 'edge'].includes(mode) ? 8 : 62 }))
   await act(async () => { await vi.advanceTimersByTimeAsync(400) })
-  expect(host.drag).toHaveBeenCalledTimes(['long', 'quick', 'gentle', 'edge', 'fast edge'].includes(mode) ? 0 : 1)
+  const captured = ['long', 'quick', 'gentle', 'edge', 'fast edge'].includes(mode)
+  expect(host.drag).toHaveBeenCalledTimes(captured ? 0 : 1)
+  expect(placement).toHaveBeenNthCalledWith(1, captured)
+  expect(placement).toHaveBeenLastCalledWith(false)
   expect(evade).toHaveBeenCalledTimes(mode === 'long' ? 1 : 0)
   if (host.toss) expect(host.toss).toHaveBeenCalledTimes(['quick', 'gentle', 'fast edge'].includes(mode) ? 1 : 0)
   if (mode === 'gentle') expect(host.toss).toHaveBeenCalledWith([0, 0], expect.any(Number), expect.any(Function))
@@ -253,4 +259,15 @@ it.each(['soft', 'hard', 'grab'] as const)('renders the selected pack on a nativ
   expect(screen.getByText('落地啦')).toBeTruthy()
   expect(key()).toBe('idle')
   expect(lands()).toHaveLength(1)
+})
+
+
+it('retires a placement hint when the user switches to precision during a captured drag', async () => {
+  const { precise, done } = await start()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }))
+  window.dispatchEvent(pointer('pointermove', 40, { shiftKey: true }))
+  expect(precise).toHaveBeenCalledOnce()
+  window.dispatchEvent(pointer('pointerup', 60, { screenX: 60 }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(done).toHaveBeenCalledWith(true, false, undefined)
 })

@@ -71,7 +71,11 @@ pub(crate) async fn toss_pet(
                 .social_identity(owner)
                 .ok_or("精灵已失效")?;
             let g = geometry(&window, false).ok_or("桌面无法定位")?;
-            let terrain = cfg!(windows) && !crate::follow::muted(app);
+            // An explicit leave must fall past the old contact, even when
+            // the release is still within the gentle placement radius.
+            let terrain = cfg!(windows)
+                && !crate::follow::muted(app)
+                && !motion::terrain::detached(app, window.label(), revision);
             let state = window.state::<Life>();
             let (member, launch) = {
                 let s = state.lock().unwrap();
