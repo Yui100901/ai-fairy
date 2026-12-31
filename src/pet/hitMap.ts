@@ -104,6 +104,12 @@ function sameMask(a: number[][], b: number[][]) {
   })
 }
 
+// Display-only consumers may observe the exact CSS silhouette already
+// sampled for native input. No second readback or extra native messages.
+const silhouettes = new WeakMap<HTMLElement, number[][]>()
+export function silhouette(root: HTMLElement) { return silhouettes.get(root) }
+export const silhouetteChange = 'fairy-silhouette'
+
 export function useHitMap(
   host: Desktop | undefined,
   root: RefObject<HTMLElement | null>,
@@ -121,6 +127,10 @@ export function useHitMap(
     const send = (rows: number[][]) => {
       if (!live || (previous && sameMask(previous, rows))) return
       previous = rows
+      if (element) {
+        silhouettes.set(element, rows)
+        element.dispatchEvent(new Event(silhouetteChange))
+      }
       void publishMask(host, rows, () => {
         if (previous === rows) previous = undefined
         if (live) reportFailure()
@@ -152,6 +162,7 @@ export function useHitMap(
     document.addEventListener('visibilitychange', visibility)
     return () => {
       live = false
+      if (element) silhouettes.delete(element)
       cancelAnimationFrame(frame)
       stop?.()
       window.removeEventListener('resize', sample)

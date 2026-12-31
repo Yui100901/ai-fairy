@@ -129,6 +129,15 @@ pub struct Position {
     pub y: f64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum NetworkStrip {
+    #[default]
+    Off,
+    Hover,
+    Always,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Profile {
@@ -156,6 +165,8 @@ struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grant: Option<Grant>,
     alerts: bool,
+    #[serde(default)]
+    network_strip: NetworkStrip,
     #[serde(default = "default_shortcuts")]
     shortcuts: Vec<Shortcut>,
     #[serde(default)]
@@ -191,6 +202,8 @@ pub struct ProfilePatch {
     voice: Option<String>,
     tts: Option<Preferences>,
     alerts: Option<bool>,
+    #[serde(rename = "networkStrip")]
+    network_strip: Option<NetworkStrip>,
     shortcuts: Option<Vec<Shortcut>>,
     #[serde(rename = "dshEnabled")]
     dsh_enabled: Option<bool>,
@@ -235,6 +248,7 @@ impl Profile {
             chat,
             grant: None,
             alerts: true,
+            network_strip: NetworkStrip::Off,
             shortcuts: default_shortcuts(),
             dsh_enabled: false,
             dsh_balance: false,
@@ -389,6 +403,9 @@ impl Profile {
             self.voice.clear();
             self.tts = prefs;
         }
+        if let Some(display) = patch.network_strip {
+            self.network_strip = display;
+        }
         if let Some(alerts) = patch.alerts {
             self.alerts = alerts;
         }
@@ -500,6 +517,7 @@ pub enum Recovery {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Visual {
+    network_strip: NetworkStrip,
     id: PetId,
     #[serde(skip_serializing_if = "Option::is_none")]
     display_id: Option<String>,
@@ -758,6 +776,7 @@ impl Profiles {
             return Err("精灵已停用".into());
         }
         Ok(Visual {
+            network_strip: profile.network_strip,
             id,
             group: store.snapshot.groups[&id].clone(),
             name: profile.name.clone(),

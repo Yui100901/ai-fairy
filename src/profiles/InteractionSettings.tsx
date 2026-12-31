@@ -101,6 +101,16 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
       {group && <p className="follow-note">正在设置原件。临时分身共用本只偏好，不单独建档。</p>}
       {category && <CategoryGuide key={category} category={category} draft={draft} visible={visible}
         change={rules ? change : undefined} preset={draft.packId ? studio?.presets?.[draft.packId] : undefined} reveal={reveal}>
+        {category === 'notices' && <>
+          <label>网速<select value={draft.networkStrip ?? 'off'}
+            onChange={e => change({ networkStrip: e.target.value as Profile['networkStrip'] })}>
+            <option value="off">关闭</option>
+            <option value="hover">鼠标靠近显示</option>
+            <option value="always">常驻</option>
+          </select></label>
+          <p>底部保存后仅原件显示。请在「监控授权」允许「整机下载和上传速度」。显示与越线提醒独立。</p>
+          <small>↓ 下载 · ↑ 上传。每列 78 像素，B/s 取整，KB/s、MB/s 按 1000 进位，保留一位小数。</small>
+        </>}
         {!!scope?.length && rules && <p>场景响应与台词用底部「保存」。动作库规则单独保存，临时打断由桌面统一处理。</p>}
         {!!scope?.length && !rules && <p>当前未提供动作库规则编辑，仅预演基础姿势。</p>}
         {!life && (social || user) && <p>桌面互动需在支持的桌面版设置。</p>}
