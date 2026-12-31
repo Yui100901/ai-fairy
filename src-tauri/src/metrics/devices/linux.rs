@@ -60,8 +60,11 @@ struct Slot {
 }
 fn slots(sys: &System, disk: bool) -> Result<Vec<Slot>, Status> {
     let mut slots = Vec::new();
-    for entry in fs::read_dir(if disk { &sys.block } else { &sys.drm })?.take(4096) {
-        let Ok(entry) = entry else { continue };
+    for (index, entry) in fs::read_dir(if disk { &sys.block } else { &sys.drm })?.enumerate() {
+        if index >= 4096 {
+            return Err(Status::Unsupported);
+        }
+        let entry = entry?;
         let path = entry.path();
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
@@ -86,8 +89,9 @@ fn slots(sys: &System, disk: bool) -> Result<Vec<Slot>, Status> {
                 dir: path.join("device"),
             });
         }
-        if slots.len() == 64 {
-            break;
+        // A truncated set cannot prove that a device key is unique.
+        if slots.len() > 64 {
+            return Err(Status::Unsupported);
         }
     }
     slots.sort_by(|a, b| a.label.cmp(&b.label));
@@ -117,12 +121,17 @@ fn support(metric: Metric, dir: &Path) -> Result<(), Status> {
     }
 }
 
-pub(super) fn list(sys: &System) -> Vec<Device> {
+pub(super) fn list(sys: &System, requested: &[Metric]) -> Vec<Device> {
     let mut devices = vec![];
     for disk in [false, true] {
-        let metrics = EXTENSIONS
-            .into_iter()
-            .filter(|m| (*m == Metric::DiskBusy) == disk);
+        let mut metrics = requested
+            .iter()
+            .copied()
+            .filter(|m| (*m == Metric::DiskBusy) == disk)
+            .peekable();
+        if metrics.peek().is_none() {
+            continue;
+        }
         let slots = match slots(sys, disk) {
             Ok(slots) if !slots.is_empty() => slots,
             other => {
@@ -265,6 +274,25 @@ mod tests {
         (dir, sys)
     }
     #[test]
+    fn a_truncated_catalog_cannot_prove_identity_or_block_an_unrelated_disk() {
+        let (_dir, sys) = fixture();
+        let id = key(&sys, &sys.drm.join("card0/device"), false).unwrap();
+        for i in 3..=65 {
+            fs::create_dir(sys.drm.join(format!("card{i}"))).unwrap();
+        }
+        let gpu = list(&sys, &[Metric::Gpu]);
+        assert_eq!(gpu.len(), 1);
+        assert!(gpu[0].id.is_none() && gpu[0].status == Status::Unsupported);
+        assert!(matches!(
+            probe(&sys, Kind::Gpu, &id),
+            Err(Status::Unsupported)
+        ));
+        let disk = list(&sys, &[Metric::DiskBusy]);
+        assert_eq!(disk.len(), 1);
+        assert!(disk[0].id.is_some() && disk[0].status == Status::Ready);
+    }
+
+    #[test]
     fn gpu_identity_cannot_move_to_a_second_card_or_to_an_ambiguous_slot() {
         let (_dir, sys) = fixture();
         let first = sys.drm.join("card0/device");
@@ -275,7 +303,7 @@ mod tests {
         assert!(matches!(probe(&sys, Kind::Gpu, &a), Ok(Raw::Gpu(15))));
         assert!(matches!(probe(&sys, Kind::Gpu, &b), Ok(Raw::Gpu(88))));
         assert_eq!(support(Metric::Vram, &first), Err(Status::Unsupported));
-        assert!(list(&sys)
+        assert!(list(&sys, &EXTENSIONS)
             .iter()
             .any(|d| d.metric == Metric::Vram && d.id.as_ref() == Some(&b)));
         fs::write(first.join("unique_id"), "b02").unwrap();
@@ -284,7 +312,7 @@ mod tests {
             probe(&sys, Kind::Gpu, &b),
             Err(Status::Unsupported)
         ));
-        assert!(list(&sys)
+        assert!(list(&sys, &EXTENSIONS)
             .iter()
             .filter(|d| matches!(d.metric, Metric::Gpu | Metric::Vram))
             .all(|d| d.id.is_none() && d.reason == Some("设备标识不唯一")));
@@ -301,7 +329,7 @@ mod tests {
         let card = sys.drm.join("card2/device");
         let target = key(&sys, &card, false).unwrap();
         let mut hub = crate::metrics::Hub::open(dir.path().into());
-        hub.discover = std::sync::Arc::new(move || list(&sys));
+        hub.discover = std::sync::Arc::new(move |metrics| list(&sys, metrics));
         let request = Permissions {
             vram: Some(target.clone()),
             ..Default::default()
@@ -309,7 +337,7 @@ mod tests {
         for (total, other) in [("0", "a01"), ("unknown", "a01"), ("1000", "b02")] {
             fs::write(card.join("mem_info_vram_total"), total).unwrap();
             fs::write(&first_id, other).unwrap();
-            let catalog = hub.devices().await.unwrap();
+            let catalog = hub.devices(EXTENSIONS.to_vec()).await.unwrap();
             let vram = catalog
                 .iter()
                 .find(|d| d.metric == Metric::Vram && d.label == "GPU 2")
