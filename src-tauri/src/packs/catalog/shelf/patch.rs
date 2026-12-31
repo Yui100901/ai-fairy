@@ -307,9 +307,35 @@ impl Packs {
                 {
                     continue;
                 }
-                let Some(actual) = resolve(action) else {
-                    continue;
-                };
+                let actual = resolve(action).or_else(|| {
+                    // A built-in appearance has no pack resolver. Advertise only
+                    // the atom's declared, published single-body fallback.
+                    // Rule and intent permissions are checked before the draw.
+                    if info.is_some() {
+                        return None;
+                    }
+                    let fallback = atom.fallback.as_deref()?;
+                    let base = shelf.compiled.items.get(&format!("builtin:{fallback}"))?;
+                    if base.reason.is_some()
+                        || base.entry.slots != 1
+                        || !base.entry.entries.iter().any(|e| e == "rule")
+                        || base
+                            .atom
+                            .as_ref()
+                            .is_none_or(|a| a.capabilities.iter().any(|c| c != "body"))
+                        || shelf
+                            .sources
+                            .get(source)?
+                            .library
+                            .hidden
+                            .iter()
+                            .any(|key| key == fallback)
+                    {
+                        return None;
+                    }
+                    resolve(fallback)
+                });
+                let Some(actual) = actual else { continue };
                 if actual != *action {
                     if (actual == "core:idle" || !action.starts_with("core:"))
                         && atom.fallback.as_ref() != Some(&actual)
