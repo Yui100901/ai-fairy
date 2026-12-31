@@ -21,7 +21,7 @@ function sources(media: MediaList): [string, string][] {
   if (media.model) for (const clip of clipOptions(media.model)) choices.push(['clip/' + clip.index, clip.label])
   return choices
 }
-function candidate(key: string, media: MediaList, atom: AtomicAction): BindingCandidate {
+export function candidate(key: string, media: MediaList, atom: AtomicAction): BindingCandidate {
   const row: BindingCandidate = { weight: 1, mode: 'once' }
   let duration = 0
   if (key.startsWith('clip/')) {
