@@ -1,0 +1,7 @@
+{
+  "programs":{
+    "greet":{"version":1,"enabled":true,"sourceId":"park","actionId":"park:hello","catalogRevision":7,"libraryRevision":1,"slots":[1,0],"handoffs":[],"allowFallback":false},
+    "comfort-in-place":{"version":1,"enabled":true,"sourceId":"park","actionId":"park:comfort","catalogRevision":7,"libraryRevision":1,"slots":[0,1],"handoffs":[],"allowFallback":false},
+    "relay":{"version":1,"enabled":true,"sourceId":"park","actionId":"park:relay","catalogRevision":7,"libraryRevision":1,"slots":[0,1,2],"handoffs":["take-one","take-two"],"allowFallback":false}
+  }
+}
