@@ -72,9 +72,49 @@ fn cpu_and_capacity_reject_inconsistent_samples_and_expire_without_zeros() {
         serde_json::to_value(&free).unwrap(),
         serde_json::json!({
             "metric":"diskFree","unit":"B","scope":"test","value":20.0,
-            "sampledAt":1000,"expiresAt":91000,"status":"ready",
+            "grantRevision":0,"sampledAt":1000,"expiresAt":91000,"status":"ready",
         })
     );
+}
+
+#[test]
+fn projections_stamp_the_live_grant_without_renewing_or_relabeling_cached_data() {
+    let mut book = StateBook::default();
+    let metric = Metric::Vram;
+    let old = "a".repeat(64);
+    let next = "b".repeat(64);
+    book.grants.vram = Some(old.clone());
+    book.grants.revision = 7;
+    let item = Reading::synthetic(metric, Some(&old), 1000, Some(0.));
+    let expires = item.expires_at;
+    book.cache.insert(metric, item);
+    let ready = book.snapshot(metric, 1004);
+    assert_eq!(ready.value, Some(0.));
+    assert_eq!(ready.grant_revision, 7);
+
+    book.grants.revision = 8;
+    book.grants.network = true;
+    let cached = book.snapshot(metric, expires - 1);
+    assert_eq!(cached.grant_revision, 8);
+    assert_eq!(cached.sampled_at, 1000);
+    assert_eq!(cached.expires_at, expires);
+    assert_eq!(book.snapshot(metric, expires).status, Status::Warming);
+
+    book.grants.revision = 9;
+    book.grants.vram = Some(next.clone());
+    let changed = book.snapshot(metric, 1005);
+    assert_eq!(changed.grant_revision, 9);
+    assert_eq!(changed.status, Status::Warming);
+    assert_eq!(changed.scope, next);
+    assert_eq!(changed.value, None);
+
+    book.grants.revision = 10;
+    book.grants.vram = None;
+    let disabled = book.snapshot(metric, 1006);
+    assert_eq!(disabled.grant_revision, 10);
+    assert_eq!(disabled.status, Status::Disabled);
+    assert_eq!(disabled.value, None);
+    assert_eq!(ready.grant_revision, 7);
 }
 
 #[tokio::test]

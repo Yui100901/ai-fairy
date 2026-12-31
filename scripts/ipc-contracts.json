@@ -502,7 +502,7 @@
       "metrics",
       "events"
     ],
-    "output": "订阅编号及按需读数增量"
+    "output": "订阅编号及按需读数增量，每项带原生授权修订 grantRevision、原始采样和截止时刻"
   },
   "write_interaction_chunk": {
     "bounds": "每次 48 字节头和 1 至 262144 字节载荷，最多一个在途块，图片 32 MiB、文档 1 MiB",
