@@ -32,6 +32,7 @@ pub fn initial(owner: &str, module: &Value, revision: u64, now: u64) -> Mind {
         needs: BTreeMap::new(),
         urgent: Vec::new(),
         need_usage: Vec::new(),
+        rest_until: 0,
         recent: Vec::new(),
         seen: Vec::new(),
         history: Vec::new(),
@@ -71,7 +72,20 @@ pub(super) fn advance(s: &mut Mind, module: &Value, now: u64, activity: Activity
     }
     let elapsed = (now - s.at) as f64;
     affect::relax(s, module, elapsed);
-    advance_needs(s, module, elapsed, activity);
+    // A painted rest pose may overlap a real nap. Treat that overlap as
+    // one sleep interval, never charge awake time or restore twice.
+    if activity == Activity::Awake && s.rest_until > s.at {
+        let end = now.min(s.rest_until);
+        advance_needs(s, module, (end - s.at) as f64, Activity::Sleep);
+        if end < now {
+            advance_needs(s, module, (now - end) as f64, activity);
+        }
+    } else {
+        advance_needs(s, module, elapsed, activity);
+    }
+    if now >= s.rest_until {
+        s.rest_until = 0;
+    }
     s.seen.retain(|v| v.until > now);
     s.recent.retain(|v| v.expires > now);
     s.history.retain(|v| v.until > now || v.expires > now);
@@ -175,6 +189,21 @@ pub(super) fn demand(s: &Mind, module: &Value, intent: &str, contributions: &mut
     }
 }
 
+/// A rest intent may use a custom atom or sequence. A generic fallback
+/// cannot establish rest merely because the requested variant meant rest.
+pub(super) fn resting(s: &Mind, module: &Value, chosen: &Value) -> bool {
+    let rule = &module["needs"]["rest"];
+    let target = &chosen["target"];
+    let variant = &chosen["variant"];
+    s.needs.contains_key("rest")
+        && list(&rule["intents"]).contains(&chosen["intentId"])
+        && quota(s, "rest", rule).is_ok()
+        && !(target["sourceId"] == "builtin" && target["actionId"] == "core:idle")
+        && ((target["sourceId"] == variant["sourceId"]
+            && target["actionId"] == variant["actionId"])
+            || (target["sourceId"] == "builtin" && target["actionId"] == "core:sleep"))
+}
+
 pub(super) fn recover(s: &mut Mind, module: &Value, intent: &str) {
     for key in NEEDS {
         let Some(mut value) = s.needs.get(key).copied() else {
@@ -182,6 +211,9 @@ pub(super) fn recover(s: &mut Mind, module: &Value, intent: &str) {
         };
         let rule = &module["needs"][key];
         if list(&rule["intents"]).iter().any(|v| v == intent) {
+            if key == "rest" && s.rest_until <= s.at {
+                continue;
+            }
             let Ok(count) = quota(s, key, rule) else {
                 continue;
             };
