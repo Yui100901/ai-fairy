@@ -23,7 +23,7 @@ export function useHouseMinds(pets: Profile[], enabled: boolean) {
       const recipes = new Map<string,IdleRecipe>()
       await Promise.all(pets.filter(p => p.enabled).map(async pet => {
         const snapshot = await readPsychology(pet.id).catch(() => undefined)
-        const effective = snapshot && resolvePsychology(snapshot)
+        const effective = snapshot?.enabled && snapshot.local ? resolvePsychology(snapshot) : undefined
         if (effective && snapshot) recipes.set(pet.id, {
           revision:snapshot.revision, rate:effective.settings.idleRate.value,
           events:[...new Set(effective.module.intents?.map(row => row.on))], catalogRevision,
@@ -35,11 +35,15 @@ export function useHouseMinds(pets: Profile[], enabled: boolean) {
       catalogRevision = change.revision
       void refresh()
     })]
-    for (const pending of listeners) void pending.catch(() => {})
+    const subscriptions: Array<() => void> = []
+    for (const pending of listeners) void pending.then(off => {
+      if (live) subscriptions.push(off)
+      else off()
+    }).catch(() => {})
     void refresh()
     return () => {
       live = false
-      for (const pending of listeners) void pending.then(off => off()).catch(() => {})
+      for (const off of subscriptions) off()
     }
   }, [key])
   return {loading: !!key && saved?.key !== key, recipes:key && saved?.key === key ? saved.recipes : undefined}
@@ -57,9 +61,11 @@ export function useWindowMind(visual: Visual, enabled: boolean) {
       if (serial === request) set({key,mind})
     }
     const listener = listen('desktop-life-changed',refresh)
-    void listener.catch(() => {})
+    let mounted = true
+    let unsubscribe: (() => void) | undefined
+    void listener.then(off => { if(mounted) unsubscribe = off; else off() }).catch(() => {})
     void refresh()
-    return () => { ++serial; void listener.then(off => off()).catch(() => {}) }
+    return () => { mounted = false; ++serial; unsubscribe?.() }
   }, [key])
   return key && result?.key === key ? result.mind : undefined
 }
