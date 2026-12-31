@@ -141,7 +141,6 @@ function Dialog({
           {speech.waiting > 0 && ' · ' + speech.waiting + ' 条排队中'}</span>
         <button onClick={() => speech.stop()}>停止朗读</button>
       </div>}
-      {open && speech.chatError && <div role="status" className="chat-notice">{speech.chatError}</div>}
       <VoiceStatus mic={mic} />
       {active && mic.available && <AddressEntry active={active} mic={mic} address={address} />}
       {pets.map((pet, index) => {
@@ -265,6 +264,7 @@ function Thread({
   const canRead = useMemo(() => turns.some(turn => readable(turn, false)), [turns])
   const reading = !mic.view && !resetting && canRead
     ? speech.options(pet) : undefined
+  const readError = reading?.available && speech.chatError(pet.id)
   const oversize = tooLong(draft)
   const disabled = !!toggle && !demo
   const runtime = pet.runtime
@@ -334,8 +334,8 @@ function Thread({
           </div>
         </div>
       ) : null}
-      {reading?.hint && (reading.available || !speech.chatError) &&
-        <div className="chat-notice"><span>{reading.hint}</span></div>}
+      {readError && <div role="status" className="chat-notice">{readError}</div>}
+      {reading?.hint && <div className="chat-notice"><span>{reading.hint}</span></div>}
       <History pet={pet} turns={turns} boundaries={thread.boundaries} active={thread.active}
         disabled={disabled} retry={canSend ? submit : undefined}
         remember={!!direct && !disabled && !!modelSettings && !modelSettings.preview}

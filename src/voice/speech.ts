@@ -50,19 +50,21 @@ interface Task extends Events {
   phase: 'playing' | 'synthesizing'
 }
 type Phase = Task['phase'] | 'idle' | 'queued'
+type Failure =
+  | { kind: 'chat'; owner: PetId; stamp: string; message: string }
+  | { kind: 'preview'; owner?: PetId; message: string }
 interface View {
   speaking?: PetId
   name: string
   phase: Phase
   waiting: number
   previewPhase: Phase
-  error: string
   previewError: string
-  chatError: string
+  chatError: (owner: PetId) => string
 }
 
 const idle: View = {
-  name: '', phase: 'idle', waiting: 0, previewPhase: 'idle', error: '', previewError: '', chatError: '',
+  name: '', phase: 'idle', waiting: 0, previewPhase: 'idle', previewError: '', chatError: () => '',
 }
 const fallback = defaultTts()
 const newKey = () => crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint8Array(16)).join('-')
@@ -88,9 +90,17 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
   let waiting: Entry[] = []
   let active: Task | undefined
   let recording = false
-  let failure: { message: string; owner?: PetId; preview: boolean } | undefined
+  // Each original owns its last error. A settings audition has a separate slot.
+  const failures = new Map<PetId | null, Failure>()
+
+  function failed({ kind, owner, stamp }: Pick<Entry, 'kind' | 'owner' | 'stamp'>, message: string) {
+    if (kind === 'preview') failures.set(null, { kind, owner, message })
+    if (kind === 'chat' && owner) failures.set(owner, { kind, owner, stamp, message })
+  }
 
   function publish() {
+    // Keep configuration stamps and request data out of the UI snapshot.
+    const messages = new Map(Array.from(failures, ([id, failure]) => [id, failure.message] as const))
     report({
       speaking: active?.phase === 'playing' && active.entry.kind === 'chat' ? active.entry.owner : undefined,
       name: active?.entry.name ?? waiting[0]?.name ?? '',
@@ -98,9 +108,8 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
       waiting: waiting.length,
       previewPhase: active?.entry.kind === 'preview' ? active.phase
         : waiting.some(e => e.kind === 'preview') ? 'queued' : 'idle',
-      error: failure?.message ?? '',
-      previewError: failure?.preview ? failure.message : '',
-      chatError: failure && !failure.preview ? failure.message : '',
+      previewError: messages.get(null) ?? '',
+      chatError: id => messages.get(id) ?? '',
     })
   }
 
@@ -140,9 +149,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     function done(cancel: boolean, message?: string, reason?: string) {
       if (active !== task) return
       retire(task, cancel, reason ?? (message ? 'voice-failed' : cancel ? 'voice-cancelled' : ''))
-      if (message && task.entry.kind !== 'line') {
-        failure = { message, owner: task.entry.owner, preview: task.entry.kind === 'preview' }
-      }
+      if (message) failed(task.entry, message)
       next()
     }
     const task: Task = {
@@ -178,34 +185,42 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     }
   }
 
-  function remove(matches: (entry: Entry) => boolean, clearError = false) {
-    const cleared = clearError && !!failure
-    if (cleared) failure = undefined
-    const count = waiting.length
+  function remove(matches: (entry: Entry) => boolean, clear?: (failure: Failure) => boolean) {
+    const queued = waiting.length
+    const errors = failures.size
+    if (clear) {
+      for (const [id, failure] of failures) if (clear(failure)) failures.delete(id)
+    }
     waiting = waiting.filter(e => !matches(e))
     if (active && matches(active.entry)) {
       retire(active, true)
       // All affected conversations must be retired in this render before
       // another request can be handed to the system or the network.
       if (waiting.length) queueMicrotask(next)
-    } else if (!cleared && count === waiting.length) return
+    } else if (queued === waiting.length && errors === failures.size) return
     publish()
   }
 
   function configure(updated: Context) {
     const muting = context.enabled && !updated.enabled
+    const changed = context.config !== updated.config
     context = updated
-    const owner = failure?.owner
-    remove(entry => !valid(entry), muting || !!(owner && updated.pets && !updated.pets.some(p => p.id === owner && p.enabled)))
+    remove(entry => !valid(entry), failure => {
+      if (muting || (failure.kind === 'chat' && updated.synthesis === false)) return true
+      if (!failure.owner) return false
+      const pet = updated.pets?.find(p => p.id === failure.owner)
+      if (!pet) return !!updated.pets || changed
+      return !pet.enabled || (failure.kind === 'chat' && stamp(updated.config, pet) !== failure.stamp)
+    })
   }
 
-  function stop(id?: PetId) {
-    remove(e => !id || e.owner === id, !id || failure?.owner === id)
+  function stopFor(kind?: Failure['kind'], id?: PetId) {
+    const matches = (e: Pick<Entry, 'kind' | 'owner'>) => (!kind || e.kind === kind) && (!id || e.owner === id)
+    remove(matches, matches)
   }
-  function stopChat(id?: PetId) {
-    remove(e => e.kind === 'chat' && (!id || e.owner === id), !failure?.preview && (!id || failure?.owner === id))
-  }
-  const stopPreview = () => remove(e => e.kind === 'preview', failure?.preview)
+  const stop = (id?: PetId) => stopFor(undefined, id)
+  const stopChat = (id?: PetId) => stopFor('chat', id)
+  const stopPreview = () => stopFor('preview')
   const stopLine = (id?: PetId) => remove(e => e.kind === 'line' && (!id || (!e.reminder && e.owner === id)))
   function interrupt() {
     recording = true
@@ -215,7 +230,8 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
 
   function manual(entry: Entry) {
     stopLine()
-    failure = undefined
+    if (entry.kind === 'preview') failures.delete(null)
+    else if (entry.owner) failures.delete(entry.owner)
     waiting.push(entry)
     next()
   }
@@ -223,7 +239,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
   function sample(load: () => Promise<ArrayBuffer>, label: string) {
     const entry: Entry = { kind: 'preview', key: newKey(), name: label, load, stamp: '', volume: 100 }
     if (valid(entry)) return manual(entry)
-    failure = { message: '当前已静音、正在录音或无法播放语音文件。', preview: true }
+    failed(entry, '当前已静音、正在录音或无法播放语音文件。')
     publish()
   }
 
@@ -314,7 +330,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
 
   function enqueue(text: string, pet?: Profile, preview?: PreviewRequest, key?: string, sync?: SpeechSync) {
     function reject(message: string) {
-      failure = { message, owner: pet?.id, preview: !!preview }
+      failed({ kind: preview ? 'preview' : 'chat', owner: pet?.id, stamp: preview ? '' : stamp(context.config, pet) }, message)
       publish()
     }
     if (!context.enabled || context.synthesis === false || recording || !env.visible()) return reject('当前已静音或正在录音，暂时无法朗读。')
