@@ -31,6 +31,8 @@ export function paintFrame(canvas: HTMLCanvasElement, edge: number, bitmap: Imag
 export interface VisualInput {
   instanceId?: PetId
   sourceId?: string
+  localPose?: string
+  onPoseEnd?: () => void
   round?: number
   /** Matching, weighted selection for an explicitly linked demo. */
   demoRoll?: number
@@ -68,6 +70,8 @@ export interface Selection {
 
 export interface RenderContext extends Viewport {
   thumbnail?: boolean
+  localPose?: string
+  onPoseEnd?: () => void
   canvas: HTMLCanvasElement
   appearance: Builtin
   pose: VisualInput['pose']
@@ -195,6 +199,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         selection, current, fail, signal: abort.signal,
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
         action: standard(action, pose),
+        localPose: kind === 'pack' && purpose === 'desktop' && !view.reduced ? input.localPose : undefined,
+        onPoseEnd: input.onPoseEnd,
         atomic: kind === 'pack' && action && ACTION_ID.test(action)
           ? { action: action as ActionId, petId: input.instanceId, sourceId: input.sourceId } : undefined,
         duetOwner: !input.sourceId || input.sourceId === 'builtin' ? input.instanceId : undefined,
@@ -259,6 +265,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
       const newRound = input?.round !== next.round || input?.demoRoll !== next.demoRoll || input?.sourceId !== next.sourceId
+        || input?.localPose !== next.localPose
       const bound = (action?: string) => !!action && (ACTION_ID.test(action) || mappedDuet(action))
       const atomicChange = bound(input?.action) || bound(next.action)
       const mappingChanged = atomicChange && (input?.modelSettings?.clips !== next.modelSettings?.clips

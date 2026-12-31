@@ -179,6 +179,12 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
     stopClock?.()
     stopAudio?.()
     stopAudio = undefined
+    if (current() && ctx.localPose?.startsWith('touch:') && ctx.onPoseEnd && asset.cut?.mode === 'once') {
+      // Re-enter a real idle plan with current hotspot geometry, never a
+      // borrowed first-frame bitmap left on screen until the bubble expires.
+      ctx.onPoseEnd()
+      return
+    }
     if (asset.cut?.mode === 'once' && plan.idleStillId != null) void still({ idleId: plan.idleStillId, reason: '动作播放完毕' })
   }
 
@@ -260,9 +266,9 @@ export const packAdapter: Adapter = {
         }
       }
       const { atomic } = ctx
-      const plan = ctx.plan ?? duet ?? (atomic
-        ? await resolveAction(packId, atomic.action, { petId: atomic.petId, sourceId: atomic.sourceId })
-        : await resolveAction(packId, action))
+      const source = atomic ? { petId: atomic.petId, sourceId: atomic.sourceId } : undefined
+      const plan = ctx.plan ?? duet ?? await resolveAction(packId, atomic?.action ?? action,
+        ctx.localPose ? { ...source, localPose: ctx.localPose } : source)
       // A chat selector is a thumbnail, not a second animated preview of
       // every original. Never reserve a graphics context for these icons.
       if (ctx.thumbnail && plan.model) {

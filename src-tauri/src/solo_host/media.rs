@@ -60,10 +60,18 @@ pub async fn resolve_pack_action(
     window: WebviewWindow,
     pack_id: String,
     action: String,
+    pet_id: Option<String>,
     source_id: Option<String>,
+    local_pose: Option<String>,
 ) -> Read<Value> {
     read(window, false, move |c| {
-        c.plan(&pack_id, &action, source_id.as_deref())
+        c.window_plan(
+            &pack_id,
+            &action,
+            pet_id.as_deref(),
+            source_id.as_deref(),
+            local_pose.as_deref(),
+        )
     })
     .await
 }

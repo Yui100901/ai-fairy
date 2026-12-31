@@ -106,12 +106,11 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
 
   function valid(entry: Entry) {
     if (!context.enabled || recording || !env.visible()) return false
-    if (entry.kind === 'line' && 'request' in entry && context.synthesis === false) return false
     if (entry.kind === 'line' && active?.phase !== 'playing' && env.now() >= entry.expires) return false
     if ('load' in entry) {
       if (!window.AudioContext) return false
       if (entry.kind === 'preview') return true
-    } else if (!entry.local && !context.api) return false
+    } else if (context.synthesis === false || (!entry.local && !context.api)) return false
     const pet = context.pets ? context.pets.find(p => p.id === entry.owner) : entry.standalone
     if (entry.owner && !pet?.enabled) return false
     if (entry.kind === 'line') return !!pet && lineStamp(context.config, pet) === entry.stamp
@@ -169,8 +168,11 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     if ('load' in entry) {
       publish()
       void playAudio(entry.load, entry.volume, task)
-    } else if (entry.local) speakLocal(entry.request.text, entry.request.params, task)
-    else {
+    } else if (entry.local) {
+      const automatic = entry.kind === 'line'
+      if (automatic) publish()
+      speakLocal(entry.request.text, entry.request.params, task, automatic)
+    } else {
       publish()
       void speakRemote(context.api!, entry.request, entry.volume, task)
     }
