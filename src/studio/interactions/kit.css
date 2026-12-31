@@ -32,3 +32,18 @@
 .kit-overlay canvas { display: block; }
 .kit-overlay[data-draw] canvas { cursor: crosshair; touch-action: none; }
 .kit-overlay i { position: absolute; box-sizing: border-box; border: 2px solid; pointer-events: none; }
+.kit-editor, .kit-scan, .kit-zone, .kit-zone fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.kit-zone fieldset { margin: 0; padding: 0; border: 0; }
+.kit-editor .kit-stage canvas { max-height: 280px; }
+.kit-editor :is(button, output, small, strong) { overflow-wrap: anywhere; }
+.kit-editor .kit-fields :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; }
+.kit-scan { border-block: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding-block: 10px; }
+.kit-scan .kit-fields { align-items: end; }
+.kit-suggestions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 6px; }
+.kit-suggestions label { cursor: pointer; }
+.kit-suggestions small { display: block; }
