@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from './pngFixture'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { drawActorFrame } from './actorFrame'
@@ -43,7 +44,7 @@ beforeEach(() => {
       return base
     }
     if (cmd === 'read_pack_model') return new ArrayBuffer(16)
-    if (cmd === 'read_pack_still') return btoa('image')
+    if (cmd === 'read_pack_still') return testPng('image')
     throw Error('unexpected call')
   })
 })
@@ -176,7 +177,7 @@ it.each([
     if (cmd !== 'read_pack_still') throw Error('unexpected call')
     stills.push(assetId)
     if (assetId !== available) throw Error('unreadable')
-    return btoa('image')
+    return testPng('image')
   })
   const notice = vi.fn()
   const view = render(<Fairy {...input} onNotice={notice} />)
@@ -292,7 +293,7 @@ it.each(['2d', 'glb', 'vrm', 'mixed'])('copies only a completed %s role surface 
       model: type === '2d' ? undefined : { ...model, type: type === 'vrm' ? 'vrm' : 'glb' },
     }
     if (cmd === 'read_pack_model') return new ArrayBuffer(16)
-    if (cmd === 'read_pack_still') return btoa('image')
+    if (cmd === 'read_pack_still') return testPng('image')
     throw Error('unexpected resource')
   })
   const drawImage = vi.fn()

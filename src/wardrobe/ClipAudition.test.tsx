@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from '../appearance/pngFixture'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { autoView, type ModelInfo, type PlaybackSettings } from '../appearance/model3d'
@@ -44,7 +45,7 @@ beforeEach(() => {
       regions: [], posterAvailable: false, resolvedAction: args.action,
     }
     if (name === 'read_pack_model') return new ArrayBuffer(16)
-    if (name === 'read_pack_still') return btoa('image')
+    if (name === 'read_pack_still') return testPng('image')
     throw Error('unexpected call')
   })
 })

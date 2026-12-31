@@ -1,8 +1,8 @@
-import { invoke } from '@tauri-apps/api/core'
+import { readPng } from './png'
 import { animationClock } from './diagnostics'
 import { canvasFrame, hitThreshold, type RenderFrame } from './frame'
 import { inverse, poseLayers, project, swing, tiltAround, type JointState, type Transform } from './layers'
-import { decode, type LiftInput, type Rig } from './pack'
+import type { LiftInput, Rig } from './pack'
 
 interface Texture {
   bitmap: ImageBitmap
@@ -11,9 +11,9 @@ interface Texture {
 interface Entry { promise: Promise<Texture>; refs: number }
 const shared = new Map<string, Entry>()
 
-async function texture(packId: string, assetId: number) {
-  const payload = await invoke<string>('read_pack_still', { packId, assetId })
-  const bitmap = await decode(payload)
+async function texture(packId: string, assetId: number, revision: number | undefined, current: () => boolean) {
+  const bitmap = await readPng(packId, assetId, revision, current)
+  if (!bitmap) throw Error('图层已释放')
   try {
     if (!bitmap.width || !bitmap.height || bitmap.width > 384 || bitmap.height > 384) throw Error()
     const canvas = document.createElement('canvas')
@@ -33,13 +33,16 @@ async function texture(packId: string, assetId: number) {
 
 // Concurrent players share decoded stills only. The last lease also owns
 // cleanup of a decode that finishes after a hide, outfit change or re-grab.
-function borrow(packId: string, rig: Rig) {
+function borrow(packId: string, rig: Rig, revision?: number) {
   const ids = new Set(rig.parts.flatMap(p => [p.asset, ...Object.values(p.expressions ?? {})]))
   const leases = [...ids].map(id => {
-    const key = packId + '/' + id
-    const entry = shared.get(key) ?? { promise: texture(packId, id), refs: 0 }
+    const key = JSON.stringify([packId, revision, id])
+    let entry = shared.get(key)
+    if (!entry) {
+      entry = { promise: texture(packId, id, revision, () => shared.get(key) === entry), refs: 0 }
+      shared.set(key, entry)
+    }
     entry.refs++
-    shared.set(key, entry)
     return { key, entry, id }
   })
   let live = true
@@ -69,6 +72,7 @@ function transformed(ctx: CanvasRenderingContext2D, t: Transform, image: HTMLCan
 interface Round {
   round: number
   packId?: string
+  revision?: number
   phase: LiftInput['phase']
   rig?: Rig
   leases?: ReturnType<typeof borrow>
@@ -110,7 +114,7 @@ export function createLiftRenderer(canvas: HTMLCanvasElement, publish: (output: 
   function load(state: Round, rig: Rig) {
     if (!state.packId || state.rig) return
     state.rig = rig
-    const leases = state.leases = borrow(state.packId, rig)
+    const leases = state.leases = borrow(state.packId, rig, state.revision)
     void leases.ready.then(rows => {
       if (session !== state) return
       state.textures = new Map(rows)
@@ -217,10 +221,10 @@ export function createLiftRenderer(canvas: HTMLCanvasElement, publish: (output: 
       end()
       return frame
     }
-    if (session?.round !== input.round || session.packId !== packId) {
+    if (session?.round !== input.round || session.packId !== packId || session.revision !== frame.flat.catalogRevision) {
       cancel()
       session?.leases?.release()
-      session = { round: input.round, packId, phase: input.phase, joints: new Map() }
+      session = { round: input.round, packId, revision: frame.flat.catalogRevision, phase: input.phase, joints: new Map() }
     }
     lift = input
     if (input.phase !== 'release') session.phase = input.phase

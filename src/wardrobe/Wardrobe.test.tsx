@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from '../appearance/pngFixture'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Fairy } from '../appearance/Fairy'
@@ -36,7 +37,7 @@ beforeEach(() => {
       resolvedAction: args?.action === 'low' ? 'tired' : args?.action, regions: [], posterAvailable: false, idleStillId: 0,
       candidates: [{ kind: 'still', assetId: args?.action === 'idle' ? 0 : 1 }],
     }
-    if (command === 'read_pack_still') return btoa('frame')
+    if (command === 'read_pack_still') return testPng('frame')
     return undefined
   })
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
@@ -142,7 +143,7 @@ it('discards superseded reads, letterboxes at physical resolution and resamples 
   view.container.addEventListener('fairy-frame-ready', ready)
   view.rerender(<Fairy target="test" packId="one" appearance="codex" pose="tired" size={100} />)
   await waitFor(() => expect(ready).toHaveBeenCalledOnce())
-  await act(async () => resolve(btoa('stale')))
+  await act(async () => resolve('stale'))
   expect(paint).toHaveBeenCalledOnce()
   expect(paint).toHaveBeenCalledWith(expect.anything(), 0, 37.5, 150, 75)
   expect(close).toHaveBeenCalledOnce()
@@ -280,7 +281,7 @@ it('previews a native mixed action one candidate at a time and resets listening 
       return { resolvedAction: playing ? 'playing' : 'idle', regions, posterAvailable: true,
         idleStillId: 3, candidates: playing ? candidates : candidates.slice(0, 1) }
     }
-    if (name === 'read_pack_strip') return { png: btoa('strip'), frames: 2 }
+    if (name === 'read_pack_strip') return testPng('strip', 2)
     if (name === 'read_pack_media') return new Promise(() => {})
     return host(name, args)
   })
@@ -533,7 +534,7 @@ it('previews a mixed pack in its preferred mode and switches locally without cha
       resolvedAction: 'idle', regions: [], posterAvailable: true, model: importedModel, preferred: '2d',
       candidates: [{ kind: 'still', assetId: 0 }],
     }
-    if (command === 'read_pack_still') return btoa('frame')
+    if (command === 'read_pack_still') return testPng('frame')
   })
   render(<Wardrobe packId="one" choose={choose} />)
   fireEvent.click(await screen.findByText('选择文件夹'))

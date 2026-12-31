@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from '../appearance/pngFixture'
 import type { ComponentProps, ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -39,8 +40,8 @@ beforeEach(() => {
   } as unknown as CanvasRenderingContext2D)
   invoke.mockImplementation(async (cmd, { action, request }) => {
     if (cmd === 'rehearse_toss') return snapshot(request.requestId, request.side, request.speed)
-    if (cmd === 'read_pack_strip') return { png: btoa('strip'), frames: 2 }
-    if (cmd === 'read_pack_still') return btoa('still')
+    if (cmd === 'read_pack_strip') return testPng('strip', 2)
+    if (cmd === 'read_pack_still') return testPng('still')
     if (cmd !== 'resolve_pack_action') throw Error(cmd)
     const hard = action === 'interaction:land-hard'
     const exact = hard || action === 'interaction:land-soft'

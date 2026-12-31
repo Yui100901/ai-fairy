@@ -275,6 +275,31 @@
     ],
     "output": "无"
   },
+  "read_pack_still": {
+    "bounds": "PNG ≤ 1 MiB，单帧尺寸 ≤ 384 × 384",
+    "caller": "小屋含已批准预览、绑定角色包的精灵窗或独立版精灵窗",
+    "cancel": "读取后复核窗口、包和可选目录修订，隐藏、换装或销毁丢弃结果并释放位图",
+    "client": "src/appearance/png.ts",
+    "input": [
+      "assetId",
+      "catalogRevision",
+      "packId"
+    ],
+    "output": "原始 PNG，空 assetId 仅允许包封面"
+  },
+  "read_pack_strip": {
+    "bounds": "每帧 ≤ 1 MiB、384 × 384。按索引读取 1 至 6 帧",
+    "caller": "小屋含已批准预览、绑定角色包的精灵窗或独立版精灵窗",
+    "cancel": "读取后复核窗口、包和可选目录修订，隐藏、换装或销毁丢弃结果并释放位图",
+    "client": "src/appearance/png.ts",
+    "input": [
+      "assetId",
+      "catalogRevision",
+      "index",
+      "packId"
+    ],
+    "output": "AFSP v1 小端 12 字节头含版本、实际帧数和 PNG 字节数，随后为 PNG"
+  },
   "read_psychology_state": {
     "bounds": "每页最多 20 条，保留最近 100 条",
     "caller": "主窗口",

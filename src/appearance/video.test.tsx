@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testPng } from './pngFixture'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WardrobeFrame } from './Fairy'
@@ -60,7 +61,7 @@ function fixture(id: string, audio = true, reduced = false, listen = true) {
       regions: [{ id: 'body', x: 0, y: .1, width: 1, height: .8 }],
       candidates: [{ assetId: 7, kind: 'video', hasPoster: true, hasAudio: audio }],
     }
-    if (name === 'read_pack_still') return btoa('poster')
+    if (name === 'read_pack_still') return testPng('poster')
     if (name !== 'read_pack_media' || args.assetId !== 7) throw new Error()
     requests.push(args.audio)
     return new ArrayBuffer(12)
@@ -255,7 +256,7 @@ it.each(['still', 'strip'])('only requests the independent audio of a %s when li
       resolvedAction: args.action, regions: [], posterAvailable: false, idleStillId: 7,
       candidates: [{ assetId: 7, kind, frameCount: 2, fps: 8, perStrip: 6, hasAudio: true }],
     }
-    if (name === 'read_pack_strip') return { png: btoa('strip'), frames: 2 }
+    if (name === 'read_pack_strip') return testPng('strip', 2)
     return original(name, args)
   })
   f.change('image-' + kind, 'touched')

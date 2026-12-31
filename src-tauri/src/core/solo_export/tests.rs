@@ -196,7 +196,11 @@ fn solo_offline_receiver_reads_only_reviewed_frames_lines_and_clips_without_sour
     assert!(content.book("unknown").is_err());
     assert!(content.plan("main", "idle", None).is_err());
     assert!(content.plan(&id, "idle", Some("foreign")).is_err());
-    assert!(content.still(&id, None).is_ok());
+    assert!(content
+        .still(&id, None, None)
+        .unwrap()
+        .starts_with(b"\x89PNG"));
+    assert!(content.still(&id, None, Some(u64::MAX)).is_err());
     assert!(content.model(&id, 1, None).is_err());
     let plan = content.plan(&id, "playing", None).unwrap();
     assert!(plan["candidates"]
@@ -204,8 +208,8 @@ fn solo_offline_receiver_reads_only_reviewed_frames_lines_and_clips_without_sour
         .unwrap()
         .iter()
         .any(|a| content
-            .strip(&id, a["assetId"].as_u64().unwrap() as u16, 0)
-            .is_ok()));
+            .strip(&id, a["assetId"].as_u64().unwrap() as u16, 0, None)
+            .is_ok_and(|b| b.starts_with(b"AFSP\x01\x00") && b[12..].starts_with(b"\x89PNG"))));
     assert!(plan["candidates"]
         .as_array()
         .unwrap()

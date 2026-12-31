@@ -554,7 +554,6 @@ fn reject_invalid_grips_ranges_and_bones_before_replacing_an_installation() {
 
 #[test]
 fn compiled_rebound_retains_held_pixels_contact_and_hotspot_on_reimport() {
-    use base64::{engine::general_purpose::STANDARD, Engine};
     let docs: Value = serde_json::from_str(include_str!(
         "../../../../../src/studio/interactions/rebound.fixture.json"
     ))
@@ -596,7 +595,7 @@ fn compiled_rebound_retains_held_pixels_contact_and_hotspot_on_reimport() {
     let mut pixels = Vec::new();
     for index in 0..7_u32.div_ceil(sheet.per_strip) {
         let strip = receiver.strip(id, sheet.asset_id, index, false).unwrap();
-        let png = image::load_from_memory(&STANDARD.decode(strip.png).unwrap()).unwrap();
+        let png = image::load_from_memory(&strip.png).unwrap();
         let width = png.width() / strip.frames;
         for i in 0..strip.frames {
             pixels.push(png.get_pixel(i * width + width / 2, png.height() / 2)[0]);

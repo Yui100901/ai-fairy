@@ -50,7 +50,7 @@ export function stageTrack(part: Part, output: HTMLCanvasElement, signal: AbortS
       const { asset } = media
       const index = Math.floor(target.frame! / asset.perStrip)
       if (!sheet || sheet.assetId !== asset.assetId || sheet.index !== index) {
-        const next = await readStrip(part.packId, asset, index, () => !signal.aborted)
+        const next = await readStrip(part.packId, asset, index, () => !signal.aborted, part.catalogRevision)
         if (!next) throw Error('精灵图分片无法读取，交接已停止。')
         if (signal.aborted) { next.bitmap.close(); signal.throwIfAborted() }
         sheet?.bitmap.close()
