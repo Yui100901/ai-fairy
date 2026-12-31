@@ -290,6 +290,27 @@ impl Mind {
     pub fn feedback(&self) -> Value {
         json!({"traits":self.traits,"emotion":self.emotion,"needs":self.needs,"mood":self.mood})
     }
+    // The coordinator grants access only for an enabled and unpaused
+    // direction. Never expose unrelated session or actor records.
+    pub(crate) fn events_for<'a>(
+        &'a self,
+        subject: &'a str,
+    ) -> impl Iterator<Item = crate::bonds::Experience> + 'a {
+        self.recent
+            .iter()
+            .filter(move |row| row.subject.as_deref() == Some(subject))
+            .map(|row| crate::bonds::Experience {
+                root_id: row.root_id.clone(),
+                kind: row.kind.clone(),
+                subject: row.subject.clone(),
+                role: row.role.clone().unwrap_or_default(),
+                result: row.result.clone(),
+                at: row.at as i64,
+                expires: row.expires as i64,
+                salience: row.salience,
+            })
+    }
+
     // Only a recent, still visible category may be shared. No object,
     // identifier, role or activity text ever leaves this read.
     pub fn visible_event(&self, now: u64) -> Option<&'static str> {

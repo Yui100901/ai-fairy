@@ -35,14 +35,21 @@ fn a_session_stimulus_is_scoped_and_cannot_be_recalled_after_clear() {
     e.role = Some("responder".into());
     let mut host = Host::default();
     host.report(&e, &json!({}), 7, 10, &Value::Null).unwrap();
-    let s = host.current("a").unwrap();
-    assert_eq!(s.recent.len(), 1);
-    assert_eq!(s.recent[0].subject.as_deref(), Some("b"));
-    host.forget_pair("a", "c");
-    assert_eq!(host.current("a").unwrap().recent.len(), 1);
+    let score = |host: &Host, id: &str| {
+        crate::social::memory::recall(
+            &Snapshot::default(),
+            host.current("a"),
+            id,
+            None,
+            60010,
+            100000,
+        )
+        .threat
+    };
+    assert_eq!(score(&host, "b"), Some(50.));
+    assert_eq!(score(&host, "c"), None);
     host.forget_pair("a", "b");
-    let s = host.current("a").unwrap();
-    assert!(s.recent.is_empty() && s.seen.is_empty());
+    assert_eq!(score(&host, "b"), None);
 }
 
 #[test]
