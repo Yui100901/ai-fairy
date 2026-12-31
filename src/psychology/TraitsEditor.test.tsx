@@ -31,7 +31,7 @@ test('preview, undo, lock and save only the selected original',async()=>{
   const pet={...defaults().pets[0]!,id:'traits-test'}
   const busy=vi.fn(),dirty=vi.fn()
   render(<PsychologyPanel mode="traits" visible pet={pet} onBusy={busy} onDirty={dirty} temperament="shy"/>)
-  const button=(s:string)=>fireEvent.click(screen.getByRole('button',{name:s}))
+  const button=(s:string)=>fireEvent.click(screen.getByText(s,{selector:'button'}))
   const courage=await screen.findByLabelText('勇敢') as HTMLInputElement
   expect(courage.value).toBe('10')
   button('勇敢仗义')

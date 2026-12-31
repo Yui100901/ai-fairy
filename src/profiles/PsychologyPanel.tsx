@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import type { Profile } from './model'
 import type { Preferences } from '../social/model'
@@ -6,6 +6,7 @@ import { readPsychology, readShelf, savePsychology, type Snapshot, type Shelf } 
 import { applyTemplate, suggest } from '../psychology/presets'
 import { TraitsEditor } from '../psychology/TraitsEditor'
 
+const Debugger = lazy(async()=>({default:(await import('../psychology/Debugger')).PsychologyDebugger}))
 export interface PsychologyPanelProps {
   pet: Profile
   mode: 'traits' | 'debug'
@@ -19,7 +20,7 @@ export interface PsychologyPanelProps {
 export function PsychologyPanel(props:PsychologyPanelProps) {
   return <ProfilePanel key={props.pet.id} {...props}/>
 }
-function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament}:PsychologyPanelProps){
+function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:PsychologyPanelProps){
   const [current,setCurrent]=useState<Snapshot>()
   const [draft,edit]=useState<Snapshot>()
   const [shelf,setShelf]=useState<Shelf>({revision:0,presets:[]})
@@ -63,7 +64,9 @@ function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament}:PsychologyPa
     <p role="status">{message||'正在读取心理设置…'}</p>
     {!!message&&<button type="button" onClick={discard}>重新读取心理设置</button>}
   </div>
-  if(mode==='debug') return <p>心理调试器尚未接入。请先配置性格与心理。</p>
+  if(mode==='debug') return <Suspense fallback={<p>正在打开调试器…</p>}>
+    <Debugger pet={pet} visible={visible} snapshot={current} onEdit={onEdit}/>
+  </Suspense>
   return <fieldset disabled={working} className="mind-panel">
     <div className="mind-row"><strong>{pet.name} · 性格与心理</strong>
       <label><input type="checkbox" checked={draft.enabled} onChange={e=>edit({...draft,enabled:e.target.checked})}/>启用心理系统</label>
