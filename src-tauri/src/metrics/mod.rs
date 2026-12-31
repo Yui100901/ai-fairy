@@ -499,7 +499,7 @@ impl Hub {
             if cancel.has_changed().is_err() {
                 return;
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
             let bytes = match &result {
                 Ok(Raw::Vram { used, total }) => Some((*used, *total)),
                 _ => None,
@@ -533,7 +533,7 @@ impl Hub {
             ] {
                 if metric.kind() == kind {
                     let reading = Reading::new(metric, volume.as_deref(), at, values);
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "macos", test))]
                     let reading = if let (Some((used, total)), Ok(_)) = (bytes, values) {
                         Reading {
                             used_bytes: Some(used),

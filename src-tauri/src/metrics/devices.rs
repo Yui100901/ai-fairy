@@ -4,6 +4,8 @@ use super::{Kind, Metric, Permissions, Raw, Status};
 use serde::Serialize;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "macos", test))]
+mod mac;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::synthetic_gpu;
 pub(super) const EXTENSIONS: [Metric; 3] = [Metric::Gpu, Metric::Vram, Metric::DiskBusy];
@@ -34,7 +36,11 @@ pub(super) fn list(requested: &[Metric]) -> Vec<Device> {
     {
         linux::list(&linux::System::native(), requested)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        catalog(requested, mac::list, mac_disk)
+    }
+    #[cfg(target_os = "windows")]
     {
         requested
             .iter()
@@ -42,6 +48,36 @@ pub(super) fn list(requested: &[Metric]) -> Vec<Device> {
             .map(|metric| Device::absent(metric, Status::Unsupported))
             .collect()
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn catalog(
+    requested: &[Metric],
+    graphics: impl FnOnce(&[Metric]) -> Vec<Device>,
+    disks: impl FnOnce() -> Vec<Device>,
+) -> Vec<Device> {
+    let mut devices = Vec::new();
+    if requested
+        .iter()
+        .any(|m| matches!(m, Metric::Gpu | Metric::Vram))
+    {
+        devices.extend(graphics(requested));
+    }
+    if requested.contains(&Metric::DiskBusy) {
+        devices.extend(disks());
+    }
+    devices
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_disk() -> Vec<Device> {
+    // IOBlockStorageDriver accounts for each request independently.
+    // Concurrent reads and writes overlap, so their durations are not busy time.
+    vec![Device {
+        label: "物理磁盘".into(),
+        reason: Some("macOS 未提供可核实的物理盘忙时，读写耗时可能重叠"),
+        ..Device::absent(Metric::DiskBusy, Status::Unsupported)
+    }]
 }
 
 pub(super) async fn check_changes(
@@ -78,7 +114,14 @@ pub(super) async fn check_changes(
 pub(super) fn probe(kind: Kind, id: &str) -> Result<Raw, Status> {
     linux::probe(&linux::System::native(), kind, id)
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub(super) fn probe(kind: Kind, id: &str) -> Result<Raw, Status> {
+    match kind {
+        Kind::Gpu | Kind::Vram => mac::probe(kind, id),
+        _ => Err(Status::Unsupported),
+    }
+}
+#[cfg(target_os = "windows")]
 pub(super) fn probe(_kind: Kind, _id: &str) -> Result<Raw, Status> {
     Err(Status::Unsupported)
 }
@@ -88,6 +131,28 @@ mod tests {
     use super::*;
     use crate::metrics::{Hub, DEADLINE};
     use std::sync::{mpsc, Arc, Mutex};
+
+    #[test]
+    fn mac_disk_time_is_never_guessed_and_needs_no_graphics_query() {
+        let disks = catalog(
+            &[Metric::DiskBusy],
+            |_| panic!("unrelated graphics query"),
+            mac_disk,
+        );
+        assert_eq!(disks.len(), 1);
+        assert_eq!(disks[0].status, Status::Unsupported);
+        assert!(disks[0].id.is_none() && disks[0].reason.unwrap().contains("重叠"));
+        let cards = catalog(
+            &[Metric::Vram],
+            |metrics| {
+                assert_eq!(metrics, [Metric::Vram]);
+                vec![Device::absent(Metric::Vram, Status::Unsupported)]
+            },
+            || panic!("unrelated disk query"),
+        );
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].metric, Metric::Vram);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn discovery_shares_one_permit_but_revocation_wins_over_slow_or_timed_out_grants() {

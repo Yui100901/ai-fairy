@@ -160,7 +160,7 @@ mod tests {
         let manifest =
             ai_fairy::solo::read(include_bytes!("../../../../docs/solo.sample.json")).unwrap();
         let scope = Scope::verified(&manifest, &[]).unwrap();
-        let home = tempfile::tempdir().unwrap();
+        let home = crate::test_paths::tempdir().unwrap();
         let Launch::Owner(owner) = Instance::acquire(scope.clone(), home.path()).unwrap() else {
             panic!()
         };
@@ -197,7 +197,7 @@ mod tests {
         let manifest =
             ai_fairy::solo::read(include_bytes!("../../../../docs/solo.sample.json")).unwrap();
         let scope = Scope::verified(&manifest, &[]).unwrap();
-        let home = tempfile::tempdir().unwrap();
+        let home = crate::test_paths::tempdir().unwrap();
         let Launch::Owner(owner) = Instance::acquire(scope.clone(), home.path()).unwrap() else {
             panic!()
         };

@@ -6,6 +6,8 @@ pub mod psychology;
 pub mod session;
 pub mod social;
 pub mod solo;
+#[cfg(test)]
+mod test_paths;
 pub mod timeline;
 
 // The recipient reuses the complete normalizer and playback graph. Its

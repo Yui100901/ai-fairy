@@ -367,9 +367,21 @@ mod tests {
         assert!(store.active("a").is_some());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_the_fixture_cannot_redirect_the_database() {
+        let root = crate::test_paths::tempdir().unwrap();
+        let real = root.path().join("original.sqlite");
+        drop(Store::open(&real).unwrap());
+        let linked = root.path().join("link.sqlite");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        assert!(Store::open(&linked).is_err());
+        assert_eq!(Store::open(&real).unwrap().read("a").revision, 0);
+    }
+
     #[test]
     fn stale_invalid_and_interrupted_writes_do_not_spend_a_revision() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_paths::tempdir().unwrap();
         let path = dir.path().join("psychology.sqlite");
         let mut store = Store::open(&path).unwrap();
         assert_eq!(store.read("a").revision, 0);
@@ -397,7 +409,7 @@ mod tests {
 
     #[test]
     fn bad_and_future_rows_are_inert_and_preserved_independently() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_paths::tempdir().unwrap();
         let path = dir.path().join("psychology.sqlite");
         let mut store = Store::open(&path).unwrap();
         store.save("a", 0, true, Some(module()), None).unwrap();
@@ -438,7 +450,7 @@ mod tests {
 
     #[test]
     fn presets_are_independent_snapshots_with_their_own_revision() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_paths::tempdir().unwrap();
         let path = dir.path().join("psychology.sqlite");
         let mut store = Store::open(&path).unwrap();
         let preset = Preset {
