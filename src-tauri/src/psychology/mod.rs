@@ -1,6 +1,7 @@
 //! Data-only, versioned psychology recipes. The public document and local
 //! instance settings use different roots of the same embedded schema.
 mod schema;
+pub mod state;
 mod storage;
 pub use storage::{Library, Preset, Snapshot, Store};
 
