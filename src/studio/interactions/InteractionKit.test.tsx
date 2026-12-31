@@ -145,3 +145,21 @@ it('edits and undoes an idle hotspot, steps a virtual clock, and exports no rehe
     expect(vi.getTimerCount()).toBe(0)
   } finally { vi.useRealTimers() }
 })
+
+it.each([['轻落地', 0], ['递包裹', 1]] as const)('places the first %s contact on the compiled timeline', async (name, frame) => {
+  render(<InteractionKit />)
+  if (name === '递包裹') fireEvent.click(screen.getByLabelText('双宠交接'))
+  fireEvent.click(button(new RegExp(name)))
+  fireEvent.change(screen.getByLabelText('选择' + name + '图片'), { target: { files: [png('cut')] } })
+  await screen.findByText(/cut.png/)
+  fireEvent.click(screen.getByLabelText('按精灵图划分帧段'))
+  change('列数', '7')
+  change('首帧', '5')
+  expect(screen.getByText(/接点按原图帧号定位/)).toBeTruthy()
+  change('原画顺序与停留（可选）', '5×2 6')
+  expect(screen.getByText(/接点按编排后的播放帧号（0–2）定位/)).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('添加接点'))
+  const marker = screen.getByLabelText('接点帧') as HTMLInputElement
+  expect([marker.min, marker.valueAsNumber, marker.max]).toEqual(['0', frame, '2'])
+  expect(screen.queryByText(/接点编号须/)).toBeNull()
+})

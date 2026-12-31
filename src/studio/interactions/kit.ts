@@ -123,7 +123,7 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
       files.set(src, image)
       assets[asset] = g ? {
         type: 'spritesheet', src, columns: g.columns, rows: g.rows, fps: g.fps,
-        frameCount: g.columns * g.rows, frameWidth: g.width, frameHeight: g.height,
+        frameCount: g.frameCount, frameWidth: g.width, frameHeight: g.height,
       } : { type: 'image', src }
       media.push({ picture, spec, key: asset })
     }

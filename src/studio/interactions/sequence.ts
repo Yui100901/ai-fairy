@@ -24,15 +24,25 @@ export function layout({ grid, picture }: Art) {
   const frames = grid && order(grid)
   let columns = grid?.columns ?? 1, rows = grid?.rows ?? 1
   if (frames) {
-    columns = Math.min(frames.length, Math.floor(16384 / width))
-    while (columns > 1 && frames.length % columns) columns--
-    rows = frames.length / columns
-    if (!columns || rows * height > 16384 || width * height * frames.length > 96 * 1024 * 1024)
+    // Like the native exporter, minimize allocated cells including padding.
+    // For ties keep the workshop's existing widest-first strip convention.
+    let cells = Infinity
+    for (let cols = Math.min(frames.length, Math.floor(16384 / width)); cols > 0; cols--) {
+      const needed = Math.ceil(frames.length / cols)
+      if (needed * height > 16384) break
+      if (cols * needed >= cells) continue
+      columns = cols
+      rows = needed
+      cells = columns * rows
+      if (cells === frames.length) break
+    }
+    if (!Number.isFinite(cells) || width * height * cells > 96 * 1024 * 1024)
       throw Error('编排后的图集超过 16384 像素边长或 96 Mi 像素，请减少停留或缩小原图')
   }
   const first = frames ? 0 : grid?.first ?? 0
   const last = frames ? frames.length - 1 : grid?.last ?? 0
   return { width, height, columns, rows, first, last, frames,
+    frameCount: frames?.length ?? columns * rows,
     bytes: columns * rows * width * height * 4,
     originals: frames ? new Set(frames).size : last - first + 1,
     ms: grid ? Math.round((last - first + 1) * 1000 / grid.fps) : 0 }

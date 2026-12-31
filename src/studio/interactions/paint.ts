@@ -60,9 +60,9 @@ function frame(ctx: CanvasRenderingContext2D, art: Art, image: ImageBitmap, inde
 export async function rasterize(art: Art) {
   const image = await read(art.picture.file)
   try {
-    const { width: w, height: h, columns, rows, frames } = layout(art)
+    const { width: w, height: h, columns, rows, frames, frameCount } = layout(art)
     const ctx = context(w * columns, h * rows)
-    for (let i = 0; i < columns * rows; i++) {
+    for (let i = 0; i < frameCount; i++) {
       ctx.setTransform(1, 0, 0, 1, i % columns * w, Math.floor(i / columns) * h)
       frame(ctx, art, image, frames?.[i] ?? i, w, h)
     }

@@ -53,6 +53,8 @@ function Sheet({ slot, grid, change }: { slot: Slot; grid: Grid; change: (grid: 
   }
   let compiled
   try { compiled = order(grid) } catch { /* issue() explains invalid input below the editor. */ }
+  const first = compiled ? 0 : grid.first
+  const last = compiled ? compiled.length - 1 : grid.last
   const mark = grid.mark
   const hands = slot.key === 'ledge-hang'
   return <>
@@ -63,16 +65,16 @@ function Sheet({ slot, grid, change }: { slot: Slot; grid: Grid; change: (grid: 
       <NumberInput name="首帧" value={grid.first} set={first => edit({ first })} max={max} />
       <NumberInput name="末帧" value={grid.last} set={last => edit({ last })} max={max} />
     </div>
-    <small>从 0 逐行编号，末帧也会播放。接点按原图帧号定位，开启后停在接点帧，红线按当前帧的可见范围定位。</small>
+    <small>从 0 逐行编号，末帧也会播放。接点按{compiled ? `编排后的播放帧号（0–${last}）` : '原图帧号'}定位，开启后停在接点帧，红线按当前帧的可见范围定位。</small>
     <label className="fs-check"><input type="checkbox" checked={!!mark}
       onChange={e => edit({ mark: e.target.checked ? {
-        id: contact(slot), frame: slot.group === 'duet' ? Math.floor((grid.first + grid.last) / 2) : grid.first, x: .5, y: .9,
+        id: contact(slot), frame: slot.group === 'duet' ? Math.floor((first + last) / 2) : first, x: .5, y: .9,
         ...(hands && { x: .25, y: .2, right: { x: .75, y: .2 } }),
       } : undefined })} />
       添加接点</label>
     {mark && <div className="kit-fields">
       <label>接点编号<input readOnly={!!mark.right} value={mark.id} maxLength={32} onChange={e => edit({ mark: { ...mark, id: e.target.value } })} /></label>
-      <NumberInput name="接点帧" value={mark.frame} set={frame => edit({ mark: { ...mark, frame } })} min={compiled ? 0 : grid.first} max={compiled ? compiled.length - 1 : grid.last} />
+      <NumberInput name="接点帧" value={mark.frame} set={frame => edit({ mark: { ...mark, frame } })} min={first} max={last} />
       <NumberInput name="横坐标" value={mark.x} set={x => edit({ mark: { ...mark, x } })} max={1} step={.01} />
       <NumberInput name="纵坐标" value={mark.y} set={y => edit({ mark: { ...mark, y } })} max={1} step={.01} />
     </div>}
