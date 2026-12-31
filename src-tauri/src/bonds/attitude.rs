@@ -114,6 +114,7 @@ impl Attitude {
         self.relax(at);
         let kind = match event {
             Event::Retreat | Event::Counter => "social.retreat.completed",
+            Event::Comfort => "social.comfort.completed",
             _ => "social.cooperation.completed",
         };
         let times = self
@@ -313,6 +314,45 @@ mod tests {
         assert!(!submit(&mut book, Event::Paper).unwrap());
         assert!(!submit(&mut book, Event::Story).unwrap());
         assert!(book.get("a", "b").is_none());
+    }
+
+    #[test]
+    fn comfort_can_soothe_one_episode_without_clearing_the_other_pairs_avoidance() {
+        let mut book = Book::open(std::path::Path::new(":memory:")).unwrap();
+        let helper = ["c", "b"];
+        assert!(book
+            .complete_with(clock(1), AB, 1, 0, Event::Retreat, [policy(), policy()])
+            .unwrap());
+        let until = book.get("a", "b").unwrap().until;
+        assert!(book
+            .complete_episode(
+                clock(70),
+                helper,
+                (2, 0),
+                Event::Comfort,
+                [policy(), policy()],
+                1
+            )
+            .unwrap());
+        assert!(!book
+            .complete_episode(
+                clock(71),
+                helper,
+                (2, 0),
+                Event::Comfort,
+                [policy(), policy()],
+                1
+            )
+            .unwrap());
+        let ab = book.get("a", "b").unwrap();
+        assert_eq!(ab.until, until);
+        let cb = book.get("b", "c").unwrap();
+        assert!(book.get("a", "c").is_none());
+        let prior = ab.direction("b", "a", 70000).unwrap();
+        let next = cb.direction("b", "c", 70000).unwrap();
+        assert_eq!(next.experiences.len(), 1);
+        assert_eq!(next.experiences[0].kind, "social.comfort.completed");
+        assert_eq!(prior.experiences[0].root_id, next.experiences[0].root_id);
     }
 
     #[test]

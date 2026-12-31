@@ -3,8 +3,10 @@
 //! files, chat transcripts or audio services are available in this module.
 mod library;
 pub mod motivation;
+pub mod observer;
 pub use motivation::Motivation;
 mod play;
+pub mod program;
 mod proximity;
 mod relay;
 pub use relay::{Relay, Response};

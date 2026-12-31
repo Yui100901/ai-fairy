@@ -257,7 +257,7 @@ impl History {
                 actors[1].initiate = false;
                 for (actor, motivation) in actors.iter_mut().zip(&sides) {
                     if let Some(m) = motivation {
-                        actor.temperament = if m.courage >= 70. {
+                        actor.temperament = if m.courage >= 70. && m.weight(Action::Counter) > 0. {
                             Temperament::Brave
                         } else if m.courage <= 30. {
                             Temperament::Shy

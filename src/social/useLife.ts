@@ -7,6 +7,7 @@ import type { Visual } from '../profiles/model'
 import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
 import { hangHands, perchBody, type Hands, type Edge, type PerchAction, type Support } from './perch'
+import type { ProgramTrack } from '../psychology/social/programs'
 import { perform } from './scene'
 import { stimulate } from '../psychology/live'
 import type { MindEvent, Recent, ReceiveOptions } from '../psychology/engine'
@@ -14,6 +15,7 @@ import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
+  program?: ProgramTrack
   psychology?: Pick<MindEvent, 'kind' | 'eventId' | 'rootId' | 'subject' | 'sessionId' | 'role'> &
     Pick<ReceiveOptions, 'relationship'> & { experiences: Recent[] }
   goodnight?: number
@@ -221,7 +223,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
     if (value) { pending.current = undefined; previewHang(false); note('') }
   }
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
-    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
+    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches, reply.program) :
     active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
   // Ignore a walk cue whose support was already retired. Its direction
   // alone cannot authorize a jump or resume the previous route.
@@ -319,6 +321,8 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
           ...(precise.current && { precise: true }),
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
           touch: touch.current, receipt: receipt ?? null,
+          programFrame: !busy && frame && !reduced && previous?.program && previous.cue
+            ? [previous.cue.interaction, previous.cue.segment, previous.now] : undefined,
           firstFrame: !busy && frame ? takeFrame(previous?.cue) : undefined }
         invitation.current.send = false
         const data = await invoke<Omit<Reply, 'received'>>('life_sample', { sample })
@@ -330,7 +334,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
         else if (result.quota === 'seat') result.baseline = (quotaBody[1]! - top + quotaBody[3]!) / size
         if (!preview || !placing.current) result.target = undefined
         if (!live) return
-        if (result.psychology && visible && !busy) {
+        if (result.psychology && frame && !settings.muted && !busy) {
           const { kind, eventId, relationship, experiences, ...detail } = result.psychology
           void stimulate(visual, kind, eventId, detail, { relationship, experiences })
         }

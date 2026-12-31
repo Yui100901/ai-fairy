@@ -26,6 +26,7 @@ pub enum Event {
     Retreat,
     Counter,
     Tease,
+    Comfort,
 }
 
 impl Event {
@@ -232,6 +233,20 @@ impl Book {
         event: Event,
         policies: [Option<Policy>; 2],
     ) -> Result<bool> {
+        self.complete_episode(clock, ids, (scene, segment), event, policies, scene)
+    }
+
+    /// A continuation has its own deduplication watermark, but the same
+    /// originating cue as the previous encounter in the experience history.
+    pub fn complete_episode(
+        &mut self,
+        clock: Clock,
+        ids: [&str; 2],
+        (scene, segment): (u64, u8),
+        event: Event,
+        policies: [Option<Policy>; 2],
+        root: u64,
+    ) -> Result<bool> {
         let [a, b] = ids;
         let mut pair = self.get(a, b).cloned().unwrap_or_default();
         let receipt = (self.launch, scene, segment);
@@ -289,7 +304,7 @@ impl Book {
             );
         }
         let updates = self.learn(clock, ids, receipt, event, &policies);
-        pair.update_attitudes(clock, ids, receipt, event, policies);
+        pair.update_attitudes(clock, ids, (self.launch, root, segment), event, policies);
         pair.recent.insert(0, event);
         pair.recent.truncate(5);
         self.store(key(a, b), pair, updates)?;

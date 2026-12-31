@@ -2,6 +2,8 @@
 //! but closing or hiding it has no effect on the lifetime of an encounter.
 mod encounters;
 mod goodnight;
+mod observer;
+mod programs;
 pub(crate) mod psychology;
 mod relay;
 mod rhythm;
@@ -43,6 +45,8 @@ struct State {
     psychology: Option<ai_fairy::psychology::Store>,
     minds: ai_fairy::psychology::state::Host,
     engine: Engine,
+    performance: Option<programs::Performance>,
+    observers: observer::Observers,
     signals: ai_fairy::social::signal::Signals,
     night: goodnight::Night,
     timings: timing::Timings,
@@ -83,6 +87,8 @@ impl State {
     fn clear(&mut self, app: &AppHandle) {
         self.engine.clear();
         self.signals = Default::default();
+        self.performance = None;
+        self.observers.reset();
         self.night.clear();
         self.relay = None;
         if let Some(ticket) = self.moving.take() {
@@ -108,6 +114,7 @@ impl State {
         }
         self.engine.cancel(id);
         self.signals.revoke(id);
+        self.observers.revoke(id);
         self.night.retire(id);
         if let Some(member) = self.samples.remove(id) {
             motion::quota::remove(app, &member.label);
@@ -181,6 +188,8 @@ pub(super) fn setup(app: &AppHandle) {
         psychology,
         minds: Default::default(),
         signals: Default::default(),
+        performance: None,
+        observers: Default::default(),
         origin: Instant::now(),
         engine: Engine::new(random()),
         night: goodnight::Night::default(),
@@ -365,6 +374,8 @@ pub(crate) async fn manage_pair(
         state.minds.forget_pair(&a, &b);
         state.signals.revoke(&a);
         state.signals.revoke(&b);
+        state.observers.revoke(&a);
+        state.observers.revoke(&b);
     }
     if state
         .engine

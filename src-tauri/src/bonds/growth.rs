@@ -271,7 +271,8 @@ impl Book {
             let mut next = self.growth.get(ids[i]).cloned().unwrap_or_default();
             let mut changed = false;
             for rule in &learning.rules {
-                if rule.on != "social.cooperation.completed"
+                if !(rule.on == "social.cooperation.completed" && event != Event::Comfort)
+                    && !(event == Event::Comfort && rule.on == "social.comfort.completed")
                     && !(event == Event::Paper
                         && receipt.2 > 0
                         && rule.on == "social.relay.completed")

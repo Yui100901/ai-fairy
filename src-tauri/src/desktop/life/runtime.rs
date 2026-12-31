@@ -35,6 +35,7 @@ pub(crate) struct Sample {
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
     first_frame: Option<super::timing::FirstFrame>,
+    program_frame: Option<(u64, u8, u64)>,
 }
 
 fn terrain_allowed(prefs: &super::Preferences, single: bool, reduced: bool, windows: bool) -> bool {
@@ -48,6 +49,8 @@ pub(crate) struct Reply {
     cue: Option<Cue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     psychology: Option<ai_fairy::social::signal::Signal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    program: Option<ai_fairy::social::program::Track>,
     #[serde(skip_serializing_if = "Option::is_none")]
     goodnight: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,16 +206,28 @@ struct Encounter {
 impl State {
     fn settle(&mut self, s: Settlement, clock: Option<Clock>) -> bool {
         let policies = self.policies([&s.ids[0], &s.ids[1]]);
-        let (Some(event), Some(clock), Some(book)) = (event(s.action), clock, self.book.as_mut())
-        else {
+        let outcome = if self.observers.root(s.interaction).is_some() {
+            Some(Event::Comfort)
+        } else {
+            event(s.action)
+        };
+        let (Some(event), Some(clock), Some(book)) = (outcome, clock, self.book.as_mut()) else {
             return false;
         };
         if !self.config.memory {
             return false;
         }
         let [a, b] = s.ids;
-        book.complete_with(clock, [&a, &b], s.interaction, s.segment, event, policies)
-            .unwrap_or(false)
+        let root = self.observers.root(s.interaction).unwrap_or(s.interaction);
+        book.complete_episode(
+            clock,
+            [&a, &b],
+            (s.interaction, s.segment),
+            event,
+            policies,
+            root,
+        )
+        .unwrap_or(false)
     }
 
     fn walk(&mut self, member: &Member, now: u64) -> Option<Travel> {
@@ -319,6 +334,7 @@ impl State {
                 },
             );
         }
+        let prior_scene = self.engine.scene().cloned();
         let was = self.engine.scene().and_then(|s| s.start);
         if let (Some(dock), Some(scene), Some(ticket)) =
             (&mut self.dock, self.engine.scene(), &self.moving)
@@ -340,7 +356,9 @@ impl State {
         let interrupted = outcome == Some(Outcome::Cancelled);
         // A menu can cancel the shared motion ticket just before its owner's
         // refusal arrives. Preserve that refusal, but never confirm a lost trip.
-        if let Some((scene, segment, ack)) = sample.receipt {
+        if let Some((scene, segment, ack)) =
+            self.checked_ack(app, now, member, sample.receipt, sample.program_frame)
+        {
             if ack == Ack::Refuse
                 || (!interrupted && (ack != Ack::Done || outcome != Some(Outcome::Running)))
             {
@@ -380,6 +398,7 @@ impl State {
                     m
                 })
                 .collect();
+            self.continue_observation(app, now, &members, muted);
             let book = self.book.as_ref();
             let clock = book.and_then(|b| b.clock().ok());
             let memory = self.config.memory;
@@ -409,6 +428,9 @@ impl State {
                     confirmed(s.action, status)
                 }
             }) {
+                if !muted && self.config.memory {
+                    self.witness_retreat(app, now, &members, &s);
+                }
                 self.social_result(now, &s);
                 changed = Some(Encounter {
                     ids: s.ids.clone(),
@@ -418,6 +440,7 @@ impl State {
                 });
             }
         }
+        self.finish_program(app, now, prior_scene, changed.is_some());
         let scene = self.engine.scene();
         if self
             .relay
@@ -487,6 +510,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         terrain::clear(app, window.label());
         return Ok(Reply {
             psychology: None,
+            program: None,
             now: 0,
             cue: None,
             goodnight: None,
@@ -809,6 +833,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     Ok(Reply {
         now: dispatch,
         psychology: s.signals.take(dispatch, id),
+        program: s.track_for(&member),
         goodnight,
         quota,
         walking: (moving || ledge.is_some()) && cue.is_none(),

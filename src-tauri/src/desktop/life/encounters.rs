@@ -104,6 +104,9 @@ impl State {
 
     pub(super) fn social_result(&mut self, now: u64, result: &Settlement) {
         let kind = match result.action {
+            Action::Greet if self.observers.root(result.interaction).is_some() => {
+                "social.comfort.completed"
+            }
             Action::Retreat => "social.retreat.completed",
             Action::Paper if result.segment > 0 => "social.relay.completed",
             action if action.cooperative() => "social.cooperation.completed",
@@ -166,7 +169,8 @@ impl State {
             }
         }
         let launch = self.book.as_ref().map_or(0, Book::launch);
-        let root_id = format!("pair-{launch}-{interaction}-{segment}");
+        let root = self.observers.root(interaction).unwrap_or(interaction);
+        let root_id = format!("pair-{launch}-{root}-{segment}");
         self.signals.offer(
             now,
             owner,
@@ -179,8 +183,13 @@ impl State {
                 experiences,
                 subject: self.config.memory.then(|| other.clone()),
                 role: ["initiator", "responder"][role],
-                session_id: (kind == "social.watch.started")
-                    .then(|| format!("watch-{interaction}")),
+                session_id: match kind {
+                    "social.watch.started" => Some(format!("watch-{interaction}")),
+                    "social.threat.started"
+                    | "social.retreat.completed"
+                    | "social.comfort.completed" => Some(format!("warning-{root}")),
+                    _ => None,
+                },
             },
         );
     }

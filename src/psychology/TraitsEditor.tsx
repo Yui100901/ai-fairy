@@ -1,3 +1,4 @@
+import { ProgramEditor } from './social/ProgramEditor'
 import { useState } from 'react'
 import { traitKeys, limits, type Local, type Trait, type Setting, type Override } from './config'
 import { builtinPresets, applyTemplate, asPreset, roll, traitNames } from './presets'
@@ -104,6 +105,7 @@ export function TraitsEditor({draft,change,shelf,setShelf,report,busy}:{
       <label>随机种子 <input type="number" value={seed} onChange={e=>setSeed(Number(e.target.value)>>>0)}/></label>
       <button type="button" onClick={()=>update({traits:roll(seed,locks,traits)})}>随机未锁定维度</button>
     </div>
+    <ProgramEditor value={local.programs} change={programs=>update({programs})}/>
     <details><summary>高级响应参数 · {Object.keys(local.overrides??{}).length} 项单独调整</summary>
       <p>跟随性格会按八维特征重算。相对值乘一次，固定值直接生效，关闭保留原有手动操作。</p>
       {(Object.keys(limits) as Setting[]).map(k=>{

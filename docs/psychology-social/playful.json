@@ -1,0 +1,21 @@
+{
+  "format":"ai-fairy-psychology","version":1,"revision":1,"id":"playful-or-careful",
+  "traits":{"mischief":90,"courage":75,"activity":70,"extraversion":85},
+  "appraisal":[
+    {"id":"familiar","on":"social.threat.started","group":"reaction","priority":5,
+      "all":[{"field":"relationship.familiarity","gte":3}],
+      "effects":[{"field":"emotion.joy","delta":10}]},
+    {"id":"unfamiliar","on":"social.threat.started","group":"reaction",
+      "effects":[{"field":"emotion.surprise","delta":20},{"field":"emotion.fear","delta":15}]}
+  ],
+  "expressions":[
+    {"id":"tease","variants":[{"sourceId":"builtin","actionId":"social:tease","slots":2,"roles":["initiator","responder"],"weight":1,"allowFallback":false}]},
+    {"id":"answer","variants":[{"sourceId":"builtin","actionId":"social:counter","slots":2,"roles":["initiator","responder"],"weight":1,"allowFallback":false}]},
+    {"id":"step-back","variants":[{"sourceId":"builtin","actionId":"social:retreat","slots":2,"roles":["initiator","responder"],"weight":1,"allowFallback":false}]}
+  ],
+  "intents":[
+    {"id":"play","on":"social.encounter","weight":4,"expression":"tease","all":[{"field":"relationship.familiarity","gte":3}]},
+    {"id":"retort","on":"social.encounter","weight":2,"expression":"answer","all":[{"field":"relationship.trust","gte":5}]},
+    {"id":"avoid","on":"social.encounter","weight":4,"expression":"step-back"}
+  ]
+}

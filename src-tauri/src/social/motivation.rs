@@ -179,7 +179,22 @@ impl Motivation {
                     continue;
                 };
                 if !variants.iter().any(|(id, _)| *id == action) {
-                    variants.push((action, variant["weight"].as_f64().unwrap_or_default()));
+                    let counterpart = if action == Action::Watch {
+                        "observer"
+                    } else {
+                        "responder"
+                    };
+                    let roles = &variant["roles"];
+                    let correct = roles.is_null()
+                        || (roles.as_array().is_some_and(|r| r.len() == 2)
+                            && roles[0] == "initiator"
+                            && roles[1] == counterpart);
+                    let weight = if correct {
+                        variant["weight"].as_f64().unwrap_or_default()
+                    } else {
+                        0.
+                    };
+                    variants.push((action, weight));
                 }
             }
             let total: f64 = variants.iter().map(|v| v.1).sum();
