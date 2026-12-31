@@ -407,6 +407,14 @@ impl Single {
         }
         native
     }
+
+    pub(super) fn part_effect(
+        &mut self,
+        owner: &str,
+        ticket: &str,
+    ) -> Option<ai_fairy::psychology::scene::PartEffect> {
+        self.scenes.get_mut(owner)?.take_part_effect(ticket)
+    }
 }
 
 #[cfg(test)]

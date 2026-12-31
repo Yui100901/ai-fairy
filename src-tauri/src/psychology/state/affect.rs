@@ -273,3 +273,61 @@ pub(super) fn appraise(
     s.origins.retain(|row| !row.effects.is_empty());
     update_active(s, module);
 }
+
+impl Host {
+    /// The host has already processed the input. Commit just the confirmed
+    /// preference with the existing signed source caps and decay. No second
+    /// event, memory entry, intent draw or history credit is created.
+    pub fn part_started(
+        &mut self,
+        owner: &str,
+        module: &Value,
+        revision: u64,
+        now: u64,
+        effect: crate::psychology::scene::PartEffect,
+    ) -> bool {
+        if module.is_null() || now > MAX_SAFE {
+            return false;
+        }
+        let run = self.runs.entry(owner.into()).or_default();
+        if run.simulation || run.mode(now) == Activity::Offline {
+            return false;
+        }
+        let mut state = run
+            .state
+            .clone()
+            .unwrap_or_else(|| initial(owner, module, revision, now));
+        let key = effect.emotion.as_str();
+        if state.paused
+            || state.revision != revision
+            || now < state.at
+            || !state.emotion.contains_key(key)
+        {
+            return false;
+        }
+        run.advance(&mut state, module, now);
+        run.part_starts.retain(|at| now.saturating_sub(*at) < 2_000);
+        let stimulus = Stimulus {
+            source: "self".into(),
+            soothe: false,
+            repeated: run.part_starts.len(),
+        };
+        let sensitivity = state
+            .traits
+            .get("sensitivity")
+            .copied()
+            .unwrap_or(50.)
+            .clamp(0., 100.);
+        let amount = 4. + sensitivity * 0.08;
+        stimulus.apply(&mut state, &module["response"][key], key, amount);
+        state.origins.retain(|row| !row.effects.is_empty());
+        update_active(&mut state, module);
+        if run.part_starts.len() == 32 {
+            run.part_starts.pop_front();
+        }
+        run.part_starts.push_back(now);
+        state.version += 1;
+        run.write(state);
+        true
+    }
+}

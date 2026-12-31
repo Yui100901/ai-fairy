@@ -299,6 +299,11 @@ pub struct Mind {
 }
 
 impl Mind {
+    /// Engine hysteresis, projected at the same instant as the contact.
+    pub fn active_emotions(&self) -> &[String] {
+        &self.active
+    }
+
     /// Native-only inputs to a gesture response. This excludes all links to
     /// partners, recent events, active receipts and private history.
     pub fn feedback(&self) -> Value {
@@ -424,6 +429,7 @@ pub struct Run {
     deferred: Option<handoff::Deferred>,
     playing: Option<Ticket>,
     transitions: VecDeque<Transition>,
+    part_starts: VecDeque<u64>,
     state: Option<Mind>,
     traces: VecDeque<Trace>,
 }

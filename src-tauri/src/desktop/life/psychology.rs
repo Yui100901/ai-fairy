@@ -550,6 +550,8 @@ fn notify(window: &WebviewWindow) {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Fact {
+    part_id: Option<String>,
+    gesture: Option<String>,
     session_id: Option<String>,
     watch_id: Option<u64>,
     body_occupied: Option<bool>,
@@ -589,6 +591,8 @@ impl Fact {
 
     fn valid(&self) -> bool {
         [
+            &self.part_id,
+            &self.gesture,
             &self.session_id,
             &self.awake,
             &self.scene,
@@ -600,6 +604,7 @@ impl Fact {
         .into_iter()
         .flatten()
         .all(|v| token(v))
+            && self.part_id.is_some() == self.gesture.is_some()
             && self.member.unwrap_or(0) <= 64
             && self
                 .phase
@@ -679,6 +684,8 @@ pub(crate) async fn report_psychology_fact(
     };
     if !allowed
         || !detail.valid()
+        || (detail.part_id.is_some()
+            && (!scene || !matches!(kind.as_str(), "pet.head" | "pet.interaction")))
         || (detail.awake.is_some() && kind != "pet.idle")
         || !token(&kind)
         || crate::follow::muted(window.app_handle())
@@ -737,7 +744,16 @@ pub(crate) async fn report_psychology_fact(
     let policy = effective(&host, &id, &snapshot);
     let mut module = policy["module"].clone();
     let touch = scene && detail.window_touch(&kind);
-    let detail = json!(detail);
+    let mut detail = json!(detail);
+    if snapshot.enabled && detail["partId"].is_string() {
+        if let Some(mind) = host
+            .minds
+            .projected(&id, &module, at, revision, false)
+            .state
+        {
+            detail["activeEmotions"] = json!(mind.active_emotions());
+        }
+    }
     let active = snapshot.enabled && kind != "pet.interaction";
     let first = if active {
         host.minds
@@ -1012,6 +1028,13 @@ pub(crate) async fn acknowledge_psychology(
         if decision_id.starts_with("scene-") {
             if !host.single.receipt(&id, &decision_id, &stage, at) {
                 return Ok(false);
+            }
+            if snapshot.enabled && stage == "playing" {
+                if let Some(effect) = host.single.part_effect(&id, &decision_id) {
+                    let policy = effective(&host, &id, &snapshot);
+                    host.minds
+                        .part_started(&id, &policy["module"], revision, at, effect);
+                }
             }
         } else {
             if stage != "cancelled" && actual.is_none() {
@@ -1320,9 +1343,24 @@ mod boundary_tests {
             "catalogRevision",
             "intensity",
             "permissions",
+            "activeEmotions",
+            "emotion",
+            "whenEmotion",
+            "action",
+            "line",
+            "lineId",
+            "ruleId",
         ] {
             assert!(serde_json::from_value::<Fact>(json!({(key): 1})).is_err());
         }
+        let mut contact: Fact = serde_json::from_value(json!({
+            "scene":"head", "stage":"head", "member":0, "hotspot":"ear",
+            "partId":"ear-left", "gesture":"tap"
+        }))
+        .unwrap();
+        assert!(contact.valid() && contact.window_touch("pet.head"));
+        contact.gesture = None;
+        assert!(!contact.valid());
         let mut opening = Opening {
             revision: 3,
             catalog: 6,

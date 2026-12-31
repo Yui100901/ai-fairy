@@ -1,5 +1,7 @@
 //! The house and the standalone player share this single-actor selector.
 //! Input tables are built from trusted manifests, never from an event body.
+mod parts;
+pub use parts::PartEffect;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::LazyLock};
 
@@ -118,6 +120,7 @@ struct Ticket {
     member: u64,
     line: Option<(String, u64)>,
     rule: Option<String>,
+    part_effect: Option<PartEffect>,
     expires: u64,
     native: bool,
     playing: bool,
@@ -144,6 +147,7 @@ impl Scenes {
             .as_f64()
             .unwrap_or(1.);
         let interval = index.interval(&effective["module"], rate);
+        let changed_parts = self.index.profile["interactions"] != index.profile["interactions"];
         if self.index.profile["look"] != index.profile["look"]
             || self.index.profile["library"] != index.profile["library"]
         {
@@ -151,8 +155,11 @@ impl Scenes {
             self.previous.clear();
             self.scenes.clear();
             self.rules.clear();
+        } else if changed_parts {
+            self.rules.retain(|id, _| !id.starts_with("part:"));
         }
         if self.index.visual != index.visual
+            || changed_parts
             || self.index.revision != index.revision
             || self.interval != interval
             || self.index.profile.is_null()
@@ -239,6 +246,7 @@ impl Scenes {
         module: &mut Value,
     ) -> Result<bool, String> {
         let scene = scene_name(kind, detail)?;
+        self.validate_part(kind, scene, detail)?;
         if !self.index.enabled(scene) || self.scenes.get(scene).is_some_and(|until| now < *until) {
             return Err("场景已关闭或正在冷却".into());
         }
@@ -288,7 +296,10 @@ impl Scenes {
         } else {
             self.next = now + self.interval;
         }
-        if kind == "pet.interaction" || detail["mapped"] == true {
+        if kind == "pet.interaction"
+            || detail["mapped"] == true
+            || self.part_disabled(scene, detail)
+        {
             return Ok(false);
         }
         let active = !module.is_null();
@@ -390,6 +401,14 @@ impl Scenes {
             return;
         };
         let native = plan["chosen"].is_null();
+        // Never perform a second draw alongside a selected psychology intent
+        // or a dedicated story/action rule.
+        if native
+            && self.eligible.is_empty()
+            && self.part_scene(scene, now, detail, plan, &mut draw)
+        {
+            return;
+        }
         if native && !self.eligible.is_empty() {
             let choices = self.eligible.iter().collect::<Vec<_>>();
             let Some(row) = choose(&choices, &mut draw) else {
@@ -485,7 +504,24 @@ impl Scenes {
             )
         });
         plan["single"] = single;
-        if native {
+        let ticket = Ticket {
+            scene: scene.into(),
+            member,
+            line: selected,
+            rule: plan["chosen"]["intentId"]
+                .as_str()
+                .filter(|s| s.starts_with("rule:"))
+                .map(String::from),
+            part_effect: None,
+            expires: now + 3_000,
+            playing: false,
+            native,
+        };
+        self.propose(now, plan, ticket);
+    }
+
+    fn propose(&mut self, now: u64, plan: &mut Value, ticket: Ticket) {
+        if ticket.native {
             self.serial += 1;
             plan["decisionId"] = json!(format!(
                 "scene-{}-{}-{}",
@@ -496,21 +532,7 @@ impl Scenes {
         let Some(key) = plan["decisionId"].as_str() else {
             return;
         };
-        self.tickets.insert(
-            key.into(),
-            Ticket {
-                scene: scene.into(),
-                member,
-                line: selected,
-                rule: plan["chosen"]["intentId"]
-                    .as_str()
-                    .filter(|s| s.starts_with("rule:"))
-                    .map(String::from),
-                expires: now + 3_000,
-                playing: false,
-                native,
-            },
-        );
+        self.tickets.insert(key.into(), ticket);
     }
 
     pub fn receipt(&mut self, key: &str, stage: &str, now: u64) -> bool {
