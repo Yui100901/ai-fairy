@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest'
+import { contentBounds } from '../appearance/atomic'
+import { paintGeneration, pointAlpha, setFrame, type RenderFrame } from '../appearance/frame'
+import type { Desktop } from '../desktop'
+import { maskRows, publishMask, readMask } from './hitMap'
+
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren() })
+
+function stage(size: number, count: number, scale = 1) {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const edge = Math.round(size * scale)
+  Object.defineProperties(root, {
+    clientWidth: { value: size * count }, clientHeight: { value: size },
+  })
+  const width = edge, height = edge
+  const data = new Uint8ClampedArray(width * height * 4).fill(255)
+  const mask = vi.fn(() => ({ width, height, data }))
+  const alphaAt = vi.fn((u, v) => data[4 * (Math.floor(v * height) * width + Math.floor(u * width)) + 3]!)
+  const frame: RenderFrame = { aspect: 1, rect: { x: 0, y: 0, width: 1, height: 1 }, regions: [], mask, alphaAt, copyTo() {} }
+  const parts = Array.from({ length: count }, (_, i) => {
+    const canvas = document.createElement('canvas')
+    root.append(canvas)
+    canvas.width = canvas.height = edge
+    const box = new DOMRect(i * size, 0, size, size)
+    canvas.getBoundingClientRect = () => box
+    setFrame(canvas, frame, false, !!i)
+    return { canvas, box }
+  })
+  return { root, parts, frame, mask, alphaAt, data, edge }
+}
+
+it('shares one source generation for a full group and only reprojects the moved member', () => {
+  const { root, frame, mask, parts, alphaAt } = stage(128, 3)
+  const meter = { hits: 0, projections: 0, scanned: 0 }
+  const generation = paintGeneration(frame)
+  expect(pointAlpha(frame, .25, .25)).toBe(255)
+  expect(mask).not.toHaveBeenCalled()
+  const first = readMask(root, meter)
+  for (let i = 1; i < 10; i++) expect(readMask(root, meter)).toBe(first)
+  expect(first.every(row => row.length === 2 && row[0] === 0 && row[1] === 384)).toBe(true)
+  expect(meter).toEqual({ hits: 27, projections: 3, scanned: 49152 })
+  parts[1]!.box.x = 129
+  expect(readMask(root, meter)[0]).toEqual([0, 128, 129, 384])
+  expect(first[0]).toEqual([0, 384])
+  expect(meter.projections).toBe(4)
+  expect(paintGeneration(frame)).toBe(generation)
+  expect(contentBounds(frame)).toEqual(frame.rect)
+  expect(pointAlpha(frame, .25, .25)).toBe(255)
+  expect(alphaAt).toHaveBeenCalledOnce()
+  expect(mask).toHaveBeenCalledOnce()
+  parts[2]!.canvas.remove()
+  expect(readMask(root)[0]).toEqual([0, 128, 129, 257])
+})
+
+it.each([192, 384, 512].flatMap(size => [1, 1.5, 2].map(scale => [size, scale] as const)))(
+  'matches full projection after redraw, mirror, clip and retirement at %i / %s', (size, scale) => {
+    vi.stubGlobal('devicePixelRatio', scale)
+    const { root, parts, data, edge, frame, mask } = stage(size, 1, scale)
+    const { canvas, box } = parts[0]!
+    const gen = paintGeneration(frame)
+    readMask(root)
+    for (let y = 0; y < edge; y++) {
+      for (let x = 0; x < edge; x++) data[4 * (y * edge + x) + 3] = [24, 0, 23, 255][Math.floor(4 * x / edge)]!
+    }
+    setFrame(canvas, frame, false)
+    expect(paintGeneration(frame)).not.toBe(gen)
+    expect(pointAlpha(frame, .3, .5)).toBe(0)
+    expect(pointAlpha(frame, .5, .5)).toBe(23)
+    const image = { width: edge, height: edge, data } as ImageData
+    expect(readMask(root)).toEqual(maskRows(size, size, image, box))
+    box.x = -3.25
+    box.y = .51
+    box.width = size - .33
+    expect(readMask(root)).toEqual(maskRows(size, size, image, box))
+    frame.rect.width = .3
+    const unflipped = readMask(root)[2]!
+    expect(unflipped[0]).toBe(0)
+    canvas.style.transform = 'scaleX(-1)'
+    expect(readMask(root)[2]![0]).toBeGreaterThan(size / 2)
+    expect(mask).toHaveBeenCalledTimes(2)
+    setFrame(canvas, null)
+    expect(readMask(root)).toEqual(Array.from({ length: size }, () => []))
+  })
+
+it('does not allow a slow failed write or queued old rows to shadow the final clear', async () => {
+  let reject!: () => void
+  const setMask = vi.fn().mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail }))
+    .mockResolvedValue(undefined)
+  const host = { setMask } as unknown as Desktop
+  const fail = vi.fn()
+  const pending = publishMask(host, [[0, 3]], fail)
+  await publishMask(host, [[]], fail)
+  await publishMask(host, [], fail)
+  reject()
+  await pending
+  expect(setMask.mock.calls).toEqual([[[[0, 3]]], [[]]])
+  expect(fail).not.toHaveBeenCalled()
+})
