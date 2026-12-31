@@ -16,6 +16,7 @@ export function ProgramEditor({value,change}:{value:Local['programs'];change:(v:
   const [refresh,reload]=useState(0)
   const [error,report]=useState('')
   const contract=programContracts[id]
+  const saved=value?.[id]
   useEffect(()=>{
     if(!opened)return
     let current=true
@@ -44,11 +45,17 @@ export function ProgramEditor({value,change}:{value:Local['programs'];change:(v:
       <p>组合默认仅供试演。单独启用后仍需双方允许，由宿主决定距离、接触、时长和结算。目录变更后请重新选择并检查。</p>
       <div className="mind-row">
         <select aria-label="预约节目" value={id} onChange={e=>reset(e.target.value as ProgramId)}>
-          {programs.map(k=><option key={k} value={k}>{names[k]}{value?.[k]?' · 已绑定':''}</option>)}
+          {programs.map(k=><option key={k} value={k}>{names[k]}{value?.[k]?(value[k].enabled?' · 已绑定':' · 已停用'):''}</option>)}
         </select>
         <button type="button" onClick={()=>reload(n=>n+1)}>刷新节目目录</button>
-        {value?.[id]&&<button type="button" onClick={()=>{const next={...value};delete next[id];change(next);set(undefined)}}>解除本只绑定</button>}
+        {saved?.enabled&&<button type="button" onClick={()=>{
+          const disabled={...saved,enabled:false}
+          change({...value,[id]:disabled})
+          set(disabled)
+        }}>停用本只绑定</button>}
+        {saved&&<button type="button" onClick={()=>{const next={...value};delete next[id];change(next);set(undefined)}}>解除本只绑定</button>}
       </div>
+      {id==='comfort-in-place'&&<p>安慰者与接收者须各自绑定并启用。每只只使用自己的角色和台词，任一方解除或停用即不再出演。</p>}
       <p>{contract.roles.length} 个角色 · {contract.segments} 段 · 每段 {contract.durationMs} 毫秒 · 目录 {catalog?.revision??'未读取'}</p>
       <select aria-label="试演组合" value="" onChange={e=>{
         const item=options[Number(e.target.value)]

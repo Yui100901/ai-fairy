@@ -77,10 +77,12 @@ pub(crate) fn notify_profile(app: &AppHandle, id: PetId) {
 }
 
 fn unregister(app: &AppHandle, label: &str) {
-    app.state::<Registry>().remove(label);
+    let owner = app.state::<Registry>().remove(label);
     app.state::<Platform>().remove(label);
     input::clear(app, label);
-    life::remove(app, label);
+    if let Some(owner) = owner {
+        life::remove(app, owner);
+    }
     motion::forget(app, label);
     // A tray may have disappeared after the house was hidden. Do not
     // restore a taskbar-minimized house when the last pet is withdrawn.

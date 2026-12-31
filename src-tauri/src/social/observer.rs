@@ -45,6 +45,17 @@ fn consents(policy: &Value, profile: &Value, intensity: f64, trust: Option<f64>)
         _ => profile["module"]["traits"][field.strip_prefix("self.traits.")?].as_f64(),
     })
 }
+/// Each original grants access to its own score only. For replay this
+/// value contains just the synthetic permission, never desktop assets.
+pub fn comfort_binding(profile: &Snapshot) -> Result<&Value, &'static str> {
+    let binding = &profile.local["programs"]["comfort-in-place"];
+    match binding["enabled"].as_bool() {
+        Some(true) => Ok(binding),
+        Some(false) => Err("program-disabled"),
+        None => Err("program-unbound"),
+    }
+}
+
 impl Witness<'_> {
     /// Receives the actual barrier result. No command can propose a synthetic cue.
     pub fn observe(&self, now: u64, result: &Settlement) -> Result<Offer, &'static str> {
@@ -107,9 +118,8 @@ impl Witness<'_> {
                 reason = "refused";
                 continue;
             }
-            if cfg.local["programs"]["comfort-in-place"]["enabled"] != true {
-                return Err("unavailable");
-            }
+            comfort_binding(cfg)?;
+            comfort_binding(self.guest_profile)?;
             let ttl = rule["limits"]["ttlMs"]
                 .as_u64()
                 .unwrap_or_default()
@@ -249,6 +259,35 @@ mod tests {
         .observe(0, scene)
     }
 
+    #[test]
+    fn neither_owner_can_lend_the_other_a_comfort_assignment() {
+        let helper = member("c");
+        let guest = member("b");
+        let observe = |c: &Snapshot, b: &Snapshot| {
+            Witness {
+                helper: &helper,
+                guest: &guest,
+                helper_profile: c,
+                guest_profile: b,
+                distance_factor: 1.,
+                relationship_factor: 1.,
+                trust_to_helper: Some(75.),
+            }
+            .observe(0, &retreat())
+        };
+        let enabled = recipe();
+        let mut other = recipe();
+        assert!(observe(&enabled, &other).is_ok());
+        other.local["programs"]["comfort-in-place"]["enabled"] = json!(false);
+        assert_eq!(observe(&enabled, &other).unwrap_err(), "program-disabled");
+        assert_eq!(observe(&other, &enabled).unwrap_err(), "program-disabled");
+        other.local["programs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("comfort-in-place");
+        assert_eq!(observe(&enabled, &other).unwrap_err(), "program-unbound");
+        assert_eq!(observe(&other, &enabled).unwrap_err(), "program-unbound");
+    }
     #[test]
     fn direction_must_be_guest_to_helper_and_never_a_second_hop() {
         let mut m = [member("c"), member("b")];

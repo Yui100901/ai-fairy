@@ -33,6 +33,7 @@ const reasons: Record<string,string> = {
   'voice-unconfirmed':'台词或参数范围需重新授权','voice-unavailable':'声音不可用',
   'summary-included':'本轮请求已附摘要','summary-skipped':'未授权本轮摘要或主动跳过','summary-expired':'摘要预览已失效',
   'rate-limit':'重复或单次限幅','no-source':'目标没有剩余正贡献','source-exhausted':'目标贡献已完全消退',
+  'program-unbound':'原地安慰需双方各自绑定节目','program-disabled':'一方已停用原地安慰',
   'source-limit':'来源数达上限','aggregate-limit':'累计贡献达上限', eligible:'具备条件',refused:'伙伴拒绝',
   'feedback-only':'等待安全交接', handoff:'安全交接', 'idle-wait':'空闲机会未到', 'no-feedback':'没有待交接的反馈',
   'feedback-handled':'已由专属动作处理', 'feedback-pending':'反馈尚未结束', 'no-playback':'没有播放中的反馈',

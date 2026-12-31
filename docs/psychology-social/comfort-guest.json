@@ -1,0 +1,15 @@
+{
+  "programs": {
+    "comfort-in-place": {
+      "version": 1,
+      "enabled": true,
+      "sourceId": "park",
+      "actionId": "park:wave",
+      "catalogRevision": 7,
+      "libraryRevision": 1,
+      "slots": [0, 1],
+      "handoffs": [],
+      "allowFallback": false
+    }
+  }
+}
