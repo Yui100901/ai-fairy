@@ -1,0 +1,134 @@
+{
+  "format": "ai-fairy-psychology",
+  "version": 1,
+  "id": "slow-warmup",
+  "revision": 1,
+  "dependencies": [
+    {
+      "sourceId": "builtin",
+      "major": 1,
+      "actions": [
+        "core:thinking",
+        "core:playing"
+      ]
+    }
+  ],
+  "traits": {
+    "courage": 20,
+    "sensitivity": 80
+  },
+  "response": {
+    "fear": {
+      "baseline": 0,
+      "halfLifeMs": 15000
+    }
+  },
+  "appraisal": [
+    {
+      "id": "sudden-shake",
+      "on": "lift.shake.confirmed",
+      "effects": [
+        {
+          "field": "emotion.fear",
+          "delta": 30,
+          "multiply": [
+            {
+              "field": "traits.courage",
+              "points": [
+                [
+                  0,
+                  1.5
+                ],
+                [
+                  100,
+                  0.5
+                ]
+              ]
+            },
+            {
+              "field": "traits.sensitivity",
+              "points": [
+                [
+                  0,
+                  0.5
+                ],
+                [
+                  100,
+                  1.5
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "intents": [
+    {
+      "id": "observe",
+      "on": "pet.idle",
+      "weight": 1,
+      "expression": "watch",
+      "score": [
+        {
+          "field": "emotion.fear",
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              100,
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "play",
+      "on": "pet.idle",
+      "weight": 1,
+      "expression": "play",
+      "score": [
+        {
+          "field": "emotion.fear",
+          "points": [
+            [
+              0,
+              2
+            ],
+            [
+              100,
+              0
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "expressions": [
+    {
+      "id": "watch",
+      "variants": [
+        {
+          "sourceId": "builtin",
+          "actionId": "core:thinking",
+          "weight": 1,
+          "allowFallback": false
+        }
+      ]
+    },
+    {
+      "id": "play",
+      "variants": [
+        {
+          "sourceId": "builtin",
+          "actionId": "core:playing",
+          "weight": 1,
+          "allowFallback": false
+        }
+      ]
+    }
+  ]
+}

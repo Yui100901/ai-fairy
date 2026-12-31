@@ -2,6 +2,7 @@
 #[path = "packs/actions.rs"]
 pub mod actions;
 pub mod bonds;
+pub mod psychology;
 pub mod session;
 pub mod social;
 pub mod solo;

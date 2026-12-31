@@ -1,0 +1,54 @@
+{
+  "format": "ai-fairy-psychology",
+  "version": 1,
+  "id": "comfort",
+  "revision": 1,
+  "social": [
+    {
+      "id": "comfort-after-retreat",
+      "on": "social.retreat.completed",
+      "roles": {
+        "actor": "previous.initiator",
+        "guest": "previous.responder",
+        "helper": "eligibleObserver"
+      },
+      "observer": {
+        "sameScreen": true,
+        "distance": "near",
+        "limit": 1
+      },
+      "offer": {
+        "by": "helper",
+        "to": "guest",
+        "all": [
+          {
+            "field": "self.traits.friendliness",
+            "gte": 65
+          },
+          {
+            "field": "cue.intensity",
+            "gte": 30
+          }
+        ]
+      },
+      "accept": {
+        "by": "guest",
+        "all": [
+          {
+            "field": "self.relationship.toHelper.trust",
+            "gte": 60,
+            "missing": "reject"
+          }
+        ]
+      },
+      "program": "comfort-in-place",
+      "limits": {
+        "maxHops": 1,
+        "maxParticipants": 3,
+        "ttlMs": 120000,
+        "cooldownMs": 180000
+      },
+      "onUnavailable": "quiet"
+    }
+  ]
+}

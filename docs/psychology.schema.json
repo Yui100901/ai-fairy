@@ -1,0 +1,1297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Fairy Psychology v1",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "ai-fairy-psychology"
+    },
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dependency"
+      },
+      "maxItems": 32,
+      "minItems": 0
+    },
+    "traits": {
+      "$ref": "#/$defs/traits"
+    },
+    "response": {
+      "type": "object",
+      "properties": {
+        "joy": {
+          "$ref": "#/$defs/response"
+        },
+        "sadness": {
+          "$ref": "#/$defs/response"
+        },
+        "anger": {
+          "$ref": "#/$defs/response"
+        },
+        "fear": {
+          "$ref": "#/$defs/response"
+        },
+        "surprise": {
+          "$ref": "#/$defs/response"
+        },
+        "curiosity": {
+          "$ref": "#/$defs/response"
+        },
+        "affection": {
+          "$ref": "#/$defs/response"
+        },
+        "jealousy": {
+          "$ref": "#/$defs/response"
+        },
+        "embarrassment": {
+          "$ref": "#/$defs/response"
+        },
+        "boredom": {
+          "$ref": "#/$defs/response"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "behavior": {
+      "type": "object",
+      "properties": {
+        "idleRate": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2
+        },
+        "chance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 10
+        },
+        "patience": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 24
+        },
+        "anger": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cling": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "calmMs": {
+          "type": "integer",
+          "minimum": 10000,
+          "maximum": 120000
+        },
+        "comfort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "flee": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "escape": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "invite": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "mood": {
+      "type": "object",
+      "properties": {
+        "halfLifeMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400000
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "appraisal": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/appraisal"
+      },
+      "maxItems": 128,
+      "minItems": 0
+    },
+    "intents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/intent"
+      },
+      "maxItems": 128,
+      "minItems": 0
+    },
+    "expressions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/expression"
+      },
+      "maxItems": 128,
+      "minItems": 0
+    },
+    "needs": {
+      "type": "object",
+      "properties": {
+        "rest": {
+          "$ref": "#/$defs/need"
+        },
+        "play": {
+          "$ref": "#/$defs/need"
+        },
+        "social": {
+          "$ref": "#/$defs/need"
+        },
+        "attention": {
+          "$ref": "#/$defs/need"
+        },
+        "exploration": {
+          "$ref": "#/$defs/need"
+        },
+        "safety": {
+          "$ref": "#/$defs/need"
+        },
+        "food": {
+          "$ref": "#/$defs/need"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "development": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/development"
+      },
+      "maxItems": 32,
+      "minItems": 0
+    },
+    "social": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/social"
+      },
+      "maxItems": 32,
+      "minItems": 0
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "id",
+    "revision"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "traits": {
+      "type": "object",
+      "properties": {
+        "extraversion": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "courage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "curiosity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "friendliness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "activity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "sensitivity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "attachment": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mischief": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "local": {
+      "type": "object",
+      "properties": {
+        "traits": {
+          "$ref": "#/$defs/traits"
+        },
+        "locked": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "extraversion",
+              "courage",
+              "curiosity",
+              "friendliness",
+              "activity",
+              "sensitivity",
+              "attachment",
+              "mischief"
+            ]
+          },
+          "maxItems": 8,
+          "minItems": 0
+        },
+        "tracking": {
+          "type": "boolean"
+        },
+        "growth": {
+          "type": "string",
+          "enum": [
+            "off",
+            "habits",
+            "enabled"
+          ]
+        },
+        "sourceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "overrides": {
+          "type": "object",
+          "properties": {
+            "idleRate": {
+              "$ref": "#/$defs/override"
+            },
+            "chance": {
+              "$ref": "#/$defs/override"
+            },
+            "temperature": {
+              "$ref": "#/$defs/override"
+            },
+            "patience": {
+              "$ref": "#/$defs/override"
+            },
+            "anger": {
+              "$ref": "#/$defs/override"
+            },
+            "cling": {
+              "$ref": "#/$defs/override"
+            },
+            "calmMs": {
+              "$ref": "#/$defs/override"
+            },
+            "comfort": {
+              "$ref": "#/$defs/override"
+            },
+            "flee": {
+              "$ref": "#/$defs/override"
+            },
+            "escape": {
+              "$ref": "#/$defs/override"
+            },
+            "invite": {
+              "$ref": "#/$defs/override"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "override": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "relative",
+            "fixed",
+            "off"
+          ]
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 120000
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "response": {
+      "type": "object",
+      "properties": {
+        "baseline": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "halfLifeMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400000
+        },
+        "enter": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "exit": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "maxDelta": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "condition": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "traits.extraversion",
+            "traits.courage",
+            "traits.curiosity",
+            "traits.friendliness",
+            "traits.activity",
+            "traits.sensitivity",
+            "traits.attachment",
+            "traits.mischief",
+            "emotion.joy",
+            "emotion.sadness",
+            "emotion.anger",
+            "emotion.fear",
+            "emotion.surprise",
+            "emotion.curiosity",
+            "emotion.affection",
+            "emotion.jealousy",
+            "emotion.embarrassment",
+            "emotion.boredom",
+            "needs.rest",
+            "needs.play",
+            "needs.social",
+            "needs.attention",
+            "needs.exploration",
+            "needs.safety",
+            "needs.food",
+            "mood.valence",
+            "mood.arousal",
+            "cue.intensity",
+            "memory.cooperation",
+            "memory.threat",
+            "memory.habit",
+            "relationship.trust",
+            "relationship.affection",
+            "relationship.fear",
+            "relationship.dependence",
+            "relationship.rivalry",
+            "relationship.resentment",
+            "relationship.familiarity"
+          ]
+        },
+        "gte": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "lte": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "missing": {
+          "type": "string",
+          "enum": [
+            "reject",
+            "ignore"
+          ]
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "additionalProperties": false
+    },
+    "curve": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "traits.extraversion",
+            "traits.courage",
+            "traits.curiosity",
+            "traits.friendliness",
+            "traits.activity",
+            "traits.sensitivity",
+            "traits.attachment",
+            "traits.mischief",
+            "emotion.joy",
+            "emotion.sadness",
+            "emotion.anger",
+            "emotion.fear",
+            "emotion.surprise",
+            "emotion.curiosity",
+            "emotion.affection",
+            "emotion.jealousy",
+            "emotion.embarrassment",
+            "emotion.boredom",
+            "needs.rest",
+            "needs.play",
+            "needs.social",
+            "needs.attention",
+            "needs.exploration",
+            "needs.safety",
+            "needs.food",
+            "mood.valence",
+            "mood.arousal",
+            "cue.intensity",
+            "memory.cooperation",
+            "memory.threat",
+            "memory.habit",
+            "relationship.trust",
+            "relationship.affection",
+            "relationship.fear",
+            "relationship.dependence",
+            "relationship.rivalry",
+            "relationship.resentment",
+            "relationship.familiarity"
+          ]
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "maxItems": 16,
+          "minItems": 2
+        }
+      },
+      "required": [
+        "field",
+        "points"
+      ],
+      "additionalProperties": false
+    },
+    "effect": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "emotion.joy",
+            "emotion.sadness",
+            "emotion.anger",
+            "emotion.fear",
+            "emotion.surprise",
+            "emotion.curiosity",
+            "emotion.affection",
+            "emotion.jealousy",
+            "emotion.embarrassment",
+            "emotion.boredom"
+          ]
+        },
+        "delta": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "multiply": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/curve"
+          },
+          "maxItems": 8,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "field",
+        "delta"
+      ],
+      "additionalProperties": false
+    },
+    "appraisal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "on": {
+          "type": "string",
+          "enum": [
+            "pet.summon",
+            "pet.head",
+            "pet.play",
+            "pet.land",
+            "pet.idle",
+            "pet.arrive",
+            "pet.interaction",
+            "attention.near",
+            "attention.drag",
+            "attention.typing",
+            "work.phase",
+            "social.encounter",
+            "touch.poke.confirmed",
+            "touch.soothe.confirmed",
+            "lift.start",
+            "lift.shake.confirmed",
+            "lift.held",
+            "lift.release.gentle",
+            "social.ball.near",
+            "social.threat.started",
+            "social.watch.started",
+            "social.cooperation.completed",
+            "social.retreat.completed",
+            "social.comfort.completed",
+            "social.relay.completed",
+            "work.started",
+            "work.completed",
+            "work.failed",
+            "chat.thinking",
+            "chat.speaking"
+          ]
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "all": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/condition"
+          },
+          "maxItems": 12,
+          "minItems": 0
+        },
+        "any": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/condition"
+          },
+          "maxItems": 12,
+          "minItems": 0
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          },
+          "maxItems": 10,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "effects"
+      ],
+      "additionalProperties": false
+    },
+    "intent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "on": {
+          "type": "string",
+          "enum": [
+            "pet.summon",
+            "pet.head",
+            "pet.play",
+            "pet.land",
+            "pet.idle",
+            "pet.arrive",
+            "pet.interaction",
+            "attention.near",
+            "attention.drag",
+            "attention.typing",
+            "work.phase",
+            "social.encounter",
+            "touch.poke.confirmed",
+            "touch.soothe.confirmed",
+            "lift.start",
+            "lift.shake.confirmed",
+            "lift.held",
+            "lift.release.gentle",
+            "social.ball.near",
+            "social.threat.started",
+            "social.watch.started",
+            "social.cooperation.completed",
+            "social.retreat.completed",
+            "social.comfort.completed",
+            "social.relay.completed",
+            "work.started",
+            "work.completed",
+            "work.failed",
+            "chat.thinking",
+            "chat.speaking"
+          ]
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "all": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/condition"
+          },
+          "maxItems": 12,
+          "minItems": 0
+        },
+        "any": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/condition"
+          },
+          "maxItems": 12,
+          "minItems": 0
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "score": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/curve"
+          },
+          "maxItems": 16,
+          "minItems": 0
+        },
+        "expression": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "inertia": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "repeatPenalty": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "preference": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "cooldownMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "fixedWeight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4000
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "weight",
+        "expression"
+      ],
+      "additionalProperties": false
+    },
+    "expression": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/variant"
+          },
+          "maxItems": 32,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "variants"
+      ],
+      "additionalProperties": false
+    },
+    "variant": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "actionId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "allowFallback": {
+          "type": "boolean"
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "intensityMin": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "intensityMax": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "lineTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        }
+      },
+      "required": [
+        "sourceId",
+        "actionId",
+        "weight",
+        "allowFallback"
+      ],
+      "additionalProperties": false
+    },
+    "dependency": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "major": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$"
+          },
+          "maxItems": 256,
+          "minItems": 0
+        }
+      },
+      "required": [
+        "sourceId",
+        "major",
+        "actions"
+      ],
+      "additionalProperties": false
+    },
+    "need": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "initial": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "perMinute": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "cost": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "recovery": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "recoveryPerMinute": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "enter": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "exit": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "intents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+          },
+          "maxItems": 32,
+          "minItems": 0
+        },
+        "cooldownMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "dailyLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "development": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "on": {
+          "type": "string",
+          "enum": [
+            "pet.summon",
+            "pet.head",
+            "pet.play",
+            "pet.land",
+            "pet.idle",
+            "pet.arrive",
+            "pet.interaction",
+            "attention.near",
+            "attention.drag",
+            "attention.typing",
+            "work.phase",
+            "social.encounter",
+            "touch.poke.confirmed",
+            "touch.soothe.confirmed",
+            "lift.start",
+            "lift.shake.confirmed",
+            "lift.held",
+            "lift.release.gentle",
+            "social.ball.near",
+            "social.threat.started",
+            "social.watch.started",
+            "social.cooperation.completed",
+            "social.retreat.completed",
+            "social.comfort.completed",
+            "social.relay.completed",
+            "work.started",
+            "work.completed",
+            "work.failed",
+            "chat.thinking",
+            "chat.speaking"
+          ]
+        },
+        "trait": {
+          "type": "string",
+          "enum": [
+            "extraversion",
+            "courage",
+            "curiosity",
+            "friendliness",
+            "activity",
+            "sensitivity",
+            "attachment",
+            "mischief"
+          ]
+        },
+        "minSessions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "minDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "minPartners": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "step": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "limit": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "halfLifeMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31536000000
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "trait",
+        "minSessions",
+        "minDays",
+        "minPartners",
+        "step",
+        "limit",
+        "halfLifeMs"
+      ],
+      "additionalProperties": false
+    },
+    "observerCondition": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "cue.intensity",
+            "self.traits.extraversion",
+            "self.traits.courage",
+            "self.traits.curiosity",
+            "self.traits.friendliness",
+            "self.traits.activity",
+            "self.traits.sensitivity",
+            "self.traits.attachment",
+            "self.traits.mischief",
+            "self.relationship.toHelper.trust"
+          ]
+        },
+        "gte": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "lte": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "missing": {
+          "type": "string",
+          "enum": [
+            "reject",
+            "ignore"
+          ]
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "additionalProperties": false
+    },
+    "social": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "on": {
+          "type": "string",
+          "enum": [
+            "pet.summon",
+            "pet.head",
+            "pet.play",
+            "pet.land",
+            "pet.idle",
+            "pet.arrive",
+            "pet.interaction",
+            "attention.near",
+            "attention.drag",
+            "attention.typing",
+            "work.phase",
+            "social.encounter",
+            "touch.poke.confirmed",
+            "touch.soothe.confirmed",
+            "lift.start",
+            "lift.shake.confirmed",
+            "lift.held",
+            "lift.release.gentle",
+            "social.ball.near",
+            "social.threat.started",
+            "social.watch.started",
+            "social.cooperation.completed",
+            "social.retreat.completed",
+            "social.comfort.completed",
+            "social.relay.completed",
+            "work.started",
+            "work.completed",
+            "work.failed",
+            "chat.thinking",
+            "chat.speaking"
+          ]
+        },
+        "roles": {
+          "type": "object",
+          "properties": {
+            "actor": {
+              "const": "previous.initiator"
+            },
+            "guest": {
+              "const": "previous.responder"
+            },
+            "helper": {
+              "const": "eligibleObserver"
+            }
+          },
+          "required": [
+            "actor",
+            "guest",
+            "helper"
+          ],
+          "additionalProperties": false
+        },
+        "observer": {
+          "type": "object",
+          "properties": {
+            "sameScreen": {
+              "const": true
+            },
+            "distance": {
+              "const": "near"
+            },
+            "limit": {
+              "const": 1
+            }
+          },
+          "required": [
+            "sameScreen",
+            "distance",
+            "limit"
+          ],
+          "additionalProperties": false
+        },
+        "offer": {
+          "type": "object",
+          "properties": {
+            "by": {
+              "const": "helper"
+            },
+            "to": {
+              "const": "guest"
+            },
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/observerCondition"
+              },
+              "maxItems": 12,
+              "minItems": 0
+            },
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/observerCondition"
+              },
+              "maxItems": 12,
+              "minItems": 0
+            }
+          },
+          "required": [
+            "by",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        "accept": {
+          "type": "object",
+          "properties": {
+            "by": {
+              "const": "guest"
+            },
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/observerCondition"
+              },
+              "maxItems": 12,
+              "minItems": 0
+            },
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/observerCondition"
+              },
+              "maxItems": 12,
+              "minItems": 0
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "additionalProperties": false
+        },
+        "program": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "maxHops": {
+              "const": 1
+            },
+            "maxParticipants": {
+              "const": 3
+            },
+            "ttlMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 180000
+            },
+            "cooldownMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "maxHops",
+            "maxParticipants",
+            "ttlMs",
+            "cooldownMs"
+          ],
+          "additionalProperties": false
+        },
+        "onUnavailable": {
+          "const": "quiet"
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "roles",
+        "observer",
+        "offer",
+        "accept",
+        "program",
+        "limits",
+        "onUnavailable"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
