@@ -39,7 +39,8 @@ export function moduleError(work: Work, book?: Book) {
   return ruleError(work.behavior, book)
 }
 
-function Rules({ value, inherited, book, change }: {
+function Rules({ value, inherited, book, change, scope }: {
+  scope?: readonly Scene[]
   value: Behavior; inherited?: Behavior; book?: Book; change: (value?: Behavior) => void
 }) {
   function update(scene: Scene, patch?: Rule) {
@@ -51,13 +52,13 @@ function Rules({ value, inherited, book, change }: {
     change({ ...value, events: Object.keys(events).length ? events : undefined })
   }
   return <>
-    <div className="fs-row">
+    {(!scope || scope.includes('idle')) && <div className="fs-row">
       <label className="fs-grow">行为空闲间隔（秒，0 关闭）<input aria-label="行为空闲间隔" type="number" min="0" max="3600"
         value={value.idleSeconds ?? ''} placeholder={'继承 ' + (inherited?.idleSeconds ?? 90)}
         onChange={e => change({ ...value, idleSeconds: e.target.value === '' ? undefined : e.target.valueAsNumber })} /></label>
       <button type="button" onClick={() => change({ ...value, idleSeconds: undefined })}>继承间隔</button>
-    </div>
-    {(Object.keys(scenes) as Scene[]).map(scene => {
+    </div>}
+    {(scope ?? Object.keys(scenes) as Scene[]).map(scene => {
       const rule = value.events?.[scene]
       const base = inherited?.events?.[scene]
       const chosen = rule?.lineIds ?? []
@@ -128,9 +129,10 @@ export interface PetStudio {
   presets?: Record<string, Behavior | undefined>
 }
 
-export function LocalRules({ pet, original, presets, studio, api, change, onError }: Pick<PetStudio, 'api' | 'studio' | 'presets'> & {
+export function LocalRules({ pet, original, presets, studio, api, change, onError, scenes: scope }: Pick<PetStudio, 'api' | 'studio' | 'presets'> & {
   pet: Profile
   original: Profile
+  scenes?: readonly Scene[]
   change: (behavior: Behavior) => void
   onError: (message: string) => void
 }) {
@@ -157,12 +159,29 @@ export function LocalRules({ pet, original, presets, studio, api, change, onErro
   const blocked = dirty && invalid ? '请检查行为规则' : ''
   useEffect(() => { onError(blocked) }, [blocked, onError])
   const inherited = pet.packId ? presets?.[pet.packId] : undefined
+  function reset(next?: Behavior) {
+    if (!scope) return change(next ?? {})
+    const result = { ...pet.behavior }
+    const events = { ...result.events }
+    for (const scene of scope) {
+      const replacement = next?.events?.[scene]
+      if (replacement) events[scene] = replacement
+      else delete events[scene]
+    }
+    if (Object.keys(events).length) result.events = events
+    else delete result.events
+    if (scope.includes('idle')) {
+      if (next?.idleSeconds !== undefined) result.idleSeconds = next.idleSeconds
+      else delete result.idleSeconds
+    }
+    change(result)
+  }
   return <section className="pet-fields pet-rules" aria-label="场景与台词">
     <div className="fs-row pet-rules-head">
       <h3>场景与台词{dirty && <small>未保存</small>}</h3>
       <div className="fs-row">
-        {dirty && <button type="button" onClick={() => change(original.behavior ?? {})}>还原行为草稿</button>}
-        <button type="button" onClick={() => change({})}>全部恢复继承</button>
+        {dirty && <button type="button" onClick={() => reset(original.behavior)}>{scope ? '还原本类草稿' : '还原行为草稿'}</button>}
+        <button type="button" onClick={() => reset()}>{scope ? '本类恢复继承' : '全部恢复继承'}</button>
       </div>
     </div>
     <p>按场景选择响应、动作和台词。留空时沿用角色包或默认行为，点击底部「保存」生效。</p>
@@ -170,7 +189,7 @@ export function LocalRules({ pet, original, presets, studio, api, change, onErro
       {current && <button type="button" onClick={() => { setLoaded(undefined); retry(n => n + 1) }}>重试读取台词</button>}
     </p>}
     {invalid && <p role="alert">{invalid}</p>}
-    <Rules value={pet.behavior ?? {}} change={value => change(value ?? {})} book={book}
+    <Rules scope={scope} value={pet.behavior ?? {}} change={value => change(value ?? {})} book={book}
       inherited={{ idleSeconds: pet.dialogue?.idleSeconds ?? 90, ...inherited }} />
   </section>
 }
