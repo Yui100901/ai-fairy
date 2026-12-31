@@ -5,7 +5,7 @@ import { events, number, percent, reason } from './labels'
 const stage = {event: '刺激', decision: '决策', execution: '执行', settlement: '结算'}
 const metrics: Record<string, string> = {
   base: '基础权重', bias: '偏好', utility: '效用', conditional: '行动中占', probability: '实际概率',
-  remainingMs: '冷却剩余 ms', fallback: '替代', chosen: '选中', chance: '行动率', quiet: '安静',
+  contribution: '记忆修正', remainingMs: '剩余 ms', fallback: '替代', chosen: '选中', chance: '行动率', quiet: '安静',
   temperature: '温度', draw: '抽签值', before: '原值', after: '新值', applied: '实际变化',
   requested: '请求变化', delta: '增量', anger: '生气率', count: '次数', locked: '锁定',
 }

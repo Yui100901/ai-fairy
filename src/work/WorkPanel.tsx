@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { PetId } from '../preview/model'
 import { appNames, petLabel, type Profile } from '../profiles/model'
 import type { Reaction } from '../pet/reactions'
+import { workEvents, type ReportPhase } from '../psychology/phases'
 import { labels, type Phase, type WorkFeed, type WorkInput } from './model'
 import { MappingPanel } from './MappingPanel'
 import { details, type VisualCue } from './visual'
@@ -116,8 +117,8 @@ export function WorkDemo({ pets, demo, disabled, rehearse, onSimulation }: {
   </div>
 }
 
-interface SessionProps { pet: Profile; api?: WorkApi; change: Change; register: Demo['register']; observe: Observe }
-function WorkSession({ pet, api, change, register, element, observe, roster }: SessionProps & { element?: HTMLElement; roster: Profile[] }) {
+interface SessionProps { reportPhase?: ReportPhase; pet: Profile; api?: WorkApi; change: Change; register: Demo['register']; observe: Observe }
+function WorkSession({ pet, api, change, register, element, observe, roster, reportPhase }: SessionProps & { element?: HTMLElement; roster: Profile[] }) {
   useLayoutEffect(() => () => observe(pet.id), [observe, pet.id])
   const [enabled, toggle] = useState(false)
   const [demo, preview] = useState(!api)
@@ -128,6 +129,7 @@ function WorkSession({ pet, api, change, register, element, observe, roster }: S
   }, [])
   const { code, received, phase, count } = useSubscription({
     pet, api: demo ? undefined : api, change, register, failed, enabled, observe,
+    phaseEvent:(stage,allow) => reportPhase?.(pet,workEvents[stage],allow),
   })
   if (!element) return null
   return createPortal(<section className="pet-fields" aria-label={pet.name + ' 工作状态'}>
@@ -158,7 +160,8 @@ export function supportsBridge(pet: Profile, api = native) {
   return !!api && pet.runtime !== 'unbound' && (pet.runtime !== 'dsh' || pet.dshEnabled)
 }
 
-export function WorkPanel({ pets, epochs, api = native, change, demo, target }: {
+export function WorkPanel({ pets, epochs, api = native, change, demo, target, reportPhase }: {
+  reportPhase?: ReportPhase
   pets: Profile[]; epochs: Partial<Record<PetId, number>>; api?: WorkApi; change: Change; demo: Demo; target?: Target
 }) {
   const enabled = pets.filter(pet => pet.enabled)
@@ -166,7 +169,7 @@ export function WorkPanel({ pets, epochs, api = native, change, demo, target }: 
     const source = supportsBridge(pet, api) ? api : undefined
     const element = target?.id === pet.id ? target.element : undefined
     return <WorkSession key={[pet.id, pet.runtime, pet.generation, epochs[pet.runtime], !!source].join('/')}
-      roster={enabled} register={demo.register} observe={demo.observe} element={element} api={source} change={change}
+      roster={enabled} reportPhase={reportPhase} register={demo.register} observe={demo.observe} element={element} api={source} change={change}
       pet={element ? { ...pet, name: petLabel(pet, enabled) } : pet} />
   })
 }

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useState } from 'react'
+import type { Action } from '../appearance/actions'
 import type { Builtin, PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import { WorkBoard, type Phase, type WorkInput, type WorkFeed } from './model'
@@ -15,18 +16,20 @@ export interface WorkApi {
 export type Observe = (id: PetId, feed?: WorkFeed, disconnected?: boolean) => void
 interface SessionProps {
   observe?: Observe
+  phaseEvent?: (phase:Phase, allowPose:boolean) => Promise<Action|undefined> | undefined
   pet: Pick<Profile, 'id' | 'runtime' | 'generation'>
   api?: WorkApi
   change: (id: PetId, phase?: Phase, invite?: boolean, cue?: VisualCue) => void
   register: (id: PetId, run: (task: number, phase: WorkInput) => void) => () => void
 }
 
-export function useSubscription({ pet, api, change, register, enabled, failed, observe }: SessionProps & { enabled: boolean; failed: () => void }) {
+export function useSubscription({ pet, api, change, register, enabled, failed, observe, phaseEvent }: SessionProps & { enabled: boolean; failed: () => void }) {
   const { id, runtime, generation } = pet
   const [code, opened] = useState('')
   const [received, seen] = useState(false)
   const [phase, show] = useState<Phase>()
   const [count, total] = useState(0)
+  const report = useEffectEvent((stage:Phase, allow:boolean) => phaseEvent?.(stage,allow))
 
   useLayoutEffect(() => {
     opened('')
@@ -37,6 +40,8 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
     const board = new WorkBoard(Date.now())
     const signal = localSignal(id, 'work.phase')
     let active: Phase | undefined
+    let hint: VisualCue | undefined
+    let epoch = 0
     let closed = false
     let channel: string | undefined
     let expiry: number | undefined
@@ -52,6 +57,8 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
       total(snap.active)
       observe?.(id, { ...snap, runtime, generation, source: api ? 'local' : 'simulation' })
       const terminal = next.phase === 'done' || next.phase === 'failed'
+      const phases = board.takePhases()
+      if (active !== next.phase || terminal || phases.length) { hint = undefined; epoch++ }
       if (active !== next.phase || terminal) signal.end(now)
       active = next.phase
       if (active && !terminal && !signal.extend(now, next.expires)) active = undefined
@@ -60,7 +67,26 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
       // simulation or an unmasked older result cannot invite another pet.
       const at = api && terminal && active ? board.takeResultAt(active, now) : undefined
       const invite = at !== undefined && !!signal.instant(at, now)
-      const cue = active ? cueFor(snap, readMapping(id)) : undefined
+      const mapping = readMapping(id)
+      const fallback = active ? cueFor(snap, mapping) : undefined
+      const tier = snap.tier >= 3 ? 'group' : snap.tier === 2 ? 'double' : 'single'
+      const fixed = !!(active && mapping[active] || mapping[tier] || fallback && mapping[fallback.slot])
+      const cue = !fixed && hint && hint.slot === fallback?.slot ? hint : fallback
+      if (api && !document.hidden) for (const [index,stage] of phases.entries()) {
+        const allow = stage === active && (stage === 'busy' || stage === 'thinking') &&
+          !fixed && !!fallback && index === phases.lastIndexOf(stage)
+        const request = report(stage,allow)
+        if (!allow || !request || !fallback) continue
+        const serial = epoch
+        void request.then(atom => {
+          if (!atom || closed || document.hidden || serial !== epoch || stage !== active ||
+              Date.now() >= Math.min(now + 3000,due)) return
+          const latest = readMapping(id)
+          if (latest[stage] || latest[tier] || latest[fallback.slot]) return
+          hint = {slot:fallback.slot,atom}
+          change(id,stage,false,hint)
+        })
+      }
       if (cue && !(cue.slot === 'single' && cue.atom === 'thinking')) change(id, active, invite, cue)
       else if (invite) change(id, active, true)
       else change(id, active)

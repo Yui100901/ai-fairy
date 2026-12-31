@@ -44,9 +44,16 @@ function valid(value: unknown): value is Signal {
     Number.isSafeInteger(raw.at) && typeof raw.kind === 'string' && Object.hasOwn(ties, raw.kind)
 }
 
+function normalizedPhase(kind: Kind): Phase | undefined {
+  if (kind === 'end') return
+  if (kind === 'begin') return 'thinking'
+  return Object.hasOwn(rank,kind) ? kind as Phase : 'busy'
+}
+
 // One board per opt-in and binding generation. Keep terminal records after
 // their animation expires, so an older in-flight start cannot resurrect one.
 export class WorkBoard {
+  private edges: Phase[] = []
   private freshResults = new Set<Signal>()
   private tasks = new Map<number, Signal>()
   private updated?: number
@@ -57,6 +64,8 @@ export class WorkBoard {
     this.prune(now)
     this.freshResults.clear()
     let accepted = false
+    this.edges = []
+    const changes = new Map<string, Phase>()
     const events = batch.slice(0, 64).filter(valid)
     events.sort((a, b) => a.at - b.at || ties[a.kind] - ties[b.kind])
     for (const event of events) {
@@ -66,6 +75,13 @@ export class WorkBoard {
         if (event.at < last.at || (event.at === last.at && ties[event.kind] <= ties[last.kind])) continue
         if (terminal(last.kind) && event.at > last.at && event.kind !== 'begin') continue
       } else if (this.tasks.size >= 64) continue
+      const before = last && normalizedPhase(last.kind)
+      const after = normalizedPhase(event.kind)
+      const key = event.task + '/' + event.at
+      // Later reports of the same stage are leases. A correction with the
+      // same timestamp can replace an edge in this batch but never replay it.
+      if (event.at + 3000 > now && after && before !== after &&
+          (event.at !== last?.at || changes.has(key))) changes.set(key,after)
       this.tasks.set(event.task, event)
       this.updated = Math.max(this.updated ?? 0, event.at)
       if (last && last.at === event.at && (last.kind === 'done' || last.kind === 'failed')) this.results[last.kind]--
@@ -85,7 +101,14 @@ export class WorkBoard {
         if (event.kind !== visible) this.freshResults.delete(event)
       }
     }
+    this.edges = [...changes.values()]
     return accepted
+  }
+
+  takePhases() {
+    const phases = this.edges
+    this.edges = []
+    return phases
   }
 
   // A waiting or busy task can mask an unrelated result. Never invite a
@@ -124,8 +147,7 @@ export class WorkBoard {
     for (const { kind, at } of this.tasks.values()) {
       const until = at + (terminal(kind) ? 4500 : fresh)
       if (kind === 'end' || until <= now) continue
-      const normalized = kind === 'begin' ? 'thinking' : kind
-      const next: Phase = Object.hasOwn(rank, normalized) ? normalized as Phase : 'busy'
+      const next = normalizedPhase(kind)!
       counts[next]++
       if (next === 'busy' && (at > newest || (at === newest && ties[kind] > ties[detail ?? 'busy']))) {
         newest = at

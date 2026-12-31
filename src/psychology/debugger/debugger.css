@@ -32,3 +32,6 @@
 .mind-debug .mind-reading meter { display: block; width: 100%; }
 .mind-debug article { border-left: 3px solid var(--mind-accent); padding: 6px 9px; }
 .mind-debug small { color: #4f637a; }
+.mind-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
+.mind-debug fieldset { border: 1px solid #c8d6df; min-width: 0; }
+.mind-debug textarea { width: 100%; font: 12px monospace; }

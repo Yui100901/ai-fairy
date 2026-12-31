@@ -10,8 +10,8 @@ import { PsychologyDebugger } from './Debugger'
 import slow from '../../schemas/psychology/slow-warmup.json'
 import type { PsychologyModule } from './config'
 
-vi.mock('./live', () => ({readMindState: vi.fn(), clearTraces: vi.fn()}))
-vi.mock('../appearance/catalog', () => ({queryCatalog: async () => ({revision: 16, items: []})}))
+vi.mock('./live', async importOriginal => ({...await importOriginal<typeof import('./live')>(), readMindState: vi.fn(), clearTraces: vi.fn()}))
+vi.mock('../appearance/catalog', async importOriginal=>({...await importOriginal<typeof import('../appearance/catalog')>(),queryCatalog: async () => ({revision: 16, items: []})}))
 const config = slow as PsychologyModule
 const [pet, other] = defaults().pets
 const snapshot = {revision: 1, module: config, enabled: true, local: {tracking: true}}
@@ -75,4 +75,27 @@ test('trial copy strips identifiers, histories and original timeline, preserving
   expect(actual.draw).toBe(expected.draw)
   expect(actual.candidates).toEqual(expected.candidates)
   expect(actual.chosen).toEqual(expected.chosen)
+})
+
+test('timeline skips network and playback, shows differences, exports only synthetic data and cleans up', () => {
+  vi.useFakeTimers()
+  try {
+    const view=render(<PsychologyDebugger pet={pet!} visible snapshot={emptySnapshot()}/>)
+    click('时间轴与对照')
+    fireEvent.click(screen.getByLabelText('固定种子，对照一项参数'))
+    click('快进至结尾')
+    click('首次分歧 · 第 1 步')
+    expect(screen.getByText(/虚拟时间 0 ms/)).toBeTruthy()
+    click('第二棒取消')
+    click('快进至结尾')
+    expect(screen.getAllByText(/接力完成 · 被打断/)).toHaveLength(2)
+    fireEvent.click(screen.getByText('合成时间轴 JSON'))
+    click('导出合成场景')
+    expect((screen.getByLabelText('合成时间轴') as HTMLTextAreaElement).value).not.toContain(pet!.id)
+    click('播放')
+    const count=vi.getTimerCount()
+    view.unmount()
+    expect(vi.getTimerCount()).toBeLessThan(count)
+    expect(readMindState).not.toHaveBeenCalled()
+  } finally {vi.useRealTimers()}
 })

@@ -1,3 +1,5 @@
+import { chatEdges } from './phaseEvents'
+import type { ReportPhase } from '../../psychology/phases'
 import { Portrait } from './Portrait'
 import { useReplyStage, type ReplyStage } from './ReplyStage'
 import type { CatalogSnapshot } from '../../appearance/catalog'
@@ -22,6 +24,7 @@ interface Focus { petId: PetId; serial: number }
 export type ChatActivity = 'thinking' | 'done' | 'failed' | 'clear'
 
 interface Controls {
+  reportPhase?: ReportPhase
   replyCatalog?: CatalogSnapshot | null
   configure?: (petId: PetId) => void
   modelSettings?: ModelSettings
@@ -196,6 +199,12 @@ function Conversation({
   const last = thread.turns.at(-1)
   const phase = thread.pending ? 'thinking' : !last || last.stopped || thread.boundaries.has(last.id)
     ? 'clear' : last.error ? 'failed' : 'done'
+  const [edges] = useState(chatEdges)
+  const reading = speech.speaking === pet.id
+  useLayoutEffect(() => {
+    const allowed = !!api && !practicing && visible && !mic.view && !document.hidden
+    for (const kind of edges(last?.id,phase,reading,allowed)) void controls.reportPhase?.(pet,kind)
+  },[edges,last?.id,phase,reading,visible,api,practicing,mic.view,controls.reportPhase,pet])
   const presented = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     if (phase === 'clear' || !onActivity) return

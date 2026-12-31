@@ -115,6 +115,12 @@ export function standardAppraisal(): Appraisal[] {
   }
   const effect = (name: Emotion, delta: number) => ({field: 'emotion.' + name, delta})
   return [
+    {id: 'work-start', on:'work.started', effects:[effect('curiosity', 8)]},
+    {id: 'work-done', on:'work.completed', effects:[effect('joy', 16)]},
+    {id: 'work-failure', on:'work.failed', effects:[
+      {...effect('sadness', 16), multiply:[{field:'traits.sensitivity',points:[[0,.5],[100,1.5]]}]},
+    ]},
+    {id: 'chat-reply', on:'chat.replied', effects:[effect('affection', 6)]},
     {id: 'pat', on: 'pet.head', effects: [effect('joy', 15), effect('affection', 12)]},
     {id: 'poke', on: 'touch.poke.confirmed', effects: [
       {...effect('anger', 10), multiply: [{field: 'traits.sensitivity', points: [[0, .5], [100, 1.5]]}]},

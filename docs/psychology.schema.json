@@ -752,8 +752,13 @@
             "work.started",
             "work.completed",
             "work.failed",
+            "work.running",
+            "work.waiting",
             "chat.thinking",
-            "chat.speaking"
+            "chat.replied",
+            "chat.failed",
+            "chat.speaking",
+            "chat.ended"
           ]
         },
         "priority": {
@@ -839,8 +844,13 @@
             "work.started",
             "work.completed",
             "work.failed",
+            "work.running",
+            "work.waiting",
             "chat.thinking",
-            "chat.speaking"
+            "chat.replied",
+            "chat.failed",
+            "chat.speaking",
+            "chat.ended"
           ]
         },
         "priority": {
@@ -1150,8 +1160,13 @@
             "work.started",
             "work.completed",
             "work.failed",
+            "work.running",
+            "work.waiting",
             "chat.thinking",
-            "chat.speaking"
+            "chat.replied",
+            "chat.failed",
+            "chat.speaking",
+            "chat.ended"
           ]
         },
         "trait": {
@@ -1292,8 +1307,13 @@
             "work.started",
             "work.completed",
             "work.failed",
+            "work.running",
+            "work.waiting",
             "chat.thinking",
-            "chat.speaking"
+            "chat.replied",
+            "chat.failed",
+            "chat.speaking",
+            "chat.ended"
           ]
         },
         "roles": {

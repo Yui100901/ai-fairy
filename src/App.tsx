@@ -16,6 +16,7 @@ import { FollowPrograms } from './profiles/FollowPrograms'
 import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
 import { Dashboard, useReview } from './work/Dashboard'
+import { reportPhase, type ReportPhase } from './psychology/phases'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -291,6 +292,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const { cast } = selection
   const lifeConfig = life.value?.config
   const paused = !!lifeConfig && lifeConfig.pauseUntil * 1000 > Date.now()
+  const hostPhase: ReportPhase | undefined = host?.life && canEdit && !quiet && !recording &&
+    !follow.status?.fullscreen && !paused ? async (pet,kind,allow) => {
+      if (lifeConfig?.pets[pet.id]?.paused || previews[pet.id]?.state.sleeping ||
+          kind.startsWith('work.') && (muted || busy || !windows.open.includes(pet.id))) return
+      return reportPhase(pet,kind,allow)
+    } : undefined
   const available = demo && !muted && !busy && !paused && !cast.some(p => lifeConfig?.pets[p.id]?.paused)
   const link = useDemoLink(cast, available, !!host, windows.open, cast.filter(p => paused || lifeConfig?.pets[p.id]?.paused).map(p => p.id))
   const demoDisabled = !available || link.hidden
@@ -508,13 +515,13 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         {host && (host.status || house) && <SystemInfo host={host} house={tabs.visitedGeneral ? house : undefined} />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
-      {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
+      {canEdit && <WorkPanel reportPhase={hostPhase} demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}
       {duetOpen && !duetBlocked && <DuetStage player={link.player} notices={link.notices} pets={cast} occupied={duetBusy} initial={story}
         reduced={!!lifeConfig?.reduced} close={() => setDuetOpen(false)} />}
       {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}
       <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
-        <ChatPanel addressPrefs={addressPrefs} configure={canEdit ? id => {
+        <ChatPanel reportPhase={hostPhase} addressPrefs={addressPrefs} configure={canEdit ? id => {
           const pet = pets.find(p => p.id === id)
           if (pet) { access.close(); setEditor({ pet, initialPage: 'model' }) }
         } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}
