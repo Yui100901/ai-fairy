@@ -188,7 +188,7 @@ function ModelSession(props: SpatialEditorProps) {
       controller.abort()
       setState(message)
     }
-    void loadModel(packId, model, revision, fail, signal).then(scene => {
+    void loadModel(packId, model, revision, fail, signal, 'inspect').then(scene => {
       if (signal.aborted) { scene.dispose(); return }
       const picker = scene.spatial
       if (!picker) { fail('当前模型无法标定三维部位。'); return }

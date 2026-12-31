@@ -8,11 +8,18 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { Action, Gaze } from '../actions'
 import type { avatar } from './vrm'
 import { spatialScene } from './spatial'
-import { playbackClip, type ModelInfo, type ModelSample, type ModelTake, type PlaybackSettings } from '../model3d'
+import { framingFailure, playbackClip, type ModelInfo, type ModelSample, type ModelTake,
+  type ModelView, type PlaybackSettings } from '../model3d'
 
-function measure(root: Object3D) {
+function measure(root: Object3D, initial: ModelView | 'inspect') {
   const box = new Box3()
   const point = new Vector3()
+  const yaw = initial === 'inspect' ? 0 : initial.yaw
+  const angle = yaw * Math.PI / 180
+  const cos = Math.cos(angle), sin = Math.sin(angle)
+  let left = Infinity, right = -Infinity
+  let anchorX = 0, anchorZ = 0
+  let axisX = 0, axisZ = 0, thickness = 0
   root.updateMatrixWorld(true)
   root.traverseVisible(node => {
     if (!(node instanceof Mesh)) return
@@ -23,22 +30,53 @@ function measure(root: Object3D) {
     const count = node.geometry.getAttribute('position').count
     for (let i = 0; i < count; i++) {
       box.expandByPoint(node.getVertexPosition(i, point).applyMatrix4(node.matrixWorld))
+      // Project the vertices, not the corners of the world box. Even a wide
+      // diagonal can turn edge-on. Subtract the first point for offset models.
+      if (left === Infinity) { anchorX = point.x; anchorZ = point.z }
+      const dx = point.x - anchorX, dz = point.z - anchorZ
+      const u = dx * cos + dz * sin
+      left = Math.min(left, u)
+      right = Math.max(right, u)
+      // Also bound the distance from a line through the first two distinct
+      // XZ points. This stays tight for vertical cards at any later yaw.
+      if (!axisX && !axisZ && (dx || dz)) {
+        const length = Math.hypot(dx, dz)
+        axisX = dx / length
+        axisZ = dz / length
+      }
+      thickness = Math.max(thickness, Math.abs(dx * axisZ - dz * axisX))
     }
   })
   const { x, y, z } = box.getSize(point)
-  const span = Math.max(y, Math.hypot(x, z))
+  const diameter = Math.hypot(x, z)
+  const span = Math.max(y, diameter)
   if (box.isEmpty() || !Number.isFinite(span) || span < 1e-10 || span > 1e10) {
     throw new Error('模型没有可显示的网格，或尺寸异常。')
   }
   const scale = 1.55 / span
-  // The default square preview is 160 CSS pixels. If the smaller visible
-  // axis projects below one pixel, a long/thin model renders as a blank line
-  // even though its world-space bounds are valid. Fail before WebGL startup so
-  // the renderer can show the normal static fallback and an actionable notice.
-  if (Math.min(x, y) * scale * 80 < 1) {
-    throw new Error('模型比例过于极端，默认预览无法清晰显示；请调整取景或更换模型。')
+  const center = box.getCenter(point)
+  const origin = (center.x - anchorX) * cos + (center.z - anchorZ) * sin
+  function check(view: ModelView) {
+    if (initial === 'inspect') return
+    // Keep the same pivot through animation. For a new yaw use a conservative
+    // bound, never re-sample a turning mesh or traverse it on every frame.
+    const zoom = scale * view.zoom
+    const visible = (lo: number, hi: number, offset: number) =>
+      Math.min(1, offset + hi * zoom) - Math.max(-1, offset + lo * zoom)
+    let width = visible(left - origin, right - origin, view.x)
+    if (view.yaw !== yaw) {
+      const radians = view.yaw * Math.PI / 180
+      const c = Math.cos(radians), s = Math.sin(radians)
+      const half = (Math.abs(c) * x + Math.abs(s) * z) / 2
+      const along = Math.abs(c * axisX + s * axisZ) * diameter
+      width = Math.min(visible(-half, half, view.x), (along + 2 * thickness) * zoom)
+    }
+    const height = visible(-y / 2, y / 2, -view.y)
+    // One pixel in the default 160 CSS pixel orthographic preview.
+    if (!(Math.min(width, height) * 80 >= 1)) throw new Error(framingFailure)
   }
-  return { center: box.getCenter(point), scale }
+  if (initial !== 'inspect') check(initial)
+  return { center, scale, check }
 }
 
 export function resources(gltf: GLTF) {
@@ -90,8 +128,8 @@ export function resources(gltf: GLTF) {
 
 type Human = Pick<ReturnType<typeof avatar>, 'pose' | 'animated' | 'advance'> & Partial<ReturnType<typeof avatar>>
 
-export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
-  const { center, scale } = measure(gltf.scene)
+export function stage(gltf: GLTF, model: ModelInfo, human?: Human, initial: ModelView | 'inspect' = model.view) {
+  const { center, scale, check } = measure(gltf.scene, initial)
   const world = new Scene()
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 100)
   camera.position.z = 10
@@ -153,6 +191,7 @@ export function stage(gltf: GLTF, model: ModelInfo, human?: Human) {
     get animated() { return !still && (human?.animated === true || !!playing && playing.duration > 0) },
     update(action: Action, settings?: PlaybackSettings, reduced = false, selected?: ModelTake) {
       const view = settings?.view ?? model.view
+      check(view)
       pivot.rotation.y = view.yaw * Math.PI / 180
       pivot.scale.setScalar(view.zoom * scale)
       pivot.position.set(view.x, -view.y, 0)

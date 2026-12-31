@@ -6,7 +6,7 @@ import { drawActorFrame } from './actorFrame'
 import { Fairy, WardrobeFrame } from './Fairy'
 import type { Plan } from './pack'
 import { getFrame } from './frame'
-import { autoView } from './model3d'
+import { autoView, framingFailure, invisibleModelFrame } from './model3d'
 import { finishDiagnostics, startDiagnostics } from './diagnostics'
 import * as video from './video'
 
@@ -113,6 +113,44 @@ it('loads only the selected model and keeps a still scene through resize, action
   expect(instance.dispose).toHaveBeenCalledOnce()
 })
 
+it.each([framingFailure, invisibleModelFrame])('retries a failed projection after changing only the view (%s)', async reason => {
+  const instance = scene()
+  openScene.mockRejectedValueOnce(new Error(reason)).mockResolvedValue(instance)
+  const show = (yaw: number) => <Fairy {...input} packId="both"
+    modelSettings={{ packId: 'both', view: { ...autoView, yaw } }} />
+  const view = render(show(90))
+  await run()
+  const canvas = view.container.querySelector('canvas')!
+  expect(openScene.mock.calls[0]![4]()).toEqual({ packId: 'both', view: { ...autoView, yaw: 90 } })
+  expect(canvas.title).toBe(reason + '已使用二维形象。')
+  view.rerender(show(90))
+  await run()
+  expect(openScene).toHaveBeenCalledOnce()
+  view.rerender(show(0))
+  await run()
+  expect(openScene).toHaveBeenCalledTimes(2)
+  expect(instance.draw).toHaveBeenCalledOnce()
+  expect(canvas.title).not.toContain(reason)
+})
+
+it('retires a live scene that became edge-on and recovers when returning to the author view', async () => {
+  const first = scene()
+  const restored = scene()
+  openScene.mockResolvedValueOnce(first).mockResolvedValueOnce(restored)
+  const view = render(<Fairy {...input} packId="both" />)
+  await run()
+  first.update.mockImplementationOnce(() => { throw new Error(framingFailure) })
+  view.rerender(<Fairy {...input} packId="both"
+    modelSettings={{ packId: 'both', view: { ...autoView, yaw: 90 } }} />)
+  await run()
+  expect(first.dispose).toHaveBeenCalledOnce()
+  expect(first.draw).toHaveBeenCalledOnce()
+  expect(view.container.querySelector('canvas')!.title).toBe(framingFailure + '已使用二维形象。')
+  view.rerender(<Fairy {...input} packId="both" />)
+  await run()
+  expect(restored.draw).toHaveBeenCalledOnce()
+})
+
 it('queries only live published opaque model pixels, and never scans empty bindings', async () => {
   const pick = vi.fn()
   openScene.mockResolvedValue({ ...scene(), spatial: { pick } })
@@ -180,7 +218,8 @@ it.each(['both', 'cover', 'p'])('invalidates a lost frame, uses a bounded fallba
   expect(getFrame(canvas)).toBeTruthy()
   expect(getFrame(canvas)).not.toBe(before)
   expect(notice.mock.calls.at(-1)![0]).toContain('上下文已丢失')
-  view.rerender(<Fairy {...input} packId={packId} action="happy" onNotice={notice} />)
+  view.rerender(<Fairy {...input} packId={packId} action="happy" onNotice={notice}
+    modelSettings={{ packId, view: { ...autoView, yaw: 20 } }} />)
   await run()
   expect(openScene).toHaveBeenCalledOnce()
   view.rerender(<Fairy {...input} packId={packId} revision={1} onNotice={notice} />)

@@ -5,7 +5,7 @@ import { modelFrame } from './modelFrame'
 import { hitThreshold, pointAlpha } from './frame'
 import { modelClock, modelLimit, modelPool } from './modelBudget'
 import { actionNames, type Action } from './actions'
-import { modelRange, selectModelTake, type ModelInfo, type ModelTake } from './model3d'
+import { framingFailure, modelRange, selectModelTake, type ModelInfo, type ModelTake, type OpeningView } from './model3d'
 import type { Plan } from './pack'
 import type { ModelUpdate, Player, RenderContext } from './renderer'
 import type { Scene } from './three'
@@ -25,7 +25,7 @@ export function freeModelSlots() {
 // Shared by live playback and silent rehearsals. The abort signal owns the
 // reservation even while import, IPC or parsing is still pending.
 export async function loadModel(packId: string, model: ModelInfo, revision: string | undefined,
-  fail: (message: string) => void, signal: AbortSignal) {
+  fail: (message: string) => void, signal: AbortSignal, opening?: OpeningView) {
   signal.throwIfAborted()
   const input = pool.acquire([packId, model.assetId, revision ?? ''].join('/'),
     () => invoke<ArrayBuffer>('read_pack_model', { packId, assetId: model.assetId, ...(revision ? { revision } : {}) }))
@@ -33,7 +33,7 @@ export async function loadModel(packId: string, model: ModelInfo, revision: stri
   try {
     const [engine, bytes] = await Promise.all([loadEngine(), input.bytes])
     signal.throwIfAborted()
-    const scene = await engine.openScene(bytes, model, fail, signal)
+    const scene = await engine.openScene(bytes, model, fail, signal, opening)
     if (signal.aborted) { scene.dispose(); signal.throwIfAborted() }
     return scene
   } catch (error) {
@@ -142,7 +142,9 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
         refreshMask = true
         const moving = take ? !!take.clip && !next.modelSample && !next.reduced : scene.animated
         clock.refresh({ ...next, lightweight: next.modelSettings?.lightweight }, moving)
-      } catch { fail('模型动作或取景不可用，请重试。') }
+      } catch (error) {
+        fail(error instanceof Error && error.message === framingFailure ? framingFailure : '模型动作或取景不可用，请重试。')
+      }
     }
     return true
   }
@@ -154,7 +156,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       ctx.selection.take = take
     }
     const revision = plan.modelBinding?.revision
-    const result = await loadModel(packId, model, revision, fail, abort.signal)
+    const result = await loadModel(packId, model, revision, fail, abort.signal, () => settings.modelSettings)
     if (!current()) { result.dispose(); return }
     scene = result
     ctx.notice(take?.reason ?? '')

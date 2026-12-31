@@ -8,6 +8,12 @@ export type ClipOverrides = Partial<Record<Action, number | null>>
 export type ClipMap = Partial<Record<Action, number>>
 export interface ModelView { yaw: number; zoom: number; x: number; y: number }
 export const autoView: Readonly<ModelView> = { yaw: 0, zoom: 1, x: 0, y: 0 }
+export const framingFailure = '模型在当前取景下比例过于极端，请调整角度、缩放或更换模型。'
+export const invisibleModelFrame = '模型首帧不可见，请调整取景或检查材质。'
+
+// Read the latest owner override after async parsing. The spatial inspector
+// deliberately turns its own camera through all four sides, including edges.
+export type OpeningView = (() => Pick<ModelSettings, 'packId' | 'view'> | undefined) | 'inspect'
 
 // Only native-inspected metadata crosses the bridge. No src, module or URL.
 export interface ModelInfo {

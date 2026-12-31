@@ -1,7 +1,7 @@
 import { WebGLRenderer } from 'three'
 import type { Action, Gaze } from '../actions'
 import type { resourceSnapshot } from '../diagnostics'
-import type { ModelInfo, ModelSample, ModelTake, PlaybackSettings } from '../model3d'
+import type { ModelInfo, ModelSample, ModelTake, OpeningView, PlaybackSettings } from '../model3d'
 import type { SpatialScene } from '../spatial'
 import { loadGlb } from './load'
 import { resources, stage } from './stage'
@@ -18,7 +18,7 @@ export interface Scene {
 }
 
 export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (reason: string) => void,
-  signal?: AbortSignal): Promise<Scene> {
+  signal?: AbortSignal, opening?: OpeningView): Promise<Scene> {
   if (model.type !== 'glb' && model.type !== 'vrm') throw new Error('当前渲染器不支持此模型类型。')
   const { gltf, close, avatar } = await loadGlb(bytes, signal, model.type)
   const assets = resources(gltf)
@@ -47,7 +47,8 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
   }
   try {
     if (signal?.aborted) throw new DOMException('模型加载已取消', 'AbortError')
-    const scene = subject = stage(gltf, model, avatar)
+    const settings = opening === 'inspect' ? undefined : opening?.()
+    const scene = subject = stage(gltf, model, avatar, opening === 'inspect' ? 'inspect' : settings?.view)
     const gl = context = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'low-power' })
     if (!gl) throw new Error('当前环境无法创建 WebGL 2 画布。')
     const gpu = renderer = new WebGLRenderer({ canvas, context: gl, alpha: true })
@@ -55,7 +56,7 @@ export async function openScene(bytes: ArrayBuffer, model: ModelInfo, lost: (rea
     gpu.setClearColor(0x000000, 0)
     canvas.addEventListener('webglcontextlost', onLost)
     signal?.addEventListener('abort', dispose, { once: true })
-    scene.update('idle')
+    scene.update('idle', settings?.view && { packId: settings.packId, view: settings.view })
     return {
       project: name => disposed ? undefined : scene.project(name),
       get spatial() { return disposed ? undefined : scene.spatial },
