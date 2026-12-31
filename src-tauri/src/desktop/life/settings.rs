@@ -33,6 +33,8 @@ pub(super) struct Preferences {
     #[serde(default)]
     pub follow_edge: bool,
     #[serde(default)]
+    pub walk_edge: bool,
+    #[serde(default)]
     pub leap: bool,
     #[serde(default)]
     pub climb: bool,
@@ -202,6 +204,20 @@ mod tests {
         next.exclusions.clear();
         next.pause_until = 1800;
         assert!(base.global_change(&next));
+    }
+
+    #[test]
+    fn existing_follow_grants_never_enable_walking() {
+        let mut old = serde_json::to_value(Preferences::default()).unwrap();
+        old["perch"] = true.into();
+        old["followEdge"] = true.into();
+        old.as_object_mut().unwrap().remove("walkEdge");
+        let original: Preferences = serde_json::from_value(old.clone()).unwrap();
+        assert!(original.follow_edge && !original.walk_edge);
+        old["followEdge"] = false.into();
+        old["walkEdge"] = true.into();
+        let changed: Preferences = serde_json::from_value(old).unwrap();
+        assert!(!changed.follow_edge && changed.walk_edge);
     }
 
     #[test]

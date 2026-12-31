@@ -271,6 +271,7 @@ impl Travel {
                 Kind::Escape => prefs.escape,
                 Kind::Perch(p) => {
                     prefs.perch
+                        && p.allowed(prefs.walk_edge)
                         && (!p.jump || prefs.leap)
                         && (!p.climb || prefs.climb)
                         && !prefs.fixed

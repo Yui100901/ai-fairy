@@ -352,3 +352,26 @@ it.each([['轻抚与挠痒', 'caress'], ['围观时会争宠', 'affection']])(
     expect(screen.getByLabelText<HTMLInputElement>(label).checked).toBe(false)
   },
 )
+
+it.each([[false, false], [true, false], [false, true], [true, true]])(
+  'keeps window following (%s) independent of autonomous walking (%s) in legacy preferences',
+  async (follow, walk) => {
+    const { pet, save, onSubmit } = setupPet()
+    click('窗口地形 · Windows')
+    click('允许停在窗沿')
+    const checked = (name: string) => (screen.getByLabelText(name) as HTMLInputElement).checked
+    expect(checked('沿窗自主行走')).toBe(false)
+    if (follow) click('跟随窗口移动')
+    if (walk) click('沿窗自主行走')
+    pick('模拟支撑', 'bottom')
+    pick('模拟姿势', 'sit')
+    pick('模拟沿窗位置', '24')
+    expect(checked('跟随窗口移动')).toBe(follow)
+    expect(checked('沿窗自主行走')).toBe(walk)
+    await savePet()
+    const updated = save.mock.calls[0]![0].pets[pet.id]!
+    expect(!!updated.followEdge).toBe(follow)
+    expect(!!updated.walkEdge).toBe(walk)
+    expect(updated.perch).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })

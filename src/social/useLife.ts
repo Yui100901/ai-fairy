@@ -15,7 +15,7 @@ type Reply = ClockedCue & {
   target?: Edge | 'none'
   baseline?: number
   fall?: boolean; beat?: boolean; walking: boolean; pointer: [number, number] | null
-  ledge?: { climb: boolean; side: 'left' | 'right' | null }
+  ledge?: { walk?: boolean; climb: boolean; side: 'left' | 'right' | null }
 }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix'
@@ -172,8 +172,11 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
     !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
     active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
-  const ledge = active && physical && prefs?.perch && !prefs.fixed && !reply.cue && reply.walking && reply.ledge
-    ? interactionId(reply.ledge.climb ? 'ledge-climb' : 'ledge-jump', reply.ledge.side ?? undefined)
+  // Ignore a walk cue whose support was already retired. Its direction
+  // alone cannot authorize a jump or resume the previous route.
+  const stride = active && support && reply.walking && reply.ledge?.walk ? reply.ledge.side ?? undefined : undefined
+  const ledge = active && physical && prefs?.perch && !prefs.fixed && !reply.cue && reply.walking && reply.ledge &&
+    (!reply.ledge.walk || stride) ? interactionId(stride ? 'ledge-walk' : reply.ledge.climb ? 'ledge-climb' : 'ledge-jump', reply.ledge.side ?? undefined)
     : undefined
   const takeFrame = useFirstFrame(root, scene && active && reply.cue ? reply : undefined)
   useEffect(() => {
@@ -228,7 +231,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
         set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
           old.target === result.target && old.baseline === result.baseline &&
           sameFields(old.support ?? null, result.support ?? null) &&
-          old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
+          old.ledge?.walk === result.ledge?.walk && old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
           old.pointer?.[0] === result.pointer?.[0] && old.pointer?.[1] === result.pointer?.[1] ? old : result)
       } catch {
         previous = undefined
@@ -236,7 +239,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
       }
       // Only speed up the short ready barrier. A waiting partner learns of
       // the shared start promptly, without increasing idle work or rerolling.
-      const tracking = placing.current || previous?.cue || previous?.ledge || (!reduced && (settings.prefs.gaze || settings.prefs.flee))
+      const tracking = placing.current || pending.current || previous?.cue || previous?.ledge || (!reduced && (settings.prefs.gaze || settings.prefs.flee))
       if (live) timer = window.setTimeout(poll, previous?.cue?.start === null ? 32 : tracking ? 85 : 210)
     }
     void poll()
@@ -259,9 +262,9 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, ledge, precise, perch, support, choosePerch, placement,
+  return { scene, ledge, stride, precise, perch, support, choosePerch, placement,
     target: perch && busy && placing.current ? reply?.target : undefined,
-    baseline: support && !reply?.ledge ? reply?.baseline : undefined,
+    baseline: support && (!reply?.ledge || stride) ? reply?.baseline : undefined,
     assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
     watch, affection, paused: !!settings && !on, reduced: !!settings?.reduced, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

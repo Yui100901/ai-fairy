@@ -14,7 +14,7 @@ interface Props {
 }
 
 const labels = {
-  perch: '允许停在窗沿', followEdge: '跟随窗沿小步移动', leap: '允许跨窗短跳', climb: '允许沿边攀爬',
+  perch: '允许停在窗沿', followEdge: '跟随窗口移动', walkEdge: '沿窗自主行走', leap: '允许跨窗短跳', climb: '允许沿边攀爬',
   catch: '允许接住与避让', returnThrow: '允许反抛一次', rescue: '允许飞行救援',
   paused: '暂停这只的互动', fixed: '固定位置', initiate: '主动邀请', respond: '回应伙伴',
   move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
@@ -111,7 +111,7 @@ export type LifePage = 'user' | 'social'
 
 const pointer = ['gaze', 'caress', 'flee', 'escape', 'gravity'] as const
 const keyboard = ['typing', 'desktopRhythm'] as const
-const personal = [...pointer, ...keyboard, 'physics', 'perch', 'followEdge', 'leap', 'climb'] as const
+const personal = [...pointer, ...keyboard, 'physics', 'perch', 'followEdge', 'walkEdge', 'leap', 'climb'] as const
 
 function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
   page: LifePage
@@ -135,7 +135,10 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
       <summary>窗口地形 · Windows</summary>
       <p>开启后只在本机读取可见窗口的几何和遮挡顺序。拖动单只精灵时按提示轻放在窗口上沿或下沿，右键可坐下、站立或离开。按住 Shift 拖动可跳过停靠。固定、兼容窗口、降低动态效果或不支持定位时保持原位。其他平台仅可预演。</p>
       {toggles('perch')}
-      {pref.perch && toggles('followEdge', 'climb', 'leap')}
+      {pref.perch && <>
+        {toggles('followEdge', 'walkEdge', 'climb', 'leap')}
+        <p>跟随只在窗口移动时生效。自主行走会沿静止窗沿来回走。关闭自主行走也可右键选择向左或向右走一次。停步、坐下或站立后，重新指定方向或拖放才会再走。</p>
+      </>}
       <TerrainDemo />
     </details>
     {pref.gravity && <>
@@ -386,8 +389,10 @@ function TerrainDemo() {
   const [step, seek] = useState(0)
   const [pose, setPose] = useState<'stand' | 'sit'>('stand')
   const [bottom, setBottom] = useState(false)
+  const [position, setPosition] = useState(0)
   const poses = [[43, 74], [43, 42], [56, 42], [107, 10], [145, 54], [145, 88]]
-  const [x, edge] = poses[step]!
+  const [start, edge] = poses[step]!
+  const x = step === 1 ? start! + position : start!
   const attached = step === 1 || step === 2 || step === 4
   const sitting = attached && pose === 'sit'
   const y = attached && bottom ? 96 : edge!
@@ -395,8 +400,8 @@ function TerrainDemo() {
     <div role="img" aria-label="只用模拟矩形的窗沿预演" style={{ position: 'relative', width: 220, height: 108 }}>
       <span style={{ position: 'absolute', left: step >= 2 ? 42 : 29, top: 42, width: 58, height: 54, borderRadius: 3, background: '#a4c9cc' }} />
       {step !== 5 && <span style={{ position: 'absolute', left: 130, top: 54, width: 76, height: 42, borderRadius: 3, background: '#e4caab' }} />}
-      <span style={{ position: 'absolute', left: x! - 6, top: y - (sitting ? 12 : 18), width: 12, height: 12, borderRadius: '50%', background: '#315771' }} />
-      <span style={{ position: 'absolute', left: x! - (sitting ? 0 : 4), top: y - (sitting ? 3 : 7),
+      <span style={{ position: 'absolute', left: x - 6, top: y - (sitting ? 12 : 18), width: 12, height: 12, borderRadius: '50%', background: '#315771' }} />
+      <span style={{ position: 'absolute', left: x - (sitting ? 0 : 4), top: y - (sitting ? 3 : 7),
         border: '3px solid #315771', borderTopRightRadius: 4, borderBottom: 0, borderLeft: 0, width: 9, height: 8 }} />
     </div>
     <label>模拟支撑<select value={bottom ? 'bottom' : 'top'} onChange={e => { setBottom(e.target.value === 'bottom'); seek(1) }}>
@@ -405,6 +410,13 @@ function TerrainDemo() {
     <label>模拟姿势<select value={pose} onChange={e => { setPose(e.target.value === 'sit' ? 'sit' : 'stand'); seek(1) }}>
       <option value="stand">站立</option><option value="sit">坐下</option>
     </select></label>
+    <label>模拟沿窗位置
+      <input type="range" min="-6" max="34" value={position} onChange={e => {
+        setPosition(Number(e.target.value))
+        setPose('stand')
+        seek(1)
+      }} />
+    </label>
     <label>模拟窗口预演 · {['靠近', '攀爬停靠', '跟随', '跨窗跳跃', '着陆', '窗口消失'][step]}
       <input type="range" min="0" max="5" value={step} onChange={e => seek(Number(e.target.value))} />
     </label>

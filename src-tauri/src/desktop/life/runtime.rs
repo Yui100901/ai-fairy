@@ -422,6 +422,11 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         });
     };
     let label = window.label();
+    if sample.perch_action.is_some() && motion::ledge_cue(app, label).is_some_and(|cue| cue.walk) {
+        // A keyboard command can arrive without opening the pointer menu.
+        motion::cancel(app, label);
+        motion::terrain::suspend(app, label, true);
+    }
     let moving = motion::outcome(app, label) == Some(Outcome::Running);
     let (member, now, travel, changed) = {
         let mut s = life.lock().unwrap();
@@ -518,6 +523,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     let mut target = None;
     let options = Options {
         follow: prefs.follow_edge,
+        walk: prefs.walk_edge,
         jump: prefs.leap,
         climb: prefs.climb,
         revision,
@@ -564,8 +570,10 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     } else if controlled || sample.busy {
         // A menu or short cue does not revoke the grip's settled contact.
         // The first idle sample rechecks the external window from scratch.
-        if controlled || (sample.hold_perch && !moving) || terrain::detached(app, label, revision) {
-            terrain::hold(app, label, revision);
+        // The busy sample already revoked a running ticket. Retain the
+        // support, but remeasure from the actual interrupted frame.
+        if controlled || sample.hold_perch || terrain::detached(app, label, revision) {
+            terrain::hold(app, label, revision, moving);
         } else {
             terrain::clear(app, label);
         }
@@ -593,15 +601,22 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             }),
             _ => None,
         };
-        let terrain_move = matches!(travel.kind, Kind::Perch(_));
+        let perch = match travel.kind {
+            Kind::Perch(p) => Some(p),
+            _ => None,
+        };
         let mut started = motion::start(app, travel);
-        if terrain_move && started.is_err() {
-            motion::terrain::clear(app, label);
-            if matches!(started, Err(Rejection::Blocked)) {
-                if prefs.gravity {
-                    fall = true;
-                } else {
-                    motion::home(app, label);
+        if let (Some(p), Err(error)) = (perch, &started) {
+            if p.walking() && *error == Rejection::Blocked {
+                motion::terrain::interrupted(app, label, Some(p), false);
+            } else {
+                motion::terrain::clear(app, label);
+                if *error == Rejection::Blocked {
+                    if prefs.gravity {
+                        fall = true;
+                    } else {
+                        motion::home(app, label);
+                    }
                 }
             }
         }
@@ -662,7 +677,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     } else {
         None
     };
-    let support = if terrain && !placing && ledge.is_none() {
+    let support = if terrain && !placing && ledge.is_none_or(|cue| cue.walk) {
         terrain::support(app, label, revision)
     } else {
         None

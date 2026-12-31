@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { RenderFrame } from '../appearance/frame'
 import type { Plan } from '../appearance/pack'
 import { defaults } from '../profiles/model'
-import { perchBody, perchHint, seat, seatChoice } from '../social/perch'
+import { perchBody, perchHint, seat, seatChoice, walkingHint } from '../social/perch'
 import { alignContact, PerchControls } from './Perch'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -70,4 +70,23 @@ it('keeps the leave command available even when no drawing can be loaded', async
   expect(screen.getByRole('status').textContent).toContain('使用站姿')
   fireEvent.click(screen.getByRole('button', { name: '离开窗沿' }))
   expect(select).toHaveBeenCalledWith('leave')
+})
+
+it('offers manual direction and stop when space is tight and does not infer a walking clip from a static fallback', async () => {
+  const select = vi.fn()
+  invoke.mockResolvedValue(plan)
+  await act(async () => { render(<PerchControls support={{ edge: 'bottom', anchor: 1, pose: 'stand', walkBlocked: true }} visual={visual} select={select} />) })
+  expect(screen.getByRole('status').textContent).toContain('空间不足')
+  for (const name of ['向左走', '向右走', '停步']) fireEvent.click(screen.getByRole('button', { name }))
+  expect(select.mock.calls).toEqual([['left'], ['right'], ['stop']])
+  const request = 'interaction:ledge-walk-left'
+  const frame = { ...sample(2), interaction: { request, selected: request, media: '精灵图', markers: [{ id: 'foot', atMs: 0, y: .95 }] } }
+  expect(alignContact(frame, .9, 100, false)).toBe(4)
+  expect(walkingHint('left', true, frame)).toBe('← 左行')
+  frame.interaction.media = '静态图'
+  expect(walkingHint('left', true, frame)).toContain('静态替代')
+  frame.interaction.media = '精灵图'
+  frame.interaction.selected = 'core:moving'
+  expect(walkingHint('left', true, frame)).toContain('通用步态')
+  expect(walkingHint('right', false)).toContain('通用动作')
 })

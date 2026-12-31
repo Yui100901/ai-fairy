@@ -146,7 +146,7 @@
   color: #445469;
   background: #eef2f7;
 }
-.fairy-play-options .fairy-model-reason { overflow-wrap: anywhere; line-height: 16px; }
+.fairy-play-options .fairy-model-reason { grid-column: 1 / -1; overflow-wrap: anywhere; line-height: 16px; }
 .fairy-play-options .fairy-model-retry { grid-column: 1 / -1; }
 .fairy-pins {
   display: grid;

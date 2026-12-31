@@ -287,7 +287,7 @@ impl Performance {
             .plan(&actors, kind, home, getrandom::u32().unwrap_or(0) as u8)
             .ok_or(Rejection::Blocked)?;
         let ms = match kind {
-            Kind::Perch(p) if !p.jump && !p.climb => 150,
+            Kind::Perch(p) if !p.jump && !p.climb => p.duration_ms(),
             _ => route.flight.as_ref().map_or(ms, |flight| flight.ms),
         };
         let start = travel.start_time(app).ok_or(denied)?;
