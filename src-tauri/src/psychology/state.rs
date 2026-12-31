@@ -429,7 +429,7 @@ pub struct Run {
 }
 
 impl Run {
-    fn forget_where(&mut self, erase: impl Fn(&str) -> bool) {
+    fn forget_where(&mut self, at: u64, erase: impl Fn(&str) -> bool) {
         let Some(s) = self.state.as_mut() else { return };
         let n = s.recent.len() + s.seen.len() + s.origins.len();
         s.recent
@@ -447,7 +447,7 @@ impl Run {
         if detached || n != s.recent.len() + s.seen.len() + s.origins.len() {
             s.version += 1;
             self.traces.clear();
-            self.invalidate();
+            self.invalidate_at(at);
         }
     }
 }
@@ -482,7 +482,7 @@ impl Host {
             return;
         }
         if activity == Activity::Offline {
-            run.invalidate_at(Some(at));
+            run.invalidate_at(at);
         }
         let changes = &mut run.transitions;
         if let Some(last) = changes.back_mut() {
@@ -517,21 +517,21 @@ impl Host {
             traces,
         }
     }
-    pub fn forget_pair(&mut self, a: &str, b: &str) {
+    pub fn forget_pair(&mut self, a: &str, b: &str, at: u64) {
         for (owner, peer) in [(a, b), (b, a)] {
             if let Some(run) = self.runs.get_mut(owner) {
-                run.forget_where(|id| id == peer);
+                run.forget_where(at, |id| id == peer);
             }
         }
     }
-    pub fn clear_partners(&mut self) {
+    pub fn clear_partners(&mut self, at: u64) {
         for run in self.runs.values_mut() {
-            run.forget_where(|_| true);
+            run.forget_where(at, |_| true);
         }
     }
-    pub fn retain(&mut self, ids: &BTreeSet<String>) {
+    pub fn retain(&mut self, ids: &BTreeSet<String>, at: u64) {
         for run in self.runs.values_mut() {
-            run.forget_where(|id| !ids.contains(id));
+            run.forget_where(at, |id| !ids.contains(id));
         }
         self.runs.retain(|id, _| ids.contains(id));
     }
@@ -554,7 +554,7 @@ impl Host {
         traces.push_back(trace);
         true
     }
-    pub fn configure(&mut self, id: &str, old: &Snapshot, next: &Snapshot) -> bool {
+    pub fn configure(&mut self, id: &str, old: &Snapshot, next: &Snapshot, at: u64) -> bool {
         let mut previous = old.local.clone();
         let mut local = next.local.clone();
         if let Some(obj) = previous.as_object_mut() {
@@ -565,7 +565,7 @@ impl Host {
         }
         if old.enabled && next.enabled && old.module == next.module && previous == local {
             if old.revision != next.revision {
-                self.invalidate(id);
+                self.invalidate(id, at);
             }
             if let Some(state) = self.runs.get_mut(id).and_then(|r| r.state.as_mut()) {
                 state.revision = next.revision;

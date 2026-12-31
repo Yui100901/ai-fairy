@@ -163,3 +163,57 @@ fn a_short_rest_ticket_does_not_promise_an_unreachable_threshold() {
     assert_eq!(details["rest"]["perMinute"], -4.);
     assert!(details["rest"]["etaMs"].is_null());
 }
+
+#[test]
+fn closing_and_reopening_keep_only_the_painted_part_of_a_nap() {
+    // A desktop close revokes both the opening and the presence interval.
+    // Either order, plus the next subscription, must retain exactly 15 s.
+    for offline_first in [true, false] {
+        let (mut host, m, id, opts) = proposal("rest", "core:sleep", 4.);
+        host.ack("a", &m, 1, START, &id, "playing", &opts).unwrap();
+        let close = START + 15_000;
+        if offline_first {
+            host.activity("a", close, Activity::Offline);
+            host.invalidate("a", close + 1);
+        } else {
+            host.invalidate("a", close);
+            host.activity("a", close, Activity::Offline);
+        }
+        for _ in 0..100 {
+            near(projected(&host, &m, 40_000), 69.);
+        }
+        let reopen = START + 45_000;
+        host.invalidate("a", reopen);
+        host.activity("a", reopen, Activity::Awake);
+        assert!(host
+            .ack("a", &m, 1, reopen, &id, "completed", &opts)
+            .is_err());
+        let end = START + 60_000;
+        near(projected(&host, &m, 60_000), 69.5);
+        host.report(&idle("again", end), &m, 1, end, &Value::Null)
+            .unwrap();
+        let s = host.current("a").unwrap();
+        near(s.needs["rest"], 69.5);
+        assert!(s.need_usage.is_empty());
+        assert_eq!(s.rest_until, 0);
+    }
+}
+
+#[test]
+fn revoking_a_live_presentation_preserves_elapsed_rest_without_extending_it() {
+    for painted in [false, true] {
+        let (mut host, m, id, opts) = proposal("rest", "core:sleep", 4.);
+        if painted {
+            host.ack("a", &m, 1, START, &id, "playing", &opts).unwrap();
+        }
+        host.invalidate("a", START + 15_000);
+        host.invalidate("a", START + 30_000);
+        assert!(host
+            .ack("a", &m, 1, START + 30_001, &id, "completed", &opts)
+            .is_err());
+        near(
+            projected(&host, &m, 60_000),
+            if painted { 70.5 } else { 72. },
+        );
+    }
+}

@@ -86,11 +86,7 @@ impl Run {
         self.state = Some(s);
     }
 
-    pub(super) fn invalidate(&mut self) {
-        self.invalidate_at(None);
-    }
-
-    pub(super) fn invalidate_at(&mut self, at: Option<u64>) {
+    pub(super) fn invalidate_at(&mut self, at: u64) {
         for trace in &mut self.traces {
             trace.voice = None;
         }
@@ -98,7 +94,9 @@ impl Run {
         self.pending = None;
         self.playing = None;
         if let Some(s) = &mut self.state {
-            s.rest_until = s.rest_until.min(at.unwrap_or(s.at));
+            // Keep the elapsed part of a painted nap until the next
+            // advance. Reopening or a second revocation cannot extend it.
+            s.rest_until = s.rest_until.min(at);
             for row in &mut s.history {
                 if row.status == "playing" {
                     row.status = "cancelled".into()
@@ -142,9 +140,11 @@ impl Host {
         Ok(())
     }
 
-    pub fn invalidate(&mut self, id: &str) {
+    /// Cancel tickets at the native clock boundary, including if the next
+    /// read is after reopening and there has been no further stimulus.
+    pub fn invalidate(&mut self, id: &str, at: u64) {
         if let Some(run) = self.runs.get_mut(id) {
-            run.invalidate()
+            run.invalidate_at(at)
         }
     }
 
