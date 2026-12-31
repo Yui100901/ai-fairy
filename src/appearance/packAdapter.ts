@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { singleFrameStrip } from './atomic'
 import { getFrame } from './frame'
 import { exactDuet } from './duetCatalog'
 import { animationClock, loading, released } from './diagnostics'
@@ -32,16 +33,15 @@ function painter(ctx: RenderContext, plan: Plan) {
     ctx.publish(() => {
       const output = paintFrame(canvas, edge, bitmap, frames, frame, plan.regions)
       const request = plan.requestedAction
+      const selected = ctx.selection.selected
+      const still = fallback || (selected && singleFrameStrip(selected) ? '静态图' : undefined)
       if (request?.startsWith('interaction:') && !placeholder) {
-        const selected = ctx.selection.selected
-        const media = fallback || (selected?.kind === 'video' ? '视频' :
-          selected?.kind === 'strip' && (selected.cut?.lastFrame ?? selected.frameCount - 1) > (selected.cut?.firstFrame ?? 0)
-            ? '精灵图' : '静态图')
+        const media = still || (selected?.kind === 'video' ? '视频' : '精灵图')
         output.interaction = { request, selected: plan.resolvedAction, media, reason: plan.reason }
         if (!fallback && selected?.cut?.markers.length) output.interaction.markers = selected.cut.markers
       }
       const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction.replace(':', '-'))
-      return { ...output, placeholder, fallback: fallback || (substitute ? plan.resolvedAction : undefined) }
+      return { ...output, placeholder, fallback: still || (substitute ? plan.resolvedAction : undefined) }
     }, force)
   }
 }
@@ -81,7 +81,10 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
         const bitmap = await decode(png)
         try {
           if (current()) {
-            paint(bitmap, 1, 0, true, '静态图', temporary)
+            // A one-cell sheet is read via the native still command. Its
+            // own frame carries spatial contacts, unlike a poster or idle.
+            const original = id === assetId && asset.frameCount === 1 && singleFrameStrip(asset)
+            paint(bitmap, 1, 0, true, original ? undefined : '静态图', temporary)
             displayed = id === null ? 'poster' : '2d'
           }
           return true

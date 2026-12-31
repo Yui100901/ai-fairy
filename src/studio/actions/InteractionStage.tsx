@@ -21,25 +21,28 @@ function Actor({ target, action, result, still, side }: {
   const peek = !still && /^interaction:edge-(hide|peek)/.test(action) ? side : undefined
   usePeekOffset(root, peek)
   const [notice, report] = useState('')
-  const [point, mark] = useState<{ x: number; y: number }>()
+  const [points, mark] = useState<{ id: string; x: number; y: number }[]>()
   const { packId, pet } = target
   const plan = result?.plan
   const mode = pet?.modelSettings ?? undefined
   const marker = result?.contact
   function align(canvas: HTMLCanvasElement) {
     const frame = getFrame(canvas)
-    if (!frame || frame.placeholder || frame.fallback || !marker || !plan || !packId) return mark(undefined)
-    let contact: { x: number; y: number } | undefined
-    if (frame.project && plan.modelBinding && plan.modelBinding.packId === packId && plan.modelBinding.revision) {
-      const take = selectModelTake(plan, packId, mode, new Map(), 0)
-      const joint = take && modelContact(take, action, marker)
-      if (joint) contact = frame.project(joint)
-    } else if (plan.candidates[0]) {
-      const bounds = contentBounds(frame)
-      if (bounds) contact = projectContact(plan.candidates[0], marker, bounds)
-    }
-    if (contact && !(contact.x >= 0 && contact.y >= 0 && contact.x <= 1 && contact.y <= 1)) contact = undefined
-    mark(old => old?.x === contact?.x && old?.y === contact?.y ? old : contact)
+    // A real one-frame sheet reports static playback but still owns its
+    // contact points. A substitute poster carries no frame markers.
+    if (!frame || frame.placeholder || !marker || !plan || !packId ||
+      (frame.fallback && !frame.interaction?.markers?.length)) return mark(undefined)
+    const ids = action === 'interaction:ledge-hang' ? ['left-hand', 'right-hand'] : [marker]
+    const take = frame.project && plan.modelBinding?.packId === packId && plan.modelBinding.revision
+      ? selectModelTake(plan, packId, mode, new Map(), 0) : undefined
+    const bounds = !frame.project && plan.candidates[0] && contentBounds(frame)
+    const next = ids.flatMap(id => {
+      const joint = take && modelContact(take, action, id)
+      const point = joint ? frame.project?.(joint) : bounds ? projectContact(plan.candidates[0]!, id, bounds) : undefined
+      return point && point.x >= 0 && point.y >= 0 && point.x <= 1 && point.y <= 1 ? [{ id, ...point }] : []
+    })
+    mark(old => old?.length === next.length && next.every((point, i) =>
+      point.id === old[i]!.id && point.x === old[i]!.x && point.y === old[i]!.y) ? old : next)
   }
   return <div className="as-actor">
     <strong>{target.label}</strong>
@@ -49,8 +52,8 @@ function Actor({ target, action, result, still, side }: {
         onNotice={report} onPaint={align} onInvalidate={() => mark(undefined)} /> :
         <Fairy target="interaction-preview" appearance={pet?.appearance ?? 'codex'} size={128}
           action={fallback(action)} pose={actionPose(fallback(action))} still={still} />}
-      {point && <span className="as-reticle" aria-label={'素材接点 ' + marker} role="img"
-        style={{ left: point.x * 100 + '%', top: point.y * 100 + '%' }} />}
+      {points?.map(point => <span key={point.id} className="as-reticle" aria-label={'素材接点 ' + point.id} role="img"
+        style={{ left: point.x * 100 + '%', top: point.y * 100 + '%' }} />)}
     </div></div>
     <code>{action}</code>
     <small>{result?.detail ?? (packId ? '方案读取中，仅示意' : '内置姿态示意，不计入专用素材')}</small>
@@ -148,6 +151,6 @@ export function InteractionStage({ row, target, peer, results, others }: Props) 
         </>}
         <button type="button" onClick={() => start([{ id: 'core:dragging', label: '重新抓取', ms: 0 }])}>中途抓取</button>
       </div>}
-    <small>虚线为对齐参考，十字标出当前素材可定位的首个接点。{still && '系统已开启减动，逐段显示静态示意。'}</small>
+    <small>虚线为对齐参考，十字标出首个可定位接点，悬挂时同时标出双手。{still && '系统已开启减动，逐段显示静态示意。'}</small>
   </section>
 }

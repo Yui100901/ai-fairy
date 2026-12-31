@@ -110,13 +110,19 @@ export function contentBounds(frame: RenderFrame): Bounds | undefined {
   return { x: left / width, y: top / height, width: (right + 1 - left) / width, height: (bottom + 1 - top) / height }
 }
 
+export function singleFrameStrip(asset: Candidate) {
+  return asset.kind === 'strip' && (asset.cut?.firstFrame ?? 0) === (asset.cut?.lastFrame ?? asset.frameCount - 1)
+}
+
+// Spatial projection needs one valid image. Timing a handoff additionally
+// requires motion within the chosen cut, checked in exactStrip below.
 export function projectContact(asset: Candidate, id: string, bounds: Bounds, mirrored = false) {
-  if (asset.kind !== 'strip' || asset.frameCount <= 1 || !asset.cut) return
+  if (asset.kind !== 'strip' || asset.frameCount < 1 || !asset.cut) return
   const matches = asset.cut.markers.filter(m => m.id === id)
   if (matches.length !== 1) return
   const { x, y, atMs } = matches[0]!
-  const { start, end, first, last } = stripRange(asset)
-  if (first === last || !(atMs >= start && atMs < end)
+  const { start, end } = stripRange(asset)
+  if (!(atMs >= start && atMs < end)
     || x === undefined || y === undefined || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)
     || !(bounds.width > 0 && bounds.height > 0)) return
   const px = bounds.x + x * bounds.width
@@ -126,6 +132,6 @@ export function projectContact(asset: Candidate, id: string, bounds: Bounds, mir
 // An idle fallback, poster, video or static frame cannot satisfy a strict cue.
 export function exactStrip(plan: Plan, asset: Candidate, markerId: string) {
   return !!plan.requestedAction && plan.requestedAction === plan.resolvedAction
-    && plan.candidates.includes(asset)
+    && plan.candidates.includes(asset) && !singleFrameStrip(asset)
     && !!projectContact(asset, markerId, { x: 0, y: 0, width: 1, height: 1 })
 }

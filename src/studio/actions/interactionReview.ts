@@ -74,7 +74,7 @@ export function inspect(plan: Plan, target: Target, request: ActionId): Finding 
     const kind = item.kind === 'strip' ? '精灵图 ' + first + '–' + last + ' 帧' : item.kind === 'video' ? '视频' : '静图'
     return { plan, status: still ? '仅静态' : request === plan.resolvedAction ? '专用素材' : '复用或替代',
       detail: [plan.resolvedAction, kind + ' #' + item.assetId, plan.reason].filter(Boolean).join(' · '),
-      contact: !still ? item.cut?.markers.find(m => m.x != null && m.y != null)?.id : undefined }
+      contact: item.kind === 'strip' ? item.cut?.markers.find(m => m.x != null && m.y != null)?.id : undefined }
   }
   return { plan, status: plan.posterAvailable ? '仅静态' : '缺失或无效', detail: plan.reason || '没有可播放的候选，仅显示封面或内置形象。' }
 }
