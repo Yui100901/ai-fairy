@@ -3,7 +3,7 @@ import { receiptAt } from '../../runtime/single'
 import { touchMemory } from '../../pet/touchMood'
 import { suspension } from '../../pet/lift'
 import { napStage, nextNap } from '../../pet/nap'
-import { rehearse } from '../../play/tossSimulation'
+import type { Preview } from '../../play/tossSimulation'
 import { issue, slots, type Artwork } from './kit'
 
 export const gestures = { slow: '慢点与安抚', rapid: '连续逗弄', shake: '提起、急晃与久提',
@@ -11,7 +11,7 @@ export const gestures = { slow: '慢点与安抚', rapid: '连续逗弄', shake:
 export type Gesture = keyof typeof gestures
 export interface Step { ms: number; stage: string; note: string; expires?: number }
 
-export function trace(id: Gesture): Step[] {
+export function trace(id: Gesture, stages?: Preview['stages']): Step[] {
   const log: Step[] = []
   function add(ms: number, stage: string, note: string, expires?: number) {
     log.push({ ms, stage, note, expires })
@@ -55,18 +55,17 @@ export function trace(id: Gesture): Step[] {
     }
     const start = log.at(-1)!.ms + 150
     add(start, 'release', '确认松手')
+    if (!stages) return log
     let last
-    const frames = rehearse('normal', id === 'gentle' ? 0 : 1100, id === 'gentle' ? 20 : 420)
-    for (const [index, frame] of frames.entries()) {
-      if (!frame.phase || last === frame.phase) continue
-      const at = start + 10 * index
-      if (id === 'grab' && frame.phase === 'falling') {
+    for (const [offset, phase] of stages) {
+      const at = start + offset
+      if (id === 'grab' && phase === 'falling') {
         add(at, 'lift', '重抓，撤销前一轮落地')
         add(at + 200, 'idle', '结束试演')
         return log
       }
-      add(at, frame.phase, frame.phase.startsWith('land-') ? '模拟单次落地回执' : '模拟轨迹')
-      last = frame.phase
+      add(at, phase, phase.startsWith('land-') ? '模拟单次落地回执' : '模拟轨迹')
+      last = phase
     }
     const final = log.at(-1)!
     if (last === 'land-hard') add(final.ms + interactionFor(last)!.durationMs, 'dizzy', '回弹结束')

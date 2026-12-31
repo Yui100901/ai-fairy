@@ -158,6 +158,35 @@ pub(super) fn near(view: &WebviewWindow, right: bool, expanded: bool) -> bool {
     expanded || distance <= (width * 0.38).clamp(36., 160.)
 }
 
+#[allow(dead_code)] // Shared with the solo host, which has no toss command.
+pub(super) fn still_exterior(view: &WebviewWindow, right: bool) -> bool {
+    apply(view, Request::Read, &[]).is_ok_and(|reply| {
+        !reply.joined && reply.right == right && (0.0..=1.0).contains(&reply.gap)
+    })
+}
+
+// The motion player already verified all obstacles and placed the entire
+// window. Unlike manual docking this must never seek a slot or change sides.
+#[allow(dead_code)] // Shared with the solo host, which has no toss command.
+pub(super) fn after_throw(
+    view: &WebviewWindow,
+    right: bool,
+    origin: Point,
+) -> Result<Reply, &'static str> {
+    const UNAVAILABLE: &str = "此侧没有安全空位，已保持全身可见";
+    let mut reply = apply(view, Request::Read, &[]).map_err(|_| UNAVAILABLE)?;
+    if reply.joined {
+        return Err("两屏接缝，已在原侧停下");
+    }
+    if reply.right != right || !(0.0..=1.0).contains(&reply.gap) {
+        return Err(UNAVAILABLE);
+    }
+    let current = view.current_monitor().ok().flatten().ok_or(UNAVAILABLE)?;
+    let size = view.outer_size().map_err(|_| UNAVAILABLE)?;
+    reply.before = spot(&Area::from(&current), size, origin);
+    Ok(reply)
+}
+
 pub(super) fn apply(
     view: &WebviewWindow,
     request: Request,

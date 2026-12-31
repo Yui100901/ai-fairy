@@ -56,6 +56,7 @@ const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAs
 const mouse = { pointerType: 'mouse', pointerId: 7, button: 0, isPrimary: true, clientX: 32, clientY: 32, screenX: 120 }
 function surface(member = 0, toss?: import('../desktop').Desktop['toss']) {
   const host = {
+    releaseGrip: async () => ({ schema: 1 as const, requestId: 1, revision: visual.revision, fast: true }),
     toss, list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
     openChat: vi.fn(async () => {}), grip: vi.fn(async () => {}), interaction: vi.fn(async () => {}),
   }
@@ -209,7 +210,7 @@ it.each([true, false])('keeps the carried expression until the final native rece
   gravity = true
   const { down, up, canvas, pointer } = surface(0, async (_velocity, _revision, started) => {
     started({ ms: 200, spin: 0, hard, glide: false, impacts: [30, 120] })
-    return new Promise(resolve => window.setTimeout(() => resolve(true), 200))
+    return new Promise(resolve => window.setTimeout(() => resolve({ status: 'landed' }), 200))
   })
   down()
   pointer('pointermove', 40)

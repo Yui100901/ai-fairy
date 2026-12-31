@@ -4,9 +4,22 @@ use super::{
     fresh, geometry, motion, pet_id, unix, Kind, Life, Manager, Outcome, Profiles, Travel,
     WebviewWindow,
 };
-use motion::toss::{Flight, Launch};
+use crate::desktop::edge;
+use motion::toss::{preview, Flight, Launch, Progress, SideImpact};
 use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, PhysicalPosition};
+
+// One immutable, synthetic preview per user request. Reject concurrent
+// work rather than queueing obsolete slider positions or blocking the UI.
+#[tauri::command]
+pub(crate) async fn rehearse_toss(
+    window: WebviewWindow,
+    request: preview::Request,
+) -> Result<preview::Preview, String> {
+    static ACTIVE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = ACTIVE.try_acquire().map_err(|_| "试抛正在进行")?;
+    preview::run(window.label(), request).map_err(str::to_owned)
+}
 
 #[tauri::command]
 pub(crate) fn track_grip(
@@ -45,23 +58,116 @@ pub(crate) fn track_grip(
     } else {
         window.set_position(point)
     };
-    moved.map_err(|_| "无法跟随拖动".to_owned())
+    moved.map_err(|_| "无法跟随拖动".to_owned())?;
+    motion::release::confirmed(&window, revision)
+        .then_some(())
+        .ok_or_else(|| "拖动已结束".to_owned())
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub(crate) enum Finish {
+    Landed,
+    Stopped {
+        right: bool,
+        reason: Option<&'static str>,
+    },
+    Entered {
+        edge: edge::Reply,
+    },
+    Caught,
+    Blocked,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Stamp {
+    schema: u8,
+    request_id: u32,
+    revision: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum Signal {
+    Start {
+        #[serde(flatten)]
+        stamp: Stamp,
+        flight: Box<Flight>,
+    },
+    Progress {
+        #[serde(flatten)]
+        stamp: Stamp,
+        progress: Progress,
+    },
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct ResultReceipt {
+    #[serde(flatten)]
+    stamp: Stamp,
+    #[serde(flatten)]
+    finish: Finish,
+}
+
+#[derive(Clone)]
+pub(in crate::desktop::life) struct Signals {
+    stamp: Stamp,
+    sender: Channel<Signal>,
+}
+
+impl Signals {
+    pub(in crate::desktop::life) fn start(&self, mut flight: Flight) -> bool {
+        flight.observe(0);
+        self.sender
+            .send(Signal::Start {
+                stamp: self.stamp,
+                flight: Box::new(flight),
+            })
+            .is_ok()
+    }
 }
 
 #[tauri::command]
 pub(crate) async fn toss_pet(
     window: WebviewWindow,
-    velocity: [f64; 2],
+    schema: u8,
+    request_id: u32,
     revision: u64,
-    started: Channel<Flight>,
-) -> Result<bool, String> {
+    started: Channel<Signal>,
+) -> Result<ResultReceipt, String> {
+    if schema != 1 || request_id == 0 {
+        return Err("抛掷参数或版本无效".into());
+    }
+    let stamp = Stamp {
+        schema,
+        request_id,
+        revision,
+    };
+    let signals = Signals {
+        stamp,
+        sender: started,
+    };
+    let finish = release(window, signals).await?;
+    Ok(ResultReceipt { stamp, finish })
+}
+
+async fn release(window: WebviewWindow, started: Signals) -> Result<Finish, String> {
     let app = window.app_handle();
+    let Stamp {
+        request_id,
+        revision,
+        ..
+    } = started.stamp;
     let mut original = None;
-    let ticket = loop {
+    let mut measured = None;
+    let mut strategy = None;
+    let (ticket, release) = loop {
         let gate = window.state::<tauri::async_runtime::Mutex<()>>();
         let guard = gate.lock().await;
         if motion::controlled(&window) {
-            return Ok(false);
+            return Ok(Finish::Cancelled);
         }
         let pending = {
             let owner = pet_id(&window)?;
@@ -71,6 +177,14 @@ pub(crate) async fn toss_pet(
                 .social_identity(owner)
                 .ok_or("精灵已失效")?;
             let g = geometry(&window, false).ok_or("桌面无法定位")?;
+            // A declined relay may reuse the exact release once in this
+            // command. No second invocation can spend the same grant.
+            let Some(velocity) =
+                measured.or_else(|| motion::release::consume(&window, request_id, revision))
+            else {
+                return Ok(Finish::Cancelled);
+            };
+            measured = Some(velocity);
             // An explicit leave must fall past the old contact, even when
             // the release is still within the gentle placement radius.
             let terrain = cfg!(windows)
@@ -83,6 +197,11 @@ pub(crate) async fn toss_pet(
                 let p = s.config.prefs(id);
                 let m = s.samples.get(id).ok_or("精灵尚未就绪")?;
                 if !p.gravity
+                    || p.paused
+                    || p.fixed
+                    || m.reduced
+                    || s.config.reduced
+                    || s.config.pause_until > unix()
                     || !single
                     || actual != revision
                     || revision != m.revision
@@ -99,6 +218,7 @@ pub(crate) async fn toss_pet(
                     Launch {
                         velocity,
                         preset: p.physics,
+                        side_impact: *strategy.get_or_insert(p.side_impact),
                         quota: bar.filter(|_| p.pin_quota),
                         silhouette: if p.perch && terrain {
                             s.local_bodies
@@ -111,8 +231,10 @@ pub(crate) async fn toss_pet(
                     },
                 )
             };
-            if original.is_some_and(|point| point != g.origin) {
-                return Ok(false);
+            if original.is_some_and(|point| point != g.origin)
+                || !motion::release::current(&window, request_id)
+            {
+                return Ok(Finish::Cancelled);
             }
             let reservation = if original.is_some() {
                 None
@@ -122,7 +244,11 @@ pub(crate) async fn toss_pet(
             };
             let Some(reservation) = reservation else {
                 let travel = Travel::single(&member, Kind::Toss(launch));
-                break motion::start(app, travel).map_err(|_| "无法安全抛出")?;
+                match motion::start(app, travel) {
+                    Ok(ticket) => break (ticket, g),
+                    Err(motion::Rejection::Blocked) => return Ok(Finish::Blocked),
+                    Err(motion::Rejection::Revoked) => return Ok(Finish::Cancelled),
+                }
             };
             reservation
         };
@@ -134,29 +260,95 @@ pub(crate) async fn toss_pet(
     };
     let Some(mut flight) = ticket.flight.clone() else {
         ticket.cancel();
-        return Ok(false);
+        return Ok(Finish::Cancelled);
     };
     // Never hold the desktop gate while waiting for the exact native ticket.
     let deadline = Instant::now() + Duration::from_millis(flight.ms + 500);
     flight.observe(0);
-    if started.send(flight.clone()).is_err() {
+    if !started.start(flight.clone()) {
         ticket.cancel();
-        return Ok(false);
+        return Ok(Finish::Cancelled);
     }
     loop {
         if Instant::now() >= deadline {
             ticket.cancel();
-            return Ok(false);
+            return Ok(Finish::Cancelled);
         }
         match ticket.status(app) {
-            Outcome::Completed => return Ok(true),
-            Outcome::Cancelled => return Ok(false),
-            Outcome::Running => {
-                if flight.observe(ticket.confirmed_ms()) && started.send(flight.clone()).is_err() {
-                    ticket.cancel();
-                    return Ok(false);
+            Outcome::Completed => {
+                let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+                let _guard = gate.lock().await;
+                // A new drag can replace a completed ticket before its last
+                // receipt is read. Never decorate that newer window position.
+                let Some(current) = geometry(&window, false).filter(|g| {
+                    g.screen == release.screen && g.scale == release.scale && g.size == release.size
+                }) else {
+                    return Ok(Finish::Cancelled);
+                };
+                if !window
+                    .state::<Profiles>()
+                    .social_identity(pet_id(&window)?)
+                    .is_some_and(|(rev, _, single)| single && rev == revision)
+                    || motion::controlled(&window)
+                    || ticket.status(app) != Outcome::Completed
+                {
+                    return Ok(Finish::Cancelled);
                 }
-                tokio::time::sleep(Duration::from_millis(16)).await;
+                let finish = match flight.edge {
+                    None => Finish::Landed,
+                    Some((SideImpact::Peek, right)) => {
+                        let [x, y] = release.origin;
+                        match edge::after_throw(
+                            &window,
+                            right,
+                            PhysicalPosition::new(x as i32, y as i32),
+                        ) {
+                            Ok(edge) => Finish::Entered { edge },
+                            Err(reason) => Finish::Stopped {
+                                right,
+                                reason: Some(reason),
+                            },
+                        }
+                    }
+                    Some((_, right)) => Finish::Stopped {
+                        right,
+                        reason: None,
+                    },
+                };
+                if let Some((_, right)) = flight.edge {
+                    let peek = matches!(&finish, Finish::Entered { .. }).then_some(right);
+                    if !motion::wall::settle(
+                        &window,
+                        &ticket,
+                        request_id,
+                        current.placement(revision),
+                        peek,
+                    ) {
+                        return Ok(Finish::Cancelled);
+                    }
+                }
+                return Ok(finish);
+            }
+            Outcome::Cancelled => return Ok(Finish::Cancelled),
+            Outcome::Running => {
+                if flight.observe(ticket.confirmed_ms()) {
+                    let signal = Signal::Progress {
+                        stamp: started.stamp,
+                        progress: flight.progress.unwrap(),
+                    };
+                    if started.sender.send(signal).is_err() {
+                        ticket.cancel();
+                        return Ok(Finish::Cancelled);
+                    }
+                }
+                // Notification permits survive an update that races this await.
+                if tokio::time::timeout_at(deadline.into(), ticket.changed())
+                    .await
+                    .is_err()
+                {
+                    ticket.cancel();
+                    return Ok(Finish::Cancelled);
+                }
             }
         }
     }

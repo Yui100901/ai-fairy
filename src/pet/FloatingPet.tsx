@@ -27,7 +27,7 @@ import { useAffection } from './affection'
 import { useCaress } from './caress'
 import { beginDrag } from './drag'
 import { useMemberPlacement } from './memberPlacement'
-import { beginGrip, useFlight, type Grip, type Vector } from './gravity'
+import { beginGrip, useFlight, type Grip, type ReleaseGrant } from './gravity'
 import { useDock, usePeek } from './dock'
 import { useEdgeStage, usePeekOffset } from './interactionPhase'
 import { useInteractionReceipt } from './interactionReceipt'
@@ -188,7 +188,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const rows = usePetQuota(visual, !!(host && (!host.solo || host.solo.quota)))
   const pinSummary = !!(rows.length && host?.life && !host.solo && host.grip && host.toss && host.interaction &&
     status?.canPosition && !grouped && !dock.active && !hidden && !failed && !error)
-  const life = useLife({ settings, pinSummary, enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
+  const life = useLife({ settings, wall: dock.wall, pinSummary, enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
     sleepBlocked: menu || !!live || !!custom || !!failed || !!error || hidden || recording,
     sleepTurn: activity.sleepEvent?.stage === 'sleep-deep' ? activity.sleepEvent.round : undefined,
     holdPerch: !dock.active && !hidden && !failed && !error &&
@@ -198,8 +198,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     // the same native ticket before the next bounce or landing.
     busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live ||
       (!!line && !(flying && line.textOnly && line.interactionId)) || (kind !== 'idle' && kind !== 'escape') || failed || error })
+  useLayoutEffect(() => {
+    if (!life.gravity && dock.wall) dock.observe({ requestId: dock.wall.requestId, near: null })
+    else if (life.wall) dock.observe(life.wall)
+  }, [life.gravity, life.wall, dock.wall?.requestId])
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
-    story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
+    story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level, dock.wall?.near)
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const onStrip = life.quota === 'seat'
@@ -237,11 +241,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     blocked: story.active || flying || dock.active || life.reserved || !!custom || occupied || menu || !!cue || !!live || !!line || kind !== 'idle' || failed || error,
     compatible, grouped, hovered, dragging: kind === 'drag', pressed: origin, revision: interaction,
   })
-  const gravity = !!(life.gravity && attention.motion && !grouped && host?.grip && host.toss && host.interaction)
+  const gravity = !!(life.gravity && attention.motion && !grouped && host?.grip && host.releaseGrip && host.toss && host.interaction)
   const canLift = !!(life.prefs?.liftMotion && motionAllowed && attention.motion && !grouped &&
     !host?.solo && !compatible && !hidden && !recording && !failed && !error && !life.quiet)
   useLayoutEffect(() => { if (!canLift) lift.clear() }, [canLift])
-  const capture = !!((gravity || life.perch || canLift) && attention.motion && !grouped && host?.grip && host.interaction &&
+  const capture = !!((gravity || life.perch || canLift) && attention.motion && !grouped && host?.grip && host.releaseGrip && host.interaction &&
     !menu && !hidden && !error && !failed && !recording)
   const authorized = gravity && capture
   useLayoutEffect(() => {
@@ -377,10 +381,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   const lastLoss = useRef<number>(undefined)
   useLayoutEffect(() => {
-    if (life.lost === undefined || lastLoss.current === life.lost) return
-    lastLoss.current = life.lost
+    if (life.lost === undefined || lastLoss.current === life.lost.requestId) return
+    lastLoss.current = life.lost.requestId
     if (authorized && !origin.current && !dragging.current && !dock.active && host?.toss) {
-      flight.launch(host.toss, [0, 0], visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, 0, mapped))
+      flight.launch(host.toss, life.lost, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, 0, mapped))
     }
   }, [life.lost, authorized, dock.active, host, flight.launch, visual.revision, play, mapped])
 
@@ -487,10 +491,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     play('drag')
     life.placement(!!grip && !fromMenu)
     const escape = pointerId === undefined || fromMenu ? undefined : attention.escape
-    const finish = async (ok: boolean, confirmed: boolean, velocity?: Vector) => {
+    const finish = async (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => {
       life.placement(false)
       const owner = dragging.current
-      const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !velocity?.some(Boolean) &&
+      const snapped = ok && confirmed && pointerId !== undefined && !fromMenu && !grant?.fast &&
         !life.prefs?.fixed && !life.prefs?.paused && await dock.tryDock()
       if (dragging.current !== owner) return
       dragging.current = undefined
@@ -506,8 +510,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       else lift.clear()
       if (!grip || !gravity) return play(ok && (grip ? confirmed : !gravity || confirmed) ? 'land' : 'idle', undefined, member)
       play('idle')
-      if (ok && confirmed && velocity && host.toss) {
-        flight.launch(host.toss, velocity, visual.revision, hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped))
+      if (ok && confirmed && grant && host.toss) {
+        flight.launch(host.toss, grant, visual.revision,
+          hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped), end => {
+            if (end.status === 'entered') dock.enter(end.edge, end.requestId)
+          })
       }
     }
     dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false))
@@ -726,7 +733,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
             attention.escape?.struggling ? '扭一扭，想溜走…' : offers.guarding ? '让我先护好它…' :
             lift.pose && kind === 'drag' ? liftMessages[lift.pose.phase] : mood.feedback ? moods[mood.feedback] : perchHint(life.target) || strideHint || life.perchNote ||
-            (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
+            (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || flight.notice || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
       {host && (!host.solo || host.solo.quota) && !life.quota && hovered && !menu && !occupied && !failed && rows.length > 0 &&
         <div className="pet-quota" role="group" aria-label={displayName + '的剩余额度'}><SummaryRows rows={rows} /></div>}
