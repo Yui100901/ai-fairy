@@ -97,7 +97,8 @@ fn main() {
             voice::cancel_voice,
             voice::transcribe_voice,
             adapters::work::open_work,
-            adapters::work::poll_work,
+            adapters::work::watch_work,
+            adapters::work::unwatch_work,
             adapters::work::close_work,
             adapters::probe_runtime,
             adapters::locations::choose_runtime,
@@ -249,14 +250,18 @@ fn main() {
             desktop::list_visible_pets,
             desktop::set_pet_visible,
         ])
-        .on_page_load(|webview, _| {
+        .on_page_load(|webview, payload| {
             if webview.label() == "main" {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    webview.state::<adapters::work::Work>().retire_page();
+                }
                 webview.state::<packs::interaction_kit::Jobs>().close();
             }
         })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if window.label() == "main" {
+                    window.state::<adapters::work::Work>().retire_page();
                     window.state::<packs::interaction_kit::Jobs>().close();
                 }
                 if let Some(hub) = window.try_state::<metrics::Hub>() {

@@ -33,7 +33,10 @@ it('labels equal names and one shared source, separates simulated events and ret
   fireEvent.click(screen.getByText('工作联动设置'))
   expect(edit).toHaveBeenCalledWith(pets[1])
   vi.setSystemTime(now+100_000)
-  page.rerender(<Dashboard {...props} />)
+  // Wall-clock jumps cannot decide a live source's expiry in this view.
+  expect(status(feed, false, Date.now())).toBe('活动')
+  const expired = { ...feed, ...board.snapshot(Date.now()) }
+  page.rerender(<Dashboard {...props} feeds={{ ...props.feeds, codex: expired, antigravity: expired }} />)
   expect(screen.getByText('已过期')).toBeTruthy()
   expect(screen.getByText('有效任务 未知')).toBeTruthy()
   expect(status(undefined,false,now)).toBe('未启用')
