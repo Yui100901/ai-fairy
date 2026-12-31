@@ -22,7 +22,7 @@ it('compiles three drawings into the same seven samples, contacts and hotspots i
   expect(order({ ...art.grid!, sequence: '2,1,0,1*2' })).toEqual([2, 1, 0, 1, 1])
   const files = await pack(credit, ['flight'], { 'core:idle': idle, [slot.id]: art }, render)
   for (const [path, doc] of Object.entries(fixture))
-    expect(JSON.parse(new TextDecoder().decode(files.get(path)))).toEqual(doc)
+    expect(JSON.parse(new TextDecoder().decode(files.get(path) as Uint8Array))).toEqual(doc)
   expect(hotspotAt(art.hotspots!, .5, .8, slot.id, 3)).toBeUndefined()
   expect(hotspotAt(art.hotspots!, .5, .8, slot.id, 6)?.id).toBe('foot')
   expect(mirror(art).hotspots).toEqual(art.hotspots)
@@ -74,9 +74,13 @@ it('keeps padding transparent and outside the playback clock for a 67-frame stri
   try {
     const files = await pack(credit, ['flight'], { 'core:idle': idle, [slot.id]: strip },
       item => item.grid ? rasterize(item) : render())
-    const read = (path: string) => JSON.parse(new TextDecoder().decode(files.get(path)))
+    const read = (path: string) => JSON.parse(new TextDecoder().decode(files.get(path) as Uint8Array))
     expect(read('appearance.json').assets[slot.key]).toMatchObject({ columns: 34, rows: 2, frameCount: 67 })
     expect(read('bindings.json')[slot.id][0]).toMatchObject({ firstFrame: 0, lastFrame: 66 })
+    expect(drawImage).not.toHaveBeenCalled()
+    const generate = files.get('art/' + slot.key + '.png')
+    if (typeof generate !== 'function') throw Error('missing sheet')
+    await generate()
     expect(drawImage).toHaveBeenCalledTimes(67)
     expect(setTransform).toHaveBeenLastCalledWith(1, 0, 0, 1, 32 * 256, 256)
   } finally { vi.unstubAllGlobals() }

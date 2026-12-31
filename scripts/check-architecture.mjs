@@ -77,9 +77,11 @@ function inspect(file, text, report, record) {
     }
     if (writes.test(arg.text)) fail(node, '窗口不能写回正式状态或结算结果')
     const fields = []
-    if (data && !ts.isObjectLiteralExpression(data)) fields.push('opaque:' + hash(data.getText()))
+    if (data && ts.isNewExpression(data) && ts.isIdentifier(data.expression) && data.expression.text === 'Uint8Array' &&
+      data.arguments?.length === 1 && node.arguments.length === 2) fields.push('@binary')
+    else if (data && !ts.isObjectLiteralExpression(data)) fields.push('opaque:' + hash(data.getText()))
     else for (const prop of data?.properties ?? []) {
-      if (!prop.name || ts.isComputedPropertyName(prop.name)) fields.push('opaque:' + hash(prop.getText()))
+      if (!prop.name || ts.isComputedPropertyName(prop.name) || prop.name.text === '@binary') fields.push('opaque:' + hash(prop.getText()))
       else fields.push(prop.name.text)
     }
     if (/(?:mind|psychology|behavior|decision|quota|reminder)/.test(arg.text) &&
@@ -133,7 +135,8 @@ function hostProtocol(files) {
     for (const fn of code.matchAll(/#\[tauri::command(?:\([^\]]*\))?\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*\(([^)]*)\)/g)) {
       const args = []
       for (const param of fn[2].matchAll(/(?:^|,)\s*(?:mut\s+)?(\w+)\s*:\s*([^,]+)/g)) {
-        if (/^(?:tauri::)?(?:AppHandle|WebviewWindow|Window|State|Request)\b/.test(param[2].trim())) continue
+        if (/^(?:tauri::ipc::)?Request\b/.test(param[2].trim())) { args.push('@binary'); continue }
+        if (/^(?:tauri::)?(?:AppHandle|WebviewWindow|Window|State)\b/.test(param[2].trim())) continue
         args.push(param[1].replace(/_(\w)/g, (_, c) => c.toUpperCase()))
       }
       signatures.set(fn[1], sorted(args))
@@ -166,8 +169,11 @@ export function audit(files, baseline = {}, contracts = {}) {
       if (ipc && Object.hasOwn(contracts, ipc[1])) {
         const spec = contracts[ipc[1]]
         used.add(ipc[1])
-        if (spec.client === file && count === 1 && !ipc[2].includes('opaque:') &&
-          Array.isArray(spec.input) && sorted(spec.input) === ipc[2] && host.signatures.get(ipc[1]) === ipc[2] &&
+        const fields = spec.transport === 'binary'
+          ? ipc[2] === '@binary' && spec.input?.length === 0 && spec.frame
+          : !spec.transport && !ipc[2].includes('@binary') && !ipc[2].includes('opaque:') && Array.isArray(spec.input) && sorted(spec.input) === ipc[2]
+        if (spec.client === file && count === 1 && Array.isArray(spec.input) && fields &&
+          host.signatures.get(ipc[1]) === ipc[2] &&
           spec.caller && spec.output && spec.bounds && spec.cancel) return
       }
       errors.push(id + ' ' + reason)
