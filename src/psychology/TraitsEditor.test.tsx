@@ -25,7 +25,7 @@ test('built-ins, template snapshots, locked random generation and local policy i
   copy.module.traits!.sensitivity=0
   a.local.traits={sensitivity:50}
   expect(b.module?.traits?.sensitivity).toBe(90)
-  expect(b.local).toEqual({sourceName:'独立'})
+  expect(b.local).toEqual({sourceName:'独立',traits:{}})
 })
 test('preview, undo, lock and save only the selected original',async()=>{
   const pet={...defaults().pets[0]!,id:'traits-test'}
