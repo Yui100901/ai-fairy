@@ -63,6 +63,7 @@ fn wall(day: Date, time: Time, offset: &Zone<'_>) -> Option<i64> {
 pub(super) struct Occurrence {
     pub at: i64,
     pub stamp: String,
+    pub until: Option<i64>,
 }
 
 pub(super) fn occurrence(
@@ -77,7 +78,11 @@ pub(super) fn occurrence(
         (at >= plan.since
             && (at > now) == future
             && plan.through.as_ref().is_none_or(|done| done < &stamp))
-        .then_some(Occurrence { at, stamp })
+        .then_some(Occurrence {
+            at,
+            stamp,
+            until: None,
+        })
     };
     if p.kind == Kind::Delay {
         let at = plan.since + i64::from(p.minutes) * 60_000;
@@ -98,6 +103,51 @@ pub(super) fn occurrence(
     let today = OffsetDateTime::from_unix_timestamp(seconds + zone(seconds)?)
         .ok()?
         .date();
+    if let Some(rest) = &p.rest {
+        let step = i64::from(p.minutes) * 60_000;
+        let start = hour(&rest.start)?;
+        let end = hour(&rest.end)?;
+        let cursor = if future {
+            now.max(
+                plan.through
+                    .as_ref()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0),
+            )
+        } else {
+            now
+        };
+        // Jump directly to one slot per eligible day. A missed week costs
+        // the same as a missed minute. Use elapsed time inside local bounds.
+        for distance in 0..=14 {
+            let day =
+                today.checked_add(Duration::days(if future { distance } else { -distance }))?;
+            if !rest.days.contains(&day.weekday().number_days_from_sunday()) {
+                continue;
+            }
+            let (Some(open), Some(close)) = (wall(day, start, zone), wall(day, end, zone)) else {
+                continue;
+            };
+            let base = open.max(plan.since);
+            let last = (close - base - 1).div_euclid(step);
+            let index = (cursor - base).div_euclid(step);
+            let index = if future {
+                (index + 1).max(1)
+            } else {
+                index.min(last)
+            };
+            if (1..=last).contains(&index) {
+                let at = base + index * step;
+                let mut item = accept(at, format!("{at:016}"))?;
+                item.until = Some(close.min(at + step));
+                return Some(item);
+            }
+            if !future && open <= plan.since {
+                break;
+            }
+        }
+        return None;
+    }
     let time = hour(&p.time)?;
     for index in 0..=8 {
         let delta = if future { index } else { -index };

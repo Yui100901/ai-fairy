@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defaults } from '../profiles/model'
 import { CalendarPanel } from './Calendar'
-import { fresh, type Diary, type Plan } from './clock'
+import { breakDefaults, fresh, type Diary, type Plan } from './clock'
 import { standard, type Settings } from '../social/model'
 import { reminderTargets, useDiary, useReminders } from './runtime'
 import type { Offer } from './client'
@@ -174,4 +174,51 @@ it('keeps a browser-only draft local, clearly disabling saves and never reading 
   expect((screen.getByText('保存安排') as HTMLButtonElement).disabled).toBe(true)
   expect(invoke).not.toHaveBeenCalled()
   expect(localStorage.getItem(key)).toEqual(JSON.stringify(snapshot))
+})
+
+it('uses the same calendar editor for an individual rest plan, without saving or claiming previews', async () => {
+  const save = vi.fn(async () => true)
+  const submit = vi.fn()
+  const target = pets[1]!.id
+  render(<form onSubmit={e => { e.preventDefault(); submit() }}><CalendarPanel
+    diary={{ book: snapshot, active: true, native: true, failed: false, fail: vi.fn(),
+      solo: undefined, dismiss: vi.fn(), save }}
+    pets={pets} filter={{ pet: target, source: 'rest' }} /></form>)
+  expect(screen.queryByText(/开花了/)).toBeNull()
+  fireEvent.click(screen.getByText('新建周期休息'))
+  expect(screen.getByLabelText<HTMLSelectElement>('精灵').value).toBe(target)
+  fireEvent.change(screen.getByLabelText('台词'), { target: { value: '喝杯水' } })
+  fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '09:45' } })
+  expect(screen.getByText<HTMLButtonElement>('保存安排').disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '18:00' } })
+  fireEvent.click(screen.getByLabelText('周六'))
+  fireEvent.click(screen.getByLabelText('本机语音提示'))
+  await act(async () => { fireEvent.click(screen.getByText('预演安排')) })
+  expect(await screen.findByText('喝杯水')).toBeTruthy()
+  expect(save).not.toHaveBeenCalled()
+  expect(calls('calendar_claim')).toHaveLength(0)
+  await act(async () => { fireEvent.click(screen.getByText('保存安排')) })
+  expect(submit).not.toHaveBeenCalled()
+  expect(save).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+    target, kind: 'rest', minutes: 45, rest: { days: [1, 2, 3, 4, 5, 6], start: '09:00', end: '18:00', bubble: true, voice: true },
+  }))
+})
+
+it('presents the bubble and optional fixed local voice only on a committed rest offer', async () => {
+  const defaults = breakDefaults()
+  snapshot.plans = [{ ...plan('one'), ...defaults, rest: { ...defaults.rest!, voice: true } }]
+  const play = vi.fn(async (_: unknown, claim: () => Promise<boolean>) => claim())
+  const stop = vi.fn()
+  const remind = vi.fn(() => stop)
+  const view = renderHook(() => useReminders({ diary: useDiary(), busy: false, pets, celebrate: play, remind }))
+  await waitFor(() => expect(calls('calendar_watch')).toHaveLength(1))
+  const push = () => act(async () => calls('calendar_watch')[0]![1].events.send({ ...offer, voiceUntil: 999 }))
+  invoke.mockResolvedValueOnce(false)
+  await push()
+  expect(remind).not.toHaveBeenCalled()
+  await push()
+  expect(play.mock.calls[1]?.[0]).toMatchObject({ action: 'idle', ornament: 'none', message: '开花了' })
+  expect(remind).toHaveBeenCalledExactlyOnceWith(pets[1], '休息一下吧。', 999)
+  view.unmount()
+  expect(stop).toHaveBeenCalledOnce()
 })

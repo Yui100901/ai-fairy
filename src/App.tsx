@@ -327,7 +327,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     api: host?.studio, studio, pets, groups: profiles.snapshot.groups, open: windows.open, speech, tts, blocked,
     muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })
-  useReminders({ diary, pets, settings: life.value, celebrate: lines.celebrate, story: startStory,
+  useReminders({ diary, pets, remind: speech.remind, settings: life.value, celebrate: lines.celebrate, story: startStory,
     eligible: id => windows.open.includes(id) && !blocked.includes(id) && !occupied.includes(id) && !lines.cues[id],
     busy: !remindersReady || muted || busy || paused || !!paper.ball || !!playPanel || duetOpen || profiles.loading || packs.loading })
   const alertBlocked = pets.filter(({ id }) => {
@@ -492,7 +492,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           quiet={quiet} onQuiet={host?.follow?.setQuiet ? follow.setQuiet : setQuiet} />
         <h2 className="calendar-heading" id="calendar-heading" tabIndex={-1}>日历与定时提醒</h2>
         <CoveredPreviews.Provider value={tabs.active !== 'alerts' || !!editing || !!access.focus}>
-          {canEdit && <CalendarPanel diary={diary} pets={pets} settings={life.value}
+          {canEdit && <CalendarPanel diary={diary} pets={roster} settings={life.value}
             program={(plan, close) => <CalendarProgram plan={plan} pets={pets} close={close} />} />}
         </CoveredPreviews.Provider>
       </HousePanel>
