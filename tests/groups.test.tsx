@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Workbench } from '../src/App'
 import type { Desktop } from '../src/desktop'
 import type { PetId } from '../src/preview/model'
-import { useGroupActivity, useRandomActivity } from '../src/pet/groupActivity'
+import { useGroupActivity } from '../src/pet/groupActivity'
 import { defaults, type Group, type ProfileApi, type Snapshot } from '../src/profiles/model'
 
 beforeEach(() => {
@@ -45,25 +45,26 @@ async function setup(initial = defaults(), open: PetId[] = []) {
   return { host, panel, change, click, save: profiles.updateGroup }
 }
 
-it('draws one synchronized toy and retires every pending action when the group changes', () => {
+it('has no independent timer or random draw for copies and retires every pending action when the group changes', () => {
   vi.useFakeTimers()
   const random = vi.spyOn(Math, 'random').mockReturnValue(0)
-  const ui = renderHook(({ free, owner, paused }) => {
+  const ui = renderHook(({ free, owner }) => {
     const group = useGroupActivity(3, free, owner)
-    useRandomActivity(3, free, paused, group.play)
     return group
   }, { initialProps: { free: false, owner: 'original', paused: false } })
   try {
     random.mockClear()
     act(() => vi.advanceTimersByTime(5000))
-    // One toy and one next deadline for the whole synchronized group.
-    expect(random).toHaveBeenCalledTimes(2)
+    expect(random).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+    act(()=>ui.result.current.play('ball',0,true))
     expect(new Set(ui.result.current.plays).size).toBe(1)
     expect(ui.result.current.plays[0]).toMatchObject({ kind: 'ball', automatic: true })
 
     ui.rerender({ free: true, owner: 'free', paused: false })
     act(() => vi.advanceTimersByTime(4900))
     act(() => {
+      ui.result.current.play('ball', 0,true)
       ui.result.current.play('sleep', 1)
       ui.result.current.play('heart', 2)
       vi.advanceTimersByTime(100)

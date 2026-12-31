@@ -19,7 +19,7 @@ import { useVisual } from '../profiles/useProfiles'
 import { actionPose } from '../studio/scenes'
 import { napFrame } from './nap'
 import { Nest } from './Nest'
-import { useGroupActivity, useRandomActivity } from './groupActivity'
+import { useGroupActivity } from './groupActivity'
 import { useGroupFrames } from './groupFrames'
 import { groupLayout } from './groupLayout'
 import { useAttention, type AttentionHost } from './attention'
@@ -37,6 +37,7 @@ import { useTouchMood, moods } from './touchMood'
 import { usePropOffers } from './propOffers'
 import { memberHit, sameHit, type MemberHit, type Zone } from './gesture'
 import { publishMask, useHitMap } from './hitMap'
+import { useActivity, useWindowMind } from '../psychology/useMind'
 import { useWindowLines } from './lines'
 import { useWindowReaction } from './reactions'
 import { actionName, feedback, Menu, shortcuts, type Activity } from './Play'
@@ -160,6 +161,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const occupied = hidden || kind === 'drag' || kind === 'record'
   const flight = useFlight(interaction)
   const flying = !!flight.frame
+  const {mind,status:mindStatus} = useWindowMind(visual, !!host?.life && !!host.profiles && !host.solo && !hidden)
   const settings = useMyLife(visual, !!host?.life && !hidden)
   const muted = !!(settings?.muted || settings?.prefs.paused || settings && settings.pauseUntil * 1000 > Date.now())
   const lift = useLift(interaction, kind === 'drag', flying || (kind === 'land' && !flight.landing))
@@ -205,6 +207,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [life.gravity, life.wall, dock.wall?.requestId])
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level, dock.wall?.near)
+  useActivity(visual,mind,hidden || life.paused || life.quiet || muted,
+    activity.sleepEvent?.stage === 'sleep-deep')
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const onStrip = life.quota === 'seat'
@@ -224,7 +228,6 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
   usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
   const wave = !mapped && motionAllowed && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
-  useRandomActivity(members.length, free, !!host?.solo || story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved || !!life.support, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
   useLayoutEffect(() => {
@@ -583,7 +586,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   return (
     <main className={'companion ' + appearance + (compatible ? ' compatible' : '') + (grouped ? ' grouped' : '')}
-      aria-label={displayName} ref={root} data-peek={collapsed}
+      aria-label={displayName} ref={root} data-peek={collapsed} data-mind={mindStatus}
       onContextMenu={event => { event.preventDefault(); toggle() }}
       style={{ width, height, '--member-x': anchor.left + anchor.size / 2 + 'px',
         '--member-y': anchor.top + anchor.size / 2 + 'px' } as CSSProperties}>

@@ -80,3 +80,15 @@ it('does not announce a masked result when waiting expires without another batch
   expect(board.current(t + 60_000).phase).toBe('done')
   expect(board.takeResult('done', t + 60_000)).toBe(false)
 })
+
+it('forwards only native phase grants once, keeping task keys out of public snapshots',()=>{
+  const board = new WorkBoard(t)
+  board.accept([signal(1,0,'begin')],t)
+  expect(board.takePhases()).toEqual([])
+  board.accept([{...signal(1,1,'busy'),proof:'work-1-2'},signal(1,2,'testing')],t+2)
+  expect(board.takePhases()).toEqual([{stage:'busy',proof:'work-1-2'}])
+  expect(board.takePhases()).toEqual([])
+  expect(JSON.stringify(board.snapshot(t+2))).not.toContain('work-1-2')
+  expect(board.accept([{...signal(2,3,'begin'),proof:'free text'}],t+4)).toBe(false)
+  expect(board.takePhases()).toEqual([])
+})
