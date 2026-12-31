@@ -6,10 +6,12 @@ import { Preview, type PreviewOptions } from './Preview'
 import { bindingError, newVolume, partName, ZoneFields } from './ZoneFields'
 import './spatial.css'
 
-export type { SpatialCapture, SpatialHint, SpatialView } from './Preview'
+export type { SpatialCapture, SpatialHint, SpatialView, SpatialVision } from './vision'
 
 export interface SpatialEditorProps extends PreviewOptions {
   zones: readonly SpatialZone[]
+  // Native validation shares one ID namespace with the pack's 2D hotspots.
+  reservedIds?: readonly string[]
   onChange: (updated: SpatialZone[]) => void
   onHit?: (zone?: SpatialZone) => void
   onPendingChange?: (pending: boolean) => void
@@ -27,8 +29,8 @@ interface Draft {
   original: string
 }
 
-function nextId(zones: readonly SpatialZone[]) {
-  const existing = new Set(zones.map(z => z.id))
+function nextId(zones: readonly SpatialZone[], reserved: readonly string[] = []) {
+  const existing = new Set([...reserved, ...zones.map(z => z.id)])
   let i = 1
   while (existing.has('spatial-' + i)) i++
   return 'spatial-' + i
@@ -43,7 +45,7 @@ function Bindings(props: SpatialEditorProps & Session) {
   const [review, setReview] = useState<SpatialZone[]>()
   const [draft, edit] = useState<Draft>()
   const [notice, tell] = useState('')
-  const original = JSON.stringify(zones)
+  const original = JSON.stringify([zones, props.reservedIds])
   const pending = draft?.original === original ? draft : undefined
   const hasPending = !!pending
   const report = useRef(props.onPendingChange)
@@ -69,7 +71,7 @@ function Bindings(props: SpatialEditorProps & Session) {
 
   function add(source: Draft['source'], zone: SpatialZone) {
     if (!canAdd) return
-    edit({ source, zone: { ...zone, id: nextId(zones) }, original })
+    edit({ source, zone: { ...zone, id: nextId(zones, props.reservedIds) }, original })
     tell('正在预览' + source + '绑定。确认后加入草稿。')
   }
   function manual(hit?: SpatialPick) {
@@ -99,7 +101,7 @@ function Bindings(props: SpatialEditorProps & Session) {
   }
 
   return <section className="spatial-editor" aria-label="三维部位标定">
-    <Preview {...props} focus={error ? undefined : focus} zones={error ? zones : proposed} allowPoint={canAdd}
+    <Preview {...props} draft={original} focus={error ? undefined : focus} zones={error ? zones : proposed} allowPoint={canAdd}
       onTrial={trial} onPoint={hit => hit ? manual(hit) : tell('没有选中可见表面，请点在模型上。')} />
     <div className="spatial-controls">
       <div role="status" className="spatial-status">{notice || '点击模型试触，橙色轮廓表示当前体积。左右以角色自身为准。'}</div>
@@ -197,6 +199,6 @@ function ModelSession(props: SpatialEditorProps) {
 }
 
 export function SpatialEditor(props: SpatialEditorProps) {
-  const { packId, model, revision } = props
-  return <ModelSession key={JSON.stringify([packId, model.assetId, model.type, revision])} {...props} />
+  const { packId, model, revision, visionOwner } = props
+  return <ModelSession key={JSON.stringify([packId, model.assetId, model.type, revision, visionOwner])} {...props} />
 }
