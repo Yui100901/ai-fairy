@@ -31,9 +31,11 @@ export function PublishedRules({ pet, draft, onBusy, onDirty, scenes, roster }: 
   const [remove, confirm] = useState(false)
   const version = useRef(0)
   const saving = useRef(false)
+  const catalogRevision = useRef(0)
+  const observedRevision = useRef(0)
   const switched = lookKey(pet) !== lookKey(draft)
   const current = view?.rules.find(row => row.ruleId === editing?.ruleId)
-  const stale = changed || (view && view.profileRevision !== pet.revision)
+  const stale = changed || (view && (view.profileRevision !== pet.revision || view.appearanceId !== lookKey(pet)))
   const disabled = !pet.enabled || switched || !!editing && editing.appearanceId !== lookKey(pet)
   const key = editing && reference(editing)
   const missing = key && !view?.items.has(key)
@@ -49,8 +51,10 @@ export function PublishedRules({ pet, draft, onBusy, onDirty, scenes, roster }: 
     if (!open) return
     let live = true
     let dispose: (() => void) | undefined
-    void onCatalogChanged(() => {
-      if (live && !saving.current) invalidate(true)
+    void onCatalogChanged(({ revision }) => {
+      if (!live) return
+      observedRevision.current = Math.max(observedRevision.current, revision)
+      if (revision > catalogRevision.current) invalidate(true)
     }).then(stop => { if (live) dispose = stop; else stop() }).catch(() => {})
     return () => { live = false; dispose?.(); ++version.current }
   }, [open])
@@ -65,7 +69,9 @@ export function PublishedRules({ pet, draft, onBusy, onDirty, scenes, roster }: 
       const result = await getRuleView(pet)
       if (serial !== version.current) return
       setView(result)
-      invalidate(false)
+      // A catalogue notification may arrive between the snapshot and the rule list.
+      catalogRevision.current = result.revision
+      invalidate(observedRevision.current > result.revision)
       review(!!editing)
     } catch (e) {
       if (serial === version.current) warn(describe(e))
@@ -95,6 +101,8 @@ export function PublishedRules({ pet, draft, onBusy, onDirty, scenes, roster }: 
       const rules = view.rules.filter(r => r.ruleId !== editing.ruleId)
       if (!deleting) rules.push(editing)
       rules.sort((a, b) => a.order - b.order || a.ruleId.localeCompare(b.ruleId))
+      catalogRevision.current = revision
+      invalidate(observedRevision.current > revision)
       setView({ ...view, revision, rules })
       start()
       report(deleting ? '已移除这条本只规则。' : '已保存这条本只规则，其他设置未变。')
@@ -133,6 +141,7 @@ export function PublishedRules({ pet, draft, onBusy, onDirty, scenes, roster }: 
         {roster && scenes && !disabled && !busy && !stale && <CopyRule key={scenes.join('/')} pet={pet}
           roster={roster} view={view} accepts={inScope} create={start} />}
         {!rows.length && <p>还没有为这只精灵启用规则。</p>}
+        <small>形象 {view.appearanceId} · 目录修订 {view.revision}</small>
         <div className="published-list">
           {rows.map(r => <button type="button" key={r.ruleId} disabled={busy || disabled}
             onClick={() => start(r)}>
@@ -219,7 +228,9 @@ function CopyRule({ pet, view, roster, accepts, create }: {
   const [from, choose] = useState('')
   const [result, show] = useState<{ source: Profile; rules?: RuleOverride[] }>()
   const [selected, check] = useState('')
-  const [availability, setAvailability] = useState<{ key: string; message: string; ready: boolean }>()
+  const [availability, setAvailability] = useState<{
+    candidate: RuleOverride; target: Profile; revision: number; message: string; ready: boolean
+  }>()
   const others = roster.filter(p => p.enabled && p.id !== pet.id)
   const source = others.find(p => p.id === from)
   const current = source && result?.source.id === source.id && result.source.revision === source.revision &&
@@ -238,19 +249,20 @@ function CopyRule({ pet, view, roster, accepts, create }: {
   useEffect(() => {
     if (!item || !candidate) return
     let live = true
-    const key = candidate.ruleId
+    const identity = { candidate, target: pet, revision: view.revision }
     void prepareSingle(item, pet, 'rule', candidate.allowFallback,
       (target, library, action) => resolveSingle(target, library, action, view.revision))
       .then(plan => {
-        if (live) setAvailability({ key, ready: true, message: (plan.substitute ? '允许替代 · ' : '可用 · ') +
+        if (live) setAvailability({ ...identity, ready: true, message: (plan.substitute ? '允许替代 · ' : '可用 · ') +
           plan.actionId + ' · 目录修订 ' + view.revision })
       }).catch(() => {
-        if (live) setAvailability({ key, ready: false, message: '此形象缺少必要素材，请在形象页补充映射。' })
+        if (live) setAvailability({ ...identity, ready: false, message: '此形象缺少必要素材，请在形象页补充映射。' })
       })
     return () => { live = false }
   }, [item, candidate, pet, view.revision])
   if (!others.length) return null
-  const verdict = candidate && item && availability?.key === candidate.ruleId ? availability : undefined
+  const verdict = candidate && item && availability?.candidate === candidate && availability.target === pet &&
+    availability.revision === view.revision ? availability : undefined
   return <details className="action-copy">
     <summary>从其他原件复制一条动作库规则</summary>
     <label>规则来源<select value={source?.id ?? ''} onChange={e => {

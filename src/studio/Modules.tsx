@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Profile, Snapshot } from '../profiles/model'
 import { shortId } from '../profiles/model'
 import { save, templateTarget, type PrivateProfile } from '../panels/chat/memory/api'
 import type { Behavior, Persona, Rule } from '../wardrobe/Preview'
 import type { Run } from './LineAudio'
-import { actions, bookId, defaultDialogue, scenes, type Book, type Scene, type Studio, type StudioApi, type StudioEdit, type Work } from './model'
+import { actions, bookId, defaultDialogue, scenes, type Book, type Library, type Scene, type Studio, type StudioApi, type StudioEdit, type Work } from './model'
 
 const fields = {
   address: ['称呼', 64], relationship: ['关系', 128], personality: ['性格', 500],
@@ -129,15 +129,16 @@ export interface PetStudio {
   presets?: Record<string, Behavior | undefined>
 }
 
-export function LocalRules({ pet, original, presets, studio, api, change, onError, scenes: scope }: Pick<PetStudio, 'api' | 'studio' | 'presets'> & {
+export function LocalRules({ pet, original, presets, studio, api, change, onError, scenes: scope, children }: Pick<PetStudio, 'api' | 'studio' | 'presets'> & {
   pet: Profile
   original: Profile
   scenes?: readonly Scene[]
+  children?(book?: Library): ReactNode
   change: (behavior: Behavior) => void
   onError: (message: string) => void
 }) {
   const library = bookId({ ...pet, dialogue: pet.dialogue ?? defaultDialogue() }, studio)
-  const [loaded, setLoaded] = useState<{ id: string; book?: Book | null }>()
+  const [loaded, setLoaded] = useState<{ id: string; book?: Library | null }>()
   const [attempt, retry] = useState(0)
   useEffect(() => {
     if (!library) return
@@ -189,6 +190,7 @@ export function LocalRules({ pet, original, presets, studio, api, change, onErro
       {current && <button type="button" onClick={() => { setLoaded(undefined); retry(n => n + 1) }}>重试读取台词</button>}
     </p>}
     {invalid && <p role="alert">{invalid}</p>}
+    {children?.(book)}
     <Rules scope={scope} value={pet.behavior ?? {}} change={value => change(value ?? {})} book={book}
       inherited={{ idleSeconds: pet.dialogue?.idleSeconds ?? 90, ...inherited }} />
   </section>

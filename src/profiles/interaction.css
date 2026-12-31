@@ -71,3 +71,7 @@
   .interaction-settings { overflow-y: auto; }
   .interaction-settings .interaction-panel { overflow-y: visible; flex-shrink: 0; }
 }
+.action-frequencies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(218px, 100%), 1fr)); gap: 12px; }
+.pet-editor .action-frequencies label { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin: 0; }
+.pet-editor .action-frequencies select { width: 100%; min-width: 0; }
+.action-frequencies small { display: block; margin-top: 5px; color: #52647b; line-height: 1.5; }

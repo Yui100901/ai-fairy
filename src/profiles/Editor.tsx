@@ -4,6 +4,8 @@ import { PetQuotaSource, type Routing } from '../panels/quota/routing'
 import type { QuotaApi } from '../quota/api'
 import { DshPanel } from '../diagnostics/DshPanel'
 import { LocalRules, PetGrant, type PetStudio } from '../studio/Modules'
+import { CopyCategory } from './ActionCategory'
+import { isCategory } from './actionCategories'
 import { PublishedRules } from './PublishedRules'
 import type { AddressPreferences } from '../voice/AddressEntry'
 import { TabList, TabPanel } from './Tabs'
@@ -349,7 +351,12 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
             rules={studio && (scenes => <>
               <PublishedRules pet={current} draft={draft} scenes={scenes} roster={modelSettings?.snapshot.pets} onBusy={lock} onDirty={setRuleDraft} />
               <LocalRules pet={draft} original={original} {...studio} scenes={scenes}
-                change={behavior => change({ behavior })} onError={setRuleError} />
+                change={behavior => change({ behavior })} onError={setRuleError}>
+                {book => scenes?.length && isCategory(interaction)
+                  ? <CopyCategory key={interaction} category={interaction} roster={modelSettings?.snapshot.pets ?? [current]}
+                    draft={draft} studio={studio.studio} book={book} change={change} />
+                  : null}
+              </LocalRules>
             </>)} />)}
 
           {modelSettings && panel('memory', <PrivateEditor embedded petId={base.id} preview={modelSettings.preview}
