@@ -185,7 +185,11 @@ impl Packs {
                 &dir,
                 i,
                 selected.is_some(),
-                PublicModules { persona, behavior },
+                PublicModules {
+                    persona,
+                    behavior,
+                    psychology: None,
+                },
                 model,
             )?;
         } else {

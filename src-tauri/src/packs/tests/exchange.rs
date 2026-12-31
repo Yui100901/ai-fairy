@@ -208,6 +208,7 @@ fn full_pack_export_requires_matching_lines_and_shares_only_chosen_modules() {
     let selected = PublicModules {
         persona: Some(serde_json::from_value(json!({"style":"温柔"})).unwrap()),
         behavior: None,
+        psychology: None,
     };
     let name = store
         .export_modules(&id, out.path(), Some("none"), Some(selected))
@@ -483,4 +484,41 @@ fn aboutme_duets_keep_exact_aliases_and_standard_poses_independent() {
             2
         );
     }
+}
+
+#[test]
+fn public_recipe_is_an_independent_validated_companion_and_never_a_grant() {
+    let src = tempdir().unwrap();
+    let root = generate(src.path(), &["--full"]);
+    let home = tempdir().unwrap();
+    let out = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(&root, Kind::Folder).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    let module: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../schemas/psychology/slow-warmup.json"
+    ))
+    .unwrap();
+    let modules = PublicModules {
+        psychology: Some(module.clone()),
+        ..Default::default()
+    };
+    let name = store
+        .export_modules(&id, out.path(), Some("none"), Some(modules))
+        .unwrap();
+    let folder = out.path().join(name);
+    assert!(read(&folder, "manifest.json").get("psychology").is_none());
+    assert_eq!(read(&folder, "psychology.json"), module);
+    let other = tempdir().unwrap();
+    let fresh = Packs::new(other.path().into());
+    let preview = fresh.stage(&folder, Kind::Folder).unwrap();
+    assert_eq!(preview.info.psychology.as_ref(), Some(&module));
+    let second = preview.info.pack_id;
+    fresh.finish(&second, true).unwrap();
+    let mut invalid = module.clone();
+    invalid["local"] = json!({"tracking":true});
+    assert!(super::super::interaction_kit::public_recipe(&invalid).is_err());
+    fs::write(folder.join("psychology.json"), invalid.to_string()).unwrap();
+    assert!(fresh.stage(&folder, Kind::Folder).is_err());
+    assert_eq!(fresh.installed(&second).unwrap().psychology, Some(module));
 }

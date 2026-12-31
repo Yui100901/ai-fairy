@@ -148,6 +148,8 @@ pub struct PublicModules {
     pub persona: Option<Persona>,
     #[serde(default, deserialize_with = "supplied")]
     pub behavior: Option<Behavior>,
+    #[serde(default, deserialize_with = "supplied")]
+    pub psychology: Option<serde_json::Value>,
 }
 
 impl Packs {

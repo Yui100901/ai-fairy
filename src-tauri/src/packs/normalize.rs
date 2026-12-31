@@ -274,6 +274,7 @@ pub(super) fn normalize(spec: PackSpec, pack_id: String, dir: &Path) -> Result<I
         description: spec.description,
         persona: spec.persona,
         behavior: spec.behavior,
+        psychology: spec.psychology,
         bytes: output.bytes,
         warnings,
         regions: spec.regions,

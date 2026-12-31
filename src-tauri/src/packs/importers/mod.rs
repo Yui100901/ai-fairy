@@ -53,6 +53,17 @@ fn manifest_entry(root: &Path, pack: &mut PackSpec) -> Result<(), String> {
     let data = metadata(root, "manifest.json").map_err(|e| format!("manifest.json · {e}"))?;
     // The native marker wins, even if the rest of the manifest is broken.
     if data.get("format").is_some() || data.get("appearance").is_some() {
+        // An optional independent companion, never an extension of v2/v3.
+        if optional(root, "psychology.json")? {
+            let module = metadata(root, "psychology.json")?;
+            if let Some(error) = ai_fairy::psychology::validate(&module).first() {
+                return Err(format!(
+                    "psychology.json · {} · {}",
+                    error.path, error.message
+                ));
+            }
+            pack.psychology = Some(module);
+        }
         if data["schemaVersion"].as_u64() == Some(3) {
             v3::load(root, data, pack)
         } else {

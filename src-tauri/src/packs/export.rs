@@ -231,6 +231,10 @@ impl Writer<'_> {
         if let Some(behavior) = modules.behavior {
             manifest["behavior"] = self.json("behavior.json", behavior)?;
         }
+        if let Some(module) = modules.psychology {
+            let bytes = super::interaction_kit::public_recipe(&module)?;
+            self.put("psychology.json".into(), &bytes)?;
+        }
         self.json("manifest.json", manifest)?;
         Ok(())
     }
@@ -300,6 +304,7 @@ impl Packs {
             let modules = modules.unwrap_or_else(|| PublicModules {
                 persona: info.persona.clone(),
                 behavior: info.behavior.clone(),
+                psychology: None,
             });
             let selected = match library_id {
                 Some("none") => None,
