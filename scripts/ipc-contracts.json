@@ -261,6 +261,16 @@
     ],
     "output": "候选顺序与排除原因"
   },
+  "preview_part_reply": {
+    "bounds": "一份最多 192 KiB 的本只部位草稿或作者原版，单个区域和手势，最多两次并发",
+    "caller": "小屋主窗口",
+    "cancel": "校验原件、已安装形象及目录修订，草稿切换时丢弃旧结果。试触结束即释放独立场景，无回执或状态写入",
+    "client": "src/studio/interactions/partTrial.ts",
+    "input": [
+      "request"
+    ],
+    "output": "命中部位、回应来源、父级、选择与排除原因及动作编号、台词文字、情绪偏好"
+  },
   "preview_part_vision": {
     "bounds": "一次预览 1 至 4 张 256 方形 PNG，各至多 900000 字节，清除元数据，凭据 5 分钟有效",
     "caller": "小屋",

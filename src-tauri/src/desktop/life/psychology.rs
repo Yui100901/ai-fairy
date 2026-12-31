@@ -1,5 +1,6 @@
 //! Only the house may edit recipes. A pet window can read the copy belonging
 //! to its registered original, never another pet or the author's preset shelf.
+pub(crate) mod trial;
 use super::{changed, main_only, pet_id, Life, Profiles};
 use ai_fairy::psychology::{validate, Library, Preset, Problem, Snapshot};
 use serde_json::Value;

@@ -43,6 +43,105 @@ fn body() -> Value {
     json!({"member":0,"scene":"play","stage":"body","partId":"body","gesture":"tap","specific":true})
 }
 
+#[test]
+fn trial_projects_only_the_selected_reply_and_never_consumes_a_live_cooldown() {
+    let rules = json!([
+        {"id":"ear","partId":"ear-left","gesture":"tap","whenEmotion":"joy",
+            "action":"core:touched","line":"你好","emotion":"curiosity","cooldownMs":3000},
+        {"id":"pat","partId":"head","gesture":"tap","line":"摸摸头"},
+        {"id":"hand","partId":"arm-left","gesture":"grip","lineId":"from-book"}
+    ]);
+    let mut live = scenes(rules.clone());
+    let mut d = ear();
+    d["activeEmotions"] = json!(["joy"]);
+    let plan = select(&mut live, 1, d.clone(), 0.);
+    assert!(live.receipt(plan["decisionId"].as_str().unwrap(), "playing", 2));
+    let trial = |zone, active: &[String]| {
+        index(rules.clone())
+            .preview_part(zone, "head", &["touch".into()], "tap", active, || 0.)
+            .unwrap()
+    };
+    for zone in ["left", "ear3d"] {
+        assert_eq!(
+            trial(zone, &["joy".into()]),
+            json!({
+                "ruleId":"ear","partId":"ear-left","matchedPart":"ear-left",
+                "action":"core:touched","line":"你好","emotion":"curiosity"
+            })
+        );
+        assert_eq!(
+            trial(zone, &[]),
+            json!({
+                "ruleId":"pat","partId":"ear-left","matchedPart":"head","line":"摸摸头"
+            })
+        );
+    }
+    let hand = index(rules)
+        .preview_part("hand", "body", &["grip".into()], "grip", &[], || 0.)
+        .unwrap();
+    assert_eq!(
+        hand,
+        json!({"ruleId":"hand","partId":"hand-left","matchedPart":"arm-left","line":"手！"})
+    );
+    assert_eq!(select(&mut live, 701, d, 0.)["reason"], "part-cooldown");
+    assert_eq!(live.tickets.len(), 1);
+}
+
+#[test]
+fn trial_distinguishes_permissions_conditions_priority_and_missing_media() {
+    let rules = json!([
+        {"id":"muted","partId":"ear-left","gesture":"tap","disabled":true},
+        {"id":"parent","partId":"head","gesture":"tap","line":"不应出现"},
+        {"id":"book","partId":"head","gesture":"double","lineId":"gone"},
+        {"id":"mood","partId":"head","gesture":"stroke","whenEmotion":"joy","line":"开心"},
+        {"id":"lift","partId":"head","gesture":"grip","stage":"lift","line":"抓起"},
+        {"id":"cheer","partId":"head","gesture":"tickle","emotion":"joy"},
+        {"id":"x","partId":"head","gesture":"release","weight":1,"action":"fox:one"},
+        {"id":"y","partId":"head","gesture":"release","weight":3,"action":"fox:two"}
+    ]);
+    let trial = |gesture, permission: &str| {
+        index(rules.clone())
+            .preview_part("left", "head", &[permission.into()], gesture, &[], || 0.25)
+            .unwrap()
+    };
+    assert_eq!(
+        trial("tap", "touch"),
+        json!({"partId":"ear-left","matchedPart":"ear-left","ruleId":"muted","reason":"此手势已禁用"})
+    );
+    assert_eq!(trial("double", "touch")["reason"], "指定的动作或台词不可用");
+    let mismatch = trial("stroke", "touch");
+    assert_eq!(mismatch["reason"], "阶段或当前情绪不满足该手势的条件");
+    assert_eq!(mismatch["line"], "old");
+    let grip = trial("grip", "grip");
+    assert_eq!(grip["reason"], "阶段或当前情绪不满足该手势的条件");
+    assert!(grip.get("line").is_none());
+    for (action, expected) in [
+        ("happy", "core:happy"),
+        ("library/picnic:bite", "picnic:bite"),
+    ] {
+        let mut caption = index(rules.clone());
+        caption.lines[1]["action"] = json!(action);
+        let reply = caption
+            .preview_part("left", "head", &["touch".into()], "stroke", &[], || 0.)
+            .unwrap();
+        assert_eq!(reply["action"], expected);
+    }
+    assert_eq!(trial("release", "touch")["reason"], "此区域未接受该手势");
+    assert_eq!(trial("release", "grip")["action"], "fox:two");
+    assert_eq!(trial("tickle", "touch")["action"], "core:touched");
+    let mut custom = index(rules);
+    custom.rules = json!([{"sourceId":"builtin","actionId":"core:touched","ruleId":"dedicated",
+        "event":"pet.head","enabled":true,"priority":99,"weight":1}]);
+    let custom = custom
+        .preview_part("left", "head", &["touch".into()], "tickle", &[], || 0.)
+        .unwrap();
+    assert_eq!(custom["reason"], "场景的专属动作优先");
+    assert!(custom.get("emotion").is_none());
+    assert!(index(json!([]))
+        .preview_part("left", "head", &["touch".into()], "invalid", &[], || 0.)
+        .is_err());
+}
+
 fn select(s: &mut Scenes, at: u64, detail: Value, n: f64) -> Value {
     let kind = if detail["scene"] == "head" {
         "pet.head"

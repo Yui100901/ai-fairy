@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 #[cfg(test)]
 mod tests;
+mod trial;
 
 /// An opaque, single-use preference. It never enters a recipe or the IPC
 /// reply. Only a successful first-frame receipt releases it to the host.
