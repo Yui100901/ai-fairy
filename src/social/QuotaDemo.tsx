@@ -21,6 +21,6 @@ export function QuotaDemo() {
     </div>
     <div className="life-row">{(Object.keys(notes) as (keyof typeof notes)[]).map(key =>
       <button type="button" aria-pressed={step === key} key={key} onClick={() => set(key)}>{key}</button>)}</div>
-    <p role="status">{notes[step]}</p>
+    <p aria-live="polite">{notes[step]}</p>
   </details>
 }
