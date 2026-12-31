@@ -771,16 +771,19 @@ mod tests {
         };
         let cancel = head(&mut s, 1);
         assert!(s.receipt(cancel["decisionId"].as_str().unwrap(), "cancelled", 2));
-        let p = head(&mut s, 10);
+        // Gesture de-duplication still applies to the cancelled input.
+        // It does not consume the two-second scene or three-second line delay.
+        assert!(head(&mut s, 650).is_null());
+        let p = head(&mut s, 651);
         assert_eq!(p["single"]["line"]["id"], "pair");
-        confirm(&mut s, &p, 10);
-        assert!(head(&mut s, 2_009).is_null());
-        assert_eq!(head(&mut s, 2_010)["single"]["line"]["id"], "ear");
-        assert_eq!(head(&mut s, 3_010)["single"]["line"]["id"], "pair");
+        confirm(&mut s, &p, 651);
+        assert!(head(&mut s, 2_650).is_null());
+        assert_eq!(head(&mut s, 2_651)["single"]["line"]["id"], "ear");
+        assert_eq!(head(&mut s, 3_651)["single"]["line"]["id"], "pair");
         let miss = select(
             &mut s,
             "pet.interaction",
-            3_011,
+            3_652,
             &json!({"scene":"head","stage":"soothed","specific":true}),
             0.,
         );
