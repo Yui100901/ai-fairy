@@ -42,9 +42,12 @@ test('preview, undo, lock and save only the selected original',async()=>{
   fireEvent.click(screen.getByLabelText('启用心理系统'))
   expect(dirty).toHaveBeenLastCalledWith(true)
   button('保存本只心理设置')
-  await waitFor(()=>expect(busy).toHaveBeenLastCalledWith(false))
+  // The save promise clears busy before React commits the clean draft effect.
+  await waitFor(()=>{
+    expect(busy).toHaveBeenLastCalledWith(false)
+    expect(dirty).toHaveBeenLastCalledWith(false)
+  })
   expect(await readPsychology(pet.id)).toMatchObject({revision:1,enabled:true,local:{locked:['courage']}})
-  expect(dirty).toHaveBeenLastCalledWith(false)
 })
 
 test('本只空闲上限允许零与跨日时段，停用配方时仍可编辑，模板不带出',async()=>{
