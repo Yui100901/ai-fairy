@@ -147,6 +147,13 @@ fn now() -> u64 {
 }
 
 impl StateBook {
+    fn check_revision(&self, revision: u32) -> Result<&Permissions, &'static str> {
+        if self.closed || revision != self.grants.revision {
+            return Err("授权已变更，请重新读取");
+        }
+        Ok(&self.grants)
+    }
+
     fn demand(&self) -> BTreeSet<Kind> {
         self.clients
             .values()
@@ -212,6 +219,7 @@ pub(crate) struct Hub {
     path: PathBuf,
     writes: Arc<tokio::sync::Mutex<()>>,
     list: Arc<Semaphore>,
+    discover: Arc<dyn Fn() -> Vec<devices::Device> + Send + Sync>,
     state: Arc<Mutex<StateBook>>,
     probe: Arc<Probe>,
 }
@@ -227,6 +235,7 @@ impl Hub {
             path,
             writes: Arc::default(),
             list: Arc::new(Semaphore::new(1)),
+            discover: Arc::new(devices::list),
             state: Arc::new(Mutex::new(book)),
             probe: Arc::new(platform::sample),
         }
@@ -262,10 +271,29 @@ impl Hub {
         book.draining = false;
     }
 
+    async fn devices(&self) -> Result<Vec<devices::Device>, String> {
+        let error = "扩展设备列表暂不可用";
+        let permit = self.list.clone().try_acquire_owned().map_err(|_| error)?;
+        let discover = self.discover.clone();
+        timeout(
+            DEADLINE,
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                discover()
+            }),
+        )
+        .await
+        .map_err(|_| error)?
+        .map_err(|_| error.into())
+    }
+
     async fn save(&self, mut grants: Permissions) -> Result<Permissions, String> {
         if !grants.valid() {
             return Err("请选择本机卷".into());
         }
+        // A slow driver must never pin the writer or prevent revocation.
+        let previous = self.book().check_revision(grants.revision)?.clone();
+        devices::check_changes(self, &previous, &grants).await?;
         // No queued edits. Hold the single writer until the file and the
         // in-memory revision agree, even if the requesting view disappears.
         let writer = self
@@ -273,19 +301,12 @@ impl Hub {
             .clone()
             .try_lock_owned()
             .map_err(|_| "正在保存其他授权修改")?;
-        {
-            let book = self.book();
-            if book.closed || grants.revision != book.grants.revision {
-                return Err("授权已变更，请重新读取".into());
-            }
-            grants.revision = grants.revision.checked_add(1).ok_or(SAVE_ERROR)?;
-        }
+        self.book().check_revision(grants.revision)?;
+        grants.revision = grants.revision.checked_add(1).ok_or(SAVE_ERROR)?;
         let hub = self.clone();
-        let previous = self.grants();
         let writer_task = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
             let _writer = writer;
-            devices::check_changes(&previous, &grants)?;
             grants.persist(&hub.path).map_err(|_| SAVE_ERROR)?;
             let _runtime = writer_task.enter();
             hub.apply(grants.clone());
@@ -586,18 +607,7 @@ pub(crate) async fn metric_devices(
     hub: State<'_, Hub>,
 ) -> Result<Vec<devices::Device>, String> {
     main_only(window.label())?;
-    let error = "扩展设备列表暂不可用";
-    let permit = hub.list.clone().try_acquire_owned().map_err(|_| error)?;
-    timeout(
-        DEADLINE,
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            devices::list()
-        }),
-    )
-    .await
-    .map_err(|_| error)?
-    .map_err(|_| error.into())
+    hub.devices().await
 }
 
 #[tauri::command]

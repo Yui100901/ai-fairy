@@ -94,59 +94,79 @@ fn slots(sys: &System, disk: bool) -> Result<Vec<Slot>, Status> {
     Ok(slots)
 }
 
-fn support(sys: &System, metric: Metric, dir: &Path) -> Result<String, Status> {
-    let fields: &[&str] = match metric {
-        Metric::Gpu => &["gpu_busy_percent", "unique_id"],
-        Metric::Vram => &["mem_info_vram_used", "mem_info_vram_total", "unique_id"],
-        Metric::DiskBusy => &["diskseq", "stat"],
+// Discovery reads identity and the static VRAM limit only. Opening the
+// activity counter checks access without sampling usage before permission.
+fn support(metric: Metric, dir: &Path) -> Result<(), Status> {
+    let field = match metric {
+        Metric::Gpu => "gpu_busy_percent",
+        Metric::Vram => {
+            match number(dir, "mem_info_vram_total") {
+                Ok(0) | Err(Status::Missing) => return Err(Status::Unsupported),
+                Err(status) => return Err(status),
+                Ok(_) => (),
+            }
+            "mem_info_vram_used"
+        }
+        Metric::DiskBusy => "stat",
         _ => return Err(Status::Unsupported),
     };
-    for field in fields {
-        match fs::File::open(dir.join(field)) {
-            Ok(_) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Status::Unsupported),
-            Err(e) => return Err(e.into()),
-        }
+    match fs::File::open(dir.join(field)) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Status::Unsupported),
+        Err(e) => Err(e.into()),
     }
-    key(sys, dir, metric == Metric::DiskBusy)
 }
+
 pub(super) fn list(sys: &System) -> Vec<Device> {
     let mut devices = vec![];
-    for metric in EXTENSIONS {
-        match slots(sys, metric == Metric::DiskBusy) {
-            Err(status) => devices.push(Device::absent(metric, status)),
-            Ok(slots) if slots.is_empty() => {
-                devices.push(Device::absent(metric, Status::Unsupported))
+    for disk in [false, true] {
+        let metrics = EXTENSIONS
+            .into_iter()
+            .filter(|m| (*m == Metric::DiskBusy) == disk);
+        let slots = match slots(sys, disk) {
+            Ok(slots) if !slots.is_empty() => slots,
+            other => {
+                let status = other.err().unwrap_or(Status::Unsupported);
+                devices.extend(metrics.map(|m| Device::absent(m, status)));
+                continue;
             }
-            Ok(slots) => {
-                for slot in slots {
-                    let key = support(sys, metric, &slot.dir);
-                    let status = key.as_ref().err().copied().unwrap_or(Status::Ready);
-                    devices.push(Device {
-                        metric,
-                        label: slot.label,
-                        id: key.ok(),
-                        status,
-                        reason: status.reason(),
-                    });
-                }
+        };
+        // Match locate(): even a card lacking one of the counters can
+        // duplicate a hardware ID. Check identity before filtering by metric.
+        let mut counts = std::collections::BTreeMap::new();
+        let mut entries = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let id = key(sys, &slot.dir, disk);
+            if let Ok(id) = &id {
+                *counts.entry(id.clone()).or_insert(0) += 1;
             }
+            entries.push((slot, id));
         }
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    let duplicates: std::collections::BTreeSet<_> = devices
-        .iter()
-        .filter_map(|d| d.id.clone().map(|id| (d.metric, id)))
-        .filter(|v| !seen.insert(v.clone()))
-        .collect();
-    for d in &mut devices {
-        if d.id
-            .as_ref()
-            .is_some_and(|id| duplicates.contains(&(d.metric, id.clone())))
-        {
-            d.id = None;
-            d.status = Status::Unsupported;
-            d.reason = Some("设备标识不唯一");
+        for metric in metrics {
+            for (slot, key) in &entries {
+                let duplicate = key.as_ref().is_ok_and(|id| counts[id] > 1);
+                let status = match key {
+                    Ok(_) if duplicate => Status::Unsupported,
+                    Ok(_) => support(metric, &slot.dir).err().unwrap_or(Status::Ready),
+                    Err(Status::Missing) => Status::Unsupported,
+                    Err(status) => *status,
+                };
+                devices.push(Device {
+                    metric,
+                    label: slot.label.clone(),
+                    id: key
+                        .as_ref()
+                        .ok()
+                        .filter(|_| status == Status::Ready)
+                        .cloned(),
+                    status,
+                    reason: if duplicate {
+                        Some("设备标识不唯一")
+                    } else {
+                        status.reason()
+                    },
+                });
+            }
         }
     }
     devices
@@ -254,10 +274,7 @@ mod tests {
         assert_ne!(a, b);
         assert!(matches!(probe(&sys, Kind::Gpu, &a), Ok(Raw::Gpu(15))));
         assert!(matches!(probe(&sys, Kind::Gpu, &b), Ok(Raw::Gpu(88))));
-        assert_eq!(
-            support(&sys, Metric::Vram, &first),
-            Err(Status::Unsupported)
-        );
+        assert_eq!(support(Metric::Vram, &first), Err(Status::Unsupported));
         assert!(list(&sys)
             .iter()
             .any(|d| d.metric == Metric::Vram && d.id.as_ref() == Some(&b)));
@@ -269,14 +286,52 @@ mod tests {
         ));
         assert!(list(&sys)
             .iter()
-            .filter(|d| d.metric == Metric::Gpu)
-            .all(|d| d.id.is_none()));
+            .filter(|d| matches!(d.metric, Metric::Gpu | Metric::Vram))
+            .all(|d| d.id.is_none() && d.reason == Some("设备标识不唯一")));
         fs::remove_dir_all(&first).unwrap();
         assert!(matches!(probe(&sys, Kind::Gpu, &b), Ok(Raw::Gpu(88))));
         fs::remove_file(other.join("gpu_busy_percent")).unwrap();
-        assert_eq!(support(&sys, Metric::Gpu, &other), Err(Status::Unsupported));
-        assert!(support(&sys, Metric::Vram, &other).is_ok());
+        assert_eq!(support(Metric::Gpu, &other), Err(Status::Unsupported));
+        assert!(support(Metric::Vram, &other).is_ok());
     }
+    #[tokio::test]
+    async fn vram_listing_and_grants_require_a_real_limit_and_unique_hardware_id() {
+        let (dir, sys) = fixture();
+        let first_id = sys.drm.join("card0/device/unique_id");
+        let card = sys.drm.join("card2/device");
+        let target = key(&sys, &card, false).unwrap();
+        let mut hub = crate::metrics::Hub::open(dir.path().into());
+        hub.discover = std::sync::Arc::new(move || list(&sys));
+        let request = Permissions {
+            vram: Some(target.clone()),
+            ..Default::default()
+        };
+        for (total, other) in [("0", "a01"), ("unknown", "a01"), ("1000", "b02")] {
+            fs::write(card.join("mem_info_vram_total"), total).unwrap();
+            fs::write(&first_id, other).unwrap();
+            let catalog = hub.devices().await.unwrap();
+            let vram = catalog
+                .iter()
+                .find(|d| d.metric == Metric::Vram && d.label == "GPU 2")
+                .unwrap();
+            assert!(vram.id.is_none() && vram.reason.is_some());
+            assert_eq!(vram.status, Status::Unsupported);
+            assert_eq!(
+                catalog
+                    .iter()
+                    .any(|d| d.metric == Metric::Gpu && d.id.as_ref() == Some(&target)),
+                other != "b02"
+            );
+            assert!(hub.save(request.clone()).await.is_err());
+            assert_eq!(hub.grants(), Permissions::default());
+            assert!(!hub.path.exists());
+        }
+        fs::write(first_id, "a01").unwrap();
+        let saved = hub.save(request).await.unwrap();
+        assert!(saved.permits(Metric::Vram, &target));
+        assert_eq!(Permissions::load(&hub.path), Some(saved));
+    }
+
     #[test]
     fn vram_requires_an_explicit_limit_and_disk_busy_uses_elapsed_time_only() {
         let (_dir, sys) = fixture();
@@ -304,9 +359,6 @@ mod tests {
         fs::write(disk.join("diskseq"), "8").unwrap();
         assert_eq!(sample(20000), Err(Status::Missing));
         fs::remove_file(disk.join("stat")).unwrap();
-        assert_eq!(
-            support(&sys, Metric::DiskBusy, &disk),
-            Err(Status::Unsupported)
-        );
+        assert_eq!(support(Metric::DiskBusy, &disk), Err(Status::Unsupported));
     }
 }
