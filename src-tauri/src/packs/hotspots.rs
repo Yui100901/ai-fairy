@@ -10,12 +10,12 @@ pub(super) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     T::deserialize(d).map(Some)
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Hotspot {
     pub id: String,
     pub action: String,
-    base: String,
+    pub base: String,
     shape: String,
     priority: u8,
     x: f64,
@@ -129,6 +129,11 @@ impl Info {
                 return Err(format!("hotspots[{i}].id 重复或无效"));
             }
             spot.check(self).map_err(|e| format!("hotspots[{i}].{e}"))?;
+        }
+        if let Some(bindings) = &self.interactions {
+            bindings
+                .validate(self)
+                .map_err(|e| format!("interactions.{e}"))?;
         }
         Ok(())
     }

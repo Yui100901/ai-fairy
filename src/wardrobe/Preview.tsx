@@ -37,6 +37,7 @@ export interface Pack extends PublicModules, ModelSource {
   warnings: string[]
   regions: Region[]
   hotspots?: Plan['hotspots']
+  interactions?: import('../appearance/partBindings').Interactions
   layers?: Plan['layers']
   kinds: Candidate['kind'][]
   hasAudio: boolean

@@ -1,5 +1,4 @@
-//! v3 adds exactly two optional JSON modules. Keep the v2 reader strict by
-//! extracting just these fields, then passing the original modules through it.
+//! v3 adds two optional JSON modules and local appearance interactions.
 use super::{metadata, v2, PackSpec};
 use crate::packs::bindings::ActionPack;
 use serde_json::Value;
@@ -36,7 +35,7 @@ pub(super) fn load(root: &Path, mut data: Value, pack: &mut PackSpec) -> Result<
         }
     }
     data["schemaVersion"] = 2.into();
-    v2::load(root, data, pack)?;
+    v2::load_modules(root, data, pack, true)?;
     if custom.library.is_some() || !custom.bindings.is_empty() {
         pack.action_pack = Some(custom);
     }

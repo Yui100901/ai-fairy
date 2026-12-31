@@ -189,6 +189,9 @@ impl Writer<'_> {
         if !info.hotspots.is_empty() {
             appearance["hotspots"] = json!(info.hotspots);
         }
+        if let Some(interactions) = &info.interactions {
+            appearance["interactions"] = json!(interactions);
+        }
         if !info.regions.is_empty() {
             appearance["regions"] = json!(info.regions);
         }

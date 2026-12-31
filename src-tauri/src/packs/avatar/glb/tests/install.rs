@@ -8,6 +8,62 @@ use serde_json::{json, Value};
 use std::fs;
 use tempfile::tempdir;
 
+#[test]
+fn v3_part_volumes_only_resolve_against_the_selected_scene() {
+    let home = tempdir().unwrap();
+    let src = tempdir().unwrap();
+    let root = src.path();
+    let (_, mut look) = write_mixed(root);
+    let (mut doc, mut bin) = triangle();
+    doc["nodes"][0]["name"] = json!("邮袋");
+    doc["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"other"}));
+    add_motion(&mut doc, &mut bin);
+    fs::write(root.join("art/figure.glb"), encode(&doc.to_string(), &bin)).unwrap();
+    fs::write(root.join("manifest.json"),json!({"format":"ai-fairy","schemaVersion":3,"name":"Mixed","appearance":"art/appearance.json"}).to_string()).unwrap();
+    let path = root.join("art/appearance.json");
+    let store = Packs::new(home.path().into());
+    let zone = json!({"id":"pouch","partId":"bag","base":"body","priority":3,
+        "accepts":["grip","touch"],"target":"node:邮袋"});
+    let volume =
+        json!({"shape":"capsule","size":[0.1,0.2,0.1],"rotation":[0,30,0],"offset":[0,0.4,0]});
+    for key in ["node:邮袋", "index:0", "root"] {
+        let mut z = zone.clone();
+        z["target"] = json!(key);
+        if key == "root" {
+            z["volume"] = volume.clone();
+        }
+        look["interactions"] = json!({"spatial":[z]});
+        fs::write(&path, look.to_string()).unwrap();
+        let preview = store.stage(root, Kind::Folder).unwrap();
+        assert_eq!(json!(preview)["interactions"]["spatial"][0]["target"], key);
+        store.finish(&preview.info.pack_id, false).unwrap();
+    }
+    let mut modified = zone.clone();
+    modified["volume"] = volume;
+    modified["volume"]["size"][1] = json!(0);
+    for key in [
+        "root",
+        "index:1",
+        "index:00",
+        "node:other",
+        "bone:head",
+        "node:邮袋",
+    ] {
+        let mut z = if key == "node:邮袋" {
+            modified.clone()
+        } else {
+            zone.clone()
+        };
+        z["target"] = json!(key);
+        look["interactions"] = json!({"spatial":[z]});
+        fs::write(&path, look.to_string()).unwrap();
+        assert!(store.stage(root, Kind::Folder).is_err(), "{key}");
+    }
+}
+
 impl Packs {
     pub(in crate::packs) fn fixture_action_model(&self) -> String {
         let source = tempdir().unwrap();
