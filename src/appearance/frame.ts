@@ -1,6 +1,6 @@
 import { frameSample } from './diagnostics'
 import type { Contact } from './atomic'
-import type { Region } from './pack'
+import type { Hotspot, Region, Rig } from './pack'
 
 export const hitThreshold = 24
 
@@ -10,7 +10,10 @@ export interface RenderFrame {
   // Temporary video posters do not count as playback.
   placeholder?: boolean
   fallback?: string
-  interaction?: { request: string; selected: string; media: string; reason?: string; markers?: readonly Contact[] }
+  flat?: { layers?: Rig }
+  localAt?(u: number, v: number): { x: number; y: number }
+  hotspotAt?(u: number, v: number): Hotspot | undefined
+  interaction?: { final?: boolean; request: string; selected: string; media: string; reason?: string; markers?: readonly Contact[] }
   project?(node: string): { x: number; y: number } | undefined
   aspect: number
   rect: { x: number; y: number; width: number; height: number }

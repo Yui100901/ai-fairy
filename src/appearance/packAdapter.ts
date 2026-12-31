@@ -5,7 +5,7 @@ import { exactDuet } from './duetCatalog'
 import { animationClock, loading, released } from './diagnostics'
 import { displayOrder } from './model3d'
 import { playModel } from './modelPlayer'
-import { decode, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
+import { decode, hotspotAt, validHotspots, validLayers, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
 import { paintFrame, type Adapter, type ModelUpdate, type Player, type RenderContext } from './renderer'
 import { playStrips } from './strips'
 import { playSound, playVideo } from './video'
@@ -36,16 +36,35 @@ interface Still {
 function painter(ctx: RenderContext, plan: Plan) {
   const { canvas, size, dpr } = ctx
   const edge = Math.max(1, Math.round(size * dpr))
-  return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: Still) => {
+  const layers = validLayers(plan.layers) ? plan.layers : undefined
+  const zones = validHotspots(plan.hotspots) ? plan.hotspots : []
+  // Legacy model fallback plans have no action identity. They can paint
+  // the original flat media but may not claim a pose-specific hit.
+  const action = !plan.resolvedAction ? undefined : plan.resolvedAction.includes(':') ? plan.resolvedAction :
+    plan.resolvedAction.startsWith('duet-') ? plan.resolvedAction.replace('-', ':') : 'core:' + plan.resolvedAction
+  return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: Still, absolute = frame) => {
     ctx.publish(() => {
       const output = paintFrame(canvas, edge, bitmap, frames, frame, plan.regions)
+      output.flat = { layers }
       const request = plan.requestedAction
       const selected = ctx.selection.selected
+      // Posters, returned idle and alternate poses must not inherit a requested prop.
+      const original = !!selected && !fallback?.selected && !fallback?.placeholder && !fallback?.reason &&
+        selected.kind !== 'video' && (!fallback || selected.kind === 'still' || selected.frameCount === 1)
+      if (original && action && zones.length && !plan.reason && (request ? request === action :
+        ctx.duet ? ctx.duet === plan.resolvedAction : ctx.action === plan.resolvedAction)) {
+        const rect = output.rect
+        output.hotspotAt = (u, v) => hotspotAt(zones, (u - rect.x) / rect.width, (v - rect.y) / rect.height, action, absolute)
+      }
       const still = fallback?.media || (selected && singleFrameStrip(selected) ? '静态图' : undefined)
       if (request?.startsWith('interaction:')) {
         const media = still || (selected?.kind === 'video' ? '视频' : '精灵图')
         output.interaction = { request, selected: fallback?.selected ?? plan.resolvedAction, media,
           reason: fallback?.reason ?? plan.reason }
+        if (original && selected && absolute === (selected.cut?.lastFrame ?? selected.frameCount - 1))
+          output.interaction.final = true
+        else if (request.startsWith('interaction:sleep-') && original && selected?.kind === 'strip')
+          output.interaction.final = false
         if (!fallback && selected?.cut?.markers.length) output.interaction.markers = selected.cut.markers
       }
       const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction.replace(':', '-'))
@@ -179,8 +198,8 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
         },
       })
     } else if (asset.kind === 'strip' && asset.frameCount > 1 && (!ctx.reduced || ctx.selection.time?.paused)) {
-      stopMotion = playStrips(packId, asset, (bitmap, frames, frame) => {
-        paint(bitmap, frames, frame)
+      stopMotion = playStrips(packId, asset, (bitmap, frames, frame, absolute) => {
+        paint(bitmap, frames, frame, false, undefined, absolute)
         displayed = '2d'
         beginAudio()
       }, () => void fallback('精灵图分片不可用。'), ctx.track, finished, ctx.selection.time)

@@ -164,6 +164,14 @@ impl Packs {
             }
             let mut keep: BTreeSet<_> = i.actions.values().flatten().copied().collect();
             keep.extend(program.retain_bindings(i)?);
+            // A solo bundle can discard multiplayer actions and their grips.
+            let mut spots = std::mem::take(&mut i.hotspots);
+            spots.retain(|spot| spot.check(i).is_ok());
+            i.hotspots = spots;
+            if let Some(rig) = &mut i.layers {
+                rig.retain_grips(&i.hotspots.iter().map(|s| s.id.clone()).collect());
+                keep.extend(rig.keys().copied());
+            }
             i.assets.retain(|id, _| keep.contains(id));
             if !options.audio {
                 for asset in i.assets.values_mut() {

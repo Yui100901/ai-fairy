@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useReducer, useRef, useState, type RefObj
 import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
 import type { DemoTime } from '../appearance/demoTime'
 import { Fairy } from '../appearance/Fairy'
+import type { LiftInput } from '../appearance/pack'
 import type { Gaze, Pose } from '../appearance/actions'
 import { painted } from '../appearance/frameMeter'
 import type { Visual } from '../profiles/model'
@@ -10,6 +11,7 @@ interface Frame {
   size: number
   pose: Pose
   gaze?: Gaze
+  lift?: LiftInput
   action: string
   // Different per-member visual states cannot share a player.
   expression?: string
@@ -94,7 +96,7 @@ function Source({ visual, frame, slot, report }: {
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
     revision={revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
-    pose={pose} gaze={frame.gaze} action={action} still={frame.still} demoRoll={frame.demoRoll} demoTime={frame.demoTime}
+    pose={pose} gaze={frame.gaze} lift={frame.lift} action={action} still={frame.still} demoRoll={frame.demoRoll} demoTime={frame.demoTime}
     onPaint={painted} onInvalidate={slot.reset} />
 }
 

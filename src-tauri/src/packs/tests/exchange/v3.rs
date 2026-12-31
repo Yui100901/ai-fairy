@@ -417,3 +417,137 @@ fn studio_example_preserves_both_edge_images_and_head_zone_after_manifest_reimpo
     assert_eq!(edge(&receiver, &copy.pack_id, "left"), left);
     assert_eq!(edge(&receiver, &copy.pack_id, "right"), right);
 }
+
+fn hinged(root: &Path) -> Value {
+    custom(root);
+    let dir = root.join("媒体");
+    let mut look = read(&dir, "look.json");
+    look["hotspots"] = json!([
+        {"id":"bag","action":"core:idle","shape":"ellipse","x":0.25,"y":0.1,"width":0.2,"height":0.4,"priority":3,"accepts":["touch","grip"],"base":"body"},
+        {"id":"star","action":"picnic:bite","shape":"rect","x":0.5,"y":0.2,"width":0.2,"height":0.3,"priority":5,"accepts":["prop"],"base":"body","firstFrame":1,"lastFrame":20}
+    ]);
+    let mut parts = Vec::new();
+    for (index, id) in ["body", "arm", "bag", "tail", "face"].iter().enumerate() {
+        let file = format!("{id}.png");
+        let mut bitmap = RgbaImage::new(768, 192);
+        for x in 100..150 {
+            for y in 32..96 {
+                bitmap.put_pixel(x, y, Rgba([index as u8, 120, 32, 255]));
+            }
+        }
+        bitmap.save(dir.join(&file)).unwrap();
+        look["assets"][id] = json!({"type":"image","src":file});
+        let mut part = json!({"id":id,"asset":id,"z":5-index,"visible":true,"limit":15,
+            "pivot":{"x":0.2,"y":0.3},"joint":{"x":0.2,"y":0.3}});
+        if index != 0 {
+            part["parent"] = json!(if *id == "bag" { "arm" } else { "body" });
+        }
+        if *id == "bag" {
+            part["grips"] = json!(["bag"]);
+        }
+        if *id == "face" {
+            part["expressions"] = json!({"shake":"a","long":"again"});
+        }
+        parts.push(part);
+    }
+    look["assets"]["again"] = json!({"type":"image","src":"face.png"});
+    look["layers"] = json!({"version":1,"width":768,"height":192,"actions":["lift","shake","long","release"],
+        "fallback":"core:idle","rootGrip":{"x":0.5,"y":0.3},"foot":{"x":0.5,"y":1},"parts":parts});
+    write(&dir, "look.json", &look);
+    look
+}
+
+#[test]
+fn hinged_stills_and_pose_hotspots_survive_install_export_and_reimport() {
+    let src = tempdir().unwrap();
+    let look = hinged(src.path());
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(src.path(), Kind::Folder).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    drop(src);
+    let reopened = Packs::new(home.path().into());
+    let data = serde_json::to_value(
+        reopened
+            .atomic_plan(&id, "picnic:bite", false, None, None)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(data["hotspots"], look["hotspots"]);
+    assert_eq!(data["layers"]["parts"][2]["parent"], "arm");
+    assert_eq!(
+        data["layers"]["parts"][4]["expressions"]["long"],
+        data["layers"]["parts"][4]["asset"]
+    );
+    assert!(
+        serde_json::to_value(reopened.plan(&id, "touched", false).unwrap())
+            .unwrap()
+            .get("hotspots")
+            .is_none()
+    );
+    let info = reopened.installed(&id).unwrap();
+    assert_eq!(info.assets.len(), 7);
+    assert!(info.validate(&id).is_ok());
+    let parent = tempdir().unwrap();
+    let output = parent
+        .path()
+        .join(reopened.export(&id, parent.path()).unwrap());
+    let exported = read(&output, "appearance.json");
+    assert_eq!(exported["hotspots"], look["hotspots"]);
+    assert_eq!(
+        exported["layers"]["parts"][1]["pivot"],
+        look["layers"]["parts"][1]["pivot"]
+    );
+    let other = tempdir().unwrap();
+    let receiver = Packs::new(other.path().into());
+    let loaded = receiver
+        .stage(&output.join("manifest.json"), Kind::Native)
+        .unwrap();
+    assert_eq!(loaded.info.assets.len(), 7);
+    assert_eq!(loaded.info.hotspots.len(), 2);
+    assert!(loaded.info.layers.is_some());
+}
+
+#[test]
+fn reject_invalid_grips_ranges_and_bones_before_replacing_an_installation() {
+    let src = tempdir().unwrap();
+    let look = hinged(src.path());
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(src.path(), Kind::Folder).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    for (path, value) in [
+        ("/hotspots/0/id", json!("star")),
+        ("/hotspots/0/width", json!(0)),
+        ("/hotspots/0/action", json!("core:happy")),
+        ("/hotspots/0/x", json!(0.9)),
+        ("/hotspots/1/firstFrame", Value::Null),
+        ("/hotspots/1/lastFrame", json!(24)),
+        ("/hotspots", json!(vec![look["hotspots"][0].clone(); 65])),
+        ("/layers/version", json!(2)),
+        ("/layers/width", json!(2049)),
+        ("/layers/parts/1/parent", json!("missing")),
+        ("/layers/parts/1/parent", json!("bag")),
+        ("/layers/parts/2/grips", json!(["star"])),
+        ("/layers/parts/1/id", json!("bag")),
+        ("/layers/parts/3/limit", json!(61)),
+        ("/layers/parts/1/joint/y", json!(-0.1)),
+        ("/layers/parts/1/asset", json!("../face.png")),
+        ("/layers/parts/1/asset", json!("cookie")),
+        ("/layers/parts/4/expressions/long", json!("missing")),
+        (
+            "/layers/parts",
+            json!(vec![look["layers"]["parts"][0].clone(); 17]),
+        ),
+    ] {
+        let mut invalid = look.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        write(&src.path().join("媒体"), "look.json", &invalid);
+        let error = store.stage(src.path(), Kind::Folder).err().expect(path);
+        assert!(
+            error.contains(path.split('/').nth(1).unwrap()),
+            "{path} · {error}"
+        );
+    }
+    assert!(store.installed(&id).is_ok());
+}

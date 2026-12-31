@@ -186,6 +186,9 @@ impl Writer<'_> {
                 appearance["preferred"] = json!(preferred);
             }
         }
+        if !info.hotspots.is_empty() {
+            appearance["hotspots"] = json!(info.hotspots);
+        }
         if !info.regions.is_empty() {
             appearance["regions"] = json!(info.regions);
         }
@@ -210,6 +213,9 @@ impl Writer<'_> {
                     names.entry(*id).or_insert(key);
                 }
             }
+        }
+        if let Some(rig) = &info.layers {
+            appearance["layers"] = json!(rig.map(|id| names.get(id).copied())?);
         }
         for (action, pool) in &info.actions {
             appearance["actions"][action] =

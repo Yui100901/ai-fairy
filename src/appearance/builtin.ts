@@ -14,6 +14,7 @@ export const builtinAdapter: Adapter = {
     const pixels = Math.max(1, Math.round(size * dpr))
     if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels
     const frame = canvasFrame(canvas, context)
+    frame.flat = {}
     const started = performance.now()
     let timer: number | undefined
     const paint = () => {

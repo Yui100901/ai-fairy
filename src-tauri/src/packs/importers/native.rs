@@ -147,6 +147,14 @@ pub(super) fn appearance(
     pack: &mut PackSpec,
 ) -> Result<u64, String> {
     pack.regions = regions(data).map_err(|e| format!("regions · {e}"))?;
+    if let Some(rig) = data.get_mut("layers") {
+        pack.layers =
+            Some(serde_json::from_value(rig.take()).map_err(|_| "layers · 分层字段格式无效")?);
+    }
+    if let Some(spots) = data.get_mut("hotspots") {
+        pack.hotspots =
+            serde_json::from_value(spots.take()).map_err(|_| "hotspots · 热区字段格式无效")?;
+    }
     let mut media = Media::new(root);
     if let Some(poster) = data.get("poster") {
         pack.poster = Some(

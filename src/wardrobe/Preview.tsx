@@ -35,6 +35,8 @@ export interface Pack extends PublicModules, ModelSource {
   counts: Record<string, number>
   warnings: string[]
   regions: Region[]
+  hotspots?: Plan['hotspots']
+  layers?: Plan['layers']
   kinds: Candidate['kind'][]
   hasAudio: boolean
   hasPoster: boolean

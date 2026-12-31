@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react'
 import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
-import { inside } from './gesture'
+import { canvasInverse, inside } from './gesture'
 import { getFrame, hitThreshold, observeFrameGeometry } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
@@ -27,19 +27,21 @@ function merge(row: number[], left: number, right: number) {
 }
 
 function addCanvas(mask: number[][], width: number, height: number, canvas: Box,
-  image?: Pixels, frame?: RenderFrame, peek?: ReturnType<typeof peekMask>) {
+  image?: Pixels, frame?: RenderFrame, peek?: ReturnType<typeof peekMask>, inverse?: ReturnType<typeof canvasInverse>) {
   if (!canvas.width || !canvas.height) return
   const rect = frame?.rect
   const right = Math.min(width, Math.ceil(canvas.left + canvas.width))
   const bottom = Math.min(height, Math.ceil(canvas.top + canvas.height))
   for (let y = Math.max(0, Math.floor(canvas.top)); y < bottom; y++) {
-    const v = (y + 0.5 - canvas.top) / canvas.height
-    if (v < 0 || v >= 1) continue
-    const row = image ? Math.floor(v * image.height) * image.width : 0
+    const hy = (y + 0.5 - canvas.top) / canvas.height
+    if (hy < 0 || hy >= 1) continue
     let start = -1
     for (let x = Math.max(0, Math.floor(canvas.left)); x < right; x++) {
-      const u = (x + 0.5 - canvas.left) / canvas.width
-      const hit = u >= 0 && u < 1 && (!rect || inside(rect, u, v)) &&
+      const hx = (x + 0.5 - canvas.left) / canvas.width
+      const u = inverse ? .5 + inverse.a * (hx - .5) + inverse.c * (hy - .5) : hx
+      const v = inverse ? .5 + inverse.b * (hx - .5) + inverse.d * (hy - .5) : hy
+      const row = image ? Math.floor(v * image.height) * image.width : 0
+      const hit = u >= 0 && u < 1 && v >= 0 && v < 1 && (!rect || inside(rect, u, v)) &&
         (!peek?.clip || !belowShoulder(peek.clip, u, v)) &&
         (image ? image.data[(row + Math.floor(u * image.width)) * 4 + 3]! : frame!.alphaAt(u, v)) >= hitThreshold
       if (hit && start < 0) start = x
@@ -71,7 +73,7 @@ export function readMask(element: HTMLElement) {
     // backends may choose to supply just the normalized hit function.
     const pixels = cache.get(frame) ?? frame.mask?.()
     if (pixels) cache.set(frame, pixels)
-    addCanvas(mask, width, height, box, pixels, frame, peekMask(canvas))
+    addCanvas(mask, width, height, box, pixels, frame, peekMask(canvas), canvasInverse(canvas))
   }
   return mask
 }

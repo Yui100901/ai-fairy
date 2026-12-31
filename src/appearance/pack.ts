@@ -2,6 +2,20 @@ import type { Cut } from './atomic'
 import type { ModelSource } from './model3d'
 import { invoke } from '@tauri-apps/api/core'
 
+import type { Rig } from './layers'
+export { validLayers, type Rig } from './layers'
+import type { Hotspot } from './hotspots'
+export { hotspotAt, validHotspots, type Hotspot } from './hotspots'
+
+export interface LiftInput {
+  round: number
+  phase: 'lift' | 'swing' | 'shake' | 'long' | 'release'
+  grip: { x: number; y: number }
+  hotspot?: string
+  pressed?: Hotspot
+  tilt: number
+}
+
 export interface Region {
   id: 'head' | 'body'
   x: number
@@ -30,6 +44,8 @@ export interface Plan extends ModelSource {
   reason?: string
   resolvedAction: string
   regions: Region[]
+  hotspots?: Hotspot[]
+  layers?: Rig
   posterAvailable: boolean
   idleStillId: number | null
   candidates: Candidate[]

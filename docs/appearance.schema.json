@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Yui100901/ai-fairy/main/docs/appearance.schema.json",
-  "title": "AI Fairy v2 形象模块",
+  "title": "AI Fairy v2 / v3 形象模块",
   "description": "清单须为不超过 1 MiB 的 UTF-8 严格 JSON。导入器还会拒绝重复键、可执行内容、外链、符号链接和重解析点，校验文件类型、媒体内容与容量。源媒体合计最多 256 MiB。请在编辑器中关联此 Schema，清单本身不接受额外字段。",
   "type": "object",
   "additionalProperties": false,
@@ -44,6 +44,12 @@
       "$ref": "#/$defs/imagePath",
       "description": "整包静态兜底图。视频的专属兜底图优先。"
     },
+    "hotspots": {
+      "type": "array", "maxItems": 64,
+      "description": "实帧局部热区。ID 全局唯一。范围与所有对应动作候选在导入时校验。",
+      "items": { "$ref": "#/$defs/hotspot" }
+    },
+    "layers": { "$ref": "#/$defs/layers" },
     "regions": {
       "type": "array",
       "description": "热区坐标相对于画布。head 和 body 各限一项。导入器另校验 x + width 和 y + height 均不超过 1。省略时沿用默认交互区。",
@@ -101,6 +107,64 @@
     }
   },
   "$defs": {
+    "semanticId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "unit": { "type": "number", "minimum": 0, "maximum": 1 },
+    "point": {
+      "type": "object", "additionalProperties": false, "required": ["x", "y"],
+      "properties": { "x": { "$ref": "#/$defs/unit" }, "y": { "$ref": "#/$defs/unit" } }
+    },
+    "hotspot": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "action", "base", "shape", "x", "y", "width", "height", "priority", "accepts"],
+      "dependentRequired": { "firstFrame": ["lastFrame"], "lastFrame": ["firstFrame"] },
+      "properties": {
+        "id": { "$ref": "#/$defs/semanticId" },
+        "action": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$" },
+        "base": { "enum": ["head", "body"] },
+        "shape": { "enum": ["rect", "ellipse"] },
+        "x": { "$ref": "#/$defs/unit" }, "y": { "$ref": "#/$defs/unit" },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "accepts": {
+          "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+          "items": { "enum": ["touch", "prop", "grip"] }
+        },
+        "firstFrame": { "type": "integer", "minimum": 0, "maximum": 4095 },
+        "lastFrame": { "type": "integer", "minimum": 0, "maximum": 4095 }
+      }
+    },
+    "phase": { "enum": ["lift", "swing", "shake", "long", "release"] },
+    "layers": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "width", "height", "rootGrip", "foot", "actions", "fallback", "parts"],
+      "properties": {
+        "version": { "const": 1 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 2048 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 2048 },
+        "rootGrip": { "$ref": "#/$defs/point" }, "foot": { "$ref": "#/$defs/point" },
+        "actions": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/phase" } },
+        "fallback": { "const": "core:idle" },
+        "parts": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/part" } }
+      }
+    },
+    "part": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "asset", "pivot", "joint", "z", "visible", "limit"],
+      "properties": {
+        "id": { "$ref": "#/$defs/semanticId" }, "parent": { "$ref": "#/$defs/semanticId" },
+        "asset": { "$ref": "#/$defs/assetId" },
+        "pivot": { "$ref": "#/$defs/point" }, "joint": { "$ref": "#/$defs/point" },
+        "z": { "type": "integer", "minimum": -32768, "maximum": 32767 },
+        "visible": { "type": "boolean" },
+        "limit": { "type": "number", "minimum": 0, "maximum": 60 },
+        "grips": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "$ref": "#/$defs/semanticId" } },
+        "expressions": {
+          "type": "object", "maxProperties": 5,
+          "propertyNames": { "$ref": "#/$defs/phase" }, "additionalProperties": { "$ref": "#/$defs/assetId" }
+        }
+      }
+    },
     "assetId": {
       "type": "string",
       "minLength": 1,
