@@ -10,6 +10,7 @@ mod decision;
 mod effective;
 mod life;
 mod runner;
+pub(crate) use effective::matches_with;
 pub use effective::{apply_template, field, interpolate, matches, resolve, roll, suggest};
 pub use life::{initial, next_threshold_ms, project};
 pub use runner::trial_draw;

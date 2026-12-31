@@ -1,6 +1,6 @@
 //! Randomness is consumed only at discrete opportunities, never on a frame.
 //! The history is bounded by the sliding budget, not by number of IPC polls.
-use super::{Action, Affinity, Member, Mode, Opportunity, Reason, Temperament};
+use super::{Action, Affinity, Member, Mode, Motivation, Opportunity, Reason, Temperament};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy)]
@@ -54,6 +54,15 @@ pub struct Decision {
     pub reason: Reason,
     pub ids: [String; 2],
     pub action: Option<Action>,
+    pub inputs: Option<Inputs>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Inputs {
+    pub versions: [Option<u64>; 2],
+    pub invite: f64,
+    pub chance: f64,
+    pub candidates: Vec<(Action, f64, f64, u64)>,
 }
 
 struct Played {
@@ -71,6 +80,7 @@ impl Played {
 
 #[derive(Default)]
 pub(super) struct History {
+    pub(super) declined: Option<([String; 2], &'static str)>,
     played: VecDeque<Played>,
     refused: VecDeque<(u64, [String; 2])>,
 }
@@ -158,6 +168,7 @@ impl History {
         [a, b]: [&Member; 2],
         members: &'a [Member],
         relation: impl Fn(&str, &str) -> Affinity,
+        motivation: impl Fn(&str, &str) -> Option<Motivation>,
     ) -> Option<&'a Member> {
         if !b.initiate {
             return None;
@@ -184,6 +195,9 @@ impl History {
                     && !bond.avoiding
                     && self.eligible(now, limits, b, c, true)
                     && self.can_repeat(now, limits, b, c, Action::Paper)
+                    && motivation(&b.id, &c.id)
+                        .is_none_or(|m| m.invite > 0. && m.weight(Action::Paper) > 0.)
+                    && motivation(&c.id, &b.id).is_none_or(|m| m.weight(Action::Paper) > 0.)
             })
             .min_by(|l, r| {
                 b.body
@@ -194,23 +208,129 @@ impl History {
     }
 
     pub fn choose(
-        &self,
+        &mut self,
         now: u64,
         limits: Limits,
         opportunities: Vec<Opportunity<'_>>,
         relation: impl Fn(&str, &str) -> Affinity,
+        motivation: impl Fn(&str, &str) -> Option<Motivation>,
         random: &mut Random,
     ) -> Option<Decision> {
         let mut best = None;
-        for event in opportunities {
+        self.declined = None;
+        for mut event in opportunities {
             let (a, b) = (event.first, event.second);
             let bond = relation(&a.id, &b.id);
             if bond.paused || bond.avoiding || !self.eligible(now, limits, a, b, false) {
+                let reason = if bond.paused {
+                    "pair-paused"
+                } else if bond.avoiding {
+                    "avoiding"
+                } else {
+                    "cooldown"
+                };
+                self.declined
+                    .get_or_insert_with(|| ([a.id.clone(), b.id.clone()], reason));
                 continue;
             }
-            let mut options = choices(&event, bond);
+            let mut sides = [motivation(&a.id, &b.id), motivation(&b.id, &a.id)];
+            let mut inputs = None;
+            let mut options;
+            if sides.iter().all(Option::is_none) {
+                options = choices(&event, bond);
+            } else {
+                let direct =
+                    a.initiate && b.respond && sides[0].as_ref().is_none_or(|m| m.invite > 0.);
+                let reverse = event.reason != Reason::Touch
+                    && b.initiate
+                    && a.respond
+                    && sides[1].as_ref().is_none_or(|m| m.invite > 0.);
+                if !direct && !reverse {
+                    let reason = if !a.initiate && !b.initiate {
+                        "no-initiator"
+                    } else if !(a.initiate && b.respond
+                        || event.reason != Reason::Touch && b.initiate && a.respond)
+                    {
+                        "no-response"
+                    } else {
+                        "no-invite"
+                    };
+                    self.declined
+                        .get_or_insert_with(|| ([a.id.clone(), b.id.clone()], reason));
+                    continue;
+                }
+                let priority = |m: &Member| {
+                    (
+                        self.played.iter().filter(|p| p.ids[0] == m.id).count(),
+                        self.participants(&m.id),
+                        m.id.clone(),
+                    )
+                };
+                if !direct
+                    || (reverse && event.reason != Reason::Welcome && priority(b) < priority(a))
+                {
+                    std::mem::swap(&mut event.first, &mut event.second);
+                    std::mem::swap(&mut event.still_ms, &mut event.other_still_ms);
+                    sides.swap(0, 1);
+                }
+                let mut actors = [event.first.clone(), event.second.clone()];
+                // Bind a single direction before scoring. A refusal never
+                // triggers another draw with the roles exchanged.
+                actors[1].initiate = false;
+                for (actor, motivation) in actors.iter_mut().zip(&sides) {
+                    if let Some(m) = motivation {
+                        actor.temperament = if m.courage >= 70. && m.weight(Action::Counter) > 0. {
+                            Temperament::Brave
+                        } else if m.courage <= 30. {
+                            Temperament::Shy
+                        } else {
+                            Temperament::Calm
+                        };
+                    }
+                }
+                options = choices(
+                    &Opportunity {
+                        first: &actors[0],
+                        second: &actors[1],
+                        ..event
+                    },
+                    bond,
+                );
+                let invite = sides[0].as_ref().map_or(1., |m| m.invite);
+                let mut candidates = vec![];
+                options.retain_mut(|option| {
+                    if !self.can_repeat(now, limits, a, b, option.action) {
+                        return false;
+                    }
+                    let [offer, accept] = sides
+                        .each_ref()
+                        .map(|side| side.as_ref().map_or(1., |m| m.weight(option.action)));
+                    let joint = (offer * accept).sqrt();
+                    option.weight = if joint > 0. {
+                        (1000. * option.weight as f64 * joint)
+                            .round()
+                            .clamp(1., 1e12) as u64
+                    } else {
+                        0
+                    };
+                    candidates.push((option.action, offer, accept, option.weight));
+                    option.weight > 0
+                });
+                inputs = Some(Inputs {
+                    versions: sides.map(|m| m.map(|m| m.version)),
+                    invite,
+                    chance: chance(limits, event.reason, invite),
+                    candidates,
+                });
+            }
             options.retain(|choice| self.can_repeat(now, limits, a, b, choice.action));
             if options.is_empty() {
+                self.declined.get_or_insert_with(|| {
+                    (
+                        [event.first.id.clone(), event.second.id.clone()],
+                        "no-common-program",
+                    )
+                });
                 continue;
             }
             let rank = (
@@ -221,12 +341,13 @@ impl History {
             );
             if best
                 .as_ref()
-                .is_none_or(|(previous, _, _)| rank < *previous)
+                .is_none_or(|(previous, _, _, _)| rank < *previous)
             {
-                best = Some((rank, event, options));
+                best = Some((rank, event, options, inputs));
             }
         }
-        let (_, event, options) = best?;
+        let (_, event, options, inputs) = best?;
+        self.declined = None;
         let seed = random.0;
         let chance = if event.reason == Reason::Company {
             limits.company
@@ -235,7 +356,11 @@ impl History {
         };
         let mut ids = [event.first.id.clone(), event.second.id.clone()];
         let mut action = None;
-        if random.draw(100) < chance {
+        let joined = match &inputs {
+            None => random.draw(100) < chance,
+            Some(input) => random.draw(1_000_000) < (input.chance * 10_000.).round() as u64,
+        };
+        if joined {
             let mut ticket = random.draw(options.iter().map(|choice| choice.weight).sum());
             for choice in options {
                 if ticket < choice.weight {
@@ -251,9 +376,18 @@ impl History {
         Some(Decision {
             seed,
             reason: event.reason,
+            inputs,
             ids,
             action,
         })
+    }
+}
+
+fn chance(limits: Limits, reason: Reason, invite: f64) -> f64 {
+    if reason == Reason::Company {
+        limits.company as f64
+    } else {
+        (limits.approach as f64 * invite).clamp(0., 100.)
     }
 }
 
@@ -524,5 +658,144 @@ mod combinations {
         a.initiate = false;
         assert!(!pair(&a, &b).contains(&Action::Fly));
         assert!(!pair(&a, &b).contains(&Action::Carry));
+    }
+}
+
+#[cfg(test)]
+mod psychology_tests {
+    use super::*;
+    use crate::psychology::Snapshot;
+    use serde_json::json;
+    fn mot(invite: f64) -> Motivation {
+        let cfg = Snapshot {
+            enabled: true,
+            module: Some(json!({"behavior":{"invite":invite}})),
+            ..Default::default()
+        };
+        Motivation::new(&cfg, None, None, None, 0, Default::default())
+    }
+    #[test]
+    fn company_is_independent_and_approach_is_capped() {
+        let daily = Mode::Daily.limits().unwrap();
+        assert_eq!(chance(daily, Reason::Approach, 0.5), 30.);
+        assert_eq!(chance(daily, Reason::Approach, 1.35), 81.);
+        assert_eq!(
+            chance(Mode::Lively.limits().unwrap(), Reason::Approach, 1.5),
+            100.
+        );
+        assert_eq!(chance(daily, Reason::Company, 0.5), 22.);
+    }
+    #[test]
+    fn can_catch_when_initiation_is_zero_but_refusal_and_missing_permissions_win() {
+        let member = |id: &str| Member {
+            id: id.into(),
+            initiate: true,
+            respond: true,
+            scale: 1.,
+            ..Default::default()
+        };
+        let mut history = History::default();
+        let mut rng = Random(42);
+        let mut choose = |a: &Member, b: &Member, first: f64, second: f64| {
+            history.choose(
+                0,
+                Mode::Lively.limits().unwrap(),
+                vec![Opportunity {
+                    first: a,
+                    second: b,
+                    reason: Reason::Approach,
+                    gap: 0.,
+                    still_ms: 0,
+                    other_still_ms: 0,
+                }],
+                |_, _| Affinity::default(),
+                |owner, _| Some(mot(if owner == "a" { first } else { second })),
+                &mut rng,
+            )
+        };
+        let (mut a, b) = (member("a"), member("b"));
+        let d = choose(&a, &b, 0., 1.5).unwrap();
+        assert_eq!(d.ids, ["b", "a"]);
+        let rows = d.inputs.unwrap().candidates;
+        assert!(rows.iter().any(|row| row.0 == Action::Paper && row.3 > 0));
+        assert!(!rows.iter().any(|row| row.0.moves()));
+        assert!(choose(&a, &b, 0., 0.).is_none());
+        a.respond = false;
+        assert!(choose(&a, &b, 0., 1.).is_none());
+        let d = choose(&a, &b, 1., 1.).unwrap();
+        assert_eq!(d.ids, ["a", "b"]);
+    }
+    #[test]
+    fn refusal_consumes_no_draw_and_keeps_the_original_direction() {
+        let mut history = History::default();
+        let mut random = Random(15);
+        let a = Member {
+            id: "a".into(),
+            initiate: true,
+            ..Default::default()
+        };
+        let b = Member {
+            id: "b".into(),
+            respond: false,
+            ..Default::default()
+        };
+        let events = vec![Opportunity {
+            first: &a,
+            second: &b,
+            reason: Reason::Approach,
+            gap: 0.,
+            still_ms: 0,
+            other_still_ms: 0,
+        }];
+        let result = history.choose(
+            10,
+            Mode::Daily.limits().unwrap(),
+            events,
+            |_, _| Affinity::default(),
+            |_, _| Some(mot(1.)),
+            &mut random,
+        );
+        assert!(result.is_none());
+        assert_eq!(
+            history.declined,
+            Some((["a".into(), "b".into()], "no-response"))
+        );
+        assert_eq!(random.0, 15);
+    }
+
+    #[test]
+    fn directed_trust_and_explicit_zero_are_not_shared_with_the_other_role() {
+        let attitude = |trust| {
+            serde_json::from_value(json!({"version":1,"updatedAt":0,"halfLifeMs":90000,"lastEvent":"paper","trust":trust,"experiences":[]})).unwrap()
+        };
+        let cfg = Snapshot {
+            enabled: true,
+            module: Some(json!({})),
+            ..Default::default()
+        };
+        let score = |trust| {
+            Motivation::new(
+                &cfg,
+                None,
+                Some(&attitude(trust)),
+                None,
+                0,
+                Default::default(),
+            )
+            .weight(Action::Paper)
+        };
+        assert!(score(80.) > score(0.));
+        let cfg = Snapshot {
+            enabled: true,
+            module: Some(json!({
+                "expressions":[{"id":"only","variants":[{"sourceId":"builtin","actionId":"social:paper","weight":1}]}],
+                "intents":[{"on":"social.encounter","expression":"only","weight":10,"fixedWeight":0}]
+            })),
+            ..Default::default()
+        };
+        assert_eq!(
+            Motivation::new(&cfg, None, None, None, 0, Default::default()).weight(Action::Paper),
+            0.
+        );
     }
 }
