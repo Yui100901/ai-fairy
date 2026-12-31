@@ -1,9 +1,8 @@
 //! Only the house may edit recipes. A pet window can read the copy belonging
 //! to its registered original, never another pet or the author's preset shelf.
 use super::{changed, main_only, pet_id, Life, Profiles};
-use ai_fairy::psychology::state::resolve;
 use ai_fairy::psychology::{validate, Library, Preset, Problem, Snapshot};
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::{Manager, WebviewWindow};
 
 const STORAGE: &str = "心理配置存储不可用，原有互动设置不受影响";
@@ -20,20 +19,44 @@ fn require_pet(window: &WebviewWindow, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn snapshot(window: &WebviewWindow, id: &str) -> Result<Snapshot, String> {
+#[derive(serde::Serialize)]
+pub(crate) struct WindowSnapshot {
+    #[serde(flatten)]
+    profile: Snapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    development: Option<ai_fairy::bonds::GrowthView>,
+}
+
+fn with_progress(state: &super::State, id: &str, profile: Snapshot) -> WindowSnapshot {
+    let development = if state.config.memory {
+        state.book.as_ref().map(|b| b.development(id))
+    } else {
+        None
+    };
+    WindowSnapshot {
+        profile,
+        development,
+    }
+}
+
+fn snapshot(window: &WebviewWindow, id: &str) -> Result<WindowSnapshot, String> {
     let state = window.state::<Life>();
     let state = state.lock().unwrap();
-    Ok(state.psychology.as_ref().ok_or(STORAGE)?.read(id))
+    Ok(with_progress(
+        &state,
+        id,
+        state.psychology.as_ref().ok_or(STORAGE)?.read(id),
+    ))
 }
 
 #[tauri::command]
-pub(crate) fn read_psychology(window: WebviewWindow, id: String) -> Result<Snapshot, String> {
+pub(crate) fn read_psychology(window: WebviewWindow, id: String) -> Result<WindowSnapshot, String> {
     require_pet(&window, &id)?;
     snapshot(&window, &id)
 }
 
 #[tauri::command]
-pub(crate) fn my_psychology(window: WebviewWindow) -> Result<Snapshot, String> {
+pub(crate) fn my_psychology(window: WebviewWindow) -> Result<WindowSnapshot, String> {
     snapshot(&window, pet_id(&window)?.as_str())
 }
 
@@ -54,12 +77,13 @@ pub(crate) async fn save_psychology(
     enabled: bool,
     module: Option<Value>,
     local: Option<Value>,
-) -> Result<Snapshot, String> {
+) -> Result<WindowSnapshot, String> {
     main_only(&window)?;
     let _guard = crate::core::RECIPE_WRITES
         .try_lock()
         .map_err(|_| "正在更新配方或精灵名单，请稍后保存")?;
     require_pet(&window, &id)?;
+    reconcile(&window, &id).await?;
     let mut writer = window
         .state::<Life>()
         .lock()
@@ -75,19 +99,20 @@ pub(crate) async fn save_psychology(
     })
     .await
     .map_err(|_| STORAGE)??;
-    let result = {
+    {
         let state = window.state::<Life>();
         let mut state = state.lock().unwrap();
         let store = state.psychology.as_mut().ok_or(STORAGE)?;
-        let was_enabled = store.active(&id).is_some();
+        let old = store.read(&id);
         store.publish(writer, Some(&id))?;
-        if was_enabled || enabled {
+        if state.minds.configure(&id, &old, &result) {
             state.retire(window.app_handle(), &id);
         }
-        result
-    };
+    }
+    let clipped = reconcile(&window, &id).await;
     changed(window.app_handle());
-    Ok(result)
+    clipped.map_err(|_| "设置已保存，成长偏移暂时无法同步，请重新读取")?;
+    snapshot(&window, &id)
 }
 
 #[tauri::command]
@@ -131,6 +156,87 @@ pub(crate) async fn save_psychology_presets(
     Ok(result)
 }
 
+use super::single;
+use crate::core::PetId;
+use ai_fairy::psychology::state::{resolve, Activity, MindEvent};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{BTreeMap, VecDeque};
+use tauri::Emitter;
+
+#[derive(Default)]
+pub(super) struct Opening {
+    revision: u64,
+    catalog: u64,
+    visual: u64,
+    targets: Value,
+    seen: VecDeque<(String, u64)>,
+    pending: BTreeMap<String, Ticket>,
+}
+struct Ticket {
+    window: String,
+    until: u64,
+    actual: Option<Target>,
+}
+impl Ticket {
+    fn accepts(&self, window: &str, at: u64, stage: &str, actual: Option<&Target>) -> bool {
+        self.window == window
+            && at < self.until
+            && (stage == "cancelled" || self.actual.as_ref() == actual)
+    }
+}
+pub(super) type Openings = BTreeMap<String, Opening>;
+
+impl Opening {
+    fn check(&self, revision: u64, catalog: u64, visual: u64) -> Result<(), String> {
+        if (self.revision, self.catalog, self.visual) != (revision, catalog, visual) {
+            return Err("配置或动作目录已变化".into());
+        }
+        Ok(())
+    }
+    fn admit(&mut self, id: &str, at: u64) -> Result<(), String> {
+        self.seen.retain(|(_, end)| *end > at);
+        self.pending.retain(|_, ticket| ticket.until > at);
+        if !token(id)
+            || self.seen.iter().any(|(key, _)| key == id)
+            || self.seen.len() >= 512
+            || self.pending.len() >= 32
+        {
+            return Err("重复、失效或过量的输入".into());
+        }
+        self.seen
+            .push_back((id.to_owned(), at.saturating_add(60_000)));
+        Ok(())
+    }
+}
+fn token(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 80
+        && !key.contains("..")
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":._-/".contains(&b))
+}
+fn tracking(snapshot: &Snapshot) -> bool {
+    snapshot.enabled && snapshot.local["tracking"] == true
+}
+fn now(state: &super::State) -> u64 {
+    state.origin.elapsed().as_millis() as u64
+}
+
+fn effective(state: &super::State, id: &str, snapshot: &Snapshot) -> Value {
+    let offsets = if state.config.memory && snapshot.local["growth"] == "enabled" {
+        state
+            .book
+            .as_ref()
+            .map(|b| json!(b.development(id).offsets))
+            .unwrap_or_default()
+    } else {
+        Value::Null
+    };
+    resolve(snapshot, &offsets)
+}
+
 #[tauri::command]
 pub(crate) async fn preview_psychology(
     window: WebviewWindow,
@@ -170,4 +276,836 @@ pub(crate) async fn preview_psychology(
     Ok(
         json!({"traits":result["module"]["traits"],"settings":result["settings"],"rolled":result["rolled"]}),
     )
+}
+
+#[tauri::command]
+pub(crate) async fn open_psychology(
+    window: WebviewWindow,
+    id: String,
+    visual_revision: u64,
+) -> Result<Value, String> {
+    verify_opening(&window, &id, visual_revision)?;
+    let app = window.app_handle().clone();
+    let owner = id.clone();
+    // Profiles and the action shelf may require disk access on first use.
+    // Do not hold Life or monopolize the UI thread while warming the index.
+    let permit = opening_slot(&OPEN_LIMIT).await?;
+    verify_opening(&window, &id, visual_revision)?;
+    let index = tauri::async_runtime::spawn_blocking(move || single::load(&app, &owner))
+        .await
+        .map_err(|_| STORAGE)??;
+    drop(permit);
+    reconcile(&window, &id).await?;
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    verify_opening(&window, &id, visual_revision)?;
+    if visual_revision != index.visual
+        || !window
+            .state::<crate::packs::Packs>()
+            .current_catalog(index.revision)
+    {
+        return Err("形象或目录已变更".into());
+    }
+    let life = window.state::<Life>();
+    let mut host = life.lock().unwrap();
+    let snapshot = host.psychology.as_ref().ok_or(STORAGE)?.read(&id);
+    if let Some(reason) = snapshot.problem {
+        return Err(reason);
+    }
+    let at = now(&host);
+    let policy = effective(&host, &id, &snapshot);
+    let catalog = index.revision;
+    let revision = snapshot.revision;
+    let targets = single::catalog(&index);
+    if host
+        .openings
+        .get(&id)
+        .is_none_or(|o| o.check(revision, catalog, visual_revision).is_err())
+    {
+        host.minds.invalidate(&id);
+        host.single.retire(&id);
+        host.openings.insert(
+            id.clone(),
+            Opening {
+                revision,
+                catalog,
+                visual: visual_revision,
+                targets,
+                ..Default::default()
+            },
+        );
+    }
+    let idle_ms = host.single.install(&id, index, &policy, at);
+    let events: std::collections::BTreeSet<_> = ["intents", "appraisal"]
+        .into_iter()
+        .flat_map(|key| {
+            policy["module"][key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r["on"].as_str())
+        })
+        .collect();
+    Ok(
+        json!({"revision":revision,"enabled":snapshot.enabled,"catalogRevision":catalog,
+        "events":events,"idleMs":idle_ms,"idleRate":policy["module"]["behavior"]["idleRate"].as_f64().unwrap_or(1.),
+        "tracking":tracking(&snapshot)}),
+    )
+}
+static OPEN_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+
+// A catalogue refresh can wake the house and its windows together. Queue
+// before disk work, without holding Life, the recipe writer, or the UI gate.
+async fn opening_slot(
+    limit: &tokio::sync::Semaphore,
+) -> Result<tokio::sync::SemaphorePermit<'_>, String> {
+    limit
+        .acquire()
+        .await
+        .map_err(|_| "场景加载已关闭".to_string())
+}
+
+#[tauri::command]
+pub(crate) fn read_psychology_state(
+    window: WebviewWindow,
+    id: String,
+    before: Option<usize>,
+) -> Result<Value, String> {
+    require_pet(&window, &id)?;
+    let life = window.state::<Life>();
+    let host = life.lock().unwrap();
+    let snapshot = host.psychology.as_ref().ok_or(STORAGE)?.read(&id);
+    let at = now(&host);
+    let policy = effective(&host, &id, &snapshot);
+    let view = if snapshot.enabled {
+        host.minds.projected(
+            &id,
+            &policy["module"],
+            at,
+            snapshot.revision,
+            tracking(&snapshot),
+        )
+    } else {
+        host.minds.view(&id, at, snapshot.revision, false)
+    };
+    drop(host);
+    Ok(diagnostics(view, before))
+}
+
+fn diagnostics(mut view: ai_fairy::psychology::state::View, before: Option<usize>) -> Value {
+    let end = before.unwrap_or(view.traces.len()).min(view.traces.len());
+    let start = end.saturating_sub(20);
+    view.traces.truncate(end);
+    view.traces.drain(..start);
+    let mut result = json!(view);
+    if let Some(state) = result["state"].as_object_mut() {
+        state.insert("seen".into(), json!([]));
+        if let Some(recent) = state.get_mut("recent").and_then(Value::as_array_mut) {
+            for entry in recent.iter_mut().filter_map(Value::as_object_mut) {
+                for key in ["subject", "sessionId", "eventId", "rootId"] {
+                    entry.remove(key);
+                }
+            }
+        }
+    }
+    if start > 0 {
+        result["cursor"] = json!(start)
+    }
+    result
+}
+
+// The pet only reports an activity edge. Neither a clock nor a duration
+// comes from a window, and the command cannot start an action or pay a reward.
+#[tauri::command]
+pub(crate) fn psychology_activity(
+    window: WebviewWindow,
+    visual_revision: u64,
+    revision: u64,
+    activity: Activity,
+) -> Result<(), String> {
+    let pet = pet_id(&window)?;
+    let id = pet.as_str();
+    verify_opening(&window, id, visual_revision)?;
+    let life = window.state::<Life>();
+    let mut host = life.lock().unwrap();
+    verify_config(&host, id, revision)?;
+    let at = now(&host);
+    let mode = if host.config.prefs(id).paused || host.config.pause_until > super::unix() {
+        Activity::Offline
+    } else {
+        activity
+    };
+    host.minds.activity(id, at, mode);
+    Ok(())
+}
+
+fn verify_opening(window: &WebviewWindow, id: &str, visual_revision: u64) -> Result<(), String> {
+    let pet = if window.label() == super::MAIN {
+        PetId::parse(id)?
+    } else {
+        pet_id(window)?
+    };
+    if pet.as_str() != id
+        || !window
+            .state::<Profiles>()
+            .social_identity(pet)
+            .is_some_and(|(revision, _, _)| revision == visual_revision)
+    {
+        return Err("精灵窗口、原件或形象已变化".into());
+    }
+    Ok(())
+}
+
+fn verify_config(state: &super::State, id: &str, revision: u64) -> Result<bool, String> {
+    let config = state
+        .psychology
+        .as_ref()
+        .and_then(|s| s.active(id))
+        .filter(|s| s.revision == revision)
+        .ok_or("心理配置已停用或变化")?;
+    Ok(tracking(config))
+}
+
+fn permits(state: &super::State, id: &str, e: &MindEvent) -> bool {
+    let prefs = state.config.prefs(id);
+    if e.source != "social" && (e.role.is_some() || e.subject.is_some()) {
+        return false;
+    }
+    match e.kind.as_str() {
+        "touch.poke.confirmed" => prefs.touch_mood,
+        "touch.soothe.confirmed" => prefs.touch_mood || prefs.affection,
+        "attention.near" => prefs.gaze || prefs.flee,
+        "attention.drag" => prefs.escape,
+        "attention.typing" => prefs.typing,
+        k if k.starts_with("lift.") => prefs.lift_motion,
+        k if k.starts_with("social.") => state.signals.permits(now(state), id, e),
+        _ => true,
+    }
+}
+
+fn notify(window: &WebviewWindow) {
+    let _ = window
+        .app_handle()
+        .emit_to(super::MAIN, "psychology-state-changed", ());
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Fact {
+    session_id: Option<String>,
+    watch_id: Option<u64>,
+    body_occupied: Option<bool>,
+    scene: Option<String>,
+    member: Option<u8>,
+    awake: Option<String>,
+    stage: Option<String>,
+    mapped: Option<bool>,
+    hotspot: Option<String>,
+    specific: Option<bool>,
+    phase: Option<String>,
+    root_id: Option<String>,
+}
+impl Fact {
+    fn valid(&self) -> bool {
+        [
+            &self.session_id,
+            &self.awake,
+            &self.scene,
+            &self.stage,
+            &self.hotspot,
+            &self.phase,
+            &self.root_id,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|v| token(v))
+            && self.member.unwrap_or(0) <= 64
+            && self
+                .phase
+                .as_deref()
+                .is_none_or(|p| matches!(p, "instant" | "start" | "renew" | "end" | "cancel"))
+    }
+}
+
+fn signal(
+    host: &super::State,
+    snapshot: &Snapshot,
+    event: &mut MindEvent,
+    options: &mut Value,
+) -> Result<(), String> {
+    let id = &event.owner;
+    let row = host
+        .signals
+        .authorized(event.at, id, &event.event_id)
+        .ok_or("互动凭据已失效")?;
+    if row.kind != event.kind {
+        return Err("互动阶段不匹配".into());
+    }
+    event.subject.clone_from(&row.subject);
+    event.role = Some(row.role.into());
+    event.session_id.clone_from(&row.session_id);
+    event.root_id = Some(row.root_id.clone());
+    options["relationship"] = json!(row.relationship);
+    if let Some(other) = event.subject.as_deref() {
+        let unix = super::unix().saturating_mul(1000);
+        let attitude = host.direction(id, other, unix);
+        let memory = ai_fairy::social::memory::recall_before(
+            snapshot,
+            host.minds.current(id),
+            other,
+            attitude.as_ref(),
+            event.at,
+            unix,
+            Some(&row.root_id),
+        );
+        options["memory"] =
+            json!({"cooperation":memory.cooperation,"threat":memory.threat,"habit":row.habit});
+    }
+    // The social scheduler has already assigned the roles for this encounter.
+    options["blocked"] = json!("social-reservation");
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub(crate) async fn report_psychology_fact(
+    window: WebviewWindow,
+    id: String,
+    visual_revision: u64,
+    revision: u64,
+    catalog_revision: u64,
+    kind: String,
+    event_id: String,
+    detail: Fact,
+) -> Result<Value, String> {
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    verify_opening(&window, &id, visual_revision)?;
+    let main = window.label() == super::MAIN;
+    let scene = main
+        && matches!(
+            kind.as_str(),
+            "pet.idle" | "pet.summon" | "pet.play" | "pet.head" | "pet.land" | "pet.interaction"
+        );
+    let work = kind.starts_with("work.") || kind.starts_with("chat.");
+    let allowed = if main {
+        scene || work || kind == "pet.arrive"
+    } else {
+        kind.starts_with("social.")
+            || kind.starts_with("touch.")
+            || kind.starts_with("attention.")
+            || kind.starts_with("lift.")
+    };
+    if !allowed
+        || !detail.valid()
+        || (detail.awake.is_some() && kind != "pet.idle")
+        || !token(&kind)
+        || crate::follow::muted(window.app_handle())
+        || !window
+            .state::<crate::packs::Packs>()
+            .current_catalog(catalog_revision)
+    {
+        return Err("不可用的事件或执行窗口".into());
+    }
+    let (event_id, phase_pose) = if work {
+        if detail.session_id.is_some() || detail.root_id.is_some() || detail.phase.is_some() {
+            return Err("非法阶段覆盖".into());
+        }
+        crate::adapters::work::claim_phase(&window, &id, &kind, &event_id)?
+    } else {
+        (event_id, false)
+    };
+    let life = window.state::<Life>();
+    let mut host = life.lock().unwrap();
+    let at = now(&host);
+    let snapshot = host.psychology.as_ref().ok_or(STORAGE)?.read(&id);
+    let open = host.openings.get(&id).ok_or("场景未加载")?;
+    open.check(revision, catalog_revision, visual_revision)?;
+    let prefs = host.config.prefs(&id);
+    if snapshot.revision != revision || prefs.paused || host.config.pause_until > super::unix() {
+        return Err("本只配置已变化或暂停".into());
+    }
+    let mut event = MindEvent::new(&id, &kind, &event_id, at);
+    event.revision = Some(revision);
+    event.session_id = single::session(
+        &kind,
+        &event_id,
+        detail.session_id.as_deref(),
+        detail.watch_id,
+    )?;
+    if detail.root_id.is_some()
+        || detail.phase.is_some()
+        || (kind == "pet.land"
+            && event.session_id.is_some()
+            && (!prefs.lift_motion
+                || detail.member.unwrap_or(0) != 0
+                || !matches!(detail.stage.as_deref(), Some("land" | "dizzy"))))
+    {
+        return Err("不可覆盖事件阶段或握持轮次".into());
+    }
+    let mut options = json!({"tracking":tracking(&snapshot),"catalogRevision":catalog_revision,"visualRevision":visual_revision,"intensity":0});
+    if event.source == "social" {
+        signal(&host, &snapshot, &mut event, &mut options)?
+    }
+    if !permits(&host, &id, &event) {
+        return Err("此事件当前不可用".into());
+    }
+    if event.source == "social" && event.subject.is_none() && event.session_id.is_none() {
+        event.session_id = event.root_id.as_ref().map(|root| format!("social-{root}"));
+    }
+    let policy = effective(&host, &id, &snapshot);
+    let mut module = policy["module"].clone();
+    let detail = json!(detail);
+    let active = snapshot.enabled && kind != "pet.interaction";
+    let first = if active {
+        host.minds
+            .check_event(&event, &module, revision, at, &options)?
+    } else {
+        if event.phase != "instant" {
+            return Err("基础场景不支持租约".into());
+        }
+        true
+    };
+    let open = host.openings.get_mut(&id).ok_or(STORAGE)?;
+    if first {
+        open.admit(&event_id, at)?;
+    }
+    if work {
+        options["targets"] = Value::Array(
+            open.targets
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| {
+                    r["sourceId"] == "builtin"
+                        && r["actionId"]
+                            .as_str()
+                            .is_some_and(|s| s.starts_with("core:"))
+                })
+                .cloned()
+                .collect(),
+        );
+        if !phase_pose
+            || detail["bodyOccupied"] != false
+            || !matches!(kind.as_str(), "work.started" | "work.running")
+        {
+            options["blocked"] = json!("body-occupied");
+        }
+    } else if scene {
+        options["targets"] = open.targets.clone()
+    } else {
+        options["blocked"] = json!("feedback-only");
+    }
+    let handoff = host.single.stage(&event, &module)?;
+    let choose = if let Some((_, expressed)) = &handoff {
+        // Acknowledged release only. Recheck the normal scene gate and reserve
+        // this instant without drawing from a second pet.land pool.
+        let mut landing = detail.clone();
+        landing["mapped"] = json!(true);
+        host.single.prepare(&id, &kind, at, &landing, &mut module)?;
+        if *expressed {
+            options["blocked"] = json!("already-expressed");
+        }
+        true
+    } else {
+        scene && first && host.single.prepare(&id, &kind, at, &detail, &mut module)?
+    };
+    if scene && !choose {
+        options["blocked"] = json!("base-scene")
+    }
+    // Touch round selection and appraisal use the same pre-event snapshot.
+    let mut response = Value::Null;
+    if first && !main && event.source != "social" {
+        let mind = if active {
+            host.minds
+                .projected(&id, &module, at, revision, false)
+                .state
+                .map(|s| s.feedback())
+                .unwrap_or_default()
+        } else {
+            Value::Null
+        };
+        response = single::react(
+            &mut host.single,
+            &id,
+            &kind,
+            at,
+            &policy,
+            &mind,
+            &detail,
+            &snapshot,
+            &prefs,
+        );
+        if kind.starts_with("touch.") {
+            if response.is_null() {
+                return Err("本轮输入已失效".into());
+            }
+            if let Some(n) = response["touch"]["round"].as_u64() {
+                event.session_id = Some(format!("round-{n}"));
+                if let Some(intensity) = response["touch"]
+                    .as_object_mut()
+                    .and_then(|o| o.remove("intensity"))
+                {
+                    options["intensity"] = intensity;
+                }
+            } else if let Some(n) = detail["watchId"].as_u64() {
+                event.session_id = Some(format!("watch-{n}"));
+            }
+        }
+    }
+    let result = if let Some((original, _)) = handoff {
+        host.minds
+            .handoff(&original, &module, revision, at, &options)?
+    } else if active {
+        host.minds.report(&event, &module, revision, at, &options)?
+    } else {
+        Value::Null
+    };
+    if event.source == "social" {
+        host.signals.consume(&id, &event)
+    }
+    let decision = &result["decision"];
+    let mut plan = json!({"kind":kind,"revision":revision,"catalogRevision":catalog_revision,
+        "reason":decision["reason"].as_str().unwrap_or("inactive"),"version":result["version"].as_u64().unwrap_or(0)});
+    if let Some(chosen) = decision.get("chosen") {
+        let mut variant = chosen["variant"].clone();
+        if let Some(mind) = host.minds.current(&id) {
+            plan["voice"] = super::voice_preview::freeze(&variant, mind)
+        }
+        if let Some(obj) = variant.as_object_mut() {
+            obj.remove("voice");
+        }
+        plan["chosen"] =
+            json!({"intentId":chosen["intentId"],"target":chosen["target"],"variant":variant});
+        plan["decisionId"] = decision["decisionId"].clone();
+    }
+    if first && scene && (!choose || plan.get("chosen").is_some()) {
+        host.single.scene(&id, &kind, at, &detail, &mut plan);
+    } else if !response.is_null() {
+        plan["single"] = response;
+    }
+    if let Some(key) = plan["decisionId"].as_str() {
+        if work {
+            // Suggestions never earn completion credit.
+            host.minds.invalidate(&id);
+            plan.as_object_mut().unwrap().remove("decisionId");
+        } else {
+            host.openings.get_mut(&id).ok_or(STORAGE)?.pending.insert(
+                key.into(),
+                Ticket {
+                    window: window.label().into(),
+                    until: at + 3000,
+                    actual: plan["chosen"].get("target").map(|t| Target {
+                        source_id: t["sourceId"].as_str().unwrap_or_default().into(),
+                        action_id: t["actionId"].as_str().unwrap_or_default().into(),
+                    }),
+                },
+            );
+        }
+    }
+    drop(host);
+    if tracking(&snapshot) {
+        notify(&window)
+    }
+    Ok(plan)
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Target {
+    source_id: String,
+    action_id: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub(crate) async fn acknowledge_psychology(
+    window: WebviewWindow,
+    id: String,
+    visual_revision: u64,
+    revision: u64,
+    catalog_revision: u64,
+    decision_id: String,
+    stage: String,
+    actual: Option<Target>,
+) -> Result<bool, String> {
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    verify_opening(&window, &id, visual_revision)?;
+    if !matches!(stage.as_str(), "playing" | "completed" | "cancelled")
+        || (stage != "cancelled"
+            && (crate::follow::muted(window.app_handle())
+                || !window
+                    .state::<crate::packs::Packs>()
+                    .current_catalog(catalog_revision)))
+    {
+        return Ok(false);
+    }
+    let life = window.state::<Life>();
+    let mut host = life.lock().unwrap();
+    let at = now(&host);
+    let open = host.openings.get(&id).ok_or("场景未加载")?;
+    open.check(revision, catalog_revision, visual_revision)?;
+    if !open
+        .pending
+        .get(&decision_id)
+        .is_some_and(|ticket| ticket.accepts(window.label(), at, &stage, actual.as_ref()))
+    {
+        return Ok(false);
+    }
+    if stage != "cancelled"
+        && (host.config.prefs(&id).paused || host.config.pause_until > super::unix())
+    {
+        return Ok(false);
+    }
+    let snapshot = host.psychology.as_ref().ok_or(STORAGE)?.read(&id);
+    if snapshot.revision != revision {
+        return Ok(false);
+    }
+    if decision_id.starts_with("scene-") {
+        if !host.single.receipt(&id, &decision_id, &stage, at) {
+            return Ok(false);
+        }
+    } else {
+        if stage != "cancelled" && actual.is_none() {
+            return Ok(false);
+        }
+        let policy = effective(&host, &id, &snapshot);
+        let mut options = json!({"tracking":tracking(&snapshot),"catalogRevision":catalog_revision,"visualRevision":visual_revision});
+        if let Some(actual) = actual {
+            options["actual"] = json!(actual)
+        }
+        host.minds.ack(
+            &id,
+            &policy["module"],
+            revision,
+            at,
+            &decision_id,
+            &stage,
+            &options,
+        )?;
+        host.single.receipt(&id, &decision_id, &stage, at);
+    }
+    let open = host.openings.get_mut(&id).ok_or(STORAGE)?;
+    if stage == "playing" {
+        if let Some(ticket) = open.pending.get_mut(&decision_id) {
+            ticket.until = at + 63_000;
+        }
+    } else {
+        open.pending.remove(&decision_id);
+    }
+    drop(host);
+    if tracking(&snapshot) {
+        notify(&window)
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub(crate) fn clear_psychology_traces(window: WebviewWindow, id: String) -> Result<(), String> {
+    require_pet(&window, &id)?;
+    window
+        .state::<Life>()
+        .lock()
+        .unwrap()
+        .minds
+        .clear_traces(&id);
+    notify(&window);
+    Ok(())
+}
+
+// No object held by the coordinator enters the SQLite worker. A competing
+// settlement may change a revision while the worker runs. Retry clipping on
+// the latest data once, but never retry an explicit reset against a new row.
+async fn reconcile(window: &WebviewWindow, id: &str) -> Result<(), String> {
+    let life = window.state::<Life>();
+    for _ in 0..2 {
+        let job = {
+            let state = life.lock().unwrap();
+            let Some(book) = state.book.as_ref().filter(|_| state.config.memory) else {
+                return Ok(());
+            };
+            let current = state.psychology.as_ref().ok_or(STORAGE)?.read(id);
+            book.prepare_development(id, &current).map_err(|_| GROWTH)?
+        };
+        let Some(job) = job else { return Ok(()) };
+        let update = tauri::async_runtime::spawn_blocking(move || job.commit())
+            .await
+            .map_err(|_| GROWTH)?
+            .map_err(|_| GROWTH)?;
+        if life
+            .lock()
+            .unwrap()
+            .book
+            .as_mut()
+            .is_some_and(|b| b.publish_development(update))
+        {
+            return Ok(());
+        }
+    }
+    Err(GROWTH.into())
+}
+
+const GROWTH: &str = "成长记录已变化或暂不可用，请重新读取";
+
+#[tauri::command]
+pub(crate) async fn reset_psychology_growth(
+    window: WebviewWindow,
+    id: String,
+    expected_revision: u64,
+    growth_revision: u64,
+    scope: String,
+) -> Result<ai_fairy::bonds::GrowthView, String> {
+    main_only(&window)?;
+    let _guard = crate::core::RECIPE_WRITES.try_lock().map_err(|_| GROWTH)?;
+    require_pet(&window, &id)?;
+    let life = window.state::<Life>();
+    let job = {
+        let state = life.lock().unwrap();
+        if !state.config.memory
+            || state.psychology.as_ref().ok_or(STORAGE)?.read(&id).revision != expected_revision
+        {
+            return Err("本只配置或记忆权限已变化，请重新读取".into());
+        }
+        state
+            .book
+            .as_ref()
+            .ok_or(STORAGE)?
+            .prepare_reset(&id, growth_revision, &scope)
+            .map_err(|_| GROWTH)?
+    };
+    let update = tauri::async_runtime::spawn_blocking(move || job.commit())
+        .await
+        .map_err(|_| GROWTH)?
+        .map_err(|_| GROWTH)?;
+    let result = {
+        let mut state = life.lock().unwrap();
+        let book = state.book.as_mut().ok_or(STORAGE)?;
+        if !book.publish_development(update) {
+            return Err(GROWTH.into());
+        }
+        let view = book.development(&id);
+        if !state.config.memory {
+            return Err(GROWTH.into());
+        }
+        state.retire(window.app_handle(), &id);
+        view
+    };
+    changed(window.app_handle());
+    Ok(result)
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn catalogue_refresh_waits_for_capacity_and_releases_cancelled_waiters() {
+        let slots = tokio::sync::Semaphore::new(1);
+        let first = opening_slot(&slots).await.unwrap();
+        {
+            let queued = opening_slot(&slots);
+            tokio::pin!(queued);
+            tokio::select! {
+                biased;
+                _ = &mut queued => panic!("a busy index must not lose a subscription"),
+                _ = tokio::task::yield_now() => {}
+            }
+        }
+        let next = opening_slot(&slots);
+        tokio::pin!(next);
+        tokio::select! {
+            biased;
+            _ = &mut next => panic!("the original load still owns the slot"),
+            _ = tokio::task::yield_now() => {}
+        }
+        drop(first);
+        drop(next.await.unwrap());
+        assert_eq!(slots.available_permits(), 1);
+        slots.close();
+        assert!(opening_slot(&slots).await.is_err());
+    }
+
+    #[test]
+    fn facts_are_closed_and_openings_do_not_admit_cross_revision_replays() {
+        for key in [
+            "state",
+            "role",
+            "subject",
+            "owner",
+            "chance",
+            "weight",
+            "reward",
+            "seed",
+            "settings",
+            "catalogRevision",
+            "intensity",
+            "permissions",
+        ] {
+            assert!(serde_json::from_value::<Fact>(json!({(key): 1})).is_err());
+        }
+        let mut opening = Opening {
+            revision: 3,
+            catalog: 6,
+            visual: 9,
+            ..Default::default()
+        };
+        assert!(opening.check(3, 6, 9).is_ok());
+        for (r, c, v) in [(2, 6, 9), (3, 5, 9), (3, 6, 8)] {
+            assert!(opening.check(r, c, v).is_err())
+        }
+        assert!(opening.admit("gesture-1", 0).is_ok());
+        assert!(opening.admit("gesture-1", 1).is_err());
+        assert!(opening.admit("..", 2).is_err());
+        for n in 2..=512 {
+            opening.admit(&format!("gesture-{n}"), 3).unwrap()
+        }
+        assert!(opening.admit("full", 4).is_err());
+        assert!(opening.admit("new", 60004).is_ok());
+    }
+
+    #[test]
+    fn only_the_issuing_window_can_ack_the_approved_media_before_expiry() {
+        let target = |name: &str| Target {
+            source_id: "builtin".into(),
+            action_id: name.into(),
+        };
+        let ticket = Ticket {
+            window: "pet-1".into(),
+            until: 3000,
+            actual: Some(target("core:happy")),
+        };
+        assert!(ticket.accepts("pet-1", 2999, "playing", Some(&target("core:happy"))));
+        assert!(!ticket.accepts("pet-2", 2999, "playing", Some(&target("core:happy"))));
+        assert!(!ticket.accepts("pet-1", 3000, "playing", Some(&target("core:happy"))));
+        assert!(!ticket.accepts("pet-1", 2999, "playing", Some(&target("core:idle"))));
+        assert!(!ticket.accepts("pet-1", 2999, "completed", None));
+        assert!(ticket.accepts("pet-1", 2999, "cancelled", None));
+    }
+
+    #[test]
+    fn diagnostics_use_pages_and_remove_private_partner_ids() {
+        use ai_fairy::psychology::state::{initial, Host};
+        let policy = json!({"traits":{}});
+        let mut host = Host::simulation(initial("alpha", &policy, 1, 0), 7);
+        let mut event = MindEvent::new("alpha", "social.cooperation.completed", "e", 1);
+        event.subject = Some("private-buddy".into());
+        event.role = Some("initiator".into());
+        host.report(&event, &policy, 1, 1, &json!({"tracking":true}))
+            .unwrap();
+        for i in 2..32 {
+            let e = MindEvent::new("alpha", "pet.head", &format!("tap-{i}"), i);
+            host.report(&e, &policy, 1, i, &json!({"tracking":true}))
+                .unwrap();
+        }
+        let read = |before| diagnostics(host.projected("alpha", &policy, 32, 1, true), before);
+        let page = read(None);
+        assert_eq!(page["traces"].as_array().unwrap().len(), 20);
+        assert!(!page.to_string().contains("private-buddy"));
+        let previous = read(Some(page["cursor"].as_u64().unwrap() as usize));
+        assert_ne!(page["traces"], previous["traces"]);
+        for _ in 0..100 {
+            assert_eq!(page, read(None))
+        }
+    }
 }

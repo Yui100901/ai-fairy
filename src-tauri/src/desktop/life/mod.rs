@@ -8,6 +8,7 @@ mod rhythm;
 pub(crate) mod rules;
 pub(crate) mod runtime;
 mod settings;
+mod single;
 pub(crate) mod story;
 mod timing;
 pub(super) mod travel;
@@ -15,7 +16,7 @@ pub(crate) mod voice_preview;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
 use ai_fairy::{
-    bonds::{Book, Event, Keepsake},
+    bonds::{Attitude, Book, Event, Keepsake},
     social::{Engine, Member, Mode},
 };
 use serde::{Deserialize, Serialize};
@@ -43,7 +44,11 @@ struct State {
     config: Config,
     book: Option<Book>,
     psychology: Option<ai_fairy::psychology::Store>,
+    single: single::Single,
+    openings: psychology::Openings,
+    minds: ai_fairy::psychology::state::Host,
     engine: Engine,
+    signals: ai_fairy::social::signal::Signals,
     night: goodnight::Night,
     timings: timing::Timings,
     origin: Instant,
@@ -60,8 +65,26 @@ struct State {
 }
 type Life = Mutex<State>;
 impl State {
+    fn direction(&self, owner: &str, other: &str, now: i64) -> Option<Attitude> {
+        if !self.config.memory {
+            return None;
+        }
+        self.psychology.as_ref()?.active(owner)?;
+        let pair = self.book.as_ref()?.get(owner, other)?;
+        if pair.paused {
+            return None;
+        }
+        pair.direction(owner, other, now)
+    }
+
     fn clear(&mut self, app: &AppHandle) {
+        for id in self.openings.keys() {
+            self.minds.invalidate(id);
+        }
+        self.openings.clear();
+        self.single = Default::default();
         self.engine.clear();
+        self.signals = Default::default();
         self.night.clear();
         self.relay = None;
         if let Some(ticket) = self.moving.take() {
@@ -85,7 +108,11 @@ impl State {
                 relay.resolve(false);
             }
         }
+        self.minds.invalidate(id);
+        self.single.retire(id);
+        self.openings.remove(id);
         self.engine.cancel(id);
+        self.signals.revoke(id);
         self.night.retire(id);
         if let Some(member) = self.samples.remove(id) {
             motion::quota::remove(app, &member.label);
@@ -111,6 +138,10 @@ impl State {
         }
         config.revision += 1;
         config.write(&self.path)?;
+        if self.config.memory && !config.memory {
+            self.minds.clear_partners();
+            self.signals = Default::default();
+        }
         if self.config.global_change(&config) {
             self.clear(app);
         } else {
@@ -184,6 +215,10 @@ pub(super) fn setup(app: &AppHandle) {
         config,
         book,
         psychology,
+        single: Default::default(),
+        openings: Default::default(),
+        minds: Default::default(),
+        signals: Default::default(),
         origin: Instant::now(),
         engine: Engine::new(random()),
         night: goodnight::Night::default(),
@@ -218,6 +253,17 @@ pub(super) fn prune(app: &AppHandle) {
     {
         state.psychology = None;
     }
+    state.minds.retain(&ids);
+    state.signals.retain(&ids);
+    let removed: Vec<_> = state
+        .samples
+        .keys()
+        .filter(|id| !ids.contains(*id))
+        .cloned()
+        .collect();
+    for id in removed {
+        state.retire(app, &id);
+    }
     let mut next = state.config.clone();
     next.retain(&ids);
     if next.pets.len() != state.config.pets.len()
@@ -237,6 +283,10 @@ pub(super) fn remove(app: &AppHandle, label: &str) {
         .map(|m| m.id.clone())
     {
         state.retire(app, &id);
+        let now = state.origin.elapsed().as_millis() as u64;
+        state
+            .minds
+            .activity(&id, now, ai_fairy::psychology::state::Activity::Offline);
         state.evaded.remove(&id);
     }
 }

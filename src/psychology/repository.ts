@@ -1,8 +1,15 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { type Local, type PsychologyModule } from './config'
+import { type Local, type Trait, type Traits, type PsychologyModule } from './config'
 import { validateModule, validateLocal } from './validation'
 
+export interface GrowthView {
+  revision: number
+  offsets: Partial<Traits>
+  lastStep: Partial<Record<Trait, number>>
+  habitCount: number
+}
 export interface Snapshot {
+  development?: GrowthView
   revision: number
   enabled: boolean
   module: PsychologyModule | null
@@ -53,4 +60,11 @@ export async function saveShelf({presets,revision:expectedRevision,problem}:Shel
   if (shelf.revision!==expectedRevision) throw Error('预设库已更新，请重新读取')
   shelf={revision:expectedRevision+1,presets:structuredClone(presets)}
   return structuredClone(shelf)
+}
+
+export async function resetDevelopment(id: string, snapshot: Snapshot, scope: Trait | 'habits' | 'offsets'): Promise<GrowthView> {
+  if (!snapshot.development || !isTauri()) throw Error('本机成长记录不可用')
+  return invoke('reset_psychology_growth', {
+    id, expectedRevision: snapshot.revision, growthRevision: snapshot.development.revision, scope,
+  })
 }

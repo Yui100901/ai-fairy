@@ -104,6 +104,13 @@ impl Packs {
         }
     }
 
+    pub(crate) fn scene_lines(&self, id: &str) -> Result<serde_json::Value, String> {
+        Ok(self
+            .book(id)?
+            .map(|book| serde_json::json!(book.lines))
+            .unwrap_or_else(|| serde_json::json!([])))
+    }
+
     pub fn has_book(&self, id: &str) -> bool {
         self.book(id).ok().flatten().is_some_and(|book| {
             let dir = self.dir.join(id);
