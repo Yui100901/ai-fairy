@@ -461,3 +461,29 @@ it('uses the wearing pet’s duet binding and never reuses stale desktop cuts on
   expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_strip')).toHaveLength(1)
   expect(invoke.mock.calls.filter(([cmd, args]) => cmd === 'resolve_pack_action' && args.action === 'happy')).toHaveLength(2)
 })
+
+it('publishes the active edge strip grip and clears it on a static substitute', async () => {
+  const { view } = setup(6)
+  view.unmount()
+  const markers = [{ id: 'hand', atMs: 0, x: .25, y: .52 }]
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'resolve_pack_action') return {
+      requestedAction: args.action, resolvedAction: args.action, regions,
+      candidates: [{ kind: 'strip', assetId: 7, frameCount: 6, fps: 12, perStrip: 6,
+        cut: { firstFrame: 0, lastFrame: 5, mode: 'hold', markers } }],
+    }
+    if (cmd === 'read_pack_strip') return { png: btoa('part'), frames: 6 }
+    if (cmd === 'read_pack_still') return btoa('still')
+    throw Error(cmd)
+  })
+  const show = (still: boolean) => <Fairy purpose="desktop" target="desktop/1" packId="demo" instanceId="codex"
+    action="interaction:edge-peek-left" sourceId="builtin" pose="idle" appearance="codex" size={120} still={still} />
+  const ui = render(show(false))
+  await advance()
+  const current = () => getFrame(ui.container.querySelector('canvas')!)?.interaction
+  expect(current()?.markers).toEqual(markers)
+  ui.rerender(show(true))
+  await advance()
+  expect(current()?.media).toBe('静态图')
+  expect(current()?.markers).toBeUndefined()
+})

@@ -38,6 +38,7 @@ function painter(ctx: RenderContext, plan: Plan) {
           selected?.kind === 'strip' && (selected.cut?.lastFrame ?? selected.frameCount - 1) > (selected.cut?.firstFrame ?? 0)
             ? '精灵图' : '静态图')
         output.interaction = { request, selected: plan.resolvedAction, media, reason: plan.reason }
+        if (!fallback && selected?.cut?.markers.length) output.interaction.markers = selected.cut.markers
       }
       const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction.replace(':', '-'))
       return { ...output, placeholder, fallback: fallback || (substitute ? plan.resolvedAction : undefined) }

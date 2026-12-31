@@ -28,6 +28,10 @@
 .as-simulation.edge.right { border-right: 5px solid #317466; justify-content: flex-end; }
 .as-actor { flex: 0 1 196px; display: grid; justify-items: center; gap: 6px; text-align: center; }
 .as-picture { width: 128px; height: 128px; position: relative; }
+.as-actor [data-peek-demo] { overflow: hidden; }
+.as-actor [data-peek-demo="left"] { border-left: 2px solid #317466; }
+.as-actor [data-peek-demo="right"] { border-right: 2px solid #317466; }
+.as-actor [data-peek-demo] .as-picture { translate: var(--peek-offset, 0px) 0; }
 .as-picture::after { content: ''; position: absolute; bottom: 0; inset-inline: -10px; border-bottom: 1px dashed #3d6779; }
 .as-reticle { position: absolute; width: 1px; height: 1px; color: #b53729; pointer-events: none; }
 .as-reticle::before, .as-reticle::after {

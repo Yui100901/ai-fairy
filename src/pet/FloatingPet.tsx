@@ -174,11 +174,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live || !!line || (kind !== 'idle' && kind !== 'escape') || failed || error })
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
-  const mapped = !!packId && !host?.solo && !grouped && !life.paused && !life.reduced && !life.prefs?.fixed
+  const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
+  const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const edge = useEdgeStage(mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
-  usePeekOffset(root, !grouped && collapsed ? dock.peek : undefined, width, members[0]!)
-  const wave = !mapped && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
+  usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
+  const wave = !mapped && motionAllowed && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
   useRandomActivity(members.length, free, story.active || flying || dock.active || occupied || !!custom || menu || !!cue || !!live || !!line || life.reserved, activity.play)
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
@@ -268,7 +269,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const fail = useCallback(() => setError(true), [])
 
   const positions = members.map(m => [m.left, m.top, m.size].join(',')).join(';')
-  const mask = [positions, question?.key, collapsed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
+  const mask = [positions, question?.key, collapsed, motionAllowed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
   const play = useCallback((next: Activity, index?: number, member = index, physical = false) => {
