@@ -14,6 +14,8 @@ use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
 mod native;
 mod path;
+#[cfg(test)]
+mod placement;
 pub(crate) mod quota;
 pub(super) mod relay;
 pub(super) mod release;
