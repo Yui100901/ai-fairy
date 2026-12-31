@@ -45,6 +45,8 @@ export interface Plan extends ModelSource {
   resolvedAction: string
   regions: Region[]
   hotspots?: Hotspot[]
+  /** Native proof for the original idle picture during a settled edge peek only. */
+  peekTouch?: { assetId: number; petId: string; revision: number; zones: Record<string, string>; hotspots: Hotspot[] }
   layers?: Rig
   posterAvailable: boolean
   idleStillId: number | null

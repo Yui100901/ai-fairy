@@ -453,6 +453,14 @@ impl Packs {
                     .as_ref()
                     .and_then(|pack| pack.library.as_ref())
                     .is_some_and(|lib| lib.atoms.iter().any(|atom| atom.id == request));
+            let mut peek = pet_id.filter(|_| {
+                !main
+                    && source_id == Some("builtin")
+                    && matches!(
+                        request,
+                        "interaction:edge-peek-left" | "interaction:edge-peek-right"
+                    )
+            });
             let source_id = source_id.or(builtin.then_some("builtin"));
             let library = source_id.map(|id| shelf.library(id)).transpose()?;
             let source = source_id.unwrap_or_else(|| {
@@ -463,8 +471,17 @@ impl Packs {
                 }
             });
             let mut plan = info.atomic(request, library, |key| {
-                Ok(shelf.layers_for(Some(source), pet_id.unwrap_or_default(), pack_id, key))
+                let layers =
+                    shelf.layers_for(Some(source), pet_id.unwrap_or_default(), pack_id, key);
+                // A clear is an override too, even when the last choice is still idle.
+                if peek.is_some() && layers.iter().any(Option::is_some) {
+                    peek = None;
+                }
+                Ok(layers)
             })?;
+            if let Some(owner) = peek {
+                plan.prepare_peek(info, owner, request);
+            }
             plan.catalog_revision = Some(shelf.revision());
             Ok(plan)
         })

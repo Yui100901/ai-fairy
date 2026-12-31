@@ -372,7 +372,9 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (seated && mapped) return { size, pose: 'idle' as const, action: seat, sourceId: 'builtin',
       localPose: onStrip ? 'bar-seat' : undefined }
     if (leavingStrip && canLeave) return { size, pose: 'idle' as const, action: 'idle', localPose: 'bar-leave' }
-    if (edge) return { size, pose: collapsed ? 'idle' as const : 'happy' as const, ...edge, sourceId: 'builtin' }
+    if (edge) return { size, pose: collapsed ? 'idle' as const : 'happy' as const, ...edge, sourceId: 'builtin',
+      // A binding edit can change the held picture without a profile edit.
+      round: inputMap && edge.action.startsWith('interaction:edge-peek-') ? mind?.catalogRevision : edge.round }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     if (wave) return { size, pose: 'happy' as const, action: 'duet-wave' }
     const play = plays[index]!
@@ -630,7 +632,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     for (let i = index; i >= 0; i--) {
       const button = i === index ? event.currentTarget : root.current?.querySelector(`[data-member="${i}"]`)
       const canvas = button?.querySelector('canvas')
-      const point = canvas && memberHit(canvas, event.clientX, event.clientY, pet.id, i, visual.revision, inputMap, frames[i]?.action)
+      const point = canvas && memberHit(canvas, event.clientX, event.clientY, pet.id, i, visual.revision,
+        inputMap, frames[i]?.action, mind?.catalogRevision)
       if (point) return point
     }
     return null

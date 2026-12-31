@@ -148,6 +148,61 @@ fn bindings_are_separate_per_owner_source_appearance_and_layer() {
 }
 
 #[test]
+fn peek_touch_rejects_clears_and_rebindings_on_either_layer_of_the_chain() {
+    let home = tempfile::tempdir().unwrap();
+    let packs = Packs::new(home.path().into());
+    let file = home.path().join("ear.png");
+    crate::packs::tests::image(&file, 2, 10);
+    let id = packs
+        .stage(&file, crate::packs::Kind::Image)
+        .unwrap()
+        .info
+        .pack_id;
+    packs.finish(&id, true).unwrap();
+    let mark = from_value(json!({"packId":id, "hotspots":[{
+        "id":"ear","action":"core:idle","shape":"ellipse","priority":1,"base":"head",
+        "x":0.1,"y":0.1,"width":0.2,"height":0.2,"accepts":["touch"]}],
+        "interactions":{"zones":{"ear":"ear-left"}}}))
+    .unwrap();
+    packs.check_design(&mark).unwrap();
+    let left = "interaction:edge-peek-left";
+    let enabled = |owner| {
+        let mut plan = packs
+            .atomic_plan(&id, left, false, Some(owner), Some("builtin"))
+            .unwrap();
+        plan.bind_desktop(8, Some(&mark));
+        json!(plan).get("peekTouch").is_some()
+    };
+    for key in [left, "interaction:edge-peek", "core:idle"] {
+        for work in [false, true] {
+            let apply = |change| {
+                let mut shelf = packs.shelf().unwrap();
+                let patch = BindingPatch {
+                    pet_id: "codex".into(),
+                    appearance_id: id.clone(),
+                    source_id: "builtin".into(),
+                    action_id: key.into(),
+                    work,
+                    profile_revision: 0,
+                    catalog_revision: shelf.revision(),
+                    change,
+                };
+                shelf.patch_binding(&packs, patch).unwrap();
+            };
+            apply(BindingChange::Skip);
+            assert!(!enabled("codex"));
+            assert!(enabled("other"));
+            apply(BindingChange::Replace {
+                candidates: vec![from_value(json!({"asset":"a0","mode":"hold"})).unwrap()],
+            });
+            assert!(!enabled("codex"));
+            apply(BindingChange::Inherit);
+            assert!(enabled("codex"));
+        }
+    }
+}
+
+#[test]
 fn binding_replacement_checks_installed_media_and_keeps_stable_keys() {
     let home = tempfile::tempdir().unwrap();
     let packs = Packs::new(home.path().into());

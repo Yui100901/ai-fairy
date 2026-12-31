@@ -428,9 +428,9 @@ pub async fn resolve_pack_action(
         })()?;
         if !main {
             let profiles = window.state::<Profiles>();
-            if let Some(d) = profiles.current_design(owner.ok_or(BROKEN)?, &pack_id, None)? {
-                plan.use_design(&d);
-            }
+            let (revision, design) =
+                profiles.design_snapshot(owner.ok_or(BROKEN)?, &pack_id, None)?;
+            plan.bind_desktop(revision, design.as_ref());
         }
         Ok(plan)
     })
