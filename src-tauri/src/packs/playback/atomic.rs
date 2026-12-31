@@ -185,6 +185,7 @@ impl Info {
         } else {
             plan.requested_action = Some(request.into());
             plan.hotspots.clear();
+            plan.authored_surface = false;
         }
         Some(plan)
     }
@@ -336,6 +337,7 @@ impl Info {
                 // User remapping can change the picture even on an exact action.
                 if selected.is_some() || id != request {
                     plan.hotspots.clear();
+                    plan.authored_surface = false;
                 }
                 plan.resolved_action = id;
                 if !reason.is_empty() {
@@ -353,6 +355,8 @@ impl Info {
             reason.push(format!("{id} 无可用二维素材"));
         }
         if plan.candidates.is_empty() {
+            plan.hotspots.clear();
+            plan.authored_surface = false;
             plan.resolved_action = "core:idle".into();
             plan.reason = Some(format!("{}。", reason.join("，")));
         }

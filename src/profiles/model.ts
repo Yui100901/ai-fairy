@@ -36,6 +36,7 @@ export interface Visual {
 }
 
 export interface Profile extends Visual {
+  partDesigns?: Record<string, import('../appearance/partBindings').PartDesign>
   enabled: boolean
   aliases?: string[]
   behavior?: Behavior
@@ -69,7 +70,10 @@ export interface Snapshot {
 }
 
 export type Patch = Partial<Pick<Profile,
-  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'networkStrip' | 'alerts' | 'mode' | 'shortcuts'>> & { groupScale?: GroupScale }
+  'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'networkStrip' | 'alerts' | 'mode' | 'shortcuts'>> & {
+    groupScale?: GroupScale
+    partDesign?: import('../appearance/partBindings').PartDesign | null
+  }
 export type Recovery = 'defaults' | 'backup'
 
 export interface CreatePet {

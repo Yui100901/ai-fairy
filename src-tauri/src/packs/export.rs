@@ -285,6 +285,7 @@ impl Packs {
         self.export_modules(id, destination, library_id, None)
     }
 
+    #[cfg(test)]
     pub(super) fn export_modules(
         &self,
         id: &str,
@@ -292,14 +293,28 @@ impl Packs {
         library_id: Option<&str>,
         modules: Option<PublicModules>,
     ) -> Result<String, String> {
+        self.export_with_design(id, destination, library_id, modules, None)
+    }
+
+    pub(super) fn export_with_design(
+        &self,
+        id: &str,
+        destination: &Path,
+        library_id: Option<&str>,
+        modules: Option<PublicModules>,
+        design: Option<&super::interactions::Design>,
+    ) -> Result<String, String> {
         // Never hold a lock while the user is choosing a directory. Pin the
         // installed files against removal or rename only during conversion.
         let _pending = self.pending.try_lock().map_err(|_| BUSY)?;
         if self.exiting.load(Ordering::Acquire) {
             return Err(EXPIRED.into());
         }
-        let info = self.installed(id)?;
+        let mut info = self.installed(id)?;
         info.ensure_shareable()?;
+        if let Some(d) = design {
+            d.apply(&mut info)?;
+        }
         let dir = child(&self.dir, id)?;
         self.publish(destination, &info.display_name, |root| {
             let mut writer = Writer {

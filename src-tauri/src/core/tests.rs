@@ -19,6 +19,59 @@ fn location() -> Position {
 }
 
 #[test]
+fn part_design_is_private_to_one_owner_and_one_immutable_installation() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let owner = PetId::Codex;
+    let other = PetId::Antigravity;
+    let a = "pack-123456789012345678901234";
+    let b = "pack-123456789012345678901235";
+    let raw = json!({"packId":a,"interactions":{"rules":[
+        {"id":"blocked","partId":"body","gesture":"tap","disabled":true}]}});
+    {
+        let mut store = profiles.store().unwrap();
+        change(&mut store, owner, 0, json!({"packId":a})).unwrap();
+        change(&mut store, other, 0, json!({"packId":a})).unwrap();
+        assert!(change(&mut store, owner, 1, json!({"packId":b,"partDesign":raw})).is_err());
+        assert!(change(
+            &mut store,
+            owner,
+            1,
+            json!({"partDesign":{"packId":b,"interactions":{}}})
+        )
+        .is_err());
+        change(&mut store, owner, 1, json!({"partDesign":raw})).unwrap();
+        assert!(change(&mut store, owner, 1, json!({"partDesign":null})).is_err());
+    }
+    drop(profiles);
+    let profiles = Profiles::open(dir.path().into());
+    assert!(profiles.current_design(other, a, None).unwrap().is_none());
+    assert!(profiles.current_design(owner, a, Some(1)).is_err());
+    assert!(profiles.current_design(owner, b, None).is_err());
+    assert_eq!(
+        json!(profiles.current_design(owner, a, Some(2)).unwrap())["interactions"],
+        raw["interactions"]
+    );
+    {
+        let mut store = profiles.store().unwrap();
+        change(&mut store, owner, 2, json!({"packId":b})).unwrap();
+        assert!(store
+            .snapshot
+            .config
+            .pet(owner)
+            .part_designs
+            .contains_key(a));
+    }
+    assert!(profiles.current_design(owner, b, None).unwrap().is_none());
+    {
+        let mut store = profiles.store().unwrap();
+        change(&mut store, owner, 3, json!({"packId":a})).unwrap();
+        change(&mut store, owner, 4, json!({"partDesign":null})).unwrap();
+    }
+    assert!(profiles.current_design(owner, a, None).unwrap().is_none());
+}
+
+#[test]
 fn a05_same_appearance_but_independent_identity_position_and_settings() {
     let dir = tempdir().unwrap();
     let profiles = Profiles::open(dir.path().into());

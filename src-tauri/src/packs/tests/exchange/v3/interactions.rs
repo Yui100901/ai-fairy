@@ -42,6 +42,72 @@ fn one_part_can_span_two_poses_and_roundtrip_without_draft_state() {
 }
 
 #[test]
+fn local_overrides_are_scoped_reversible_and_only_shared_by_explicit_export() {
+    let src = tempdir().unwrap();
+    let look = marked(src.path());
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(src.path(), Kind::Folder).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    let mut custom = look["hotspots"].clone();
+    custom[0]["x"] = json!(0.12);
+    let mut public = look["interactions"].clone();
+    let disable = json!({"id":"silence","partId":"pouch","gesture":"tap","disabled":true});
+    let raw = json!({"packId":id,"hotspots":custom,
+        "interactions":{"zones":public["zones"],"rules":[disable]},
+        "notes":{"bag":{"locked":true,"source":"manual"}}});
+    let design = serde_json::from_value(raw.clone()).unwrap();
+    store.check_design(&design).unwrap();
+    let client = json!(store.input_map(&id, Some(&design)));
+    assert_eq!(client["zones"]["bag"], "pouch");
+    assert_eq!(client["gestures"]["pouch"], json!(["hold", "tap"]));
+    assert!(client.get("rules").is_none());
+    assert!(!client.to_string().contains("有你的信"));
+    let index = store.part_index(&id, Some(&design)).unwrap();
+    assert_eq!(index["parents"]["pouch"], "bag");
+    assert_eq!(index["parents"]["bag"], "body");
+    let pool = public["rules"].as_array_mut().unwrap();
+    pool.remove(0);
+    pool.push(disable);
+    assert_eq!(index["rules"], public["rules"]);
+    let mut exact = store
+        .atomic_plan(&id, "picnic:bite", false, None, None)
+        .unwrap();
+    exact.use_design(&design);
+    assert_eq!(json!(exact)["hotspots"], custom);
+    let mut fallback = store.plan(&id, "touched", false).unwrap();
+    fallback.use_design(&design);
+    assert!(json!(fallback).get("hotspots").is_none());
+    let out = tempdir().unwrap();
+    let folder = store
+        .export_with_design(&id, out.path(), None, None, Some(&design))
+        .unwrap();
+    let copy = read(&out.path().join(folder), "appearance.json");
+    assert_eq!(copy["interactions"], public);
+    assert_eq!(copy["hotspots"], custom);
+    for word in ["manual", "locked", "notes", id.as_str()] {
+        assert!(!copy.to_string().contains(word));
+    }
+    let folder = store.export(&id, out.path()).unwrap();
+    let original = read(&out.path().join(folder), "appearance.json");
+    assert_eq!(original["interactions"], look["interactions"]);
+    assert_eq!(original["hotspots"], look["hotspots"]);
+    for (key, bad) in [
+        ("packId", json!("different")),
+        ("hotspots", json!([])),
+        ("notes", json!({"missing":{"source":"ai","locked":true}})),
+    ] {
+        let mut invalid = raw.clone();
+        invalid[key] = bad;
+        let bad = serde_json::from_value(invalid).unwrap();
+        assert!(store.check_design(&bad).is_err());
+        assert!(store
+            .export_with_design(&id, out.path(), None, None, Some(&bad))
+            .is_err());
+    }
+}
+
+#[test]
 fn invalid_part_declarations_do_not_replace_an_installed_pack() {
     let src = tempdir().unwrap();
     let look = marked(src.path());
