@@ -116,34 +116,53 @@ pub struct GrowthView {
     pub habit_count: usize,
 }
 
+#[derive(Clone, Copy)]
+struct Session<'a> {
+    partner: &'a str,
+    clock: Clock,
+    id: (i64, u64),
+    story: bool,
+}
+
 impl Progress {
     fn apply(
         &mut self,
         rule: &Rule,
-        partner: &str,
-        clock: Clock,
-        session: (i64, u64),
-        story: bool,
+        session: Session<'_>,
         grow: bool,
+        active: impl Fn(&str) -> bool,
     ) -> bool {
+        let Session {
+            partner,
+            clock,
+            id,
+            story,
+        } = session;
         let at = clock.seconds.saturating_mul(1000);
-        if self.day > clock.day || clock.day <= 0 || at < 0 {
+        if !active(partner) || self.day > clock.day || clock.day <= 0 || at < 0 {
             return false;
         }
         let key = format!("{}:{}", u8::from(story), rule.id);
-        if self.sessions.get(&key).is_some_and(|last| *last >= session) {
+        if self.sessions.get(&key).is_some_and(|last| *last >= id) {
             return false;
         }
-        if self.habits.iter().any(|h| h.rule == rule.id && h.at > at) {
+        if self
+            .habits
+            .iter()
+            .any(|h| h.rule == rule.id && h.at > at && active(&h.subject))
+        {
             return false;
         }
         if self.sessions.len() >= 256 && !self.sessions.contains_key(&key) {
             self.sessions.pop_first();
         }
-        self.sessions.insert(key, session);
+        self.sessions.insert(key, id);
         self.day = clock.day;
 
-        self.habits.retain(|h| h.strength(at) >= 0.01);
+        // A pause keeps the row intact. On resume the normal lifetime still
+        // runs from the original observation, never from the resume date.
+        self.habits
+            .retain(|h| !active(&h.subject) || h.strength(at) >= 0.01);
         let position = self
             .habits
             .iter()
@@ -178,7 +197,11 @@ impl Progress {
         }
         self.habits.push(habit);
         if self.habits.len() > 256 {
-            self.habits.remove(0);
+            // The newly recorded partner is active, so there is always a
+            // removable row without evicting a paused partner.
+            if let Some(i) = self.habits.iter().position(|h| active(&h.subject)) {
+                self.habits.remove(i);
+            }
         }
 
         if !grow
@@ -192,7 +215,7 @@ impl Progress {
         let evidence = self
             .habits
             .iter()
-            .filter(|h| h.rule == rule.id && h.growth_sessions > 0);
+            .filter(|h| h.rule == rule.id && h.growth_sessions > 0 && active(&h.subject));
         let days = evidence
             .clone()
             .flat_map(|h| &h.growth_days)
@@ -244,6 +267,10 @@ pub(super) fn save(db: &Connection, updates: &Changes) -> Result<()> {
 }
 
 impl Book {
+    fn active_partner(&self, owner: &str, partner: &str) -> bool {
+        self.get(owner, partner).is_none_or(|pair| !pair.paused)
+    }
+
     pub fn development(&self, owner: &str) -> GrowthView {
         let Some(p) = self.growth.get(owner) else {
             return GrowthView::default();
@@ -252,10 +279,17 @@ impl Book {
             revision: p.revision,
             offsets: p.offsets.clone(),
             last_step: p.last_step.clone(),
-            habit_count: p.habits.len(),
+            habit_count: p
+                .habits
+                .iter()
+                .filter(|h| self.active_partner(owner, &h.subject))
+                .count(),
         }
     }
     pub fn habit(&self, owner: &str, partner: &str, at: i64) -> f64 {
+        if !self.active_partner(owner, partner) {
+            return 0.;
+        }
         strength(self.growth.get(owner), partner, at)
     }
     /// Persist reduced headroom as soon as a revised base becomes active.
@@ -290,7 +324,15 @@ impl Book {
         event: Event,
         policies: &[Option<Policy>; 2],
     ) -> Changes {
-        learn(&self.growth, clock, ids, receipt, event, policies)
+        learn(
+            &self.growth,
+            clock,
+            ids,
+            receipt,
+            event,
+            policies,
+            |owner, peer| self.active_partner(owner, peer),
+        )
     }
 
     pub(super) fn filter_habits(&self, keep: impl Fn(&str, &str) -> bool) -> Changes {
@@ -322,7 +364,7 @@ impl Simulation {
         event: Event,
         policies: &[Option<Policy>; 2],
     ) {
-        let updates = learn(&self.0, clock, ids, receipt, event, policies);
+        let updates = learn(&self.0, clock, ids, receipt, event, policies, |_, _| true);
         self.0.extend(updates);
     }
     pub(crate) fn view(&self, owner: &str) -> serde_json::Value {
@@ -342,6 +384,7 @@ fn strength(progress: Option<&Progress>, partner: &str, at: i64) -> f64 {
         .flat_map(|p| &p.habits)
         .filter(|h| h.subject == partner && at >= h.at)
         .map(|h| h.strength(at))
+        .filter(|value| *value >= 0.01)
         .fold(0., f64::max)
 }
 
@@ -352,6 +395,7 @@ fn learn(
     receipt: (i64, u64, u8),
     event: Event,
     policies: &[Option<Policy>; 2],
+    active: impl Fn(&str, &str) -> bool,
 ) -> Changes {
     let mut updates = vec![];
     if event.warning() || event == Event::Rest {
@@ -363,6 +407,12 @@ fn learn(
         if learning.rules.is_empty() {
             continue;
         }
+        let session = Session {
+            partner: ids[1 - i],
+            clock,
+            id: (receipt.0, receipt.1),
+            story: event == Event::Story,
+        };
         let mut next = growth.get(ids[i]).cloned().unwrap_or_default();
         let mut changed = false;
         for rule in &learning.rules {
@@ -372,14 +422,7 @@ fn learn(
             {
                 continue;
             }
-            changed |= next.apply(
-                rule,
-                ids[1 - i],
-                clock,
-                (receipt.0, receipt.1),
-                event == Event::Story,
-                learning.grow,
-            );
+            changed |= next.apply(rule, session, learning.grow, |peer| active(ids[i], peer));
         }
         if changed {
             next.revision += 1;
@@ -431,6 +474,70 @@ mod tests {
             [policy(mode, lock), None],
         )
     }
+    #[test]
+    fn paused_evidence_cannot_supply_a_partner_a_day_or_a_session() {
+        // With beta the rule qualifies in each case. Without beta, exactly
+        // one of the three independent thresholds remains unmet.
+        for (missing, active) in [
+            (
+                "partner",
+                vec![(1, "c"), (1, "c"), (2, "c"), (2, "c"), (3, "c")],
+            ),
+            (
+                "day",
+                vec![(2, "c"), (2, "c"), (2, "d"), (3, "c"), (3, "d")],
+            ),
+            ("session", vec![(1, "c"), (2, "c"), (2, "d"), (3, "c")]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("paused.sqlite");
+            let mut book = Book::open(&path).unwrap();
+            let at = 3 * 86_400_000;
+            assert!(submit(&mut book, 1, 1, "beta", "enabled", false).unwrap());
+            let original = book.habit("alpha", "beta", at);
+            assert!(original > 0.);
+            book.pause("beta", "alpha", true).unwrap();
+            assert!(!submit(&mut book, 1, 2, "beta", "enabled", false).unwrap());
+            assert_eq!(book.development("alpha").revision, 1);
+            assert_eq!(book.development("alpha").habit_count, 0);
+            drop(book);
+            let mut book = Book::open(&path).unwrap();
+            for (i, (day, peer)) in active.into_iter().enumerate() {
+                assert!(submit(&mut book, day, i as u64 + 1, peer, "enabled", false).unwrap());
+            }
+            assert_eq!(book.habit("alpha", "beta", at), 0.);
+            assert!(book.habit("alpha", "c", at) > 0.);
+            let paused = book.development("alpha");
+            assert!(paused.offsets.is_empty(), "{missing}");
+            assert!(paused.last_step.is_empty());
+            book.pause("alpha", "beta", false).unwrap();
+            let resumed = book.development("alpha");
+            assert_eq!(resumed.habit_count, paused.habit_count + 1);
+            assert_eq!(resumed.revision, paused.revision);
+            assert_eq!(book.habit("alpha", "beta", at), original);
+            assert!(resumed.offsets.is_empty());
+            assert!(submit(&mut book, 3, 9, "c", "enabled", false).unwrap());
+            assert_eq!(book.development("alpha").offsets["extraversion"], 1.);
+            assert!(!submit(&mut book, 3, 9, "c", "enabled", false).unwrap());
+        }
+    }
+
+    #[test]
+    fn resume_does_not_refresh_an_expired_habit() {
+        let mut book = Book::open(std::path::Path::new(":memory:")).unwrap();
+        submit(&mut book, 1, 1, "beta", "enabled", false).unwrap();
+        book.pause("alpha", "beta", true).unwrap();
+        for day in 500..=504 {
+            submit(&mut book, day, day as u64, "gamma", "enabled", false).unwrap();
+        }
+        assert_eq!(book.growth["alpha"].habits.len(), 2);
+        book.pause("alpha", "beta", false).unwrap();
+        assert_eq!(book.habit("alpha", "beta", 505 * 86_400_000), 0.);
+        submit(&mut book, 505, 505, "gamma", "enabled", false).unwrap();
+        assert!(book.development("alpha").offsets.is_empty());
+        assert_eq!(book.development("alpha").habit_count, 1);
+    }
+
     #[test]
     fn growth_requires_independent_partners_and_survives_restarts() {
         let dir = tempfile::tempdir().unwrap();
