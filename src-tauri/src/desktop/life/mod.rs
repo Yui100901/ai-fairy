@@ -1,6 +1,9 @@
 //! One coordinator for all registered openings. The workbench edits preferences,
 //! but closing or hiding it has no effect on the lifetime of an encounter.
+mod encounters;
 mod goodnight;
+mod observer;
+mod programs;
 pub(crate) mod psychology;
 mod relay;
 pub(crate) mod replay;
@@ -16,7 +19,7 @@ pub(crate) mod voice_preview;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
 use ai_fairy::{
-    bonds::{Attitude, Book, Event, Keepsake},
+    bonds::{Attitude, Book, Event, Keepsake, Policy},
     social::{Engine, Member, Mode},
 };
 use serde::{Deserialize, Serialize};
@@ -48,6 +51,8 @@ struct State {
     openings: psychology::Openings,
     minds: ai_fairy::psychology::state::Host,
     engine: Engine,
+    performance: Option<programs::Performance>,
+    observers: observer::Observers,
     signals: ai_fairy::social::signal::Signals,
     night: goodnight::Night,
     timings: timing::Timings,
@@ -65,6 +70,14 @@ struct State {
 }
 type Life = Mutex<State>;
 impl State {
+    fn policies(&self, ids: [&str; 2]) -> [Option<Policy>; 2] {
+        ids.map(|id| {
+            self.psychology
+                .as_ref()?
+                .active(id)
+                .map(Policy::from_snapshot)
+        })
+    }
     fn direction(&self, owner: &str, other: &str, now: i64) -> Option<Attitude> {
         if !self.config.memory {
             return None;
@@ -85,6 +98,8 @@ impl State {
         self.single = Default::default();
         self.engine.clear();
         self.signals = Default::default();
+        self.performance = None;
+        self.observers.reset();
         self.night.clear();
         self.relay = None;
         if let Some(ticket) = self.moving.take() {
@@ -103,33 +118,52 @@ impl State {
         self.rhythm.clear();
     }
     fn retire(&mut self, app: &AppHandle, id: &str) {
+        self.minds.invalidate(id);
+        self.single.retire(id);
+        self.openings.remove(id);
+        self.next_walk.remove(id);
+        if let Some(m) = self.detach_sample(id) {
+            release_geometry(app, &m.label);
+        }
+    }
+
+    // A canvas may be absent for one poll while replacing an animation.
+    // Retire its physical reservations, but keep the original's subscription,
+    // recent fact IDs, cooldowns and next idle opportunity.
+    fn frame_gap(&mut self, id: &str, label: &str, revision: u64) -> bool {
+        if !self
+            .samples
+            .get(id)
+            .is_some_and(|m| m.label == label && m.revision == revision)
+        {
+            return false;
+        }
+        self.single.frame_gap(id);
+        self.detach_sample(id).is_some()
+    }
+
+    fn detach_sample(&mut self, id: &str) -> Option<Member> {
         if self.engine.scene().is_some_and(|s| s.ids[1] == id) {
             if let Some(relay) = self.relay.take() {
                 relay.resolve(false);
             }
         }
-        self.minds.invalidate(id);
-        self.single.retire(id);
-        self.openings.remove(id);
         self.engine.cancel(id);
         self.signals.revoke(id);
+        self.observers.revoke(id);
         self.night.retire(id);
-        if let Some(member) = self.samples.remove(id) {
-            motion::quota::remove(app, &member.label);
-            motion::retire(app, &member.label);
-            motion::terrain::clear(app, &member.label);
-        }
         self.local_bodies.remove(id);
         self.anchors.remove(id);
-        self.next_walk.remove(id);
         self.rhythm.remove(id);
         if self.engine.scene().is_none() {
+            self.performance = None;
             self.relay = None;
             self.dock = None;
             if let Some(ticket) = self.moving.take() {
                 ticket.cancel();
             }
         }
+        self.samples.remove(id)
     }
 
     fn save(&mut self, app: &AppHandle, mut config: Config) -> Result<(), String> {
@@ -148,6 +182,11 @@ impl State {
             let changed: Vec<_> = self
                 .samples
                 .keys()
+                .chain(
+                    self.openings
+                        .keys()
+                        .filter(|id| !self.samples.contains_key(*id)),
+                )
                 .filter(|id| self.config.changed_for(&config, id))
                 .cloned()
                 .collect();
@@ -210,7 +249,17 @@ pub(super) fn setup(app: &AppHandle) {
         .unwrap_or_default();
     let config = Config::read(&path);
     motion::set_exclusions(app, &config.exclusions);
-    app.manage(Mutex::new(State {
+    app.manage(Mutex::new(coordinator(path, config, book, psychology)));
+    prune(app);
+}
+
+fn coordinator(
+    path: PathBuf,
+    config: Config,
+    book: Option<Book>,
+    psychology: Option<ai_fairy::psychology::Store>,
+) -> State {
+    State {
         path,
         config,
         book,
@@ -219,6 +268,8 @@ pub(super) fn setup(app: &AppHandle) {
         openings: Default::default(),
         minds: Default::default(),
         signals: Default::default(),
+        performance: None,
+        observers: Default::default(),
         origin: Instant::now(),
         engine: Engine::new(random()),
         night: goodnight::Night::default(),
@@ -233,8 +284,7 @@ pub(super) fn setup(app: &AppHandle) {
         next_tick: 0,
         rhythm: BTreeMap::new(),
         dock: None,
-    }));
-    prune(app);
+    }
 }
 
 pub(super) fn prune(app: &AppHandle) {
@@ -255,9 +305,16 @@ pub(super) fn prune(app: &AppHandle) {
     }
     state.minds.retain(&ids);
     state.signals.retain(&ids);
+    state.observers.retain(&ids);
     let removed: Vec<_> = state
         .samples
         .keys()
+        .chain(
+            state
+                .openings
+                .keys()
+                .filter(|id| !state.samples.contains_key(*id)),
+        )
         .filter(|id| !ids.contains(*id))
         .cloned()
         .collect();
@@ -273,22 +330,27 @@ pub(super) fn prune(app: &AppHandle) {
     }
 }
 
-pub(super) fn remove(app: &AppHandle, label: &str) {
+fn release_geometry(app: &AppHandle, label: &str) {
+    motion::quota::remove(app, label);
+    motion::retire(app, label);
+    motion::terrain::clear(app, label);
+}
+
+// Registry removal identifies the closing owner even if its last frame
+// was missing. A second Destroyed notification carries no owner.
+pub(super) fn remove(app: &AppHandle, owner: crate::core::PetId) {
     let state = app.state::<Life>();
     let mut state = state.lock().unwrap();
-    if let Some(id) = state
-        .samples
-        .values()
-        .find(|m| m.label == label)
-        .map(|m| m.id.clone())
-    {
-        state.retire(app, &id);
-        let now = state.origin.elapsed().as_millis() as u64;
-        state
-            .minds
-            .activity(&id, now, ai_fairy::psychology::state::Activity::Offline);
-        state.evaded.remove(&id);
+    if app.state::<super::Registry>().lookup(owner).is_some() {
+        return;
     }
+    let id = owner.as_str();
+    state.retire(app, id);
+    let now = state.origin.elapsed().as_millis() as u64;
+    state
+        .minds
+        .activity(id, now, ai_fairy::psychology::state::Activity::Offline);
+    state.evaded.remove(id);
 }
 
 fn changed(app: &AppHandle) {
@@ -326,6 +388,10 @@ struct Pair {
     paused: bool,
     recent: Vec<Event>,
     cards: Vec<Keepsake>,
+    #[serde(rename = "aToB", skip_serializing_if = "Option::is_none")]
+    a_to_b: Option<Attitude>,
+    #[serde(rename = "bToA", skip_serializing_if = "Option::is_none")]
+    b_to_a: Option<Attitude>,
 }
 
 #[tauri::command]
@@ -333,6 +399,7 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
     main_only(&window)?;
     let state = window.state::<Life>();
     let state = state.lock().unwrap();
+    let now = unix().saturating_mul(1000);
     let pairs = state
         .book
         .iter()
@@ -344,6 +411,8 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
             paused: p.paused,
             recent: p.recent.clone(),
             cards: p.cards.clone(),
+            a_to_b: state.direction(a, b, now),
+            b_to_a: state.direction(b, a, now),
         })
         .collect();
     Ok(Snapshot {
@@ -399,29 +468,39 @@ pub(crate) async fn manage_pair(
     if a == b || !ids.contains(&a) || !ids.contains(&b) {
         return Err("请选择两只不同的精灵".into());
     }
-    let state = window.state::<Life>();
-    let mut state = state.lock().unwrap();
-    let book = state.book.as_mut().ok_or("伙伴记录不可用")?;
-    match action {
-        PairAction::Clear => book.forget(&a, &b),
-        PairAction::Pause => book.pause(&a, &b, true),
-        PairAction::Resume => book.pause(&a, &b, false),
-    }
-    .map_err(|_| "无法更新伙伴记录")?;
-    state.night.reset_pair(&a, &b);
-    if state
-        .engine
-        .scene()
-        .is_some_and(|s| s.ids.contains(&a) && s.ids.contains(&b))
-    {
-        state.engine.cancel(&a);
-        state.relay = None;
-        state.dock = None;
-        if let Some(ticket) = state.moving.take() {
-            ticket.cancel();
+    let withdraw =
+        matches!(action, PairAction::Clear | PairAction::Pause).then_some([a.as_str(), b.as_str()]);
+    story::with_recall(window.app_handle(), withdraw, || {
+        let state = window.state::<Life>();
+        let mut state = state.lock().unwrap();
+        let book = state.book.as_mut().ok_or("伙伴记录不可用")?;
+        match action {
+            PairAction::Clear => book.forget(&a, &b),
+            PairAction::Pause => book.pause(&a, &b, true),
+            PairAction::Resume => book.pause(&a, &b, false),
         }
-    }
-    drop(state);
+        .map_err(|_| "无法更新伙伴记录")?;
+        state.night.reset_pair(&a, &b);
+        if matches!(action, PairAction::Clear | PairAction::Pause) {
+            state.minds.forget_pair(&a, &b);
+            state.signals.revoke_pair(&a, &b);
+            state.observers.revoke_pair(&a, &b);
+        }
+        if state
+            .engine
+            .scene()
+            .is_some_and(|s| s.ids.contains(&a) && s.ids.contains(&b))
+        {
+            state.engine.cancel(&a);
+            state.relay = None;
+            state.dock = None;
+            if let Some(ticket) = state.moving.take() {
+                ticket.cancel();
+            }
+        }
+        drop(state);
+        Ok(())
+    })?;
     changed(window.app_handle());
     Ok(())
 }
@@ -573,6 +652,63 @@ pub(super) fn tray(app: &AppHandle, action: &str) {
 #[cfg(test)]
 mod control_tests {
     use super::*;
+
+    #[test]
+    fn frame_gap_releases_position_but_preserves_the_original_clock_and_receipts() {
+        use serde_json::{json, Value};
+        let id = "fox";
+        let mut state = coordinator(PathBuf::new(), Config::default(), None, None);
+        let member = Member {
+            id: id.into(),
+            label: "fairy-view-4".into(),
+            revision: 9,
+            ..Default::default()
+        };
+        state.samples.insert(id.into(), member.clone());
+        state.local_bodies.insert(id.into(), [1.; 4]);
+        state.next_walk.insert(id.into(), 30_000);
+        state.evaded.insert(id.into(), 25_000);
+        state.openings.insert(id.into(), Default::default());
+        let index = single::SceneIndex {
+            visual: 9,
+            profile: json!({"seconds":90,"local":{"events":{"idle":{"action":"happy"}}}}),
+            ..Default::default()
+        };
+        assert_eq!(state.single.install(id, index, &Value::Null, 0), 90_000);
+        assert!(state.single.watch(id, 8, 10).is_some());
+        assert!(!state.frame_gap(id, "old-view", 9));
+        assert!(!state.frame_gap(id, &member.label, 8));
+        assert!(state.samples.contains_key(id));
+        assert!(state.frame_gap(id, &member.label, 9));
+        assert!(!state.frame_gap(id, &member.label, 9));
+        assert!(!state.samples.contains_key(id));
+        assert!(!state.local_bodies.contains_key(id));
+        assert!(state.openings.contains_key(id));
+        assert_eq!(state.next_walk[id], 30_000);
+        assert_eq!(state.evaded[id], 25_000);
+
+        // A valid sample recovers without reopening the IPC subscription.
+        state.samples.insert(id.into(), member);
+        assert!(state.single.watch(id, 9, 50_000).is_none());
+        let mut module = Value::Null;
+        let detail = json!({"member":0});
+        assert!(state
+            .single
+            .prepare(id, "pet.idle", 89_999, &detail, &mut module)
+            .is_err());
+        assert!(!state
+            .single
+            .prepare(id, "pet.idle", 90_000, &detail, &mut module)
+            .unwrap());
+        let mut plan = json!({});
+        state
+            .single
+            .scene(id, "pet.idle", 90_000, &detail, &mut plan);
+        assert_eq!(plan["single"]["action"], "happy");
+        let decision = plan["decisionId"].as_str().unwrap();
+        assert!(state.single.receipt(id, decision, "playing", 90_010));
+        assert!(!state.single.receipt(id, decision, "playing", 90_011));
+    }
 
     #[test]
     fn regrab_requires_the_same_revision_and_opening_and_keeps_stop_distinct() {

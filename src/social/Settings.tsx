@@ -1,3 +1,4 @@
+import { PartnerAttitudes } from './PartnerAttitudes'
 import type { ActionCategory } from '../profiles/actionCategories'
 import { QuotaDemo } from './QuotaDemo'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -27,7 +28,7 @@ const labels = {
 } satisfies Record<Exclude<keyof Preferences, 'temperament' | 'physics' | 'sideImpact'>, string>
 
 const recent: Record<string, string> = {
-  greet: '问好', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
+  greet: '问好', comfort: '原地安慰', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
   story: '合演剧情', mimic: '模仿', paper: '传纸团', carry: '搭乘', chase: '追逐', snuggle: '蹭蹭',
   fly: '伴飞', warn: '守窝', retreat: '让路', counter: '回敬', tease: '假动作',
 }
@@ -92,6 +93,8 @@ function Partners({ pets, source, value, run }: {
     </div>
     <p>{found?.recent.length ? '近期相遇 · ' + found.recent.map(id =>
       Object.hasOwn(recent, id) ? recent[id] : '互动').join('、') : '还没有共同经历。'}</p>
+    {value.config.memory && found && <PartnerAttitudes key={other.id} pair={found} sourceId={source.id}
+      source={petLabel(source, pets)} partner={petLabel(other, pets)} eventLabels={recent}/>}
     {found && !!found.cards?.length && <details className="life-album">
       <summary>伙伴纪念卡 · {found.cards.length} 张</summary>
       <ul>{found.cards.map(card => {

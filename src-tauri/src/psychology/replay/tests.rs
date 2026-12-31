@@ -321,8 +321,7 @@ fn witness_uses_the_guests_trust_for_the_helper() {
     let example: Value =
         serde_json::from_str(include_str!("../../../../schemas/psychology/comfort.json")).unwrap();
     input["config"]["social"] = example["social"].clone();
-    input["script"]["initial"] =
-        json!({"A":{"trust":{"C":75}},"C":{"friendliness":80,"trust":{"A":10}}});
+    input["script"]["initial"] = json!({"A":{"comfort":true,"trust":{"C":75}},"C":{"comfort":true,"friendliness":80,"trust":{"A":10}}});
     input["contrast"] = json!({"field":"trust","value":0});
     let result = play(&input);
     assert_eq!(
@@ -333,6 +332,22 @@ fn witness_uses_the_guests_trust_for_the_helper() {
         result["pages"][1]["right"]["frame"]["observation"]["reason"],
         "refused"
     );
+    for actor in ["A", "C"] {
+        let mut changed = input.clone();
+        changed["script"]["initial"][actor]["comfort"] = json!(false);
+        assert_eq!(
+            play(&changed)["pages"][1]["left"]["frame"]["observation"],
+            json!({"reason":"program-disabled"})
+        );
+        changed["script"]["initial"][actor]
+            .as_object_mut()
+            .unwrap()
+            .remove("comfort");
+        assert_eq!(
+            play(&changed)["pages"][1]["left"]["frame"]["observation"],
+            json!({"reason":"program-unbound"})
+        );
+    }
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Validate detached actors, fixture revisions and strictly numeric overrides
+//! Validate detached actors, fixture revisions and per-actor overrides
 //! before creating any simulation state.
 use super::super::{schema::SCHEMA, validate, validate_local};
 use super::{builtin, BTreeMap, Value, DAY, INVALID, MAX_STEPS};
@@ -33,6 +33,7 @@ pub(super) enum Outcome {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Start {
+    pub(super) comfort: Option<bool>,
     pub(super) courage: Option<u8>,
     pub(super) sensitivity: Option<u8>,
     pub(super) friendliness: Option<u8>,

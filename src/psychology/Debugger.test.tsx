@@ -48,6 +48,28 @@ test('web preview reports missing native support without a fallback, preserving 
   expect(readMindState).not.toHaveBeenCalled()
 })
 
+test('comfort replay edits synthetic grants independently without copying live assignments',()=>{
+  vi.mocked(isTauri).mockReturnValue(false)
+  render(<PsychologyDebugger pet={pet!} visible snapshot={emptySnapshot()}/>)
+  click('时间轴与对照')
+  click('受惊后安慰')
+  fireEvent.click(screen.getByText('角色初值和双向信任'))
+  const select=(actor:string)=>fireEvent.change(screen.getByLabelText('编辑角色'),{target:{value:actor}})
+  const permission=screen.getByLabelText('原地安慰（仅试算）') as HTMLSelectElement
+  expect(permission.value).toBe('unbound')
+  select('B')
+  expect(permission.value).toBe('true')
+  fireEvent.change(permission,{target:{value:'false'}})
+  select('C')
+  expect(permission.value).toBe('true')
+  fireEvent.change(permission,{target:{value:'unbound'}})
+  fireEvent.click(screen.getByText('合成时间轴 JSON'))
+  click('导出合成场景')
+  const output=JSON.parse((screen.getByLabelText('合成时间轴') as HTMLTextAreaElement).value)
+  expect(output.initial).toEqual({B:{comfort:false,trust:{C:75}},C:{trust:{B:10}}})
+  expect(invoke).not.toHaveBeenCalled()
+})
+
 test('freeze, page, filter and copy numeric readouts without crossing same-name originals',async()=>{
   const row={
     traceId:'sample',at:70,source:'window' as const,kind:'touch.poke.confirmed' as const,

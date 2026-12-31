@@ -27,6 +27,10 @@ struct Show {
     source: String,
     catalog: u64,
     cast: Vec<Actor>,
+    // Only the directions enabled when the desktop performance started
+    // may be credited. A rehearsal has no native ticket or capture.
+    directions: BTreeMap<String, u64>,
+    memory: bool,
 }
 #[derive(Default)]
 struct Stage {
@@ -68,6 +72,32 @@ impl Stage {
     }
 }
 
+// Keep the same lock order as story_poll. A clear or pause must also
+// invalidate any pending or running story, including its *next* segment.
+pub(super) fn with_recall(
+    app: &AppHandle,
+    pair: Option<[&str; 2]>,
+    update: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let Some([a, b]) = pair else { return update() };
+    let shows = app.state::<Stories>();
+    let mut stage = shows.0.lock().unwrap();
+    update()?;
+    let involved =
+        |actors: &[Actor]| actors.iter().any(|m| m.id == a) && actors.iter().any(|m| m.id == b);
+    stage.pending.retain(|_, p| !involved(p.plan.roles()));
+    let cancel: Vec<_> = stage
+        .shows
+        .values()
+        .filter(|s| involved(&s.cast))
+        .map(|s| s.ticket)
+        .collect();
+    for ticket in cancel {
+        stage.stop(ticket);
+    }
+    Ok(())
+}
+
 const CHANGED: &str = "角色、窗口或动作库已变化，请重新选择";
 fn current(app: &AppHandle, actor: &Actor) -> bool {
     let Ok(id) = PetId::parse(&actor.id) else {
@@ -93,7 +123,15 @@ fn available(app: &AppHandle, cast: &[Actor], catalog: u64) -> bool {
     }
     let life = app.state::<Life>();
     let state = life.lock().unwrap();
-    state.config.pause_until <= unix() && cast.iter().all(|a| !state.config.prefs(&a.id).paused)
+    state.config.pause_until <= unix()
+        && cast.iter().all(|a| !state.config.prefs(&a.id).paused)
+        && !state.book.as_ref().is_some_and(|book| {
+            cast.iter().enumerate().any(|(i, a)| {
+                cast[i + 1..]
+                    .iter()
+                    .any(|b| book.get(&a.id, &b.id).is_some_and(|p| p.paused))
+            })
+        })
 }
 
 #[tauri::command]
@@ -224,6 +262,20 @@ pub(crate) async fn story_begin(window: WebviewWindow, token: u64) -> Result<(),
         .coordinator
         .start(plan, revision, false, Priority::Manual, now, &roster)
         .map_err(|_| CHANGED)?;
+    let (memory, directions) = {
+        let life = app.state::<Life>();
+        let state = life.lock().unwrap();
+        let revisions = cast
+            .iter()
+            .filter_map(|m| {
+                Some((
+                    m.id.clone(),
+                    state.psychology.as_ref()?.active(&m.id)?.revision,
+                ))
+            })
+            .collect();
+        (state.config.memory, revisions)
+    };
     stage.shows.insert(
         ticket.session,
         Show {
@@ -231,6 +283,8 @@ pub(crate) async fn story_begin(window: WebviewWindow, token: u64) -> Result<(),
             source,
             catalog,
             cast: cast.clone(),
+            memory,
+            directions,
         },
     );
     drop(stage);
@@ -267,26 +321,34 @@ pub(crate) struct Frame {
     segment: Option<Segment>,
 }
 
-fn settle(app: &AppHandle, ids: &[String], ticket: Ticket) {
+fn settle(app: &AppHandle, ids: &[String], ticket: Ticket, show: &Show) {
     let life = app.state::<Life>();
     let mut state = life.lock().unwrap();
-    if !state.config.memory {
+    if !state.config.memory || !show.memory {
         return;
     }
-    let Some(book) = state.book.as_mut() else {
+    let Some(clock) = state.book.as_ref().and_then(|book| book.clock().ok()) else {
         return;
     };
-    let Ok(clock) = book.clock() else { return };
     let mut changed = false;
     for (i, a) in ids.iter().enumerate() {
         for b in &ids[i + 1..] {
+            let policies = [a, b].map(|id| {
+                let current = state.psychology.as_ref()?.active(id)?;
+                (show.directions.get(id) == Some(&current.revision))
+                    .then(|| super::Policy::from_snapshot(current))
+            });
+            let Some(book) = state.book.as_mut() else {
+                return;
+            };
             changed |= book
-                .complete(
+                .complete_with(
                     clock,
                     [a, b],
                     ticket.session,
                     ticket.round as u8,
                     Event::Story,
+                    policies,
                 )
                 .unwrap_or(false);
         }
@@ -375,7 +437,7 @@ pub(crate) async fn story_poll(
                 match outcome {
                     Outcome::Finished(done) => {
                         if done.cooperative {
-                            settle(app, &done.ids, done.ticket);
+                            settle(app, &done.ids, done.ticket, &show);
                         }
                         let Some(next) = done.next else {
                             stage.shows.remove(&session);

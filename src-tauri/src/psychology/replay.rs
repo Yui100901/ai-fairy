@@ -158,6 +158,9 @@ impl Lab {
             let empty = Start::default();
             let input = script.initial.get(&id).unwrap_or(&empty);
             let mut profile = snapshot.clone();
+            if let Some(enabled) = input.comfort {
+                profile.local["programs"]["comfort-in-place"]["enabled"] = json!(enabled);
+            }
             let mut mind = initial(id.id(), &base["module"], script.revision, 0);
             if id == Actor::A {
                 mind.restore_numeric(&base["module"], &request.copy);
@@ -261,12 +264,10 @@ impl Lab {
             },
             ..Default::default()
         };
-        let mut sandbox = profile.snapshot.clone();
-        sandbox.local["programs"]["comfort-in-place"]["enabled"] = json!(true);
         let result = Witness {
             helper: &member(helper),
             guest: &member(who),
-            helper_profile: &sandbox,
+            helper_profile: &profile.snapshot,
             guest_profile: &guest.snapshot,
             trust_to_helper: self.trust(who, helper),
             distance_factor: 1.,

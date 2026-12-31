@@ -6,7 +6,7 @@ import feedback from '../../../schemas/psychology/slow-warmup-feedback.json'
 import comfort from '../../../schemas/psychology/comfort.json'
 import type { TrialResult, Readout } from './runTrial'
 
-// A portable replay accepts only anonymous roles, enum events, and numeric
+// A portable replay accepts only anonymous roles, enum events, and synthetic
 // initial values. Version 2 records the move to the Rust engine.
 export const actors = ['A','B','C'] as const
 export type Actor = typeof actors[number]
@@ -22,6 +22,7 @@ export interface Step {
   targeted?: boolean
 }
 export type ActorInput = {
+  comfort?: boolean
   courage?: number
   sensitivity?: number
   friendliness?: number
@@ -86,7 +87,7 @@ export function scenario(which: keyof typeof examples): Scenario {
       break
     case 'comfort':
       result.size=3
-      result.initial={B:{trust:{C:75}},C:{trust:{B:10}}}
+      result.initial={B:{comfort:true,trust:{C:75}},C:{comfort:true,trust:{B:10}}}
       result.steps=[step('social.threat.started',0,'B','A'),step('social.retreat.completed',600,'B','A')]
       break
     case 'growth':
@@ -150,6 +151,10 @@ export function parseScenario(raw:string): Scenario {
     const row=input.initial[key]
     if(!row) continue
     const current:ActorInput={}
+    if(row.comfort!==undefined){
+      if(typeof row.comfort!=='boolean') throw Error('无效原地安慰许可')
+      current.comfort=row.comfort
+    }
     for(const field of ['courage','sensitivity','friendliness','fear','arousal','rest'] as const){
       const value=row[field]
       if(value!==undefined) {

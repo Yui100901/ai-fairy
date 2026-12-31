@@ -119,6 +119,16 @@ function Lab({recipe:base,copy,snapshot,portable}:{recipe:PsychologyModule; copy
       <summary>角色初值和双向信任</summary>
       <div className="mind-controls">
         <label>编辑角色<select value={actor} onChange={e=>{move(cursor);choose(e.target.value as Actor)}}>{cast.map(id=><option key={id}>{id}</option>)}</select></label>
+        <label>原地安慰（仅试算）
+          <select value={String(initial[actor]?.comfort??'unbound')} onChange={e=>{
+            const value=e.target.value
+            patch({comfort:value==='unbound'?undefined:value==='true'})
+          }}>
+            <option value="unbound">未绑定</option>
+            <option value="false">已停用</option>
+            <option value="true">已启用</option>
+          </select>
+        </label>
         {fields.map(key=>(key!=='rest'||recipe.needs?.rest) && <NumberField label={inputs[key]} key={key} value={values[key]??0}
           set={n=>patch({[key]:n})}/>)}
         {cast.filter(k=>k!==actor).map(key=><NumberField label={actor+' → '+key+' 信任（-1 未知）'} key={key}

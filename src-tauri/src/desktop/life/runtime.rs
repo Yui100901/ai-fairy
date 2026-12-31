@@ -36,6 +36,7 @@ pub(crate) struct Sample {
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
     first_frame: Option<super::timing::FirstFrame>,
+    program_frame: Option<(u64, u8, u64)>,
 }
 
 fn terrain_allowed(prefs: &super::Preferences, single: bool, reduced: bool, windows: bool) -> bool {
@@ -49,6 +50,10 @@ pub(crate) struct Reply {
     cue: Option<Cue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     watch: Option<super::single::Watch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    psychology: Option<ai_fairy::social::signal::Signal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    program: Option<ai_fairy::social::program::Track>,
     #[serde(skip_serializing_if = "Option::is_none")]
     goodnight: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -219,16 +224,29 @@ struct Encounter {
 
 impl State {
     fn settle(&mut self, s: Settlement, clock: Option<Clock>) -> bool {
-        let (Some(event), Some(clock), Some(book)) = (event(s.action), clock, self.book.as_mut())
-        else {
+        let policies = self.policies([&s.ids[0], &s.ids[1]]);
+        let outcome = if self.observers.root(s.interaction).is_some() {
+            Some(Event::Comfort)
+        } else {
+            event(s.action)
+        };
+        let (Some(event), Some(clock), Some(book)) = (outcome, clock, self.book.as_mut()) else {
             return false;
         };
         if !self.config.memory {
             return false;
         }
         let [a, b] = s.ids;
-        book.complete(clock, [&a, &b], s.interaction, s.segment, event)
-            .unwrap_or(false)
+        let root = self.observers.root(s.interaction).unwrap_or(s.interaction);
+        book.complete_episode(
+            clock,
+            [&a, &b],
+            (s.interaction, s.segment),
+            event,
+            policies,
+            root,
+        )
+        .unwrap_or(false)
     }
 
     fn walk(&mut self, member: &Member, now: u64) -> Option<Travel> {
@@ -335,6 +353,7 @@ impl State {
                 },
             );
         }
+        let prior_scene = self.engine.scene().cloned();
         let was = self.engine.scene().and_then(|s| s.start);
         if let (Some(dock), Some(scene), Some(ticket)) =
             (&mut self.dock, self.engine.scene(), &self.moving)
@@ -356,7 +375,9 @@ impl State {
         let interrupted = outcome == Some(Outcome::Cancelled);
         // A menu can cancel the shared motion ticket just before its owner's
         // refusal arrives. Preserve that refusal, but never confirm a lost trip.
-        if let Some((scene, segment, ack)) = sample.receipt {
+        if let Some((scene, segment, ack)) =
+            self.checked_ack(app, now, member, sample.receipt, sample.program_frame)
+        {
             if ack == Ack::Refuse
                 || (!interrupted && (ack != Ack::Done || outcome != Some(Outcome::Running)))
             {
@@ -396,12 +417,26 @@ impl State {
                     m
                 })
                 .collect();
+            self.continue_observation(app, now, &members, muted);
             let book = self.book.as_ref();
             let clock = book.and_then(|b| b.clock().ok());
             let memory = self.config.memory;
-            let completed = self.engine.tick(now, self.config.mode, &members, |a, b| {
-                affinity(book, clock, memory, a, b)
-            });
+            let prior = self.engine.last_decision().map(|d| d.seed);
+            let context = super::encounters::Context {
+                book,
+                clock,
+                memory,
+                profiles: self.psychology.as_ref(),
+                minds: &self.minds,
+            };
+            let completed = self.engine.tick_with(
+                now,
+                self.config.mode,
+                &members,
+                |a, b| affinity(book, clock, memory, a, b),
+                |a, b| context.read(now, a, b),
+            );
+            self.social_trace(app, now, prior);
             // A native takeover can race the last acknowledgement. Re-read
             // the exact shared ticket after validation and before any reward.
             if let Some(s) = completed.filter(|s| {
@@ -412,6 +447,10 @@ impl State {
                     confirmed(s.action, status)
                 }
             }) {
+                if !muted && self.config.memory {
+                    self.witness_retreat(app, now, &members, &s);
+                }
+                self.social_result(now, &s);
                 changed = Some(Encounter {
                     ids: s.ids.clone(),
                     interaction: s.interaction,
@@ -420,6 +459,7 @@ impl State {
                 });
             }
         }
+        self.finish_program(app, now, prior_scene, changed.is_some());
         let scene = self.engine.scene();
         if self
             .relay
@@ -484,10 +524,17 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         .as_ref()
         .and_then(|g| Some((g, g.body(sample.body?)?)))
     else {
-        super::remove(app, window.label());
-        motion::cancel(app, window.label());
-        terrain::clear(app, window.label());
+        if sample.revision == revision {
+            let mut state = life.lock().unwrap();
+            if state.frame_gap(id, window.label(), revision) {
+                super::release_geometry(app, window.label());
+            }
+            motion::cancel(app, window.label());
+            terrain::clear(app, window.label());
+        }
         return Ok(Reply {
+            psychology: None,
+            program: None,
             now: 0,
             cue: None,
             watch: None,
@@ -817,15 +864,17 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     let dispatch = s.origin.elapsed().as_millis() as u64;
     let mut watch = None;
     if let (Some(active), Some(frame)) = (cue.as_ref(), sample.first_frame) {
-        if s.timings.observe(dispatch, active, frame)
-            && active.action == Action::Watch
-            && active.role == 1
-            && prefs.affection
-            && !muted
-            && !reduce
-            && !member.busy
-        {
-            watch = s.single.watch(id, active.interaction, dispatch);
+        if s.timings.observe(dispatch, active, frame) {
+            s.social_frame(dispatch, active);
+            if active.action == Action::Watch
+                && active.role == 1
+                && prefs.affection
+                && !muted
+                && !reduce
+                && !member.busy
+            {
+                watch = s.single.watch(id, active.interaction, dispatch);
+            }
         }
     }
     let goodnight = s.night.show(id, dispatch);
@@ -842,6 +891,8 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     Ok(Reply {
         now: dispatch,
         watch,
+        psychology: s.signals.take(dispatch, id),
+        program: s.track_for(&member),
         goodnight,
         quota,
         wall,
@@ -920,7 +971,7 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
         } else {
             "escape"
         };
-        if s.openings.contains_key(id) && !s.single.claim_move(id, key, now) {
+        if !s.single.claim_move(id, key, now) {
             return Err("此移动机会已过期".into());
         }
         s.evaded.insert(id.into(), now + cooldown);

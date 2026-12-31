@@ -285,6 +285,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn comfort_roles_and_lines_come_only_from_their_own_assignments() {
+        use crate::psychology::Snapshot;
+        use crate::social::observer::comfort_binding;
+        let lib = crate::actions::validate_json(include_str!(
+            "../../../docs/psychology-social/actions.json"
+        ))
+        .unwrap();
+        let profile = |source: &str| Snapshot {
+            enabled: true,
+            local: serde_json::from_str(source).unwrap(),
+            ..Default::default()
+        };
+        let helper = profile(include_str!("../../../docs/psychology-social/local.json"));
+        let mut guest = profile(include_str!(
+            "../../../docs/psychology-social/comfort-guest.json"
+        ));
+        assert!(crate::psychology::validate_local(&guest.local).is_empty());
+        let track = |owner: &Snapshot, role| {
+            let assignment: Assignment =
+                serde_json::from_value(comfort_binding(owner).unwrap().clone()).unwrap();
+            assignment
+                .track("comfort-in-place", &lib, 7, 0, role)
+                .unwrap()
+        };
+        let sender = track(&helper, 0);
+        assert!(sender
+            .steps
+            .iter()
+            .any(|s| s.text.as_deref() == Some("我在这里。")));
+        let receiver = track(&guest, 1);
+        assert_eq!(receiver.action_id, "park:wave");
+        assert_eq!(receiver.slot, 1);
+        assert!(receiver.steps.iter().all(|s| s.text.is_none()));
+        let own = &mut guest.local["programs"]["comfort-in-place"];
+        own["actionId"] = json!("park:hello");
+        own["slots"] = json!([1, 0]);
+        let swapped = track(&guest, 1);
+        assert_eq!(swapped.slot, 0);
+        let lines: Vec<_> = swapped
+            .steps
+            .iter()
+            .filter_map(|s| s.text.as_deref())
+            .collect();
+        assert_eq!(lines, ["好久不见！"]);
+    }
+
     fn bind(id: &str) -> Assignment {
         serde_json::from_value(json!({"version":1,"enabled":true,"sourceId":"builtin","actionId":id,
             "catalogRevision":2,"libraryRevision":builtin().revision,"slots":[0,1],"handoffs":[],"allowFallback":false})).unwrap()

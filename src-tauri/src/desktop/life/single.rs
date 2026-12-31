@@ -93,6 +93,13 @@ pub(super) struct Watch {
 }
 
 impl Single {
+    pub(super) fn frame_gap(&mut self, id: &str) {
+        if let Some(state) = self.openings.get_mut(id) {
+            state.grant = None;
+            state.watch = None;
+        }
+    }
+
     pub(super) fn retire(&mut self, id: &str) {
         self.openings.remove(id);
         self.scenes.remove(id);
