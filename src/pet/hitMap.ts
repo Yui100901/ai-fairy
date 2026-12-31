@@ -111,7 +111,9 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
     const box = canvas.getBoundingClientRect()
     if (!box.width || !box.height || !canvas.width || !canvas.height) continue
     const frame = getFrame(canvas)
-    if (!frame) continue
+    // Omit the whole layer so stale spans disappear and lower copies remain
+    // reachable. A confirmed still is republished without the placeholder.
+    if (!frame || frame.placeholder) continue
     const generation = paintGeneration(frame)
     const peek = peekMask(canvas)
     const inverse = canvasInverse(canvas)

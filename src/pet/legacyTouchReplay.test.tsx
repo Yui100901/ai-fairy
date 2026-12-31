@@ -178,6 +178,24 @@ it('uses current alpha, crop and held-frame priority again on release before dis
   expect(detail).not.toHaveBeenCalled()
 })
 
+it('does not downgrade a temporary poster to a head, body or double-click target', async () => {
+  const { button, host, point, paint } = setup()
+  paint([sleeve, prop], 2, true)
+  point(42, 40).tap()
+  point(58).tap()
+  point(58, 79, 2).tap()
+  await advance(800)
+  expect(readMask(button)[79]).toEqual([])
+  expect(gesture).not.toHaveBeenCalled()
+  expect(head).not.toHaveBeenCalled()
+  expect(detail).not.toHaveBeenCalled()
+  expect(host.openChat).not.toHaveBeenCalled()
+  paint()
+  point(42, 40).tap()
+  await advance(0)
+  expect(head).toHaveBeenCalledOnce()
+})
+
 it('does not let the previous soothed animation leak into a new confirmed round', async () => {
   replayRounds()
   const { point, canvas, paint } = setup()

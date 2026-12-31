@@ -41,7 +41,7 @@ it('binds by the declared zone mapping, never by a matching zone name, and respe
   map.zones.star = 'tail'
   expect(sameHit(point, hit())).toBe(false)
   setFrame(canvas, { ...frame, placeholder: true })
-  expect(hit().partId).toBeUndefined()
+  expect(hit()).toBeNull()
   setFrame(canvas, { ...frame, fallback: 'loading' })
   expect(hit().partId).toBeUndefined()
 })
@@ -144,7 +144,8 @@ it.each([77, 100, 180])('picks the painted prop and mirrors the pixel mask at %i
   expect(hit(.32)).toBeNull()
   expect(readMask(root)[Math.floor(size * .45)]![0]).toBe(shift)
   setFrame(right, { ...frame, placeholder: true })
-  expect(hit(.32, .45, true)?.hotspot).toBeUndefined()
+  expect(hit(.32, .45, true)).toBeNull()
+  expect(readMask(root)[Math.floor(size * .45)]).toEqual([])
   setFrame(right, null)
   expect(readMask(root)[Math.floor(size * .45)]).toEqual([])
 })

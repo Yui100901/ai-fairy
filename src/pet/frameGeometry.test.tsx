@@ -132,6 +132,31 @@ it('aligns the walking foot every 83 ms, even between ordinary status signals', 
   expect(app.row(89)).toEqual([])
 })
 
+it.each(['movie', 'still'])('retires old hits during a poster and re-enables only the final %s', async source => {
+  const app = stage(true)
+  app.draw(sprite(70))
+  await tick(20)
+  expect(app.row(35)).toEqual([70, 90])
+  const card = sprite(10)
+  const mask = vi.fn(card.mask)
+  const alpha = vi.fn(card.alphaAt)
+  app.draw({ ...card, placeholder: true, mask, alphaAt: alpha })
+  // Even before the next host sample, both the retired silhouette and
+  // the poster's own opaque pixels must be inert.
+  expect(zoneAt(app.canvas, 75, 35)).toBeNull()
+  expect(zoneAt(app.canvas, 15, 35)).toBeNull()
+  await tick(20)
+  expect(app.setMask.mock.calls.at(-1)![0]).toHaveLength(100)
+  expect(app.row(35)).toEqual([])
+  expect(mask).not.toHaveBeenCalled()
+  expect(alpha).not.toHaveBeenCalled()
+  app.draw(source === 'movie' ? sprite(40) : { ...card, placeholder: false, fallback: '静态图' })
+  await tick(20)
+  expect(app.row(35)).toEqual(source === 'movie' ? [40, 60] : [10, 30])
+  expect(zoneAt(app.canvas, 15, 35)).toBe(source === 'movie' ? null : 'head')
+  expect(zoneAt(app.canvas, 45, 35)).toBe(source === 'movie' ? 'head' : null)
+})
+
 it('announces a first real video frame immediately after its temporary poster', async () => {
   const app = stage()
   app.draw({ ...sprite(10), placeholder: true })

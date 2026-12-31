@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { testPng } from './pngFixture'
+import { getFrame } from './frame'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WardrobeFrame } from './Fairy'
@@ -136,11 +137,30 @@ it('A23 never paints opaque pixels, caches a rejection per engine and retries af
 it.each(['error', 'timeout'])('A23 keeps the local photo on first-frame %s', async reason => {
   const f = fixture(reason)
   await advance()
+  const canvas = f.view.container.querySelector('canvas')!
+  expect(getFrame(canvas)?.placeholder).toBe(true)
   if (reason === 'error') f.videos[0]!.dispatchEvent(new Event('error'))
   await advance(5100)
+  expect(getFrame(canvas)).toMatchObject({ placeholder: false, fallback: '静态图' })
   expect(f.urls.size).toBe(0)
   expect(f.draw).toHaveBeenCalledOnce()
   expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('已显示静态图'))
+})
+
+it.each(['stalled', 'error'])('confirms the final poster again after video %s', async event => {
+  const f = fixture('interrupt-' + event)
+  await advance()
+  const canvas = f.view.container.querySelector('canvas')!
+  expect(getFrame(canvas)?.placeholder).toBe(true)
+  f.load()
+  await advance()
+  expect(getFrame(canvas)?.placeholder).toBeFalsy()
+  expect(f.draw.mock.calls.at(-1)![0]).not.toBe(f.poster)
+  f.videos[0]!.dispatchEvent(new Event(event))
+  await advance()
+  expect(getFrame(canvas)).toMatchObject({ placeholder: false, fallback: '静态图' })
+  expect(f.draw.mock.calls.at(-1)![0]).toBe(f.poster)
+  expect(f.urls.size).toBe(0)
 })
 
 it.each(['silent', 'broken-audio'])('A23 %s tracks cannot interrupt the transparent movie', async name => {
