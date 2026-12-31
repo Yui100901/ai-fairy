@@ -150,6 +150,31 @@ it('discovers extension counters only on request and keeps unavailable devices d
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('unwatch_metrics', { watchId: 1 }))
 })
 
+it('shows the engine definition and clears the previous physical disk when its slot is reused', async () => {
+  const old = 'a'.repeat(64), replacement = 'b'.repeat(64)
+  invoke.mockResolvedValueOnce({ ...initial, diskBusy: old })
+  render(<MetricSettings />)
+  fireEvent.click(screen.getByText('本机资源监控'))
+  await waitFor(() => expect(watches()).toHaveLength(1))
+  expect(screen.getByText(/最忙引擎/)).toBeTruthy()
+  const reading: Reading = { ...rate(99), metric: 'diskBusy', unit: '%', scope: old }
+  push(0, reading)
+  expect(screen.getByText('99.0%')).toBeTruthy()
+  invoke.mockResolvedValueOnce([
+    { metric: 'diskBusy', id: replacement, label: '物理磁盘 0', status: 'ready', reason: null },
+  ])
+  fireEvent.click(screen.getByText('列出扩展设备'))
+  expect(await screen.findByText(/原设备不可用/)).toBeTruthy()
+  expect(invoke).not.toHaveBeenCalledWith('set_metric_permissions', expect.anything())
+  fireEvent.change(screen.getByLabelText('物理磁盘繁忙度'), { target: { value: replacement } })
+  await waitFor(() => expect(screen.queryByText('99.0%')).toBeNull())
+  push(0, { ...reading, sampledAt: Date.now(), grantRevision: 1 })
+  expect(screen.queryByText('99.0%')).toBeNull()
+  push(0, { ...reading, sampledAt: Date.now(), grantRevision: 2, scope: replacement, value: 0 })
+  expect(screen.getByText('0.0%')).toBeTruthy()
+  expect(watches()).toHaveLength(1)
+})
+
 it.each(localDeadlineCases)('applies the local deadline once for sender offset %i ms', (delta, accepted) => {
   vi.useFakeTimers()
   const { result } = renderHook(() => useMetrics(['download']))

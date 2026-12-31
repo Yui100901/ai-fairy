@@ -46,10 +46,14 @@ Rust 在取快照时核对范围和权限，再给每项读数附上同一次授
 | 平台 | `gpu` | `vram` | `diskBusy` |
 | --- | --- | --- | --- |
 | Linux | DRM 提供非零且唯一的 `unique_id` 和 `gpu_busy_percent` 时可用。取驱动给出的整卡百分比，不相加各引擎 | 同样需可靠设备标识。由 `mem_info_vram_used` 和非零 `mem_info_vram_total` 获取本地显存池并显示已用、总量和百分比。独显一般是板载显存，集显可能是固定预留。动态共享内存、GTT 和无明确上限的统一内存不计入 | 具有设备节点和 `diskseq` 的整盘，排除分区及普通虚拟层。取 /sys/block 下 stat 的第 10 字段（有 I/O 的累计毫秒），按真实经过时间作差。首轮、计数回退和时钟断档只预热。卷空间仍按卷单独测量 |
-| Windows | 当前未接入可核验的整卡计数器，显示不支持 | 未接入专用显存池，显示不支持 | 未接入物理盘时间计数，显示不支持 |
+| Windows | WDDM 的全局节点运行时间。逐节点计算区间占用率，取所选显卡的最忙引擎。首轮、引擎数变化、任一节点回退、时钟断档只预热 | 专用显存容量明确且本地和非本地内存组分离时，将非 aperture 显存段的驻留字节相加。排除混合集显、独占系统内存与共享预算 | 读取所选整盘的 PhysicalDisk 空闲时间。忙时为 1 减去空闲增量与同源时间增量的比值。计数回退、零间隔或时间断档只预热 |
 | macOS | IOKit 的 IOAccelerator 服务若在 PerformanceStatistics 发布整数 `Device Utilization %` 或 `GPU Activity(%)`，采用其中一个整卡值 | 仅在 AMD 或 NVIDIA 设备同时提供 `vramUsedBytes` 和明确非零的 `VRAM,totalMB` 时使用。Apple Silicon 统一内存和 Intel 共享内存不计入 | 显示不支持。系统按每笔请求累计读、写耗时，并发 I/O 会重复计时，无法从中得到实际忙时 |
 
 三个指标按各自的授权、订阅和可用性运行。无需显存即可开启 GPU。设备选择器标明不可用和拒绝访问。采样期间，过期、预热、移除、无权限和不支持均没有有效数值。真实 0% 仍可显示。列出设备时核对标识、静态上限和计数器能力。macOS 需要取得驱动统计字典以检查字段和类型，未授权时不解码、缓存或发送动态值。显存上限缺失、无效或为零时禁止授权显存，其他可用指标仍可选择。先在所有显卡上核对标识是否唯一，即使重名卡缺少某个计数器，也拒绝选择该标识。Linux 单类设备超过 64 个或目录超过 4096 项时，无法排除截断部分存在重复标识，该类暂不可选。Linux 磁盘绑定本次开机及内核磁盘序号，重启或更换磁盘后需重新选择。旧规则保留原设备，重新选定时需显式修改规则。硬件标识经本机摘要转换，授权只保留不透明编号。
+
+Windows 使用 [WDDM 适配器查询](https://learn.microsoft.com/windows-hardware/drivers/ddi/d3dkmthk/ne-d3dkmthk-_kmtqueryadapterinfotype) 和系统级 D3DKMTQueryStatistics。限可确认只含一个物理设备的硬件渲染适配器，拒绝软件、间接和虚拟适配器。无需创建渲染上下文。最多 64 个适配器，每卡分别限制 64 个节点、64 个显存段。需可查询物理卡数量，显存还需 WDDM 2.2 的段组大小。显卡 GUID 和 LUID 共同参与摘要，驱动重载或开机后身份变化需要重选。节点时间按 [系统级节点采样实践](https://github.com/winsiderss/systeminformer/blob/6e00e611aeba50de1e2ca4ffdd4535a3489f871a/plugins/ExtendedTools/gpumon.c#L767-L769) 使用 [100 纳秒计数](https://github.com/winsiderss/systeminformer/blob/6e00e611aeba50de1e2ca4ffdd4535a3489f871a/plugins/ExtendedTools/exttools.h#L465-L478)。SDK 头文件的单位注释与该用法不同，真机需用持续负载与任务管理器最忙引擎核对比例和量级。
+
+Windows 物理盘使用 [PDH 的精确计时器](https://learn.microsoft.com/windows/win32/perfctrs/calculating-counter-values) 与 [硬件设备 GUID](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntddstor/ns-ntddstor-_storage_device_number_ex)。只对固定、直连的 ATA、SATA、NVMe、SAS 或 UFS 整盘开放。列表用系统本地化路径定位，不以盘号或盘符保存授权。硬件标识冲突时整组磁盘暂不可用，随机编号不可选。采样前后核对身份，只对所选实例采集，不读文件内容、不启停系统磁盘计数。虚拟盘、阵列、USB 移动盘或禁用计数器的机器可能没有合格设备。
 
 macOS 的驱动统计字段并非所有机型都有。设备选择绑定本次开机和 IORegistry 服务编号。重启或驱动重新注册后需重选。同一设备的 GPU 和显存可用性分别判断，不启动 Metal。采样结束会检查服务是否仍在注册表中。已报告关闭的显卡不沿用残留计数。磁盘容量仍可单独使用，忙时限制依据 [Apple 存储驱动的逐请求计时](https://github.com/apple-oss-distributions/IOStorageFamily/blob/7edb88fbae296fb7c8ce2f64e115e116e566d51c/IOBlockStorageDriver.cpp#L551-L576)。
 
@@ -62,7 +66,7 @@ macOS 的驱动统计字段并非所有机型都有。设备选择绑定本次�
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml --bin ai-fairy metrics::` 使用合成计数、模拟设备、暂停时钟和多窗口订阅，覆盖重连、回绕、超时、撤权、清理和载荷边界。
 - `pnpm exec vitest run src/metrics/metrics.test.tsx --maxWorkers=1 --testTimeout=30000` 使用模拟 IPC 验证默认授权、预览生命周期、撤权、过期、迟到消息和选卷。
 
-macOS 使用合成注册表服务核对字段选择、设备身份、无独立显存、掉线和权限失败。仅申请显卡时不枚举物理盘，反之亦然。Linux 合成 sysfs 目录验证双显卡、重复标识、显存上限、磁盘计时和设备更换。模拟探针验证拒绝访问、退避、取消及基础采样隔离。阻塞枚举并同时撤权，验证修订冲突和超时都不会让迟到的授权覆盖撤权结果。原生 `synthetic_drm_counter_to_one_high_and_one_recovery_with_real_dispatch` 从文件读数走到一次高位和一次恢复的窗口签收。前端使用授权和能力回包替身验证不可用、有效零与过期差异。平台实机数值比对、休眠唤醒和热插拔演示另行验收。这里的自动化不要求真实档案、真实流量或正式素材。
+Windows 合成 WDDM 适配器和本地化 PDH 目录覆盖多引擎、显存分段、同号换盘、标识冲突及计数时钟。原生 `windows_engine_and_idle_timers_each_dispatch_one_high_and_one_recovery` 对 GPU 与物理盘分别从累计计数走到高位和恢复各一次窗口签收。macOS 使用合成注册表服务核对字段选择、设备身份、无独立显存、掉线和权限失败。仅申请显卡时不枚举物理盘，反之亦然。Linux 合成 sysfs 目录验证双显卡、重复标识、显存上限、磁盘计时和设备更换。模拟探针验证拒绝访问、退避、取消及基础采样隔离。阻塞枚举并同时撤权，验证修订冲突和超时都不会让迟到的授权覆盖撤权结果。原生 `synthetic_drm_counter_to_one_high_and_one_recovery_with_real_dispatch` 从文件读数走到一次高位和一次恢复的窗口签收。前端使用授权和能力回包替身验证不可用、有效零与过期差异。平台实机数值比对、休眠唤醒和热插拔演示另行验收。这里的自动化不要求真实档案、真实流量或正式素材。
 
 ### 授权与取消边界
 
