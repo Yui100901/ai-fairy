@@ -343,3 +343,33 @@ it('drops a late poster decode on replacement without asking for another fallbac
   expect(f.urls.size).toBe(0)
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it.each([
+  ['initial-empty', false, '首帧没有可见内容。'],
+  ['later-empty', true, '视频播放中出现不可见帧。'],
+  ['initial-read', false, '当前内核未能解码视频首帧。'],
+  ['later-read', true, '视频播放中断。'],
+] as const)('identifies the actual video failure stage for %s', async (name, started, reason) => {
+  const f = fixture(name, false, false, false)
+  await advance()
+  if (started) {
+    f.load()
+    await advance(200)
+    expect(f.draw.mock.calls.length).toBeGreaterThan(2)
+    expect(f.draw.mock.calls.at(-1)![0]).not.toBe(f.poster)
+  }
+  const empty = name.endsWith('empty')
+  if (empty) f.sample.mockReturnValueOnce({ data: Uint8ClampedArray.of(0, 0, 0, 0) })
+  else f.sample.mockImplementationOnce(() => { throw Error('pixel read unavailable') })
+  if (!started) f.load()
+  await advance(120)
+  expect(f.notice).toHaveBeenLastCalledWith(reason + '已显示静态图。')
+  expect(f.draw.mock.calls.at(-1)![0]).toBe(f.poster)
+  expect(f.urls.size).toBe(0)
+  if (empty) {
+    f.change(name, 'playing', false)
+    await advance()
+    expect(f.requests).toEqual([false])
+    expect(f.notice).toHaveBeenLastCalledWith(reason + '已显示静态图。')
+  }
+})

@@ -19,6 +19,7 @@ interface Options {
 }
 
 const unavailable = '当前内核未能解码视频首帧。'
+const interrupted = '视频播放中断。'
 const opaque = '视频缺少透明背景，或当前内核丢失了透明通道。'
 const muted = '音轨不可用，已静音播放。'
 
@@ -44,7 +45,7 @@ function release(element?: HTMLMediaElement) {
   if (url) URL.revokeObjectURL(url)
 }
 
-function transparency(pixels: Uint8ClampedArray) {
+function transparency(pixels: Uint8ClampedArray, shown: boolean) {
   let clear = false
   let visible = false
   for (let i = 3; i < pixels.length; i += 4) {
@@ -52,7 +53,8 @@ function transparency(pixels: Uint8ClampedArray) {
     else visible = true
     if (clear && visible) return ''
   }
-  return clear ? '首帧没有可见内容。' : opaque
+  if (!clear) return opaque
+  return shown ? '视频播放中出现不可见帧。' : '首帧没有可见内容。'
 }
 
 // Only the wardrobe opts in. Each audio track has its own lifetime, including
@@ -156,7 +158,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       if (!context) throw new Error()
       context.clearRect(0, 0, width, height)
       context.drawImage(video, 0, 0, width, height)
-      const reason = transparency(context.getImageData(0, 0, width, height).data)
+      const reason = transparency(context.getImageData(0, 0, width, height).data, shown)
       if (reason) {
         fail(reason, true)
         return false
@@ -168,7 +170,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       updated = performance.now()
       return true
     } catch {
-      fail(unavailable)
+      fail(shown ? interrupted : unavailable)
       return false
     }
   }
@@ -209,8 +211,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     if (!wholeLoop) video.onended = video.ontimeupdate = boundary
     video.playsInline = true
     video.preload = 'auto'
-    video.onstalled = () => fail('视频播放中断。')
-    video.onerror = () => fail(shown ? '视频播放中断。' : unavailable, !shown)
+    video.onstalled = () => fail(interrupted)
+    video.onerror = () => fail(shown ? interrupted : unavailable, !shown)
     // Some WebViews fire loadeddata before the paused first frame is
     // available to drawImage. Give the compositor its next turn, keeping
     // playback paused so the first frame still has to pass the alpha test.
