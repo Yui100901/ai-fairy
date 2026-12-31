@@ -198,6 +198,7 @@ fn main() {
             desktop::life::psychology::my_psychology,
             desktop::life::psychology::validate_psychology,
             desktop::life::rules::preview_action_rules,
+            desktop::life::psychology::preview_psychology,
             desktop::life::psychology::read_psychology_presets,
             desktop::life::psychology::save_psychology_presets,
             desktop::life::save_life,

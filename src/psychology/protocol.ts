@@ -6,7 +6,8 @@ export const eventKinds = [
   'lift.held', 'lift.release.gentle', 'social.ball.near', 'social.threat.started',
   'social.watch.started', 'social.cooperation.completed', 'social.retreat.completed',
   'social.comfort.completed', 'social.relay.completed', 'work.started', 'work.completed',
-  'work.failed', 'chat.thinking', 'chat.speaking',
+  'work.failed', 'work.running', 'work.waiting', 'chat.thinking', 'chat.replied',
+  'chat.failed', 'chat.speaking', 'chat.ended',
 ] as const
 export type EventKind = typeof eventKinds[number]
 

@@ -1,0 +1,339 @@
+[
+  {
+    "id": "work-start",
+    "on": "work.started",
+    "effects": [
+      {
+        "field": "emotion.curiosity",
+        "delta": 8
+      }
+    ]
+  },
+  {
+    "id": "work-done",
+    "on": "work.completed",
+    "effects": [
+      {
+        "field": "emotion.joy",
+        "delta": 16
+      }
+    ]
+  },
+  {
+    "id": "work-failure",
+    "on": "work.failed",
+    "effects": [
+      {
+        "field": "emotion.sadness",
+        "delta": 16,
+        "multiply": [
+          {
+            "field": "traits.sensitivity",
+            "points": [
+              [
+                0,
+                0.5
+              ],
+              [
+                100,
+                1.5
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "chat-reply",
+    "on": "chat.replied",
+    "effects": [
+      {
+        "field": "emotion.affection",
+        "delta": 6
+      }
+    ]
+  },
+  {
+    "id": "pat",
+    "on": "pet.head",
+    "effects": [
+      {
+        "field": "emotion.joy",
+        "delta": 15
+      },
+      {
+        "field": "emotion.affection",
+        "delta": 12
+      }
+    ]
+  },
+  {
+    "id": "poke",
+    "on": "touch.poke.confirmed",
+    "effects": [
+      {
+        "field": "emotion.anger",
+        "delta": 10,
+        "multiply": [
+          {
+            "field": "traits.sensitivity",
+            "points": [
+              [
+                0,
+                0.5
+              ],
+              [
+                100,
+                1.5
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "field": "emotion.surprise",
+        "delta": 12
+      }
+    ]
+  },
+  {
+    "id": "soothe",
+    "on": "touch.soothe.confirmed",
+    "effects": [
+      {
+        "field": "emotion.anger",
+        "delta": -50
+      },
+      {
+        "field": "emotion.fear",
+        "delta": -35
+      },
+      {
+        "field": "emotion.jealousy",
+        "delta": -45
+      },
+      {
+        "field": "emotion.affection",
+        "delta": 15
+      }
+    ]
+  },
+  {
+    "id": "shake",
+    "on": "lift.shake.confirmed",
+    "effects": [
+      {
+        "field": "emotion.fear",
+        "delta": 30,
+        "multiply": [
+          {
+            "field": "traits.courage",
+            "points": [
+              [
+                0,
+                1.5
+              ],
+              [
+                100,
+                0.5
+              ]
+            ]
+          },
+          {
+            "field": "traits.sensitivity",
+            "points": [
+              [
+                0,
+                0.5
+              ],
+              [
+                100,
+                1.5
+              ]
+            ]
+          },
+          {
+            "field": "relationship.trust",
+            "points": [
+              [
+                0,
+                1
+              ],
+              [
+                100,
+                0.3
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "field": "emotion.surprise",
+        "delta": 35
+      }
+    ]
+  },
+  {
+    "id": "gentle",
+    "on": "lift.release.gentle",
+    "effects": [
+      {
+        "field": "emotion.fear",
+        "delta": -10
+      },
+      {
+        "field": "emotion.joy",
+        "delta": 5
+      }
+    ]
+  },
+  {
+    "id": "ball",
+    "on": "social.ball.near",
+    "effects": [
+      {
+        "field": "emotion.fear",
+        "delta": 30,
+        "multiply": [
+          {
+            "field": "traits.courage",
+            "points": [
+              [
+                0,
+                1.5
+              ],
+              [
+                100,
+                0.5
+              ]
+            ]
+          },
+          {
+            "field": "traits.sensitivity",
+            "points": [
+              [
+                0,
+                0.5
+              ],
+              [
+                100,
+                1.5
+              ]
+            ]
+          },
+          {
+            "field": "relationship.trust",
+            "points": [
+              [
+                0,
+                1
+              ],
+              [
+                100,
+                0.3
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "field": "emotion.curiosity",
+        "delta": 30
+      }
+    ]
+  },
+  {
+    "id": "threat",
+    "on": "social.threat.started",
+    "effects": [
+      {
+        "field": "emotion.fear",
+        "delta": 30,
+        "multiply": [
+          {
+            "field": "traits.courage",
+            "points": [
+              [
+                0,
+                1.5
+              ],
+              [
+                100,
+                0.5
+              ]
+            ]
+          },
+          {
+            "field": "traits.sensitivity",
+            "points": [
+              [
+                0,
+                0.5
+              ],
+              [
+                100,
+                1.5
+              ]
+            ]
+          },
+          {
+            "field": "relationship.trust",
+            "points": [
+              [
+                0,
+                1
+              ],
+              [
+                100,
+                0.3
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "field": "emotion.surprise",
+        "delta": 40
+      }
+    ]
+  },
+  {
+    "id": "watch",
+    "on": "social.watch.started",
+    "effects": [
+      {
+        "field": "emotion.jealousy",
+        "delta": 18
+      }
+    ]
+  },
+  {
+    "id": "cooperate",
+    "on": "social.cooperation.completed",
+    "effects": [
+      {
+        "field": "emotion.joy",
+        "delta": 22
+      },
+      {
+        "field": "emotion.affection",
+        "delta": 15
+      }
+    ]
+  },
+  {
+    "id": "comfort",
+    "on": "social.comfort.completed",
+    "effects": [
+      {
+        "field": "emotion.fear",
+        "delta": -30
+      },
+      {
+        "field": "emotion.affection",
+        "delta": 12
+      }
+    ]
+  }
+]

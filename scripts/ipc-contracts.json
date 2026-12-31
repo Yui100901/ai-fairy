@@ -89,6 +89,19 @@
     ],
     "output": "候选顺序与排除原因"
   },
+  "preview_psychology": {
+    "bounds": "256 KiB 单份只读",
+    "caller": "主窗口",
+    "cancel": "丢弃旧草稿结果",
+    "client": "src/psychology/preview.ts",
+    "input": [
+      "local",
+      "module",
+      "offsets",
+      "seed"
+    ],
+    "output": "草稿派生值、单位与来源"
+  },
   "quota_attach": {
     "bounds": "每窗口保留一个通道",
     "caller": "当前注册精灵窗口",

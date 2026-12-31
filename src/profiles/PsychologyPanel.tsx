@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { traitKeys, type Trait } from '../psychology/config'
-import { readPsychology, type Snapshot } from '../psychology/repository'
-import type { Preferences } from '../social/model'
 import type { Profile } from './model'
-
-const labels: Record<Trait, string> = {
-  extraversion: '外向', courage: '勇气', curiosity: '好奇', friendliness: '友善',
-  activity: '活跃', sensitivity: '敏感', attachment: '依恋', mischief: '调皮',
-}
+import type { Preferences } from '../social/model'
+import { readPsychology, readShelf, savePsychology, type Snapshot, type Shelf } from '../psychology/repository'
+import { applyTemplate, suggest } from '../psychology/presets'
+import { TraitsEditor } from '../psychology/TraitsEditor'
 
 export interface PsychologyPanelProps {
   pet: Profile
@@ -20,40 +16,70 @@ export interface PsychologyPanelProps {
   onEdit?: () => void
 }
 
-// The configuration is read on demand. Runtime traits and decisions require the native owner.
-export function PsychologyPanel(props: PsychologyPanelProps) {
-  return <SavedProfile key={props.pet.id} {...props} />
+export function PsychologyPanel(props:PsychologyPanelProps) {
+  return <ProfilePanel key={props.pet.id} {...props}/>
 }
-
-function SavedProfile({ pet, mode, visible, onEdit }: PsychologyPanelProps) {
-  const [snapshot, setSnapshot] = useState<Snapshot>()
-  const [error, report] = useState('')
-  const [reload, refresh] = useState(0)
-  useEffect(() => {
-    if (!visible || mode !== 'traits' || !isTauri()) return
-    let live = true
-    setSnapshot(undefined)
-    report('')
-    void readPsychology(pet.id).then(value => {
-      if (live) setSnapshot(value)
-    }, reason => { if (live) report(String(reason)) })
-    return () => { live = false }
-  }, [pet.id, visible, mode, reload])
-
-  if (mode === 'debug') return <p>实时心理诊断尚未接入。可在「性格与心理」核对已保存的配置。</p>
-  const problem = error || snapshot?.problem
-  return <section className="pet-fields">
-    <strong>{pet.name} · 已保存的心理配置</strong>
-    {!isTauri() ? <p>浏览器预览无法读取桌面心理配置。</p>
-      : problem ? <p role="alert">{problem}</p>
-      : !snapshot ? <p role="status">正在读取心理配置…</p>
-      : <>
-        <p>修订 {snapshot.revision} · {snapshot.enabled ? '配置已启用' : '配置未启用'} · {snapshot.module?.id ?? '未绑定心理模块'}</p>
-        {snapshot.module && <ul>{traitKeys.map(key => <li key={key}>{labels[key]} · 模块 {snapshot.module?.traits?.[key] ?? '未指定'}
-          {' · '}本只 {snapshot.local.traits?.[key] ?? '未指定'}{snapshot.local.locked?.includes(key) && '（已锁定）'}</li>)}</ul>}
-      </>}
-    {isTauri() && <button type="button" onClick={() => refresh(n => n + 1)} disabled={!problem && !snapshot}>重新读取</button>}
-    <p>心理配置目前只读。原有互动性格仍可在伙伴互动里调整。</p>
-    {onEdit && <button type="button" onClick={onEdit}>前往伙伴互动</button>}
-  </section>
+function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:PsychologyPanelProps){
+  const [current,setCurrent]=useState<Snapshot>()
+  const [draft,edit]=useState<Snapshot>()
+  const [shelf,setShelf]=useState<Shelf>({revision:0,presets:[]})
+  const [message,report]=useState('')
+  const [reload,refresh]=useState(0)
+  const [working,setWorking]=useState(false)
+  const [key,remount]=useState(0)
+  const dirty=!!draft && JSON.stringify(draft)!==JSON.stringify(current)
+  function busy(value:boolean){setWorking(value);onBusy(value)}
+  useEffect(()=>{onDirty(dirty)},[dirty,onDirty])
+  useEffect(()=>{
+    if(!visible) return
+    let live=true
+    void Promise.all([readPsychology(pet.id),readShelf()]).then(([snapshot,collection])=>{
+      if(!live)return
+      setShelf(collection)
+      const suggested=snapshot.module||snapshot.problem?snapshot:applyTemplate(snapshot,suggest(temperament))
+      if(dirty && current) {
+        if(snapshot.revision!==current.revision) report('本只已在别处更新，草稿仍保留。可放弃草稿并重新读取。')
+        return
+      }
+      setCurrent(suggested);edit(suggested);report(snapshot.problem??'')
+      remount(k=>k+1)
+    },error=>{if(live)report(String(error))})
+    return ()=>{live=false}
+  },[pet.id,visible,reload,temperament])
+  async function save(){
+    if(!draft||working) return
+    busy(true)
+    try {
+      const result=await savePsychology(pet.id,draft)
+      setCurrent(result);edit(result);remount(k=>k+1)
+      report('已保存本只心理设置 · 版本 '+result.revision)
+    } catch(error){report(String(error))}
+    finally{busy(false)}
+  }
+  function discard(){
+    edit(undefined);setCurrent(undefined);report('');refresh(n=>n+1)
+  }
+  if(!current||!draft||current.problem) return <div className="mind-panel">
+    <p role="status">{message||'正在读取心理设置…'}</p>
+    {!!message&&<button type="button" onClick={discard}>重新读取心理设置</button>}
+  </div>
+  if(mode==='debug') return <p>心理调试器尚未接入。请先配置性格与心理。</p>
+  return <fieldset disabled={working} className="mind-panel">
+    <div className="mind-row"><strong>{pet.name} · 性格与心理</strong>
+      <label><input type="checkbox" checked={draft.enabled} onChange={e=>edit({...draft,enabled:e.target.checked})}/>启用心理系统</label>
+    </div>
+    <p>本页可保存模板与覆盖，桌面行动将在原生执行器接入后启用。</p>
+    {!draft.enabled&&<p>当前沿用原互动性格。可以先调整模板，勾选启用并保存后用于这只精灵。</p>}
+    {!isTauri()&&<p>浏览器预览无法读取桌面心理配置，演示更改仅保留在当前页面。</p>}
+    {onEdit&&<button type="button" onClick={onEdit}>前往伙伴互动</button>}
+    <TraitsEditor key={key} draft={draft} change={edit} shelf={shelf} setShelf={setShelf} report={report} busy={busy}/>
+    <label><input type="checkbox" checked={!!draft.local.tracking}
+      onChange={e=>edit({...draft,local:{...draft.local,tracking:e.target.checked}})}/>记录本次运行的决策明细（最多 100 条）</label>
+    {message&&<p role="status">{message}</p>}
+    <div className="mind-row mind-save">
+      <button type="button" className="mind-primary" disabled={!dirty} onClick={()=>void save()}>保存本只心理设置</button>
+      <button type="button" onClick={discard}>{dirty?'放弃草稿并重新读取':'重新读取'}</button>
+      <small>{dirty?'有未保存修改':'配置版本 '+current.revision}</small>
+    </div>
+  </fieldset>
 }
