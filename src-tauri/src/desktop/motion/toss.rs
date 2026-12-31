@@ -23,8 +23,19 @@ pub(crate) struct Launch {
     pub silhouette: Option<[f64; 4]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Progress {
+    falling: bool,
+    hits: usize,
+    step: usize,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Flight {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
+    #[serde(skip)]
+    turns: Vec<(u64, bool)>,
     pub ms: u64,
     pub impacts: Vec<u64>,
     pub hard: bool,
@@ -32,6 +43,21 @@ pub(crate) struct Flight {
     pub glide: bool,
     #[serde(skip)]
     pub(super) landing: Option<Landing>,
+}
+
+impl Flight {
+    // Only the shared native ticket advances this cursor. Report changes,
+    // rather than streaming coordinates to the webview on every frame.
+    pub fn observe(&mut self, ms: u64) -> bool {
+        let turns = self.turns.partition_point(|t| t.0 <= ms);
+        let hits = self.impacts.partition_point(|&time| time <= ms);
+        let next = Progress {
+            falling: self.turns[turns - 1].1,
+            hits,
+            step: hits + turns,
+        };
+        self.progress.replace(next) != Some(next)
+    }
 }
 
 const STEP: u64 = 10;
@@ -77,6 +103,7 @@ pub(super) fn simulate(
     }
     let mut knots = vec![(0., [(0., 0.); 2])];
     let mut impacts = Vec::new();
+    let mut turns = vec![(0, vy >= 0.)];
     let mut peak: f64 = 0.;
     let mut last = body;
     for ms in (STEP..=LIMIT).step_by(STEP as usize) {
@@ -127,6 +154,9 @@ pub(super) fn simulate(
                 landed = true;
             }
         }
+        if turns.last().is_some_and(|t| t.1 != (vy >= 0.)) {
+            turns.push((ms, vy >= 0.));
+        }
         if hit && impacts.len() < 4 {
             impacts.push(ms);
         }
@@ -149,6 +179,8 @@ pub(super) fn simulate(
                 knots,
                 lift: false,
                 flight: Some(Flight {
+                    progress: None,
+                    turns,
                     ms,
                     impacts,
                     hard: peak > 1000.,
@@ -228,6 +260,29 @@ mod tests {
                 assert_eq!(last.y + pet.h, stage.work.y + stage.work.h);
             }
         }
+    }
+
+    #[test]
+    fn cues_follow_confirmed_turns_and_collisions_only() {
+        let (stage, pet) = desktop(1.);
+        let mut throw = run(&stage, pet, Preset::Spring, [0., -400.])
+            .flight
+            .unwrap();
+        assert!(throw.observe(0));
+        assert!(!throw.progress.unwrap().falling);
+        assert!(!throw.observe(0));
+        let impact = throw.impacts[0];
+        assert!(throw.observe(impact - 1));
+        assert!(throw.progress.unwrap().falling);
+        assert_eq!(throw.progress.unwrap().hits, 0);
+        assert!(throw.observe(impact));
+        assert!(!throw.progress.unwrap().falling);
+        assert_eq!(throw.progress.unwrap().hits, 1);
+        assert!(!throw.observe(impact));
+        let mut drop = run(&stage, pet, Preset::Normal, [0., 0.]).flight.unwrap();
+        assert!(drop.observe(0));
+        assert!(drop.progress.unwrap().falling);
+        assert_eq!(drop.progress.unwrap().hits, 0);
     }
 
     #[test]

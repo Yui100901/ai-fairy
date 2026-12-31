@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { interactionId } from '../appearance/interactions'
 import type { Visual } from '../profiles/model'
 import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
@@ -8,7 +9,10 @@ import { perform } from './scene'
 import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
-type Reply = ClockedCue & { fall?: boolean; beat?: boolean; walking: boolean; pointer: [number, number] | null }
+type Reply = ClockedCue & {
+  fall?: boolean; beat?: boolean; walking: boolean; pointer: [number, number] | null
+  ledge?: { climb: boolean; side: 'left' | 'right' | null }
+}
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix'
 const evade = async (reason: 'flee' | 'escape') => {
@@ -152,6 +156,9 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
     !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
     active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
+  const ledge = active && physical && prefs?.perch && !prefs.fixed && !reply.cue && reply.walking && reply.ledge
+    ? interactionId(reply.ledge.climb ? 'ledge-climb' : 'ledge-jump', reply.ledge.side ?? undefined)
+    : undefined
   const takeFrame = useFirstFrame(root, scene && active && reply.cue ? reply : undefined)
   useEffect(() => {
     set(undefined)
@@ -174,7 +181,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
           (holding.current || (held && !blocked.current && !frame))
         // Freeze the body throughout an action. A fresh bound is required after
         // a resize, a replacement player or a lost frame.
-        if (!frame && !held && !blocked.current && !flight.current && !previous?.cue) body = undefined
+        if (!frame && !held && !blocked.current && !flight.current && !previous?.cue && !previous?.ledge) body = undefined
         else if (frame && !body && !blocked.current && frame.rect.width && frame.rect.height)
           body = bodyBox(frame, size, left, top)
         const point = frame && settings.ability && (settings.prefs.lift || settings.prefs.catch) && contactPoint(frame, settings.ability)
@@ -191,6 +198,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
         if (!live) return
         previous = result
         set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
+          old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
           old.pointer?.[0] === result.pointer?.[0] && old.pointer?.[1] === result.pointer?.[1] ? old : result)
       } catch {
         previous = undefined
@@ -198,7 +206,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
       }
       // Only speed up the short ready barrier. A waiting partner learns of
       // the shared start promptly, without increasing idle work or rerolling.
-      const tracking = previous?.cue || (!reduced && (settings.prefs.gaze || settings.prefs.flee))
+      const tracking = previous?.cue || previous?.ledge || (!reduced && (settings.prefs.gaze || settings.prefs.flee))
       if (live) timer = window.setTimeout(poll, previous?.cue?.start === null ? 32 : tracking ? 85 : 210)
     }
     void poll()
@@ -221,7 +229,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, precise, perch: !!(physical && prefs?.perch && !prefs.fixed),
+  return { scene, ledge, precise, perch: !!(physical && prefs?.perch && !prefs.fixed),
     assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking)), head, attention, prefs, control,
     watch, affection, paused: !!settings && !on, reduced: !!settings?.reduced, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

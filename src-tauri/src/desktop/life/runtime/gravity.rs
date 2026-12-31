@@ -126,13 +126,14 @@ pub(crate) async fn toss_pet(
         }
         // No shared ticket was issued. Revalidate the original, exactly once.
     };
-    let Some(flight) = ticket.flight.clone() else {
+    let Some(mut flight) = ticket.flight.clone() else {
         ticket.cancel();
         return Ok(false);
     };
     // Never hold the desktop gate while waiting for the exact native ticket.
     let deadline = Instant::now() + Duration::from_millis(flight.ms + 500);
-    if started.send(flight).is_err() {
+    flight.observe(0);
+    if started.send(flight.clone()).is_err() {
         ticket.cancel();
         return Ok(false);
     }
@@ -144,7 +145,13 @@ pub(crate) async fn toss_pet(
         match ticket.status(app) {
             Outcome::Completed => return Ok(true),
             Outcome::Cancelled => return Ok(false),
-            Outcome::Running => tokio::time::sleep(Duration::from_millis(16)).await,
+            Outcome::Running => {
+                if flight.observe(ticket.confirmed_ms()) && started.send(flight.clone()).is_err() {
+                    ticket.cancel();
+                    return Ok(false);
+                }
+                tokio::time::sleep(Duration::from_millis(16)).await;
+            }
         }
     }
 }

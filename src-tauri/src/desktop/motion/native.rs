@@ -292,7 +292,10 @@ impl Performance {
         };
         let start = travel.start_time(app).ok_or(denied)?;
         let last = first_frame(start, Instant::now()).ok_or(denied)?;
-        let ticket = Arc::new(Ticket::default());
+        let ticket = Arc::new(Ticket {
+            ledge: super::LedgeCue::for_motion(kind),
+            ..Ticket::default()
+        });
         {
             let current = state.1.lock().unwrap();
             let mut tracks = state.0.lock().unwrap();
@@ -413,6 +416,14 @@ impl Performance {
             return Some(true);
         }
         self.retry = false;
+        // Publish progress only after checking the previous placement. A late
+        // frame or a failed native move must not advance the impact cue.
+        if let Some(flight) = &self.route.flight {
+            self.ticket.confirmed_ms.store(
+                (self.sent * flight.ms as f64).round() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
         if self.sent >= 1. {
             return Some(false);
         }

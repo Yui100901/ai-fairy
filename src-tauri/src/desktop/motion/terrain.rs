@@ -549,7 +549,7 @@ impl Landing {
         ticket: &super::Ticket,
     ) {
         let mut guard = sessions.0.lock().unwrap();
-        let mut outcome = ticket.0.lock().unwrap();
+        let mut outcome = ticket.outcome.lock().unwrap();
         if *outcome == super::Outcome::Running {
             guard
                 .entry(label.into())
@@ -817,11 +817,16 @@ mod tests {
             panic!()
         };
         assert!(climb.climb);
+        use super::super::{Kind, LedgeCue};
+        let cue = LedgeCue::for_motion(&Kind::Perch(climb)).unwrap();
+        assert!(cue.climb && cue.side.is_none());
         s.turns = 15;
         let Step::Move(jump) = s.choose(&windows, climb.foot, work, 1., prefs()) else {
             panic!()
         };
         assert!(jump.jump);
+        let cue = LedgeCue::for_motion(&Kind::Perch(jump)).unwrap();
+        assert!(!cue.climb && cue.side == Some("right"));
         assert!(matches!(
             s.choose(
                 &windows,

@@ -311,3 +311,19 @@ it.each(['2d', 'glb', 'vrm', 'mixed'])('copies only a completed %s role surface 
   expect(() => copy(actor)).toThrow('失效')
   if (type !== '2d') expect(instance.dispose).toHaveBeenCalledOnce()
 })
+
+it('records the actual static substitute for a missing interaction and clears it on the next action', async () => {
+  invoke.mockResolvedValueOnce({
+    regions: [], candidates: [flat], posterAvailable: false, requestedAction: 'interaction:land-soft',
+    resolvedAction: 'core:happy', reason: '未提供专用素材',
+  })
+  const view = render(<Fairy {...input} action="interaction:land-soft" sourceId="builtin" />)
+  await run()
+  const canvas = view.container.querySelector('canvas')!
+  expect(getFrame(canvas)?.interaction).toEqual({
+    request: 'interaction:land-soft', selected: 'core:happy', media: '静态图', reason: '未提供专用素材',
+  })
+  view.rerender(<Fairy {...input} packId={null} action="idle" />)
+  await run()
+  expect(getFrame(canvas)?.interaction).toBeUndefined()
+})

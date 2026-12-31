@@ -31,6 +31,14 @@ function painter(ctx: RenderContext, plan: Plan) {
   return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: string, placeholder?: boolean) => {
     ctx.publish(() => {
       const output = paintFrame(canvas, edge, bitmap, frames, frame, plan.regions)
+      const request = plan.requestedAction
+      if (request?.startsWith('interaction:') && !placeholder) {
+        const selected = ctx.selection.selected
+        const media = fallback || (selected?.kind === 'video' ? '视频' :
+          selected?.kind === 'strip' && (selected.cut?.lastFrame ?? selected.frameCount - 1) > (selected.cut?.firstFrame ?? 0)
+            ? '精灵图' : '静态图')
+        output.interaction = { request, selected: plan.resolvedAction, media, reason: plan.reason }
+      }
       const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction)
       return { ...output, placeholder, fallback: fallback || (substitute ? plan.resolvedAction : undefined) }
     }, force)
