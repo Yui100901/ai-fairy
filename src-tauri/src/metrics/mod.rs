@@ -106,6 +106,7 @@ impl Permissions {
     }
 }
 
+type Discover = dyn Fn(&[Metric]) -> Vec<devices::Device> + Send + Sync;
 type Probe = dyn Fn(Kind, Option<&str>) -> Result<Raw, Status> + Send + Sync;
 type Emit = Box<dyn Fn(Vec<Reading>) -> bool + Send + Sync>;
 
@@ -225,7 +226,7 @@ pub(crate) struct Hub {
     path: PathBuf,
     writes: Arc<tokio::sync::Mutex<()>>,
     list: Arc<Semaphore>,
-    discover: Arc<dyn Fn() -> Vec<devices::Device> + Send + Sync>,
+    discover: Arc<Discover>,
     state: Arc<Mutex<StateBook>>,
     probe: Arc<Probe>,
 }
@@ -277,7 +278,7 @@ impl Hub {
         book.draining = false;
     }
 
-    async fn devices(&self) -> Result<Vec<devices::Device>, String> {
+    async fn devices(&self, requested: Vec<Metric>) -> Result<Vec<devices::Device>, String> {
         let error = "扩展设备列表暂不可用";
         let permit = self.list.clone().try_acquire_owned().map_err(|_| error)?;
         let discover = self.discover.clone();
@@ -285,7 +286,7 @@ impl Hub {
             DEADLINE,
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                discover()
+                discover(&requested)
             }),
         )
         .await
@@ -613,7 +614,7 @@ pub(crate) async fn metric_devices(
     hub: State<'_, Hub>,
 ) -> Result<Vec<devices::Device>, String> {
     main_only(window.label())?;
-    hub.devices().await
+    hub.devices(devices::EXTENSIONS.to_vec()).await
 }
 
 #[tauri::command]

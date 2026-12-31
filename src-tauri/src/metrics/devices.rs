@@ -6,7 +6,7 @@ use serde::Serialize;
 mod linux;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::synthetic_gpu;
-const EXTENSIONS: [Metric; 3] = [Metric::Gpu, Metric::Vram, Metric::DiskBusy];
+pub(super) const EXTENSIONS: [Metric; 3] = [Metric::Gpu, Metric::Vram, Metric::DiskBusy];
 
 #[derive(Serialize)]
 pub(crate) struct Device {
@@ -29,15 +29,16 @@ impl Device {
     }
 }
 
-pub(super) fn list() -> Vec<Device> {
+pub(super) fn list(requested: &[Metric]) -> Vec<Device> {
     #[cfg(target_os = "linux")]
     {
-        linux::list(&linux::System::native())
+        linux::list(&linux::System::native(), requested)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        EXTENSIONS
-            .into_iter()
+        requested
+            .iter()
+            .copied()
             .map(|metric| Device::absent(metric, Status::Unsupported))
             .collect()
     }
@@ -53,15 +54,20 @@ pub(super) async fn check_changes(
         let scope = new.device(k).filter(|id| Some(*id) != old.device(k))?;
         Some((metric, scope))
     });
-    let mut changed = changed.peekable();
-    if changed.peek().is_none() {
+    let changed: Vec<_> = changed.collect();
+    if changed.is_empty() {
         return Ok(());
     }
-    let catalog = hub.devices().await?;
+    // A disk driver should never be needed to authorize a graphics counter.
+    // Keep a single deadline and a single revision check for a batch edit.
+    let catalog = hub
+        .devices(changed.iter().map(|(m, _)| *m).collect())
+        .await?;
     for (metric, scope) in changed {
-        if !catalog.iter().any(|d| {
-            d.metric == metric && d.status == Status::Ready && d.id.as_deref() == Some(scope)
-        }) {
+        let mut matches = catalog
+            .iter()
+            .filter(|d| d.metric == metric && d.id.as_deref() == Some(scope));
+        if !matches.next().is_some_and(|d| d.status == Status::Ready) || matches.next().is_some() {
             return Err("设备或计数器不可用，请刷新列表后重试".into());
         }
     }
@@ -96,7 +102,8 @@ mod tests {
             let started = Mutex::new(Some(started));
             let (release, wait) = mpsc::channel();
             let wait = Mutex::new(wait);
-            hub.discover = Arc::new(move || {
+            hub.discover = Arc::new(move |metrics| {
+                assert_eq!(metrics, [Metric::Gpu]);
                 started.lock().unwrap().take().unwrap().send(()).unwrap();
                 wait.lock()
                     .unwrap()
@@ -120,14 +127,14 @@ mod tests {
                     .await
             });
             ready.await.unwrap();
-            assert!(hub.devices().await.is_err());
+            assert!(hub.devices(EXTENSIONS.to_vec()).await.is_err());
             assert!(hub.writes.try_lock().is_ok());
             let revoked = hub.save(Permissions::default()).await.unwrap();
             assert_eq!(revoked.revision, 1);
             if expires {
                 tokio::time::advance(DEADLINE).await;
                 assert_eq!(pending.await.unwrap().unwrap_err(), "扩展设备列表暂不可用");
-                assert!(hub.devices().await.is_err());
+                assert!(hub.devices(EXTENSIONS.to_vec()).await.is_err());
                 release.send(()).unwrap();
             } else {
                 release.send(()).unwrap();
@@ -152,29 +159,63 @@ mod tests {
             }
         }
         let dir = tempfile::tempdir().unwrap();
-        let hub = Hub::open(dir.path().into());
+        let mut hub = Hub::open(dir.path().into());
+        hub.discover = Arc::new(|metrics| {
+            assert_eq!(metrics, [Metric::Gpu]);
+            vec![Device::absent(Metric::Gpu, Status::Unsupported)]
+        });
         assert!(
             check_changes(&hub, &Permissions::default(), &Permissions::default())
                 .await
                 .is_ok()
         );
-        #[cfg(not(target_os = "linux"))]
-        {
-            let devices = list();
-            assert_eq!(devices.len(), 3);
-            assert!(devices
-                .iter()
-                .all(|d| d.status == Status::Unsupported && d.id.is_none()));
-            assert!(check_changes(
-                &hub,
-                &Permissions::default(),
-                &Permissions {
-                    gpu: Some("a".repeat(64)),
-                    ..Default::default()
-                }
-            )
+        assert!(hub
+            .save(Permissions {
+                gpu: Some("a".repeat(64)),
+                ..Default::default()
+            })
             .await
             .is_err());
-        }
+        assert_eq!(hub.grants(), Permissions::default());
+    }
+
+    #[tokio::test]
+    async fn only_new_grants_are_checked_together_and_ambiguous_results_cannot_commit() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let dir = tempfile::tempdir().unwrap();
+        let mut hub = Hub::open(dir.path().into());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        hub.discover = Arc::new(move |metrics| {
+            let n = count.fetch_add(1, SeqCst);
+            assert_eq!(metrics, [Metric::Gpu, Metric::Vram]);
+            let entry = |metric| Device {
+                metric,
+                label: "GPU 0".into(),
+                id: Some("a".repeat(64)),
+                status: Status::Ready,
+                reason: None,
+            };
+            let mut entries = vec![entry(Metric::Gpu), entry(Metric::Vram)];
+            if n == 0 {
+                entries.push(entry(Metric::Vram));
+            }
+            entries
+        });
+        let mut current = Permissions {
+            disk_busy: Some("b".repeat(64)),
+            ..Default::default()
+        };
+        hub.apply(current.clone());
+        current.gpu = Some("a".repeat(64));
+        current.vram = current.gpu.clone();
+        assert!(hub.save(current.clone()).await.is_err());
+        assert!(hub.grants().gpu.is_none() && !hub.path.exists());
+        let mut saved = hub.save(current).await.unwrap();
+        saved.gpu = None;
+        saved.memory = true;
+        let saved = hub.save(saved).await.unwrap();
+        assert!(saved.gpu.is_none() && saved.vram.is_some() && saved.memory);
+        assert_eq!(calls.load(SeqCst), 2);
     }
 }
