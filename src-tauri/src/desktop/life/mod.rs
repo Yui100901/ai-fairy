@@ -91,8 +91,9 @@ impl State {
     }
 
     fn clear(&mut self, app: &AppHandle) {
+        let at = psychology::now(self);
         for id in self.openings.keys() {
-            self.minds.invalidate(id);
+            self.minds.invalidate(id, at);
         }
         self.openings.clear();
         self.single = Default::default();
@@ -118,7 +119,7 @@ impl State {
         self.rhythm.clear();
     }
     fn retire(&mut self, app: &AppHandle, id: &str) {
-        self.minds.invalidate(id);
+        self.minds.invalidate(id, psychology::now(self));
         self.single.retire(id);
         self.openings.remove(id);
         self.next_walk.remove(id);
@@ -176,7 +177,7 @@ impl State {
             self.refresh_memory_permission(config.memory);
         }
         if self.config.memory && !config.memory {
-            self.minds.clear_partners();
+            self.minds.clear_partners(psychology::now(self));
             self.signals = Default::default();
         }
         if self.config.global_change(&config) {
@@ -307,7 +308,8 @@ pub(super) fn prune(app: &AppHandle) {
     {
         state.psychology = None;
     }
-    state.minds.retain(&ids);
+    let at = psychology::now(&state);
+    state.minds.retain(&ids, at);
     state.signals.retain(&ids);
     state.observers.retain(&ids);
     let removed: Vec<_> = state
@@ -349,11 +351,11 @@ pub(super) fn remove(app: &AppHandle, owner: crate::core::PetId) {
         return;
     }
     let id = owner.as_str();
-    state.retire(app, id);
-    let now = state.origin.elapsed().as_millis() as u64;
+    let at = psychology::now(&state);
     state
         .minds
-        .activity(id, now, ai_fairy::psychology::state::Activity::Offline);
+        .activity(id, at, ai_fairy::psychology::state::Activity::Offline);
+    state.retire(app, id);
     state.evaded.remove(id);
 }
 
@@ -486,7 +488,8 @@ pub(crate) async fn manage_pair(
         .map_err(|_| "无法更新伙伴记录")?;
         state.night.reset_pair(&a, &b);
         if matches!(action, PairAction::Clear | PairAction::Pause) {
-            state.minds.forget_pair(&a, &b);
+            let at = psychology::now(&state);
+            state.minds.forget_pair(&a, &b, at);
             state.signals.revoke_pair(&a, &b);
             state.observers.revoke_pair(&a, &b);
         }

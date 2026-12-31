@@ -105,7 +105,8 @@ pub(crate) async fn save_psychology(
         let store = state.psychology.as_mut().ok_or(STORAGE)?;
         let old = store.read(&id);
         store.publish(writer, Some(&id))?;
-        if state.minds.configure(&id, &old, &result) {
+        let at = now(&state);
+        if state.minds.configure(&id, &old, &result, at) {
             state.retire(window.app_handle(), &id);
         }
     }
@@ -220,7 +221,7 @@ fn token(key: &str) -> bool {
 fn tracking(snapshot: &Snapshot) -> bool {
     snapshot.enabled && snapshot.local["tracking"] == true
 }
-fn now(state: &super::State) -> u64 {
+pub(super) fn now(state: &super::State) -> u64 {
     state.origin.elapsed().as_millis() as u64
 }
 
@@ -345,7 +346,7 @@ pub(crate) async fn open_psychology(
         .get(&id)
         .is_none_or(|o| o.check(revision, catalog, visual_revision).is_err())
     {
-        host.minds.invalidate(&id);
+        host.minds.invalidate(&id, at);
         host.single.retire(&id);
         host.openings.insert(
             id.clone(),
@@ -831,7 +832,7 @@ pub(crate) async fn report_psychology_fact(
     if let Some(key) = plan["decisionId"].as_str() {
         if work {
             // Suggestions never earn completion credit.
-            host.minds.invalidate(&id);
+            host.minds.invalidate(&id, at);
             plan.as_object_mut().unwrap().remove("decisionId");
         } else {
             host.openings.get_mut(&id).ok_or(STORAGE)?.pending.insert(

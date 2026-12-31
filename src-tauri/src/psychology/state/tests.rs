@@ -48,7 +48,7 @@ fn a_session_stimulus_is_scoped_and_cannot_be_recalled_after_clear() {
     };
     assert_eq!(score(&host, "b"), Some(50.));
     assert_eq!(score(&host, "c"), None);
-    host.forget_pair("a", "b");
+    host.forget_pair("a", "b", 10);
     assert_eq!(score(&host, "b"), None);
 }
 
@@ -67,7 +67,7 @@ fn tracing_is_bounded_read_only_and_rejects_free_text() {
         local: json!({"tracking":true}),
         ..original.clone()
     };
-    assert!(!host.configure("a", &original, &tracing));
+    assert!(!host.configure("a", &original, &tracing, 10));
     let mut trace = json!({"traceId":"shake-1","at":10,"kind":"lift.shake.confirmed",
             "source":"window","before":0,"after":1,"stage":"event","reason":"perceived"});
     for i in 0..101 {
@@ -84,9 +84,9 @@ fn tracing_is_bounded_read_only_and_rejects_free_text() {
     assert_eq!(result.traces.len(), 100);
     assert_eq!(result.traces.front().unwrap().before, 1);
     assert_eq!(result.state.unwrap().at, 10);
-    assert!(!host.configure("a", &tracing, &original));
+    assert!(!host.configure("a", &tracing, &original, 200));
     assert!(host.view("a", 200, 7, true).traces.is_empty());
-    assert!(host.configure("a", &original, &Snapshot::default()));
+    assert!(host.configure("a", &original, &Snapshot::default(), 200));
     assert!(host.current("a").is_none());
 }
 

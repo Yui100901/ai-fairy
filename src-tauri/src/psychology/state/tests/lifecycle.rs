@@ -204,7 +204,7 @@ fn cancellation_expiry_disable_and_visual_switch_do_not_grant_success() {
                     host.ack("a", &m, 2, 2, id, "completed", &json!({"permitted":false}))
                         .unwrap();
                 }
-                "switch" => host.invalidate("a"),
+                "switch" => host.invalidate("a", 2),
                 "disable" => {
                     host.configure(
                         "a",
@@ -213,9 +213,10 @@ fn cancellation_expiry_disable_and_visual_switch_do_not_grant_success() {
                             ..Default::default()
                         },
                         &Snapshot::default(),
+                        2,
                     );
                 }
-                "delete" => host.retain(&BTreeSet::new()),
+                "delete" => host.retain(&BTreeSet::new(), 2),
                 "offline" => host.activity("a", 2, Activity::Offline),
                 _ => {}
             }
@@ -379,7 +380,7 @@ fn closing_a_voice_trace_drops_late_callbacks() {
         let mut now = 3;
         match action {
             "clear" => host.clear_traces("a"),
-            "invalidate" => host.invalidate("a"),
+            "invalidate" => host.invalidate("a", 2),
             "expire" => now = 3_002,
             _ => assert!(host.voice(
                 "a",

@@ -142,7 +142,7 @@ mod tests {
                     )
                     .unwrap();
                 }
-                "invalidated" => host.invalidate("a"),
+                "invalidated" => host.invalidate("a", now),
                 _ => {}
             }
             let result = host.handoff(&event, &m, 1, now, &options);

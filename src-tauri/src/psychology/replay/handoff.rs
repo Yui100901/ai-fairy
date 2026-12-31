@@ -41,7 +41,7 @@ impl Participant {
         match item.kind.as_str() {
             "lift.start" | "work.started" | "work.running" | "sim.costume" => {
                 if self.feedback.pending.is_some() || self.feedback.playing.is_some() {
-                    self.host.invalidate(who);
+                    self.host.invalidate(who, now);
                     self.feedback = Feedback::default();
                 }
                 return Ok(false);
