@@ -9,8 +9,9 @@ import { defaults } from '../profiles/model'
 import { TossPreview, rehearse } from '../play/TossPreview'
 import { beginGrip, useFlight, velocity, type Flight } from './gravity'
 
+const placement = vi.hoisted(() => vi.fn())
 const evade = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../social/useLife', () => ({ useLife: () => ({ gravity: true, head: vi.fn(),
+vi.mock('../social/useLife', () => ({ useLife: () => ({ placement, gravity: true, head: vi.fn(),
   attention: { attention: { escape: true }, evade }, control: vi.fn(async () => {}) }) }))
 vi.mock('../appearance/Fairy', () => ({
   Fairy: ({ action, sourceId }: { action: string; sourceId?: string }) => <canvas data-action={action} data-source={sourceId} />,
@@ -27,6 +28,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   evade.mockClear()
+  placement.mockClear()
 })
 
 function sample(timeStamp: number, screenX: number, screenY = 0) {
@@ -151,7 +153,10 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   await act(async () => { await vi.advanceTimersByTimeAsync(mode === 'long' ? 1250 : 20) })
   fireEvent(touch, pointer('pointerup', 65, { screenX: ['gentle', 'edge'].includes(mode) ? 8 : 62 }))
   await act(async () => { await vi.advanceTimersByTimeAsync(400) })
-  expect(host.drag).toHaveBeenCalledTimes(['long', 'quick', 'gentle', 'edge', 'fast edge'].includes(mode) ? 0 : 1)
+  const captured = ['long', 'quick', 'gentle', 'edge', 'fast edge'].includes(mode)
+  expect(host.drag).toHaveBeenCalledTimes(captured ? 0 : 1)
+  expect(placement).toHaveBeenNthCalledWith(1, captured)
+  expect(placement).toHaveBeenLastCalledWith(false)
   expect(evade).toHaveBeenCalledTimes(mode === 'long' ? 1 : 0)
   if (host.toss) expect(host.toss).toHaveBeenCalledTimes(['quick', 'gentle', 'fast edge'].includes(mode) ? 1 : 0)
   if (mode === 'gentle') expect(host.toss).toHaveBeenCalledWith([0, 0], expect.any(Number), expect.any(Function))
