@@ -391,6 +391,38 @@
     "local": {
       "type": "object",
       "properties": {
+        "idlePolicy": {
+          "type": "object",
+          "properties": {
+            "window": {
+              "type": "object",
+              "properties": {
+                "startMinute": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1439
+                },
+                "endMinute": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1439
+                }
+              },
+              "required": [
+                "startMinute",
+                "endMinute"
+              ],
+              "additionalProperties": false
+            },
+            "maxPerDay": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
         "programs": {
           "type": "object",
           "properties": {

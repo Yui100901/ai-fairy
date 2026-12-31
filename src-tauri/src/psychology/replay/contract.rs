@@ -213,7 +213,10 @@ impl Request {
                 && (!validate_local(&self.local).is_empty()
                     || self.local.as_object().is_none_or(|obj| {
                         obj.keys().any(|k| {
-                            !matches!(k.as_str(), "growth" | "traits" | "overrides" | "locked")
+                            !matches!(
+                                k.as_str(),
+                                "growth" | "traits" | "overrides" | "locked" | "idlePolicy"
+                            )
                         })
                     }))
         {

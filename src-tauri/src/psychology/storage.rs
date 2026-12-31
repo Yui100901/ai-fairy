@@ -1,6 +1,8 @@
 //! One validated document per original. Never decode public recipes as
 //! desktop preferences. A malformed row is retained but cannot grant anything.
-use super::{validate, validate_local};
+use super::{idle::IdleUse, validate, validate_local};
+mod idle_usage;
+pub use idle_usage::IdleWrite;
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -135,6 +137,7 @@ impl Collection {
 pub struct Store {
     db: Arc<Mutex<Connection>>,
     documents: BTreeMap<String, Snapshot>,
+    idle: BTreeMap<String, IdleUse>,
     library: Library,
 }
 
@@ -156,6 +159,7 @@ impl Store {
         let mut store = Self {
             db: Arc::new(Mutex::new(db)),
             documents: BTreeMap::new(),
+            idle: BTreeMap::new(),
             library: Library::default(),
         };
         {
@@ -191,6 +195,7 @@ impl Store {
                 }
             }
         }
+        store.load_idle()?;
         Ok(store)
     }
 
@@ -200,6 +205,7 @@ impl Store {
         let mut next = Self {
             db: self.db.clone(),
             documents: BTreeMap::new(),
+            idle: BTreeMap::new(),
             library: Library::default(),
         };
         if let Some(id) = owner {
@@ -326,9 +332,11 @@ impl Store {
         let tx = db.transaction()?;
         for key in self.documents.keys().filter(|k| !ids.contains(*k)) {
             tx.execute("DELETE FROM psychology WHERE owner=?1", [key])?;
+            tx.execute("DELETE FROM psychology_idle WHERE owner=?1", [key])?;
         }
         tx.commit()?;
         self.documents.retain(|k, _| ids.contains(k));
+        self.idle.retain(|k, _| ids.contains(k));
         Ok(())
     }
 }
