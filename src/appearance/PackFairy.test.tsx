@@ -3,7 +3,7 @@ import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { drawFairy } from './drawFairy'
 import { Fairy } from './Fairy'
-import type { Plan } from './pack'
+import { resolveAction, type Plan } from './pack'
 import { packAdapter } from './packAdapter'
 import { RenderSurface } from './RenderSurface'
 import { getFrame } from './frame'
@@ -18,6 +18,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.clearAllMocks()
+})
+
+it('keeps the legacy action request and sends only declared drawing fields', async () => {
+  await resolveAction('demo', 'idle')
+  const source = { petId: 'codex', sourceId: 'builtin', localPose: 'goodnight-left',
+    action: 'ignored', packId: 'other', extra: 'ignored' }
+  await resolveAction('demo', 'interaction:goodnight', source)
+  // Tauri serializes the object and omits absent optional fields.
+  expect(JSON.parse(JSON.stringify(invoke.mock.calls))).toEqual([
+    ['resolve_pack_action', { packId: 'demo', action: 'idle' }],
+    ['resolve_pack_action', { packId: 'demo', action: 'interaction:goodnight',
+      petId: 'codex', sourceId: 'builtin', localPose: 'goodnight-left' }],
+  ])
 })
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })

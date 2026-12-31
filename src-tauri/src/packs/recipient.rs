@@ -15,12 +15,26 @@ pub struct Summary {
     has_flat: bool,
     view: Option<Value>,
     library_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     behavior: Option<Behavior>,
     catalog: Option<Value>,
     pub(crate) persona: Option<Persona>,
     auto_lines: usize,
     #[serde(skip)]
     pub(crate) lines: BTreeMap<String, String>,
+}
+
+impl Summary {
+    /// Project the verified release only after the native services have
+    /// installed their own line authorization and rule indexes.
+    pub fn into_renderer(mut self) -> Self {
+        self.behavior = None;
+        self.lines.clear();
+        if let Some(Value::Object(catalog)) = &mut self.catalog {
+            catalog.retain(|key, _| matches!(key.as_str(), "revision" | "items"));
+        }
+        self
+    }
 }
 
 pub struct Content {
@@ -178,6 +192,27 @@ impl Content {
             .map(|(packs, _)| packs)
             .ok_or_else(|| BROKEN.into())
     }
+    /// The optional instance ID is an assertion, never a selector. Use only
+    /// this release's verified owner, installed drawings and frozen catalog.
+    pub fn window_plan(
+        &self,
+        id: &str,
+        action: &str,
+        pet: Option<&str>,
+        source: Option<&str>,
+        pose: Option<&str>,
+    ) -> Result<Value, String> {
+        if pet.is_some_and(|p| p != self.owner) {
+            return Err(BROKEN.into());
+        }
+        if let (None | Some("builtin"), Some(pose)) = (source, pose) {
+            if let Some(plan) = self.pack(id)?.desktop_pose(id, &self.owner, action, pose)? {
+                return encode(plan);
+            }
+        }
+        self.plan(id, action, source)
+    }
+
     pub fn plan(&self, id: &str, action: &str, source: Option<&str>) -> Result<Value, String> {
         let packs = self.pack(id)?;
         if self.summary.catalog.is_some() && action.contains(':') && source.is_some() {

@@ -394,3 +394,23 @@ it('previews a zero reading locally and stores only the selected pet’s opt-in'
   switchTo('social')
   expect(screen.getByLabelText('和伙伴道晚安')).toBeTruthy()
 })
+
+it('persists a quick-throw wall policy per pet independently of gravity presets', async () => {
+  const { pet, value, save, rerender } = setupPet()
+  expect(screen.queryByLabelText('抛到屏幕侧边时')).toBeNull()
+  click('重力与抛掷')
+  expect((screen.getByLabelText('抛到屏幕侧边时') as HTMLSelectElement).value).toBe('bounce')
+  pick('抛到屏幕侧边时', 'peek')
+  pick('抛掷预设', 'spring')
+  await savePet()
+  const saved = save.mock.calls[0]![0]
+  expect(saved.pets[pet.id]).toMatchObject({ gravity: true, sideImpact: 'peek', physics: 'spring' })
+  rerender({ ...saved, revision: value.config.revision + 1 }, pets[0])
+  click('重力与抛掷')
+  expect((screen.getByLabelText('抛到屏幕侧边时') as HTMLSelectElement).value).toBe('bounce')
+  pick('抛到屏幕侧边时', 'stop')
+  await savePet()
+  const current = save.mock.calls[1]![0]
+  expect(current.pets[pet.id]).toEqual(saved.pets[pet.id])
+  expect(current.pets[pets[0]!.id]?.sideImpact).toBe('stop')
+})

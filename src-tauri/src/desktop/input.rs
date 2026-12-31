@@ -275,6 +275,39 @@ mod tests {
     }
 
     #[test]
+    fn windows_regrab_preserves_the_same_hole_after_a_mixed_dpi_crossing() {
+        use tauri::{PhysicalPosition as Point, PhysicalSize as Size};
+        // One 100 CSS px window at the facing corners of two physical displays.
+        // Row 79 matches the synthetic alpha hole in legacyTouchReplay.test.tsx.
+        let mut rows = vec![vec![0, 100]; 100];
+        rows[79] = vec![0, 59, 66, 100];
+        let masks = Masks::default();
+        let label = "fairy-view-4";
+        masks.update(label, |m| m.rows = Arc::new(rows));
+        let left = (Point::new(2160 - 150, 1440 - 150), 1.5);
+        let right = (Point::new(2160, 1080 - 100), 1.);
+        let through = |(origin, scale): (Point<i32>, f64), dx: f64| {
+            let side = (100. * scale) as u32;
+            let size = Size::new(side, side);
+            let cursor = Point::new(
+                f64::from(origin.x) + (dx * scale).round(),
+                f64::from(origin.y) + (79. * scale).round(),
+            );
+            let (u, v) = local_pointer(cursor, origin, size, scale, scale).unwrap();
+            masks.read(label).transparent(u, v)
+        };
+        for (from, to) in [(left, right), (right, left)] {
+            assert!(through(from, 62.));
+            assert!(!through(from, 66.));
+            masks.update(label, |m| m.interacting = true);
+            assert!(!through(to, 62.));
+            masks.update(label, |m| m.interacting = false);
+            assert!(through(to, 62.));
+            assert!(!through(to, 66.));
+        }
+    }
+
+    #[test]
     fn full_size_pet_keeps_the_last_status_row_and_fractional_dpi_tolerance() {
         let mut rows = vec![vec![30, 850]; 820];
         rows.resize(856, vec![400, 480]);

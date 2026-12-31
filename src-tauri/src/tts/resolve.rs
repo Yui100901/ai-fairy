@@ -239,3 +239,75 @@ impl TtsConfig {
         Ok((service, params))
     }
 }
+
+// Only automatic lines with a separate expression grant may vary from the
+// current saved parameters. Never accept a new model, voice or free text.
+impl TtsConfig {
+    pub(crate) fn allows_expression(
+        &self,
+        service: &Service,
+        prefs: &Preferences,
+        base: &Params,
+        request: &Params,
+    ) -> bool {
+        let Ok(scope) =
+            serde_json::to_string(&(&service.service_id, service.model.as_deref().unwrap_or("")))
+        else {
+            return false;
+        };
+        let pet = prefs.values(Some(&scope));
+        let global = self.global.values(Some(&scope));
+        let ai = service.kind == Kind::Openai;
+        let template: serde_json::Value = if service.kind == Kind::Http {
+            let Ok(value) = serde_json::from_str(service.template.as_deref().unwrap_or("")) else {
+                return false;
+            };
+            value
+        } else {
+            serde_json::Value::Null
+        };
+        let has = |key: &str| placeholder(&template, key);
+        let mut allowed = base.clone();
+        if pet.speed.is_none()
+            && global.speed.is_none()
+            && ((ai && service.speed == Some(true)) || has("{{speed}}"))
+            && request.speed.is_some_and(|n| {
+                (0.75..=1.25).contains(&n)
+                    && (ai
+                        || (service.min_speed.unwrap_or(0.25)..=service.max_speed.unwrap_or(4.))
+                            .contains(&n))
+            })
+        {
+            allowed.speed = request.speed;
+        }
+        if pet.pitch.is_none()
+            && global.pitch.is_none()
+            && has("{{pitch}}")
+            && request.pitch.is_some_and(|n| (0.0..=2.).contains(&n))
+        {
+            allowed.pitch = request.pitch;
+        }
+        let emotion = (ai && service.instructions == Some(true)) || has("{{emotion}}");
+        let instructions = (ai && service.instructions == Some(true)) || has("{{instructions}}");
+        let locked = emotion && (pet.emotion.is_some() || global.emotion.is_some())
+            || instructions && (pet.instructions.is_some() || global.instructions.is_some());
+        if !locked && (emotion || instructions) {
+            let (value, target) = if emotion {
+                (&request.emotion, &mut allowed.emotion)
+            } else {
+                (&request.instructions, &mut allowed.instructions)
+            };
+            if let Some(style) = value {
+                if matches!(style.as_str(), "" | "轻快" | "温柔" | "平静" | "认真")
+                    && (style.is_empty()
+                        || service.emotions.as_ref().is_none_or(|choices| {
+                            choices.is_empty() || choices.values().any(|item| item == style)
+                        }))
+                {
+                    target.clone_from(value);
+                }
+            }
+        }
+        &allowed == request
+    }
+}

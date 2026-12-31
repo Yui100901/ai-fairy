@@ -15,19 +15,63 @@ fn archive(bytes: &[u8]) -> bool {
         && bytes[bytes.len() - 22..].starts_with(b"PK\x05\x06")
 }
 
-fn save(packs: &Packs, mut path: PathBuf, bytes: &[u8]) -> Result<(), String> {
+fn save(packs: &Packs, path: PathBuf, bytes: &[u8]) -> Result<(), String> {
+    save_as(packs, path, bytes, "zip")
+}
+
+pub(super) fn public_recipe(module: &serde_json::Value) -> Result<Vec<u8>, String> {
+    super::public::validate_psychology(module)?;
+    let bytes = serde_json::to_vec(module).map_err(|_| WRITE_FAILED)?;
+    if bytes.len() > 131072 {
+        return Err("心理配方超过 128 KiB".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub(crate) async fn export_psychology_recipe(
+    window: WebviewWindow,
+    module: serde_json::Value,
+) -> Result<bool, String> {
+    main_only(window.label())?;
+    let bytes = public_recipe(&module)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("保存公开心理配方，请使用新文件名")
+            .set_file_name("psychology.json")
+            .add_filter("JSON", &["json"])
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        save_as(
+            &window.state::<Packs>(),
+            file.into_path().map_err(|_| "仅支持本地文件")?,
+            &bytes,
+            "json",
+        )?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| WRITE_FAILED)?
+}
+
+fn save_as(packs: &Packs, mut path: PathBuf, bytes: &[u8], extension: &str) -> Result<(), String> {
     let _pending = packs.pending.try_lock().map_err(|_| BUSY)?;
     if packs.exiting.load(Ordering::Acquire) {
         return Err(EXPIRED.into());
     }
     if path.extension().is_none() {
-        path.set_extension("zip");
+        path.set_extension(extension);
     }
     if !path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
     {
-        return Err("请保留 .zip 扩展名。".into());
+        return Err(format!("请保留 .{extension} 扩展名。"));
     }
     let parent = path.parent().ok_or(WRITE_FAILED)?;
     packs.check_destination(parent)?;

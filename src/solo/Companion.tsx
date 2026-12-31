@@ -1,6 +1,7 @@
 import { useDiary, useReminders } from '../calendar/runtime'
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useMemo } from 'react'
+import { useSoloScene } from './scene'
 import { bindActions } from './actions'
 import { useDockSettings, useEdgeRecall } from '../pet/dock'
 import { FloatingPet } from '../pet/FloatingPet'
@@ -11,7 +12,6 @@ import { useLinks } from './links'
 import { soloHost, type Info } from './host'
 
 const content: SceneContent = {
-  loadBook: id => invoke('solo_book', { id }),
   readAudio: token => invoke('solo_audio', { token }),
 }
 
@@ -21,7 +21,8 @@ export function Companion({ state }: { state: Info }) {
   useLinks(pet, live, state.shown)
   const quota = !!live?.quota
   const catalog = state.content?.catalog
-  const { rules, shortcut, lineAction } = useMemo(() => bindActions(pet, catalog), [pet, catalog])
+  const { resolveRule, shortcut, lineAction } = useMemo(() => bindActions(pet, catalog), [pet, catalog])
+  const mind = useSoloScene([state.key, state.copies.mode, state.copies.extra].join('/'), resolveRule)
   const quiet = state.preferences.muted
   const host = useMemo(() => soloHost(pet, shortcut, quota, quiet), [pet, shortcut, quota, quiet])
   const { update } = useDockSettings(pet.id)
@@ -34,7 +35,7 @@ export function Companion({ state }: { state: Info }) {
   const speech = useSpeech(!muted && (audio || speechEnabled), snapshot?.tts, pets, tts, speechEnabled)
   const diary = useDiary(state.key, pet.id)
   const lines = useSingleScene({ reminders: diary.active, lineAction, speech, muted, busy: false, voiceRevision: snapshot?.tts?.revision ?? 0, api: content }, {
-    pet, rules, open: state.shown && loaded, blocked: !state.shown || !loaded, libraryId: state.content?.libraryId ?? undefined,
+    pet, mind, open: state.shown && loaded, blocked: !state.shown || !loaded, libraryId: state.content?.libraryId ?? undefined,
   })
   useReminders({ diary, pets: [pet], busy: muted || !loaded, celebrate: lines.celebrate })
   return state.shown ? <FloatingPet pet={pet} host={host} /> : null

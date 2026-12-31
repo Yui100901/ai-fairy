@@ -54,7 +54,8 @@ export interface Plan extends ModelSource {
 export interface ActionSource { petId?: string; sourceId?: string; localPose?: string }
 
 export function resolveAction(packId: string, action: string, source?: ActionSource) {
-  return invoke<Plan>('resolve_pack_action', { packId, action, ...source })
+  const { petId, sourceId, localPose } = source ?? {}
+  return invoke<Plan>('resolve_pack_action', { packId, action, petId, sourceId, localPose })
 }
 
 // Keep this history local to a single renderer. Two pets wearing the same

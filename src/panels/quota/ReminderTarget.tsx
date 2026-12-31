@@ -1,3 +1,4 @@
+import { QuotaExpression, type Center } from '../../reminders/Settings'
 import { useState } from 'react'
 import type { PetId } from '../../preview/model'
 import { petLabel, type Profile, type Patch } from '../../profiles/model'
@@ -6,6 +7,7 @@ import { fresh, type View } from '../../quota/monitor'
 import { PetQuotaSource, type Routing } from './routing'
 
 interface Props {
+  center: Center
   pets: Profile[]
   selected?: PetId
   select: (id: PetId) => void
@@ -15,7 +17,7 @@ interface Props {
   views: Partial<Record<SourceId, View>>
 }
 
-export function ReminderTarget({ pets, selected, select, save, saving, routing, views }: Props) {
+export function ReminderTarget({ center, pets, selected, select, save, saving, routing, views }: Props) {
   const [failed, setFailed] = useState<PetId>()
   const pet = pets.find(p => p.id === selected) ?? pets[0]
   if (!pet) return null
@@ -56,5 +58,6 @@ export function ReminderTarget({ pets, selected, select, save, saving, routing, 
     {wallet && !assigned.length ? <p>当前没有精灵可自动显示钱包余额。</p>
       : id && <p>共用此来源{!wallet && '与当前账号阈值'}的精灵为{assigned.map(p => petLabel(p, pets)).join('、')}。
         {!wallet && '同一读数只由一只已开启提醒的精灵提示。'}</p>}
+    <QuotaExpression center={center} pet={pet} />
   </div>
 }

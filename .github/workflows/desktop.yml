@@ -43,6 +43,7 @@ jobs:
       - run: node scripts/check-core.mjs
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
+      - run: pnpm check:architecture
       - run: pnpm check:actions
       - run: pnpm check:solo-matrix
       - run: node --test scripts/installer-tests.mjs scripts/performance-tests.mjs integrations/deepseek-harness/balance-plugin/tests.mjs

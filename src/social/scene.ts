@@ -1,3 +1,4 @@
+import type { ProgramTrack } from '../psychology/social/programs'
 import { relayFrame, type Relay } from './relay'
 import { presentation } from '../appearance/sequence'
 import { builtinLibrary, relayLines } from '../appearance/builtinLibrary'
@@ -32,7 +33,7 @@ const poses = new Map(builtinLibrary.atoms.map(atom => {
   return [atom.id, pose]
 }))
 
-export function perform(cue: Cue, now: number, reduced: boolean): { action: Action; message: string; duet?: string } | undefined {
+export function perform(cue: Cue, now: number, reduced: boolean, program?: ProgramTrack): { action: Action; message: string; duet?: string } | undefined {
   if (cue.start === null || (cue.role !== 0 && cue.role !== 1)) return
   const path = scores.get(`social:${cue.action}`)?.[cue.spotted ? 'spotted' : 'normal']
   const elapsed = now - cue.start
@@ -42,6 +43,14 @@ export function perform(cue: Cue, now: number, reduced: boolean): { action: Acti
   if (reduced) {
     const local = elapsed - cue.role * 250
     return { action: local >= 0 && local < 550 ? 'listening' : 'idle', message: '' }
+  }
+  if (program) {
+    const at = elapsed * program.durationMs / cue.duration
+    const active = program.steps.filter(s => s.atMs <= at && at < s.atMs + s.durationMs)
+    const id = active.find(s => s.action)?.action
+    const pose = id && poses.get(id)
+    if (!pose) return
+    return { ...pose, message: active.find(s => s.text)?.text ?? '' }
   }
   const active = path.steps.filter(s => s.slot === cue.role && s.atMs <= elapsed && elapsed < s.atMs + s.durationMs)
   const id = active.find(s => s.kind === 'body')?.action

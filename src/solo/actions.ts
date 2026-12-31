@@ -1,25 +1,27 @@
 import type { CatalogSnapshot } from '../appearance/catalog'
 import type { Profile } from '../profiles/model'
-import type { RuleCandidate } from '../runtime/opportunity'
-import type { RuntimeRules } from '../runtime/rules'
+import type { ActionId } from '../appearance/actionProtocol'
 import { permitted, prepareSingle, reference, type ActionRef } from '../runtime/single'
 import { lineAtom } from '../studio/lineActions'
 
-export type SoloCatalog = CatalogSnapshot & { candidates: RuleCandidate[] }
+type Target = { sourceId: string; actionId: ActionId }
+export interface SoloSelection {
+  variant: Target & { allowFallback: boolean }
+  target: Target
+}
+export type SoloCatalog = CatalogSnapshot
 
 // No house lookup or refresh. Each floating surface resolves against the
 // catalog validated by this release's native host.
 export function bindActions(pet: Profile, catalog?: SoloCatalog | null) {
   const items = new Map(catalog?.items.map(item => [reference(item), item] as const))
-  const rules: RuntimeRules | undefined = catalog ? {
-    revision: catalog.revision,
-    candidates: catalog.candidates.filter(rule => rule.enabled && rule.petId === pet.id &&
-      rule.appearanceId === (pet.packId ?? pet.appearance)),
-    async resolve(rule) {
-      const item = items.get(reference(rule))
-      return item && prepareSingle(item, pet, 'rule', rule.allowFallback)
-    },
-  } : undefined
+  async function resolveRule({ variant, target }: SoloSelection, revision: number) {
+    if (catalog?.revision !== revision || variant.sourceId !== target.sourceId) return
+    const item = items.get(reference(variant))
+    if (!item || !permitted(item, 'rule')) return
+    const selected = await prepareSingle(item, pet, 'rule', variant.allowFallback)
+    return reference(selected) === reference(target) ? selected : undefined
+  }
   async function shortcut(key: string, revision: number) {
     const item = items.get(key as ActionRef)
     if (revision !== pet.revision || !pet.shortcuts?.includes(key) || !item || !permitted(item, 'shortcut')) {
@@ -31,5 +33,5 @@ export function bindActions(pet: Profile, catalog?: SoloCatalog | null) {
     const item = items.get(key)
     if (owner.id === pet.id && item && lineAtom(item)) return prepareSingle(item, pet, 'rule')
   }
-  return { rules, shortcut, lineAction }
+  return { resolveRule, shortcut, lineAction }
 }

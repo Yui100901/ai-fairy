@@ -231,6 +231,7 @@ export function LibraryEditor({ shelf, confirm, ...audio }: AudioProps & { shelf
       </div>
       <p>{book.lines.length} / 256 句 · {library || !draft ? '编辑后另存独立副本，原库保持不变。' : '保存后可供多份作品共用。'}</p>
       {line && <>
+        <label>心理表现的台词标签<input readOnly value={line.id} onFocus={e=>e.target.select()} /></label>
         <label>台词正文
           <textarea rows={2} placeholder="写下这只精灵会说的话" value={line.text}
             onChange={event => update({ text: event.target.value })} />

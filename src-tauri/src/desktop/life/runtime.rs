@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 pub(crate) struct Sample {
     revision: u64,
     night: Option<super::goodnight::Signal>,
+    wall: Option<motion::wall::Watch>,
     body: Option<[f64; 4]>,
     quota_body: Option<[f64; 4]>,
     anchor: Option<[f64; 2]>,
@@ -35,6 +36,7 @@ pub(crate) struct Sample {
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
     first_frame: Option<super::timing::FirstFrame>,
+    program_frame: Option<(u64, u8, u64)>,
 }
 
 fn terrain_allowed(prefs: &super::Preferences, single: bool, reduced: bool, windows: bool) -> bool {
@@ -47,6 +49,12 @@ pub(crate) struct Reply {
     now: u64,
     cue: Option<Cue>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    watch: Option<super::single::Watch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    psychology: Option<ai_fairy::social::signal::Signal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    program: Option<ai_fairy::social::program::Track>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     goodnight: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     goodnight_side: Option<&'static str>,
@@ -54,6 +62,8 @@ pub(crate) struct Reply {
     quota: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quota_side: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wall: Option<motion::wall::Update>,
     pointer: Option<[f64; 2]>,
     walking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +73,8 @@ pub(crate) struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     support: Option<terrain::Support>,
     fall: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drop: Option<motion::release::Grant>,
     beat: bool,
 }
 
@@ -72,6 +84,18 @@ struct Geometry {
     size: [f64; 2],
     origin: [f64; 2],
     pointer: Option<[f64; 2]>,
+}
+
+impl Geometry {
+    fn placement(&self, revision: u64) -> motion::wall::Placement {
+        motion::wall::Placement {
+            revision,
+            screen: self.screen.clone(),
+            origin: self.origin,
+            size: self.size,
+            scale: self.scale,
+        }
+    }
 }
 
 fn geometry(w: &WebviewWindow, watch: bool) -> Option<Geometry> {
@@ -204,16 +228,35 @@ struct Encounter {
 
 impl State {
     fn settle(&mut self, s: Settlement, clock: Option<Clock>) -> bool {
-        let (Some(event), Some(clock), Some(book)) = (event(s.action), clock, self.book.as_mut())
-        else {
+        let policies = self.policies([&s.ids[0], &s.ids[1]]);
+        let outcome = if self.observers.root(s.interaction).is_some() {
+            Some(Event::Comfort)
+        } else {
+            event(s.action)
+        };
+        let (Some(event), Some(clock), Some(book)) = (outcome, clock, self.book.as_mut()) else {
             return false;
         };
         if !self.config.memory {
             return false;
         }
         let [a, b] = s.ids;
-        book.complete(clock, [&a, &b], s.interaction, s.segment, event)
-            .unwrap_or(false)
+        let root = self.observers.root(s.interaction).unwrap_or(s.interaction);
+        let changed = book
+            .complete_episode(
+                clock,
+                [&a, &b],
+                (s.interaction, s.segment),
+                event,
+                policies,
+                root,
+            )
+            .unwrap_or(false);
+        if changed {
+            self.refresh_growth(&a);
+            self.refresh_growth(&b);
+        }
+        changed
     }
 
     fn walk(&mut self, member: &Member, now: u64) -> Option<Travel> {
@@ -320,6 +363,7 @@ impl State {
                 },
             );
         }
+        let prior_scene = self.engine.scene().cloned();
         let was = self.engine.scene().and_then(|s| s.start);
         if let (Some(dock), Some(scene), Some(ticket)) =
             (&mut self.dock, self.engine.scene(), &self.moving)
@@ -341,7 +385,9 @@ impl State {
         let interrupted = outcome == Some(Outcome::Cancelled);
         // A menu can cancel the shared motion ticket just before its owner's
         // refusal arrives. Preserve that refusal, but never confirm a lost trip.
-        if let Some((scene, segment, ack)) = sample.receipt {
+        if let Some((scene, segment, ack)) =
+            self.checked_ack(app, now, member, sample.receipt, sample.program_frame)
+        {
             if ack == Ack::Refuse
                 || (!interrupted && (ack != Ack::Done || outcome != Some(Outcome::Running)))
             {
@@ -381,12 +427,26 @@ impl State {
                     m
                 })
                 .collect();
+            self.continue_observation(app, now, &members, muted);
             let book = self.book.as_ref();
             let clock = book.and_then(|b| b.clock().ok());
             let memory = self.config.memory;
-            let completed = self.engine.tick(now, self.config.mode, &members, |a, b| {
-                affinity(book, clock, memory, a, b)
-            });
+            let prior = self.engine.last_decision().map(|d| d.seed);
+            let context = super::encounters::Context {
+                book,
+                clock,
+                memory,
+                profiles: self.psychology.as_ref(),
+                minds: &self.minds,
+            };
+            let completed = self.engine.tick_with(
+                now,
+                self.config.mode,
+                &members,
+                |a, b| affinity(book, clock, memory, a, b),
+                |a, b| context.read(now, a, b),
+            );
+            self.social_trace(app, now, prior);
             // A native takeover can race the last acknowledgement. Re-read
             // the exact shared ticket after validation and before any reward.
             if let Some(s) = completed.filter(|s| {
@@ -397,6 +457,10 @@ impl State {
                     confirmed(s.action, status)
                 }
             }) {
+                if !muted && self.config.memory {
+                    self.witness_retreat(app, now, &members, &s);
+                }
+                self.social_result(now, &s);
                 changed = Some(Encounter {
                     ids: s.ids.clone(),
                     interaction: s.interaction,
@@ -405,6 +469,7 @@ impl State {
                 });
             }
         }
+        self.finish_program(app, now, prior_scene, changed.is_some());
         let scene = self.engine.scene();
         if self
             .relay
@@ -469,22 +534,32 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         .as_ref()
         .and_then(|g| Some((g, g.body(sample.body?)?)))
     else {
-        super::remove(app, window.label());
-        motion::cancel(app, window.label());
-        terrain::clear(app, window.label());
+        if sample.revision == revision {
+            let mut state = life.lock().unwrap();
+            if state.frame_gap(id, window.label(), revision) {
+                super::release_geometry(app, window.label());
+            }
+            motion::cancel(app, window.label());
+            terrain::clear(app, window.label());
+        }
         return Ok(Reply {
+            psychology: None,
+            program: None,
             now: 0,
             cue: None,
+            watch: None,
             goodnight: None,
             goodnight_side: None,
             quota: None,
             quota_side: None,
+            wall: motion::wall::sample(&window, sample.wall, |_| false, true).1,
             pointer: None,
             walking: false,
             ledge: None,
             target: None,
             support: None,
             fall: false,
+            drop: None,
             beat: false,
         });
     };
@@ -504,6 +579,22 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         }
     }
     let muted = crate::follow::muted(app);
+    let (at_wall, wall) = motion::wall::sample(
+        &window,
+        sample.wall,
+        |at| {
+            prefs.gravity
+                && single
+                && !prefs.fixed
+                && !reduce
+                && at.revision == revision
+                && at.screen == g.screen
+                && at.size == g.size
+                && at.origin == g.origin
+                && at.scale == g.scale
+        },
+        muted,
+    );
     let strip = motion::quota::sync(
         &window,
         id,
@@ -570,7 +661,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             scale: g.scale,
             touch: sample.touch,
             reduced: reduce,
-            busy: sample.busy || (moving && !in_pair),
+            busy: sample.busy || at_wall || (moving && !in_pair),
             initiate: prefs.initiate,
             respond: prefs.respond,
             temperament: prefs.temperament,
@@ -605,7 +696,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     let controlled = motion::controlled(&window);
     let placing = sample.placement && controlled && sample.busy;
     let terrain = quota != Some("seat")
-        && (!sample.precise || placing)
+        && ((!at_wall && !sample.precise) || placing)
         && terrain_allowed(&prefs, single, reduce, cfg!(windows))
         && !muted;
     let mut target = None;
@@ -774,13 +865,30 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     } else {
         None
     };
+    let drop_grant = if fall {
+        motion::release::prepare(&window, revision, [0., 0.])
+    } else {
+        None
+    };
     let mut s = life.lock().unwrap();
     let cue = s.engine.cue(&member);
     // The native work above can include route and storage checks. Stamp the
     // reply at dispatch so a late window can seek past that time as well.
     let dispatch = s.origin.elapsed().as_millis() as u64;
+    let mut watch = None;
     if let (Some(active), Some(frame)) = (cue.as_ref(), sample.first_frame) {
-        s.timings.observe(dispatch, active, frame);
+        if s.timings.observe(dispatch, active, frame) {
+            s.social_frame(dispatch, active);
+            if active.action == Action::Watch
+                && active.role == 1
+                && prefs.affection
+                && !muted
+                && !reduce
+                && !member.busy
+            {
+                watch = s.single.watch(id, active.interaction, dispatch);
+            }
+        }
     }
     let goodnight = s.night.show(id, dispatch);
     let beat =
@@ -795,15 +903,20 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         };
     Ok(Reply {
         now: dispatch,
+        watch,
+        psychology: s.signals.take(dispatch, id),
+        program: s.track_for(&member),
         goodnight,
         goodnight_side: s.night.side(id, dispatch),
         quota,
         quota_side: strip.map(|p| p.side),
+        wall,
         walking: (moving || ledge.is_some()) && cue.is_none(),
         ledge,
         target,
         support,
         fall,
+        drop: drop_grant,
         beat,
         cue,
         pointer: g.pointer,
@@ -836,7 +949,8 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
         let p = c.prefs(id);
         let now = s.origin.elapsed().as_millis() as u64;
         let m = s.samples.get(id).ok_or("精灵尚未就绪")?;
-        if p.fixed
+        if !p.move_allowed
+            || p.fixed
             || p.paused
             || c.reduced
             || m.reduced
@@ -867,6 +981,14 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
             25_000
         };
         let travel = Travel::single(m, kind);
+        let key = if matches!(reason, Evade::Flee) {
+            "flee"
+        } else {
+            "escape"
+        };
+        if !s.single.claim_move(id, key, now) {
+            return Err("此移动机会已过期".into());
+        }
         s.evaded.insert(id.into(), now + cooldown);
         travel
     };
@@ -948,6 +1070,88 @@ mod tests {
         assert!(dock.observe(2540, (30., 0.), (0., 0.)));
         assert!(!dock.observe(2640, (30., 0.), (0., 0.)));
     }
+    #[test]
+    fn settlement_memory_and_reset_change_dormant_traits_without_a_new_stimulus() {
+        use ai_fairy::psychology::{state::MindEvent, Store};
+        use serde_json::{json, Value};
+        let path = std::path::Path::new(":memory:");
+        let mut store = Store::open(path).unwrap();
+        let mut module: Value = serde_json::from_str(include_str!(
+            "../../../../schemas/psychology/slow-warmup.json"
+        ))
+        .unwrap();
+        module["traits"]["extraversion"] = json!(50);
+        module["development"] = json!([{"id":"cooperate","on":"social.cooperation.completed",
+            "trait":"extraversion","minSessions":5,"minDays":3,"minPartners":2,
+            "step":1,"limit":15,"halfLifeMs":864000000}]);
+        store
+            .save(
+                "a",
+                0,
+                true,
+                Some(module.clone()),
+                Some(json!({"growth":"enabled"})),
+            )
+            .unwrap();
+        let mut state = super::super::coordinator(
+            Default::default(),
+            super::super::Config {
+                memory: true,
+                ..Default::default()
+            },
+            Some(Book::open(path).unwrap()),
+            Some(store),
+        );
+        let event = MindEvent::new("a", "pet.idle", "start", 0);
+        state
+            .minds
+            .report(&event, &module, 1, 0, &json!({"blocked":"busy"}))
+            .unwrap();
+        let read = |state: &State| state.minds.current("a").unwrap().traits["extraversion"];
+        let receipt = |id, partner: &str| Settlement {
+            interaction: id,
+            segment: 0,
+            action: Action::Paper,
+            ids: ["a".into(), partner.into()],
+        };
+        for (id, day, peer) in [
+            (1, 1, "b"),
+            (2, 1, "c"),
+            (3, 2, "b"),
+            (4, 2, "c"),
+            (5, 3, "b"),
+        ] {
+            assert!(state.settle(
+                receipt(id, peer),
+                Some(Clock {
+                    seconds: day * 86400,
+                    day
+                })
+            ));
+        }
+        assert!(state.openings.is_empty());
+        assert_eq!(read(&state), 51.);
+        state.refresh_memory_permission(false);
+        state.config.memory = false;
+        assert_eq!(read(&state), 50.);
+        assert!(!state.settle(
+            receipt(6, "c"),
+            Some(Clock {
+                seconds: 4 * 86400,
+                day: 4
+            })
+        ));
+        state.refresh_memory_permission(true);
+        state.config.memory = true;
+        assert_eq!(read(&state), 51.);
+        let book = state.book.as_mut().unwrap();
+        let revision = book.development("a").revision;
+        book.reset_development("a", revision, "offsets").unwrap();
+        state.refresh_growth("a");
+        assert_eq!(read(&state), 50.);
+        assert!(state.minds.current("b").is_none());
+    }
+
     #[test]
     fn settlement_requires_both_native_endpoints_even_after_a_late_takeover() {
         for action in [

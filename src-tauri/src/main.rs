@@ -2,12 +2,17 @@
 
 mod adapters;
 mod broadcast;
+mod calendar;
+#[path = "calendar/house.rs"]
+mod calendar_host;
 mod core;
 mod credentials;
 mod desktop;
 mod follow;
+mod metrics;
 mod packs;
 mod private_memory;
+mod reminders;
 #[cfg(test)]
 mod test_paths;
 mod tts;
@@ -58,11 +63,26 @@ fn main() {
                 let _ = packs.retain_action_owners(&ids);
             }
             app.manage(packs);
+            app.manage(metrics::Hub::open(
+                app.path().app_local_data_dir()?.join("v7"),
+            ));
             desktop::setup(app.handle());
+            calendar::install(
+                app.handle(),
+                app.path().app_local_data_dir()?.join("v7"),
+                None,
+            );
             follow::setup(app.handle());
+            reminders::install(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            calendar::calendar_open,
+            calendar::calendar_edit,
+            calendar::calendar_watch,
+            calendar::calendar_unwatch,
+            calendar::calendar_vote,
+            calendar::calendar_claim,
             broadcast::start_broadcast,
             broadcast::broadcast_status,
             broadcast::broadcast_frame,
@@ -84,11 +104,20 @@ fn main() {
             adapters::bridge::open_official_app,
             adapters::quota::read_quota,
             adapters::quota::quota_sources,
-            adapters::watch::watch_quota,
-            adapters::watch::stop_quota_watch,
+            reminders::quota_listen,
+            reminders::quota_presence,
+            reminders::quota_dispose,
+            reminders::quota_preferences,
+            reminders::quota_attach,
+            reminders::quota_response,
             adapters::bridge::send_chat,
             adapters::bridge::cancel_chat,
             adapters::bridge::reset_chat,
+            metrics::metric_permissions,
+            metrics::set_metric_permissions,
+            metrics::metric_volumes,
+            metrics::watch_metrics,
+            metrics::unwatch_metrics,
             follow::get_follow_state,
             follow::set_autostart,
             follow::set_follow_executable,
@@ -113,6 +142,7 @@ fn main() {
             packs::catalog::api::import_action_library,
             packs::catalog::api::export_action_library,
             packs::interaction_kit::export_interaction_kit,
+            packs::interaction_kit::export_psychology_recipe,
             packs::preview_pack,
             packs::commit_pack,
             packs::cancel_pack,
@@ -158,12 +188,32 @@ fn main() {
             core::chat::context::private_profile,
             core::chat::context::edit_private,
             core::chat::context::preview_chat,
+            core::chat::sentiment::preview_sentiment,
+            core::chat::sentiment::discard_sentiment,
             core::chat::photo::preview_photo,
             core::speech::save_tts,
             core::speech::tts_status,
             core::speech::synthesize_tts,
             core::speech::cancel_tts,
             desktop::life::desktop_life,
+            desktop::life::psychology::read_psychology,
+            desktop::life::psychology::save_psychology,
+            desktop::life::psychology::my_psychology,
+            desktop::life::psychology::validate_psychology,
+            desktop::life::psychology::read_psychology_presets,
+            desktop::life::psychology::save_psychology_presets,
+            desktop::life::psychology::read_psychology_state,
+            desktop::life::psychology::open_psychology,
+            desktop::life::psychology::psychology_activity,
+            desktop::life::psychology::report_psychology_fact,
+            desktop::life::psychology::acknowledge_psychology,
+            desktop::life::psychology::preview_psychology,
+            desktop::life::voice_preview::preview_voice_expression,
+            desktop::life::psychology::clear_psychology_traces,
+            desktop::life::replay::simulate_psychology,
+            desktop::life::replay::cancel_psychology_simulation,
+            desktop::life::rules::preview_action_rules,
+            desktop::life::psychology::reset_psychology_growth,
             desktop::life::save_life,
             desktop::life::manage_pair,
             desktop::life::my_life,
@@ -173,6 +223,7 @@ fn main() {
             desktop::life::runtime::evade,
             desktop::life::runtime::gravity::track_grip,
             desktop::life::runtime::gravity::toss_pet,
+            desktop::life::runtime::gravity::rehearse_toss,
             desktop::close_mode::house_close_mode,
             desktop::close_mode::set_house_close_mode,
             desktop::quit_fairy,
@@ -193,7 +244,14 @@ fn main() {
             desktop::list_visible_pets,
             desktop::set_pet_visible,
         ])
-        .on_window_event(desktop::on_window_event)
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(hub) = window.try_state::<metrics::Hub>() {
+                    hub.remove_window(window.label());
+                }
+            }
+            desktop::on_window_event(window, event);
+        })
         .build(tauri::generate_context!())
         .expect("AI Fairy could not start its desktop runtime")
         .run(|app, event| {
@@ -205,6 +263,8 @@ fn main() {
                 desktop::begin_exit(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                calendar::shutdown(app);
+                app.state::<metrics::Hub>().shutdown();
                 app.state::<broadcast::Broadcast>().shutdown();
                 app.state::<ai_fairy::session::Sessions>().shutdown();
                 app.state::<adapters::watch::Watches>().clear(None);

@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { validateActionLibrary } from '../appearance/actionProtocol'
+import { setFrame } from '../appearance/frame'
 import type { CatalogItem } from '../appearance/catalog'
-import type { Hotspot } from '../appearance/hotspots'
+import { hotspotAt, type Hotspot } from '../appearance/hotspots'
 import type { Desktop } from '../desktop'
 import { defaults } from '../profiles/model'
 import { beatAt, prepareSingle, reference } from '../runtime/single'
 import { addGroup, blankDocument, copyDocument, simulation } from '../studio/actions/builder'
-import type { Question } from './StoryChoice'
+import { StoryChoice, type Question } from './StoryChoice'
+import { memberHit } from './gesture'
 import { usePropOffers } from './propOffers'
 import { usePublishedPins } from './publishedPins'
 
@@ -25,6 +28,86 @@ const idle: Hotspot = { id: 'star-idle', action: 'core:idle', accepts: ['prop'],
 const star = { ...idle, action: 'core:playing', id: 'star' }
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { cleanup(); vi.useRealTimers() })
+
+it.each(['sign', 'later', 'timeout', 'escape', 'legacy', 'substitute'] as const)(
+  'replays the single star receipt through the live shortcut and painted target: %s', async route => {
+    const { item } = fixture()
+    const id = reference(item)
+    const visual = { ...pet, shortcuts: [id] }
+    const desktop: Desktop = {
+      list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(),
+      shortcut: async () => item,
+      resolveSingle: async (_, __, action) => route === 'substitute' ? 'core:idle' : action,
+    }
+    const { result } = renderHook(() => {
+      const [menu, open] = useState(true)
+      const pins = usePublishedPins(visual, desktop, menu, false)
+      const offers = usePropOffers(pins.question, pins, false, 'star', !!pins.frame)
+      return { pins, offers, start: () => pins.start(id, 0, () => open(false)) }
+    })
+    const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+    await advance(0)
+    await act(async () => result.current.start())
+    const canvas = document.createElement('canvas')
+    canvas.style.transform = 'scaleX(-1)'
+    canvas.getBoundingClientRect = () => new DOMRect(12, 18, 180, 180)
+    setFrame(canvas, {
+      aspect: 1, rect: { x: 0, y: 0, width: 1, height: 1 }, regions: [],
+      alphaAt: (u, v) => Math.hypot(u - .25, v - .45) < .015 ? 0 : 255,
+      hotspotAt: (u, v) => hotspotAt(route === 'legacy' ? [] : [star], u, v, star.action, 0),
+      copyTo() {},
+    })
+    const hit = (u: number) => memberHit(canvas, 12 + (1 - u) * 180, 18 + .45 * 180, pet.id, 0, pet.revision)
+    const spot = hit(.28)?.hotspot
+    const tap = () => {
+      result.current.offers.press(spot)
+      result.current.offers.release(spot)
+    }
+    expect(hit(.25)).toBeNull()
+    expect(spot).toBe(route === 'legacy' ? undefined : star)
+    expect(result.current.pins.frame?.message).toBe('这颗星星送给你！')
+    await advance(1399)
+    expect(result.current.pins.question).toBeUndefined()
+    act(() => result.current.offers.press(spot))
+    await advance(1)
+    const question = result.current.pins.question!
+    expect(question.choice.question).toBe('请签收星星')
+    if (route === 'substitute') expect(question.receive).toBeUndefined()
+    act(() => {
+      result.current.offers.release(spot)
+      result.current.offers.press(spot)
+      result.current.offers.release(hit(.25)?.hotspot)
+    })
+    expect(result.current.pins.question?.key).toBe(question.key)
+    render(<StoryChoice question={question} />)
+    const button = screen.getByRole('button', { name: '1 · 接住' })
+    await advance(4599)
+    if (route === 'timeout') {
+      act(() => result.current.offers.press(spot))
+      await advance(1)
+      act(() => { result.current.offers.release(spot); question.receive?.accept() })
+    } else {
+      act(() => {
+        if (route === 'sign') tap()
+        if (route === 'escape') fireEvent.keyDown(button, { key: 'Escape' })
+        if (route === 'later') fireEvent.click(screen.getByRole('button', { name: '2 · 稍后' }))
+        if (route === 'legacy' || route === 'substitute') tap()
+        fireEvent.keyDown(button, { key: route === 'sign' ? '2' : '1' })
+        question.receive?.accept()
+        question.answer('hold')
+      })
+      expect(result.current.pins.question).toBeUndefined()
+      await advance(1)
+    }
+    expect(result.current.pins.question).toBeUndefined()
+    expect(result.current.pins.frame?.message).toBe(['sign', 'legacy', 'substitute'].includes(route)
+      ? '收到啦，晚安！' : '那我先收好啦。')
+    await advance(1400)
+    expect(result.current.pins.frame?.message).toBeUndefined()
+    await advance(400)
+    expect(result.current.pins.frame).toBeUndefined()
+  },
+)
 
 it('keeps the signed exit in a copied document, validates its target and rehearses both branches silently', () => {
   const { doc, choice, group } = fixture()

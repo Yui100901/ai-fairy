@@ -1,25 +1,64 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { hotspotAt } from '../../appearance/hotspots'
+import { isTauri } from '@tauri-apps/api/core'
+import { useSimulation, unavailable } from '../../psychology/debugger/runTrial'
+import { useTossPlan, type TossInput } from '../../play/tossSimulation'
+import { hotspotAt, type Hotspot } from '../../appearance/hotspots'
 import { hitThreshold } from '../../appearance/frame'
-import { canReceive, gestures, gestureFrames, type Gesture } from './gestureTrace'
+import { canReceive, gestures, gestureFrames, trace, type Gesture, type Step } from './gestureTrace'
 import { openFrames, type DrawFrame } from './paint'
 import { slots, type Art, type Artwork } from './kit'
 
 export function Rehearsal({ art, visible }: { art: Artwork; visible: boolean }) {
   const [gesture, choose] = useState<Gesture>('slow')
+  const [selected, select] = useState('')
+  const { simulate, cancel, error } = useSimulation()
+  const [result, store] = useState<{ input: { gesture: 'slow' | 'rapid' }; steps: Step[] }>()
+  const touch = useMemo(() => visible && (gesture === 'slow' || gesture === 'rapid')
+    ? { gesture } as const : undefined, [visible, gesture])
+  useEffect(() => {
+    if (!touch || !isTauri()) return
+    simulate(touch, reply => store({ input: touch, steps: reply.gesture ?? [] }))
+    return cancel
+  }, [touch, simulate, cancel])
+  const request = useMemo<TossInput | undefined>(() => visible && ['gentle', 'heavy', 'shake', 'grab'].includes(gesture)
+    ? { preset: 'normal', side: 'bounce', speed: gesture === 'gentle' ? 0 : 1100, height: gesture === 'gentle' ? 20 : 420 }
+    : undefined, [visible, gesture])
+  const response = useTossPlan(request)
+  const offers = slots.flatMap(slot => (art[slot.id]?.hotspots ?? []).flatMap(zone =>
+    zone.accepts.includes('prop') ? [{ slot, zone, value: slot.id + '/' + zone.id }] : []))
+  const prop = offers.find(o => o.value === selected) ?? offers[0]
+  const zone = prop?.zone
+  const log = useMemo(() => {
+    if (!visible) return []
+    if (touch) return result?.input === touch ? gestureFrames(gesture, art, zone, result.steps) : []
+    return gestureFrames(gesture, art, zone, trace(gesture, response?.plan?.stages))
+  }, [visible, touch, result, gesture, response, art, zone])
+  return <div className="as-card">
+    <strong>离线手势试演 · 原件</strong>
+    <small>按编排逐帧播放，压缩长等待。移动指针检查热区。不会播放声音或移动桌面窗口。</small>
+    <label>手势脚本<select value={gesture} onChange={e => choose(e.target.value as Gesture)}>
+      {Object.entries(gestures).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+    </select></label>
+    {gesture === 'offer' && (prop ? <label>签收姿势与热区<select value={prop.value}
+      onChange={e => select(e.target.value)}>
+      {offers.map(o => <option key={o.value} value={o.value}>{o.slot.name} · {o.zone.id}</option>)}
+    </select></label> : <small>未设置道具热区，只演示按钮与超时。</small>)}
+    {request && !response && <small>正在试算轨迹…</small>}
+    {response?.error && <small role="status">{response.error}仅展示松手前的手势。</small>}
+    {visible && (!log.length
+      ? <p role="status">{!isTauri() ? unavailable : error || '正在试算…'}</p>
+      : <FramePlayer key={gesture === 'offer' ? prop?.value ?? gesture : gesture} log={log} zone={zone} />)}
+  </div>
+}
+
+function FramePlayer({ log, zone }: { log: ReturnType<typeof gestureFrames>; zone?: Hotspot }) {
   const [run, play] = useState(false)
   const [cursor, seek] = useState(0)
-  const [selected, select] = useState('')
   const [painter, prepare] = useState<{ item: Art; draw: DrawFrame }>()
   const [error, report] = useState('')
   const [target, hit] = useState('')
   const [available, allow] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const offers = slots.flatMap(slot => (art[slot.id]?.hotspots ?? []).flatMap(zone =>
-    zone.accepts.includes('prop') ? [{ slot, zone, value: slot.id + '/' + zone.id }] : []))
-  const prop = offers.find(o => o.value === selected) ?? offers[0]
-  const zone = prop?.zone
-  const log = useMemo(() => gestureFrames(gesture, art, zone), [gesture, art, zone])
   const step = Math.min(cursor, log.length - 1)
   const current = log[step]!
   const next = log[step + 1]
@@ -34,14 +73,14 @@ export function Rehearsal({ art, visible }: { art: Artwork; visible: boolean }) 
     prepare(undefined)
     report('')
     const c = canvas.current
-    if (!c || !visible || !item) return
+    if (!c || !item) return
     const close = openFrames(c, item, report, draw => prepare({ item, draw }))
     return () => { close(); c.width = 0 }
-  }, [visible, item])
+  }, [item])
   useLayoutEffect(() => {
     hit('')
     allow(false)
-    if (!visible || !ready) return
+    if (!ready) return
     try {
       const ctx = painter.draw(frame)
       if (current.receiving && zone) {
@@ -52,23 +91,14 @@ export function Rehearsal({ art, visible }: { art: Artwork; visible: boolean }) 
     } catch {
       report('无法读取本帧，已停用命中检查')
     }
-  }, [visible, ready, painter, current, frame, zone])
+  }, [ready, painter, current, frame, zone])
   useEffect(() => {
-    if (!visible || !next) { play(false); return }
+    if (!next) { play(false); return }
     if (!run || item && !ready && !error) return
     const timer = window.setTimeout(() => seek(step + 1), Math.min(1300, next.ms - current.ms))
     return () => window.clearTimeout(timer)
-  }, [next, run, step, current, visible, item, ready, error])
-  return <div className="as-card">
-    <strong>离线手势试演 · 原件</strong>
-    <small>按编排逐帧播放，压缩长等待。移动指针检查热区。不会播放声音或移动桌面窗口。</small>
-    <label>手势脚本<select value={gesture} onChange={e => { jump(0); choose(e.target.value as Gesture) }}>
-      {Object.entries(gestures).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-    </select></label>
-    {gesture === 'offer' && (prop ? <label>签收姿势与热区<select value={prop.value}
-      onChange={e => { jump(0); select(e.target.value) }}>
-      {offers.map(o => <option key={o.value} value={o.value}>{o.slot.name} · {o.zone.id}</option>)}
-    </select></label> : <small>未设置道具热区，只演示按钮与超时。</small>)}
+  }, [next, run, step, current, item, ready, error])
+  return <>
     <div className="fs-row">
       <button type="button" onClick={() => { if (!next) seek(0); play(!run) }}>{run ? '暂停试演' : '播放手势'}</button>
       <button type="button" disabled={step === 0} onClick={() => jump(step - 1)}>上一帧</button>
@@ -90,5 +120,5 @@ export function Rehearsal({ art, visible }: { art: Artwork; visible: boolean }) 
       {current.expires !== undefined && ' · 到期 ' + current.expires + ' 毫秒'}</output>
     <small>实际动作 {key} · {error || current.reason}{ready && ' · 播放帧 ' + frame + '（' + current.first + '–' + current.last + '） · 原画 ' + current.original}
       {target && ' · 命中 ' + target}</small>
-  </div>
+  </>
 }

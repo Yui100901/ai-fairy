@@ -1,31 +1,45 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { getFrame } from '../appearance/frame'
 import type { Visual } from '../profiles/model'
 import { actions, newId, type LineStage } from '../studio/model'
 import { validProp, validReference } from '../runtime/single'
 import type { WindowCue } from '../studio/scenes'
 import { useEnvironment } from '../runtime/environment'
 import { feedback, type Activity } from './Play'
+import { isShortcut } from './shortcutCatalog'
+
+function validToy(value:unknown,action:string) {
+  return typeof value === 'string' && isShortcut(value) && feedback[value].toy &&
+    feedback[value].action === action && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+}
 
 export interface LinePhase { stage: LineStage; round: number }
 
 // The whole window shares a single cue. Only the host selects a line,
 // owns cooldowns and plays a voice, regardless of the number of surfaces.
 export function useWindowLines({ id, revision, group }: Visual, enabled: boolean, blocked: boolean,
-  phase?: LinePhase, hardBlocked = blocked) {
+  phase?: LinePhase, hardBlocked = blocked, awake?: string) {
   const env = useEnvironment()
   const [cue, setCue] = useState<WindowCue>()
   const bus = useRef<BroadcastChannel>(undefined)
   const paused = useRef(blocked)
   const silent = useRef(hardBlocked)
+  const available = useRef(awake)
+  // A sleeping free member must not wake to a generic line. A silent
+  // native toy may still play on another member whose body is idle.
+  const freeToy = (cue?: WindowCue) => !!cue?.shortcut && available.current?.[cue.member] === '1'
   const landing = useRef<{ eventId: string; mapped: boolean }>(undefined)
   const interaction = useRef<string>(undefined)
-  const touch = useRef<{ member: number; hotspot: string; at: number }>(undefined)
+  // Pending body replies share a presentation across all members. A new
+  // hotspot request may be rejected, so only a shown plan retires older IDs.
+  const touch = useRef<{ member: number; eventId: string }[]>(undefined)
   const issued = useRef(new Map<LineStage, number>())
   const serial = useRef(0)
   const count = 1 + (group?.copies.length ?? 0)
 
   useLayoutEffect(() => {
     setCue(undefined)
+    painted.current = undefined
     landing.current = interaction.current = undefined
     touch.current = undefined
     issued.current.clear()
@@ -43,12 +57,17 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     })
     channel.onmessage = ({ data }) => {
       if (bus.current !== channel) return
-      if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current, hardBlocked: silent.current })
+      if (data?.type === 'ready') channel.postMessage({ type: 'state', blocked: paused.current, hardBlocked: silent.current, awake: available.current })
       if (data?.type === 'clear') setCue(undefined)
-      if (data?.type !== 'show' || silent.current || !env.visible() ||
+      if (data?.type !== 'show' || silent.current || !env.visible()) return
+      const pending = touch.current
+      const index = pending?.findIndex(p => p.member === data.member && p.eventId === data.interactionId) ?? -1
+      if (
         (data.interactionId !== undefined
-          ? data.interactionId !== interaction.current || data.textOnly !== true : paused.current) ||
+          ? (pending ? index < 0 : data.interactionId !== interaction.current) || data.textOnly !== true
+          : paused.current && !freeToy(data)) ||
         typeof data.action !== 'string' ||
+        (data.shortcut !== undefined && !validToy(data.shortcut,data.action)) ||
         (data.prop !== undefined && (!data.sourceId || !validProp(data.prop))) ||
         (data.sourceId === undefined ? !Object.hasOwn(actions, data.action) :
           typeof data.sourceId !== 'string' || !validReference(data.sourceId + '/' + data.action) ||
@@ -62,6 +81,11 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
         if (!landing.current || data.landingEventId !== landing.current.eventId) return
         if (landing.current.mapped) return setCue({ ...data, action: 'idle', textOnly: true })
       }
+      // Once shown, the same or any earlier reply must not replace it.
+      if (pending && index >= 0) {
+        pending.splice(0, index + 1)
+        interaction.current = data.interactionId
+      }
       setCue(data)
     }
     return () => {
@@ -74,14 +98,15 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
 
   useLayoutEffect(() => {
     paused.current = blocked
+    available.current = awake
     silent.current = hardBlocked
     if (hardBlocked) {
       interaction.current = landing.current = undefined
       touch.current = undefined
       setCue(undefined)
-    } else if (blocked) setCue(previous => previous?.interactionId ? previous : undefined)
-    bus.current?.postMessage({ type: 'state', blocked, hardBlocked })
-  }, [env, blocked, hardBlocked, enabled, id, revision, count])
+    } else if (blocked) setCue(previous => previous?.interactionId || freeToy(previous) ? previous : undefined)
+    bus.current?.postMessage({ type: 'state', blocked, hardBlocked, awake })
+  }, [env, blocked, hardBlocked, enabled, id, revision, count, awake])
 
   useLayoutEffect(() => {
     if (!cue) return
@@ -94,7 +119,19 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     issued.current.set(stage, round)
     landing.current = undefined
     const at = env.now(), eventId = newId()
-    interaction.current = eventId
+    if (stage === 'body' && hotspot) {
+      // Retire the initial or last shown interaction on unmount, even if
+      // another pointer input was rejected without a reply.
+      if (!touch.current) {
+        touch.current = []
+        interaction.current = eventId
+      }
+      touch.current.push({ member, eventId })
+      if (touch.current.length > 32) touch.current.shift() // Same bound as the native ticket pool.
+    } else {
+      touch.current = undefined
+      interaction.current = eventId
+    }
     bus.current.postMessage({ type: 'interaction', stage, round, hotspot, member, eventId, at, expires: at + 1200 })
     return eventId
   }, [env])
@@ -105,24 +142,20 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     else if (active.current && active.current === interaction.current) {
       bus.current?.postMessage({ type: 'retire', eventId: active.current })
       interaction.current = active.current = undefined
+      touch.current = undefined
       setCue(previous => previous?.interactionId ? undefined : previous)
     }
   }, [detail, phase?.stage, phase?.round, id, revision, count, enabled])
 
-  const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string) => {
-    // Merge repeated pokes before replacing the pending reply ID. Otherwise
-    // a slow first read can start its voice but lose its matching caption.
-    if (hotspot && (kind === 'body' || kind === 'head') && bus.current && !silent.current && env.visible()) {
-      const at = env.now()
-      const prior = touch.current
-      if (prior?.member === member && prior.hotspot === hotspot && at >= prior.at && at - prior.at < 650) return
-      touch.current = { member, hotspot, at }
-    }
+  const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string, sessionId?:string) => {
     if (kind === 'body') {
       detail('body', ++serial.current, hotspot, member)
       return
     }
-    interaction.current = undefined
+    if (kind !== 'head' || !hotspot) {
+      interaction.current = undefined
+      touch.current = undefined
+    }
     const scene = kind === 'dizzy' ? 'land' : kind === 'head' || kind === 'land' ? kind : feedback[kind].toy ? 'play' : undefined
     // If the event is cooling down, the host keeps the previous
     // presentation. Only clear it when the scheduler actually interrupts.
@@ -135,6 +168,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     if (!channel) return
     if (!scene) return channel.postMessage({ type: 'stop' })
     const message = { type: 'gesture', scene, member, eventId, at, expires: at + 3000,
+      ...(scene === 'land' && sessionId && { sessionId }),
       stage, hotspot: kind === 'head' ? hotspot : undefined, mapped: scene === 'land' && mapped }
     // Selecting a menu item closes that menu in the same React commit.
     // Deliver after its unlock and discard if any other lock is still live.
@@ -143,5 +177,22 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     })
     else channel.postMessage(message)
   }, [env, detail])
-  return { cue: hardBlocked || (blocked && !cue?.interactionId) ? undefined : cue, gesture, detail }
+  const painted = useRef<number>(undefined)
+  const paint = useCallback((canvas: HTMLCanvasElement) => {
+    if (!cue?.confirm || !cue.round || cue.round === painted.current ||
+        (paused.current && !freeToy(cue)) || silent.current || !canvas.isConnected || !env.visible() || env.now() >= cue.expires) return
+    const frame = getFrame(canvas)
+    if (!frame || frame.placeholder || frame.fallback || frame.interaction && frame.interaction.selected !== cue.action) return
+    painted.current = cue.round
+    bus.current?.postMessage({type:'painted', round:cue.round, action:cue.action})
+  }, [cue, env])
+  // Text-only plans leave the physical animation untouched. A committed
+  // bubble is their start receipt; no artificial body frame is claimed.
+  useLayoutEffect(()=>{
+    if (!cue?.confirm || !cue.textOnly || !cue.round || painted.current===cue.round ||
+        hardBlocked || !env.visible() || env.now()>=cue.expires) return
+    painted.current=cue.round
+    bus.current?.postMessage({type:'painted',round:cue.round,action:cue.action})
+  },[cue,hardBlocked,env])
+  return { paint, cue: hardBlocked || (blocked && !cue?.interactionId && !freeToy(cue)) ? undefined : cue, gesture, detail }
 }

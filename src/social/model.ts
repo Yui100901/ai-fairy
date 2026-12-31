@@ -7,7 +7,7 @@ export interface Preferences {
   goodnight?: boolean; sleepNest?: boolean; pinQuota?: boolean
   perch?: boolean; followEdge?: boolean; walkEdge?: boolean; leap?: boolean; climb?: boolean
   catch?: boolean; returnThrow?: boolean; rescue?: boolean
-  gravity?: boolean; physics?: import('./physics').Physics
+  gravity?: boolean; physics?: import('./physics').Physics; sideImpact?: import('./physics').SideImpact
   paused: boolean; fixed: boolean; initiate: boolean; respond: boolean
   temperament: 'calm' | 'playful' | 'shy' | 'brave'
   move: boolean; wander: boolean; contact: boolean; lift: boolean; threat: boolean
@@ -22,7 +22,22 @@ export interface Config {
   experimental: boolean; exclusions: number[][]
   pets: Record<string, Preferences>; abilities: Record<string, Ability>
 }
+export interface Attitude {
+  version: 1
+  affection?: number
+  trust?: number
+  fear?: number
+  dependence?: number
+  rivalry?: number
+  resentment?: number
+  updatedAt: number
+  lastEvent: string
+  halfLifeMs?: number
+  experiences?: import('../psychology/engine/model').Recent[]
+}
 export interface Pair {
+  aToB?: Attitude
+  bToA?: Attitude
   a: string; b: string; paused: boolean; score: number; recent: string[]
   cards?: { event: string; day: number; reversed: boolean }[]
 }
@@ -36,6 +51,7 @@ export interface FrameTimings {
 }
 export interface Settings { timings?: FrameTimings; desktopRhythm?: boolean; config: Config; pairs: Pair[]; storage: boolean }
 export const standard: Preferences = {
+  sideImpact: 'bounce',
   touchMood: false, liftMotion: false, propInvites: false,
   goodnight: false, sleepNest: false, pinQuota: false,
   paused: false, fixed: false, initiate: true, respond: true, temperament: 'calm',

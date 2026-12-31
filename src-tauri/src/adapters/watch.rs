@@ -4,7 +4,7 @@
 use super::{protocol, session::IDLE, transport::Connection, Fault};
 use serde::Serialize;
 use std::{sync::Mutex, time::Duration};
-use tauri::{ipc::Channel, State, WebviewWindow};
+use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 #[derive(Debug, Serialize, Copy, Clone, PartialEq, Eq)]
@@ -15,23 +15,39 @@ pub(crate) enum Signal {
     Disconnected,
 }
 
+pub(crate) enum Hint {
+    Login(super::Runtime, Option<String>),
+    Reset(super::Runtime),
+    Limits(Option<String>),
+}
+
+pub(crate) struct Notify(pub Box<dyn Fn(Hint) + Send + Sync>);
+
+pub(crate) fn changed(app: &AppHandle, hint: Hint) {
+    if let Some(notify) = app.try_state::<Notify>() {
+        (notify.0)(hint);
+    }
+}
+
+type Sink = std::sync::Arc<dyn Fn(Signal) -> bool + Send + Sync>;
+
 #[derive(Default)]
 pub(crate) struct Watches(Mutex<Slot>);
 
 #[derive(Default)]
 struct Slot {
     serial: u32,
-    channel: Option<Channel<Signal>>,
+    channel: Option<Sink>,
     cancel: Option<oneshot::Sender<()>>,
 }
 
 pub(super) struct Ticket {
-    events: Channel<Signal>,
+    events: Sink,
     retired: oneshot::Receiver<()>,
 }
 
 impl Watches {
-    pub(super) fn register(&self, events: Channel<Signal>) -> u32 {
+    pub(crate) fn register(&self, events: Sink) -> u32 {
         let mut slot = self.0.lock().unwrap();
         slot.cancel.take();
         slot.serial = slot.serial.wrapping_add(1);
@@ -77,7 +93,7 @@ impl Ticket {
     }
 }
 
-async fn notifications(wire: &mut Connection, events: &Channel<Signal>) {
+async fn notifications(wire: &mut Connection, events: &Sink) {
     // Never forward account metadata, raw protocol data or partial buckets.
     // A changed account invalidates this pipe even if more packets are queued.
     loop {
@@ -89,31 +105,10 @@ async fn notifications(wire: &mut Connection, events: &Channel<Signal>) {
             Err(Fault::Timeout) => break,
             Err(_) => Signal::Disconnected,
         };
-        if events.send(signal).is_err() || signal != Signal::Limits {
+        if !events(signal) || signal != Signal::Limits {
             break;
         }
     }
-}
-
-#[tauri::command]
-pub(crate) fn watch_quota(
-    window: WebviewWindow,
-    watches: State<'_, Watches>,
-    events: Channel<Signal>,
-) -> Result<u32, Fault> {
-    super::bridge::main_only(window.label())?;
-    Ok(watches.register(events))
-}
-
-#[tauri::command]
-pub(crate) fn stop_quota_watch(
-    window: WebviewWindow,
-    watches: State<'_, Watches>,
-    watch_id: u32,
-) -> Result<(), Fault> {
-    super::bridge::main_only(window.label())?;
-    watches.clear(Some(watch_id));
-    Ok(())
 }
 
 #[cfg(test)]
@@ -123,14 +118,14 @@ mod tests {
     #[test]
     fn stale_registrations_cannot_reopen_or_stop_a_new_listener() {
         let watches = Watches::default();
-        let old = watches.register(Channel::new(|_| Ok(())));
+        let old = watches.register(std::sync::Arc::new(|_| true));
         let mut a = watches.claim(old).unwrap();
         let mut b = watches.claim(old).unwrap();
         assert!(a
             .retired
             .try_recv()
             .is_err_and(|e| e == oneshot::error::TryRecvError::Closed));
-        let new = watches.register(Channel::new(|_| Ok(())));
+        let new = watches.register(std::sync::Arc::new(|_| true));
         assert!(b
             .retired
             .try_recv()

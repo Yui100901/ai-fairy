@@ -2,11 +2,17 @@
 //! The caller supplies trusted native geometry; no window handles, profile
 //! files, chat transcripts or audio services are available in this module.
 mod library;
+pub mod memory;
+pub mod motivation;
+pub mod observer;
+pub use motivation::Motivation;
 mod play;
+pub mod program;
 mod proximity;
 mod relay;
 pub use relay::{Relay, Response};
 mod selection;
+pub mod signal;
 #[cfg(test)]
 mod tests;
 
@@ -180,6 +186,9 @@ impl Engine {
             distance <= (body.width * 0.4).clamp(16. * member.scale, 80. * member.scale);
     }
 
+    pub fn last_decline(&self) -> Option<&([String; 2], &'static str)> {
+        self.history.declined.as_ref()
+    }
     pub fn last_decision(&self) -> Option<&Decision> {
         self.decision.as_ref()
     }
@@ -251,6 +260,7 @@ impl Engine {
     pub fn clear(&mut self) {
         self.active = None;
         self.decision = None;
+        self.history.declined = None;
         self.last = None;
         self.proximity = Proximity::default();
     }
@@ -284,6 +294,20 @@ impl Engine {
         members: &[Member],
         affinity: impl Fn(&str, &str) -> Affinity,
     ) -> Option<Settlement> {
+        self.tick_with(now, mode, members, affinity, |_, _| None)
+    }
+
+    /// The owner of the life lock supplies current per-direction information.
+    /// No config or persisted state is queried during ordinary rendering.
+    pub fn tick_with(
+        &mut self,
+        now: u64,
+        mode: Mode,
+        members: &[Member],
+        affinity: impl Fn(&str, &str) -> Affinity,
+        motivation: impl Fn(&str, &str) -> Option<Motivation>,
+    ) -> Option<Settlement> {
+        self.history.declined = None;
         let Some(limits) = mode.limits() else {
             self.clear();
             return None;
@@ -304,9 +328,9 @@ impl Engine {
                 // A and B already completed their segment. Reserve B and C
                 // independently, never award A/C or roll back the first pass.
                 if p.relay.is_none() && result.action == Action::Paper && result.segment == 0 {
-                    if let Some(c) = self
-                        .history
-                        .receiver(now, limits, owners, members, affinity)
+                    if let Some(c) =
+                        self.history
+                            .receiver(now, limits, owners, members, affinity, &motivation)
                     {
                         self.active = Some(Play::reserve(
                             now,
@@ -322,17 +346,35 @@ impl Engine {
             self.active = Some(p);
             return None;
         }
-        if opportunities.is_empty() || !self.history.available(now, limits) {
+        let first = opportunities.first()?;
+        if !self.history.available(now, limits) {
+            self.history.declined =
+                Some(([first.first.id.clone(), first.second.id.clone()], "budget"));
             return None;
         }
-        let decision =
-            self.history
-                .choose(now, limits, opportunities, affinity, &mut self.random)?;
-        let Decision {
-            ref ids, action, ..
-        } = self.decision.insert(decision);
+        let decision = self.history.choose(
+            now,
+            limits,
+            opportunities,
+            affinity,
+            &motivation,
+            &mut self.random,
+        )?;
+        let Decision { action, .. } = self.decision.insert(decision);
         let action = (*action)?;
-        let [a, b] = ids
+        // Validate both read versions immediately before the reservation.
+        if let Some(input) = self.decision.as_ref()?.inputs.as_ref() {
+            for i in 0..2 {
+                let ids = &self.decision.as_ref()?.ids;
+                if motivation(&ids[i], &ids[1 - i]).map(|v| v.version) != input.versions[i] {
+                    return None;
+                }
+            }
+        }
+        let [a, b] = self
+            .decision
+            .as_ref()?
+            .ids
             .each_ref()
             .map(|id| members.iter().find(|m| &m.id == id));
         self.serial = self.serial.checked_add(1)?;

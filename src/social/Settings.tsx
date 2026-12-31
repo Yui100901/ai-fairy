@@ -1,8 +1,10 @@
+import { PartnerAttitudes } from './PartnerAttitudes'
+import type { ActionCategory } from '../profiles/actionCategories'
 import { QuotaDemo } from './QuotaDemo'
 import { useEffect, useState, type ReactNode } from 'react'
 import { petLabel, type Profile } from '../profiles/model'
 import { AnchorEditor } from './AnchorEditor'
-import { presets } from './physics'
+import { presets, sideImpacts } from './physics'
 import { abilityFor, currentAbility, standard, type Ability, type Config, type Preferences, type Settings } from './model'
 import './settings.css'
 
@@ -23,10 +25,10 @@ const labels = {
   move: '允许社交移动', wander: '自主散步与短访', contact: '允许接触', lift: '允许离地搭乘', threat: '玩闹式威吓',
   desktopRhythm: '在 Windows 桌面估算打字节奏',
   affection: '围观时会争宠', caress: '轻抚与挠痒', gaze: '注视鼠标', flee: '鼠标靠近时偶尔躲开', typing: '跟着敲键盘', escape: '长拖时偶尔挣脱', gravity: '重力与抛掷',
-} satisfies Record<Exclude<keyof Preferences, 'temperament' | 'physics'>, string>
+} satisfies Record<Exclude<keyof Preferences, 'temperament' | 'physics' | 'sideImpact'>, string>
 
 const recent: Record<string, string> = {
-  greet: '问好', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
+  greet: '问好', comfort: '原地安慰', welcome: '迎接', watch: '围观', rest: '小憩', threat: '守窝',
   story: '合演剧情', mimic: '模仿', paper: '传纸团', carry: '搭乘', chase: '追逐', snuggle: '蹭蹭',
   fly: '伴飞', warn: '守窝', retreat: '让路', counter: '回敬', tease: '假动作',
 }
@@ -91,6 +93,8 @@ function Partners({ pets, source, value, run }: {
     </div>
     <p>{found?.recent.length ? '近期相遇 · ' + found.recent.map(id =>
       Object.hasOwn(recent, id) ? recent[id] : '互动').join('、') : '还没有共同经历。'}</p>
+    {value.config.memory && found && <PartnerAttitudes key={other.id} pair={found} sourceId={source.id}
+      source={petLabel(source, pets)} partner={petLabel(other, pets)} eventLabels={recent}/>}
     {found && !!found.cards?.length && <details className="life-album">
       <summary>伙伴纪念卡 · {found.cards.length} 张</summary>
       <ul>{found.cards.map(card => {
@@ -114,9 +118,10 @@ export type LifePage = 'user' | 'social'
 
 const pointer = ['gaze', 'caress', 'touchMood', 'liftMotion', 'propInvites', 'flee', 'escape', 'gravity'] as const
 const keyboard = ['typing', 'desktopRhythm'] as const
-const personal = [...pointer, ...keyboard, 'sleepNest', 'pinQuota', 'physics', 'perch', 'followEdge', 'walkEdge', 'leap', 'climb'] as const
+const personal = [...pointer, ...keyboard, 'sleepNest', 'pinQuota', 'physics', 'sideImpact', 'perch', 'followEdge', 'walkEdge', 'leap', 'climb'] as const
 
-function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
+function PetPreferenceFields({ page, pref, update, desktopRhythm, children, category }: {
+  category?: ActionCategory
   page: LifePage
   pref: Preferences
   update(patch: Partial<Preferences>): void
@@ -131,13 +136,23 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
       </label>)}
     </div>
   }
+  if (page === 'user' && category === 'daily') return <>
+    <h3>自主活动</h3>
+    {toggles('wander', 'sleepNest')}
+    <p>散步需在「伙伴互动」允许社交移动，同时开启小屋的桌面互动。</p>
+  </>
+  const physical = category === 'physics'
   if (page === 'user') return <>
+    {!physical && <>
     <h3>鼠标与拖动</h3>
-    {toggles(...pointer)}
+    {toggles(...pointer.filter(id => !category || id !== 'gravity'))}
     {pref.touchMood && <p>分开轻点身体或挠痒，摸头可安抚。双击仍可聊天，情绪只在本次出场中短暂保留。</p>}
     {pref.liftMotion && <p>提起后可停住或来回轻晃。精确摆放、固定、减动和兼容窗口仍用原有拖动。</p>}
     {pref.propInvites && <p>需要已发布并放在快捷栏的道具剧情。空闲时慢点两次同一道具，等它主动递出。</p>}
-    {toggles('sleepNest')}
+    </>}
+    {!category && toggles('sleepNest')}
+    {physical && <><h3>抛掷与停靠</h3>{toggles('gravity')}</>}
+    {category !== 'touch' && <>
     <QuotaDemo />
     {toggles('pinQuota')}
     {pref.pinQuota && <p>额度条全程点透。可将精灵拖到条上方松开，或在精灵右键菜单中轻敲。关闭此项或撤销额度来源即可撤掉。</p>}
@@ -152,12 +167,19 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
       <TerrainDemo />
     </details>
     {pref.gravity && <>
+      {!physical && <h3>桌面物理</h3>}
       <label>抛掷预设<select value={pref.physics ?? 'normal'} onChange={e =>
         update({ physics: e.target.value as Preferences['physics'] })}>
         {Object.entries(presets).map(([id, preset]) => <option key={id} value={id}>{preset.name}</option>)}
       </select></label>
-      <p>轻放下落，快速甩出会弹跳。按住 Shift 或拖名牌可精确放置。固定、减动、分身共窗和不支持定位时停用。只在拖动时取样，不保存轨迹。</p>
+      <label>抛到屏幕侧边时<select value={pref.sideImpact ?? 'bounce'} onChange={e =>
+        update({ sideImpact: e.target.value as Preferences['sideImpact'] })}>
+        {Object.entries(sideImpacts).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <p>侧碰选择从本只下一次快抛生效，慢拖吸附和手动贴边单独设置。轻放下落，按住 Shift 或拖名牌可精确放置。固定、减动、分身共窗和不支持定位时停用。只在拖动时取样，不保存轨迹。</p>
     </>}
+    </>}
+    {!physical && <>
     {pref.caress && <p>松开鼠标，在原件头顶或身体上来回轻划。仅在当前窗口内识别，不保存轨迹。</p>}
     {pref.fixed && <p>「精灵间互动」已固定位置，躲开和挣脱暂时停用。</p>}
     {pref.escape && !pref.fixed && <p>按住 Shift 或拖动快捷菜单名牌可防止挣脱。</p>}
@@ -166,6 +188,7 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
     <p>「跟着敲键盘」只响应小屋内普通文本框和搜索框的匿名输入节奏。</p>
     {desktopRhythm && <p>桌面估算默认关闭，仅在小屋失焦后根据系统活动时间和指针是否静止判断。
       滚动滚轮、点击鼠标也可能触发。不读取按键、文本或窗口标题，不保存鼠标轨迹。</p>}
+    </>}
   </>
   return <>
     <div className="life-row">
@@ -176,7 +199,7 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
         <option value="shy">胆小</option><option value="brave">勇敢</option>
       </select></label>
     </div>
-    {toggles('paused', 'fixed', 'move', 'wander')}
+    {category === 'partners' ? toggles('paused', 'fixed', 'move') : toggles('paused', 'fixed', 'move', 'wander')}
     <p>固定位置会停用自动移动，包括躲开和挣脱。临时分身共用原件的设置。</p>
     <h3 className="life-divider">伙伴互动</h3>
     {toggles('initiate', 'respond', 'contact', 'lift', 'threat', 'affection', 'goodnight')}
@@ -189,6 +212,8 @@ function PetPreferenceFields({ page, pref, update, desktopRhythm, children }: {
 }
 
 interface PetLifeProps extends Pick<Props, 'value' | 'save'> {
+  category?: ActionCategory
+  roster?: Profile[]
   pet: Profile
   readOnly?: boolean
   onPending(page?: LifePage): void
@@ -204,7 +229,8 @@ function changed<T extends object>(original: T, next: T) {
   return (Object.keys(next) as (keyof T)[]).some(k => original[k] !== next[k]) ? next : undefined
 }
 
-function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children }: PetLifeProps) {
+function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children, category, roster }: PetLifeProps) {
+  const [sourceId, choose] = useState('')
   const [draft, setDraft] = useState<{ revision: number; pref?: Preferences; ability?: Ability }>()
   const [editing, edit] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -256,10 +282,41 @@ function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children
   // Both views edit one config revision. Never mount a separate draft per tab.
   function view(page: LifePage) {
     const social = page === 'social'
+    const sources = roster?.filter(p => p.id !== pet.id && p.enabled && config.pets[p.id]) ?? []
+    const from = sources.some(p => p.id === sourceId) ? config.pets[sourceId] : undefined
+    const field = social && category === 'partners' ? 'temperament'
+      : !social && category === 'physics' ? 'physics' : undefined
+    const names = { calm: '沉稳', playful: '活泼好玩', shy: '胆小', brave: '勇敢' }
+    const show = (p: Preferences) => field === 'temperament' ? names[p.temperament] : presets[p.physics ?? 'normal'].name
     return <section className="life-settings pet-life-settings" aria-label={social ? '伙伴偏好' : '用户互动偏好'}>
       {social && config.mode === 'off' && <p>小屋已关闭社交，伙伴互动和自主散步暂时停用，仍可开启与你的互动。</p>}
       <fieldset disabled={busy || readOnly || conflict}>
-        <PetPreferenceFields page={page} pref={pref} update={patch => update({ ...pref, ...patch }, draft?.ability)}
+        {field && !!sources.length && <details className="action-copy" key={field}>
+          <summary>复制{social ? '原有性格' : '抛掷预设'}</summary>
+          <p>仅调整这一项，不复制开关、权限、接点或伙伴关系。</p>
+          <label>预设来源<select value={from ? sourceId : ''} onChange={e => choose(e.target.value)}>
+            <option value="">选择原件…</option>
+            {sources.map(p => <option key={p.id} value={p.id}>{petLabel(p, roster!)}</option>)}
+          </select></label>
+          {from && (field === 'temperament' || from.physics) && <>
+            <p>{show(pref)} → {show(from)}</p>
+            <button type="button" disabled={field === 'temperament' ? pref.temperament === from.temperament
+              : (pref.physics ?? 'normal') === from.physics} onClick={() => {
+              const next = field === 'temperament' ? { temperament: from.temperament } : { physics: from.physics }
+              update({ ...pref, ...next }, draft?.ability)
+              choose('')
+            }}>复制到互动草稿</button>
+          </>}
+          {field === 'physics' && from?.sideImpact && <>
+            <p>快速侧碰 · {sideImpacts[pref.sideImpact ?? 'bounce']} → {sideImpacts[from.sideImpact]}</p>
+            <button type="button" disabled={(pref.sideImpact ?? 'bounce') === from.sideImpact} onClick={() => {
+              update({ ...pref, sideImpact: from.sideImpact }, draft?.ability)
+              choose('')
+            }}>仅复制快速侧碰到互动草稿</button>
+          </>}
+          {field === 'physics' && from && !from.physics && !from.sideImpact && <p>来源没有保存抛掷预设或快速侧碰。</p>}
+        </details>}
+        <PetPreferenceFields category={category} page={page} pref={pref} update={patch => update({ ...pref, ...patch }, draft?.ability)}
           desktopRhythm={value.desktopRhythm}>
           <button type="button" aria-expanded={editing} onClick={() => edit(!editing)}>
             {editing ? '收起形象能力与接点' : '编辑形象能力与接点'}
@@ -277,7 +334,7 @@ function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children
         {dirty && <button type="button" disabled={busy}
           onClick={() => { setDraft(undefined); setError('') }}>
           {conflict ? '放弃草稿并载入最新偏好' : '放弃互动修改'}</button>}
-        <span role="status">{notice || '同时保存两个互动子页的偏好'}</span>
+        <span role="status">{notice || (category ? '同时保存该原件各分类的互动偏好' : '同时保存两个互动子页的偏好')}</span>
       </div>
       {conflict && !busy
         ? <p role="alert">{changedLook ? '形象已切换，无法保存原接点。' : '互动设置已在别处更新。'}请核对草稿并载入最新偏好后再修改。</p>

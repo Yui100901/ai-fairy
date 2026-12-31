@@ -23,10 +23,8 @@ export interface Snapshot {
 }
 
 export interface QuotaApi {
-  sources?(): Promise<SourceId[]>
+  reminders?: import('../reminders/client').ReminderApi
   read(runtime: SourceId, petId?: PetId): Promise<Snapshot>
-  observe?(listener: (kind: 'account' | 'limits' | 'disconnected') => void): Promise<() => void>
-  watch?(listener: (snapshot: Snapshot) => void): Promise<() => void>
 }
 
 export type Level = 'low' | 'urgent' | 'empty' | 'restored'

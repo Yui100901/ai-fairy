@@ -3,10 +3,9 @@ import type { ActionId, TimedChoice } from '../../appearance/actionProtocol'
 import { hotspotAt, type Hotspot } from '../../appearance/hotspots'
 import { hitThreshold } from '../../appearance/frame'
 import { receiptAt } from '../../runtime/single'
-import { touchMemory } from '../../pet/touchMood'
 import { suspension } from '../../pet/lift'
 import { napStage, nextNap } from '../../pet/nap'
-import { rehearse } from '../../play/tossSimulation'
+import type { Preview } from '../../play/tossSimulation'
 import { issue, slots, type Artwork } from './kit'
 import { layout } from './sequence'
 
@@ -17,26 +16,15 @@ export interface Step { ms: number; stage: string; note: string; expires?: numbe
 
 const question = 500, offer = 800, timeout = 3500
 
-export function trace(id: Gesture): Step[] {
+export function trace(id: Gesture, stages?: Preview['stages']): Step[] {
   const log: Step[] = []
   function add(ms: number, stage: string, note: string, expires?: number) {
     log.push({ ms, stage, note, expires })
   }
-  if (id === 'slow' || id === 'rapid') {
-    const memory = touchMemory(() => .25)
-    let ms = 0
-    for (let i = 1; i <= (id === 'slow' ? 6 : 14); i++) {
-      ms += id === 'rapid' ? 125 : i === 6 ? 18000 : 800
-      const { mood, count, expires, quick } = memory.feed(ms, 'poke')!
-      add(ms, mood ?? 'idle', '已确认 ' + count + ' 次 · 连续 ' + quick + ' 次', expires)
-    }
-    for (let i = 1; i <= 2; i++) {
-      ms += 700
-      const current = memory.feed(ms, 'comfort')!
-      add(ms, current.mood!, '安抚 ' + i, current.expires)
-    }
-    add(ms + 800, 'idle', '情绪结束')
-  } else if (id === 'offer') {
+  // Touch events must come from the native sandbox, never from a second
+  // client-side model. A receipt still needs a painted frame and a winning hit.
+  if (id === 'slow' || id === 'rapid') return []
+  if (id === 'offer') {
     add(0, 'idle', '递出', timeout)
     add(question, 'idle', '等待接收时段 · 按钮可用', timeout)
     add(offer, 'idle', '接收时段 · 按钮可用', timeout)
@@ -60,18 +48,17 @@ export function trace(id: Gesture): Step[] {
     }
     const start = log.at(-1)!.ms + 150
     add(start, 'release', '确认松手')
+    if (!stages) return log
     let last
-    const frames = rehearse('normal', id === 'gentle' ? 0 : 1100, id === 'gentle' ? 20 : 420)
-    for (const [index, frame] of frames.entries()) {
-      if (!frame.phase || last === frame.phase) continue
-      const at = start + 10 * index
-      if (id === 'grab' && frame.phase === 'falling') {
+    for (const [offset, phase] of stages) {
+      const at = start + offset
+      if (id === 'grab' && phase === 'falling') {
         add(at, 'lift', '重抓，撤销前一轮落地')
         add(at + 200, 'idle', '结束试演')
         return log
       }
-      add(at, frame.phase, frame.phase.startsWith('land-') ? '模拟单次落地回执' : '模拟轨迹')
-      last = frame.phase
+      add(at, phase, phase.startsWith('land-') ? '模拟单次落地回执' : '模拟轨迹')
+      last = phase
     }
     const final = log.at(-1)!
     if (last === 'land-hard') add(final.ms + interactionFor(last)!.durationMs, 'dizzy', '回弹结束')
@@ -97,8 +84,7 @@ export function resolveStep(art: Artwork, stage: string) {
 
 // Only actual event boundaries can change the gesture. For a repeated
 // motion sample or an open receipt, keep the current animation clock.
-export function gestureFrames(id: Gesture, art: Artwork, prop?: Hotspot) {
-  const events = trace(id)
+export function gestureFrames(id: Gesture, art: Artwork, prop?: Hotspot, events = trace(id)) {
   let start = 0, previous = ''
   return events.flatMap((event, step) => {
     const receiving = id === 'offer' && event.ms >= offer && event.ms < timeout

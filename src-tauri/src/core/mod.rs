@@ -518,6 +518,17 @@ pub struct Visual {
 
 pub struct Profiles(Mutex<Store>);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QuotaOwner {
+    pub id: PetId,
+    pub revision: u64,
+    pub generation: u64,
+    pub runtime: Provider,
+    pub enabled: bool,
+    pub alerts: bool,
+    pub wallet: bool,
+}
+
 impl Profiles {
     pub fn open(dir: PathBuf) -> Self {
         Self(Mutex::new(Store::open(dir)))
@@ -525,6 +536,29 @@ impl Profiles {
 
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>, String> {
         self.0.lock().map_err(|_| "精灵配置暂不可用".into())
+    }
+
+    pub(crate) fn quota_roster(&self) -> Vec<QuotaOwner> {
+        self.store()
+            .ok()
+            .filter(|s| s.snapshot.status == Status::Ready)
+            .map(|s| {
+                s.snapshot
+                    .config
+                    .pets
+                    .iter()
+                    .map(|p| QuotaOwner {
+                        id: p.id,
+                        revision: p.revision,
+                        generation: p.generation,
+                        runtime: p.runtime,
+                        enabled: p.enabled,
+                        alerts: p.alerts,
+                        wallet: p.dsh_enabled && p.dsh_balance,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(crate) fn dsh_enabled(&self) -> bool {
@@ -873,3 +907,6 @@ pub async fn recover_profiles(
     crate::follow::refresh(window.app_handle());
     Ok(snapshot)
 }
+
+// Serialize recipe publication with roster deletion, independently of motion and display.
+pub(crate) static RECIPE_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

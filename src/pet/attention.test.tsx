@@ -1,18 +1,25 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { defaults } from '../profiles/model'
+import { stimulate, type Plan } from '../psychology/bridge'
+vi.mock('../psychology/bridge',()=>({stimulate:vi.fn()}))
+const reply = (avoid:boolean)=>({revision:1,single:{avoid}} as Plan)
 import { gazeTarget, useAttention, type Attention, type AttentionHost } from './attention'
 
 const member = { left: 20, top: 30, size: 100 }
 const settings = { gaze: true, flee: false, typing: false, escape: false }
 const idle = {
+  mind:{revision:1,catalogRevision:1,enabled:false,events:[],tracking:false,idleMs:0,idleRate:1},
+  visual:defaults().pets[0]!,
   blocked: false, compatible: false, grouped: false, hovered: false,
   pressed: { current: null as unknown }, revision: '1',
 }
 
-beforeEach(() => vi.useFakeTimers())
+beforeEach(() => {vi.useFakeTimers();vi.mocked(stimulate).mockResolvedValue(reply(true))})
 afterEach(() => {
   cleanup()
+  vi.mocked(stimulate).mockReset()
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -65,29 +72,28 @@ it('eases toward the cursor, relaxes on signal loss and cancels movement on paus
 const far = { pointer: { x: -100, y: 74 } }
 const near = { pointer: { x: 0, y: 74 } }
 
-it('rolls once on approach, including a miss, with a cooldown across fresh approaches', () => {
-  const random = vi.spyOn(Math, 'random').mockReturnValueOnce(.8).mockReturnValue(0)
-  const hook = fixture({ ...settings, gaze: false, flee: true, ...near })
+it('sends one near edge, trusts native quiet and drops a late grant after a grab', async () => {
+  const send=vi.mocked(stimulate).mockResolvedValueOnce(reply(false))
+  const hook=fixture({...settings,gaze:false,flee:true,...near})
   hook.change(far)
   hook.change(near)
-  hook.change({ pointer: { x: 2, y: 74 } })
-  expect(random).toHaveBeenCalledOnce()
+  hook.change({pointer:{x:2,y:74}})
+  await act(async()=>{})
+  expect(send).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledWith(idle.visual,'attention.near',expect.any(String))
   expect(hook.evade).not.toHaveBeenCalled()
   hook.change(far)
   hook.change(near)
+  await act(async()=>{})
   expect(hook.evade).toHaveBeenCalledExactlyOnceWith('flee')
   hook.change(far)
   hook.change(near)
-  act(() => vi.advanceTimersByTime(25_001))
-  hook.change({ pointer: { x: 3, y: 74 } })
+  hook.change({}, {...idle,pressed:{current:{}}})
+  await act(async()=>{})
   expect(hook.evade).toHaveBeenCalledOnce()
-  hook.change(far)
-  hook.change(near)
-  expect(hook.evade).toHaveBeenCalledTimes(2)
 })
 
 it('never steals a grab, a click, a grouped window, or an unavailable movement path', () => {
-  vi.spyOn(Math, 'random').mockReturnValue(0)
   const hook = fixture({ ...settings, gaze: false, flee: true, ...far })
   for (const update of [{ blocked: true }, { grouped: true }, { compatible: true }, { hovered: true },
     { pressed: { current: {} } }, { revision: '2' }]) {
@@ -102,7 +108,7 @@ it('never steals a grab, a click, a grouped window, or an unavailable movement p
 })
 
 it('consumes a drag once and cannot revive the old pointer when escape is re-enabled', () => {
-  const draw = vi.spyOn(Math, 'random').mockReturnValueOnce(.9).mockReturnValue(0)
+  const draw = vi.mocked(stimulate).mockResolvedValueOnce(reply(false))
   const hook = fixture({ ...settings, escape: true })
   const drag = hook.result.current.escape!
   act(() => { drag.attempt(); drag.attempt() })
@@ -122,7 +128,6 @@ it('consumes a drag once and cannot revive the old pointer when escape is re-ena
 it('disallows escape movement after a live reduced-motion change', () => {
   const motion = Object.assign(new EventTarget(), { matches: false })
   vi.stubGlobal('matchMedia', () => motion)
-  vi.spyOn(Math, 'random').mockReturnValue(0)
   const hook = fixture({ ...settings, flee: true, ...far })
   motion.matches = true
   act(() => motion.dispatchEvent(new Event('change')))

@@ -9,49 +9,23 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: vi.fn() }))
 
-it('binds only Codex reads to the current registration and ignores retired events', async () => {
-  const heard = vi.fn()
-  let id = 0
-  const channels: Array<{ emit: (kind: string) => void }> = []
-  ipc.mockImplementation(async (method, args) => {
-    if (method === 'watch_quota') {
-      channels.push(args.events)
-      return ++id
-    }
-  })
-  const first = api.observe!(heard)
-  await api.read('codex')
-  expect(ipc).toHaveBeenLastCalledWith('read_quota', { runtime: 'codex', watchId: 1 })
-  const second = api.observe!(heard)
-  ;(await first)()
-  const stop = await second
-  channels[0]!.emit('account')
-  channels[1]!.emit('limits')
-  expect(heard.mock.calls).toEqual([['limits']])
-  expect(ipc).toHaveBeenCalledWith('stop_quota_watch', { watchId: 1 })
-  await api.read('antigravity')
-  expect(ipc).toHaveBeenLastCalledWith('read_quota', { runtime: 'antigravity', watchId: undefined })
-  await api.read('codex')
-  expect(ipc).toHaveBeenLastCalledWith('read_quota', { runtime: 'codex', watchId: 2 })
-  stop()
-  channels[1]!.emit('account')
-  expect(heard).toHaveBeenCalledOnce()
-  expect(ipc).toHaveBeenLastCalledWith('stop_quota_watch', { watchId: 2 })
-})
-
-it('keeps normal reads available when a host cannot watch', async () => {
-  ipc.mockRejectedValueOnce('unsupported')
-  const stop = await api.observe!(vi.fn())
-  await api.read('codex')
-  expect(ipc).toHaveBeenLastCalledWith('read_quota', { runtime: 'codex', watchId: undefined })
-  stop()
-})
-
-it('uses one quota command for every provider without acquiring a chat channel', async () => {
-  ipc.mockReset()
-  for (const runtime of ['codex', 'antigravity', 'dsh', 'claude', 'qwen', 'glm', 'zai'] as const) {
-    await api.read(runtime)
-    expect(ipc).toHaveBeenLastCalledWith('read_quota', { runtime, watchId: undefined })
-  }
-  expect(ipc).toHaveBeenCalledTimes(7)
+it('exposes only manual wallet reads, scoped preferences, renderer facts and ticket answers', async () => {
+  const native = api.reminders!
+  ipc.mockResolvedValueOnce(32)
+  const key = await native.listen(vi.fn(), { disabled: [], hidden: [] })
+  await native.presence(key, false, ['codex'], true)
+  await native.edit(key, 8, { kind: 'refresh', source: 'codex' })
+  await native.attach(vi.fn())
+  await native.respond(77, true)
+  await native.dispose(key)
+  await api.read('dsh', 'codex')
+  expect(ipc.mock.calls).toEqual([
+    ['quota_listen', { events: expect.any(Object), legacy: { disabled: [], hidden: [] } }],
+    ['quota_presence', { key: 32, busy: false, blocked: ['codex'], hidden: true }],
+    ['quota_preferences', { key: 32, revision: 8, edit: { kind: 'refresh', source: 'codex' } }],
+    ['quota_attach', { events: expect.any(Object) }],
+    ['quota_response', { ticket: 77, accepted: true }],
+    ['quota_dispose', { key: 32 }],
+    ['read_quota', { runtime: 'dsh', petId: 'codex' }],
+  ])
 })

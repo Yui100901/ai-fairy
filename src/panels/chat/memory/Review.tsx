@@ -8,8 +8,8 @@ export interface MemoryUse {
   usedFacts?: string[]
 }
 
-export function Review({ target, prompt, cancel, confirm }: {
-  target: ChatTarget; prompt: string; cancel: () => void; confirm: (use: MemoryUse) => void
+export function Review({ target, prompt, cancel, confirm, nextStep }: {
+  target: ChatTarget; prompt: string; cancel: () => void; confirm: (use: MemoryUse) => void; nextStep?:boolean
 }) {
   const [result, set] = useState<Preview>()
   const [error, fail] = useState(false)
@@ -31,10 +31,10 @@ export function Review({ target, prompt, cancel, confirm }: {
     </div>
     <div className="chat-options">
       <button onClick={cancel}>取消</button>
-      <button onClick={() => confirm({ omitMemory: true })}>本轮不用记忆并发送</button>
+      <button onClick={() => confirm({ omitMemory: true })}>{nextStep?'不用记忆，核对摘要':'本轮不用记忆并发送'}</button>
       <button disabled={!result} onClick={() => result && confirm({
         previewId: result.previewId, usedFacts: result.facts.map(f => f.text),
-      })}>确认发送</button>
+      })}>{nextStep?'确认记忆，核对摘要':'确认发送'}</button>
     </div>
   </section>
 }

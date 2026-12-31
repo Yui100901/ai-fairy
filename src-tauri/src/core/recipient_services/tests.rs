@@ -207,6 +207,7 @@ async fn solo_paid_line_is_exact_single_use_and_never_resumes_after_revocation()
         valid.check_role(false, &p).unwrap();
         assert!(valid.synthesize(&p, &a, &tts).await.is_err());
         let permission = Grant {
+            expressive: None,
             library_id: a.book.clone().unwrap(),
             service_id: id.clone(),
             revision: 1,

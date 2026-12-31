@@ -1,26 +1,95 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defaults } from '../profiles/model'
 import { CalendarPanel } from './Calendar'
-import { decode, fresh, type Plan } from './clock'
+import { fresh, type Diary, type Plan } from './clock'
 import { standard, type Settings } from '../social/model'
 import { reminderTargets, useDiary, useReminders } from './runtime'
+import type { Offer } from './client'
+import { listenCalendar } from './receipt'
+
+const invoke = vi.hoisted(() => vi.fn())
+const listeners = new Map<string, (event: { payload: unknown }) => void>()
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: () => true, invoke,
+  Channel: class { constructor(public send: (offer: Offer) => void) {} },
+}))
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (event: string, callback: (event: { payload: unknown }) => void) => {
+    listeners.set(event, callback)
+    return () => listeners.delete(event)
+  },
+}))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test' }) }))
 
 const key = 'ai-fairy:calendar:v1:house'
 const pets = defaults().pets.slice(0, 2).map(p => ({ ...p, name: '小白' }))
-const plan = (id: string): Plan => ({ ...fresh(pets[1]!.id, Date.now() - 60000), id, message: '开花了',
+const plan = (id: string): Plan => ({ ...fresh(pets[1]!.id, 1710000000000), id, message: '开花了',
   kind: 'delay', minutes: 1, ornament: 'flower' })
+const calls = (name: string) => invoke.mock.calls.filter(([cmd]) => cmd === name)
+let snapshot: Diary
+const offer: Offer = { id: 'one', ticket: 21, revision: 7, actors: [pets[1]!.revision] }
 beforeEach(() => {
-  vi.useFakeTimers()
-  vi.setSystemTime(new Date('2026-12-31T11:50:00'))
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  snapshot = { revision: 7, plans: [plan('one')] }
+  invoke.mockReset().mockImplementation(async (name: string) => {
+    if (name === 'calendar_open') return { book: snapshot, imported: true }
+    if (name === 'calendar_watch') return 1
+    if (name === 'calendar_claim') return true
+  })
 })
-afterEach(() => { cleanup(); localStorage.clear(); vi.useRealTimers() })
+afterEach(() => {
+  cleanup()
+  listeners.clear()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
-it('revokes the entire anniversary cast when either the card or a participant is paused', () => {
-  const pair = { ...plan('bond'), kind: 'bond', partner: pets[0]!.id, event: 'paper' }
-  localStorage.setItem(key, JSON.stringify({ plans: [pair] }))
-  const diary = renderHook(() => useDiary()).result.current
+it('imports legacy data once after durable success and never writes delivery state to browser storage', async () => {
+  const raw = JSON.stringify({ plans: [plan('one')] })
+  localStorage.setItem(key, raw)
+  const view = renderHook(() => useDiary())
+  await waitFor(() => expect(view.result.current.active).toBe(true))
+  expect(invoke).toHaveBeenCalledWith('calendar_open', { legacy: raw })
+  expect(localStorage.getItem(key)).toBeNull()
+  snapshot = { ...snapshot, revision: 8 }
+  invoke.mockResolvedValueOnce(snapshot)
+  await act(async () => { await view.result.current.save('one', { ...plan('one'), delivered: true }) })
+  const [, data] = calls('calendar_edit')[0]!
+  expect(data.revision).toBe(7)
+  expect(data.change.entry).not.toHaveProperty('delivered')
+  expect(data.change.entry).not.toHaveProperty('since')
+  expect(localStorage.getItem(key)).toBeNull()
+  expect(view.result.current.book?.revision).toBe(8)
+  act(() => listeners.get('calendar-changed')?.({ payload: 7 }))
+  expect(calls('calendar_open')).toHaveLength(1)
+})
+
+it('does not erase a legacy copy when the native file already existed', async () => {
+  localStorage.setItem(key, 'existing copy')
+  invoke.mockResolvedValueOnce({ book: snapshot, imported: false })
+  const view = renderHook(() => useDiary())
+  await waitFor(() => expect(view.result.current.active).toBe(true))
+  expect(localStorage.getItem(key)).toBe('existing copy')
+})
+
+it('retains legacy data after an import failure and starts no clock or retry loop', async () => {
+  localStorage.setItem(key, 'broken')
+  invoke.mockRejectedValueOnce('storage')
+  const view = renderHook(() => useDiary())
+  await waitFor(() => expect(view.result.current.failed).toBe(true))
+  expect(localStorage.getItem(key)).toBe('broken')
+  expect(view.result.current.active).toBe(false)
+})
+
+it('revokes the entire visual cast when either the card or a participant is paused', async () => {
+  const pair: Plan = { ...plan('bond'), kind: 'bond', partner: pets[0]!.id, event: 'paper' }
+  snapshot.plans = [pair]
+  const view = renderHook(() => useDiary())
+  await waitFor(() => expect(view.result.current.active).toBe(true))
+  const diary = view.result.current
   const settings = { config: { memory: true, pauseUntil: 0, pets: {} }, storage: true,
     pairs: [{ a: pair.partner, b: pair.target, paused: false, cards: [{ event: pair.event, day: 20240102 }] }] } as Settings
   expect([...reminderTargets(diary, settings).values()]).toEqual([[pair.target, pair.partner]])
@@ -31,98 +100,78 @@ it('revokes the entire anniversary cast when either the card or a participant is
   expect(reminderTargets(diary, settings).size).toBe(0)
 })
 
-it('waits for idle, debounces wake-ups, claims one identity and never plays a stale restart', async () => {
-  localStorage.setItem(key, JSON.stringify({ plans: [plan('one'), plan('two')] }))
-  const play = vi.fn((_: unknown, claim: () => boolean) => claim())
-  function useScene(busy: boolean) {
+it('only presents after a native offer and a successful claim, skipping busy and stale targets', async () => {
+  const play = vi.fn(async (_: unknown, claim: () => Promise<boolean>) => await claim())
+  const view = renderHook((busy: boolean) => {
     const diary = useDiary()
     useReminders({ diary, busy, pets, celebrate: play })
-    return diary
-  }
-  const view = renderHook(useScene, { initialProps: true })
-  await act(() => vi.advanceTimersByTimeAsync(10000))
-  expect(play).not.toHaveBeenCalled()
+  }, { initialProps: true })
+  await waitFor(() => expect(calls('calendar_watch')).toHaveLength(1))
+  const push = async (item: Offer) => act(async () => calls('calendar_watch')[0]![1].events.send(item))
+  await push(offer)
   view.rerender(false)
-  await act(() => vi.advanceTimersByTimeAsync(5000))
+  await push({ ...offer, revision: 5 })
+  await push({ ...offer, actors: [-1] })
+  expect(play).not.toHaveBeenCalled()
+  expect(calls('calendar_claim').every(([, value]) => !value.accepted)).toBe(true)
+  await push(offer)
   expect(play.mock.calls[0]![0]).toMatchObject({ cast: [{ id: pets[1]!.id }], ornament: 'flower' })
-  await act(async () => {
-    window.dispatchEvent(new Event('focus'))
-    window.dispatchEvent(new Event('focus'))
-    await vi.advanceTimersByTimeAsync(9000)
-  })
-  expect(play).toHaveBeenCalledTimes(1)
+  expect(calls('calendar_claim').at(-1)?.[1]).toEqual({ ticket: 21, accepted: true })
+  fireEvent(window, new Event('focus'))
+  fireEvent(document, new Event('visibilitychange'))
+  expect(play).toHaveBeenCalledOnce()
   view.unmount()
-  vi.setSystemTime(Date.now() + 3600000)
-  const again = renderHook(useScene, { initialProps: false })
-  await act(() => vi.advanceTimersByTimeAsync(5000))
-  expect(again.result.current.book?.missed?.id).toBe('two')
-  expect(play).toHaveBeenCalledTimes(1)
-})
-it('acknowledges only the latest eligible reminder after multiple expirations during one absence', async () => {
-  const before = Date.now()
-  const plans = ['private', 'old', 'latest'].map((id, i) => ({
-    ...plan(id), since: before - 180000 + i * 1000, window: 1, digest: id !== 'private',
-  }))
-  const future = { ...plan('next'), since: before, minutes: 2 }
-  localStorage.setItem(key, JSON.stringify({ plans: [...plans, future] }))
-  const celebrate = vi.fn((_: unknown, claim: () => boolean) => claim())
-  function useScene() {
-    const diary = useDiary()
-    useReminders({ diary, busy: false, pets, celebrate })
-    return diary
-  }
-  const first = renderHook(useScene)
-  await act(() => vi.advanceTimersByTimeAsync(10))
-  const diary = first.result.current
-  expect(diary.book?.missed?.id).toBe('latest')
-  act(() => { expect(diary.save({ ...diary.book!, missed: undefined })).toBe(true) })
-  await act(() => vi.advanceTimersByTimeAsync(15000))
-  expect(first.result.current.book?.missed).toBeUndefined()
-  expect(celebrate).not.toHaveBeenCalled()
-  first.unmount()
-  const reopened = renderHook(useScene)
-  // Flush each five-second tick separately so React commits a successful claim.
-  for (let tick = 0; tick < 24; tick++) await act(() => vi.advanceTimersByTimeAsync(5000))
-  expect(reopened.result.current.book?.missed).toBeUndefined()
-  expect(celebrate).toHaveBeenCalledTimes(1)
+  expect(invoke).toHaveBeenCalledWith('calendar_unwatch', { watchId: 1 })
+  await push(offer)
+  expect(play).toHaveBeenCalledOnce()
 })
 
-it('does not consume a program if the actor becomes unavailable during preflight', async () => {
-  localStorage.setItem(key, JSON.stringify({ plans: [{ ...plan('one'), program: true, action: 'host/story:pause' }] }))
+it('declines a program if the actor becomes unavailable during preflight', async () => {
+  snapshot.plans = [{ ...plan('one'), program: true, action: 'host/story:pause' }]
   let available = true
-  const story = vi.fn(async (_key: string, _ids: string[], claim: () => boolean) => {
+  const story = vi.fn(async (_key: string, _ids: string[], claim: () => Promise<boolean>) => {
     available = false
     return claim()
   })
-  const view = renderHook(() => useReminders({ diary: useDiary(), busy: false, pets,
-    story, eligible: () => available, celebrate: vi.fn() }))
-  await act(() => vi.advanceTimersByTimeAsync(5000))
-  expect(story).toHaveBeenCalledTimes(1)
-  expect(decode(localStorage.getItem(key)).plans[0]!.through).toBeUndefined()
-  view.unmount()
+  renderHook(() => useReminders({ diary: useDiary(), busy: false, pets, story,
+    eligible: () => available, celebrate: vi.fn() }))
+  await waitFor(() => expect(calls('calendar_watch')).toHaveLength(1))
+  await act(async () => calls('calendar_watch')[0]![1].events.send(offer))
+  expect(story).toHaveBeenCalledOnce()
+  expect(calls('calendar_claim')[0]![1]).toEqual({ ticket: offer.ticket, accepted: false })
 })
-it('preview remains local and recipient storage never loads a house entry', async () => {
-  localStorage.setItem(key, JSON.stringify({ plans: [plan('home')] }))
+
+it('only votes for the displayed revision and reports no private text or trusted identity', async () => {
+  const stop = listenCalendar(7, () => true)
+  const push = listeners.get('calendar-offer')!
+  push({ payload: { ticket: 8, revision: 7 } })
+  push({ payload: { ticket: 9, revision: 2 } })
+  stop?.()
+  push({ payload: { ticket: 10, revision: 7 } })
+  expect(calls('calendar_vote')).toEqual([
+    ['calendar_vote', { ticket: 8, accepted: true }],
+    ['calendar_vote', { ticket: 9, accepted: false }],
+  ])
+})
+
+it('keeps a browser-only draft local, clearly disabling saves and never reading a house diary', async () => {
+  vi.unstubAllGlobals()
+  localStorage.setItem(key, JSON.stringify(snapshot))
   function Panel() {
     const diary = useDiary('solo-A', pets[0]!.id)
     return <CalendarPanel diary={diary} pets={[pets[0]!]} />
   }
   render(<Panel />)
-  expect(screen.queryByText(/开花了/)).toBeNull()
   fireEvent.click(screen.getByText(/精灵日历/))
+  expect(screen.getByText(/浏览器仅可编辑草稿/)).toBeTruthy()
+  expect(screen.queryByText(/开花了/)).toBeNull()
   fireEvent.click(screen.getByText('新建安排'))
   fireEvent.change(screen.getByLabelText('周期'), { target: { value: 'birthday' } })
   expect((screen.getByLabelText(/日期/) as HTMLInputElement).value).toBe('')
   fireEvent.change(screen.getByLabelText('周期'), { target: { value: 'delay' } })
   fireEvent.change(screen.getByLabelText('台词'), { target: { value: '晚安' } })
   await act(async () => { fireEvent.click(screen.getByText('预演安排')) })
-  const solo = 'ai-fairy:calendar:v1:solo-A'
-  expect(localStorage.getItem(solo)).toBeNull()
-  fireEvent.click(screen.getByText('保存安排'))
-  expect(decode(localStorage.getItem(solo)).plans[0]?.target).toBe(pets[0]!.id)
-  fireEvent.click(screen.getByText('停用'))
-  expect(decode(localStorage.getItem(solo)).plans[0]?.enabled).toBe(false)
-  fireEvent.click(screen.getByText('删除'))
-  expect(decode(localStorage.getItem(solo)).plans).toEqual([])
-  expect(decode(localStorage.getItem(key)).plans[0]?.id).toBe('home')
+  expect((screen.getByText('保存安排') as HTMLButtonElement).disabled).toBe(true)
+  expect(invoke).not.toHaveBeenCalled()
+  expect(localStorage.getItem(key)).toEqual(JSON.stringify(snapshot))
 })

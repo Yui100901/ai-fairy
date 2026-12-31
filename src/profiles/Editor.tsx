@@ -1,9 +1,12 @@
 import './services.css'
+import { PetReminders, type Center, type Focus } from '../reminders/Settings'
 import './editorTabs.css'
 import { PetQuotaSource, type Routing } from '../panels/quota/routing'
 import type { QuotaApi } from '../quota/api'
 import { DshPanel } from '../diagnostics/DshPanel'
 import { LocalRules, PetGrant, type PetStudio } from '../studio/Modules'
+import { CopyCategory } from './ActionCategory'
+import { isCategory } from './actionCategories'
 import { PublishedRules } from './PublishedRules'
 import type { AddressPreferences } from '../voice/AddressEntry'
 import { TabList, TabPanel } from './Tabs'
@@ -34,7 +37,11 @@ const pages = [
 type Page = typeof pages[number][0]
 
 interface EditorProps {
-  initialPage?: 'basic' | 'model' | 'voice' | 'work'
+  initialPage?: 'basic' | 'model' | 'voice' | 'work' | 'actions' | 'notices'
+  reminders?: Center
+  reminderFocus?: Focus
+  actionJump?: number
+  requested?: string
   life?: InteractionLife
   original: Profile
   modelSettings?: ModelSettings
@@ -55,12 +62,20 @@ interface EditorProps {
 }
 
 export function Editor({ original, modelSettings, persistent, workTarget, routing, quota, walletEpoch,
-  studio, addressPrefs, onSave, onClose,
-  tts, ttsApi, speech, group, canScaleGroups, initialPage = 'basic', life }: EditorProps) {
+  studio, addressPrefs, onSave, onClose, reminders, reminderFocus,
+  tts, ttsApi, speech, group, canScaleGroups, initialPage = 'basic', life, actionJump, requested }: EditorProps) {
   const prefix = useId() + '-'
-  const [page, select] = useState<Page>(initialPage === 'work' ? 'interaction' : initialPage)
+  const [page, select] = useState<Page>(initialPage === 'work' || initialPage === 'actions' || initialPage === 'notices' ? 'interaction' : initialPage)
   const active = page === 'memory' && !modelSettings ? 'basic' : page
-  const [interaction, selectInteraction] = useState<InteractionPage>(initialPage === 'work' ? 'work' : 'user')
+  const [interaction, selectInteraction] = useState<InteractionPage>(
+    initialPage === 'work' || initialPage === 'notices' ? initialPage : initialPage === 'actions' ? 'daily' : 'user')
+  const [psychologyDraft, setPsychologyDraft] = useState(false)
+  useEffect(() => {
+    if (actionJump) {
+      select('interaction')
+      selectInteraction('daily')
+    }
+  }, [actionJump])
   const interactionPrefix = prefix + 'interaction-'
   const grouped = !!group?.copies.length
   const [size, resize] = useState<SizeChoice>({ target: 0 })
@@ -91,6 +106,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
     : renaming ? ['appearance', '请先保存名称或取消重命名']
     : mappingDirty ? ['appearance', '请先保存或放弃本只动作映射']
     : modelDirty ? ['model', '请先保存或放弃聊天模型修改']
+    : psychologyDraft ? ['interaction', '请先保存或放弃性格修改', 'traits']
     : lifePending ? ['interaction', '请先保存或放弃互动修改', lifePending]
     : ruleError ? ['interaction', ruleError, 'rules']
     : ruleDraft ? ['interaction', '请先保存或放弃动作库规则草稿', 'rules']
@@ -330,20 +346,38 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           </>)}
 
           {panel('interaction', <InteractionSettings prefix={interactionPrefix} page={interaction} select={selectInteraction}
-            visible={active === 'interaction'} pet={current} life={life} onPending={setLifePending} onBusy={lock}
+            visible={active === 'interaction'} pet={current} draft={draft} group={grouped}
+            roster={modelSettings?.snapshot.pets ?? [current]} studio={studio} change={change}
+            onPsychologyDirty={setPsychologyDraft} reveal={reveal} life={life} onPending={setLifePending} onBusy={lock}
             shortcuts={<Shortcuts expanded={!life} saveHint="点击底部「保存」生效。" value={draft.shortcuts} disabled={busy}
               onChange={shortcuts => change({ shortcuts })} />}
             work={workTarget}
-            rules={studio && <>
-              <PublishedRules pet={current} draft={draft} onBusy={lock} onDirty={setRuleDraft} />
-              <LocalRules pet={draft} original={original} {...studio}
-                change={behavior => change({ behavior })} onError={setRuleError} />
-            </>} />)}
+            reminderSettings={reminders && <PetReminders center={reminders} pet={current} focus={reminderFocus}
+              quota={<>
+                <div className="balance-choices">
+                  {routing && <PetQuotaSource label="本只提醒显示来源" routing={routing} pet={draft} value={source} change={selectSource} />}
+                  {(draft.runtime !== 'dsh' || (source && source !== 'off')) && <label>
+                    <input type="checkbox" checked={draft.alerts} onChange={e => change({ alerts: e.target.checked })} />本只接收额度提醒
+                  </label>}
+                </div>
+                <p>来源和开关与基础设置共用，点击底部「保存」生效。下方显示已保存的规则。</p>
+              </>} />}
+            rules={studio && (scenes => <>
+              <PublishedRules pet={current} draft={draft} scenes={scenes} roster={modelSettings?.snapshot.pets} onBusy={lock} onDirty={setRuleDraft} />
+              <LocalRules pet={draft} original={original} {...studio} scenes={scenes}
+                change={behavior => change({ behavior })} onError={setRuleError}>
+                {book => scenes?.length && isCategory(interaction)
+                  ? <CopyCategory key={interaction} category={interaction} roster={modelSettings?.snapshot.pets ?? [current]}
+                    draft={draft} studio={studio.studio} book={book} change={change} />
+                  : null}
+              </LocalRules>
+            </>)} />)}
 
           {modelSettings && panel('memory', <PrivateEditor embedded petId={base.id} preview={modelSettings.preview}
             onDirty={setMemoryDirty} onBusy={lock} />)}
         </div>
         <footer>
+          {requested && <p role="status" className="error">当前草稿已保留。请关闭本页后再打开{requested}的动作。</p>}
           {message && <p className="error" role="alert">{message}</p>}
           <div className="editor-actions">
             <small aria-live="polite">{blocked ? <>

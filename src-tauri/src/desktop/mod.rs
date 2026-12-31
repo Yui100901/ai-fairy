@@ -34,6 +34,18 @@ pub(crate) fn pet_id(window: &WebviewWindow) -> Result<PetId, String> {
         })
 }
 
+pub(crate) fn quota_windows(app: &AppHandle) -> std::collections::BTreeMap<PetId, String> {
+    app.state::<Registry>()
+        .all()
+        .into_iter()
+        .filter_map(|pet| {
+            let window = app.get_webview_window(&pet.label)?;
+            (window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true))
+                .then_some((pet.id, pet.label))
+        })
+        .collect()
+}
+
 fn pet_window(window: &WebviewWindow) -> Result<Pet, String> {
     Ok(Pet {
         id: pet_id(window)?,
@@ -65,10 +77,12 @@ pub(crate) fn notify_profile(app: &AppHandle, id: PetId) {
 }
 
 fn unregister(app: &AppHandle, label: &str) {
-    app.state::<Registry>().remove(label);
+    let owner = app.state::<Registry>().remove(label);
     app.state::<Platform>().remove(label);
     input::clear(app, label);
-    life::remove(app, label);
+    if let Some(owner) = owner {
+        life::remove(app, owner);
+    }
     motion::forget(app, label);
     // A tray may have disappeared after the house was hidden. Do not
     // restore a taskbar-minimized house when the last pet is withdrawn.
@@ -162,6 +176,7 @@ pub fn desktop_status(window: WebviewWindow) -> Result<platform::Status, String>
 #[serde(rename_all = "camelCase")]
 pub enum PetControl {
     Settings,
+    Actions,
     Home,
     Recall,
 }
@@ -179,6 +194,14 @@ pub async fn pet_control(
     let app = window.app_handle();
     match action {
         PetControl::Settings => crate::follow::activate(app),
+        PetControl::Actions => {
+            // Only the live original associated with this window may be targeted.
+            // Neither the child window nor a group member supplies an instance ID.
+            crate::follow::activate(app);
+            window
+                .emit_to(MAIN, "open-pet-actions", pet.id)
+                .map_err(|_| "无法在小屋打开本只动作设置")?;
+        }
         PetControl::Home => {
             motion::interaction(&window, false);
             input::interact(&window, false)?;
@@ -247,8 +270,19 @@ pub fn set_pet_interaction(
     window: WebviewWindow,
     active: bool,
     choice: Option<bool>,
-) -> Result<(), String> {
-    pet_window(&window)?;
+    release: Option<motion::release::Fact>,
+) -> Result<Option<motion::release::Grant>, String> {
+    let pet = pet_window(&window)?;
+    let release = release.filter(|r| {
+        !active
+            && choice.is_none()
+            && r.schema == 1
+            && motion::release::gripped(&window, r.revision)
+            && window
+                .state::<Profiles>()
+                .social_identity(pet.id)
+                .is_some_and(|(revision, _, single)| single && revision == r.revision)
+    });
     // Allow keyboard focus during the question without stealing it from the
     // active application. Compatibility windows already accept focus.
     if let Some(choosing) = choice {
@@ -257,7 +291,8 @@ pub fn set_pet_interaction(
         }
     }
     motion::interaction(&window, active);
-    input::interact(&window, active)
+    input::interact(&window, active)?;
+    Ok(release.and_then(|r| motion::release::prepare(&window, r.revision, r.velocity)))
 }
 
 fn reset_group(view: &WebviewWindow, pet: &Pet) {
@@ -661,7 +696,7 @@ mod tests {
 
     #[test]
     fn pet_controls_accept_only_fixed_local_actions() {
-        for action in ["settings", "recall", "home"] {
+        for action in ["settings", "actions", "recall", "home"] {
             assert!(serde_json::from_value::<PetControl>(action.into()).is_ok());
         }
         for action in ["open", "hide", "quit", "pet-codex", "main", ""] {

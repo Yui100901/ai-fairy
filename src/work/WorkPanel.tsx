@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { PetId } from '../preview/model'
 import { appNames, petLabel, type Profile } from '../profiles/model'
 import type { Reaction } from '../pet/reactions'
+import { workEvents, type ReportPhase } from '../psychology/phases'
 import { labels, type Phase, type WorkFeed, type WorkInput } from './model'
 import { MappingPanel } from './MappingPanel'
 import { details, type VisualCue } from './visual'
@@ -116,8 +117,8 @@ export function WorkDemo({ pets, demo, disabled, rehearse, onSimulation }: {
   </div>
 }
 
-interface SessionProps { pet: Profile; api?: WorkApi; change: Change; register: Demo['register']; observe: Observe }
-function WorkSession({ pet, api, change, register, element, observe }: SessionProps & { element?: HTMLElement }) {
+interface SessionProps { reportPhase?: ReportPhase; pet: Profile; api?: WorkApi; change: Change; register: Demo['register']; observe: Observe }
+function WorkSession({ pet, api, change, register, element, observe, roster, reportPhase }: SessionProps & { element?: HTMLElement; roster: Profile[] }) {
   useLayoutEffect(() => () => observe(pet.id), [observe, pet.id])
   const [enabled, toggle] = useState(false)
   const [demo, preview] = useState(!api)
@@ -128,6 +129,7 @@ function WorkSession({ pet, api, change, register, element, observe }: SessionPr
   }, [])
   const { code, received, phase, count } = useSubscription({
     pet, api: demo ? undefined : api, change, register, failed, enabled, observe,
+    phaseEvent:(stage,proof,allow) => reportPhase?.(pet,workEvents[stage],proof,allow),
   })
   if (!element) return null
   return createPortal(<section className="pet-fields" aria-label={pet.name + ' 工作状态'}>
@@ -143,7 +145,7 @@ function WorkSession({ pet, api, change, register, element, observe }: SessionPr
       onChange={e => { mark(false); toggle(e.currentTarget.checked) }} /></label>
     <p className="follow-note">{!demo && <>当前绑定 {appNames[pet.runtime]}。仅接收匿名任务状态，不读取正文或代为审批。</>}
       开关立即生效，关闭设置后继续联动，重启或换绑后需重新开启。</p>
-    <MappingPanel id={pet.id} />
+    <MappingPanel id={pet.id} roster={roster} />
     {error && <p role="alert">工作状态桥已关闭，请重新开启。</p>}
     {enabled && <>
       <p role="status" className="follow-note">{demo ? '模拟状态' : !code ? '正在打开…' : received ? '已收到本地状态' : '状态桥已打开，等待事件'}
@@ -158,7 +160,8 @@ export function supportsBridge(pet: Profile, api = native) {
   return !!api && pet.runtime !== 'unbound' && (pet.runtime !== 'dsh' || pet.dshEnabled)
 }
 
-export function WorkPanel({ pets, epochs, api = native, change, demo, target }: {
+export function WorkPanel({ pets, epochs, api = native, change, demo, target, reportPhase }: {
+  reportPhase?: ReportPhase
   pets: Profile[]; epochs: Partial<Record<PetId, number>>; api?: WorkApi; change: Change; demo: Demo; target?: Target
 }) {
   const enabled = pets.filter(pet => pet.enabled)
@@ -166,7 +169,7 @@ export function WorkPanel({ pets, epochs, api = native, change, demo, target }: 
     const source = supportsBridge(pet, api) ? api : undefined
     const element = target?.id === pet.id ? target.element : undefined
     return <WorkSession key={[pet.id, pet.runtime, pet.generation, epochs[pet.runtime], !!source].join('/')}
-      register={demo.register} observe={demo.observe} element={element} api={source} change={change}
+      roster={enabled} reportPhase={reportPhase} register={demo.register} observe={demo.observe} element={element} api={source} change={change}
       pet={element ? { ...pet, name: petLabel(pet, enabled) } : pet} />
   })
 }

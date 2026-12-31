@@ -1,0 +1,26 @@
+{
+  "format": "ai-fairy-psychology",
+  "version": 1,
+  "id": "expressive-voice",
+  "revision": 1,
+  "dependencies": [{"sourceId":"builtin","major":1,"actions":["core:happy"]}],
+  "traits": {"extraversion":75},
+  "response": {"joy":{"baseline":60}},
+  "intents": [
+    {"id":"enjoy","on":"pet.idle","weight":1,"expression":"smile"}
+  ],
+  "expressions": [
+    {"id":"smile","variants":[
+      {"sourceId":"builtin","actionId":"core:happy","weight":1,"allowFallback":false,
+        "voice":[
+          {"mode":"off","all":[{"field":"cue.intensity","lte":20}]},
+          {"mode":"relative","lineTag":"happy-bright","speed":1.12,"pitch":1.1,"style":"bright",
+            "all":[{"field":"emotion.joy","gte":50},{"field":"traits.extraversion","gte":60}]},
+          {"mode":"fixed","lineTag":"happy-calm","speed":0.92,"pitch":0.95,"style":"calm",
+            "all":[{"field":"emotion.joy","gte":50}]},
+          {"mode":"follow"}
+        ]
+      }
+    ]}
+  ]
+}

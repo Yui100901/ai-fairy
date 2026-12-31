@@ -63,6 +63,7 @@ export interface Dialogue {
   idleSeconds: number
 }
 export interface Grant {
+  expressive?: boolean
   libraryId: string
   serviceId: string
   revision: number

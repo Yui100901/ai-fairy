@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Channel } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
-import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
+import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Workbench } from '../App'
 import type { ChatRequest } from '../panels/chat/api'
@@ -40,7 +40,6 @@ it('uses independent Tauri channels and keeps the floating-window command free o
   expect(b.mock.calls).toEqual([['B']])
   await desktop!.chat!.cancel(first)
   await desktop!.chat!.reset(target)
-  await desktop!.quota!.read('codex')
   const walletOwner = 'pet-' + 'a'.repeat(32)
   await desktop!.quota!.read('dsh', walletOwner)
   await desktop!.openOfficial!('antigravity')
@@ -49,30 +48,31 @@ it('uses independent Tauri channels and keeps the floating-window command free o
     ['send_chat', { request: first, text: '一', stream: firstStream }],
     ['send_chat', { request: second, text: '二', stream: secondStream }],
     ['cancel_chat', { request: first }], ['reset_chat', { target }],
-    ['read_quota', { runtime: 'codex' }], ['read_quota', { runtime: 'dsh', petId: walletOwner }],
+    ['read_quota', { runtime: 'dsh', petId: walletOwner }],
     ['open_official_app', { runtime: 'antigravity' }],
   ])
-  const receive = vi.fn()
-  const off = await desktop!.quota!.watch!(receive)
-  await emit('quota-updated', { runtime: 'codex', items: [] })
-  off()
-  expect(receive).toHaveBeenCalledWith({ runtime: 'codex', items: [] })
+  expect(invoke.mock.calls.some(([cmd]) => cmd === 'watch_quota')).toBe(false)
 })
 
 it('opens the selected pet from a native event, requiring explicit user actions for diagnostics or launch', async () => {
   const invoke = vi.fn(async (cmd: string) => {
     if (cmd === 'desktop_status') return { mode: 'desktop', canPosition: true, tray: true }
-    if (cmd === 'list_visible_pets' || cmd === 'quota_sources') return []
+    if (cmd === 'list_visible_pets') return []
+    if (cmd === 'quota_listen') return 17
+    if (cmd === 'calendar_open') return { book: { revision: 0, plans: [] }, imported: false }
     if (cmd === 'probe_runtime') return { cli: 'ready', chat: 'ready', login: 'apiKey', version: '1' }
   })
   mockIPC(invoke, { shouldMockEvents: true })
   const { desktop } = await import('../desktop')
+  mockWindows('main')
   render(<Workbench host={{ ...desktop!, welcome: false, profiles: undefined, follow: undefined }} />)
   await act(async () => emit('open-chat', 'invalid'))
   expect(screen.queryByRole('dialog')).toBeNull()
   await act(async () => emit('open-chat', 'antigravity'))
   expect(screen.getByLabelText('写给星星')).toBeTruthy()
-  expect(invoke.mock.calls).toEqual([['desktop_status', {}], ['quota_sources', {}], ['list_visible_pets', {}]])
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(['desktop_status', 'quota_listen', 'list_visible_pets']))
+  expect(invoke).toHaveBeenCalledWith('calendar_open', { legacy: null })
+  expect(invoke.mock.calls.some(([name]) => name === 'read_quota' || name === 'calendar_watch')).toBe(false)
   await act(async () => { fireEvent.click(screen.getByText('打开原应用')) })
   expect(invoke).toHaveBeenCalledWith('open_official_app', { runtime: 'antigravity' })
   fireEvent.click(screen.getByText('重新检测'))

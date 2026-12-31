@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { inventory, old, storyId, verifyMigration } from '../scripts/action-migration.mjs'
 import { actionNames, actionPose, type Action } from '../src/appearance/actions'
 import { ACTION_ID, normalizeLegacyActionId, validateActionLibrary } from '../src/appearance/actionProtocol'
@@ -15,8 +15,8 @@ import { placement, standardTake, stories } from '../src/play/duets'
 import { legacyKeys, rehearsal, sample } from '../src/play/score'
 import { inbox, opportunity } from '../src/runtime/opportunity'
 import { perform, type Cue } from '../src/social/scene'
-import type { Line, Scene } from '../src/studio/model'
-import { resolveBehavior, sceneAction, sceneHistory } from '../src/studio/scenes'
+import type { Scene } from '../src/studio/model'
+import { sceneAction } from '../src/studio/scenes'
 
 // Compare one live resolver against data extracted from the last pre-migration
 // tree. No second listener, random draw, sound or settlement runs alongside it.
@@ -128,7 +128,7 @@ it('keeps all nine shortcut responses and distinguishes unset from explicitly em
   }
 })
 
-it.each(Object.keys(old.events) as Scene[])('admits one pet.%s gesture and draws once when eligible', scene => {
+it.each(Object.keys(old.events) as Scene[])('admits one pet.%s gesture and retains its legacy action', scene => {
   const source = scene === 'summon' ? 'house' : scene === 'idle' ? 'clock' : 'window'
   const ticket = opportunity(source, `pet.${scene}`, 'p', 0, scene, 1000)
   const owner = inbox('p')
@@ -136,24 +136,8 @@ it.each(Object.keys(old.events) as Scene[])('admits one pet.%s gesture and draws
   expect(owner.receive(ticket, 1000, true)).toBe(true)
   expect(owner.receive({ ...ticket, member: 1 }, 1000, true)).toBe(false)
 
-  const history = sceneHistory()
-  const eligible = { ...resolveBehavior().event(scene), cooldown: 2 }
-  const line: Line = { id: scene, scene, text: '回应', cooldown: 5, priority: 0, weight: 1, voice: 'silent' }
-  const draw = vi.fn(() => 0)
+  // The native scene tests cover weighted selection and confirmed cooldowns.
   expect(sceneAction[scene]).toBe(old.events[scene])
-  expect(history.choose([line], scene, { ...eligible, enabled: false }, 1000, draw)).toBeUndefined()
-  expect(history.choose([], scene, eligible, 1000, draw)).toBeUndefined()
-  const prepared = history.prepare([line], scene, eligible, 1000, draw)!
-  expect(prepared.choice).toEqual({ line, action: old.events[scene], message: line.text })
-  expect(history.ready(scene, eligible, 1005)).toBe(true)
-  expect(prepared.commit(1010)).toEqual(prepared.choice)
-  expect(prepared.commit(1011)).toBeUndefined()
-  expect(history.ready(scene, eligible, 3009)).toBe(false)
-  expect(history.ready(scene, eligible, 3010)).toBe(true)
-  expect(history.choose([line], scene, eligible, 3010, draw)).toBeUndefined()
-  // Replaying the old receipt after both cooldowns must not replay the line.
-  expect(prepared.commit(7000)).toBeUndefined()
-  expect(draw).toHaveBeenCalledTimes(1)
 })
 
 function cue(action: Cue['action'], role: Cue['role']): Cue {

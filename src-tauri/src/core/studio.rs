@@ -79,6 +79,8 @@ impl Dialogue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Grant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expressive: Option<bool>,
     pub(super) library_id: String,
     pub(super) service_id: String,
     pub(super) revision: u64,
@@ -551,6 +553,28 @@ impl Profiles {
             inspect(&w.id, "work", w.pack_id.as_deref(), &w.shortcuts)
         }
         Ok(users.into_iter().collect())
+    }
+
+    // Read a narrow presentation snapshot before the worker touches media.
+    // Profile, grant, and private chat data never enter the action index.
+    pub(crate) fn scene_profile(&self, id: PetId) -> Result<serde_json::Value, String> {
+        let store = self.store()?;
+        let s = &store.snapshot;
+        let p = s.config.require(id)?;
+        if s.status != Status::Ready || !p.enabled {
+            return Err("精灵已失效".into());
+        }
+        let key = p.pack_id.as_deref().unwrap_or(p.appearance.as_str());
+        let library = p
+            .dialogue
+            .selection(&s.config.studio, key)
+            .or(p.pack_id.as_deref())
+            .filter(|id| *id != "none");
+        Ok(serde_json::json!({
+           "visual":p.revision,"look":key,"pack":p.pack_id,"group":s.groups[&id],
+           "library":library,"local":p.behavior,"seconds":p.dialogue.idle_seconds,
+           "model":p.model_settings,
+        }))
     }
 
     pub fn book_referenced(&self, id: &str) -> bool {
