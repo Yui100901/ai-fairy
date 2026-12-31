@@ -299,6 +299,7 @@ pub(crate) mod context;
 mod keyring;
 pub(crate) mod photo;
 pub(crate) mod sentiment;
+pub(crate) mod vision;
 pub(crate) use keyring::Keyring;
 mod manage;
 pub(crate) use manage::*;

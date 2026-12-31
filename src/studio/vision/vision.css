@@ -1,0 +1,55 @@
+.part-vision,
+.part-vision fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  min-width: 0;
+  border: 1px solid #d6e2ec;
+  border-radius: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.part-vision p,
+.part-vision figure,
+.part-vision label { margin: 0; }
+.part-vision .pv-options,
+.part-vision label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.part-vision .pv-edit { display: grid; gap: 5px; }
+.part-vision .pv-edit label { justify-content: space-between; }
+.part-vision :is(button, select, input[type=number]) {
+  font: inherit;
+  color: inherit;
+  padding: 5px 8px;
+  border: 1px solid #d6e2ec;
+  border-radius: 8px;
+  max-width: 100%;
+}
+.part-vision input[type=number] { width: 7em; }
+.part-vision input[type=checkbox] { width: auto; margin: 0; }
+.part-vision button {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.part-vision button:disabled { opacity: .55; cursor: default; }
+.part-vision [role=alert] { color: #a34a32; }
+.part-vision [role=status] { color: var(--accent); }
+.part-vision figure { width: 144px; max-width: 100%; }
+.part-vision .pv-image { position: relative; width: 200px; max-width: 100%; }
+.part-vision img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: repeating-conic-gradient(#ebf1f5 0 25%, #fff 25% 50%) 0 0 / 24px 24px;
+}
+.part-vision .pv-image span { position: absolute; box-sizing: border-box; }
+.part-vision .pv-original { outline: 2px dashed #db9328; }
+.part-vision .pv-current { border: 2px solid #108969; }
