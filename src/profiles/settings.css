@@ -21,13 +21,12 @@
 .house-panel .intro h1 { margin-right: 4px; }
 .house-panel .intro .paper-pair { max-width: 100%; }
 .workbench > .config-note { margin-top: 14px; }
-.house-panel > :is(.voice-components, .diagnostics, .startup, .system-info) {
+.house-panel > :is(.voice-components, .diagnostics, .startup, .system-info, .house-close) {
   margin: 14px 0; padding: 14px 18px; background: white;
   border: 1px solid #e0e7ea; border-radius: 16px; overflow-wrap: anywhere;
 }
 .house-panel > details > summary { font-size: 15px; font-weight: 650; color: #254d4a; width: auto; padding: 0; }
 .house-panel > .voice-components > section { padding: 12px 0 0; border-radius: 0; border-top: 1px solid #edf1f5; }
-.house-panel > .startup button { border-radius: 9px; padding: 7px 12px; color: #9a412f; background: #fff1eb; }
 .house-panel .balance-panel { margin-top: 12px; }
 @media (max-width: 750px) {
   .house-tabs button { font-size: 13px; gap: 4px; }
@@ -71,3 +70,26 @@
 .conversation-link { font-size: 13px; }
 .conversation-tabs { position: static; }
 .conversation-tabs button { flex-basis: auto; }
+
+.house-close { font-size: 13px; color: #52657c; line-height: 1.6; }
+.house-close fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.house-close legend { padding: 0; font-size: 15px; font-weight: 650; color: #254d4a; }
+.house-close label { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; color: #305650; }
+.house-close input { width: 16px; height: 16px; margin: 0; accent-color: #216b5e; }
+.house-close fieldset p { margin: 2px 0 0 24px; }
+.house-close strong { display: block; font-weight: 500; color: #824216; }
+.house-close-actions {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: 10px; border-top: 1px solid #e9eef3; margin-top: 14px; padding-top: 12px;
+}
+.house-close [role=alert] { color: #9a412f; }
+.house-close [role=alert] button { color: #216b5e; text-decoration: underline; }
+.house-quit { border-radius: 9px; padding: 7px 12px; color: #9a412f; background: #fff1eb; }
+.house-close-notice {
+  position: fixed; z-index: 6; bottom: 16px; left: 50%; transform: translateX(-50%);
+  width: min(100% - 32px, 560px); padding: 12px 16px; border: 1px solid #edcc99;
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  background: #fff5e6; color: #774312; border-radius: 14px; box-shadow: 0 4px 20px #24323d20;
+  font-size: 14px; line-height: 1.6;
+}
+.house-close-notice button { flex: none; padding: 6px 0; text-decoration: underline; }

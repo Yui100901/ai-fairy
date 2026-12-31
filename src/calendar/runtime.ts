@@ -5,7 +5,7 @@ import type { Occasion } from '../runtime/presenter'
 import type { Settings } from '../social/model'
 import { permitted, prepareSingle, reference, validReference } from '../runtime/single'
 import { queryCatalog } from '../appearance/catalog'
-import { decode, due, record, type Diary, type Plan } from './clock'
+import { decode, due, permitted as permittedPlan, record, type Diary, type Plan } from './clock'
 
 export function useDiary(key = 'house', solo?: string) {
   const storage = 'ai-fairy:calendar:v1:' + key
@@ -37,6 +37,22 @@ export function useDiary(key = 'house', solo?: string) {
   return { book: snapshot?.book, save, solo, active: !!snapshot?.book.plans.some(p => p.enabled) }
 }
 export type Calendar = ReturnType<typeof useDiary>
+
+// Editing a plan changes "since". Recording its occurrence changes only
+// "through", so a successful claim cannot revoke its own running sequence.
+const reminderKey = (plan: Plan) => JSON.stringify([plan.id, plan.since])
+
+export function reminderTargets(diary: Calendar, settings?: Settings) {
+  const targets = new Map<string, string[]>()
+  if (diary.solo || (settings && settings.config.pauseUntil * 1000 > Date.now())) return targets
+  for (const plan of diary.book?.plans ?? []) {
+    // Programs already run through the native story coordinator.
+    if (!plan.enabled || plan.program || !permittedPlan(plan, settings)) continue
+    const ids = [plan.target, plan.partner].filter(Boolean)
+    if (!ids.some(id => settings?.config.pets[id]?.paused)) targets.set(reminderKey(plan), ids)
+  }
+  return targets
+}
 
 export async function resolve(plan: Plan, pets: Profile[]) {
   const cast = [plan.target, plan.partner].filter(Boolean).map(id => pets.find(p => p.id === id))
@@ -97,7 +113,8 @@ export function useReminders(options: Runtime) {
           }
           const cast = await resolve(plan, pets)
           const latest = current.current
-          if (live && latest.celebrate({ cast, action: plan.action, message: plan.message, ornament: plan.ornament }, claim)) return
+          if (live && latest.celebrate({ cast, action: plan.action, message: plan.message, ornament: plan.ornament,
+            reminder: reminderKey(plan) }, claim)) return
         } catch { /* Missing or revoked actions expire under the same missed policy. */ }
         finally { pending = false }
       }

@@ -11,6 +11,7 @@ import { TtsSettings } from './voice/settings'
 import { defaultTts } from './voice/tts'
 import { useSpeech } from './voice/speech'
 import { HousePanel, SettingsNavigation, SystemInfo, useHouseTabs } from './profiles/Settings'
+import { CloseNotice } from './profiles/HouseClose'
 import { FollowPrograms } from './profiles/FollowPrograms'
 import { AddressSettings, useAddressPreferences } from './voice/AddressEntry'
 import { useCompanion } from './work/companion'
@@ -18,7 +19,7 @@ import { Dashboard, useReview } from './work/Dashboard'
 import { useWork, WorkPanel, WorkTarget } from './work/WorkPanel'
 import { FrameMeter } from './appearance/frameMeter'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { isTauri, invoke } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
 import { DesktopLifeSettings } from './social/Settings'
 import { useLifeSettings } from './social/useLife'
 import { voiceApi } from './voice/api'
@@ -44,7 +45,7 @@ import { Welcome } from './play/Welcome'
 import { CalendarProgram } from './calendar/Program'
 import { startStory } from './play/story'
 import { CalendarPanel } from './calendar/Calendar'
-import { useDiary, useReminders } from './calendar/runtime'
+import { reminderTargets, useDiary, useReminders } from './calendar/runtime'
 import { useTravel } from './travel/Travel'
 import { usePaper } from './play/Paper'
 import type { Desktop } from './desktop'
@@ -169,7 +170,8 @@ function PetCard({ pet, label, children, showAlerts, onWallet, cue, count, balan
 }
 
 export function Workbench({ host, recording: externalRecording = false }: { host?: Desktop; recording?: boolean }) {
-  const tabs = useHouseTabs(!!(host?.status || host?.follow || host?.life || (host && isTauri())))
+  const house = host?.solo ? undefined : host?.house
+  const tabs = useHouseTabs(!!(house || host?.status || host?.follow || host?.life || (host && isTauri())))
   const away = tabs.active !== 'companions'
   const [receiving, setReceiving] = useState<PetId>()
   const recording = externalRecording || !!receiving
@@ -255,9 +257,11 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   useEffect(() => {
     for (const pet of pets) {
       const effect = current[pet.id]
-      if (effect?.item && (muted || !pet.alerts)) clear(pet.id, effect)
+      if (effect?.item && (muted || !pet.alerts || (document.hidden && !windows.open.includes(pet.id)))) {
+        clear(pet.id, effect)
+      }
     }
-  }, [muted, pets, current, clear])
+  }, [muted, pets, current, clear, windows.open])
   const previews = usePreviews(pets)
   const occupied = pets.filter(({ id }) => {
     const { state } = previews[id]!
@@ -301,8 +305,9 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const duetBusy = cast.filter(p => !idle(p) || (link.active && blocked.includes(p.id))).map(p => p.id)
   const packs = usePackPresets(pets, host?.studio)
   const diary = useDiary()
+  const remindersReady = !windows.error && !life.failed && (!host?.life || !!lifeConfig)
   const lines = useLines({
-    reminders: diary.active,
+    reminders: remindersReady ? reminderTargets(diary, life.value) : new Map(),
     presets: packs.presets,
     listRules: canEdit ? host?.profiles?.listRules : undefined,
     api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
@@ -310,7 +315,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   })
   useReminders({ diary, pets, settings: life.value, celebrate: lines.celebrate, story: startStory,
     eligible: id => windows.open.includes(id) && !blocked.includes(id) && !occupied.includes(id) && !lines.cues[id],
-    busy: muted || busy || paused || !!paper.ball || !!playPanel || duetOpen || profiles.loading || packs.loading })
+    busy: !remindersReady || muted || busy || paused || !!paper.ball || !!playPanel || duetOpen || profiles.loading || packs.loading })
   const travel = useTravel({
     roster, roomHidden: away, open: windows.open, enabled: canEdit, desktop: !!host?.life, settings: life.value,
     busy: muted || busy || (link.active && (!!paper.ball || !!playPanel)), blocked: [...occupied, ...blocked, ...Object.keys(lines.cues)],
@@ -327,6 +332,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
         if (page === 'conversation') selectSection('language')
         tabs.select(page)
       }} />
+      {house && <CloseNotice api={house} />}
       <ConfigNotice {...profiles} />
       {windows.error && <p className="error" role="alert">{windows.error}</p>}
       {follow.error && <p role="alert" className="error">{follow.error}</p>}
@@ -453,8 +459,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           }}
           onAlert={(id, level, item) => {
             const preview = previews[id]?.state
-            if (!preview || muted || document.hidden || document.querySelector('dialog[open]') ||
+            if (!preview || muted || document.querySelector('dialog[open]') ||
               (link.active && paper.ball) || preview.sleeping || preview.reaction) return false
+            if (document.hidden && (!remindersReady || !windows.open.includes(id) || busy ||
+              paused || lifeConfig?.pets[id]?.paused ||
+              blocked.includes(id) || lines.cues[id] || playPanel || duetOpen ||
+              typeof window.BroadcastChannel !== 'function')) return false
             quota(id, level, item)
             return true
           }} />
@@ -475,13 +485,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           </div>
         )}
         {host?.follow?.setExecutable && <FollowPrograms follow={follow} />}
-        {host?.status && <SystemInfo host={host} />}
-        {host?.life && <div className="startup">
-          <span>启用互动且有精灵出场时，关闭小屋会保留桌面精灵。</span>
-          <button type="button" onClick={() => {
-            if (window.confirm('收起精灵并完全退出 AI 精灵？')) void invoke('quit_fairy')
-          }}>完全退出</button>
-        </div>}
+        {host && (host.status || house) && <SystemInfo host={host} house={house} />}
         {host && isTauri() && <FrameMeter pets={pets} open={windows.open} />}
       </HousePanel>}
       {canEdit && <WorkPanel demo={work.demo} pets={pets} epochs={access.epochs} change={work.change} target={work.target} />}

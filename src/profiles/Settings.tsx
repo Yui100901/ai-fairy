@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { Desktop } from '../desktop'
+import { HouseCloseSettings } from './HouseClose'
+import type { Desktop, HouseApi } from '../desktop'
 import { TabList, TabPanel } from './Tabs'
 import './settings.css'
 
@@ -51,17 +52,20 @@ export function HousePanel({ active, id, children, lazy = false }: {
 const mode = {
   desktop: '桌面模式', wayland: 'Wayland 兼容窗', uncomposited: 'X11 兼容窗', compatibility: '兼容窗',
 }
-export function SystemInfo({ host }: { host: Desktop }) {
+export function SystemInfo({ host, house }: { host: Desktop; house?: HouseApi }) {
   const [status, set] = useState<Awaited<ReturnType<NonNullable<Desktop['status']>>> | null>()
   useEffect(() => {
     let active = true
+    set(undefined)
     void host.status?.().then(value => { if (active) set(value) }, () => { if (active) set(null) })
     return () => { active = false }
   }, [host])
-  if (status === undefined) return null
-  return <div className="system-info">
-    <p>{status ? [mode[status.mode], status.tray ? '托盘已就绪' : '通过小屋管理',
-      status.canPosition ? '支持窗口定位' : '位置由桌面管理'].join(' · ') : '无法读取桌面能力'}</p>
-    <p>小窗无法操作时，完全退出后可用 <code>ai-fairy --compat</code> 打开兼容窗。收起精灵不会退出小屋。</p>
-  </div>
+  return <>
+    {status !== undefined && <div className="system-info">
+      <p>{status ? [mode[status.mode], status.tray ? '托盘已就绪' : '通过小屋管理',
+        status.canPosition ? '支持窗口定位' : '位置由桌面管理'].join(' · ') : '无法读取桌面能力'}</p>
+      <p>小窗无法操作时，完全退出后可用 <code>ai-fairy --compat</code> 打开兼容窗。收起精灵不会退出小屋。</p>
+    </div>}
+    {house && <HouseCloseSettings api={house} tray={status?.tray} />}
+  </>
 }

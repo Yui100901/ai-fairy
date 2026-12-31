@@ -172,6 +172,8 @@ fn main() {
             desktop::life::runtime::evade,
             desktop::life::runtime::gravity::track_grip,
             desktop::life::runtime::gravity::toss_pet,
+            desktop::close_mode::house_close_mode,
+            desktop::close_mode::set_house_close_mode,
             desktop::quit_fairy,
             desktop::desktop_status,
             desktop::pet_edge,
@@ -197,6 +199,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Reopen { .. }) {
                 follow::activate(app);
+            }
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                desktop::begin_exit(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<broadcast::Broadcast>().shutdown();

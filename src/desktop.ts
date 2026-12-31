@@ -18,7 +18,17 @@ import { isPetId, type PetId, type Builtin } from './preview/model'
 import type { ProfileApi, Visual } from './profiles/model'
 import type { FollowApi } from './profiles/useFollow'
 
+export type HouseCloseMode = 'tray' | 'quit'
+export type HouseCloseNotice = 'minimized' | 'visible'
+export interface HouseApi {
+  closeMode(): Promise<HouseCloseMode>
+  setCloseMode(mode: HouseCloseMode): Promise<void>
+  watchCloseNotice(show: (notice: HouseCloseNotice) => void): Promise<() => void>
+  quit(): Promise<void>
+}
+
 export interface Desktop {
+  house?: HouseApi
   shortcut?(key: string, revision: number): Promise<CatalogItem>
   resolveSingle?: SingleResolver
   watchCatalog?: typeof onCatalogChanged
@@ -69,6 +79,14 @@ export const desktop: Desktop | undefined = isTauri() ? {
   studio: studioApi,
   tts: ttsApi,
   status: () => invoke('desktop_status'),
+  house: {
+    closeMode: () => invoke('house_close_mode'),
+    setCloseMode: mode => invoke('set_house_close_mode', { mode }),
+    watchCloseNotice: show => listen<HouseCloseNotice>('house-close-notice', ({ payload }) => {
+      if (payload === 'minimized' || payload === 'visible') show(payload)
+    }, { target: 'main' }),
+    quit: () => invoke('quit_fairy'),
+  },
   edge: request => invoke('pet_edge', { request }),
   edgeNear: (right, expanded) => invoke('pet_edge_near', { right, expanded }),
   watchRecall: clear => listen('edge-reset', clear, { target: getCurrentWindow().label }),

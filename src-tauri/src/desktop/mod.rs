@@ -1,4 +1,6 @@
+pub(crate) mod close_mode;
 mod edge;
+mod house;
 mod input;
 mod layout;
 pub(crate) mod life;
@@ -68,7 +70,15 @@ fn unregister(app: &AppHandle, label: &str) {
     input::clear(app, label);
     life::remove(app, label);
     motion::forget(app, label);
-    life::restore_last(app);
+    // A tray may have disappeared after the house was hidden. Do not
+    // restore a taskbar-minimized house when the last pet is withdrawn.
+    if !has_tray(app) && app.state::<Registry>().all().is_empty() && !exiting(app) {
+        if let Some(main) = app.get_webview_window(MAIN) {
+            if !main.is_visible().unwrap_or(true) && !main.is_minimized().unwrap_or(true) {
+                let _ = main.show();
+            }
+        }
+    }
 }
 
 // Called under the desktop gate after a successful profile commit. Disable
@@ -108,6 +118,8 @@ fn title(name: &str) -> String {
 }
 
 pub fn setup(app: &AppHandle) {
+    app.manage(house::Exit::default());
+    close_mode::install(app);
     app.manage(Registry::default());
     app.manage(Platform::startup());
     app.manage(input::Masks::default());
@@ -491,8 +503,21 @@ pub(crate) async fn quit_fairy(window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+// Native application quit (including session termination) must never be
+// converted to a tray request. We never prevent RunEvent::ExitRequested.
+pub(crate) fn begin_exit(app: &AppHandle) {
+    if let Some(exit) = app.try_state::<house::Exit>() {
+        exit.start();
+    }
+}
+
+fn exiting(app: &AppHandle) -> bool {
+    app.try_state::<house::Exit>().is_some_and(|e| e.started()) || house::ending_session()
+}
+
 // Flush the final drag/recall even if the user quits before the debounce fires.
 fn quit(app: &AppHandle) {
+    begin_exit(app);
     for pet in app.state::<Registry>().all() {
         if let Some(view) = app.get_webview_window(&pet.label) {
             layout::remember(&view, &pet);
@@ -574,8 +599,17 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         return;
     };
     if let WindowEvent::CloseRequested { api, .. } = event {
-        if window.label() == MAIN && life::keep_pets(app) && window.hide().is_ok() {
+        if house::intercept(window.label(), close_mode::current(app), exiting(app)) {
             api.prevent_close();
+            let notice = house::dismiss(
+                has_tray(app),
+                || window.hide().is_ok(),
+                || window.minimize().is_ok(),
+                || crate::follow::activate(app),
+            );
+            if let Some(reason) = notice {
+                let _ = app.emit_to(MAIN, "house-close-notice", reason);
+            }
             return;
         }
         if let Some(id) = registry.owner(window.label()) {

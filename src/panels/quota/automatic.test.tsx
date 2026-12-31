@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Workbench, FloatingPet } from '../../App'
 import { pets, type PetId } from '../../preview/model'
 import { defaults } from '../../profiles/model'
+import * as life from '../../social/useLife'
+import { standard, type Settings } from '../../social/model'
 import type { QuotaApi, SourceId, Snapshot } from '../../quota/api'
 import { project, usePetQuota, usePublishQuota } from './petQuota'
 
@@ -149,6 +151,107 @@ it('only keeps the visible pet polling with the house hidden, and pauses when bo
   fireEvent(document, new Event('visibilitychange'))
   await tick()
   expect(off.quota.read).toHaveBeenCalledOnce()
+})
+
+function desktopAlerts() {
+  const received: unknown[] = []
+  const channel = new Bus('ai-fairy:reactions:v1')
+  channel.onmessage = ({ data }) => { if (data.action !== 'clear') received.push(data) }
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  return { received, hide(value: boolean) {
+    hidden.mockReturnValue(value)
+    fireEvent(document, new Event('visibilitychange'))
+  } }
+}
+
+it('sends a hidden-house quota alert to the open second pet once across repeated restores', async () => {
+  localStorage.setItem('fairy.quota.routing.v2', JSON.stringify({ selected: { antigravity: 'codex' } }))
+  let open: PetId[] = ['antigravity']
+  let changed!: () => void
+  const desktop = { ...host(['codex']), list: async () => open,
+    watch: async (listener: () => void) => { changed = listener; return vi.fn() } }
+  const { received, hide } = desktopAlerts()
+  const { read } = desktop.quota
+  render(<Workbench host={desktop} />)
+  await tick()
+  expect(read).toHaveBeenCalledOnce()
+  read.mockImplementation(async id => sample(id, 8))
+  hide(true)
+  await tick(300_000)
+  expect(received).toEqual([{ id: 'antigravity', revision: 0, action: 'urgent', percent: 8 }])
+  // A fresh opening must not replay the previous window's live bubble.
+  open = ['codex']
+  await act(async () => changed())
+  open = ['antigravity']
+  await act(async () => changed())
+  for (let i = 0; i < 3; i++) {
+    hide(false)
+    await tick()
+    hide(true)
+    await tick()
+  }
+  expect(read).toHaveBeenCalledTimes(2)
+  hide(false)
+  await tick(300_000)
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(received).toHaveLength(1)
+  expect(desktop.show).not.toHaveBeenCalled()
+})
+
+it('leaves a hidden alert unmarked until an enabled, unpaused, opted-in window can receive it', async () => {
+  const desktop = host(['codex'], ['codex', 'antigravity'])
+  const profiles = defaults()
+  const second = profiles.pets[1]!
+  second.runtime = 'codex'
+  second.alerts = false
+  let changed!: () => void
+  const api = { list: async () => structuredClone(profiles), visual: vi.fn(), update: vi.fn(), recover: vi.fn(),
+    watch: async (listener: () => void) => { changed = listener; return vi.fn() } }
+  const value: Settings = { pairs: [], storage: true, config: {
+    revision: 1, mode: 'off', memory: false, reduced: false, experimental: false, pauseUntil: 0,
+    pets: { codex: { ...standard, paused: true } }, abilities: {}, exclusions: [],
+  } }
+  vi.spyOn(life, 'useLifeSettings').mockReturnValue({
+    value, typing: false, refresh: vi.fn(), failed: false, save: vi.fn(), pair: vi.fn(),
+  })
+  const { received, hide } = desktopAlerts()
+  let send!: (sample: Snapshot) => void
+  const quota = { ...desktop.quota, watch: async (listener: (s: Snapshot) => void) => { send = listener; return vi.fn() } }
+  const reading = (remaining: number) => ({ ...sample('codex', remaining), accountRef: 'acct-1234567890abcdef' })
+  quota.read.mockImplementation(async () => reading(65))
+  const push = () => act(() => send(reading(18)))
+  const marks = () => Object.keys(localStorage).filter(key => key.startsWith('fairy.quota.v7.'))
+  const app = { ...desktop, profiles: api, quota }
+  const view = render(<Workbench host={app} />)
+  await tick()
+  hide(true)
+  push()
+  expect(marks()).toHaveLength(0)
+  second.alerts = true
+  await act(async () => changed())
+  view.rerender(<Workbench host={app} recording />)
+  push()
+  expect(received).toHaveLength(0)
+  expect(marks()).toHaveLength(0)
+  view.rerender(<Workbench host={app} />)
+  hide(false)
+  alerts()
+  fireEvent.click(screen.getByLabelText('本次勿扰'))
+  hide(true)
+  push()
+  expect(marks()).toHaveLength(0)
+  hide(false)
+  fireEvent.click(screen.getByLabelText('本次勿扰'))
+  hide(true)
+  push()
+  expect(received).toEqual([{ id: 'antigravity', revision: 0, action: 'low', percent: 18 }])
+  expect(marks()).toHaveLength(1)
+  hide(false)
+  await tick(5_000)
+  push()
+  expect(received).toHaveLength(1)
+  expect(quota.read).toHaveBeenCalledOnce()
+  expect(desktop.show).not.toHaveBeenCalled()
 })
 
 it('expires the floating projection at reset and isolates old revisions, unknown labels and late replies', async () => {
