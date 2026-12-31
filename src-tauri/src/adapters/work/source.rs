@@ -95,10 +95,17 @@ impl Feed {
             // Only the first authorized presenter can receive an opportunity.
             // Other views and reconnects see the same anonymous totals only.
             let snapshot = state.board.current();
-            let mut pending = Some(update);
+            let mut outgoing = &update;
             state.views.retain(|view| {
-                self.stopped.load(Ordering::Acquire)
-                    || (view.send)(pending.take().unwrap_or_else(|| snapshot.clone()))
+                if self.stopped.load(Ordering::Acquire) {
+                    return true;
+                }
+                // A disconnected channel cannot consume the one live edge.
+                if !(view.send)(outgoing.clone()) {
+                    return false;
+                }
+                outgoing = &snapshot;
+                true
             });
         }
         Ok(state.board.deadline())

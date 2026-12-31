@@ -27,11 +27,21 @@ impl Owner {
 #[derive(Default)]
 struct Registry {
     owners: HashMap<String, Arc<Owner>>,
-    opening: usize,
+    page: u64,
+    pending: usize,
     shutdown: bool,
 }
 
 impl Registry {
+    fn retire(&mut self) -> HashMap<String, Arc<Owner>> {
+        self.page = self.page.wrapping_add(1);
+        for owner in self.owners.values() {
+            owner.valid.store(false, Ordering::Release);
+            owner.source.invalidate();
+        }
+        std::mem::take(&mut self.owners)
+    }
+
     fn shared(&self, target: &Target) -> Option<Arc<Source>> {
         self.owners
             .values()
@@ -52,21 +62,50 @@ impl Registry {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Work(Mutex<Registry>, Condvar);
+#[derive(Clone, Default)]
+pub(crate) struct Work(Arc<Mutex<Registry>>, Arc<Condvar>);
 
-// Covers directory creation through disposal of any unused candidate.
-// Shutdown waits without holding the registry while a worker is joining.
-struct Opening<'a>(&'a Mutex<Registry>, &'a Condvar);
-impl Drop for Opening<'_> {
+// Opening candidates and background cleanup occupy the same bounded slots as
+// live leases. Exit must also wait for a page retirement already in progress.
+struct Pending {
+    work: Work,
+    count: usize,
+}
+impl Drop for Pending {
     fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).opening -= 1;
-        self.1.notify_all();
+        self.work
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending -= self.count;
+        self.work.1.notify_all();
+    }
+}
+
+fn dispose(owners: HashMap<String, Arc<Owner>>) {
+    for owner in owners.values() {
+        owner.source.revoke();
+    }
+    for owner in owners.values() {
+        owner.source.close();
     }
 }
 
 impl Work {
+    pub(super) fn page(&self) -> Result<u64> {
+        let state = self.0.lock().map_err(|_| "closed")?;
+        if state.shutdown {
+            return Err("closed");
+        }
+        Ok(state.page)
+    }
+
+    #[cfg(test)]
     pub(super) fn open(&self, target: Target, current: Current) -> Result<Opened> {
+        self.open_at(self.page()?, target, current)
+    }
+
+    pub(super) fn open_at(&self, page: u64, target: Target, current: Current) -> Result<Opened> {
         if !current() {
             return Err("stale");
         }
@@ -78,21 +117,27 @@ impl Work {
             if state.shutdown {
                 return Err("closed");
             }
-            if state.owners.len() + state.opening >= 8 || state.owners.contains_key(&lease) {
+            if page != state.page {
+                return Err("stale");
+            }
+            if state.owners.len() + state.pending >= 8 || state.owners.contains_key(&lease) {
                 return Err("busy");
             }
             if let Some(shared) = state.shared(&target) {
                 return Ok(state.insert(lease, shared));
             }
-            state.opening += 1;
+            state.pending += 1;
         }
-        let _opening = Opening(&self.0, &self.1);
+        let _opening = Pending {
+            work: self.clone(),
+            count: 1,
+        };
         let candidate = Source::new(target.clone(), current.clone()).map(Arc::new);
         let valid = current();
         // The candidate drops only after the registry guard. Concurrent opens
         // of one target converge on the same directory, worker and board.
         let mut state = self.0.lock().map_err(|_| "closed")?;
-        if state.shutdown || !valid {
+        if state.shutdown || state.page != page || !valid {
             return Err("stale");
         }
         let source = match state.shared(&target) {
@@ -141,7 +186,12 @@ impl Work {
             if last {
                 owner.source.invalidate();
             }
+            state.pending += 1;
             (owner, last)
+        };
+        let _closing = Pending {
+            work: self.clone(),
+            count: 1,
         };
         owner.source.unwatch(lease, None);
         if last {
@@ -150,24 +200,37 @@ impl Work {
         Ok(())
     }
 
+    // Navigation can discard the page before any promise or IPC callback
+    // runs. Fence pending opens synchronously, but do not join on the UI thread.
+    pub(crate) fn retire_page(&self) {
+        let owners = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let owners = state.retire();
+            if owners.is_empty() {
+                return;
+            }
+            state.pending += owners.len();
+            owners
+        };
+        let guard = Pending {
+            work: self.clone(),
+            count: owners.len(),
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = guard;
+            dispose(owners);
+        });
+    }
+
     pub(crate) fn shutdown(&self) {
         let owners = {
             let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
             state.shutdown = true;
-            for owner in state.owners.values() {
-                owner.source.invalidate();
-            }
-            std::mem::take(&mut state.owners)
+            state.retire()
         };
-        for owner in owners.values() {
-            owner.valid.store(false, Ordering::Release);
-            owner.source.revoke();
-        }
-        for owner in owners.values() {
-            owner.source.close();
-        }
+        dispose(owners);
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        while state.opening != 0 {
+        while state.pending != 0 {
             state = self.1.wait(state).unwrap_or_else(|e| e.into_inner());
         }
     }

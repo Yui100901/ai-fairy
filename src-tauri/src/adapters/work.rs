@@ -257,10 +257,15 @@ pub(crate) async fn open_work(
     };
     let binding = target.clone();
     let app = window.app_handle().clone();
-    let current = Arc::new(move || app.state::<Profiles>().matches_target(&binding));
-    tauri::async_runtime::spawn_blocking(move || window.state::<Work>().open(target, current))
-        .await
-        .map_err(|_| "closed")?
+    let page = window.state::<Work>().page()?;
+    let current = Arc::new(move || {
+        app.state::<Work>().page() == Ok(page) && app.state::<Profiles>().matches_target(&binding)
+    });
+    tauri::async_runtime::spawn_blocking(move || {
+        window.state::<Work>().open_at(page, target, current)
+    })
+    .await
+    .map_err(|_| "closed")?
 }
 
 #[tauri::command]

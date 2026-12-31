@@ -401,3 +401,98 @@ fn shutdown_retires_an_opening_candidate_before_returning() {
     assert!(pending.join().unwrap().is_err());
     assert!(work.sources("codex").is_empty());
 }
+
+#[test]
+fn navigation_without_page_cleanup_retires_all_leases_and_rejects_stale_opens() {
+    let work = Work::default();
+    let old_page = work.page().unwrap();
+    let a = work.open(target("codex"), Arc::new(|| true)).unwrap();
+    let b = work.open(target("codex"), Arc::new(|| true)).unwrap();
+    let old = work.get(&a.lease).unwrap();
+    let rx = subscribe(&old.source.feed, &a.lease, "retired");
+    next(&rx);
+    assert_eq!(a.code, b.code);
+    // No JavaScript callback or unwatch/close is needed to invalidate these.
+    work.retire_page();
+    assert!(!old.valid());
+    assert!(work.get(&a.lease).is_err() && work.get(&b.lease).is_err());
+    assert!(matches!(
+        work.open_at(old_page, target("codex"), Arc::new(|| true)),
+        Err("stale")
+    ));
+    let new = work.open(target("codex"), Arc::new(|| true)).unwrap();
+    assert_ne!(a.code, new.code);
+    work.close(&a.lease).unwrap();
+    assert!(work.get(&new.lease).is_ok());
+    assert_eq!(next(&rx)["closed"], true);
+    assert!(old
+        .source
+        .feed
+        .apply(vec![signal(1, now(), Kind::Done)], now())
+        .is_err());
+    work.retire_page();
+    work.shutdown();
+    assert!(!path(&a.code).exists() && !path(&new.code).exists());
+}
+
+#[test]
+fn navigation_between_directory_creation_and_commit_rejects_the_old_candidate() {
+    let work = Work::default();
+    let opens = work.clone();
+    let (entered, held) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let gate = Mutex::new(wait);
+    let checks = AtomicUsize::new(0);
+    let pending = thread::spawn(move || {
+        opens.open(
+            target("codex"),
+            Arc::new(move || {
+                if thread::current().name() != Some("fairy-work")
+                    && checks.fetch_add(1, Ordering::Relaxed) == 1
+                {
+                    entered.send(()).unwrap();
+                    gate.lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(8))
+                        .unwrap();
+                }
+                true
+            }),
+        )
+    });
+    held.recv_timeout(Duration::from_secs(8)).unwrap();
+    work.retire_page();
+    let current = work.open(target("codex"), Arc::new(|| true)).unwrap();
+    release.send(()).unwrap();
+    assert!(matches!(pending.join().unwrap(), Err("stale")));
+    assert_eq!(work.sources("codex").len(), 1);
+    assert!(work.get(&current.lease).is_ok());
+    work.close(&current.lease).unwrap();
+    assert!(!path(&current.code).exists());
+}
+
+#[test]
+fn disconnected_presenter_cannot_swallow_the_single_live_edge() {
+    let (wake, _) = mpsc::sync_channel(1);
+    let feed = Feed::new(wake, 0);
+    let old = subscribe(&feed, "one", "stale");
+    let live = subscribe(&feed, "two", "active");
+    let other = subscribe(&feed, "two", "second");
+    drop(old);
+    next(&live);
+    next(&other);
+    feed.apply(
+        vec![signal(1, 100, Kind::Begin), signal(1, 160, Kind::Done)],
+        160,
+    )
+    .unwrap();
+    let active = next(&live);
+    assert_eq!(active["resultAt"], 160);
+    assert_eq!(active["pulse"], "thinking");
+    assert_eq!(active["phases"].as_array().unwrap().len(), 2);
+    let snapshot = next(&other);
+    assert_eq!(snapshot["snapshot"], active["snapshot"]);
+    assert!(snapshot["resultAt"].is_null() && snapshot["pulse"].is_null());
+    assert!(snapshot["phases"].as_array().unwrap().is_empty());
+    assert_eq!(feed.state.lock().unwrap().views.len(), 2);
+}

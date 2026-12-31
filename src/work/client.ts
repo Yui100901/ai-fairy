@@ -57,19 +57,27 @@ export function subscribe(api: WorkApi, binding: Binding, listener: Listener) {
   let checkedExpiry = 0
   let lease: string | undefined
   let attaching = false
+  let retired = false
 
   function release() {
     if (lease === undefined) return
     const current = lease
-    lease = undefined
-    void api.unwatch(current, consumer).catch(() => {}).then(() => api.close(current)).catch(() => {})
+    if (!attaching) {
+      lease = undefined
+      void api.unwatch(current, consumer).catch(() => {})
+    }
+    // Navigation may discard the unwatch reply. Retire the house lease
+    // immediately. In solo the settings grant lives on and close is a no-op.
+    if (!retired) {
+      retired = true
+      void api.close(current).catch(() => {})
+    }
   }
   function stop() {
     if (!live) return
     live = false
-    // A watch's first snapshot may precede its acknowledgement. Wait for
-    // registration only when it has not yet delivered anything.
-    if (!attaching) release()
+    // Only unwatch needs to wait for registration (including in solo).
+    release()
   }
   function fail() {
     if (!live) return

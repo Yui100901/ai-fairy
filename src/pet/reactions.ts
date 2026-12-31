@@ -135,11 +135,19 @@ export function useReactionDisplay(
         if (data?.id === id && data.revision === revision && data.action === 'ready') send()
       }
     }
-    return () => {
+    // A navigating workbench can lose its next React commit. The floating
+    // window has no work expiry timer of its own, so retire the pose now.
+    const retire = () => {
+      if (!live) return
       live = false
       ready?.close()
       if (sent) bus.postMessage({ id, revision, action: 'clear' })
       bus.close()
+    }
+    if (work) window.addEventListener('pagehide', retire)
+    return () => {
+      window.removeEventListener('pagehide', retire)
+      retire()
     }
   }, [id, revision, current, visible])
 }

@@ -132,3 +132,53 @@ it('resyncs a buffered expired frame once and never replays an old or hidden pul
   expect(change.mock.calls.every(([, stage]) => !stage)).toBe(true)
   expect(failed).not.toHaveBeenCalled()
 })
+
+it('retires a house lease on pagehide without waiting for the discarded unwatch acknowledgement', async () => {
+  const { api, streams } = source()
+  const failed = vi.fn(), change = vi.fn(), register = vi.fn()
+  vi.mocked(api.unwatch).mockImplementationOnce(() => new Promise<void>(() => {}))
+  const ui = renderHook(() => useSubscription({ api, pet, failed, change, register, enabled: true }))
+  await act(async () => {})
+  act(() => streams[0]!(blank))
+  act(() => { window.dispatchEvent(new Event('pagehide')) })
+  expect(api.unwatch).toHaveBeenCalledOnce()
+  expect(api.close).toHaveBeenCalledExactlyOnceWith('session')
+  change.mockClear()
+  act(() => streams[0]!({ ...blank, version: 2, snapshot: { ...idle, phase: 'waiting', active: 1 } }))
+  expect(change).not.toHaveBeenCalled()
+  ui.unmount()
+  expect(api.close).toHaveBeenCalledOnce()
+})
+
+it('closes an in-flight house grant immediately but waits for registration before removing a view', async () => {
+  const { api } = source()
+  let finish!: () => void
+  vi.mocked(api.watch).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  const listener = { opened: vi.fn(), receive: vi.fn(), failed: vi.fn() }
+  const stop = subscribe(api, binding, listener)
+  await vi.advanceTimersByTimeAsync(0)
+  stop()
+  expect(api.close).toHaveBeenCalledExactlyOnceWith('session')
+  expect(api.unwatch).not.toHaveBeenCalled()
+  finish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(api.unwatch).toHaveBeenCalledOnce()
+  expect(api.close).toHaveBeenCalledOnce()
+})
+
+it('clears the floating work pose on navigation even if React cannot commit a final render', () => {
+  const events: string[] = []
+  vi.stubGlobal('BroadcastChannel', class {
+    constructor(readonly name: string) {}
+    postMessage(data: { action: string }) {
+      if (this.name.includes('reactions')) events.push(data.action)
+    }
+    close() {}
+  })
+  const ui = renderHook(() => useReactionDisplay(pet, { action: 'work-waiting' }, true, vi.fn()))
+  expect(events).toEqual(['work-waiting'])
+  act(() => { window.dispatchEvent(new Event('pagehide')) })
+  expect(events).toEqual(['work-waiting', 'clear'])
+  ui.unmount()
+  expect(events).toEqual(['work-waiting', 'clear'])
+})
