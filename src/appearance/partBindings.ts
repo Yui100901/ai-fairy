@@ -38,3 +38,11 @@ export interface Interactions {
   spatial?: SpatialZone[]
   rules?: PartRule[]
 }
+
+export interface PartDesign {
+  packId: string
+  hotspots?: import('./hotspots').Hotspot[]
+  replaceSpatial?: boolean
+  interactions: Interactions
+  notes?: Record<string, { source: 'author' | 'manual' | 'offline' | 'ai'; locked: boolean }>
+}

@@ -577,6 +577,25 @@ impl Profiles {
         }))
     }
 
+    pub(crate) fn current_design(
+        &self,
+        id: PetId,
+        pack_id: &str,
+        revision: Option<u64>,
+    ) -> Result<Option<crate::packs::interactions::Design>, String> {
+        let store = self.store()?;
+        let snapshot = &store.snapshot;
+        let p = snapshot.config.require(id)?;
+        if snapshot.status != Status::Ready
+            || !p.enabled
+            || p.pack_id.as_deref() != Some(pack_id)
+            || revision.is_some_and(|r| r != p.revision)
+        {
+            return Err("当前精灵或形象已发生变化，请重新打开部位互动".into());
+        }
+        Ok(p.part_designs.get(pack_id).cloned())
+    }
+
     pub fn book_referenced(&self, id: &str) -> bool {
         self.store().map_or(true, |s| {
             s.snapshot.status != Status::Ready || s.snapshot.config.studio_references(id)

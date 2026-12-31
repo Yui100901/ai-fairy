@@ -329,6 +329,16 @@ pub(super) fn load(app: &AppHandle, id: &str) -> Result<SceneIndex, String> {
         profile["look"].as_str().ok_or("形象失效")?,
         &profile["model"],
     )?;
+    if let Some(pack) = profile["pack"].as_str() {
+        let local = app.state::<Profiles>().current_design(
+            PetId::parse(id)?,
+            pack,
+            profile["visual"].as_u64(),
+        )?;
+        if let Some(index) = packs.part_index(pack, local.as_ref()) {
+            profile["interactions"] = index;
+        }
+    }
     Ok(SceneIndex {
         visual: profile["visual"].as_u64().ok_or("版本失效")?,
         revision,

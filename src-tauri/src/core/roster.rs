@@ -186,6 +186,12 @@ impl Profiles {
                 p.name = name.trim().to_owned();
                 p.appearance = original.appearance;
                 p.pack_id = original.pack_id.clone();
+                // Copy the worn drawing, never the original's other outfits.
+                if let Some(key) = &p.pack_id {
+                    if let Some(draft) = original.part_designs.get(key) {
+                        p.part_designs.insert(key.clone(), draft.clone());
+                    }
+                }
                 p.model_settings = original.model_settings.clone();
                 p.scale = original.scale;
                 p.shortcuts = original.shortcuts.clone();

@@ -9,7 +9,9 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod design;
 mod spatial;
+pub(crate) use design::{Design, InputMap};
 pub(crate) use spatial::SpatialZone;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]

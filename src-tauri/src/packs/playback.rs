@@ -14,6 +14,8 @@ use std::path::Path;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
+    #[serde(skip)]
+    authored_surface: bool,
     pub(super) resolved_action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     requested_action: Option<String>,
@@ -35,6 +37,17 @@ pub struct Plan {
     pub(super) poster_available: bool,
     pub(super) idle_still_id: Option<u16>,
     pub(super) candidates: Vec<Candidate>,
+}
+impl Plan {
+    pub(in crate::packs) fn use_design(&mut self, local: &super::interactions::Design) {
+        // All marked drawings are in the immutable author pack. A fallback
+        // or re-bound slot cannot safely reuse those pixel coordinates.
+        if self.authored_surface {
+            if let Some(zones) = &local.hotspots {
+                self.hotspots = zones.clone();
+            }
+        }
+    }
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,6 +171,7 @@ impl Info {
             .map(|&id| Candidate::new(id, &self.assets[&id]))
             .collect();
         Ok(Plan {
+            authored_surface: name == requested,
             resolved_action: name.into(),
             requested_action: None,
             catalog_revision: None,

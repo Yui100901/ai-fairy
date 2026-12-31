@@ -285,12 +285,19 @@ pub async fn export_pack(
     library_id: Option<String>,
     modules: Option<PublicModules>,
     schema_version: Option<u8>,
+    part_design: Option<interactions::Design>,
 ) -> Result<Option<String>, String> {
     main_only(window.label())?;
     window
         .state::<Packs>()
         .installed(&pack_id)?
         .ensure_version(schema_version)?;
+    if let Some(local) = &part_design {
+        if local.pack_id != pack_id {
+            return Err("部位互动属于另一套形象".into());
+        }
+        window.state::<Packs>().check_design(local)?;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let Some(folder) = window
             .dialog()
@@ -305,7 +312,13 @@ pub async fn export_pack(
         let library_id = library_id.or_else(|| window.state::<Profiles>().default_book(&pack_id));
         window
             .state::<Packs>()
-            .export_modules(&pack_id, &path, library_id.as_deref(), modules)
+            .export_with_design(
+                &pack_id,
+                &path,
+                library_id.as_deref(),
+                modules,
+                part_design.as_ref(),
+            )
             .map(Some)
     })
     .await
@@ -375,33 +388,42 @@ pub async fn resolve_pack_action(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let packs = window.state::<Packs>();
-        if !main && source_id.as_deref().is_none_or(|s| s == "builtin") {
-            if let (Some(pet), Some(pose)) = (owner.as_ref(), local_pose.as_deref()) {
-                if let Some(plan) = packs.desktop_pose(&pack_id, pet.as_str(), &action, pose)? {
-                    return Ok(plan);
-                }
-                if matches!(action.as_str(), "idle" | "touched") {
-                    // Preserve the wearer's core mapping, including explicit clears.
-                    return packs.atomic_plan(
-                        &pack_id,
-                        &format!("core:{action}"),
-                        false,
-                        Some(pet.as_str()),
-                        Some("builtin"),
-                    );
+        let mut plan = (|| {
+            if !main && source_id.as_deref().is_none_or(|s| s == "builtin") {
+                if let (Some(pet), Some(pose)) = (owner.as_ref(), local_pose.as_deref()) {
+                    if let Some(plan) = packs.desktop_pose(&pack_id, pet.as_str(), &action, pose)? {
+                        return Ok(plan);
+                    }
+                    if matches!(action.as_str(), "idle" | "touched") {
+                        // Preserve the wearer's core mapping, including explicit clears.
+                        return packs.atomic_plan(
+                            &pack_id,
+                            &format!("core:{action}"),
+                            false,
+                            Some(pet.as_str()),
+                            Some("builtin"),
+                        );
+                    }
                 }
             }
+            if action.contains(':') {
+                return packs.atomic_plan(
+                    &pack_id,
+                    &action,
+                    main,
+                    owner.as_ref().map(crate::core::PetId::as_str),
+                    source_id.as_deref(),
+                );
+            }
+            packs.plan(&pack_id, &action, main)
+        })()?;
+        if !main {
+            let profiles = window.state::<Profiles>();
+            if let Some(d) = profiles.current_design(owner.ok_or(BROKEN)?, &pack_id, None)? {
+                plan.use_design(&d);
+            }
         }
-        if action.contains(':') {
-            return packs.atomic_plan(
-                &pack_id,
-                &action,
-                main,
-                owner.as_ref().map(crate::core::PetId::as_str),
-                source_id.as_deref(),
-            );
-        }
-        packs.plan(&pack_id, &action, main)
+        Ok(plan)
     })
     .await
     .map_err(|_| BROKEN)?

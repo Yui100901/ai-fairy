@@ -20,8 +20,10 @@ use studio::{Dialogue, Grant, Studio};
 #[cfg(test)]
 mod tests;
 
+use crate::packs::interactions::{Design as PartDesign, InputMap};
 use groups::{Group, GroupEdit};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::{path::PathBuf, sync::Mutex};
 use storage::Store;
 pub(crate) const READBACK_ERROR: &str = "精灵配置回读不一致，已保留原配置";
@@ -144,6 +146,8 @@ enum NetworkStrip {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Profile {
     id: PetId,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    part_designs: BTreeMap<String, PartDesign>,
     enabled: bool,
     aliases: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +193,8 @@ struct Profile {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfilePatch {
+    #[serde(default, rename = "partDesign", deserialize_with = "requested")]
+    part_design: Option<Option<PartDesign>>,
     name: Option<String>,
     aliases: Option<Vec<String>>,
     #[serde(default, deserialize_with = "requested")]
@@ -226,6 +232,7 @@ impl Profile {
         Self {
             id,
             enabled: id != PetId::Dsh,
+            part_designs: BTreeMap::new(),
             aliases: Vec::new(),
             behavior: None,
             name: match id {
@@ -269,6 +276,13 @@ impl Profile {
             s == s.trim() && s.chars().count() <= limit && !s.chars().any(char::is_control)
         }
         validate_look(self.pack_id.as_deref(), self.model_settings.as_ref())?;
+        if self.part_designs.len() > 16
+            || self.part_designs.iter().any(|(key, design)| {
+                !valid_pack(key) || *key != design.pack_id || !design.bounded()
+            })
+        {
+            return Err("本只最多保存 16 套部位标定，请先恢复不再使用的形象或检查标定内容".into());
+        }
         if let Some(look) = &self.previous_look {
             validate_look(look.pack_id.as_deref(), look.model_settings.as_ref())?;
         }
@@ -350,6 +364,20 @@ impl Profile {
     }
 
     fn apply(&mut self, patch: ProfilePatch) -> Result<(), String> {
+        if let Some(change) = patch.part_design {
+            if patch.pack_id.is_some() || patch.appearance.is_some() {
+                return Err("请先保存换装，再编辑部位".into());
+            }
+            let key = self.pack_id.as_deref().ok_or("请选择已安装的形象")?;
+            if let Some(design) = change {
+                if design.pack_id != key {
+                    return Err("形象已更换，请重新打开部位互动".into());
+                }
+                self.part_designs.insert(key.into(), design);
+            } else {
+                self.part_designs.remove(key);
+            }
+        }
         if patch.dsh_enabled.is_some() || patch.dsh_balance.is_some() {
             if let Some(value) = patch.dsh_enabled {
                 if value != self.dsh_enabled {
@@ -519,6 +547,8 @@ pub enum Recovery {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Visual {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interaction_map: Option<InputMap>,
     network_strip: NetworkStrip,
     id: PetId,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -778,6 +808,7 @@ impl Profiles {
             return Err("精灵已停用".into());
         }
         Ok(Visual {
+            interaction_map: None,
             network_strip: profile.network_strip,
             id,
             group: store.snapshot.groups[&id].clone(),
@@ -817,7 +848,15 @@ pub fn get_pet_visual(
     window: WebviewWindow,
     profiles: State<'_, Profiles>,
 ) -> Result<Visual, String> {
-    profiles.visual(crate::desktop::pet_id(&window)?)
+    let owner = crate::desktop::pet_id(&window)?;
+    let mut view = profiles.visual(owner)?;
+    if let Some(id) = &view.pack_id {
+        let design = profiles.current_design(owner, id, Some(view.revision))?;
+        view.interaction_map = window
+            .state::<crate::packs::Packs>()
+            .input_map(id, design.as_ref());
+    }
+    Ok(view)
 }
 
 #[tauri::command]
@@ -858,6 +897,9 @@ pub async fn update_profile(
     let _gate = desktop_gate.lock().await;
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     let selection = patch.pack_id.clone().flatten();
+    if let Some(Some(design)) = &patch.part_design {
+        packs.check_design(design)?;
+    }
     if let Some(key) = &selection {
         if !valid_pack(key) || !packs.contains(key) {
             return Err("角色包不存在，请重新选择".into());
