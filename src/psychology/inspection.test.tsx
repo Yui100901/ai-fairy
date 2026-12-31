@@ -25,9 +25,13 @@ type Message = { type: string; eventId?: string; at?: number; expires?: number; 
 class Bus {
   static channels = new Set<Bus>()
   static lines: Message[] = []
+  static senderLead = 0
   constructor(readonly name: string) { Bus.channels.add(this) }
   onmessage?: (e: MessageEvent) => void
   postMessage(data: Message) {
+    if (data.type === 'gesture' && data.at !== undefined && data.expires !== undefined && Bus.senderLead) {
+      data = { ...data, at: data.at + Bus.senderLead, expires: data.expires + Bus.senderLead }
+    }
     if (this.name.startsWith('ai-fairy:lines:')) Bus.lines.push(data)
     for (const other of Bus.channels) if (other !== this && other.name === this.name)
       other.onmessage?.(new MessageEvent('message', { data }))
@@ -35,7 +39,11 @@ class Bus {
   close() { Bus.channels.delete(this) }
 }
 
+const trace: { serial: number; result: string; offsetMs?: number }[] = []
+const record = (event: Event) => { trace.push((event as CustomEvent).detail) }
+
 beforeEach(() => {
+  window.addEventListener('ai-fairy:touch-check', record)
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true },
     close(this: HTMLDialogElement) { this.open = false },
@@ -45,11 +53,14 @@ beforeEach(() => {
   vi.setSystemTime(1_800_000_000_000)
 })
 afterEach(() => {
+  window.removeEventListener('ai-fairy:touch-check', record)
+  trace.length = 0
   cleanup()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
   Bus.lines = []
+  Bus.senderLead = 0
   expect(Bus.channels.size).toBe(0)
 })
 
@@ -156,7 +167,9 @@ it.each(['closed', 'profile', 'studio', 'profile frozen', 'studio frozen'])(
     const emitted = Bus.lines.filter(e => e.type === 'gesture')
     expect(emitted).toHaveLength(1)
     expect(emitted[0]).toMatchObject({ at: Date.now(), expires: Date.now() + 3000 })
-    const eventId = emitted[0]!.eventId
+    const eventId = emitted[0]!.eventId!
+    const serial = Number.parseInt(eventId.replaceAll('-', '').slice(0, 12), 16)
+    expect(trace.map(t => t.result)).toEqual(['sent', 'received', 'shown'])
     expect(facts).toMatchObject([{ id: a.id, revision: 7, eventId, kind: 'pet.head' }])
     expect(receipts).toHaveLength(0)
     await paint()
@@ -174,6 +187,8 @@ it.each(['closed', 'profile', 'studio', 'profile frozen', 'studio frozen'])(
     }
     await advance(3500)
     expect(facts).toHaveLength(1)
+    expect(trace.map(t => t.result)).toEqual(['sent', 'received', 'shown', 'painted'])
+    expect(trace.every(t => t.serial === serial)).toBe(true)
     expect(JSON.stringify(facts)).not.toContain('未保存草稿')
     expect(vi.mocked(invoke).mock.calls.some(([name]) => name === 'save_psychology')).toBe(false)
     expect(receipts).toMatchObject([{ decisionId: eventId, stage: 'playing' }, { decisionId: eventId, stage: 'completed' }])
@@ -235,4 +250,27 @@ it('admits the window body path but no landing while observing', async () => {
   expect(facts).toMatchObject([{
     id: a.id, revision: 7, eventId: interaction?.eventId, kind: 'pet.interaction', detail: { stage: 'body' },
   }])
+})
+
+it('keeps the local touch clock limit in effect while the live inspector is frozen', async () => {
+  const { open, tap, paint, facts, receipts } = await setup()
+  await open('profile')
+  click('冻结视图')
+  Bus.senderLead = 17
+  expect((await tap()).cue).toBeUndefined()
+  expect(facts).toHaveLength(0)
+  await advance(1600)
+  expect(trace.map(t => [t.result, t.offsetMs])).toEqual([['sent', undefined], ['future', 17]])
+  Bus.senderLead = 16
+  const cue = (await tap()).cue
+  expect(cue?.action).toBe('touched')
+  expect(facts).toHaveLength(1)
+  await paint()
+  expect(screen.getByText(/状态 0 · 取样/)).toBeTruthy()
+  click('继续更新')
+  await advance()
+  expect(screen.getByText(/状态 1 · 取样/)).toBeTruthy()
+  await advance(3500)
+  expect(facts).toHaveLength(1)
+  expect(receipts).toMatchObject([{ stage: 'playing' }, { stage: 'completed' }])
 })
