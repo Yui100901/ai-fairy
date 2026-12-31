@@ -561,7 +561,7 @@ const terrain = { ...mine, prefs: { ...standard, perch: true } }
 it.each(['top', 'bottom'])('requires both painted hands on the %s edge, retains during the menu and lets go if lost', async edge => {
   const support = { edge, pose: 'stand', anchor: 1 }
   const answer = vi.fn().mockReturnValue({ ...empty, support })
-  const hook = await mount(() => terrain, answer)
+  const hook = await mount(() => terrain, answer, { ...grip, interaction: undefined })
   act(() => hook.result.current.choosePerch('hang'))
   expect(hook.result.current.tryingHang).toBe(true)
   await nextPoll()
@@ -596,7 +596,7 @@ it.each(['top', 'bottom'])('requires both painted hands on the %s edge, retains 
 it('ends the trial on missing contacts, a blocked placement, a drag or a new profile', async () => {
   const support = { edge: 'top', pose: 'stand', anchor: 1 }
   const answer = vi.fn().mockReturnValue({ ...empty, support })
-  const hook = await mount(() => terrain, answer)
+  const hook = await mount(() => terrain, answer, { ...grip, interaction: undefined })
   act(() => hook.result.current.choosePerch('hang'))
   setFrame(hook.canvas, { ...grip, interaction: { ...grip.interaction!, selected: 'core:idle' } })
   await act(async () => { await vi.advanceTimersByTimeAsync(2300) })

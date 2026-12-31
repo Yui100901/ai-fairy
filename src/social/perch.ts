@@ -78,13 +78,23 @@ export function ledgePoint(frame: RenderFrame, bounds: RenderFrame['rect'], id: 
   if (x !== undefined && y !== undefined && x >= 0 && x <= 1 && y >= 0 && y <= 1) return [x, y]
 }
 
-export function hangHands(frame: RenderFrame | undefined, size: number, bounds?: RenderFrame['rect']): Hands | undefined {
+export function hangHands(frame: RenderFrame | undefined, size: number, bounds?: RenderFrame['rect'],
+  support?: { body: number[]; top: number; anchor?: number }): Hands | undefined {
   if (!frame || frame.placeholder || frame.interaction?.request !== hang || frame.interaction.selected !== hang) return
   try {
     const pixels = bounds ?? contentBounds(frame)
     if (!pixels) return
     const a = ledgePoint(frame, pixels, 'left-hand'), b = ledgePoint(frame, pixels, 'right-hand')
-    if (a && b && (a[1] + b[1]) < 2 && Math.abs(a[0] - b[0]) * pixels.width * size >= 1 &&
-      Math.abs(a[1] - b[1]) * pixels.height * size <= 2) return [a, b]
+    if (!a || !b || a[1] + b[1] >= 2 || Math.abs(a[0] - b[0]) * pixels.width * size < 1 ||
+      Math.abs(a[1] - b[1]) * pixels.height * size > 2) return
+    if (support) {
+      // The host keeps the resting body stable. A larger hanging picture
+      // might need more transparent padding than it has to reach that line.
+      const ratio = (a[1] + b[1]) / 2
+      const line = support.body[1]! - support.top + support.body[3]! * (support.anchor ?? ratio)
+      const above = pixels.height * size * ratio, below = pixels.height * size - above
+      if (line < above - .5 || size - line < below - .5) return
+    }
+    return [a, b]
   } catch { /* An unloaded model or an unreadable mask cannot prove a grip. */ }
 }

@@ -56,6 +56,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   const current = () => ctx.current() && !abort.signal.aborted
   const clock = modelClock((edge, delta, physics) => {
     if (!current() || !scene) return
+    let returnedToIdle = false
     if (take) {
       const now = performance.now()
       origin ??= now
@@ -66,7 +67,8 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       const range = take.clip && modelRange(model, take.clip)
       ended = !time && !settings.modelSample && !!range && take.clip?.cut.mode !== 'loop'
         && sample.elapsedMs >= range.end - range.start
-      if (ended && take.clip?.cut.mode === 'once') scene.update('idle', settings.modelSettings, true)
+      returnedToIdle = ended && take.clip?.cut.mode === 'once'
+      if (returnedToIdle) scene.update('idle', settings.modelSettings, true)
       else scene.seek?.(sample)
       if (ended) resourceSnapshot(canvas, { ...scene.stats(), clocks: 0, animations: 0 })
     }
@@ -81,7 +83,12 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       output.drawImage(frame, 0, 0, edge, edge)
       published = modelFrame(canvas, output, plan.regions)
       if (take && plan.requestedAction?.startsWith('interaction:')) {
-        published.frame.interaction = {
+        // A completed one-shot now draws idle. Retire the old joints even
+        // when the same bones are still projectable in the neutral pose.
+        if (returnedToIdle) published.frame.fallback = '待机'
+        published.frame.interaction = returnedToIdle ? {
+          request: plan.requestedAction, selected: 'core:idle', media: '三维静态姿态', reason: '动作播放完毕',
+        } : {
           request: plan.requestedAction, selected: take.action, markers: take.clip?.cut.markers,
           media: take.clip && !settings.reduced ? '三维动画' : '三维静态姿态', reason: take.reason,
         }
@@ -89,7 +96,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       const active = published
       active.frame.project = name => current() && active === published ? scene?.project?.(name) : undefined
       return published.frame
-    }, refreshMask)
+    }, refreshMask || returnedToIdle)
     refreshMask = false
   }, () => fail('三维绘制失败，可重试或使用轻量显示。'), () => !ended)
 

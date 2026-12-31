@@ -355,3 +355,44 @@ it('switches a live model to its pet-specific wave and retires that take before 
   expect(wave.dispose).toHaveBeenCalledOnce()
   expect(restored.update).toHaveBeenCalledWith('idle', undefined, false)
 })
+
+it.each(['once', 'hold'] as const)('publishes the actual final 3D pose and hand contacts for a short %s clip', async mode => {
+  const action = 'interaction:ledge-hang'
+  const markers = [
+    { id: 'left-hand', bone: 'leftHand', atMs: 0 },
+    { id: 'right-hand', bone: 'rightHand', atMs: 1 },
+  ]
+  const actor = { ...scene(true), seek: vi.fn(), project: (key: string) =>
+    ({ x: key === 'bone:leftHand' ? .2 : .8, y: .25 }) }
+  openScene.mockResolvedValue(actor)
+  const host = invoke.getMockImplementation()!
+  invoke.mockImplementation((cmd, args) => cmd !== 'resolve_pack_action' ? host(cmd, args) : {
+    ...base, requestedAction: action, resolvedAction: action, preferred: '3d',
+    model: { ...model, type: 'vrm', animations: [{ duration: 1, name: 'hang' }] },
+    modelBinding: { packId: 'p', revision: 'hang-1', slots: [{ action, clips: [
+      { index: 0, weight: 1, cut: { mode, markers, outMs: 70 } },
+    ] }] },
+  })
+  const view = render(<Fairy {...input} purpose="desktop" action={action} sourceId="builtin" />)
+  const canvas = view.container.querySelector('canvas')!
+  const ready = vi.fn()
+  canvas.addEventListener('fairy-frame-ready', ready)
+  await run()
+  expect(getFrame(canvas)?.interaction).toMatchObject({ selected: action, markers, media: '三维动画' })
+  expect(ready).toHaveBeenCalledOnce()
+  await run(120)
+  const final = getFrame(canvas)!
+  if (mode === 'once') {
+    expect(actor.update).toHaveBeenLastCalledWith('idle', undefined, true)
+    expect(final.interaction).toEqual({ request: action, selected: 'core:idle', media: '三维静态姿态', reason: '动作播放完毕' })
+    expect(final.fallback).toBe('待机')
+    // A 70 ms action completes inside the ordinary 250 ms status throttle.
+    expect(ready).toHaveBeenCalledTimes(2)
+  } else {
+    expect(final.interaction).toMatchObject({ selected: action, markers })
+    expect(final.fallback).toBeUndefined()
+  }
+  await run(500)
+  expect(getFrame(canvas)).toBe(final)
+  expect(reads()).toHaveLength(1)
+})

@@ -231,7 +231,7 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
             started = performance.now()
             command = { perchAction: 'stop' }
           } else {
-            const hands = hangHands(frame, size)
+            const hands = body && hangHands(frame, size, undefined, { body, top })
             if (hands && !previous?.walking) {
               command = { perchAction: 'hang', hangHands: hands }
               pending.current = undefined
@@ -245,7 +245,8 @@ export function useLife({ enabled, root, visual, busy, holdPerch, flying, hidden
             }
           }
         } else if (!busy) pending.current = undefined
-        if (supported && supported.pose === 'hang' && !busy && !command && !hangHands(frame, size)) {
+        if (supported && supported.pose === 'hang' && !busy && !command && body &&
+          !hangHands(frame, size, undefined, { body, top, anchor: supported.anchor })) {
           missingGrip ??= performance.now()
           if (performance.now() - missingGrip >= 350) command = { perchAction: 'leave' }
         } else missingGrip = undefined

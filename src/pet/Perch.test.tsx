@@ -109,6 +109,10 @@ it('uses both hands from the actual silhouette, rejecting ambiguous, missing or 
   const frame = { ...sample(2), interaction: { request: hang, selected: hang, media: '静态图', markers: [left, right] } }
   expect(hangHands(frame, 200)).toEqual([[.2, .25], [.8, .25]])
   expect(alignContact(frame, .25, 200, false, hang)).toBe(-10)
+  const full = { ...frame, mask: () => ({ width: 10, height: 10, data: new Uint8ClampedArray(400).fill(255) }) }
+  expect(hangHands(full, 100, undefined, { body: [0, 30, 100, 40], top: 0 })).toBeUndefined()
+  expect(hangHands(full, 100, undefined, { body: [0, 0, 100, 100], top: 0 })).toBeDefined()
+  expect(hangHands(full, 100, undefined, { body: [0, 0, 100, 100], top: 0, anchor: .1 })).toBeUndefined()
   for (const markers of [[left], [left, right, left], [left, { ...right, x: .2 }], [left, { ...right, y: .5 }]]) {
     expect(hangHands({ ...frame, interaction: { ...frame.interaction, markers } }, 200)).toBeUndefined()
   }
