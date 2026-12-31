@@ -1,34 +1,26 @@
 //! Opt-in work status. Accept empty markers in a private per-subscription
 //! directory. Never open a marker, an agent log, or a workspace.
 use crate::core::Profiles;
-use ai_fairy::session::{Runtime, Target};
-use serde::Serialize;
-use std::{collections::HashMap, fs, path::Path, sync::Mutex};
+pub(crate) use ai_fairy::session::work::Signal;
+use ai_fairy::session::{
+    work::{Kind, Observed, Stages},
+    Runtime, Sessions, Target,
+};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use tauri::{Manager, State, WebviewWindow};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-enum Kind {
-    Begin,
-    Thinking,
-    Busy,
-    Testing,
-    Compacting,
-    Workspace,
-    Assisting,
-    Waiting,
-    Done,
-    Failed,
-    End,
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-pub(crate) struct Signal {
-    task: u16,
-    at: u64,
-    kind: Kind,
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 fn parse(name: &str, runtime: Runtime) -> Option<Signal> {
@@ -72,6 +64,7 @@ fn parse(name: &str, runtime: Runtime) -> Option<Signal> {
 }
 
 struct Inbox {
+    stages: Mutex<Stages>,
     target: Target,
     dir: tempfile::TempDir,
     active: Option<fs::File>,
@@ -98,6 +91,7 @@ impl Inbox {
         Ok((
             code,
             Self {
+                stages: Mutex::new(Stages::new(now())),
                 target,
                 dir,
                 active: Some(active),
@@ -206,7 +200,7 @@ impl SoloWork {
 }
 
 #[derive(Default)]
-pub(crate) struct Work(Mutex<HashMap<String, Inbox>>);
+pub(crate) struct Work(Mutex<HashMap<String, Arc<Inbox>>>);
 
 impl Work {
     pub(crate) fn shutdown(&self) {
@@ -249,7 +243,7 @@ pub(crate) fn open_work(
         return Err("busy");
     }
     let (code, inbox) = Inbox::new(target)?;
-    links.insert(code.clone(), inbox);
+    links.insert(code.clone(), Arc::new(inbox));
     Ok(code)
 }
 
@@ -258,15 +252,70 @@ pub(crate) fn poll_work(
     window: WebviewWindow,
     work: State<'_, Work>,
     code: String,
-) -> Result<Vec<Signal>> {
+) -> Result<Vec<Observed>> {
     main_only(&window)?;
-    let mut links = work.0.lock().map_err(|_| "closed")?;
-    let inbox = links.get(&code).ok_or("closed")?;
-    if !window.state::<Profiles>().matches_target(&inbox.target) {
-        links.remove(&code);
+    let inbox = work
+        .0
+        .lock()
+        .map_err(|_| "closed")?
+        .get(&code)
+        .cloned()
+        .ok_or("closed")?;
+    let profiles = window.state::<Profiles>();
+    if !profiles.matches_target(&inbox.target) {
+        work.0.lock().map_err(|_| "closed")?.remove(&code);
         return Err("stale");
     }
-    inbox.take()
+    let batch = inbox.take()?;
+    if !profiles.matches_target(&inbox.target)
+        || !work
+            .0
+            .lock()
+            .map_err(|_| "closed")?
+            .get(&code)
+            .is_some_and(|current| Arc::ptr_eq(current, &inbox))
+    {
+        return Err("stale");
+    }
+    let mut stages = inbox.stages.lock().map_err(|_| "closed")?;
+    Ok(stages.observe(batch, now()))
+}
+
+/// Validate main-window observations against a native poll or session lease
+/// and replace the transport proof before it reaches the psychology engine.
+pub(crate) fn claim_phase(
+    window: &WebviewWindow,
+    id: &str,
+    kind: &str,
+    proof: &str,
+) -> std::result::Result<(String, bool), String> {
+    main_only(window)?;
+    let profiles = window.state::<Profiles>();
+    let sessions = window.state::<Sessions>();
+    if kind.starts_with("chat.") {
+        if let Some((target, event_id)) = sessions.claim_chat_phase(id, kind, proof) {
+            if profiles.matches_chat_target(&target) {
+                return Ok((event_id, false));
+            }
+        }
+    } else if kind.starts_with("work.") {
+        let service = window.state::<Work>();
+        let links = service.0.lock().map_err(|_| "closed")?;
+        for inbox in links.values().filter(|i| i.target.pet_id == id) {
+            let Some(pose) = inbox
+                .stages
+                .lock()
+                .map_err(|_| "closed")?
+                .claim(kind, proof, now())
+            else {
+                continue;
+            };
+            if profiles.matches_target(&inbox.target) {
+                return Ok((proof.into(), pose && !sessions.busy(id)));
+            }
+        }
+    }
+    Err("工作或聊天阶段已失效".into())
 }
 
 #[tauri::command]

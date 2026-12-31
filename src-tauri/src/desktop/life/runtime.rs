@@ -48,6 +48,8 @@ pub(crate) struct Reply {
     now: u64,
     cue: Option<Cue>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    watch: Option<super::single::Watch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     goodnight: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quota: Option<&'static str>,
@@ -488,6 +490,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         return Ok(Reply {
             now: 0,
             cue: None,
+            watch: None,
             goodnight: None,
             quota: None,
             wall: motion::wall::sample(&window, sample.wall, |_| false, true).1,
@@ -812,8 +815,18 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     // The native work above can include route and storage checks. Stamp the
     // reply at dispatch so a late window can seek past that time as well.
     let dispatch = s.origin.elapsed().as_millis() as u64;
+    let mut watch = None;
     if let (Some(active), Some(frame)) = (cue.as_ref(), sample.first_frame) {
-        s.timings.observe(dispatch, active, frame);
+        if s.timings.observe(dispatch, active, frame)
+            && active.action == Action::Watch
+            && active.role == 1
+            && prefs.affection
+            && !muted
+            && !reduce
+            && !member.busy
+        {
+            watch = s.single.watch(id, active.interaction, dispatch);
+        }
     }
     let goodnight = s.night.show(id, dispatch);
     let beat =
@@ -828,6 +841,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         };
     Ok(Reply {
         now: dispatch,
+        watch,
         goodnight,
         quota,
         wall,
@@ -869,7 +883,8 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
         let p = c.prefs(id);
         let now = s.origin.elapsed().as_millis() as u64;
         let m = s.samples.get(id).ok_or("精灵尚未就绪")?;
-        if p.fixed
+        if !p.move_allowed
+            || p.fixed
             || p.paused
             || c.reduced
             || m.reduced
@@ -900,6 +915,14 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
             25_000
         };
         let travel = Travel::single(m, kind);
+        let key = if matches!(reason, Evade::Flee) {
+            "flee"
+        } else {
+            "escape"
+        };
+        if s.openings.contains_key(id) && !s.single.claim_move(id, key, now) {
+            return Err("此移动机会已过期".into());
+        }
         s.evaded.insert(id.into(), now + cooldown);
         travel
     };

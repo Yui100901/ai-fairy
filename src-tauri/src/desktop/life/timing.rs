@@ -44,7 +44,7 @@ pub(super) struct Summary {
 impl Timings {
     // The caller resolves a fresh active cue from the registered window.
     // The participant may never choose a slot or acknowledge its partner.
-    pub(super) fn observe(&mut self, now: u64, cue: &Cue, sample: FirstFrame) {
+    pub(super) fn observe(&mut self, now: u64, cue: &Cue, sample: FirstFrame) -> bool {
         let key = (sample.interaction, sample.segment, sample.start);
         if cue.interaction != sample.interaction
             || cue.segment != sample.segment
@@ -54,7 +54,7 @@ impl Timings {
             || sample.at < sample.start
             || sample.at - sample.start >= cue.duration
         {
-            return;
+            return false;
         }
         if self.0.back().is_none_or(|entry| entry.key != key) {
             if self.0.len() == LIMIT {
@@ -66,8 +66,13 @@ impl Timings {
             });
         }
         if let Some(entry) = self.0.back_mut() {
-            entry.frames[usize::from(cue.role)].get_or_insert(sample.at);
+            let slot = &mut entry.frames[usize::from(cue.role)];
+            if slot.is_none() {
+                *slot = Some(sample.at);
+                return true;
+            }
         }
+        false
     }
 
     pub(super) fn summary(&self) -> Summary {
