@@ -30,6 +30,7 @@ export function paintFrame(canvas: HTMLCanvasElement, edge: number, bitmap: Imag
 
 export interface VisualInput {
   instanceId?: PetId
+  ownerRevision?: number
   sourceId?: string
   localPose?: string
   onPoseEnd?: () => void
@@ -120,7 +121,7 @@ export interface Registry {
 }
 
 interface Events {
-  invalidate(): void
+  invalidate(holdPixels?: boolean): void
   ready?(frame: RenderFrame): void
   frame(frame: RenderFrame, force: boolean): void
   notice?(message: string): void
@@ -140,7 +141,7 @@ function playbackSettings({ packId, purpose, modelSettings }: VisualInput) {
 export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, events: Events) {
   let input: VisualInput | undefined
   let view: Viewport | undefined
-  let active: { abort: AbortController; player?: Player; audition: boolean } | undefined
+  let active: { abort: AbortController; player?: Player; audition: boolean; kind: keyof Registry; ready: boolean } | undefined
   let selection: Selection = { history: new Map() }
   let visible = true
   let paused = false
@@ -150,13 +151,13 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
   const lifting = createLiftRenderer(canvas, frame => events.frame(frame, false))
   const lift = () => input?.purpose === 'desktop' && !view?.reduced ? input.lift : undefined
 
-  function stop(keepRound = false) {
+  function stop(keepRound = false, holdPixels = false) {
     lifting.invalidate(keepRound)
     const previous = active
     active = undefined
     previous?.abort.abort()
     previous?.player?.dispose()
-    events.invalidate()
+    events.invalidate(holdPixels)
   }
 
   // Ordinary playback notices (including fallback video) can change many
@@ -190,8 +191,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     const audition = kind === 'pack' && purpose === 'wardrobe' && !!adapter.capabilities.audition
     const abort = new AbortController()
     const current = () => !abort.signal.aborted
-    active = { abort, audition }
-    let ready = false
+    const generation = { abort, audition, kind, ready: false }
+    active = generation
     const fail = (reason: string) => { if (current()) recover(reason) }
     try {
       const player = adapter.start({
@@ -209,7 +210,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           && input?.pose === 'idle' ? input.gaze : undefined,
         invalidate() {
           if (!current()) return
-          ready = false
+          generation.ready = false
           events.invalidate()
         },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
@@ -229,8 +230,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
             if (kind === 'builtin' && action?.startsWith('interaction:')) {
               frame.interaction = { request: action, selected: pose, media: '内置形象', reason: '没有可显示的角色素材' }
             }
-            const first = !ready
-            ready = true
+            const first = !generation.ready
+            generation.ready = true
             if (first) events.ready?.(frame)
             if (current()) events.frame(frame, first || force)
           } catch { fail('无法绘制形象。') }
@@ -245,8 +246,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     } catch { fail('无法启动形象。') }
   }
 
-  function refresh(keepRound = false) {
-    stop(keepRound)
+  function refresh(keepRound = false, holdPixels = false) {
+    stop(keepRound, holdPixels)
     if (input && visible && !paused && !disposed) {
       events.notice?.('')
       start(input.packId ? 'pack' : 'builtin')
@@ -261,8 +262,12 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const desktop = (purpose: VisualInput['purpose']) => purpose === 'desktop' || purpose === 'group'
       const shared = registry[next.packId ? 'pack' : 'builtin']?.capabilities.share
       const sameOwner = input && desktop(input.purpose) && desktop(next.purpose)
+      // Profile edits (including a new copy) need not restart a compatible
+      // live player. They do revoke any outstanding load or pixel handoff.
+      const ownerChanged = input?.ownerRevision !== next.ownerRevision
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
+        || (ownerChanged && !active?.ready)
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
       const newRound = input?.round !== next.round || input?.demoRoll !== next.demoRoll || input?.sourceId !== next.sourceId
         || input?.localPose !== next.localPose
@@ -285,6 +290,15 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const canUpdate = !resourceChanged && !retryModel && !newRound && !(atomicChange && actionChanged) && input?.candidate === next.candidate && input?.plan === next.plan
         && input?.track === next.track && input?.modelSettings?.mode === next.modelSettings?.mode && (!presentationChanged || shared)
       const gazeChanged = next.gaze?.x !== input?.gaze?.x || next.gaze?.y !== input?.gaze?.y
+      // Only an ordinary action handoff within the same desktop owner and
+      // authorization may keep pixels. Never retain a preview or fallback
+      // across a resource, source, quality, viewport or presentation change.
+      const handoff = !!(input && next.instanceId && next.packId && sameOwner && active?.kind === 'pack'
+        && !resourceChanged && !ownerChanged && !presentationChanged && (actionChanged || input.pose !== next.pose)
+        && input.appearance === next.appearance && (input.sourceId ?? 'builtin') === (next.sourceId ?? 'builtin')
+        && input.modelSettings === next.modelSettings && input.modelSample === next.modelSample
+        && input.candidate === next.candidate && input.plan === next.plan && input.track === next.track
+        && view?.size === viewport.size && view.dpr === viewport.dpr && view.reduced === viewport.reduced)
       input = next
       view = viewport
       // Pointer updates cannot change the action, reset a clock or reload a pack.
@@ -303,7 +317,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           history: resourceChanged || next.demoRoll !== undefined ? new Map() : selection.history,
           modelFailure: selection.modelFailure }
       }
-      refresh(!resourceChanged && !modeChanged && !!lift())
+      refresh(!resourceChanged && !modeChanged && !!lift(), handoff)
     },
     visible(value: boolean) {
       if (disposed || visible === value) return
