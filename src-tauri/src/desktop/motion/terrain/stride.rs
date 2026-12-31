@@ -52,7 +52,7 @@ impl Stride {
         safe: impl Fn(f64) -> bool,
     ) -> Option<(f64, Gait)> {
         let back = (x - left).floor();
-        let ahead = (right - x - width).floor();
+        let ahead = (right - (x + width)).floor();
         if ![back, ahead, scale, width].into_iter().all(f64::is_finite)
             || back < 0.
             || ahead < 0.

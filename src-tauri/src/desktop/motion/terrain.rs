@@ -118,6 +118,12 @@ impl Ledge {
         }
     }
 
+    // Ties must always land on the same side of the line, including on
+    // negative monitors. Rounding +/-0.5 away from zero would oscillate.
+    fn vertical(self, body: Rect, contact: f64) -> f64 {
+        (self.height() - (body.y + body.h * contact) + 0.5).floor()
+    }
+
     fn supports(self, all: &[Surface], foot: Rect, work: Rect) -> bool {
         self.supports_at(all, foot, work, 1.)
     }
@@ -236,6 +242,15 @@ fn spans_at(
     free
 }
 
+// Only the native window origin moves in whole pixels. Preserve the
+// fractional silhouette offset and round *inward* at both span endpoints.
+// A geometrically wide enough sliver may contain no legal native position.
+fn horizontal(body: Rect, x: f64, left: f64, right: f64) -> Option<f64> {
+    let min = (left - body.x).ceil();
+    let max = (right - (body.x + body.w)).floor();
+    (min <= max).then(|| (x - body.x).round().clamp(min, max))
+}
+
 // Enumerate only for a permitted throw. Cache the visible spans for the
 // entire trajectory instead of querying the desktop on every physics step.
 #[derive(Debug, Clone, Copy)]
@@ -299,8 +314,10 @@ impl Supports {
         let mut best = None;
         let mut nearest = f64::INFINITY;
         for &(ledge, l, h) in &self.visible {
-            let dx = b.x.clamp(l, (h - b.w).max(l)) - b.x;
-            let dy = ledge.height() - b.y - b.h;
+            let Some(dx) = horizontal(b, b.x, l, h) else {
+                continue;
+            };
+            let dy = ledge.vertical(b, 1.);
             let distance = dx.hypot(dy);
             if distance > radius || distance >= nearest || !safe((dx, dy)) {
                 continue;
@@ -336,7 +353,7 @@ impl Supports {
             // Sweep through the edge, including steps that skip over it.
             let fraction = ((y - from.1) / dy).clamp(0., 1.);
             let x = (from.0 + fraction * (to.0 - from.0)).round();
-            let offset = (x, y.round());
+            let offset = (x, ledge.vertical(self.body, 1.));
             let foot = self.body.at(offset);
             if foot.x >= l && foot.x + foot.w <= h {
                 return Some((
@@ -651,7 +668,7 @@ impl Session {
                 let fraction =
                     ((previous.foot.x - r.x) / (r.w - previous.foot.w).max(1.)).clamp(0., 1.);
                 let x = next.x + fraction * (next.w - body.w);
-                let dy = now.height() - body.y - body.h * previous.contact;
+                let dy = now.vertical(body, previous.contact);
                 let resized = r.w != next.w || r.h != next.h;
                 // Interrupting an in-place sit/stand transition (including
                 // standing up for a walk) must not require window-follow
@@ -660,7 +677,7 @@ impl Session {
                     && last == now
                     && self.manual
                     && !previous.walking()
-                    && previous.point.0.abs() <= 0.5;
+                    && previous.point.0 == 0.;
                 let limit = if local_correction {
                     previous.point.1.abs() + 1.
                 } else if resized {
@@ -670,14 +687,16 @@ impl Session {
                 };
                 let mut distance = f64::MAX;
                 for (l, h) in spans_at(all, i, last.edge, body, work, previous.contact) {
-                    let left = x.clamp(l, (h - body.w).max(l));
-                    let dx = left - body.x;
-                    let correction = (x - left).abs();
+                    let Some(dx) = horizontal(body, x, l, h) else {
+                        continue;
+                    };
+                    let correction = (x - body.x - dx).abs();
+                    let moved = dx != 0. || dy != 0.;
                     if (!resized && correction > 1.)
                         || dx.hypot(dy) > limit
-                        || (!prefs.follow && !local_correction && dx.hypot(dy) > 0.5)
+                        || (moved && !prefs.follow && !local_correction)
                         || correction >= distance
-                        || ((dx.abs() > 0.5 || dy.abs() > 0.5) && !safe((dx, dy), false, false))
+                        || (moved && !safe((dx, dy), false, false))
                     {
                         continue;
                     }
@@ -692,7 +711,7 @@ impl Session {
                 let mut offset = (dx, dy);
                 let mut perch = previous;
                 if let Some((pose, contact)) = self.intent(prefs, previous.contact) {
-                    let delta = (dx, ledge.height() - body.y - contact * body.h);
+                    let delta = (dx, ledge.vertical(body, contact));
                     self.blocked = !ledge.supports_at(all, body.at(delta), work, contact)
                         || !safe(delta, false, false);
                     if self.blocked {
@@ -705,7 +724,7 @@ impl Session {
                         offset = delta;
                     }
                 }
-                if offset.0.abs() > 0.5 || offset.1.abs() > 0.5 {
+                if offset != (0., 0.) {
                     self.turns = 0;
                     return self.attach(ledge, body, work, offset, Movement::Settle);
                 }
@@ -774,8 +793,10 @@ impl Session {
             {
                 continue;
             }
-            let dx = body.x.clamp(l, (h - body.w).max(l)) - body.x;
-            let dy = ledge.height() - body.y - body.h;
+            let Some(dx) = horizontal(body, body.x, l, h) else {
+                continue;
+            };
+            let dy = ledge.vertical(body, 1.);
             let distance = dx.hypot(dy) / scale;
             let climb = old.is_none();
             if (climb && (!prefs.climb || dy >= -24. * scale || dx.abs() > 36. * scale))
@@ -1201,7 +1222,7 @@ mod tests {
             ) else {
                 panic!()
             };
-            assert_eq!(m.point, (12. * scale, 3. * scale));
+            assert_eq!(m.point, (12. * scale, (3. * scale).round()));
             assert!(matches!(
                 s.choose(
                     &[window(1, -1050., 520., 800.)],
@@ -1614,6 +1635,116 @@ mod tests {
             assert!(status.blocked);
             assert_eq!(status.pose, Pose::Stand);
             assert_eq!(status.anchor, 1.);
+        }
+    }
+
+    #[test]
+    fn fractional_endpoints_keep_the_real_pixel_and_allow_a_step_inward() {
+        for origin in [-1200., 0.] {
+            let work = rect(origin, 0., 1200., 900.);
+            let a = window(1, origin + 100., 300., 320.);
+            for y in [300., 440.] {
+                for (end, sign, action) in [
+                    (origin + 100., 1., Command::Right),
+                    (origin + 340., -1., Command::Left),
+                ] {
+                    for (scale, gap) in [(1., 0.4), (1.5, 0.6), (1.5, 0.5)] {
+                        let body = rect(end - sign * gap, y - 80. - gap, 80., 80.);
+                        let (offset, hit) = Supports::new(&[a], body, work)
+                            .nearest(28. * scale, |_| true)
+                            .unwrap();
+                        assert_eq!(offset, (sign, gap.round()));
+                        assert_eq!(hit.foot, body.at(offset));
+                        assert!(hit.ledge.supports(&[a], hit.foot, work));
+                        for follow in [false, true] {
+                            let opts = Options {
+                                follow,
+                                jump: false,
+                                ..prefs()
+                            };
+                            let mut s = Session::default();
+                            let Step::Move(p) = s.choose(&[a], body, work, scale, opts) else {
+                                panic!()
+                            };
+                            assert_eq!(p.foot, hit.foot);
+                            let actual = body.at((p.point.0.round(), p.point.1.round()));
+                            assert!(matches!(
+                                s.choose(&[a], actual, work, scale, opts),
+                                Step::Idle
+                            ));
+                            let walk = Options {
+                                action: Some(action),
+                                ..opts
+                            };
+                            let Step::Move(step) = s.choose(&[a], actual, work, scale, walk) else {
+                                panic!("inward step blocked at {end}")
+                            };
+                            assert!(step.walking() && sign * step.point.0 > 0.);
+                            assert!(step.supported(&[a]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pixel_alignment_does_not_grant_follow_or_cross_an_obstacle() {
+        let work = rect(0., 0., 1200., 900.);
+        let a = window(1, 100., 300., 320.);
+        let body = rect(99.6, 219.5, 80., 80.);
+        // Reuse the same right boundary as the support check. Subtracting
+        // width and x separately would round a tiny negative residual to -1.
+        let flush = rect(339.6, 220., 80.4, 80.);
+        let mut s = Session::default();
+        assert!(matches!(
+            s.choose(&[a], flush, work, 1., prefs()),
+            Step::Idle
+        ));
+        let inward = Options {
+            action: Some(Command::Left),
+            ..prefs()
+        };
+        assert!(matches!(s.choose(&[a], flush, work, 1., inward), Step::Move(p) if p.walking()));
+
+        let supports = Supports::new(&[a], body, work);
+        // The only legal endpoint requires a full pixel. Check that sweep
+        // against peers, even if the ideal target would have cleared them.
+        assert!(supports.nearest(28., |d| d.0 < 1.).is_none());
+        let narrow = window(2, 100., 300., 80.);
+        assert!(Supports::new(&[narrow], body, work)
+            .nearest(28., |_| true)
+            .is_none());
+        let (_, hit) = supports.nearest(28., |_| true).unwrap();
+        let cover = Surface {
+            land: false,
+            ..window(3, 90., 214., 110.)
+        };
+        for follow in [false, true] {
+            let opts = Options {
+                follow,
+                jump: false,
+                ..prefs()
+            };
+            let mut s = Session::default();
+            for shift in [(1., 0.), (0., 1.), (0., -1.)] {
+                s.landed(hit, 1);
+                let moved = Surface {
+                    rect: a.rect.at(shift),
+                    ..a
+                };
+                let result = s.choose(&[moved], hit.foot, work, 1.5, opts);
+                if follow {
+                    assert!(matches!(result, Step::Move(p) if p.point == shift));
+                } else {
+                    assert!(matches!(result, Step::Lost));
+                }
+            }
+            s.landed(hit, 1);
+            assert!(matches!(
+                s.choose(&[cover, a], hit.foot, work, 1.5, opts),
+                Step::Lost
+            ));
         }
     }
 

@@ -132,8 +132,8 @@ pub(super) fn simulate(
         let mut landing = None;
         if let Some((offset, support)) = supports.and_then(|s| {
             if gentle {
-                if let Some((p, hit)) = s.nearest(28. * unit, |d| stage.clear(last, body.at(d))) {
-                    return Some(((p.0.round(), p.1.round()), hit));
+                if let Some(contact) = s.nearest(28. * unit, |d| stage.clear(last, body.at(d))) {
+                    return Some(contact);
                 }
             }
             s.crossing(from, to)

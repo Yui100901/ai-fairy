@@ -38,7 +38,9 @@ export function RenderSurface(props: SurfaceProps) {
       },
       frame(frame, force) {
         const now = performance.now()
-        const signal = force || now - lastSignal >= 250
+        // A temporary poster can arrive just before the first usable video
+        // frame. Never defer that transition behind the status throttle.
+        const signal = force || now - lastSignal >= 250 || (!frame.placeholder && !!getFrame(canvas)?.placeholder)
         if (signal) lastSignal = now
         setFrame(canvas, frame, signal)
         painted()

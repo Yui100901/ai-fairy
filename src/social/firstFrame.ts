@@ -5,6 +5,9 @@ import type { Cue } from './scene'
 export function visibleFrame(element?: HTMLElement | null) {
   const canvas = element?.querySelector<HTMLCanvasElement>('[data-member="0"] canvas')
   const current = canvas && getFrame(canvas)
+  // A temporary poster has no actor silhouette and must not acknowledge a cue.
+  // A confirmed static fallback is published again with placeholder cleared.
+  if (current?.placeholder) return
   const r = current?.rect
   return r && r.x >= 0 && r.y >= 0 && r.width > 0 && r.height > 0 &&
     r.x + r.width <= 1 && r.y + r.height <= 1 ? current : undefined

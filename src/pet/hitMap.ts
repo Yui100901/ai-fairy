@@ -3,7 +3,7 @@ import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
 import { inside } from './gesture'
-import { getFrame, hitThreshold } from '../appearance/frame'
+import { getFrame, hitThreshold, observeFrameGeometry } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
 interface Box { left: number; top: number; width: number; height: number }
@@ -95,6 +95,13 @@ export async function publishMask(host: Desktop, rows: number[][], failed: () =>
   }
 }
 
+function sameMask(a: number[][], b: number[][]) {
+  return a.length === b.length && a.every((row, y) => {
+    const other = b[y]!
+    return row.length === other.length && row.every((x, i) => x === other[i])
+  })
+}
+
 export function useHitMap(
   host: Desktop | undefined,
   root: RefObject<HTMLElement | null>,
@@ -106,8 +113,16 @@ export function useHitMap(
     if (!host?.setMask || compatible) return
     let live = true
     let frame = 0
+    // An animation may change colours or move a sprite within its sheet
+    // while leaving the projected desktop silhouette exactly the same.
+    let previous: number[][] | undefined
     const send = (rows: number[][]) => {
-      if (live) void publishMask(host, rows, () => { if (live) reportFailure() })
+      if (!live || (previous && sameMask(previous, rows))) return
+      previous = rows
+      void publishMask(host, rows, () => {
+        if (previous === rows) previous = undefined
+        if (live) reportFailure()
+      })
     }
     const sample = () => {
       if (!live || frame || document.hidden) return
@@ -130,13 +145,13 @@ export function useHitMap(
     }
     sample()
     const element = root.current
-    element?.addEventListener('fairy-frame-ready', sample)
+    const stop = element && observeFrameGeometry(element, sample)
     window.addEventListener('resize', sample)
     document.addEventListener('visibilitychange', visibility)
     return () => {
       live = false
       cancelAnimationFrame(frame)
-      element?.removeEventListener('fairy-frame-ready', sample)
+      stop?.()
       window.removeEventListener('resize', sample)
       document.removeEventListener('visibilitychange', visibility)
     }
