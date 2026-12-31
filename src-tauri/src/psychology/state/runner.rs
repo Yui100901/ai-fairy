@@ -94,9 +94,9 @@ impl Run {
         self.pending = None;
         self.playing = None;
         if let Some(s) = &mut self.state {
-            // Keep the elapsed part of a painted nap until the next
+            // Keep the elapsed part of a painted action until the next
             // advance. Reopening or a second revocation cannot extend it.
-            s.rest_until = s.rest_until.min(at);
+            s.recovery.until = s.recovery.until.min(at);
             for row in &mut s.history {
                 if row.status == "playing" {
                     row.status = "cancelled".into()
@@ -452,18 +452,18 @@ impl Host {
             }
             rows.push(action);
         }
-        let rest = state.needs.get("rest").copied();
-        let resting = state.rest_until > state.at;
         run.advance(&mut state, module, now);
-        if tracking && resting && !pending {
-            if let (Some(previous), Some(&current)) = (rest, state.needs.get("rest")) {
-                if current < previous {
-                    rows.push(diagnostics::need(
-                        "rest",
-                        "interval-recovery",
-                        previous,
-                        current,
-                    ));
+        if tracking && !pending {
+            for (&key, &previous) in &state.recovery.starts {
+                if let Some(&current) = state.needs.get(key) {
+                    if current < previous {
+                        rows.push(diagnostics::need(
+                            key,
+                            "interval-recovery",
+                            previous,
+                            current,
+                        ));
+                    }
                 }
             }
         }
@@ -494,11 +494,8 @@ impl Host {
                     expires: ticket.expires,
                     status: stage.into(),
                 });
-                state.rest_until = if life::resting(&state, module, &ticket.chosen) {
-                    ticket.expires
-                } else {
-                    0
-                };
+                state.recovery =
+                    life::begin_recovery(&state, module, &ticket.chosen, ticket.expires);
                 run.playing = Some(ticket);
                 "playing"
             }
@@ -531,7 +528,7 @@ impl Host {
                         rows[0]["reason"] = json!("no-recovery");
                     }
                 }
-                state.rest_until = 0;
+                state.recovery = Default::default();
                 run.playing = None;
                 status
             }

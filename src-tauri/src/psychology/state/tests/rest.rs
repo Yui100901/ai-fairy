@@ -195,7 +195,7 @@ fn closing_and_reopening_keep_only_the_painted_part_of_a_nap() {
         let s = host.current("a").unwrap();
         near(s.needs["rest"], 69.5);
         assert!(s.need_usage.is_empty());
-        assert_eq!(s.rest_until, 0);
+        assert_eq!(s.recovery.until, 0);
     }
 }
 
