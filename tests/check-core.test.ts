@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,8 +37,16 @@ describe('source-only Git index', () => {
     execFileSync('git', ['add', '-f', '--', path], { cwd, env })
   }
 
-  function check() {
-    const result = spawnSync(process.execPath, [guard], { cwd, env, encoding: 'utf8' })
+  function index(input: string) {
+    execFileSync('git', ['update-index', '--index-info'], { cwd, env, input })
+  }
+
+  function blob(input: string) {
+    return execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, env, input, encoding: 'utf8' }).trim()
+  }
+
+  function check(...nodeOptions: string[]) {
+    const result = spawnSync(process.execPath, [...nodeOptions, guard], { cwd, env, encoding: 'utf8' })
     if (result.error) throw result.error
     return result
   }
@@ -50,6 +58,92 @@ describe('source-only Git index', () => {
     const result = check()
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toContain('共检查 3 个暂存文件')
+  })
+
+  it('checks empty and repeated blobs across batches larger in total than the single-file limit', { timeout: 30000 }, () => {
+    expect(check().stdout).toContain('共检查 0 个暂存文件')
+    const empty = blob('')
+    const full = blob('x '.repeat(128 * 1024))
+    const files = Array.from({ length: 129 }, (_, i) => '100644 ' + full + '\tsrc/' + i + '.ts\n')
+    index('100755 ' + empty + '\tA\n' + files.join('') + '100644 ' + empty + '\tz\n')
+    const trace = join(cwd, 'git-commands.jsonl')
+    env.GIT_TRACE2_EVENT = trace
+    const result = check()
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('共检查 131 个暂存文件')
+    const reads = readFileSync(trace, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      .filter(e => e.event === 'start' && e.argv.includes('cat-file'))
+    expect(reads.filter(e => e.argv.includes('--batch')).length).toBeGreaterThan(1)
+    expect(reads.length).toBeLessThan(files.length)
+  })
+
+  it('checks each staged ID even when local replacement refs point at harmless content', () => {
+    const bad = blob('hidden\0binary')
+    const good = blob('source text')
+    index('100644 ' + bad + '\tfirst.ts\n100644 ' + good + '\tmiddle.ts\n100644 ' + bad + '\tsecond.ts\n')
+    execFileSync('git', ['replace', bad, good], { cwd, env })
+    const result = check()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('first.ts 禁止二进制内容')
+    expect(result.stderr).toContain('second.ts 禁止二进制内容')
+    expect(result.stderr).not.toContain('middle.ts')
+  })
+
+  it('rejects conflict stages, non-regular entries and case-folded TypeScript collisions in the same index', () => {
+    const id = blob('harmless')
+    index(['100644 ' + id + ' 1\tconflict.ts', '100644 ' + id + ' 2\tconflict.ts', '100644 ' + id + ' 3\tconflict.ts',
+      '120000 ' + id + '\tlink', '160000 ' + id + '\tmodule', '100644 ' + id + '\tWidget.tsx',
+      '100644 ' + id + '\twidget.TS'].join('\n') + '\n')
+    const result = check()
+    expect(result.status).toBe(1)
+    for (const name of ['conflict.ts', 'link', 'module']) expect(result.stderr).toContain(name + ' 仅接受无冲突的普通文件')
+    expect(result.stderr).toContain('TypeScript 模块名冲突')
+    expect(result.stderr).toContain('Widget.tsx')
+    expect(result.stderr).toContain('widget.TS')
+  })
+
+  it('fails closed on absent, non-blob and oversized staged objects before consuming their content', () => {
+    const path = join(cwd, 'large.txt')
+    writeFileSync(path, '')
+    truncateSync(path, 32 * 1024 * 1024 + 1)
+    execFileSync('git', ['add', 'large.txt'], { cwd, env })
+    const tree = execFileSync('git', ['write-tree'], { cwd, env, encoding: 'utf8' }).trim()
+    index('100644 ' + tree + '\ttree.txt\n100644 ' + 'a'.repeat(tree.length) + '\tmissing.txt\n')
+    const result = check()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('large.txt')
+    expect(result.stderr).toContain('32 MiB')
+    expect(result.stderr).toContain('tree.txt')
+    expect(result.stderr).toContain('missing.txt')
+    expect(result.stdout).not.toContain('通过')
+  })
+
+  it.each(['metadata', 'header', 'truncated', 'separator', 'extra'])('rejects a faulty Git batch reply (%s)', fault => {
+    stage('safe.txt', 'plain\ntext\n')
+    // Fault injection is local to the disposable Node process, after real Git
+    // has read the staged object. No fake executable or PATH changes.
+    const hook = join(cwd, 'fault.cjs')
+    writeFileSync(hook, [
+      "const cp = require('node:child_process')",
+      'const run = cp.execFileSync',
+      'cp.execFileSync = (name, args, options) => {',
+      '  const data = run(name, args, options)',
+      "  if (name !== 'git') return data",
+      "  if (args.includes('--batch-check') && process.env.FAULT === 'metadata') return data.subarray(0, -1)",
+      "  if (!args.includes('--batch')) return data",
+      "  if (process.env.FAULT === 'header') data[0] = 120",
+      "  if (process.env.FAULT === 'truncated') return data.subarray(0, -2)",
+      "  if (process.env.FAULT === 'separator') data[data.length - 1] = 32",
+      "  if (process.env.FAULT === 'extra') return Buffer.concat([data, Buffer.of(10)])",
+      '  return data',
+      '}',
+      "require('node:module').syncBuiltinESMExports()",
+    ].join('\n'))
+    env.FAULT = fault
+    const result = check('--require', hook)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('批量读取')
+    expect(result.stdout).not.toContain('通过')
   })
 
   it('allows only the Rust pack implementation under the source namespace', () => {
