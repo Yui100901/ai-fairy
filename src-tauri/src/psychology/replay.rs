@@ -91,6 +91,7 @@ struct Participant {
     seed: u32,
     touch_index: u64,
     feedback: Feedback,
+    actions: Option<Vec<String>>,
 }
 impl Participant {
     fn mind(&self, who: Actor, now: u64) -> Mind {
@@ -182,6 +183,7 @@ impl Lab {
                     seed,
                     touch_index: 0,
                     feedback: Feedback::default(),
+                    actions: input.actions.clone(),
                 },
             );
             for &other in &ACTORS[..script.size] {
@@ -345,7 +347,7 @@ impl Lab {
         let mut frame = json!({"at":now,"item":item,"status":"waiting"});
         let has_peer = self.cast.contains_key(&peer);
         let row = self.cast.get_mut(&id).unwrap();
-        let mut options = options(position);
+        let mut options = options(position, row.actions.as_deref());
         if let Some(fixed) = self.draw {
             options["seedRandom"] = json!(fixed);
         }
@@ -487,7 +489,19 @@ impl Lab {
     }
 }
 
-fn options(index: Option<u64>) -> Value {
+// A caller can only narrow the built-in capability snapshot. An absent
+// filter means all legal atoms and an explicit empty list means none.
+fn valid_actions(ids: &[String]) -> bool {
+    let catalog = options(None, None);
+    let known = catalog["targets"].as_array().expect("rule actions");
+    ids.len() <= known.len()
+        && ids
+            .iter()
+            .enumerate()
+            .all(|(i, id)| !ids[..i].contains(id) && known.iter().any(|t| t["actionId"] == *id))
+}
+
+fn options(index: Option<u64>, actions: Option<&[String]>) -> Value {
     // Detached actors use the bundled single-body rule catalog only. A
     // fabricated builtin id is just as unavailable as a missing custom pack.
     let lib = builtin();
@@ -499,6 +513,7 @@ fn options(index: Option<u64>) -> Value {
                 && atom.required_slots.unwrap_or(1) == 1
                 && atom.capabilities.iter().all(|k| k == "body")
                 && atom.id.starts_with("core:")
+                && actions.is_none_or(|ids| ids.contains(&atom.id))
         })
         .map(|atom| json!({"sourceId":lib.id,"actionId":atom.id,"major":lib.major}))
         .collect::<Vec<_>>();
@@ -540,7 +555,7 @@ fn batch(lab: &Lab, b: &Batch, cancelled: &impl Fn() -> bool) -> Result<Value, S
     let mut host = Host::simulation(initial.clone(), row.seed);
     let mut rows: BTreeMap<String, (f64, u32)> = BTreeMap::new();
     let (mut eligible, mut selected, mut started, mut completed) = (0, 0, 0, 0);
-    let mut opts = options(None);
+    let mut opts = options(None, row.actions.as_deref());
     for i in 0..b.total {
         if cancelled() {
             return Err(CANCELLED.into());

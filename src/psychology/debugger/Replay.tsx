@@ -8,7 +8,7 @@ import { simulationEvents as names, number, percent, reason, traits } from './la
 import { Readings, Result } from './Results'
 import { NumberField } from './Trial'
 import {
-  actors, examples, exportScenario, feedbackRecipe, outcomes, parseScenario, sampleRecipe,
+  actors, examples, simulatedActions, exportScenario, feedbackRecipe, outcomes, parseScenario, sampleRecipe,
   scenario, simulationKinds, step, type Actor, type ActorInput, type Contrast, type Scenario, type Step, type ReplayView, type Statistics,
 } from './timeline'
 
@@ -22,7 +22,7 @@ export function Replay({config, snapshot, copy}:{config?:PsychologyModule; snaps
   const [source,pick]=useState<'example'|'current'|'copy'>(copy?'copy':'example')
   const sample=useMemo(sampleRecipe,[])
   return <section aria-label="多角色回放">
-    <p>虚拟角色和回执只在本页有效。使用内置动作目录，不发通知或更改桌面。模拟信任和近期经历从合成初值开始。</p>
+    <p>虚拟角色和回执只在本页有效。单宠仅模拟内置身体动作，可按角色选择可用项。自制资源和设备能力不在试算范围内，不发通知或更改桌面。模拟信任和近期经历从合成初值开始。</p>
     <label>起点<select value={source} onChange={e=>pick(e.target.value as typeof source)}>
       <option value="example">合成示例 · 可导出</option>
       {config && <option value="current">{snapshot?'本只设置':'当前配方'} · 仅本页</option>}
@@ -46,6 +46,7 @@ function Lab({recipe:base,copy,snapshot,portable}:{recipe:PsychologyModule; copy
   const [stats,sample]=useState<Statistics>()
   const {steps,size,initial,seed}=script
   const cast=actors.slice(0,size)
+  const actionIds=initial[actor]?.actions ?? simulatedActions.map(a=>a.id)
   const {simulate,cancel,pending,error}=useSimulation()
   const available=isTauri()
   const [refresh,retry]=useState(0)
@@ -135,6 +136,16 @@ function Lab({recipe:base,copy,snapshot,portable}:{recipe:PsychologyModule; copy
           min={-1} value={initial[actor]?.trust?.[key]??-1}
           set={n=>patch({trust:{...initial[actor]?.trust,[key]:n<0?undefined:n}})}/>)}
       </div>
+      <fieldset>
+        <legend>{actor} 可用的内置单宠动作</legend>
+        <div className="mind-controls">
+          {simulatedActions.map(({id,name})=><label key={id}><input type="checkbox"
+            checked={actionIds.includes(id)} onChange={e=>patch({actions:e.target.checked?
+              [...actionIds,id]:actionIds.filter(item=>item!==id)})}/>{name}</label>)}
+        </div>
+        <button type="button" onClick={()=>patch({actions:undefined})}>恢复全部动作</button>
+        <button type="button" onClick={()=>patch({actions:[]})}>模拟全部缺失</button>
+      </fieldset>
     </details>
     <details>
       <summary>编辑时间轴 · {steps.length}/64</summary>
