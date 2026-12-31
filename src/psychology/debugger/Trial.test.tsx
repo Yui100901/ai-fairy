@@ -34,6 +34,8 @@ test('undo and hiding the workbench cancel a draft trial even when the public re
   const view=render(<Author {...props}/>)
   fireEvent.change(screen.getByLabelText('勇敢'),{target:{value:'88'}})
   click('隔离试算')
+  expect(screen.getByText('语气预览 · 本地模拟')).toBeTruthy()
+  expect(invoke).not.toHaveBeenCalledWith('preview_voice_expression',expect.anything())
   const start=()=>{
     click('运行一步')
     const [name,args]=vi.mocked(invoke).mock.lastCall!

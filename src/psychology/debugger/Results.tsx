@@ -1,9 +1,10 @@
-import { emotionKeys, type PsychologyModule } from '../config'
+import { emotionKeys, traitKeys, type PsychologyModule } from '../config'
 import { needKeys } from '../protocol'
-import { emotions, events, needs, number, percent, reason } from './labels'
+import type { Snapshot } from '../repository'
+import { emotions, events, needs, number, percent, reason, traits } from './labels'
 import type { TrialResult, Readout } from './runTrial'
 
-export function Readings({state, config}: {state: Readout; config: PsychologyModule}) {
+export function Readings({state, config, snapshot}: {state: Readout; config: PsychologyModule; snapshot?: Snapshot}) {
   const last = state.recent.at(-1)
   return <>
     <div className="mind-row">
@@ -20,6 +21,17 @@ export function Readings({state, config}: {state: Readout; config: PsychologyMod
           <small key={i}>来源 #{origin.key} · 剩余 {number(origin.effects[key]!)}</small>)}
       </div>)}
     </div>
+    {snapshot && <details>
+      <summary>性格来源与实际值</summary>
+      {traitKeys.map(key => {
+        const base = config.traits?.[key] ?? 50
+        const local = snapshot.local.traits?.[key]
+        return <p key={key}>{traits[key]} · 基线 {base} · 本只 {local ?? '继承'} ·
+          {snapshot.local.locked?.includes(key) ? ' 已锁定' : snapshot.local.growth!=='enabled' ? ' 成长未启用'
+            : snapshot.development ? ' 有效偏移 ' + number(snapshot.development.offsets[key] ?? 0) : ' 成长记录不可用'}
+          {' → '}{number(state.traits[key])}</p>
+      })}
+    </details>}
     {!Object.keys(state.needs).length ? <p>需求未启用</p> : <details>
       <summary>需求缺口 · 0 已满足，100 急需</summary>
       {needKeys.map(key => {

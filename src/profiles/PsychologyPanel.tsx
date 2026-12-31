@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import type { Profile } from './model'
 import type { Preferences } from '../social/model'
@@ -6,6 +6,7 @@ import { readPsychology, readShelf, savePsychology, type Snapshot, type Shelf } 
 import { applyTemplate, suggest } from '../psychology/presets'
 import { TraitsEditor } from '../psychology/TraitsEditor'
 
+const Debugger = lazy(async()=>({default:(await import('../psychology/Debugger')).PsychologyDebugger}))
 export interface PsychologyPanelProps {
   pet: Profile
   mode: 'traits' | 'debug'
@@ -33,9 +34,9 @@ function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:Psych
   useEffect(()=>{
     if(!visible) return
     let live=true
-    void Promise.all([readPsychology(pet.id),readShelf()]).then(([snapshot,collection])=>{
+    void Promise.all([readPsychology(pet.id),mode==='traits'?readShelf():undefined]).then(([snapshot,collection])=>{
       if(!live)return
-      setShelf(collection)
+      if(collection)setShelf(collection)
       const suggested=snapshot.module||snapshot.problem?snapshot:applyTemplate(snapshot,suggest(temperament))
       if(dirty && current) {
         if(snapshot.revision!==current.revision) report('本只已在别处更新，草稿仍保留。可放弃草稿并重新读取。')
@@ -45,7 +46,7 @@ function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:Psych
       remount(k=>k+1)
     },error=>{if(live)report(String(error))})
     return ()=>{live=false}
-  },[pet.id,visible,reload,temperament])
+  },[pet.id,visible,reload,temperament,mode])
   async function save(){
     if(!draft||working) return
     busy(true)
@@ -63,12 +64,13 @@ function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:Psych
     <p role="status">{message||'正在读取心理设置…'}</p>
     {!!message&&<button type="button" onClick={discard}>重新读取心理设置</button>}
   </div>
-  if(mode==='debug') return <p>心理调试器尚未接入。请先配置性格与心理。</p>
+  if(mode==='debug') return <Suspense fallback={<p>正在打开调试器…</p>}>
+    <Debugger pet={pet} visible={visible} snapshot={current} onEdit={onEdit}/>
+  </Suspense>
   return <fieldset disabled={working} className="mind-panel">
     <div className="mind-row"><strong>{pet.name} · 性格与心理</strong>
       <label><input type="checkbox" checked={draft.enabled} onChange={e=>edit({...draft,enabled:e.target.checked})}/>启用心理系统</label>
     </div>
-    <p>本页可保存模板与覆盖，桌面行动将在原生执行器接入后启用。</p>
     {!draft.enabled&&<p>当前沿用原互动性格。可以先调整模板，勾选启用并保存后用于这只精灵。</p>}
     {!isTauri()&&<p>浏览器预览无法读取桌面心理配置，演示更改仅保留在当前页面。</p>}
     {onEdit&&<button type="button" onClick={onEdit}>前往伙伴互动</button>}

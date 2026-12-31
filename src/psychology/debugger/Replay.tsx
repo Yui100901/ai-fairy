@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import type { PsychologyModule } from '../config'
 import { isTauri } from '@tauri-apps/api/core'
-import { unavailable, useSimulation, type Simulation, type SimulationResult } from './runTrial'
+import { simulationSettings, unavailable, useSimulation, type Simulation, type Numeric, type SimulationResult } from './runTrial'
+import type { Snapshot } from '../repository'
 import { moods, type Mood } from '../../appearance/touchLabels'
 import { simulationEvents as names, number, percent, reason, traits } from './labels'
 import { Readings, Result } from './Results'
@@ -17,20 +18,22 @@ const params = {courage:'勇敢',trust:'信任对方',halfLifeMs:'恐惧半衰�
 const inputs = {courage:'勇敢',sensitivity:'敏感',friendliness:'友善',fear:'恐惧',arousal:'唤醒度',rest:'休息缺口'}
 const fields = Object.keys(inputs) as (keyof typeof inputs)[]
 
-export function Replay({config}:{config:PsychologyModule}) {
-  const [source,pick]=useState<'example'|'current'>('example')
+export function Replay({config, snapshot, copy}:{config?:PsychologyModule; snapshot?:Snapshot; copy?:Numeric}) {
+  const [source,pick]=useState<'example'|'current'|'copy'>(copy?'copy':'example')
   const sample=useMemo(sampleRecipe,[])
   return <section aria-label="多角色回放">
     <p>虚拟角色和回执只在本页有效。使用内置动作目录，不发通知或更改桌面。模拟信任和近期经历从合成初值开始。</p>
     <label>起点<select value={source} onChange={e=>pick(e.target.value as typeof source)}>
       <option value="example">合成示例 · 可导出</option>
-      <option value="current">当前配方 · 仅本页</option>
+      {config && <option value="current">{snapshot?'本只设置':'当前配方'} · 仅本页</option>}
+      {config && copy && <option value="copy">脱敏现场数值 · 仅本页</option>}
     </select></label>
-    <Lab key={source} recipe={source==='example'?sample:config} portable={source==='example'}/>
+    <Lab key={source} recipe={source==='example'?sample:config!} portable={source==='example'} copy={source==='copy'?copy:undefined}
+      snapshot={source==='example'?undefined:snapshot}/>
   </section>
 }
 
-function Lab({recipe:base,portable}:{recipe:PsychologyModule; portable:boolean}) {
+function Lab({recipe:base,copy,snapshot,portable}:{recipe:PsychologyModule; copy?:Numeric; snapshot?:Snapshot; portable:boolean}) {
   const [script,set]=useState<Scenario>(()=>({...scenario('ball'),revision:base.revision}))
   const recipe=script.fixture ? feedbackRecipe : base
   const [cursor,seek]=useState(0)
@@ -46,8 +49,8 @@ function Lab({recipe:base,portable}:{recipe:PsychologyModule; portable:boolean})
   const {simulate,cancel,pending,error}=useSimulation()
   const available=isTauri()
   const [refresh,retry]=useState(0)
-  const request=useMemo<Simulation>(()=>({config:recipe,script,
-    until:steps.length,contrast:compare?contrast:undefined}),[recipe,script,steps.length,compare,contrast])
+  const request=useMemo<Simulation>(()=>({config:recipe,script,copy,...simulationSettings(snapshot),
+    until:steps.length,contrast:compare?contrast:undefined}),[recipe,script,copy,snapshot,steps.length,compare,contrast])
   const [loaded,store]=useState<{request:Simulation; result:SimulationResult}>()
   const result=loaded?.request===request ? loaded.result : undefined
   const left=result?.pages[cursor]?.left

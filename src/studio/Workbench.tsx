@@ -384,7 +384,7 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
             </button>)}
           </div>
           {openedMind && <Suspense fallback={page === 5 ? <p role="status">正在打开心理配方…</p> : null}>
-            <MindWorkbench visible={page === 5} packs={packs} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
+            <MindWorkbench visible={page === 5} tts={tts} packs={packs} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
           </Suspense>}
           {openedActions && <Suspense fallback={page === 4 ? <p role="status">正在打开动作库…</p> : null}>
             <ActionWorkbench visible={page === 4} api={api?.author} packs={packs} pets={pets}

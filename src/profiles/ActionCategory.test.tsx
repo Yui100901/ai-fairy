@@ -203,15 +203,18 @@ it('checks the loaded library and scene before copying line candidates even when
   expect(planCopy('touch', source, target, defaultStudio()).patch.behavior?.events?.play?.lineIds).toEqual(['keep'])
 })
 
-it('keeps the same original and draft when psychology is unavailable', async () => {
+it('navigates from the debugger to traits and then partners without losing the same original or draft', async () => {
   const { props, save } = setup()
   set('行为空闲间隔', '75')
   click('性格与心理')
   expect(await screen.findByText(/浏览器预览无法读取桌面心理配置/)).toBeTruthy()
   go('查看心理状态')
-  expect(await screen.findByText(/心理调试器尚未接入/)).toBeTruthy()
-  go('性格与心理')
+  expect(await screen.findByRole('button', { name: '现场只读' }, { timeout: 5000 })).toBeTruthy()
+  expect(screen.getByText(/原件 codex · 形象/)).toBeTruthy()
+  click('编辑心理配置')
+  expect(screen.getByRole('tab', { name: '性格与心理', selected: true })).toBeTruthy()
   fireEvent.click(await screen.findByRole('button', { name: '前往伙伴互动' }))
+  expect(screen.getByRole('tab', { name: '伙伴互动', selected: true })).toBeTruthy()
   go('日常自主')
   expect((screen.getByLabelText('行为空闲间隔') as HTMLInputElement).value).toBe('75')
   expect(props.onSave).not.toHaveBeenCalled()
