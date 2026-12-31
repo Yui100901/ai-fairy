@@ -255,18 +255,31 @@ pub(super) fn resting(s: &Mind, module: &Value, chosen: &Value) -> bool {
             || (target["sourceId"] == "builtin" && target["actionId"] == "core:sleep"))
 }
 
-pub(super) fn recover(s: &mut Mind, module: &Value, intent: &str) {
+pub(super) fn recover(
+    s: &mut Mind,
+    module: &Value,
+    intent: &str,
+    mut observe: impl FnMut(&str, &str, f64, f64),
+) {
     for key in NEEDS {
         let Some(mut value) = s.needs.get(key).copied() else {
             continue;
         };
         let rule = &module["needs"][key];
-        if list(&rule["intents"]).iter().any(|v| v == intent) {
+        let before = value;
+        let benefit = list(&rule["intents"]).iter().any(|v| v == intent);
+        let continuous = number(&rule["recoveryPerMinute"], 0.) != 0.;
+        if benefit {
             if key == "rest" && s.rest_until <= s.at {
+                observe(key, "not-resting", before, value);
                 continue;
             }
-            let Ok(count) = quota(s, key, rule) else {
-                continue;
+            let count = match quota(s, key, rule) {
+                Ok(count) => count,
+                Err(reason) => {
+                    observe(key, reason, before, value);
+                    continue;
+                }
             };
             s.need_usage.retain(|u| u.need != key);
             s.need_usage.push(Usage {
@@ -278,13 +291,26 @@ pub(super) fn recover(s: &mut Mind, module: &Value, intent: &str) {
                     .saturating_add(rule["cooldownMs"].as_u64().unwrap_or(0)),
             });
             // Continuous recovery comes exclusively from actual sleep intervals.
-            if number(&rule["recoveryPerMinute"], 0.) == 0. {
+            if !continuous {
                 value -= number(&rule["recovery"], 0.)
             }
         } else {
             value += number(&rule["cost"], 0.)
         }
-        s.needs.insert(key.into(), value.clamp(0., 100.));
+        value = value.clamp(0., 100.);
+        s.needs.insert(key.into(), value);
+        if benefit || before != value {
+            let reason = if !benefit {
+                "cost"
+            } else if continuous {
+                "interval-only"
+            } else if before == value {
+                "no-change"
+            } else {
+                "recovered"
+            };
+            observe(key, reason, before, value);
+        }
     }
     advance_needs(s, module, 0., Activity::Awake);
 }

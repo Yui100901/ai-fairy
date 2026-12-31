@@ -396,3 +396,57 @@ fn closing_a_voice_trace_drops_late_callbacks() {
         ));
     }
 }
+
+#[test]
+fn live_receipts_distinguish_unplayed_interrupted_paid_and_capped() {
+    let mut m = recipe();
+    m["expressions"][0]["variants"][0]["allowFallback"] = json!(true);
+    let mut host = Host::default();
+    let opts = json!({"tracking":true,"seedRandom":0.1,
+        "targets":[{"sourceId":"builtin","actionId":"core:playing","actual":{
+        "sourceId":"builtin","actionId":"core:happy","lineId":"private-line","clipId":"private-clip"}}]});
+    let last = |host: &Host, now| json!(host.view("a", now, 7, true).traces.back().unwrap());
+    for (i, reason) in ["not-started", "interrupted", "recovered", "daily-limit"]
+        .into_iter()
+        .enumerate()
+    {
+        let at = (i as u64) * 500;
+        let name = format!("show-{i}");
+        let offer = host.report(&idle(&name, at), &m, 7, at, &opts).unwrap();
+        let id = offer["decision"]["decisionId"].as_str().unwrap();
+        if i > 0 {
+            host.ack("a", &m, 7, at + 1, id, "playing", &opts).unwrap();
+            let paint = last(&host, at + 1);
+            assert_eq!(paint["traceId"], name);
+            let resource = &paint["rows"][0];
+            assert_eq!(resource["requested"]["actionId"], "core:playing");
+            assert_eq!(resource["actual"]["actionId"], "core:happy");
+            assert_eq!(resource["metrics"]["fallback"], 1.0);
+            assert!(!paint.to_string().contains("private"));
+        }
+        let stage = if i < 2 { "cancelled" } else { "completed" };
+        host.ack("a", &m, 7, at + 2, id, stage, &opts).unwrap();
+        let receipt = last(&host, at + 2);
+        assert_eq!(receipt["traceId"], name);
+        assert_eq!(receipt["reason"], stage);
+        let rows = list(&receipt["rows"]);
+        assert_eq!(rows.last().unwrap()["reason"], reason);
+        assert_eq!(rows[0].get("actual").is_some(), i > 0);
+        assert_eq!(rows.len(), if i < 2 { 1 } else { 2 });
+        if i >= 2 {
+            assert_eq!(rows[1]["id"], "needs.play");
+            assert_eq!(
+                rows[1]["metrics"]["delta"],
+                if i == 2 { -20.0 } else { 0.0 }
+            );
+        }
+        assert_eq!(
+            host.current("a").unwrap().needs["play"],
+            if i < 2 { 80.0 } else { 60.0 }
+        );
+        assert!(host
+            .ack("a", &m, 7, at + 3, id, "completed", &opts)
+            .is_err());
+        assert_eq!(receipt, last(&host, at + 3));
+    }
+}

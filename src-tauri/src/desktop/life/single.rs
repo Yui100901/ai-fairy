@@ -217,6 +217,20 @@ fn avoidance(key: &str, effective: &Value, mind: &Value, snapshot: &Snapshot) ->
     (chance * (1. + tension / 200.).clamp(0.5, 1.5)).min(1.)
 }
 
+// Split a native touch result before it becomes a presentation proposal.
+// Neither the floating window nor its fact payload can supply these metrics.
+pub(super) fn take_round(response: &mut Value, options: &mut Value) -> Option<u64> {
+    let touch = response.get_mut("touch")?.as_object_mut()?;
+    let anger = touch.remove("anger")?;
+    let locked = touch.remove("locked")?;
+    options["intensity"] = touch.remove("intensity")?;
+    if options["tracking"] == true {
+        options["touch"] = json!({"count":touch["count"],"quick":touch["quick"],
+            "anger":anger,"locked":locked});
+    }
+    touch["round"].as_u64()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn react(
     single: &mut Single,
@@ -257,7 +271,7 @@ pub(super) fn react(
                 state.touch.clear();
                 return Value::Null;
             }
-            if let Some(mut touch) = state.touch.feed(
+            if let Some(touch) = state.touch.feed(
                 now,
                 kind,
                 mind,
@@ -266,11 +280,6 @@ pub(super) fn react(
                 prefs.temperament,
                 draw,
             ) {
-                // Diagnostics and appraisal factors stay native.
-                if let Some(fields) = touch.as_object_mut() {
-                    fields.remove("anger");
-                    fields.remove("locked");
-                }
                 return json!({"touch":touch});
             }
         }
@@ -471,6 +480,64 @@ mod tests {
             session("touch.soothe.confirmed", "e", Some("watch-5"), Some(5)).unwrap(),
             Some("watch-5".into())
         );
+    }
+
+    #[test]
+    fn native_pokes_trace_the_actual_seventh_threshold_without_leaking_it_to_the_pet() {
+        let module = json!({"behavior":{"patience":7,"anger":0.85}});
+        let policy = json!({"module":module});
+        let snapshot = Snapshot {
+            enabled: true,
+            module: Some(module.clone()),
+            ..Default::default()
+        };
+        let prefs = Preferences {
+            touch_mood: true,
+            ..Default::default()
+        };
+        let mut single = Single::default();
+        let mut host = ai_fairy::psychology::state::Host::default();
+        let kind = "touch.poke.confirmed";
+        for n in 1..=8 {
+            let now = n * 100;
+            let mut event = MindEvent::new("fox", kind, &format!("poke-{n}"), now);
+            let mut options = json!({"tracking":n<=7,"blocked":"feedback-only"});
+            let mut response = react(
+                &mut single,
+                "fox",
+                kind,
+                now,
+                &policy,
+                &Value::Null,
+                &Value::Null,
+                &snapshot,
+                &prefs,
+            );
+            let round = take_round(&mut response, &mut options).unwrap();
+            event.session_id = Some(format!("round-{round}"));
+            assert_eq!(response["touch"]["count"], n);
+            for private in ["intensity", "anger", "locked"] {
+                assert!(response["touch"].get(private).is_none());
+            }
+            assert_eq!(options["intensity"], n * 12);
+            assert_eq!(options.get("touch").is_some(), n <= 7);
+            host.report(&event, &module, 1, now, &options).unwrap();
+        }
+        let traces = json!(host.view("fox", 800, 1, true).traces);
+        let rounds: Vec<_> = traces
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["stage"] == "event")
+            .collect();
+        assert_eq!(rounds.len(), 7);
+        assert_eq!(rounds[5]["rows"][0]["reason"], "touch-round");
+        assert_eq!(rounds[6]["traceId"], "poke-7");
+        let row = &rounds[6]["rows"][0];
+        assert_eq!(row["reason"], "locked");
+        assert_eq!(row["metrics"]["count"], 7.0);
+        assert_eq!(row["metrics"]["anger"], 0.85);
+        assert_eq!(row["metrics"]["locked"], 1.0);
     }
 
     #[test]

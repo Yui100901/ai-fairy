@@ -7,10 +7,18 @@ import type { Variant } from './config'
 import type { Activity, EventKind, MindEvent, MindState } from './engine'
 
 type Metrics=Record<string,number>
+export interface TraceResource {
+  sourceId:string; actionId:string; roles?:('initiator'|'responder'|'observer'|'relay')[]
+}
+interface TraceRow {
+  id:string; reason:string; metrics?:Metrics
+  requested?:TraceResource; actual?:TraceResource
+  terms?:{field:string; score:number; blocked?:string}[]
+}
 export interface NativeTrace {
   traceId:string; at:number; kind:EventKind; source:MindEvent['source']
   before:number; after:number; reason:string; stage:'event'|'decision'|'execution'|'settlement'
-  metrics?:Metrics; rows?:{id:string;reason:string;metrics?:Metrics}[]
+  metrics?:Metrics; rows?:TraceRow[]
 }
 export interface MindSnapshot {
   now:number; revision:number; version:number; state:MindState|null; traces:NativeTrace[]

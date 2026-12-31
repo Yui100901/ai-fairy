@@ -767,14 +767,8 @@ pub(crate) async fn report_psychology_fact(
             if response.is_null() {
                 return Err("本轮输入已失效".into());
             }
-            if let Some(n) = response["touch"]["round"].as_u64() {
+            if let Some(n) = single::take_round(&mut response, &mut options) {
                 event.session_id = Some(format!("round-{n}"));
-                if let Some(intensity) = response["touch"]
-                    .as_object_mut()
-                    .and_then(|o| o.remove("intensity"))
-                {
-                    options["intensity"] = intensity;
-                }
             } else if let Some(n) = detail["watchId"].as_u64() {
                 event.session_id = Some(format!("watch-{n}"));
             }

@@ -94,7 +94,7 @@ impl Host {
             .write(s);
         let trace = json!({"traceId":event.root(),"before":version,"after":version,"reason":"handoff","rules":[],"effects":[],"changes":[]});
         if options["tracking"] == true {
-            self.record_event(event, now, &trace, &choice)
+            self.record_event(event, now, &trace, &choice, module, options)
         }
         Ok(json!({"kind":event.kind,"version":version,"trace":trace,"decision":choice}))
     }
