@@ -61,6 +61,7 @@ export function useDemoLink(cast: Profile[], enabled: boolean, desktop: boolean,
 }
 
 interface Props {
+  preferences?: import('../social/model').Config['pets']
   pets: Profile[]
   selection: ReturnType<typeof useDemoCast>
   previews: Record<string, CardPreview>
@@ -97,7 +98,7 @@ const edgePreview = [
 ]
 type Take = { edge?: boolean; action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction; work?: { phase: Phase; count: number; detail?: Detail } }
 
-export function ActionDemo({ pets, selection, previews, paper, cues, effects, onHead,
+export function ActionDemo({ preferences, pets, selection, previews, paper, cues, effects, onHead,
   disabled, unavailable, reduced, preview, open, link, work }: Props) {
   const { cast, toggle } = selection
   const [touch, gesture] = useState<'head' | 'sleep'>()
@@ -314,7 +315,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         </div>
         {registered.filter(e => e.controller?.kind === 'work').map(control)}
       </DemoLibrary>
-      {tossing && count === 1 && ready && <TossPreview pet={cast[0]!} still={still} />}
+      {tossing && count === 1 && ready && <TossPreview preferences={preferences?.[cast[0]!.id]} pet={cast[0]!} still={still} />}
       {take && <button type="button" className="demo-stop" onClick={() => perform(undefined)}>停止演示</button>}
       {score && score.actions.length === count &&
         <ScorePreview cast={score.order?.map(i => cast[i]!) ?? cast} score={score} still={still} player={link.player} notices={link.notices} close={() => stage(undefined)} />}

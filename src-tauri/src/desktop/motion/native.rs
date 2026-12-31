@@ -146,6 +146,84 @@ pub(super) fn perch_space(app: &AppHandle, label: &str) -> Option<(Stage, Rect)>
     Some((stage(app, &screen, &[label], None, &zones)?, actor))
 }
 
+impl Track {
+    fn prepare_toss(&mut self, stage: &Stage, rect: Rect) -> Result<Rect, Rejection> {
+        if self.control.is_some() || self.running() {
+            return Err(Rejection::Revoked);
+        }
+        self.released_at = (!stage.work.contains(rect)).then_some(rect.point());
+        stage.toss_start(rect).ok_or(Rejection::Blocked)
+    }
+
+    fn approve_reentry(
+        &mut self,
+        stage: &Stage,
+        current: Rect,
+        target: super::Point,
+    ) -> Option<Rect> {
+        let placement = stage.reentry(current)?;
+        if self.control.is_some()
+            || self.running()
+            || self.released_at != Some(current.point())
+            || placement.point() != target
+        {
+            return None;
+        }
+        // Recovery is not a new user placement or a completed throw.
+        self.temporary = true;
+        self.issued = Some(target);
+        Some(placement)
+    }
+}
+
+// Layout normally owns clamping. A rejected or interrupted toss may still
+// be sitting at its release origin when the 350 ms debounce expires. Re-read
+// the same obstacles and occupied windows as the native player before moving.
+pub(in crate::desktop) fn clamp_release(
+    view: &WebviewWindow,
+    point: super::Point,
+    target: super::Point,
+) -> bool {
+    let guarded = view
+        .state::<State>()
+        .0
+        .lock()
+        .unwrap()
+        .get(view.label())
+        .is_some_and(|track| track.released_at == Some(point));
+    if !guarded {
+        return false;
+    }
+    let window = view.clone();
+    // Keep the final ownership check and the write on the same main-thread
+    // turn. A regrab may intervene while the compositor is backed up.
+    let _ = view.run_on_main_thread(move || {
+        let _ = recover_release(&window, point, target);
+    });
+    true
+}
+
+fn recover_release(view: &WebviewWindow, point: super::Point, target: super::Point) -> Option<()> {
+    let app = view.app_handle();
+    let label = view.label();
+    let state = app.state::<State>();
+    let screen = Screen::at(view)?;
+    let zones = state.1.lock().unwrap().clone();
+    let stage = stage(app, &screen, &[label], None, &zones)?;
+    let (_, current) = read(app, label, &screen)?;
+    let placement = {
+        let current_zones = state.1.lock().unwrap();
+        if current.point() != point || *current_zones != zones {
+            return None;
+        }
+        let mut tracks = state.0.lock().unwrap();
+        tracks
+            .get_mut(label)?
+            .approve_reentry(&stage, current, target)?
+    };
+    screen.place(view, placement).then_some(())
+}
+
 pub(in crate::desktop) fn predict(
     app: &AppHandle,
     labels: [&str; 2],
@@ -216,6 +294,7 @@ struct Performance {
     screen: Screen,
     route: Route,
     actors: Vec<Rect>,
+    correction: Option<Rect>,
     zones: Vec<[f64; 4]>,
     duration: Duration,
     start: Instant,
@@ -255,6 +334,7 @@ impl Performance {
         }
         let mut actors = Vec::new();
         let mut home = (0., 0.);
+        let mut correction = None;
         for (i, &label) in labels.iter().enumerate() {
             let (view, rect) = read(app, label, &screen).ok_or(denied)?;
             let registry = app.state::<Registry>();
@@ -262,6 +342,21 @@ impl Performance {
             let pet = registry.lookup(id).ok_or(denied)?;
             if pet.label != label {
                 return Err(denied);
+            }
+            if matches!(kind, Kind::Toss(_)) && labels.len() == 1 {
+                // Re-read the real origin here as well: a compositor may
+                // finish its last drag after pointer release, and support
+                // loss can trigger a drop without a pointer grant.
+                let mut tracks = state.0.lock().unwrap();
+                let track = tracks.get_mut(label).ok_or(denied)?;
+                let start = track.prepare_toss(&stage, rect)?;
+                if start != rect {
+                    // A correction starts at the verified contact. Never
+                    // save the out-of-bounds origin as a manual placement.
+                    correction = Some(rect);
+                    actors.push(start);
+                    continue;
+                }
             }
             // Flush a recent drag before arming suppression. This is a no-op
             // when the window is already at a temporary activity point.
@@ -325,6 +420,7 @@ impl Performance {
             screen,
             route,
             actors,
+            correction,
             zones,
             duration: Duration::from_millis(ms),
             start,
@@ -365,6 +461,9 @@ impl Performance {
                 }
             }
         }
+        // Place the verified contact first. Do not skip this corner when
+        // a slow compositor would advance straight to a later flight leg.
+        let correction = self.correction;
         let previous = self.route.sample(self.sent);
         let next = next_fraction(
             self.sent,
@@ -378,6 +477,7 @@ impl Performance {
             .flight
             .as_ref()
             .map_or(next, |f| f.step(self.sent, next));
+        let next = if correction.is_some() { 0. } else { next };
         if next >= 1.
             && self
                 .route
@@ -414,7 +514,12 @@ impl Performance {
             let expected = initial.at(previous[i]);
             errors[i] = (current.x - expected.x, current.y - expected.y);
             let target = initial.at(positions[i]);
-            if !stage.clear(current, target) {
+            if let Some(released) = correction {
+                if current != released || stage.toss_start(current)? != target {
+                    return None;
+                }
+                errors[i] = (0., 0.);
+            } else if !stage.clear(current, target) {
                 return None;
             }
             if relay.is_some_and(|p| !p.cue.response.attached()) {
@@ -467,6 +572,9 @@ impl Performance {
             if !self.screen.place(&view, rect) {
                 return None;
             }
+        }
+        if self.correction.take().is_some() {
+            self.start = now;
         }
         self.sent = next;
         Some(true)
@@ -649,6 +757,86 @@ fn next_fraction(sent: f64, elapsed: f64, lift: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_toss_and_late_layout_checks_preserve_the_last_manual_home() {
+        use super::super::toss::{Launch, Preset};
+        let mut stage = Stage {
+            work: Rect {
+                x: -1500.,
+                y: 30.,
+                w: 1500.,
+                h: 900.,
+            },
+            scale: 1.,
+            obstacles: vec![],
+            visit: None,
+        };
+        let released = Rect {
+            x: -1504.,
+            y: 450.,
+            w: 180.,
+            h: 190.,
+        };
+        let contact = released.at((4., 0.));
+        let obstacle = Rect {
+            x: -1321.,
+            y: 470.,
+            w: 1.,
+            h: 20.,
+        };
+        let toss = Kind::Toss(Launch {
+            velocity: [0., 0.],
+            preset: Preset::Normal,
+            side_impact: Default::default(),
+            silhouette: None,
+            quota: None,
+        });
+        let origin = released.point();
+        let target = contact.point();
+        let home = super::super::Point::new(-940, 225);
+        let mut track = Track::default();
+        track.interact(true, home);
+        track.interact(false, origin);
+        assert!(!released.intersects(obstacle));
+        assert!(contact.intersects(obstacle));
+        stage.bystander(obstacle, false, false);
+        assert_eq!(
+            track.prepare_toss(&stage, released),
+            Err(Rejection::Blocked)
+        );
+        assert!(!track.may_remember(origin, false));
+        // Both the debounce and periodic retries must revalidate occupancy,
+        // even after an intervening menu disarmed the original grant.
+        for _ in 0..2 {
+            assert!(track.approve_reentry(&stage, released, target).is_none());
+            assert!(!track.may_remember(origin, false));
+            assert!(track.issued.is_none());
+            track.interact(true, origin);
+            track.interact(false, origin);
+        }
+        stage.obstacles.clear();
+        let mut normal = Track::default();
+        let start = normal.prepare_toss(&stage, released).unwrap();
+        assert_eq!(start, contact);
+        assert!(!normal.may_remember(origin, false));
+        let route = stage.plan(&[start], &toss, (0., 0.), 0).unwrap();
+        assert_eq!(contact.at(route.sample(0.)[0]), contact);
+        assert_eq!(contact.at(route.sample(1.)[0]).y, 740.);
+        assert!(track.approve_reentry(&stage, released, home).is_none());
+        assert_eq!(
+            track.approve_reentry(&stage, released, target),
+            Some(contact)
+        );
+        assert!(!track.may_remember(target, true));
+        assert!(track.ticket.is_none());
+        // An actual regrab retires a queued correction for the old origin.
+        track.interact(true, target);
+        assert!(track.approve_reentry(&stage, released, target).is_none());
+        track.interact(false, home);
+        assert!(track.may_remember(home, true));
+        assert!(track.approve_reentry(&stage, released, target).is_none());
+    }
 
     #[test]
     fn a_drop_and_a_sweep_can_cross_a_group_gap_but_not_a_member() {

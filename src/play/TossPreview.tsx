@@ -17,10 +17,13 @@ function latestWall(frames: Point[], index: number) {
   }
 }
 
-export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boolean }) {
+export function TossPreview({ pet, still, preferences }: {
+  pet: Profile | Work; still?: boolean
+  preferences?: Pick<import('../social/model').Preferences, 'physics' | 'sideImpact'>
+}) {
   const reduced = useStill(still)
-  const [preset, choose] = useState<Physics>('normal')
-  const [side, setSide] = useState<SideImpact>('bounce')
+  const [preset, choose] = useState<Physics>(preferences?.physics ?? 'normal')
+  const [side, setSide] = useState<SideImpact>(preferences?.sideImpact ?? 'bounce')
   const [held, hold] = useState(false)
   const [speed, setSpeed] = useState(950)
   const [height, setHeight] = useState(340)
@@ -42,7 +45,11 @@ export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boole
   const actionId = action && interactionId(action.key, wall?.right ? 'right' : 'left')
   const receipt = useInteractionReceipt(root, String(round), actionId)
   const revision = 'generation' in pet ? pet.generation : undefined
-  useLayoutEffect(() => { run(undefined) }, [pet.id, pet.packId, pet.appearance, revision])
+  useLayoutEffect(() => {
+    choose(preferences?.physics ?? 'normal')
+    setSide(preferences?.sideImpact ?? 'bounce')
+    run(undefined)
+  }, [pet.id, pet.packId, pet.appearance, revision, preferences?.physics, preferences?.sideImpact])
   useEffect(() => {
     if (!request) return
     const stop = () => { if (document.hidden) run(undefined) }
@@ -64,6 +71,7 @@ export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boole
   if (!canRehearse()) return <p role="status">{unavailable}</p>
   return <div className="toss-preview" ref={root}>
     <p>独立静音试抛。不会移动桌面精灵或修改偏好。要启用请到本只设置的「桌面物理」。</p>
+    <small>{preferences ? '从本只已保存偏好开始。' : '从默认参数开始。'}仅模拟单屏空舞台，不含真实屏幕接缝、遮挡、窗沿、额度条和伙伴接住。合速度低于 650 像素/秒时按轻放处理。</small>
     <label>试抛预设<select value={preset} onChange={e => { choose(e.target.value as Physics); run(undefined) }}>
       {Object.entries(presets).map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}
     </select></label>

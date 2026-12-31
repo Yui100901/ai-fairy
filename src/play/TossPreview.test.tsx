@@ -176,3 +176,17 @@ it('drops pending replies on stop, swap or hide without replaying the command on
   }
   expect(invoke).toHaveBeenCalledTimes(3)
 })
+
+it('uses the selected original’s saved physics without writing draft overrides back or carrying them across pets', () => {
+  const preferences = { physics: 'heavy', sideImpact: 'peek' } as const
+  const { rerender } = render(<TossPreview pet={pet} preferences={preferences} />)
+  const preset = () => screen.getByLabelText<HTMLSelectElement>('试抛预设')
+  const side = () => screen.getByLabelText<HTMLSelectElement>('试抛侧碰')
+  expect([preset().value, side().value]).toEqual(['heavy', 'peek'])
+  fireEvent.change(preset(), { target: { value: 'spring' } })
+  fireEvent.change(side(), { target: { value: 'stop' } })
+  expect(preferences).toEqual({ physics: 'heavy', sideImpact: 'peek' })
+  rerender(<TossPreview pet={defaults().pets[1]!} />)
+  expect([preset().value, side().value]).toEqual(['normal', 'bounce'])
+  expect(invoke).not.toHaveBeenCalled()
+})
