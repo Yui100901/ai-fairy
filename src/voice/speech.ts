@@ -5,6 +5,7 @@ import type { Profile } from '../profiles/model'
 import type { Line } from '../studio/model'
 import type { Turn } from '../panels/chat/useConversation'
 import { defaultTts, endpoint, resolveSpeech, type PreviewRequest, type Request, type TtsApi, type TtsConfig } from './tts'
+import { adaptVoice, type FrozenVoice, type VoiceReport } from './expression'
 import { localVoices, playAudio, speakLocal, speakRemote, voiceProblem, type Events } from './speechPlayer'
 
 export { voiceKey, selectVoice, voiceProblem } from './speechPlayer'
@@ -41,7 +42,7 @@ type Entry = {
   standalone?: Profile
   stamp: string
   volume: number
-} & ({ kind: 'preview' | 'chat' } | { kind: 'line'; idle: boolean; expires: number; reminder?: boolean })
+} & ({ kind: 'preview' | 'chat' } | { kind: 'line'; idle: boolean; expires: number; reminder?: boolean; report?: VoiceReport })
   & ({ load: () => Promise<ArrayBuffer> } | { request: Request; local: boolean })
 interface Task extends Events {
   entry: Entry
@@ -105,6 +106,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
 
   function valid(entry: Entry) {
     if (!context.enabled || recording || !env.visible()) return false
+    if (entry.kind === 'line' && 'request' in entry && context.synthesis === false) return false
     if (entry.kind === 'line' && active?.phase !== 'playing' && env.now() >= entry.expires) return false
     if ('load' in entry) {
       if (!window.AudioContext) return false
@@ -117,8 +119,9 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     return stamp(context.config, pet, preview) === entry.stamp
   }
 
-  function retire(task: Task, cancel: boolean) {
+  function retire(task: Task, cancel: boolean, reason = 'voice-cancelled') {
     active = undefined
+    if (task.entry.kind === 'line' && reason) task.entry.report?.(reason)
     task.entry.sync?.finish()
     env.cancel(task.timer)
     try { task.release?.(cancel) } catch { /* A closed audio device cannot block the queue. */ }
@@ -133,11 +136,11 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     function timeout() {
       if (active !== task) return
       const message = task.phase === 'playing' ? '朗读超时，已停止播放。' : '语音合成超时，请检查服务状态。'
-      done(true, message)
+      done(true, message, 'voice-expired')
     }
-    function done(cancel: boolean, message?: string) {
+    function done(cancel: boolean, message?: string, reason?: string) {
       if (active !== task) return
-      retire(task, cancel)
+      retire(task, cancel, reason ?? (message ? 'voice-failed' : cancel ? 'voice-cancelled' : ''))
       if (message && task.entry.kind !== 'line') {
         failure = { message, owner: task.entry.owner, preview: task.entry.kind === 'preview' }
       }
@@ -225,39 +228,47 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
   // Automatic lines have no backlog. Resolve against the saved slot, never
   // a preview draft. Pick one available source before initiating any I/O.
   function line(pet: Profile, libraryId: string, item: Line, readAudio: (token: string) => Promise<ArrayBuffer>,
-    expires = Infinity) {
-    if (waiting.length || recording || !context.enabled || !env.visible() || expires <= env.now()) return
-    if (active && (active.entry.kind !== 'line' || !active.entry.idle || item.scene === 'idle')) return
+    expires = Infinity, expression?: FrozenVoice) {
+    const report = expression?.report
+    if (expires <= env.now()) return report?.('voice-expired')
+    if (!context.enabled || !env.visible() || expression?.mode === 'off') return report?.('voice-muted')
+    if (waiting.length || recording || active && (active.entry.kind !== 'line' || !active.entry.idle || item.scene === 'idle'))
+      return report?.('voice-busy')
     const saved = context.pets ? context.pets.find(p => p.id === pet.id) : pet
-    if (!saved?.enabled || saved.revision !== pet.revision || saved.generation !== pet.generation) return
+    if (!saved?.enabled || saved.revision !== pet.revision || saved.generation !== pet.generation) return report?.('voice-cancelled')
     const override = saved.dialogue?.voice
     const mode = override && override !== 'line' ? override : item.voice
-    if (mode === 'silent') return
-    const { params, service, error, capabilities } = resolveSpeech(context.config, saved)
+    const resolved = resolveSpeech(context.config, saved)
+    const {service,error,capabilities} = resolved
+    if (mode === 'silent' || saved.tts?.disabled || resolved.params.volume === 0) return report?.('voice-muted')
+    const {params,changed,inRange,metrics} = adaptVoice(resolved,expression)
     const grant = saved.grant
     const local = service?.kind === 'system'
     // A missing interaction sound must not turn into a paid request.
     const explicit = context.api?.requireExplicitLineTts || item.stage || item.hotspot
+    const allowed = local || (!!service && grant?.libraryId === libraryId && grant.serviceId === service.serviceId &&
+      grant.revision === service.revision && (!changed || grant.expressive === true && inRange))
     const canSpeak = context.synthesis !== false && service && !error && (local
       ? !voiceProblem(localVoices(), params.voice, params.language)
       : !!context.api && (!explicit || mode === 'tts' || mode === 'preferTts') &&
-        !!window.AudioContext && grant?.libraryId === libraryId &&
-        grant.serviceId === service.serviceId && grant.revision === service.revision)
+        !!window.AudioContext && allowed)
     const audio = item.audio && window.AudioContext ? item.audio : undefined
     const base = {
       key: newKey(), name: saved.name, owner: saved.id, standalone: context.pets ? undefined : saved,
       stamp: lineStamp(context.config, saved), volume: params.volume,
-      idle: item.scene === 'idle', expires: Math.min(expires, env.now() + 6000),
+      report, idle: item.scene === 'idle', expires: Math.min(expires, env.now() + 6000),
     }
     if (audio && (mode === 'audio' || mode === 'preferAudio' || (mode === 'preferTts' && !canSpeak))) {
+      report?.('voice-audio', {fallback:Number(mode === 'preferTts')})
       waiting.push({ ...base, kind: 'line', load: () => readAudio(audio) })
     } else if (mode !== 'audio' && canSpeak && service) {
       const request: Request = {
         requestId: base.key, serviceId: service.serviceId, revision: service.revision, text: item.text, params,
         petId: saved.id, generation: saved.generation, line: { libraryId, id: item.id },
       }
+      report?.('voice-' + service.kind, metrics)
       waiting.push({ ...base, kind: 'line', local, request, volume: capabilities.serverVolume ? 100 : params.volume })
-    } else return
+    } else return report?.(service && !allowed && mode !== 'audio' ? 'voice-unconfirmed' : 'voice-unavailable', metrics)
     if (active) retire(active, true)
     next()
   }

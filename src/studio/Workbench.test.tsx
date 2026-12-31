@@ -40,7 +40,7 @@ const work: Work = { name: '小树', appearance: 'codex', id: 'first', packId: p
 async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelInfo) {
   let snapshot: Snapshot = { ...defaults(), studio: { ...defaultStudio(), works: saved ? [saved] : [] } }
   const config = defaultTts()
-  config.services.push({ ...initialService('openai'), serviceId: 'demo', enabled: true, revision: 7,
+  config.services.push({ ...initialService('openai'), serviceId: 'demo', enabled: true, revision: 7, speed: true,
     model: 'fake', defaults: { voice: 'mock' }, url: 'https://voice.example.test/v1' })
   config.global.serviceId = 'demo'
   snapshot.pets[0]!.tts = { serviceId: 'system' }
@@ -416,11 +416,15 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   click('应用与导出')
   fireEvent.click(screen.getByLabelText(/同时应用台词与语音/))
   fireEvent.click(field('允许此精灵自动联网朗读该库'))
+  expect(screen.getByText(/核对服务版本 7/)).toBeTruthy()
+  expect(screen.getByText('夜色很美。',{selector:'li'})).toBeTruthy()
+  fireEvent.click(screen.getByLabelText(/同时允许心理表现调整/))
   set('目标精灵', 'codex')
   set('目标精灵', 'antigravity')
   fireEvent.click(screen.getByLabelText(/同时应用台词与语音/))
   expect(field('允许此精灵自动联网朗读该库').checked).toBe(false)
   fireEvent.click(field('允许此精灵自动联网朗读该库'))
+  expect((screen.getByLabelText(/同时允许心理表现调整/) as HTMLInputElement).checked).toBe(false)
   await submit('仅应用')
   expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 0,
     dialogue: true, grant: { serviceId: 'demo', revision: 7, libraryId: 'lib-0' } })

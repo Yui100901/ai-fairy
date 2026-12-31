@@ -10,6 +10,7 @@ mod settings;
 pub(crate) mod story;
 mod timing;
 pub(super) mod travel;
+pub(crate) mod voice_preview;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
 use ai_fairy::{

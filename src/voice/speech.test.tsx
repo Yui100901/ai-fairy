@@ -581,6 +581,58 @@ it('keeps a missing interaction sound local even with an existing remote reading
   expect(api.synthesize).toHaveBeenCalledOnce()
 })
 
+it('requires separate line expression consent and reports cancellation without a late replay', async () => {
+  const {api,contexts} = audio()
+  const report = vi.fn(), read = vi.fn(async()=>new ArrayBuffer(16))
+  const saved:Profile = {...remotePet,grant}
+  const {result,rerender} = renderHook((p:Profile)=>useSpeech(true,config,[p],api),{initialProps:saved})
+  const line = (speed=1.1) => act(async()=>result.current.line(saved,libraryId,{...sentence,voice:'tts'},
+    read,Infinity,{mode:'fixed',style:'bright',speed,report}))
+  await line()
+  expect(report).toHaveBeenCalledWith('voice-unconfirmed',expect.anything())
+  const approved = {...saved,grant:{...grant,expressive:true}}
+  rerender(approved)
+  await line(1.5)
+  expect(api.synthesize).not.toHaveBeenCalled()
+  let release!: (bytes:ArrayBuffer)=>void
+  api.synthesize.mockReturnValueOnce(new Promise(resolve=>{release=resolve}))
+  await line()
+  expect(api.synthesize).toHaveBeenCalledExactlyOnceWith({
+    requestId:expect.any(String),serviceId:'server',revision:3,petId:saved.id,generation:saved.generation,
+    line:{libraryId,id:'hello'},text:sentence.text,
+    params:{voice:'',language:'',volume:20,speed:1.1,pitch:1,emotion:'轻快',instructions:''},
+  })
+  expect(report).toHaveBeenCalledWith('voice-http',expect.objectContaining({adjusted:1,emotion:1,pitch:0}))
+  rerender(saved)
+  expect(api.cancel).toHaveBeenCalledOnce()
+  await act(async()=>release(new ArrayBuffer(16)))
+  expect(report).toHaveBeenLastCalledWith('voice-cancelled')
+  expect(contexts.every(x=>!x.source.start.mock.calls.length)).toBe(true)
+  expect(read).not.toHaveBeenCalled()
+  expect(JSON.stringify(report.mock.calls)).not.toMatch(/我来啦|voice.example|private-ref/)
+})
+
+it('never synthesizes muted or zero-volume expressions, and uses the original audio at most once', async () => {
+  const {api,speak} = audio()
+  const load = vi.fn(async()=>new ArrayBuffer(16))
+  const saved:Profile = {...remotePet,grant:{...grant,expressive:true}}
+  const {result,rerender} = renderHook((p:Profile)=>useSpeech(true,config,[p],api),{initialProps:saved})
+  const line = (mode:'off'|'relative') => act(async()=>result.current.line(saved,libraryId,
+    {...sentence,voice:'preferAudio'},load,Infinity,{mode,speed:1.1}))
+  await line('off')
+  rerender({...saved,tts:{...saved.tts,volume:0}})
+  await line('relative')
+  rerender({...saved,tts:{...saved.tts,disabled:true}})
+  await line('relative')
+  expect(load).not.toHaveBeenCalled()
+  rerender(saved)
+  await line('relative')
+  await line('relative')
+  expect(load).toHaveBeenCalledOnce()
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(speak).not.toHaveBeenCalled()
+})
+
 it('speaks one authorized local reminder without queueing, replays, or sending anything remotely', () => {
   const { api, speak, cancel } = audio()
   const { result, rerender } = renderHook((enabled: boolean) => useSpeech(enabled, config, pets, api), { initialProps: true })

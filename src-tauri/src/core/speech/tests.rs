@@ -315,6 +315,8 @@ async fn studio_validates_auto_lines_and_generates_only_on_explicit_request() {
     let tts = Tts::default();
     let name = service.service_id.clone();
     service.revision = 0;
+    service.speed = Some(true);
+    service.instructions = Some(true);
     let mut config = TtsConfig::default();
     config.services.push(service);
     let mut config = p
@@ -361,6 +363,32 @@ async fn studio_validates_auto_lines_and_generates_only_on_explicit_request() {
     apply["grant"]["revision"] = json!(1);
     let applied = studio(3, apply.clone()).unwrap();
     assert!(applied.config.pets[0].grant.is_some());
+    let original = request.params.clone();
+    request.params.speed = Some(1.12);
+    request.params.emotion = Some("轻快".into());
+    assert!(request.authorized(&applied).is_err());
+    let mut consent = applied.clone();
+    consent.config.pets[0].grant.as_mut().unwrap().expressive = Some(true);
+    assert!(request.authorized(&consent).is_ok());
+    request.params.speed = Some(1.5);
+    assert!(request.authorized(&consent).is_err());
+    request.params.speed = Some(1.12);
+    request.params.pitch = Some(0.);
+    assert!(request.authorized(&consent).is_err());
+    request.params.pitch = original.pitch;
+    request.params.instructions = Some("未批准的内容".into());
+    assert!(request.authorized(&consent).is_err());
+    request
+        .params
+        .instructions
+        .clone_from(&original.instructions);
+    consent.config.pets[0].tts.speed = Some(1.);
+    assert!(request.authorized(&consent).is_err());
+    consent.config.pets[0].tts.speed = None;
+    consent.config.pets[0].tts.volume = Some(0.);
+    request.params.volume = Some(0.);
+    assert!(request.authorized(&consent).is_err());
+    request.params = original;
     request.text = "其他内容".into();
     assert_eq!(request.current(&p, &packs).unwrap_err(), STALE);
     request.text = "你好".into();
@@ -451,4 +479,40 @@ fn ordinary_snapshot_roundtrips_presence_without_exposing_key_handles() {
     assert_eq!(view, saved.config.tts);
     view.services[1].credential = Some("invalid".into());
     assert!(p.restore_handles(&mut view).is_err());
+}
+
+#[test]
+fn expression_ranges_respect_http_placeholders_and_neutral_overrides() {
+    let mut config = TtsConfig::default();
+    let service = Service {
+        kind: Kind::Http, service_id: "test".into(), enabled: true,
+        template: Some(r#"{"input":"{{text}}","pitch":"{{pitch}}","tone":"{{instructions}}","rate":"{{speed}}"}"#.into()),
+        max_speed: Some(1.1), ..Default::default()
+    };
+    config.services.push(service.clone());
+    let prefs = Preferences {
+        service_id: Some("test".into()),
+        ..Default::default()
+    };
+    let base = config.resolve(&prefs).unwrap().1;
+    let mut request = Params {
+        pitch: Some(0.),
+        speed: Some(1.1),
+        instructions: Some("平静".into()),
+        ..base.clone()
+    };
+    let check = |p: &Preferences, r: &Params| config.allows_expression(&service, p, &base, r);
+    assert!(check(&prefs, &request));
+    request.speed = Some(1.11);
+    assert!(!check(&prefs, &request));
+    request.speed = Some(1.1);
+    request.emotion = Some("平静".into());
+    assert!(!check(&prefs, &request));
+    request.emotion.clone_from(&base.emotion);
+    let neutral = Preferences {
+        scope: Some(r#"["test",""]"#.into()),
+        instructions: Some(String::new()),
+        ..prefs
+    };
+    assert!(!check(&neutral, &request));
 }
