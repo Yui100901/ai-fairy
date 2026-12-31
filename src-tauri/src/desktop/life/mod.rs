@@ -1,6 +1,7 @@
 //! One coordinator for all registered openings. The workbench edits preferences,
 //! but closing or hiding it has no effect on the lifetime of an encounter.
 mod goodnight;
+pub(crate) mod psychology;
 mod relay;
 mod rhythm;
 pub(crate) mod runtime;
@@ -38,6 +39,7 @@ struct State {
     path: PathBuf,
     config: Config,
     book: Option<Book>,
+    psychology: Option<ai_fairy::psychology::Store>,
     engine: Engine,
     night: goodnight::Night,
     timings: timing::Timings,
@@ -135,6 +137,9 @@ pub(super) fn setup(app: &AppHandle) {
     let book = directory
         .as_ref()
         .and_then(|p| Book::open(&p.join("partners.sqlite")).ok());
+    let psychology = directory
+        .as_ref()
+        .and_then(|p| ai_fairy::psychology::Store::open(&p.join("psychology.sqlite")).ok());
     let path = directory
         .map(|p| p.join("desktop-life.json"))
         .unwrap_or_default();
@@ -144,6 +149,7 @@ pub(super) fn setup(app: &AppHandle) {
         path,
         config,
         book,
+        psychology,
         origin: Instant::now(),
         engine: Engine::new(random()),
         night: goodnight::Night::default(),
@@ -170,6 +176,13 @@ pub(super) fn prune(app: &AppHandle) {
     let mut state = state.lock().unwrap();
     if state.book.as_mut().is_some_and(|b| b.retain(&ids).is_err()) {
         state.book = None;
+    }
+    if state
+        .psychology
+        .as_mut()
+        .is_some_and(|s| s.retain(&ids).is_err())
+    {
+        state.psychology = None;
     }
     let mut next = state.config.clone();
     next.retain(&ids);
