@@ -317,6 +317,104 @@ const sentence: Line = {
   voice: 'preferTts', audio: 'installed-token',
 }
 
+it('speaks a confirmed inline phrase through the saved system voice only', () => {
+  const { api, speak, contexts } = audio()
+  const saved: Profile = { ...localPet, tts: { serviceId: 'system', speed: 1.2, volume: 25 }, grant }
+  const { result } = renderHook(() => useSpeech(true, config, [saved], api))
+  const report = vi.fn()
+  const item: Line = { ...sentence, scene: 'head', voice: 'tts', text: '🌱'.repeat(140),
+    get audio(): string { throw Error('inline phrases have no audio source') } }
+  act(() => result.current.line(saved, undefined, item, undefined, Date.now() + 1000,
+    { mode: 'relative', speed: 1.1, pitch: 1.15, report }))
+  expect(speak).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    text: item.text, voice: expect.objectContaining({ localService: true }), rate: 1.2, pitch: 1.15, volume: .25,
+  }))
+  const utterance = speak.mock.calls[0]![0]
+  act(() => utterance.onstart!({} as SpeechSynthesisEvent))
+  expect(result.current.phase).toBe('playing')
+  act(() => utterance.onend!({} as SpeechSynthesisEvent))
+  expect(result.current.phase).toBe('idle')
+  expect(report).toHaveBeenCalledExactlyOnceWith('voice-system', expect.objectContaining({ adjusted: 1 }))
+  expect(JSON.stringify(report.mock.calls)).not.toContain(item.text)
+  expect(contexts).toHaveLength(0)
+  expect(api.synthesize).not.toHaveBeenCalled()
+})
+
+it('cannot borrow a library grant or a file for inline text, even with an existing line id', async () => {
+  const { api, speak, contexts } = audio()
+  const authorized: Profile = { ...remotePet, grant: { ...grant, expressive: true } }
+  const { result } = renderHook(() => useSpeech(true, config, [authorized], api))
+  const load = vi.fn(async () => new ArrayBuffer(32))
+  for (const voice of ['audio', 'preferAudio', 'tts', 'preferTts'] as const) {
+    await act(async () => result.current.line(authorized, undefined, { ...sentence, voice }, load))
+  }
+  expect(load).not.toHaveBeenCalled()
+  expect(contexts).toHaveLength(0)
+  expect(speak).not.toHaveBeenCalled()
+  expect(api.synthesize).not.toHaveBeenCalled()
+  await act(async () => result.current.line(authorized, libraryId, sentence, load))
+  expect(api.synthesize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ line: { libraryId, id: sentence.id } }))
+})
+
+it.each(['muted', 'disabled', 'silent', 'zero', 'audio', 'off', 'expired', 'stale', 'removed',
+  'no profile', 'wrong scope', 'offline voice missing', 'revoked', 'service disabled', 'inherited remote'] as const)(
+  'keeps inline feedback text-only without a compatible saved voice (%s)', async why => {
+    const { api, speak, contexts } = audio()
+    const load = vi.fn(async () => new ArrayBuffer(24))
+    const settings = structuredClone(config)
+    if (why === 'service disabled') settings.services[0]!.enabled = false
+    if (why === 'inherited remote') settings.global.serviceId = remote.serviceId
+    if (why === 'offline voice missing') vi.stubGlobal('speechSynthesis', { speak, getVoices: () => [
+      { name: '云端', voiceURI: 'remote', lang: 'zh', localService: false },
+    ] })
+    const saved: Profile = { ...localPet, enabled: why !== 'removed', grant,
+      dialogue: { idleSeconds: 0, voice: why === 'silent' ? 'silent' : why === 'audio' ? 'audio' : 'line' },
+      tts: { disabled: why === 'disabled', volume: why === 'zero' ? 0 : 75,
+        ...(why === 'wrong scope' && { voice: 'old', scope: '["another",""]' }) } }
+    const { result } = renderHook(() => useSpeech(why !== 'muted', settings,
+      why === 'no profile' ? undefined : [saved], api, why !== 'revoked'))
+    const pet = why === 'stale' ? { ...saved, revision: saved.revision + 1 } : saved
+    await act(async () => result.current.line(pet, undefined, sentence, load,
+      why === 'expired' ? Date.now() : Infinity, { mode: why === 'off' ? 'off' : 'follow' }))
+    expect(result.current.phase).toBe('idle')
+    expect(load).not.toHaveBeenCalled()
+    expect(contexts).toHaveLength(0)
+    expect(speak).not.toHaveBeenCalled()
+    expect(api.synthesize).not.toHaveBeenCalled()
+  })
+
+it('rejects invalid inline text, and never replays after takeover, expiry or withdrawal', () => {
+  vi.useFakeTimers()
+  const { api, speak, cancel } = audio()
+  const { result, rerender } = renderHook((synthesis: boolean) => useSpeech(true, config, pets, api, synthesis),
+    { initialProps: true })
+  const play = (item = sentence) => result.current.line(localPet, undefined, item, undefined, Date.now() + 300)
+  act(() => {
+    for (const text of ['', '  ', ' 你好', '两\n句', '🌱'.repeat(141)]) play({ ...sentence, text })
+    for (const voice of ['silent', 'audio'] as const) play({ ...sentence, voice })
+  })
+  expect(speak).not.toHaveBeenCalled()
+  act(() => { play(); play() })
+  const utterance = speak.mock.calls[0]![0]
+  const late = utterance.onstart!
+  rerender(false)
+  rerender(true)
+  act(() => {
+    late.call(utterance, {} as SpeechSynthesisEvent)
+    play()
+    vi.advanceTimersByTime(301)
+    play()
+    const resume = result.current.interrupt()
+    play()
+    resume()
+    vi.advanceTimersByTime(1000)
+  })
+  expect(cancel).toHaveBeenCalledTimes(3)
+  expect(speak).toHaveBeenCalledTimes(3)
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(result.current).toMatchObject({ phase: 'idle', waiting: 0, error: '' })
+})
+
 it.each(['silent', 'no audio', 'read failure', 'decode failure', 'no grant', 'legacy'] as const)(
   'keeps interaction captions on both surfaces without a speech request: %s', async reason => {
     vi.useFakeTimers()

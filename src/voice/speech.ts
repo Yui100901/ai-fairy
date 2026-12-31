@@ -229,21 +229,41 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
 
   // Automatic lines have no backlog. Resolve against the saved slot, never
   // a preview draft. Pick one available source before initiating any I/O.
-  function line(pet: Profile, libraryId: string, item: Line, readAudio: (token: string) => Promise<ArrayBuffer>,
+  function line(pet: Profile, libraryId: string | undefined, item: Line, readAudio: ((token: string) => Promise<ArrayBuffer>) | undefined,
     expires = Infinity, expression?: FrozenVoice) {
     const report = expression?.report
-    if (expires <= env.now()) return report?.('voice-expired')
+    const inline = libraryId === undefined
+    if (!(expires > env.now())) return report?.('voice-expired')
     if (!context.enabled || !env.visible() || expression?.mode === 'off') return report?.('voice-muted')
-    if (waiting.length || recording || active && (active.entry.kind !== 'line' || !active.entry.idle || item.scene === 'idle'))
+    if (waiting.length || recording || active && (inline || active.entry.kind !== 'line' || !active.entry.idle || item.scene === 'idle'))
       return report?.('voice-busy')
-    const saved = context.pets ? context.pets.find(p => p.id === pet.id) : pet
+    const saved = context.pets ? context.pets.find(p => p.id === pet.id) : inline ? undefined : pet
     if (!saved?.enabled || saved.revision !== pet.revision || saved.generation !== pet.generation) return report?.('voice-cancelled')
     const override = saved.dialogue?.voice
     const mode = override && override !== 'line' ? override : item.voice
     const resolved = resolveSpeech(context.config, saved)
     const {service,error,capabilities} = resolved
-    if (mode === 'silent' || saved.tts?.disabled || resolved.params.volume === 0) return report?.('voice-muted')
+    if (mode === 'silent' || (inline && item.voice === 'silent') || saved.tts?.disabled || resolved.params.volume === 0)
+      return report?.('voice-muted')
     const {params,changed,inRange,metrics} = adaptVoice(resolved,expression)
+    const base = {
+      key: newKey(), name: saved.name, owner: saved.id, standalone: context.pets ? undefined : saved,
+      stamp: lineStamp(context.config, saved), volume: params.volume,
+      report, idle: item.scene === 'idle', expires: Math.min(expires, env.now() + 6000),
+    }
+    // A confirmed inline phrase is not a library entry. Only the saved
+    // system voice may say it, with no audio lookup, grant or network fallback.
+    if (inline) {
+      if (mode === 'audio' || item.voice === 'audio' || context.synthesis === false ||
+          service?.kind !== 'system' || service.serviceId !== 'system' || error || resolved.warnings.length ||
+          typeof item.text !== 'string' || !item.text || item.text.trim() !== item.text || item.text.length > 280 ||
+          [...item.text].length > 140 || /\p{Cc}/u.test(item.text) ||
+          voiceProblem(localVoices(), params.voice, params.language)) return report?.('voice-unavailable')
+      const request = { requestId: base.key, serviceId: service.serviceId, revision: service.revision, text: item.text, params }
+      report?.('voice-system', { ...metrics, fallback: Number(mode === 'preferAudio') })
+      waiting.push({ ...base, kind: 'line', local: true, request })
+      return next()
+    }
     const grant = saved.grant
     const local = service?.kind === 'system'
     // A missing interaction sound must not turn into a paid request.
@@ -255,12 +275,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
       : !!context.api && (!explicit || mode === 'tts' || mode === 'preferTts') &&
         !!window.AudioContext && allowed)
     const audio = item.audio && window.AudioContext ? item.audio : undefined
-    const base = {
-      key: newKey(), name: saved.name, owner: saved.id, standalone: context.pets ? undefined : saved,
-      stamp: lineStamp(context.config, saved), volume: params.volume,
-      report, idle: item.scene === 'idle', expires: Math.min(expires, env.now() + 6000),
-    }
-    if (audio && (mode === 'audio' || mode === 'preferAudio' || (mode === 'preferTts' && !canSpeak))) {
+    if (audio && readAudio && (mode === 'audio' || mode === 'preferAudio' || (mode === 'preferTts' && !canSpeak))) {
       report?.('voice-audio', mode === 'preferTts'
         ? {...metrics,adjusted:0,fallback:1,needsGrant:Number(!!service && !allowed)}
         : {fallback:0})
