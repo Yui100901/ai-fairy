@@ -184,4 +184,54 @@ impl Packs {
             .interactions
             .map(|v| v.index())
     }
+
+    /// Resolve the hit against one validated, in-memory overlay. In particular
+    /// a removed zone must not silently match a same-named part or a base rule.
+    pub(crate) fn preview_part(
+        &self,
+        mut index: ai_fairy::psychology::scene::SceneIndex,
+        design: Option<&Design>,
+        zone: &str,
+        gesture: &str,
+        active: &[String],
+        draw: impl FnMut() -> f64,
+    ) -> Result<serde_json::Value, String> {
+        let pack = index.profile["pack"]
+            .as_str()
+            .ok_or("请先选择已安装的形象")?;
+        let info = self.with_design(pack, design)?;
+        let map = info.interactions.unwrap_or_default();
+        let (base, accepts) = info
+            .hotspots
+            .iter()
+            .map(|h| (&h.id, &h.base, &h.accepts))
+            .chain(map.spatial.iter().map(|z| (&z.id, &z.base, &z.accepts)))
+            .find_map(|(id, base, accepts)| (id == zone).then_some((base, accepts)))
+            .ok_or("试触区域已变化，请重新选择")?;
+        index.profile["interactions"] = map.index();
+        // Use the very same gesture set supplied to partSignal in the pet
+        // window. Unknown custom IDs cannot synthesize new desktop gestures.
+        let part = index.profile["interactions"]["zones"][zone]
+            .as_str()
+            .unwrap_or(base);
+        if !map
+            .input()
+            .gestures
+            .get(part)
+            .is_some_and(|set| set.contains(gesture))
+        {
+            return Ok(serde_json::json!({"partId":part, "source":"fallback",
+                "reason":"此部位和上级均未设置该手势的回应"}));
+        }
+        let mut result = index.preview_part(zone, base, accepts, gesture, active, draw)?;
+        // IDs are unique across the merged rule table, even when the
+        // matched rule belongs to a parent or explicitly disables a gesture.
+        result["source"] = serde_json::json!(match result["ruleId"].as_str() {
+            Some(id) if design.is_some_and(|d| d.interactions.rules.iter().any(|r| r.id == id)) =>
+                "owner",
+            Some(_) => "author",
+            None => "fallback",
+        });
+        Ok(result)
+    }
 }

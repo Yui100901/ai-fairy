@@ -158,6 +158,13 @@ fn emotion(value: &str) -> bool {
     )
 }
 
+pub(crate) fn valid_gesture(value: &str) -> bool {
+    matches!(
+        value,
+        "tap" | "double" | "hold" | "stroke" | "tickle" | "repeat" | "grip" | "release" | "prop"
+    )
+}
+
 impl Rule {
     pub(super) fn available(&self, info: &Info) -> bool {
         self.action.as_ref().is_none_or(|action| {
@@ -173,20 +180,7 @@ impl Rule {
     }
 
     fn check(&self, info: &Info) -> Result<(), &'static str> {
-        if !valid_id(&self.part_id)
-            || !matches!(
-                self.gesture.as_str(),
-                "tap"
-                    | "double"
-                    | "hold"
-                    | "stroke"
-                    | "tickle"
-                    | "repeat"
-                    | "grip"
-                    | "release"
-                    | "prop"
-            )
-        {
+        if !valid_id(&self.part_id) || !valid_gesture(&self.gesture) {
             return Err("partId 或 gesture 无效");
         }
         if self.stage.as_deref().is_some_and(|v| {

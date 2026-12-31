@@ -225,6 +225,7 @@ fn main() {
             desktop::life::psychology::report_psychology_fact,
             desktop::life::psychology::acknowledge_psychology,
             desktop::life::psychology::preview_psychology,
+            desktop::life::psychology::trial::preview_part_reply,
             desktop::life::voice_preview::preview_voice_expression,
             desktop::life::psychology::clear_psychology_traces,
             desktop::life::replay::simulate_psychology,

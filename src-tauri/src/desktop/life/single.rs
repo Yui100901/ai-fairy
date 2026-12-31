@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-fn draw() -> f64 {
+pub(super) fn draw() -> f64 {
     ((random() >> 11) as f64) / 9_007_199_254_740_992.
 }
 
@@ -312,6 +312,21 @@ use ai_fairy::psychology::scene::Scenes;
 use tauri::{AppHandle, Manager};
 
 pub(super) fn load(app: &AppHandle, id: &str) -> Result<SceneIndex, String> {
+    let mut scene = base_index(app, id)?;
+    if let Some(pack) = scene.profile["pack"].as_str() {
+        let local =
+            app.state::<Profiles>()
+                .current_design(PetId::parse(id)?, pack, Some(scene.visual))?;
+        if let Some(index) = app.state::<Packs>().part_index(pack, local.as_ref()) {
+            scene.profile["interactions"] = index;
+        }
+    }
+    Ok(scene)
+}
+
+// A studio trial shares the installed media and catalogue, but must never
+// layer a draft on top of the owner's previously saved overrides.
+pub(super) fn base_index(app: &AppHandle, id: &str) -> Result<SceneIndex, String> {
     let mut profile = app.state::<Profiles>().scene_profile(PetId::parse(id)?)?;
     profile["alone"] = json!(app.state::<super::super::Registry>().all().len() <= 1);
     let packs = app.state::<Packs>();
@@ -329,16 +344,6 @@ pub(super) fn load(app: &AppHandle, id: &str) -> Result<SceneIndex, String> {
         profile["look"].as_str().ok_or("形象失效")?,
         &profile["model"],
     )?;
-    if let Some(pack) = profile["pack"].as_str() {
-        let local = app.state::<Profiles>().current_design(
-            PetId::parse(id)?,
-            pack,
-            profile["visual"].as_u64(),
-        )?;
-        if let Some(index) = packs.part_index(pack, local.as_ref()) {
-            profile["interactions"] = index;
-        }
-    }
     Ok(SceneIndex {
         visual: profile["visual"].as_u64().ok_or("版本失效")?,
         revision,

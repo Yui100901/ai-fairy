@@ -18,6 +18,114 @@ fn marked(root: &Path) -> Value {
 }
 
 #[test]
+fn trial_uses_an_installed_pack_and_an_isolated_complete_unsaved_overlay() {
+    use ai_fairy::psychology::scene::SceneIndex;
+    let src = tempdir().unwrap();
+    let author = marked(src.path());
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(src.path(), Kind::Folder).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    drop(src);
+    let (revision, rules, targets) = store.scene_assets("codex", &id, &Value::Null).unwrap();
+    let preview = |design: Option<&crate::packs::interactions::Design>, zone, gesture| {
+        let index = SceneIndex {
+            profile: json!({"pack":id}),
+            revision,
+            rules: rules.clone(),
+            targets: targets.clone(),
+            ..Default::default()
+        };
+        store.preview_part(index, design, zone, gesture, &[], || 0.)
+    };
+    let original = preview(None, "bag", "tap").unwrap();
+    assert_eq!(
+        original,
+        json!({"partId":"pouch","matchedPart":"pouch","ruleId":"mail",
+        "source":"author","action":"picnic:bite","line":"有你的信。","emotion":"curiosity"})
+    );
+    assert_eq!(
+        preview(None, "star", "tap").unwrap()["reason"],
+        "此区域未接受该手势"
+    );
+    assert_eq!(
+        preview(None, "star", "prop").unwrap()["reason"],
+        "此部位和上级均未设置该手势的回应"
+    );
+    let mut zones = author["hotspots"].clone();
+    // The author's articulated layers still depend on the original bag grip.
+    zones[1] = zones[0].clone();
+    zones[1]["id"] = json!("new-zone");
+    zones[1]["x"] = json!(0.6);
+    let mut raw = json!({"packId":id,"hotspots":zones,
+    "interactions":{"zones":{"new-zone":"pouch"},"rules":[
+        {"id":"mail","partId":"pouch","gesture":"tap","line":"草稿"},
+        {"id":"mute","partId":"pouch","gesture":"grip","disabled":true}
+    ]}});
+    let draft = serde_json::from_value(raw.clone()).unwrap();
+    let result = preview(Some(&draft), "new-zone", "tap").unwrap();
+    assert_eq!(
+        result,
+        json!({"source":"owner","partId":"pouch","matchedPart":"pouch",
+        "ruleId":"mail","line":"草稿"})
+    );
+    let parent = preview(Some(&draft), "new-zone", "hold").unwrap();
+    assert_eq!(
+        parent,
+        json!({"source":"author","partId":"pouch","matchedPart":"bag",
+        "ruleId":"block","reason":"此手势已禁用"})
+    );
+    let blocked = preview(Some(&draft), "new-zone", "grip").unwrap();
+    assert_eq!(blocked["source"], "owner");
+    assert_eq!(blocked["reason"], "此手势已禁用");
+    assert!(preview(Some(&draft), "star", "tap").is_err());
+    let mut broken = raw.clone();
+    broken["hotspots"][0]["id"] = json!("removed-grip");
+    let broken = serde_json::from_value(broken).unwrap();
+    assert!(preview(Some(&broken), "new-zone", "tap").is_err());
+    assert!(preview(None, "new-zone", "tap").is_err());
+    assert!(preview(None, "../other", "tap").is_err());
+    for stale in [json!("other"), json!("../../private")] {
+        raw["packId"] = stale;
+        let invalid = serde_json::from_value(raw.clone()).unwrap();
+        assert!(preview(Some(&invalid), "new-zone", "tap").is_err());
+    }
+    assert_eq!(preview(None, "bag", "tap").unwrap(), original);
+    assert_eq!(
+        json!(store.installed(&id).unwrap().interactions),
+        author["interactions"]
+    );
+}
+
+#[test]
+fn trial_resolves_a_new_spatial_zone_against_an_installed_glb() {
+    use ai_fairy::psychology::scene::SceneIndex;
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.fixture_action_model();
+    let mut raw = json!({"packId":id,"replaceSpatial":true,"interactions":{
+        "spatial":[{"id":"glove","partId":"hand-left","target":"index:0","base":"body",
+            "accepts":["grip"],"priority":2}],
+        "rules":[{"id":"caught","partId":"arm-left","gesture":"release","line":"松开啦"}]
+    }});
+    let preview = |raw| {
+        let index = SceneIndex {
+            profile: json!({"pack":id}),
+            ..Default::default()
+        };
+        let design = serde_json::from_value(raw).unwrap();
+        store.preview_part(index, Some(&design), "glove", "release", &[], || 0.)
+    };
+    assert_eq!(
+        preview(raw.clone()).unwrap(),
+        json!({"partId":"hand-left",
+        "source":"owner","matchedPart":"arm-left","ruleId":"caught","line":"松开啦"})
+    );
+    raw["interactions"]["spatial"][0]["target"] = json!("index:2047");
+    assert!(preview(raw).is_err());
+}
+
+#[test]
 fn one_part_can_span_two_poses_and_roundtrip_without_draft_state() {
     let src = tempdir().unwrap();
     let look = marked(src.path());
