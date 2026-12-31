@@ -49,7 +49,8 @@ export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, 
     }
   }, [place, host, revision])
 
-  function start(pointerId: number, surface: HTMLElement | null, drag: MemberDrag, finish: (ok: boolean) => void) {
+  function start(pointerId: number, surface: HTMLElement | null, drag: MemberDrag, finish: (ok: boolean) => void,
+    started?: () => void) {
     abortActive.current?.()
     const token = ++generation.current
     // A player can switch buttons on a free action or a DPI transition.
@@ -57,7 +58,7 @@ export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, 
     surface?.setPointerCapture?.(pointerId)
     const cancel = trackMember(pointerId, surface, drag, place!, host?.interaction, next => {
       if (token === generation.current) setLayout(next)
-    }, finish, () => { abortActive.current = undefined })
+    }, finish, () => { abortActive.current = undefined }, started)
     abortActive.current = () => {
       cancel()
       finish(false)
@@ -72,7 +73,7 @@ export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, 
 // and must never trigger another read.
 function trackMember(pointerId: number, surface: HTMLElement | null, drag: MemberDrag, place: PlaceMembers,
   interaction: Desktop['interaction'], show: (layout: Layout) => void, finish: (ok: boolean) => void,
-  unlock: () => void) {
+  unlock: () => void, started?: () => void) {
   let active = true
   let pending = false
   let requested = false
@@ -103,6 +104,10 @@ function trackMember(pointerId: number, surface: HTMLElement | null, drag: Membe
       do {
         requested = false
         const next = await place(drag)
+        if (active && started) {
+          started()
+          started = undefined
+        }
         // A confirmed release unlocks input immediately. The generation
         // check in show rejects its receipt after a new drag or revision.
         if (active || released) show(next)

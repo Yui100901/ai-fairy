@@ -11,6 +11,7 @@ interface Pins {
 
 interface Tap { hotspot: string; id: ActionRef; at: number }
 interface Press { confirm?: string; tap?: Tap }
+type Location = Pick<Hotspot, 'id' | 'accepts'> & { action?: string }
 
 // A press is never carried to a new question, even on the same painted
 // action. Ordinary head/body taps remain available outside an opt-in entry.
@@ -33,37 +34,41 @@ export function usePropOffers(question: Question | undefined, pins: Pins, enable
     return cancel
   }, [key, enabled, question?.key, cancel])
 
-  function matches(spot?: Hotspot, member = 0) {
+  function matches(spot?: Location, member = 0) {
     const receipt = question?.receive
     return receipt && receipt.member === member && spot?.id === receipt.hotspot && spot.action === receipt.action &&
       spot.accepts.includes('prop')
   }
-  function invite(spot?: Hotspot, member = 0) {
+  function invite(spot?: Location, member = 0) {
     if (member || !enabled || question || !spot?.accepts.includes('prop') || spot.action !== 'core:idle') return
     const id = pins.invitation?.(spot.id)
     return id && { id, hotspot: spot.id, at: performance.now() }
   }
-  function press(spot?: Hotspot, member = 0) {
+  function press(spot?: Location, member = 0) {
     const prior = first.current
     cancel()
     captured.current = !!question || !!(performing && spot?.accepts.includes('prop'))
     if (question) {
       down.current = { confirm: matches(spot, member) ? question.key : undefined }
-      return
+      return true
     }
     const tap = invite(spot, member)
     if (tap) {
       if (prior && prior.id === tap.id && prior.hotspot === tap.hotspot) first.current = prior
       down.current = { tap }
     }
+    return captured.current || !!tap
   }
-  function release(spot?: Hotspot, member = 0) {
+  function release(spot?: Location, member = 0, received?: () => void) {
     const held = down.current, prior = first.current
     const consumed = captured.current
     captured.current = false
     cancel()
     if (question) {
-      if (held?.confirm === question.key && matches(spot, member)) question.receive?.accept()
+      if (held?.confirm === question.key && matches(spot, member)) {
+        question.receive?.accept()
+        received?.()
+      }
       return true
     }
     if (!held?.tap) return consumed

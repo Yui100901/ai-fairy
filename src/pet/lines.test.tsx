@@ -6,6 +6,42 @@ import { RuntimeEnvironment, pageEnvironment } from '../runtime/environment'
 import { useWindowLines, type LinePhase } from './lines'
 
 afterEach(cleanup)
+it('sends only part/gesture on the existing head and body envelopes, guarding a real prop receipt separately', () => {
+  const pet = { ...defaults().pets[0]!, group: { mode: 'free' as const, copies: [1] } }
+  const bus = { onmessage: (_event: { data: unknown }) => {}, postMessage: vi.fn(), close: vi.fn() }
+  const env = { ...pageEnvironment, now: () => 100, channel: () => bus as unknown as BroadcastChannel }
+  const { result, rerender } = renderHook(({ blocked, accepting }) =>
+    useWindowLines(pet, true, blocked, undefined, blocked, undefined, accepting), {
+    initialProps: { blocked: false, accepting: false },
+    wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
+  })
+  const tap = { partId: 'cheek-left', gesture: 'tap' as const, local: [1, 2, 3], x: .5 }
+  const prop = { partId: 'hand', gesture: 'prop' as const }
+  const issued = () => bus.postMessage.mock.calls.map(([m]) => m).filter(m => m.type !== 'state')
+  act(() => {
+    result.current.gesture('head', 1, false, 'cheek', undefined, tap)
+    result.current.gesture('body', 0, false, 'bag', undefined, { partId: 'bag', gesture: 'grip' })
+    result.current.gesture('head')
+  })
+  expect(issued()).toEqual([
+    { type: 'gesture', scene: 'head', stage: 'head', hotspot: 'cheek', mapped: false, member: 1,
+      partId: 'cheek-left', gesture: 'tap', eventId: expect.any(String), at: 100, expires: 3100 },
+    { type: 'interaction', stage: 'body', round: 1, hotspot: 'bag', member: 0,
+      partId: 'bag', gesture: 'grip', eventId: expect.any(String), at: 100, expires: 1300 },
+    { type: 'gesture', scene: 'head', stage: 'head', hotspot: undefined, mapped: false, member: 0,
+      eventId: expect.any(String), at: 100, expires: 3100 },
+  ])
+  const receive = () => act(() => result.current.gesture('body', 0, false, 'star', undefined, prop))
+  rerender({ blocked: true, accepting: false })
+  receive()
+  expect(issued()).toHaveLength(3)
+  rerender({ blocked: true, accepting: true })
+  act(() => result.current.gesture('body', 0, false, 'bag', undefined, tap))
+  receive()
+  expect(issued()).toHaveLength(4)
+  expect(issued().at(-1)).toMatchObject({ type: 'interaction', stage: 'body', hotspot: 'star', ...prop })
+})
+
 it('emits once per stage and ignores a previous throw, stale revision, expired or retired reply', () => {
   const pet = defaults().pets[0]!
   const bus = { onmessage: (_event: { data: unknown }) => {}, postMessage: vi.fn(), close: vi.fn() }

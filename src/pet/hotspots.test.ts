@@ -2,7 +2,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { setFrame, type RenderFrame } from '../appearance/frame'
 import { hotspotAt, validHotspots, type Hotspot } from '../appearance/pack'
-import { memberHit, sameHit } from './gesture'
+import type { SpatialZone } from '../appearance/spatial'
+import type { InteractionMap } from '../profiles/model'
+import { locationOf, memberHit, partSignal, sameHit } from './gesture'
 import { readMask } from './hitMap'
 import { applyPeek } from './peekGeometry'
 
@@ -16,6 +18,75 @@ const prop: Hotspot = {
 }
 const zones = [sleeve, prop, { ...prop, id: 'later' }]
 afterEach(() => vi.restoreAllMocks())
+
+it('binds by the declared zone mapping, never by a matching zone name, and respects input permissions', () => {
+  const canvas = document.createElement('canvas')
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+  const frame: RenderFrame = {
+    aspect: 1, rect: { x: 0, y: 0, width: 1, height: 1 }, regions: [], alphaAt: () => 255,
+    hotspotAt: () => prop, copyTo() {},
+  }
+  setFrame(canvas, frame)
+  const map: InteractionMap = { gestures: { star: ['tap'], hand: ['tap', 'grip', 'release', 'prop'] } }
+  const hit = () => memberHit(canvas, 40, 50, 'pet', 1, 3, map, 'idle')!
+  expect(hit().partId).toBeUndefined()
+  map.gestures!.body = ['tap']
+  expect(hit().partId).toBe('body')
+  map.zones = { star: 'hand' }
+  const point = hit()
+  expect(point.partId).toBe('hand')
+  expect(partSignal(point, map, 'tap')).toBeUndefined()
+  for (const gesture of ['prop', 'grip', 'release'] as const)
+    expect(partSignal(point, map, gesture)).toEqual({ partId: 'hand', gesture })
+  map.zones.star = 'tail'
+  expect(sameHit(point, hit())).toBe(false)
+  setFrame(canvas, { ...frame, placeholder: true })
+  expect(hit().partId).toBeUndefined()
+  setFrame(canvas, { ...frame, fallback: 'loading' })
+  expect(hit().partId).toBeUndefined()
+})
+
+it('picks through the current camera only after undoing the member rotation, reflection, clip and alpha', () => {
+  const canvas = document.createElement('canvas')
+  const parent = document.createElement('div')
+  parent.append(canvas)
+  parent.style.rotate = '90deg'
+  canvas.style.transform = 'scaleX(-1)'
+  canvas.getBoundingClientRect = () => new DOMRect(20, 30, 200, 200)
+  const zone: SpatialZone = { id: 'ear-rim', partId: 'ear-left', base: 'head', target: 'bone:ear',
+    accepts: ['touch', 'prop'], priority: 3 }
+  const map: InteractionMap = { spatial: [zone], gestures: { 'ear-left': ['tap'] } }
+  const pick = vi.fn<NonNullable<RenderFrame['spatial']>['pick']>(() => ({
+    target: zone.target, local: [0, 0, 0], root: [0, 0, 0], via: 'skin', zone,
+  }))
+  const frame: RenderFrame = {
+    aspect: 2, rect: { x: 0, y: .25, width: 1, height: .5 }, regions: [], spatial: { pick },
+    hotspotAt: vi.fn(() => sleeve), alphaAt: u => u > .7 ? 0 : 255, copyTo() {},
+  }
+  setFrame(canvas, frame)
+  const hit = (u = .25, v = .4, action = 'idle') =>
+    memberHit(canvas, 20 + 200 * (1 - v), 30 + 200 * (1 - u), 'pet', 1, 2, map, action)
+  expect(hit(.9)).toBeNull()
+  expect(hit(.3, .1)).toBeNull()
+  expect(pick).not.toHaveBeenCalled()
+  const point = hit()!
+  expect(pick).toHaveBeenCalledWith(expect.closeTo(.25), expect.closeTo(.4), map.spatial)
+  expect(point).toMatchObject({ spatial: zone, partId: 'ear-left', pose: 'core:idle', zone: 'head' })
+  expect(locationOf(point)).toEqual({ id: zone.id, action: 'core:idle', accepts: zone.accepts })
+  expect(partSignal(point, map, 'tap')).toEqual({ partId: 'ear-left', gesture: 'tap' })
+  expect(sameHit(point, hit(.25, .4, 'happy'))).toBe(false)
+  expect(sameHit(point, { ...point, spatial: { ...zone, target: 'bone:other' } })).toBe(false)
+  pick.mockReturnValueOnce({ target: 'mesh:hat', local: [0, 0, 0], root: [0, 0, 0], via: 'surface' })
+  expect(hit()?.partId).toBeUndefined()
+  expect(frame.hotspotAt).not.toHaveBeenCalled()
+  pick.mockClear()
+  map.spatial = []
+  expect(hit()?.spatial).toBeUndefined()
+  map.spatial = [zone]
+  applyPeek(canvas, { inset: 0, clip: { left: .3, right: .3 } })
+  expect(hit()).toBeNull()
+  expect(pick).not.toHaveBeenCalled()
+})
 
 it('validates bounds against every crop and rejects malformed semantic data', () => {
   const range = (action: string) => action === 'core:idle' ? { first: 1, last: 3 } : undefined

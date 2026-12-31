@@ -4,7 +4,7 @@ import type { Desktop } from '../desktop'
 // Prefer a local release. If the window manager swallows it, wait for
 // movement to settle. Even a stalled IPC must release the interaction lock.
 export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean) => void,
-  tug?: { pointerId: number; attempt?: () => void }) {
+  tug?: { pointerId: number; attempt?: () => void; started?: () => void }) {
   let active = true
   let stop: (() => void) | undefined
   let quiet: number | undefined
@@ -58,7 +58,9 @@ export function beginDrag(host: Desktop, done: (ok: boolean, confirmed: boolean)
   }).catch(() => {}) // Still have the pointer event and the quiet timer.
   void host.interaction?.(true).catch(() => {})
   void host.drag().then(() => {
+    if (!active) return
     accepted = true
+    if (!cancelled && (!released || confirmed)) tug?.started?.()
     if (released) finish(true)
     else settle()
   }, () => finish(false))
