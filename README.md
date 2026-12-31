@@ -111,6 +111,8 @@ pnpm tauri dev
 
 ## 检查与构建
 
+提交前请阅读[贡献指南](CONTRIBUTING.md)和[执行权与回执](docs/architecture.md#执行权与回执)。可单独运行 `pnpm check:architecture` 检查依赖边界和 IPC 契约。
+
 Windows 默认使用 MSVC。使用 MinGW 和 Windows GNU 工具链时，源码可以放在中文目录，`windres` 的输出目录需要全英文路径。若默认构建目录包含中文，请在当前 PowerShell 中先运行 `$env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'ai-fairy-build'`。若本机用户目录也有中文，请换用可写的 ASCII 目录。构建产物会随之移到该目录。安装包仍使用项目生成的同一份图标。
 
 ```sh

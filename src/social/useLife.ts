@@ -43,7 +43,7 @@ function sameMine(a: Mine, b: Mine) {
 
 // Subscribe before the first read. A delayed reply cannot restore a withdrawn
 // permission or a previous profile. Pausing schedules one wakeup, no polling.
-function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled: boolean, command: string,
+function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled: boolean, command: 'my_life' | 'desktop_life',
   key: string, same?: (a: T, b: T) => boolean) {
   const [snapshot, set] = useState<{ key: string; data: T; paused: boolean }>()
   const value = enabled && snapshot?.key === key ? snapshot.data : undefined
@@ -57,7 +57,7 @@ function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled
     const refresh = async () => {
       const order = ++version
       try {
-        const data = await invoke<T>(command)
+        const data = await invoke<T>(command === 'my_life' ? 'my_life' : 'desktop_life')
         if (!live || order !== version) return
         window.clearTimeout(timer)
         fail(false)
