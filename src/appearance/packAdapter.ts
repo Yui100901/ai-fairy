@@ -26,22 +26,30 @@ function choose(ctx: RenderContext, plan: Plan) {
   return asset
 }
 
+interface Still {
+  media: string
+  placeholder?: boolean
+  selected?: 'poster' | 'core:idle'
+  reason?: string
+}
+
 function painter(ctx: RenderContext, plan: Plan) {
   const { canvas, size, dpr } = ctx
   const edge = Math.max(1, Math.round(size * dpr))
-  return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: string, placeholder?: boolean) => {
+  return (bitmap: ImageBitmap | HTMLCanvasElement, frames = 1, frame = 0, force = false, fallback?: Still) => {
     ctx.publish(() => {
       const output = paintFrame(canvas, edge, bitmap, frames, frame, plan.regions)
       const request = plan.requestedAction
       const selected = ctx.selection.selected
-      const still = fallback || (selected && singleFrameStrip(selected) ? '静态图' : undefined)
-      if (request?.startsWith('interaction:') && !placeholder) {
+      const still = fallback?.media || (selected && singleFrameStrip(selected) ? '静态图' : undefined)
+      if (request?.startsWith('interaction:')) {
         const media = still || (selected?.kind === 'video' ? '视频' : '精灵图')
-        output.interaction = { request, selected: plan.resolvedAction, media, reason: plan.reason }
+        output.interaction = { request, selected: fallback?.selected ?? plan.resolvedAction, media,
+          reason: fallback?.reason ?? plan.reason }
         if (!fallback && selected?.cut?.markers.length) output.interaction.markers = selected.cut.markers
       }
       const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction.replace(':', '-'))
-      return { ...output, placeholder, fallback: still || (substitute ? plan.resolvedAction : undefined) }
+      return { ...output, placeholder: fallback?.placeholder, fallback: still || (substitute ? plan.resolvedAction : undefined) }
     }, force)
   }
 }
@@ -72,7 +80,9 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
   if (plan.posterAvailable) stillIds.add(null)
   if (plan.idleStillId != null) stillIds.add(plan.idleStillId)
 
-  async function still(ids: Iterable<number | null> = stillIds, temporary = false) {
+  async function still({ temporary = false, reason, idleId }: { temporary?: boolean; reason?: string; idleId?: number } = {}) {
+    const returning = idleId !== undefined
+    const ids = returning ? [idleId] : stillIds
     for (const id of ids) {
       if (!current()) break
       try {
@@ -83,9 +93,15 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
           if (current()) {
             // A one-cell sheet is read via the native still command. Its
             // own frame carries spatial contacts, unlike a poster or idle.
-            const original = id === assetId && asset.frameCount === 1 && singleFrameStrip(asset)
-            paint(bitmap, 1, 0, true, original ? undefined : '静态图', temporary)
-            displayed = id === null ? 'poster' : '2d'
+            const original = !returning && id === assetId && asset.frameCount === 1 && singleFrameStrip(asset)
+            const poster = id === null || (!returning && asset.kind === 'video' && id === assetId)
+            const idle = returning || (!poster && id !== assetId)
+            const reduced = ctx.reduced && (asset.kind === 'video' || asset.frameCount > 1)
+            paint(bitmap, 1, 0, true, original ? undefined : {
+              media: '静态图', placeholder: temporary, selected: poster ? 'poster' : idle ? 'core:idle' : undefined,
+              reason: reason ?? (reduced ? '已开启减动' : poster || idle ? '当前动作素材不可用' : undefined),
+            })
+            displayed = poster ? 'poster' : '2d'
           }
           return true
         } finally {
@@ -126,12 +142,13 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
     stopClock?.()
     stopAudio?.()
     stopAudio = undefined
-    const shown = initial ?? await still()
+    const shown = initial ?? await still({ reason })
     if (!current()) return
     // A video rejected before the first frame keeps the already drawn
     // poster. Confirm it as the final fallback without decoding it again.
     const frame = initial && getFrame(ctx.canvas)
-    if (frame && frame.placeholder) ctx.publish(() => ({ ...frame, placeholder: false }), true)
+    if (frame && frame.placeholder) ctx.publish(() => ({ ...frame, placeholder: false,
+      interaction: frame.interaction && { ...frame.interaction, reason } }), true)
     if (shown) notice(reason + '已显示静态图。')
     else ctx.fail(reason + '已显示内置形象。')
   }
@@ -141,12 +158,12 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
     stopClock?.()
     stopAudio?.()
     stopAudio = undefined
-    if (asset.cut?.mode === 'once' && plan.idleStillId != null) void still([plan.idleStillId])
+    if (asset.cut?.mode === 'once' && plan.idleStillId != null) void still({ idleId: plan.idleStillId, reason: '动作播放完毕' })
   }
 
   async function start() {
     if (asset.kind === 'video') {
-      const poster = await still(stillIds, !ctx.reduced)
+      const poster = await still({ temporary: !ctx.reduced })
       if (!current()) return
       if (ctx.reduced) return fallback('已开启减少动态效果。', poster)
       let started = false
@@ -191,7 +208,7 @@ async function poster(ctx: RenderContext, packId: string, plan: Plan, reason: st
     const bitmap = await decode(data)
     try {
       if (ctx.current()) {
-        painter(ctx, plan)(bitmap, 1, 0, true, '静态封面')
+        painter(ctx, plan)(bitmap, 1, 0, true, { media: '静态封面', selected: 'poster', reason: reason || plan.reason })
         ctx.notice(reason ? reason + '已使用静态封面。' : '')
       }
     } finally { bitmap.close() }

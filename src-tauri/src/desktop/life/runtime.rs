@@ -6,7 +6,10 @@ use ai_fairy::{
     bonds::{Book, Clock, Event},
     social::{Ack, Action, Affinity, Cue, Member, Mode, Rect, Settlement},
 };
-use motion::{Kind, Outcome, Rejection};
+use motion::{
+    terrain::{self, Command, Options, Step},
+    Kind, Outcome, Rejection,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
@@ -24,11 +27,16 @@ pub(crate) struct Sample {
     hold_perch: bool,
     #[serde(default)]
     placement: bool,
-    perch_action: Option<motion::terrain::Command>,
+    perch_action: Option<Command>,
     sit_anchor: Option<f64>,
+    hang_hands: Option<[[f64; 2]; 2]>,
     reduced: bool,
     receipt: Option<(u64, u8, Ack)>,
     first_frame: Option<super::timing::FirstFrame>,
+}
+
+fn terrain_allowed(prefs: &super::Preferences, single: bool, reduced: bool, windows: bool) -> bool {
+    windows && single && prefs.perch && !prefs.fixed && !prefs.paused && !reduced
 }
 
 #[derive(Serialize)]
@@ -43,7 +51,7 @@ pub(crate) struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    support: Option<motion::terrain::Support>,
+    support: Option<terrain::Support>,
     fall: bool,
     beat: bool,
 }
@@ -408,7 +416,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     else {
         super::remove(app, window.label());
         motion::cancel(app, window.label());
-        motion::terrain::clear(app, window.label());
+        terrain::clear(app, window.label());
         return Ok(Reply {
             now: 0,
             cue: None,
@@ -422,10 +430,19 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         });
     };
     let label = window.label();
-    if sample.perch_action.is_some() && motion::ledge_cue(app, label).is_some_and(|cue| cue.walk) {
-        // A keyboard command can arrive without opening the pointer menu.
-        motion::cancel(app, label);
-        motion::terrain::suspend(app, label, true);
+    if let Some(action) = sample.perch_action {
+        // A keyboard command can interrupt a walk. A grip or release may
+        // arrive during a local posture transition, before the last frame.
+        let cue = motion::ledge_cue(app, label);
+        if cue.is_some_and(|cue| cue.walk)
+            || (matches!(action, Command::Hang | Command::Leave)
+                && cue.is_none()
+                && motion::outcome(app, label) == Some(Outcome::Running)
+                && terrain::support(app, label, revision).is_some())
+        {
+            motion::cancel(app, label);
+            terrain::suspend(app, label, true);
+        }
     }
     let moving = motion::outcome(app, label) == Some(Outcome::Running);
     let (member, now, travel, changed) = {
@@ -510,15 +527,10 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     };
     let mut fall = false;
     let mut travel = travel;
-    use motion::terrain::{self, Command, Options, Step};
     let controlled = motion::controlled(&window);
     let placing = sample.placement && controlled && sample.busy;
     let terrain = (!sample.precise || placing)
-        && prefs.perch
-        && !prefs.fixed
-        && !reduce
-        && single
-        && cfg!(windows)
+        && terrain_allowed(&prefs, single, reduce, cfg!(windows))
         && !crate::follow::muted(app);
     let mut target = None;
     let options = Options {
@@ -529,6 +541,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         revision,
         action: sample.perch_action,
         sit_anchor: sample.sit_anchor,
+        hang_hands: sample.hang_hands,
     };
     let b = member.body;
     let body = [b.x, b.y, b.width, b.height];
@@ -608,9 +621,9 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         let mut started = motion::start(app, travel);
         if let (Some(p), Err(error)) = (perch, &started) {
             if p.walking() && *error == Rejection::Blocked {
-                motion::terrain::interrupted(app, label, Some(p), false);
+                terrain::interrupted(app, label, Some(p), false);
             } else {
-                motion::terrain::clear(app, label);
+                terrain::clear(app, label);
                 if *error == Rejection::Blocked {
                     if prefs.gravity {
                         fall = true;
@@ -783,6 +796,30 @@ pub(crate) async fn evade(window: WebviewWindow, reason: Evade) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hanging_uses_the_existing_terrain_grant_and_never_enables_geometry() {
+        let sample: Sample = serde_json::from_value(serde_json::json!({
+            "revision": 1, "touch": 0, "busy": false, "reduced": false,
+            "perchAction": "hang", "hangHands": [[0.25, 0.1], [0.75, 0.1]]
+        }))
+        .unwrap();
+        assert_eq!(sample.perch_action, Some(Command::Hang));
+        assert_eq!(sample.hang_hands, Some([[0.25, 0.1], [0.75, 0.1]]));
+        let mut prefs = super::super::Preferences {
+            perch: true,
+            ..Default::default()
+        };
+        assert!(terrain_allowed(&prefs, true, false, true));
+        assert!(!terrain_allowed(&prefs, true, false, false));
+        assert!(!terrain_allowed(&prefs, false, false, true));
+        assert!(!terrain_allowed(&prefs, true, true, true));
+        prefs.fixed = true;
+        assert!(!terrain_allowed(&prefs, true, false, true));
+        prefs.fixed = false;
+        prefs.perch = false;
+        assert!(!terrain_allowed(&prefs, true, false, true));
+    }
+
     #[test]
     fn local_bounds_scale_once_across_negative_desktop_origins() {
         let g = Geometry {

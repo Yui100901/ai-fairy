@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { RenderFrame } from '../appearance/frame'
 import type { Plan } from '../appearance/pack'
 import { defaults } from '../profiles/model'
-import { perchBody, perchHint, seat, seatChoice, walkingHint } from '../social/perch'
+import { hang, hangHands, perchBody, perchHint, seat, seatChoice, walkingHint } from '../social/perch'
 import { alignContact, PerchControls } from './Perch'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -90,3 +90,47 @@ it('offers manual direction and stop when space is tight and does not infer a wa
   expect(walkingHint('left', true, frame)).toContain('通用步态')
   expect(walkingHint('right', false)).toContain('通用动作')
 })
+
+it('offers a grip, then lets a hanging pet release either edge explicitly', async () => {
+  const select = vi.fn()
+  invoke.mockResolvedValue(plan)
+  const ui = render(<PerchControls support={{ edge: 'bottom', anchor: 1, pose: 'stand' }} visual={visual} select={select} />)
+  await act(async () => {})
+  fireEvent.click(screen.getByRole('button', { name: '双手悬挂' }))
+  ui.rerender(<PerchControls support={{ edge: 'bottom', anchor: .25, pose: 'hang' }} visual={visual} select={select} />)
+  expect(screen.getByRole('status').textContent).toContain('下沿 · 双手悬挂')
+  fireEvent.click(screen.getByRole('button', { name: '松手' }))
+  expect(select.mock.calls).toEqual([['hang'], ['leave']])
+})
+
+it('uses both hands from the actual silhouette, rejecting ambiguous, missing or folded grips', () => {
+  const left = { id: 'left-hand', atMs: 0, x: .2, y: .25 }
+  const right = { id: 'right-hand', atMs: 1, x: .8, y: .25 }
+  const frame = { ...sample(2), interaction: { request: hang, selected: hang, media: '静态图', markers: [left, right] } }
+  expect(hangHands(frame, 200)).toEqual([[.2, .25], [.8, .25]])
+  expect(alignContact(frame, .25, 200, false, hang)).toBe(-10)
+  const full = { ...frame, mask: () => ({ width: 10, height: 10, data: new Uint8ClampedArray(400).fill(255) }) }
+  expect(hangHands(full, 100, undefined, { body: [0, 30, 100, 40], top: 0 })).toBeUndefined()
+  expect(hangHands(full, 100, undefined, { body: [0, 0, 100, 100], top: 0 })).toBeDefined()
+  expect(hangHands(full, 100, undefined, { body: [0, 0, 100, 100], top: 0, anchor: .1 })).toBeUndefined()
+  for (const markers of [[left], [left, right, left], [left, { ...right, x: .2 }], [left, { ...right, y: .5 }]]) {
+    expect(hangHands({ ...frame, interaction: { ...frame.interaction, markers } }, 200)).toBeUndefined()
+  }
+  const model = { ...frame, interaction: { ...frame.interaction, markers: [
+    { id: 'left-hand', atMs: 0, bone: 'l' }, { id: 'right-hand', atMs: 1, node: 'r' }] } }
+  expect(hangHands(model, 200)).toBeUndefined()
+  const projected = hangHands({ ...model, project: key => ({ x: key === 'bone:l' ? .28 : .67, y: .3 }) }, 200)
+  expect(projected?.[0][0]).toBeCloseTo(.2)
+  expect(projected?.[1][0]).toBeCloseTo(.8)
+  expect(projected?.[0][1]).toBeCloseTo(.25)
+})
+
+it.each([['climb', 'hand', .25, .33], ['jump', 'foot', .9, .85]] as const)(
+  'aligns %s with the right contact and clears stale or generic offsets', (motion, id, y, target) => {
+    const selected = 'interaction:ledge-' + motion, request = selected + '-right'
+    const drawn = { request, selected, media: '精灵图', markers: [{ id, x: .5, y, atMs: 0 }] }
+    const frame = { ...sample(2), interaction: drawn }
+    expect(alignContact(frame, target, 100, false, request)).toBe(3)
+    expect(alignContact(frame, target, 100, false, selected)).toBe(0)
+    expect(alignContact({ ...frame, interaction: { ...drawn, selected: 'core:moving' } }, target, 100, false, request)).toBe(0)
+  })

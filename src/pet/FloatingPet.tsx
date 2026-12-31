@@ -3,7 +3,7 @@ import { StoryChoice, useStory } from './StoryChoice'
 import { useReplyFrame } from './replyFrame'
 import { openChannel } from '../runtime/channel'
 import { PerchControls, usePerchAlignment } from './Perch'
-import { perchHint, seat } from '../social/perch'
+import { hang, perchHint, seat } from '../social/perch'
 import { useLife } from '../social/useLife'
 import { useFrameMeter } from '../appearance/frameMeter'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
@@ -180,9 +180,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const resting = !!life.support && !dock.active && !story.active && !custom && !cue && !live && !line && kind === 'idle' && !life.ledge
-  const seated = resting && life.support?.pose === 'sit' && life.support.anchor < 1
-  const strideHint = usePerchAlignment(root, resting || life.stride ? life.baseline : undefined,
-    members[0]!.size, seated, life.stride, mapped)
+  const hanging = resting && mapped && (life.tryingHang || life.support?.pose === 'hang')
+  const seated = resting && !hanging && life.support?.pose === 'sit' && life.support.anchor < 1
+  const strideHint = usePerchAlignment(root, resting || life.ledge ? life.baseline : undefined,
+    members[0]!.size, seated, life.stride, mapped, hanging ? hang : life.stride ? undefined : life.ledge)
   const edge = useEdgeStage(mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
   usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
@@ -245,6 +246,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (mapped && life.ledge && scene === life.scene) {
       return { size, pose: actionPose('moving'), action: life.ledge, sourceId: 'builtin' }
     }
+    if (hanging) return { size, pose: 'idle' as const, action: hang, sourceId: 'builtin' }
     if (seated && mapped) return { size, pose: 'idle' as const, action: seat, sourceId: 'builtin' }
     if (edge) return { size, pose: collapsed ? 'idle' as const : 'happy' as const, ...edge, sourceId: 'builtin' }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
@@ -584,7 +586,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         <div className="fairy-message" data-level={live?.level} role="status">{!menu && (custom?.message || cue?.frame?.message || live?.message || scene?.message || (line ? line.message :
           (kind === 'chat' && (!host?.openChat || error) ? '请在小屋打开对话' :
             dock.armed !== undefined ? '松手贴到' + (dock.armed ? '右边' : '左边') :
-            attention.escape?.struggling ? '扭一扭，想溜走…' : perchHint(life.target) || strideHint ||
+            attention.escape?.struggling ? '扭一扭，想溜走…' : perchHint(life.target) || strideHint || life.perchNote ||
             (life.support?.walkBlocked && '前方空间不足，已停步') || (life.support?.blocked && '这里放不下，保持原姿势') || dock.reason || message || (failed || error ? (host?.solo ? '请重新打开本只' : '请回主窗口') : idleHint))))}</div>
       </div>
       {host && (!host.solo || host.solo.quota) && <PetQuota visual={visual} label={displayName} show={hovered && !menu && !occupied && !failed} />}
