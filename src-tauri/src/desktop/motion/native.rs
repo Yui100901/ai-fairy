@@ -216,6 +216,7 @@ struct Performance {
     screen: Screen,
     route: Route,
     actors: Vec<Rect>,
+    correction: Option<Rect>,
     zones: Vec<[f64; 4]>,
     duration: Duration,
     start: Instant,
@@ -283,6 +284,12 @@ impl Performance {
                 return Err(Rejection::Blocked);
             }
         }
+        let mut correction = None;
+        if let (Kind::Toss(_), [actor]) = (kind, actors.as_mut_slice()) {
+            let start = stage.toss_start(*actor).ok_or(Rejection::Blocked)?;
+            correction = (start != *actor).then_some(*actor);
+            *actor = start;
+        }
         let route = stage
             .plan(&actors, kind, home, getrandom::u32().unwrap_or(0) as u8)
             .ok_or(Rejection::Blocked)?;
@@ -325,6 +332,7 @@ impl Performance {
             screen,
             route,
             actors,
+            correction,
             zones,
             duration: Duration::from_millis(ms),
             start,
@@ -365,6 +373,9 @@ impl Performance {
                 }
             }
         }
+        // Place the verified contact first. Do not skip this corner when
+        // a slow compositor would advance straight to a later flight leg.
+        let correction = self.correction;
         let previous = self.route.sample(self.sent);
         let next = next_fraction(
             self.sent,
@@ -378,6 +389,7 @@ impl Performance {
             .flight
             .as_ref()
             .map_or(next, |f| f.step(self.sent, next));
+        let next = if correction.is_some() { 0. } else { next };
         if next >= 1.
             && self
                 .route
@@ -414,7 +426,12 @@ impl Performance {
             let expected = initial.at(previous[i]);
             errors[i] = (current.x - expected.x, current.y - expected.y);
             let target = initial.at(positions[i]);
-            if !stage.clear(current, target) {
+            if let Some(released) = correction {
+                if current != released || stage.toss_start(current)? != target {
+                    return None;
+                }
+                errors[i] = (0., 0.);
+            } else if !stage.clear(current, target) {
                 return None;
             }
             if relay.is_some_and(|p| !p.cue.response.attached()) {
@@ -467,6 +484,9 @@ impl Performance {
             if !self.screen.place(&view, rect) {
                 return None;
             }
+        }
+        if self.correction.take().is_some() {
+            self.start = now;
         }
         self.sent = next;
         Some(true)

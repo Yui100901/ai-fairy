@@ -119,7 +119,7 @@ pub(crate) fn run(label: &str, request: Request) -> Result<Preview, &'static str
     let launch = Launch {
         preset,
         side_impact: side,
-        velocity: [speed, -0.4 * speed.abs()],
+        velocity: super::super::release::throw_velocity([speed, -0.4 * speed.abs()]),
         silhouette: None,
         quota: None,
     };
@@ -178,6 +178,55 @@ mod tests {
             speed: 950,
             height: 340,
             side: SideImpact::Bounce,
+        }
+    }
+
+    #[test]
+    fn projected_receipts_match_the_shared_css_playback_cases() {
+        let input: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../../src/play/sideImpact.fixture.json"
+        ))
+        .unwrap();
+        let mut cases = Vec::new();
+        for row in input {
+            for direction in [-1, 1] {
+                for side in [SideImpact::Bounce, SideImpact::Peek, SideImpact::Stop] {
+                    let speed = direction * row["speed"].as_i64().unwrap() as i16;
+                    let p = run(
+                        "main",
+                        Request {
+                            speed,
+                            side,
+                            height: row["height"].as_i64().unwrap() as i16,
+                            preset: serde_json::from_value(row["preset"].clone()).unwrap(),
+                            ..request()
+                        },
+                    )
+                    .unwrap();
+                    cases.push(serde_json::json!({"preset": row["preset"], "speed": speed,
+                        "side": side, "plan": p}));
+                }
+            }
+        }
+        // Compare the exact serialized receipt. Parsing a decimal back into
+        // f64 can differ by one ULP depending on the enabled JSON features.
+        let fixture = include_str!("../../../../../tests/fixtures/toss-plans.json");
+        assert_eq!(
+            serde_json::to_string(&cases).unwrap(),
+            fixture.split_whitespace().collect::<String>()
+        );
+    }
+
+    #[test]
+    fn preview_uses_the_same_gentle_release_gate() {
+        assert_eq!(
+            super::super::super::release::throw_velocity([650., 0.]),
+            [650., 0.]
+        );
+        for speed in [-600, 0, 600] {
+            let p = run("main", Request { speed, ..request() }).unwrap();
+            assert!(p.points.iter().all(|p| p[1] == 0));
+            assert!(p.walls.is_empty());
         }
     }
 

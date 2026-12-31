@@ -34,13 +34,22 @@ pub(super) struct Pending {
     issued: Instant,
 }
 
+pub(super) fn throw_velocity(velocity: [f64; 2]) -> [f64; 2] {
+    if velocity[0].hypot(velocity[1]) >= 650. {
+        velocity
+    } else {
+        [0., 0.]
+    }
+}
+
 impl Track {
     fn prepare(&mut self, revision: u64, velocity: [f64; 2], now: Instant) -> Option<Grant> {
         let speed = velocity[0].hypot(velocity[1]);
         if !speed.is_finite() || self.control.is_some() || self.running() {
             return None;
         }
-        let fast = speed >= 650.;
+        let velocity = throw_velocity(velocity);
+        let fast = velocity != [0., 0.];
         let request_id = NEXT.fetch_add(1, Ordering::Relaxed);
         if request_id == 0 {
             return None;
@@ -48,7 +57,7 @@ impl Track {
         self.release = request_id;
         self.pending = Some(Pending {
             revision,
-            velocity: if fast { velocity } else { [0., 0.] },
+            velocity,
             issued: now,
         });
         Some(Grant {
