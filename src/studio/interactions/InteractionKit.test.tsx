@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { InteractionKit } from './InteractionKit'
 import { download } from './archive'
@@ -45,6 +45,9 @@ it('requires confirmation, keeps facing variants independent, and supports repla
   change('区域宽度', '0.99')
   expect(screen.getByRole('alert').textContent).toContain('不能越界')
   change('区域宽度', '0.58')
+  let complete!: () => void
+  const saving = new Promise<'saved'>(resolve => { complete = () => resolve('saved') })
+  vi.mocked(download).mockReturnValueOnce(saving)
   fireEvent.click(button('导出 v3 角色包'))
   await waitFor(() => expect(download).toHaveBeenCalledOnce())
   const [files] = vi.mocked(download).mock.calls[0]!
@@ -53,7 +56,9 @@ it('requires confirmation, keeps facing variants independent, and supports repla
   expect(files.has('art/edge-peek-left.png')).toBe(true)
   expect(files.has('art/edge-peek-right.png')).toBe(false)
   expect(files.has('art/land-soft.png')).toBe(false)
-  expect(dirty).toHaveBeenLastCalledWith(false)
+  expect(dirty).toHaveBeenLastCalledWith(true)
+  await act(async () => { complete(); await saving })
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false))
 })
 
 it('edits a strip without altering another binding that reuses its pixels', async () => {
@@ -102,5 +107,5 @@ it('keeps the draft dirty after a cancelled save or a collision until a retry su
   expect(screen.getByDisplayValue('薄荷')).toBeDefined()
   fireEvent.click(save)
   await screen.findByText(/已保存 ZIP/)
-  expect(dirty).toHaveBeenLastCalledWith(false)
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false))
 })
