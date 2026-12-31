@@ -4,6 +4,7 @@ import type { Profile } from './model'
 import type { Preferences } from '../social/model'
 import { readPsychology, readShelf, savePsychology, type Snapshot, type Shelf } from '../psychology/repository'
 import { applyTemplate, suggest } from '../psychology/presets'
+import { GrowthEditor } from '../psychology/GrowthEditor'
 import { TraitsEditor } from '../psychology/TraitsEditor'
 
 const Debugger = lazy(async()=>({default:(await import('../psychology/Debugger')).PsychologyDebugger}))
@@ -74,6 +75,10 @@ function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:Psych
     {!draft.enabled&&<p>当前沿用原互动性格。可以先调整模板，勾选启用并保存后用于这只精灵。</p>}
     {!isTauri()&&<p>浏览器演示仅保留本页设置。</p>}
     <TraitsEditor key={key} draft={draft} change={edit} shelf={shelf} setShelf={setShelf} report={report} busy={busy}/>
+    <GrowthEditor key={'growth-'+key} petId={pet.id} snapshot={draft} change={edit} busy={busy} report={report}
+      onReset={development => {
+        setCurrent({...current,development});edit({...draft,development});remount(n=>n+1)
+      }}/>
     <label><input type="checkbox" checked={!!draft.local.tracking}
       onChange={e=>edit({...draft,local:{...draft.local,tracking:e.target.checked}})}/>记录本次运行的决策明细（最多 100 条）</label>
     {message&&<p role="status">{message}</p>}

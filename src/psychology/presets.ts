@@ -30,6 +30,15 @@ function baseRecipe(id:string,traits:Traits):PsychologyModule {
     format:'ai-fairy-psychology',version:1,id,revision:1,traits,
     dependencies:[{sourceId:'builtin',major:1,actions:[...actions]}],
     appraisal: standardAppraisal(),
+    needs:{
+      rest:{enabled:true,initial:20,perMinute:2,cost:4,recoveryPerMinute:4,enter:70,exit:35,intents:['rest']},
+      play:{initial:15,perMinute:1.5,recovery:45,intents:['play'],cooldownMs:60000},
+      social:{initial:10,perMinute:1,intents:[]},
+      attention:{initial:20,perMinute:1,intents:[]},
+      exploration:{initial:20,perMinute:1,recovery:45,intents:['observe']},
+      safety:{initial:10,perMinute:0,recovery:35,intents:['observe']},
+      food:{enabled:false,initial:0,perMinute:1,intents:[]},
+    },
     intents:[
       {id:'observe',on:'pet.idle',weight:1,expression:'watch',score:[
         {field:'emotion.fear',points:[[0,0],[100,4]]},
@@ -74,7 +83,7 @@ export function roll(seed:number, locked:readonly Trait[], current:Traits) {
   return next
 }
 export function asPreset(snapshot:Snapshot,name:string,id:string):Preset {
-  const value=resolvePsychology({...snapshot,enabled:true})
+  const value=resolvePsychology({...snapshot,enabled:true}, {})
   if(!value) throw Error('请先选择有效性格')
   const module=structuredClone(snapshot.module!)
   module.id=id

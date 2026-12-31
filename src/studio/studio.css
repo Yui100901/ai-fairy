@@ -91,7 +91,7 @@
 .fs-main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
 .fs-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   padding: 10px 16px;
   border-bottom: 1px solid #e7ebf0;
 }

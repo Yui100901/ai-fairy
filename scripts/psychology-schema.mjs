@@ -25,7 +25,12 @@ const behavior=Object.fromEntries(Object.entries(limits).map(([k,[lo,hi]])=>[k,
   ['patience','comfort','calmMs'].includes(k)?int(lo,hi):range(lo,hi)]))
 const defs={
   traits:obj(named(traitKeys,unit)),
+  program:obj({version:literal(1),enabled:bool,sourceId:id,actionId,
+    catalogRevision:int(0,Number.MAX_SAFE_INTEGER),libraryRevision:int(0,Number.MAX_SAFE_INTEGER),
+    slots:list(int(0,2),3,2),handoffs:list(id,2),allowFallback:bool},
+    ['version','enabled','sourceId','actionId','catalogRevision','libraryRevision','slots','handoffs','allowFallback']),
   local:obj({
+    programs:obj(named(['greet','paper','relay','comfort-in-place'],ref('program'))),
     traits:ref('traits'), locked:list(choice(...traitKeys),8), tracking:bool,
     growth:choice('off','habits','enabled'),sourceName:{type:'string',minLength:1,maxLength:48},
     overrides:obj(named(Object.keys(limits),ref('override'))),

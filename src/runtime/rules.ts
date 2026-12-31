@@ -4,7 +4,7 @@ import type { Profile } from '../profiles/model'
 import type { Scene } from '../studio/model'
 import type { SceneEnvironment } from './environment'
 import { ruleHistory, type Context, type Opportunity, type RuleCandidate } from './opportunity'
-import { permitted, prepareSingle, reference, type SingleSequence } from './single'
+import { permitted, prepareSingle, reference, resolveSingle, type SingleSequence } from './single'
 
 export interface RuntimeRules {
   revision: number
@@ -63,7 +63,8 @@ export async function readRuntimeRules(pets: readonly Profile[], read = listRule
       revision: snapshot.revision, candidates,
       async resolve(rule) {
         const item = items.get(reference(rule))
-        return item && prepareSingle(item, pet, 'rule', rule.allowFallback)
+        return item && prepareSingle(item, pet, 'rule', rule.allowFallback,
+          (owner, source, id) => resolveSingle(owner, source, id, snapshot.revision))
       },
     })
   }

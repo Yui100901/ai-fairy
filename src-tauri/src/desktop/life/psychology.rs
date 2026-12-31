@@ -19,20 +19,44 @@ fn require_pet(window: &WebviewWindow, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn snapshot(window: &WebviewWindow, id: &str) -> Result<Snapshot, String> {
+#[derive(serde::Serialize)]
+pub(crate) struct WindowSnapshot {
+    #[serde(flatten)]
+    profile: Snapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    development: Option<ai_fairy::bonds::GrowthView>,
+}
+
+fn with_progress(state: &super::State, id: &str, profile: Snapshot) -> WindowSnapshot {
+    let development = if state.config.memory {
+        state.book.as_ref().map(|b| b.development(id))
+    } else {
+        None
+    };
+    WindowSnapshot {
+        profile,
+        development,
+    }
+}
+
+fn snapshot(window: &WebviewWindow, id: &str) -> Result<WindowSnapshot, String> {
     let state = window.state::<Life>();
     let state = state.lock().unwrap();
-    Ok(state.psychology.as_ref().ok_or(STORAGE)?.read(id))
+    Ok(with_progress(
+        &state,
+        id,
+        state.psychology.as_ref().ok_or(STORAGE)?.read(id),
+    ))
 }
 
 #[tauri::command]
-pub(crate) fn read_psychology(window: WebviewWindow, id: String) -> Result<Snapshot, String> {
+pub(crate) fn read_psychology(window: WebviewWindow, id: String) -> Result<WindowSnapshot, String> {
     require_pet(&window, &id)?;
     snapshot(&window, &id)
 }
 
 #[tauri::command]
-pub(crate) fn my_psychology(window: WebviewWindow) -> Result<Snapshot, String> {
+pub(crate) fn my_psychology(window: WebviewWindow) -> Result<WindowSnapshot, String> {
     snapshot(&window, pet_id(&window)?.as_str())
 }
 
@@ -53,7 +77,7 @@ pub(crate) async fn save_psychology(
     enabled: bool,
     module: Option<Value>,
     local: Option<Value>,
-) -> Result<Snapshot, String> {
+) -> Result<WindowSnapshot, String> {
     main_only(&window)?;
     let gate = window.state::<tauri::async_runtime::Mutex<()>>();
     let _guard = gate.lock().await;
@@ -67,7 +91,7 @@ pub(crate) async fn save_psychology(
         if state.minds.configure(&id, &old, &result) {
             state.retire(window.app_handle(), &id);
         }
-        result
+        with_progress(&state, &id, result)
     };
     changed(window.app_handle());
     Ok(result)
@@ -100,7 +124,7 @@ pub(crate) async fn save_psychology_presets(
 }
 
 use crate::core::PetId;
-use ai_fairy::psychology::state::{Mind, MindEvent, View};
+use ai_fairy::psychology::state::{Activity, Mind, MindEvent, View};
 use tauri::Emitter;
 
 fn tracking(snapshot: &Snapshot) -> bool {
@@ -132,6 +156,31 @@ pub(crate) fn read_psychology_state(window: WebviewWindow, id: String) -> Result
 #[tauri::command]
 pub(crate) fn my_psychology_state(window: WebviewWindow) -> Result<View, String> {
     read_view(&window, pet_id(&window)?.as_str(), false)
+}
+
+// The pet only reports an activity edge. Neither a clock nor a duration
+// comes from a window, and the command cannot start an action or pay a reward.
+#[tauri::command]
+pub(crate) fn psychology_activity(
+    window: WebviewWindow,
+    visual_revision: u64,
+    revision: u64,
+    activity: Activity,
+) -> Result<(), String> {
+    let pet = pet_id(&window)?;
+    let id = pet.as_str();
+    verify_opening(&window, id, visual_revision)?;
+    let life = window.state::<Life>();
+    let mut host = life.lock().unwrap();
+    verify_config(&host, id, revision)?;
+    let at = now(&host);
+    let mode = if host.config.prefs(id).paused || host.config.pause_until > super::unix() {
+        Activity::Offline
+    } else {
+        activity
+    };
+    host.minds.activity(id, at, mode);
+    Ok(())
 }
 
 fn verify_opening(window: &WebviewWindow, id: &str, visual_revision: u64) -> Result<(), String> {
@@ -173,33 +222,7 @@ fn permits(state: &super::State, id: &str, e: &MindEvent) -> bool {
         "attention.drag" => prefs.escape,
         "attention.typing" => prefs.typing,
         k if k.starts_with("lift.") => prefs.lift_motion,
-        // Only an active native reservation can emit a social cue. Completion
-        // is settled by the coordinator, never by a presentation receipt.
-        k if k.starts_with("social.") => state.engine.scene().is_some_and(|scene| {
-            let Some(role) = scene.ids.iter().position(|s| s == id) else {
-                return false;
-            };
-            if scene.start.is_none()
-                || e.subject
-                    .as_ref()
-                    .is_some_and(|s| *s != scene.ids[1 - role])
-                || e.role
-                    .as_deref()
-                    .is_some_and(|r| r != ["initiator", "responder"][role])
-            {
-                return false;
-            }
-            use ai_fairy::social::Action;
-            match k {
-                "social.watch.started" => {
-                    scene.action == Action::Watch && role == 1 && prefs.affection
-                }
-                "social.ball.near" => scene.action == Action::Paper && role == 1,
-                "social.threat.started" => scene.action.warning() && role == 1,
-                "social.encounter" => true,
-                _ => false,
-            }
-        }),
+        k if k.starts_with("social.") => state.signals.permits(now(state), id, e),
         _ => true,
     }
 }
@@ -240,6 +263,9 @@ pub(crate) async fn commit_psychology_state(
     let version = host
         .minds
         .commit(&id, at, revision, expected_version, state, event.as_ref())?;
+    if let Some(e) = event.as_ref().filter(|v| v.source == "social") {
+        host.signals.consume(&id, e);
+    }
     if track {
         if let Some(trace) = trace {
             host.minds.trace(&id, at, trace);
@@ -282,4 +308,35 @@ pub(crate) fn clear_psychology_traces(window: WebviewWindow, id: String) -> Resu
         .clear_traces(&id);
     notify(&window);
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn reset_psychology_growth(
+    window: WebviewWindow,
+    id: String,
+    expected_revision: u64,
+    growth_revision: u64,
+    scope: String,
+) -> Result<ai_fairy::bonds::GrowthView, String> {
+    main_only(&window)?;
+    let gate = window.state::<tauri::async_runtime::Mutex<()>>();
+    let _guard = gate.lock().await;
+    require_pet(&window, &id)?;
+    let result = {
+        let life = window.state::<Life>();
+        let mut state = life.lock().unwrap();
+        if !state.config.memory
+            || state.psychology.as_ref().ok_or(STORAGE)?.read(&id).revision != expected_revision
+        {
+            return Err("本只配置或记忆权限已变化，请重新读取".into());
+        }
+        state
+            .book
+            .as_mut()
+            .ok_or(STORAGE)?
+            .reset_development(&id, growth_revision, &scope)
+            .map_err(|_| "成长记录已变化或暂不可用，请重新读取")?
+    };
+    changed(window.app_handle());
+    Ok(result)
 }

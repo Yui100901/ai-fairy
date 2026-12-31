@@ -22,7 +22,22 @@ export interface Config {
   experimental: boolean; exclusions: number[][]
   pets: Record<string, Preferences>; abilities: Record<string, Ability>
 }
+export interface Attitude {
+  version: 1
+  affection?: number
+  trust?: number
+  fear?: number
+  dependence?: number
+  rivalry?: number
+  resentment?: number
+  updatedAt: number
+  lastEvent: string
+  halfLifeMs?: number
+  experiences?: import('../psychology/engine/model').Recent[]
+}
 export interface Pair {
+  aToB?: Attitude
+  bToA?: Attitude
   a: string; b: string; paused: boolean; score: number; recent: string[]
   cards?: { event: string; day: number; reversed: boolean }[]
 }

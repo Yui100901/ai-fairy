@@ -56,11 +56,12 @@ export function useAffection({ enabled, available, revision, watch, temperament 
     return () => window.clearTimeout(timer)
   }, [phase])
 
-  const head = useCallback(() => {
+  const head = useCallback((soothe?: (id: number) => void) => {
     if (!enabled) return
     quietUntil.current = performance.now() + 300_000
     answer(!!phase)
     set(undefined)
+    if (phase && last.current !== undefined) soothe?.(last.current)
   }, [enabled, phase])
 
   const reaction = enabled && available && phase

@@ -1,5 +1,6 @@
 //! One coordinator for all registered openings. The workbench edits preferences,
 //! but closing or hiding it has no effect on the lifetime of an encounter.
+mod encounters;
 mod goodnight;
 pub(crate) mod psychology;
 mod relay;
@@ -12,7 +13,7 @@ pub(super) mod travel;
 use super::{motion, pet_id, MAIN};
 use crate::core::Profiles;
 use ai_fairy::{
-    bonds::{Book, Event, Keepsake},
+    bonds::{Attitude, Book, Event, Keepsake, Policy},
     social::{Engine, Member, Mode},
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,7 @@ struct State {
     psychology: Option<ai_fairy::psychology::Store>,
     minds: ai_fairy::psychology::state::Host,
     engine: Engine,
+    signals: ai_fairy::social::signal::Signals,
     night: goodnight::Night,
     timings: timing::Timings,
     origin: Instant,
@@ -58,8 +60,29 @@ struct State {
 }
 type Life = Mutex<State>;
 impl State {
+    fn policies(&self, ids: [&str; 2]) -> [Option<Policy>; 2] {
+        ids.map(|id| {
+            self.psychology
+                .as_ref()?
+                .active(id)
+                .map(Policy::from_snapshot)
+        })
+    }
+    fn direction(&self, owner: &str, other: &str, now: i64) -> Option<Attitude> {
+        if !self.config.memory {
+            return None;
+        }
+        self.psychology.as_ref()?.active(owner)?;
+        let pair = self.book.as_ref()?.get(owner, other)?;
+        if pair.paused {
+            return None;
+        }
+        pair.direction(owner, other, now)
+    }
+
     fn clear(&mut self, app: &AppHandle) {
         self.engine.clear();
+        self.signals = Default::default();
         self.night.clear();
         self.relay = None;
         if let Some(ticket) = self.moving.take() {
@@ -84,6 +107,7 @@ impl State {
             }
         }
         self.engine.cancel(id);
+        self.signals.revoke(id);
         self.night.retire(id);
         if let Some(member) = self.samples.remove(id) {
             motion::quota::remove(app, &member.label);
@@ -109,6 +133,10 @@ impl State {
         }
         config.revision += 1;
         config.write(&self.path)?;
+        if self.config.memory && !config.memory {
+            self.minds.clear_partners();
+            self.signals = Default::default();
+        }
         if self.config.global_change(&config) {
             self.clear(app);
         } else {
@@ -152,6 +180,7 @@ pub(super) fn setup(app: &AppHandle) {
         book,
         psychology,
         minds: Default::default(),
+        signals: Default::default(),
         origin: Instant::now(),
         engine: Engine::new(random()),
         night: goodnight::Night::default(),
@@ -206,6 +235,10 @@ pub(super) fn remove(app: &AppHandle, label: &str) {
         .map(|m| m.id.clone())
     {
         state.retire(app, &id);
+        let now = state.origin.elapsed().as_millis() as u64;
+        state
+            .minds
+            .activity(&id, now, ai_fairy::psychology::state::Activity::Offline);
         state.evaded.remove(&id);
     }
 }
@@ -238,6 +271,10 @@ struct Pair {
     paused: bool,
     recent: Vec<Event>,
     cards: Vec<Keepsake>,
+    #[serde(rename = "aToB", skip_serializing_if = "Option::is_none")]
+    a_to_b: Option<Attitude>,
+    #[serde(rename = "bToA", skip_serializing_if = "Option::is_none")]
+    b_to_a: Option<Attitude>,
 }
 
 #[tauri::command]
@@ -245,6 +282,7 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
     main_only(&window)?;
     let state = window.state::<Life>();
     let state = state.lock().unwrap();
+    let now = unix().saturating_mul(1000);
     let pairs = state
         .book
         .iter()
@@ -256,6 +294,8 @@ pub(crate) fn desktop_life(window: WebviewWindow) -> Result<Snapshot, String> {
             paused: p.paused,
             recent: p.recent.clone(),
             cards: p.cards.clone(),
+            a_to_b: state.direction(a, b, now),
+            b_to_a: state.direction(b, a, now),
         })
         .collect();
     Ok(Snapshot {
@@ -321,6 +361,11 @@ pub(crate) async fn manage_pair(
     }
     .map_err(|_| "无法更新伙伴记录")?;
     state.night.reset_pair(&a, &b);
+    if matches!(action, PairAction::Clear | PairAction::Pause) {
+        state.minds.forget_pair(&a, &b);
+        state.signals.revoke(&a);
+        state.signals.revoke(&b);
+    }
     if state
         .engine
         .scene()

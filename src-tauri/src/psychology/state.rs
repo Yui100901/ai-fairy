@@ -395,10 +395,43 @@ impl Trace {
     }
 }
 
+// Activity is reported on transitions only. Keep original timestamps from
+// the host clock and never infer sleep from a chosen but unpainted action.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Activity {
+    Awake,
+    Sleep,
+    Offline,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Transition {
+    at: u64,
+    activity: Activity,
+}
+
 #[derive(Default)]
 pub struct Run {
+    transitions: VecDeque<Transition>,
     state: Option<Mind>,
     traces: VecDeque<Trace>,
+}
+
+impl Run {
+    fn forget_where(&mut self, erase: impl Fn(&str) -> bool) {
+        let Some(s) = self.state.as_mut() else { return };
+        let n = s.recent.len() + s.seen.len() + s.origins.len();
+        s.recent
+            .retain(|r| !r.subject.as_deref().is_some_and(&erase));
+        s.seen.retain(|r| !r.subject.as_deref().is_some_and(&erase));
+        s.origins
+            .retain(|r| !r.key.strip_prefix("p:").is_some_and(&erase));
+        if n != s.recent.len() + s.seen.len() + s.origins.len() {
+            s.version += 1;
+            self.traces.clear();
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -408,12 +441,34 @@ pub struct View {
     pub version: u64,
     pub state: Option<Mind>,
     pub traces: VecDeque<Trace>,
+    pub transitions: VecDeque<Transition>,
 }
 
 #[derive(Default)]
 pub struct Host(BTreeMap<String, Run>);
 
 impl Host {
+    pub fn activity(&mut self, id: &str, at: u64, activity: Activity) {
+        if activity == Activity::Offline && !self.0.contains_key(id) {
+            return;
+        }
+        let changes = &mut self.0.entry(id.to_owned()).or_default().transitions;
+        if let Some(last) = changes.back_mut() {
+            if last.at > at || last.activity == activity {
+                return;
+            }
+            if last.at == at {
+                last.activity = activity;
+                return;
+            }
+        }
+        // When the producer is disconnected for a long time, discard the
+        // oldest interval rather than charging its duration to another mode.
+        if changes.len() == 128 {
+            changes.pop_front();
+        }
+        changes.push_back(Transition { at, activity });
+    }
     pub fn view(&self, id: &str, now: u64, revision: u64, tracking: bool) -> View {
         let run = self.0.get(id);
         let state = run
@@ -429,10 +484,26 @@ impl Host {
             revision,
             version: state.map_or(0, |s| s.version),
             state: state.cloned(),
+            transitions: run.map(|r| r.transitions.clone()).unwrap_or_default(),
             traces,
         }
     }
+    pub fn forget_pair(&mut self, a: &str, b: &str) {
+        for (owner, peer) in [(a, b), (b, a)] {
+            if let Some(run) = self.0.get_mut(owner) {
+                run.forget_where(|id| id == peer);
+            }
+        }
+    }
+    pub fn clear_partners(&mut self) {
+        for run in self.0.values_mut() {
+            run.forget_where(|_| true);
+        }
+    }
     pub fn retain(&mut self, ids: &BTreeSet<String>) {
+        for run in self.0.values_mut() {
+            run.forget_where(|id| !ids.contains(id));
+        }
         self.0.retain(|id, _| ids.contains(id));
     }
     pub fn clear_traces(&mut self, id: &str) {
@@ -551,7 +622,15 @@ impl Host {
             state.seen = seen.into_iter().filter(|s| s.until > state.at).collect();
         }
         let version = state.version;
-        self.0.entry(id.to_owned()).or_default().state = Some(state);
+        let run = self.0.entry(id.to_owned()).or_default();
+        while run
+            .transitions
+            .get(1)
+            .is_some_and(|next| next.at <= state.at)
+        {
+            run.transitions.pop_front();
+        }
+        run.state = Some(state);
         Ok(version)
     }
 }
@@ -560,6 +639,31 @@ impl Host {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn activity_intervals_are_ordered_bounded_and_scoped_to_the_original() {
+        let mut host = Host::default();
+        host.activity("b", 5, Activity::Offline);
+        assert!(host.view("b", 10, 7, false).transitions.is_empty());
+        host.activity("a", 2, Activity::Awake);
+        host.activity("a", 3, Activity::Sleep);
+        host.activity("a", 4, Activity::Sleep);
+        host.activity("a", 1, Activity::Offline);
+        host.activity("a", 6, Activity::Offline);
+        let rows = host.view("a", 9, 7, false).transitions;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].at, 3);
+        assert_eq!(rows[2].activity, Activity::Offline);
+        for at in 10..300 {
+            let mode = if at % 2 == 0 {
+                Activity::Awake
+            } else {
+                Activity::Sleep
+            };
+            host.activity("a", at, mode);
+        }
+        assert_eq!(host.view("a", 300, 7, false).transitions.len(), 128);
+    }
 
     fn first() -> (Mind, MindEvent) {
         let state = serde_json::from_value(json!({

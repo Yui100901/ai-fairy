@@ -23,6 +23,7 @@ import { actionPose, sceneAction } from './scenes'
 import { ApplyPersona, PublicEditor, moduleError } from './Modules'
 import './studio.css'
 
+const MindWorkbench = lazy(async () => ({ default: (await import('../psychology/Author')).Author }))
 const ActionWorkbench = lazy(async () => ({ default: (await import('./actions/ActionWorkbench')).ActionWorkbench }))
 
 interface Props {
@@ -39,7 +40,7 @@ interface Props {
 }
 
 const builtins: Record<Builtin, string> = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
-const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为', '动作库']
+const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为', '动作库', '心理与行为']
 
 function blank(id: string = newId()): Work {
   return { id, name: '', appearance: 'codex', packId: null, scale: 1,
@@ -159,6 +160,9 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   const [work, setWork] = useState(() => initial ?? blank())
   const [target, setTarget] = useState('')
   const [page, setPage] = useState(0)
+  const [openedMind, openMind] = useState(false)
+  const [mindDirty, setMindDirty] = useState(false)
+  const [mindBusy, setMindBusy] = useState(false)
   const [openedActions, openActions] = useState(false)
   const [actionDirty, setActionDirty] = useState(false)
   const [actionBusy, setActionBusy] = useState(false)
@@ -230,8 +234,9 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   }
 
   function leave(proceed: () => void) {
-    if (busy || actionBusy) return
-    if (actionDirty) confirm(dirty || generating ? '放弃未保存的动作、作品和台词修改并清理临时语音？' :
+    if (busy || actionBusy || mindBusy) return
+    if (mindDirty) confirm('放弃未保存的心理配方和工作台中的其他草稿？', '放弃修改', proceed)
+    else if (actionDirty) confirm(dirty || generating ? '放弃未保存的动作、作品和台词修改并清理临时语音？' :
       '放弃未保存的动作修改并离开工作台？', '放弃修改', proceed)
     else guard(proceed)
   }
@@ -283,10 +288,10 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
       event.preventDefault()
       leave(close)
     }}>
-    <fieldset className="fs-shell" disabled={busy || actionBusy}>
+    <fieldset className="fs-shell" disabled={busy || actionBusy || mindBusy}>
       <div className="fs-top fs-row">
         <h2 id="fs-title">精灵工作台</h2>
-        {page === 4 ? <span className="fs-grow">动作库</span> : <>
+        {page >= 4 ? <span className="fs-grow">{pages[page]}</span> : <>
         <select className="fs-grow" aria-label="我的作品" value={saved?.id ?? ''}
           onChange={event => {
             const next = studio.works.find(item => item.id === event.target.value)
@@ -305,8 +310,8 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
         </>}
         <button className="fs-close" aria-label="关闭工作台" onClick={() => leave(close)}>×</button>
       </div>
-      <div className={page === 4 ? 'fs-middle fs-actions' : 'fs-middle'}>
-        {page !== 4 && <div className="fs-side">
+      <div className={page >= 4 ? 'fs-middle fs-actions' : 'fs-middle'}>
+        {page < 4 && <div className="fs-side">
           <div className={'fs-scene ' + work.appearance}>
             <div className="sky"><i /><i /><i /><i /></div>
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
@@ -331,15 +336,18 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
         <div className="fs-main">
           <div className="fs-tabs" role="group" aria-label="工作台页面">
             {pages.map((label, index) => <button key={index} aria-pressed={page === index}
-              onClick={() => { if (index === 4) openActions(true); setPage(index); setStatus(undefined) }}>
-              {label}{index === 4 && actionDirty && <span aria-hidden="true" title="有未保存修改"> •</span>}
+              onClick={() => { if (index === 4) openActions(true); if (index === 5) openMind(true); setPage(index); setStatus(undefined) }}>
+              {label}{((index === 4 && actionDirty) || (index === 5 && mindDirty)) && <span aria-hidden="true" title="有未保存修改"> •</span>}
             </button>)}
           </div>
+          {openedMind && <Suspense fallback={page === 5 ? <p role="status">正在打开心理配方…</p> : null}>
+            <MindWorkbench visible={page === 5} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
+          </Suspense>}
           {openedActions && <Suspense fallback={page === 4 ? <p role="status">正在打开动作库…</p> : null}>
             <ActionWorkbench visible={page === 4} api={api?.author} packs={packs} pets={pets}
               onBusy={setActionBusy} onDirty={setActionDirty} confirm={confirm} />
           </Suspense>}
-          {page !== 4 && <div className="fs-body" ref={body}>
+          {page < 4 && <div className="fs-body" ref={body}>
             {model.prompt}
             {!api && <p className="fs-warning">当前为浏览器预览。保存、导入、导出及联网合成请使用桌面版。</p>}
             {shelf.error && <div className="fs-row">
@@ -445,12 +453,12 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                 return '已新建 ' + created.name + ' · ' + shortId(created.id) + '。'
               }))} key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
               work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
-              saved={saved} dirty={dirty || conflict || actionDirty}
-              apply={(show, choices) => show && actionDirty ? leave(() => apply(true, choices)) : apply(show, choices)} run={run} />}
+              saved={saved} dirty={dirty || conflict || actionDirty || mindDirty}
+              apply={(show, choices) => show && (actionDirty || mindDirty) ? leave(() => apply(true, choices)) : apply(show, choices)} run={run} />}
           </div>}
         </div>
       </div>
-      {page !== 4 && <div className="fs-bottom fs-row">
+      {page < 4 && <div className="fs-bottom fs-row">
         <div className="fs-message" role={status?.error ? 'alert' : 'status'}>
           {busy ? '处理中…' : generating ? '正在生成语音，修改台词或切换精灵将停止。' : status?.text ||
             (draft ? shelf.invalid || '台词库尚未保存。' : shelf.loading ? '正在读取素材…' :

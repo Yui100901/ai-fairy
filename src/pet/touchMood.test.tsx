@@ -4,6 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { touchMemory, useTouchMood } from './touchMood'
 import { suspension, useLift } from './lift'
 
+import { initialState } from '../psychology/engine'
+import { builtinPresets } from '../psychology/presets'
+import { touchSettings } from './touchPsychology'
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -110,4 +114,41 @@ it('retains the grip through one release and drops callbacks on a new capture or
   expect(result.current.pose).toBeUndefined()
   unmount()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+function exact(comfort = 2) {
+  const module = {...builtinPresets[0]!.module,
+    behavior:{patience:7,anger:.85,cling:.35,calmMs:40_000,comfort}}
+  return {module,state:initialState(module,'a')}
+}
+
+it.each([[.849,'angry'],[.85,'upset'],[.94749,'upset'],[.94751,'clingy']] as const)(
+  '固定 7 次耐心、85%% 生气、余下 35%% 撒娇，单次抽样 %s', (draw, expected) => {
+    const random = vi.fn(() => draw)
+    const run = touchMemory(random)
+    const mind = exact()
+    const results = Array.from({length:30},(_,i) => run.feed(100*i,'poke','brave',mind)!)
+    expect(results.slice(0,7).map(r => r.mood)).toEqual([undefined,'curious','curious','weary','weary','weary',expected])
+    expect(results[29]).toMatchObject({locked:true,expires:40_600,mood:expected})
+    expect(random).toHaveBeenCalledOnce()
+  })
+
+it('不恢复安抚缩短的终态期限，末尾 1.5 秒可立即收尾，下一轮独立', () => {
+  const run = touchMemory(() => .5)
+  const mind = exact(4)
+  for (let i=1;i<=7;i++) run.feed(i*100,'poke','calm',mind)
+  expect(run.feed(1000,'comfort','calm',mind)).toMatchObject({expires:9000,comfort:1})
+  expect(run.feed(1200,'poke','calm',mind)).toMatchObject({expires:9000,comfort:0})
+  expect(run.feed(7500,'comfort','calm',mind)).toMatchObject({mood:'soothed',count:0})
+  expect(run.feed(7600,'poke','calm',mind)).toMatchObject({round:2,count:1})
+})
+
+it('跟随模式读取当前情绪与连戳速度，固定模式保留分布', () => {
+  const dynamic = exact()
+  const calm = touchSettings({...dynamic,module:{...dynamic.module,behavior:{}}},1)
+  dynamic.state.emotion.anger = 90
+  const upset = touchSettings({...dynamic,module:{...dynamic.module,behavior:{}}},8)
+  expect(upset.anger).toBeGreaterThan(calm.anger)
+  expect(upset.patience).toBeLessThan(calm.patience)
+  expect(touchSettings(dynamic,8)).toMatchObject({patience:7,anger:.85,cling:.35})
 })

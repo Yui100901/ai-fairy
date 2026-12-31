@@ -115,6 +115,7 @@ export interface WindowCue extends Cue {
   landingEventId?: string
   interactionId?: string
   textOnly?: boolean
+  confirm?: boolean
 }
 
 // Only local gestures and presentation data cross this boundary. A gesture

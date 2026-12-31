@@ -90,7 +90,20 @@ export interface PsychologyModule {
   }
   social?: SocialRule[]
 }
+export type ProgramId = 'greet' | 'paper' | 'relay' | 'comfort-in-place'
+export interface ProgramBinding {
+  version: 1
+  enabled: boolean
+  sourceId: string
+  actionId: ActionId
+  catalogRevision: number
+  libraryRevision: number
+  slots: number[]
+  handoffs: string[]
+  allowFallback: boolean
+}
 export interface Local {
+  programs?: Partial<Record<ProgramId,ProgramBinding>>
   traits?: Partial<Traits>
   overrides?: Partial<Record<Setting,Override>>
   locked?: Trait[]

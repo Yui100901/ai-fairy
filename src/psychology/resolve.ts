@@ -8,7 +8,7 @@ function bounded(key:Setting, value:number) {
 }
 export function derived(t:Traits):Required<Behavior> {
   return {
-    idleRate: 0.5+t.activity/100, chance: 0.25+0.007*t.activity, temperature:1,
+    idleRate: 0.5+(t.activity*.8+t.extraversion*.2)/100, chance: 0.25+0.007*t.activity, temperature:1,
     patience:Math.round(21-t.sensitivity*.16),
     anger:Math.min(1,(t.sensitivity+100-t.friendliness)/200),
     cling:t.attachment/100, calmMs:20000+t.sensitivity*800,
@@ -32,7 +32,7 @@ export function resolveSetting(key:Setting, base:number, template?:number, local
   if (final!==value) steps.push({source:'范围修正',value:final})
   return {value:final,off,steps}
 }
-export function resolvePsychology(snapshot:Snapshot, offsets:Partial<Traits>={}) {
+export function resolvePsychology(snapshot:Snapshot, offsets:Partial<Traits>=snapshot.local.growth==='enabled' ? snapshot.development?.offsets ?? {} : {}) {
   if (!snapshot.module || snapshot.problem || !snapshot.enabled) return
   const {module,local}=snapshot
   const traits=Object.fromEntries(traitKeys.map(k=>{

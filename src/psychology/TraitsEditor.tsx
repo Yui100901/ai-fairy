@@ -29,6 +29,7 @@ export function TraitsEditor({draft,change,shelf,setShelf,report,busy}:{
   const {traits}=effective.module
   const locks=local.locked??[]
   const selected=shelf.presets.find(p=>p.module.id===target)
+  const preview=pending && resolvePsychology({...applyTemplate(draft,pending,retain),enabled:true})
   function edit(next:Snapshot) {
     remember(h=>[...h.slice(-15),draft])
     change(next)
@@ -86,14 +87,14 @@ export function TraitsEditor({draft,change,shelf,setShelf,report,busy}:{
     </details>
     {pending&&<div className="mind-difference">
       <strong>套用「{pending.name}」将替换模板规则</strong>
-      <p>{traitKeys.map(k=>traitNames[k]+' '+traits[k]+' → '+(applyTemplate(draft,pending,retain).local.traits?.[k]??pending.module.traits?.[k]??50)).join('　')}</p>
+      <p>{traitKeys.map(k=>traitNames[k]+' '+traits[k]+' → '+(preview?.module.traits[k] ?? 50)).join('　')}</p>
       <label><input type="checkbox" checked={retain} onChange={e=>keep(e.target.checked)}/>保留本只微调</label>
-      <p>保留锁定维度及单项策略。原件开关和伙伴历史不变。</p>
+      <p>保留锁定维度、单项策略与成长偏移。如需重置，展开下方「习惯与性格成长」。</p>
       <div className="mind-row"><button type="button" onClick={()=>{edit(applyTemplate(draft,pending,retain));choose(undefined)}}>应用到草稿</button>
       <button type="button" onClick={()=>choose(undefined)}>取消替换</button></div>
     </div>}
     <div className="mind-traits">{traitKeys.map(k=><div key={k}>
-      <label>{traitNames[k]} <b>{traits[k]}</b><input type="range" min={0} max={100} step={1} value={traits[k]}
+      <label>{traitNames[k]} <b>{traits[k]}</b><input type="range" min={0} max={100} step={1} value={local.traits?.[k] ?? draft.module!.traits?.[k] ?? 50}
         aria-label={traitNames[k]} disabled={locks.includes(k)} onChange={e=>update({traits:{...local.traits,[k]:Number(e.target.value)}})}/></label>
       <label><input type="checkbox" aria-label={'锁定'+traitNames[k]} checked={locks.includes(k)}
         onChange={e=>lock(k,e.target.checked)}/>锁定</label>

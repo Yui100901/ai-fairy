@@ -329,7 +329,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
     reminders: remindersReady ? reminderTargets(diary, life.value) : new Map(),
     presets: packs.presets,
     listRules: canEdit ? host?.profiles?.listRules : undefined,
-    api: host?.studio, studio, pets, open: windows.open, speech, tts, blocked,
+    api: host?.studio, studio, pets, groups: profiles.snapshot.groups, open: windows.open, speech, tts, blocked,
     muted: muted || (link.active && (!!paper.ball || !!playPanel || duetOpen)), busy: busy || profiles.loading || packs.loading,
   })
   useReminders({ diary, pets, settings: life.value, celebrate: lines.celebrate, story: startStory,
