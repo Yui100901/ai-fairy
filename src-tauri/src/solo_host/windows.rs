@@ -150,7 +150,11 @@ fn apply(app: &AppHandle, view: &WebviewWindow, restore: bool) -> Result {
 pub(super) fn change(app: &AppHandle, change: Change) -> Result {
     let host = app.state::<Host>();
     let restore = matches!(change, Change::Restore(_));
-    host.session().change(change)?;
+    {
+        let mut session = host.session();
+        session.change(change)?;
+        session.drag.interact(false);
+    }
     let view = app.get_webview_window(MAIN).ok_or(WINDOW_ERROR)?;
     if restore {
         edge::reset(&view);
@@ -172,6 +176,9 @@ pub(super) fn action(app: &AppHandle, action: Action) -> Result {
 fn perform(app: &AppHandle, action: Action, manual: bool) -> Result {
     let host = app.state::<Host>();
     let view = app.get_webview_window(MAIN).ok_or(WINDOW_ERROR)?;
+    if action != Action::Settings {
+        host.session().drag.interact(false);
+    }
     match action {
         Action::Settings => return show_panel(app),
         Action::Show | Action::Recall => {

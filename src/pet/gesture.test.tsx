@@ -182,6 +182,48 @@ it.each([
   expect(host.toss).not.toHaveBeenCalled()
 })
 
+it.each(['corrected', 'stationary', 'native', 'blur', 'cancel', 'hidden'] as const)(
+  'checks the standalone Windows drag before reporting a landing (%s)', async mode => {
+    vi.stubGlobal('devicePixelRatio', 1.5)
+    const current = defaults().pets[0]!
+    let ready!: () => void
+    const host = { ...bridge(), solo: { visual: current, exit: vi.fn() },
+      drag: vi.fn(async () => 17), watchMove: vi.fn(async (_moved: () => void) => vi.fn()),
+      confirmDrag: vi.fn(async () => mode !== 'stationary') }
+    host.interaction.mockImplementationOnce(() => new Promise(resolve => { ready = resolve }))
+    render(<FloatingPet pet={pets[0]} host={host} />)
+    const touch = screen.getByLabelText('摸摸小白的头')
+    Object.assign(touch, { hasPointerCapture: () => true })
+    pixels(touch.querySelector('canvas')!)
+    const down = { pointerId: 7, button: 0, buttons: 1, isPrimary: true, clientX: 96, clientY: 92 }
+    const end = { ...down, clientX: 171, clientY: 167 }
+    fireEvent.pointerDown(touch, down)
+    fireEvent.pointerMove(touch, end)
+    if (mode === 'native') host.watchMove.mock.calls.at(-1)![0]()
+    if (mode === 'blur') fireEvent(window, new Event('blur'))
+    if (mode === 'cancel') fireEvent.pointerCancel(touch, end)
+    if (mode === 'hidden') {
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    fireEvent.pointerUp(touch, { ...end, buttons: 0 })
+    fireEvent.lostPointerCapture(touch, end)
+    await act(async () => {})
+    expect(host.drag).toHaveBeenCalledOnce()
+    expect(screen.queryByText('安全着陆！')).toBeNull()
+    await act(async () => ready())
+    if (['blur', 'cancel', 'hidden'].includes(mode)) expect(host.confirmDrag).not.toHaveBeenCalled()
+    else expect(host.confirmDrag).toHaveBeenCalledWith({
+      schema: 1, revision: current.revision, grip: false, ticket: 17,
+      sample: mode === 'native' ? undefined : {
+        anchor: [96, 92], local: [171, 167], scale: 1.5, at: expect.any(Number),
+      },
+    })
+    expect(!!screen.queryByText('安全着陆！')).toBe(mode === 'corrected' || mode === 'native')
+    expect(host.interaction).toHaveBeenLastCalledWith(false)
+  },
+)
+
 it('interrupts play on a visual change and gives a recording priority over play and drag', async () => {
   const host = bridge()
   const current = defaults().pets[0]!

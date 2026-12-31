@@ -129,6 +129,7 @@ pub struct Info {
 
 pub struct Session {
     pub instance: Box<Instance>,
+    pub(super) drag: super::placement::Tracker,
     pub copies: Copies,
     pub shown: bool,
     pub tray: bool,
@@ -139,6 +140,7 @@ impl Session {
     pub fn new(instance: Box<Instance>) -> Self {
         Self {
             instance,
+            drag: Default::default(),
             copies: Copies::default(),
             shown: true,
             tray: false,

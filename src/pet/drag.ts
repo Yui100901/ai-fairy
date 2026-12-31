@@ -5,6 +5,7 @@ export type DragCheck = {
   schema: 1
   revision: number
   grip: boolean
+  ticket?: number
   sample?: { anchor: Vector; local: Vector; scale: number; at: number }
 }
 type Origin = { pointerId: number; anchor: Vector; revision: number; captured: boolean }
@@ -33,7 +34,9 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
   let sample: DragCheck['sample']
   const scale = window.devicePixelRatio
   const pointer = origin?.pointerId ?? tug?.pointerId
-  const verify = origin && host.confirmDrag
+  const revision = origin?.revision ?? host.solo?.visual.revision
+  const verify = revision !== undefined ? host.confirmDrag : undefined
+  let ticket: number | undefined
   const longDrag = tug?.attempt && window.setTimeout(tug.attempt, 1_200)
   const limit = window.setTimeout(() => finish(false), 30_000)
 
@@ -61,15 +64,19 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
   }
   function check() {
     if (!active || checking) return
-    if (!origin || !verify) return finish(true)
+    if (host.solo && ticket === undefined) return finish(true)
+    if (!verify || revision === undefined) return finish(ticket === undefined ? true : 'stationary')
     checking = true
     window.clearTimeout(quiet)
     void locking.then(async locked => {
       if (!active) return
       if (!locked) return finish(false)
-      const moved = await verify({ schema: 1, revision: origin.revision, grip: false,
+      if (ticket !== undefined && cancelled) return finish('stationary')
+      const moved = await verify({ schema: 1, revision, grip: false,
+        ...(ticket !== undefined && { ticket }),
         sample: !cancelled && !observed ? sample : undefined })
       if (!active) return
+      if (ticket !== undefined && (cancelled || moved !== true)) return finish('stationary')
       if (moved !== false) start()
       finish(moved === false ? 'stationary' : true)
     }).catch(() => finish(false))
@@ -114,8 +121,9 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
     else off()
   }).catch(() => {}) // Still have the pointer event and the quiet timer.
   const locking = host.interaction?.(true).then(() => true, () => false) ?? Promise.resolve(false)
-  void host.drag().then(() => {
+  void host.drag().then(issued => {
     if (!active) return
+    if (typeof issued === 'number') ticket = issued
     accepted = true
     if (!verify || observed) start()
     if (released) check()

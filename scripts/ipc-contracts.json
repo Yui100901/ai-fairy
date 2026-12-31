@@ -588,6 +588,26 @@
     ],
     "output": "独立试算摘要与分页结果"
   },
+  "solo_confirm_drag": {
+    "bounds": "协议 1，仅当前可见单只，原生窗口位置与指针校验，松手样本 350 毫秒内有效，每次至多补位一次",
+    "caller": "独立版精灵窗口",
+    "cancel": "换次、失焦、隐藏、改组、改变设置、释放交互锁或超过 30 秒时作废",
+    "client": "src/solo/host.ts",
+    "input": [
+      "request"
+    ],
+    "output": "实际外窗位置是否发生变化"
+  },
+  "solo_drag": {
+    "bounds": "仅当前精灵自身，Windows 非兼容窗口须处于交互中、可见、未穿透且无分身",
+    "caller": "独立版精灵窗口",
+    "cancel": "新拖动替换旧拖动，释放交互锁或关闭窗口时作废",
+    "client": "src/solo/host.ts",
+    "input": [
+      "schema"
+    ],
+    "output": "Windows 单宠的一次性拖动编号，其他平台或兼容窗口返回空"
+  },
   "solo_scene": {
     "bounds": "仅当前独立精灵",
     "caller": "独立版窗口",

@@ -1,4 +1,5 @@
 pub(crate) mod close_mode;
+mod drag;
 mod edge;
 mod house;
 mod input;

@@ -1,5 +1,8 @@
 pub(crate) mod gravity;
-use super::super::{platform, Registry};
+use super::super::{
+    drag::{geometry, Geometry},
+    Registry,
+};
 use super::travel::{fresh, Anchor, Travel};
 use super::{motion, pet_id, random, unix, Life, Profiles, State, MAIN};
 use ai_fairy::{
@@ -78,14 +81,6 @@ pub(crate) struct Reply {
     beat: bool,
 }
 
-struct Geometry {
-    screen: String,
-    scale: f64,
-    size: [f64; 2],
-    origin: [f64; 2],
-    pointer: Option<[f64; 2]>,
-}
-
 impl Geometry {
     fn placement(&self, revision: u64) -> motion::wall::Placement {
         motion::wall::Placement {
@@ -96,58 +91,7 @@ impl Geometry {
             scale: self.scale,
         }
     }
-}
 
-fn geometry(w: &WebviewWindow, watch: bool) -> Option<Geometry> {
-    if platform::compatible(w.app_handle(), w.label())
-        || !w.is_visible().ok()?
-        || w.is_minimized().ok()?
-    {
-        return None;
-    }
-    let monitor = w.current_monitor().ok()??;
-    let area = monitor.work_area();
-    let pos = w.inner_position().ok()?;
-    let size = w.inner_size().ok()?;
-    let scale = monitor.scale_factor();
-    if area.size.width == 0
-        || area.size.height == 0
-        || !scale.is_finite()
-        || scale <= 0.
-        || w.scale_factor().ok()? != scale
-        || size.width == 0
-        || size.height == 0
-    {
-        return None;
-    }
-    let origin = [f64::from(pos.x), f64::from(pos.y)];
-    let pointer = watch
-        .then(|| {
-            let p = w.cursor_position().ok()?;
-            #[cfg(target_os = "macos")]
-            let unit = w.primary_monitor().ok()??.scale_factor();
-            #[cfg(not(target_os = "macos"))]
-            let unit = scale;
-            let local = [
-                p.x / unit - origin[0] / scale,
-                p.y / unit - origin[1] / scale,
-            ];
-            local.iter().all(|x| x.is_finite()).then_some(local)
-        })
-        .flatten();
-    Some(Geometry {
-        screen: format!("{:?}:{:?}:{:?}", monitor.name(), area.position, area.size),
-        scale,
-        origin,
-        size: [size.width as f64 / scale, size.height as f64 / scale],
-        pointer,
-    })
-}
-
-impl Geometry {
-    fn valid(&self, [x, y]: [f64; 2]) -> bool {
-        x >= 0. && y >= 0. && x <= self.size[0] + 1. && y <= self.size[1] + 1.
-    }
     fn body(&self, [x, y, w, h]: [f64; 4]) -> Option<Rect> {
         (self.valid([x, y]) && self.valid([x + w, y + h]) && w > 0. && h > 0.).then(|| Rect {
             x: self.origin[0] + x * self.scale,

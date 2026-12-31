@@ -592,7 +592,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
     dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false), started)
       : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt, started },
-        start && !fromMenu && !grouped && !compatible && !host.solo && host.interaction ? {
+        start && !fromMenu && !grouped && !compatible && host.interaction ? {
           pointerId: start.pointerId, anchor: [start.clientX, start.clientY], captured: !!start.captured, revision: visual.revision,
         } : undefined)
   }
