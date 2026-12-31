@@ -38,6 +38,7 @@ test('edits curves using native controls, preserves the preview and reports inva
   button('隔离试算')
   expect(screen.getByText(/仍在使用上一个有效配方/)).toBeTruthy()
   expect(screen.getByText(/未连接 Rust 心理内核/)).toBeTruthy()
+  expect(screen.getByText(/浏览器可编辑语气/)).toBeTruthy()
   expect(JSON.parse(document.querySelector('pre')!.textContent!).traits.courage).toBe(90)
   expect(screen.queryByText('运行一步')).toBeNull()
   button('时间轴与对照')
@@ -79,4 +80,14 @@ test('an author selects the role held by this original in past partner events',(
   button('JSON')
   const module=JSON.parse((screen.getByLabelText('配方 JSON') as HTMLTextAreaElement).value)
   expect(module.relationship).toEqual({memoryRole:'responder'})
+})
+
+test('entering the author debugger preserves the selected original and leaves the draft unapplied',async()=>{
+  render(<Author {...props}/>)
+  button('心理状态调试器')
+  set('调试对象',pets[1]!.id)
+  expect(await screen.findByText(/原件 original-1 · 形象/)).toBeTruthy()
+  button('编辑心理配置')
+  expect(screen.getByLabelText<HTMLSelectElement>('配方应用对象').value).toBe(pets[1]!.id)
+  expect((await readPsychology(pets[1]!.id)).module).toBeNull()
 })

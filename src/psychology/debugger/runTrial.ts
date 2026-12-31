@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import type { Emotion, Emotions, PsychologyModule, Traits, Variant } from '../config'
-import type { EventKind, Need } from '../protocol'
+import { emotionKeys, traitKeys, type Emotion, type Local, type PsychologyModule, type Traits, type Variant } from '../config'
+import { needKeys, type EventKind } from '../protocol'
+import type { MindState } from '../engine'
+import type { Snapshot } from '../repository'
 import type { Actor, Contrast, ReplayView, Scenario, Statistics, Step } from './timeline'
 
 export const unavailable = '当前环境未连接 Rust 心理内核。请在桌面工作台运行试算。'
-// The isolated host returns only display fields and anonymous source slots.
-export interface Readout {
-  at: number
-  traits: Traits
-  emotion: Emotions
-  mood: {valence:number; arousal:number}
-  needs: Partial<Record<Need,number>>
-  urgent: Need[]
-  active: Emotion[]
-  origins: {key:number; effects:Partial<Emotions>}[]
-  recent: {kind:EventKind; subject?:string}[]
-}
+export type Readout = Pick<MindState, 'traits'|'emotion'|'mood'|'needs'|'urgent'|'active'|'recent'|'at'|'origins'>
 export type Numeric = { [K in 'traits'|'emotion'|'mood'|'needs']?: Partial<Readout[K]> }
+
+export function trialCopy(state: Readout): Numeric {
+  // Rebuild the DTO instead of copying maps from a diagnostic response.
+  function fields(key: keyof Numeric, names: readonly string[]) {
+    const row = state[key] as Record<string, number>
+    return Object.fromEntries(names.filter(k => Number.isFinite(row[k])).map(k => [k,row[k]]))
+  }
+  return {traits: fields('traits', traitKeys), emotion: fields('emotion', emotionKeys),
+    mood: fields('mood', ['valence','arousal']), needs: fields('needs', needKeys)}
+}
 
 interface Candidate {
   intentId: string
@@ -47,8 +48,11 @@ export interface TrialResult {
 export type TrialStep = Step & {patch?:Numeric; trust?:number}
 export interface Simulation {
   config:PsychologyModule
+  local?:Local
+  offsets?:Partial<Traits>
   script:Scenario
   until:number
+  copy?:Numeric
   single?:boolean
   contrast?:Contrast
   batch?:{actor:Actor;total:1|100;continuous:boolean}
@@ -61,6 +65,12 @@ export interface SimulationResult {
   revision:number
   difference?:number
   stats?:Statistics
+}
+
+export function simulationSettings(snapshot?:Snapshot) {
+  if(!snapshot) return {}
+  const {growth, traits, overrides, locked} = snapshot.local
+  return {local:{growth,traits,overrides,locked},offsets:growth==='enabled'?snapshot.development?.offsets:undefined}
 }
 
 // A new seek supersedes its predecessor. The identifier also protects against

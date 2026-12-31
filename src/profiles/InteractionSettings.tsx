@@ -118,7 +118,7 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
       {rules && <Section active={showRules} visible={visible}>{rules(scope)}</Section>}
       {(['traits', 'debug'] as const).map(mode => <Section key={mode} active={active === mode} visible={visible}>
         <PsychologyPanel pet={pet} mode={mode} temperament={preferences?.config.pets[pet.id]?.temperament}
-          onEdit={() => select('partners')} visible={visible && active === mode} onBusy={onBusy}
+          onEdit={() => select(mode === 'debug' ? 'traits' : 'partners')} visible={visible && active === mode} onBusy={onBusy}
           onDirty={mode === 'traits' ? onPsychologyDirty : ignoreDraft} />
       </Section>)}
     </div>

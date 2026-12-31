@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { PsychologyDebugger } from './Debugger'
+import { VoicePreview } from './author/VoicePreview'
 import { Trial } from './debugger/Trial'
 import { Replay } from './debugger/Replay'
 import type { Confirm } from '../studio/LibraryEditor'
@@ -21,8 +23,8 @@ interface Props {
   onBusy:(value:boolean)=>void; onDirty:(value:boolean)=>void
 }
 const init=samples[0]!
-const sections=['表单','JSON','隔离试算','时间轴与对照','发布与应用'] as const
-export function Author({visible,pets,packs=[],confirm,onDirty,onBusy}:Props) {
+const sections=['表单','JSON','隔离试算','时间轴与对照','发布与应用','心理状态调试器'] as const
+export function Author({visible,pets,packs=[],tts,confirm,onDirty,onBusy}:Props) {
   const [section,show]=useState<typeof sections[number]>('表单')
   const [recipe,set]=useState(init.module)
   const [lastGood,preview]=useState(recipe)
@@ -152,7 +154,18 @@ export function Author({visible,pets,packs=[],confirm,onDirty,onBusy}:Props) {
     {visible&&(section==='隔离试算'||section==='时间轴与对照')&&<div key={json(lastGood)} className="psy-panel mind-debug">
       {blocked&&<p>仍在使用上一个有效配方。</p>}
       <details><summary>最近通过校验的公开配方</summary><pre>{json(lastGood)}</pre></details>
-      {section==='隔离试算' ? <Trial config={lastGood}/> : <Replay config={lastGood}/>}
+      {section==='隔离试算' ? <>
+        <VoicePreview recipe={lastGood} pet={pet} tts={tts}/>
+        <Trial config={lastGood}/>
+      </> : <Replay config={lastGood}/>}
+    </div>}
+    {section==='心理状态调试器'&&<div className="psy-panel">
+      <select aria-label="调试对象" value={target} onChange={e=>{select(e.target.value);read(undefined)}}>
+        <option value="">选择调试原件</option>
+        {pets.map(p=><option key={p.id} value={p.id}>{p.name} · {p.id.slice(-6)}</option>)}
+      </select>
+      <button onClick={()=>update(n=>n+1)}>重新读取配置</button>
+      {pet&&snapshot&&<PsychologyDebugger pet={pet} visible={visible} snapshot={snapshot} onEdit={()=>show('发布与应用')}/>}
     </div>}
     {section==='发布与应用'&&<div className="psy-panel">
       <label>配方名称<input value={name} maxLength={48} onChange={e=>rename(e.target.value)}/></label>

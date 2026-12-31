@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { defaults } from '../profiles/model'
+import { emptySnapshot } from './repository'
+import { clearTraces, readMindState } from './bridge'
+import type { MindState } from './engine'
+import { simulationSettings, trialCopy } from './debugger/runTrial'
+import { PsychologyDebugger } from './Debugger'
+import slow from '../../schemas/psychology/slow-warmup.json'
+import { traitKeys, emotionKeys, type PsychologyModule, type Emotions, type Traits } from './config'
+
+vi.mock('@tauri-apps/api/core', async importOriginal=>({...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke:vi.fn(),isTauri:vi.fn()}))
+vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn()}))
+vi.mock('./bridge', () => ({readMindState:vi.fn(),clearTraces:vi.fn()}))
+vi.mock('../appearance/catalog',async importOriginal=>({...await importOriginal<typeof import('../appearance/catalog')>(),queryCatalog:async()=>({revision:16,items:[]})}))
+const config = slow as PsychologyModule
+const [pet, other] = defaults().pets
+const snapshot = {revision: 1, module: config, enabled: true, local: {tracking: true}}
+const state = {
+  owner:pet!.id,at:200,version:0,revision:1,active:[],recent:[],origins:[],history:[],seen:[],sequence:0,
+  paused:false,needs:{},urgent:[],needUsage:[],mood:{valence:0,arousal:20},
+  traits:Object.fromEntries(traitKeys.map(k=>[k,50])) as Traits,
+  emotion:Object.fromEntries(emotionKeys.map(k=>[k,0])) as Emotions,
+} as MindState
+const click = (label:string) => fireEvent.click(screen.getByRole('button',{name:label}))
+beforeEach(()=>{vi.mocked(isTauri).mockReturnValue(true);vi.mocked(listen).mockResolvedValue(()=>{})})
+afterEach(()=>{cleanup();vi.resetAllMocks()})
+
+function response(jobId:string,at=0){
+  const left={at,cast:{A:{state:{...state,at},trust:{},development:{habitCount:0,offsets:{}}}}}
+  return {jobId,revision:1,base:{},pages:[{left},{left},{left},{left}]}
+}
+
+test('web preview reports missing native support without a fallback, preserving the editor',()=>{
+  vi.mocked(isTauri).mockReturnValue(false)
+  render(<PsychologyDebugger pet={pet!} visible snapshot={emptySnapshot()}/>)
+  click('隔离试算')
+  expect(screen.getByText(/未连接 Rust 心理内核/)).toBeTruthy()
+  expect(screen.queryByText('运行一步')).toBeNull()
+  click('时间轴与对照')
+  fireEvent.click(screen.getByText('合成时间轴 JSON'))
+  click('导出合成场景')
+  expect((screen.getByLabelText('合成时间轴') as HTMLTextAreaElement).value).not.toContain(pet!.id)
+  expect(invoke).not.toHaveBeenCalled()
+  expect(readMindState).not.toHaveBeenCalled()
+})
+
+test('freeze, page, filter and copy numeric readouts without crossing same-name originals',async()=>{
+  const row={
+    traceId:'sample',at:70,source:'window' as const,kind:'touch.poke.confirmed' as const,
+    before:0,after:1,reason:'perceived',stage:'event' as const,
+    rows:[{id:'touch',reason:'locked',metrics:{count:7,anger:.85}}],
+  }
+  const base={state,version:0,now:200,revision:1}
+  vi.mocked(readMindState).mockResolvedValueOnce({...base,traces:[row],cursor:5})
+    .mockResolvedValueOnce({...base,traces:[{...row,traceId:'old',at:35}]})
+    .mockResolvedValue({...base,traces:[row]})
+  const view=render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
+  expect(await screen.findByText(/取样 200/)).toBeTruthy()
+  expect(screen.getByText(/生气率 85%/)).toBeTruthy()
+  click('冻结视图')
+  expect((screen.getByText('刷新现场') as HTMLButtonElement).disabled).toBe(true)
+  click('读取更早记录')
+  expect(await screen.findByText(/现场事件 · 2 条/)).toBeTruthy()
+  expect(readMindState).toHaveBeenLastCalledWith(pet!.id,5)
+  fireEvent.change(screen.getByLabelText('原因或规则'),{target:{value:'absent'}})
+  expect(screen.getByText(/暂无符合条件/)).toBeTruthy()
+  click('复制脱敏数值到试算')
+  vi.mocked(invoke).mockImplementation(async (_cmd,args)=>response((args as {jobId:string}).jobId) as never)
+  click('运行一步')
+  await waitFor(()=>expect(screen.getByText(/1\/64 步/)).toBeTruthy())
+  expect(invoke).toHaveBeenCalledTimes(1)
+  expect(invoke).toHaveBeenCalledWith('simulate_psychology',expect.objectContaining({
+    request:expect.objectContaining({copy:trialCopy(state),single:true,until:1})}))
+  expect(JSON.stringify(vi.mocked(invoke).mock.calls[0])).not.toContain(pet!.id)
+  expect(clearTraces).not.toHaveBeenCalled()
+  view.rerender(<PsychologyDebugger pet={{...other!,name:pet!.name}} visible snapshot={snapshot}/>)
+  await waitFor(()=>expect(readMindState).toHaveBeenCalledWith(other!.id))
+  expect(screen.queryByText(/取样 200/)).toBeNull()
+  expect(screen.queryByText(/85%/)).toBeNull()
+})
+
+test('copy excludes event identity, extra fields, partner keys, histories, source slots and cooldowns',()=>{
+  const copy=trialCopy({...state,emotion:{...state.emotion,...{private:3}},
+    recent:[{kind:'pet.idle',rootId:'private',subject:'private',result:'perceived',salience:1,at:1,expires:2}]})
+  expect(Object.keys(copy)).toEqual(['traits','emotion','mood','needs'])
+  expect(JSON.stringify(copy)).not.toContain('private')
+})
+
+
+test('a changed version cannot append a page to a frozen diagnostic view',async()=>{
+  const base={state,version:0,now:200,revision:1,traces:[]}
+  vi.mocked(readMindState).mockResolvedValueOnce({...base,cursor:10}).mockResolvedValue({...base,version:1})
+  const stop=vi.fn()
+  vi.mocked(listen).mockResolvedValueOnce(stop)
+  const view=render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
+  await screen.findByText(/取样 200/)
+  click('冻结视图')
+  expect(stop).toHaveBeenCalledOnce()
+  click('读取更早记录')
+  expect(await screen.findByText(/现场已更新/)).toBeTruthy()
+  expect(screen.getByText(/状态 0 · 取样 200/)).toBeTruthy()
+  view.rerender(<PsychologyDebugger pet={pet!} visible={false} snapshot={snapshot}/>)
+  expect(screen.queryByText(/取样 200/)).toBeNull()
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+test('only one current read is in flight and hiding releases the subscription',async()=>{
+  const stop=vi.fn()
+  let notify=()=>{}
+  vi.mocked(listen).mockImplementation(async (_name,fn)=>{
+    notify=()=>fn({event:'psychology-state-changed',id:1,payload:pet!.id} as never)
+    return stop
+  })
+  const first={state,version:0,now:200,revision:1,traces:[]}
+  let finish=()=>{}
+  vi.mocked(readMindState).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(first)}))
+    .mockResolvedValue({...first,state:{...state,at:300}})
+  const view=render(<PsychologyDebugger pet={pet!} visible snapshot={snapshot}/>)
+  await waitFor(()=>expect(readMindState).toHaveBeenCalledTimes(1))
+  act(()=>{notify();notify();notify()})
+  expect(readMindState).toHaveBeenCalledTimes(1)
+  await act(async()=>finish())
+  expect(await screen.findByText(/取样 300/)).toBeTruthy()
+  expect(readMindState).toHaveBeenCalledTimes(2)
+  view.rerender(<PsychologyDebugger pet={pet!} visible={false} snapshot={snapshot}/>)
+  expect(stop).toHaveBeenCalledOnce()
+  notify()
+  expect(readMindState).toHaveBeenCalledTimes(2)
+})
+
+test('copy to replay is local and does not include tracking, labels or disabled growth',async()=>{
+  const profile={...snapshot,local:{tracking:true,sourceName:'private',growth:'habits' as const},
+    development:{offsets:{courage:2},revision:4,lastStep:{},habitCount:1}}
+  expect(simulationSettings(profile).offsets).toBeUndefined()
+  expect(JSON.stringify(simulationSettings(profile))).not.toContain('private')
+  vi.mocked(readMindState).mockResolvedValue({state,version:0,now:200,revision:1,traces:[]})
+  vi.mocked(invoke).mockImplementation(async (_cmd,args)=>response((args as {jobId:string}).jobId) as never)
+  render(<PsychologyDebugger pet={pet!} visible snapshot={profile}/>)
+  await screen.findByText(/取样 200/)
+  click('复制脱敏数值到试算')
+  click('时间轴与对照')
+  expect(screen.getByLabelText<HTMLSelectElement>('起点').value).toBe('copy')
+  expect(screen.queryByText('导出合成场景')).toBeNull()
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('simulate_psychology',expect.objectContaining({
+    request:expect.objectContaining({copy:trialCopy(state)})
+  })))
+  const sent=JSON.stringify(vi.mocked(invoke).mock.calls[0])
+  expect(sent).not.toContain('private')
+  expect(sent).not.toContain('tracking')
+  expect(sent).not.toContain(pet!.id)
+})

@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import type { PsychologyModule } from '../config'
 import { emotionKeys, traitKeys } from '../config'
+import type { Snapshot } from '../repository'
 import { scenario, simulationKinds, step, type Actor, type Outcome, type Frame, type Step } from './timeline'
 import { emotions, simulationEvents, traits, reason } from './labels'
 import { Readings, Result } from './Results'
-import { unavailable, useSimulation, type Numeric, type Readout, type TrialStep } from './runTrial'
+import { simulationSettings, unavailable, useSimulation, type Numeric, type Readout, type TrialStep } from './runTrial'
 
 export function NumberField({label, value, min = 0, max = 100, set}: {
   label: string; value: number; min?: number; max?: number; set: (value: number) => void
@@ -14,11 +15,11 @@ export function NumberField({label, value, min = 0, max = 100, set}: {
     onChange={e => set(Math.round(Math.min(max,Math.max(min,e.currentTarget.valueAsNumber || 0))))}/></label>
 }
 
-export function Trial(props: {config: PsychologyModule}) {
+export function Trial(props: {config: PsychologyModule; copy?: Numeric; snapshot?: Snapshot}) {
   return isTauri() ? <NativeTrial {...props}/> : <p role="status">{unavailable}</p>
 }
 
-function NativeTrial({config}: {config: PsychologyModule}) {
+function NativeTrial({config,copy,snapshot}: {config: PsychologyModule; copy?: Numeric; snapshot?: Snapshot}) {
   const [state, update] = useState<Readout>()
   const [patch, edit] = useState<Numeric>({})
   const [steps, setSteps] = useState<TrialStep[]>([])
@@ -43,7 +44,7 @@ function NativeTrial({config}: {config: PsychologyModule}) {
     const outcome:Outcome = mode==='busy'||mode==='missing' ? mode : 'complete'
     const next = [...steps,{...step(kind,wait,'A',peer,outcome),targeted:kind==='touch.soothe.confirmed'&&targeted,patch,trust:known?trust:undefined}]
     const script = {...scenario('blank'),revision:config.revision,steps:next,seed,size:3}
-    simulate({config,script,until:next.length,single:true}, ({pages})=>{
+    simulate({config,...simulationSettings(snapshot),script,until:next.length,copy,single:true}, ({pages})=>{
       const {left} = pages[0]!
       const result = left.frame
       if(result) setRecent([result,...recent.slice(0,5)])
@@ -52,6 +53,7 @@ function NativeTrial({config}: {config: PsychologyModule}) {
       edit({})
     })
   }
+  const base = state ?? copy
   return <section aria-label="单步试算">
     <p>此处只使用模拟事件和假设的素材状态。更改不会影响桌面、伙伴、语音或正式冷却。</p>
     <fieldset disabled={pending} className="mind-controls">
@@ -77,9 +79,9 @@ function NativeTrial({config}: {config: PsychologyModule}) {
     <details>
       <summary>调整本次试算的性格和情绪</summary>
       <fieldset disabled={pending} className="mind-controls">
-        {traitKeys.map(k => <NumberField key={k} label={'性格 · ' + traits[k]} value={patch.traits?.[k] ?? state?.traits?.[k] ?? config.traits?.[k] ?? 50}
+        {traitKeys.map(k => <NumberField key={k} label={'性格 · ' + traits[k]} value={patch.traits?.[k] ?? base?.traits?.[k] ?? snapshot?.local.traits?.[k] ?? config.traits?.[k] ?? 50}
           set={v => edit({...patch, traits: {...patch.traits, [k]: v}})}/>)}
-        {emotionKeys.map(k => <NumberField key={k} label={'情绪 · ' + emotions[k]} value={patch.emotion?.[k] ?? state?.emotion?.[k] ?? config.response?.[k]?.baseline ?? 0}
+        {emotionKeys.map(k => <NumberField key={k} label={'情绪 · ' + emotions[k]} value={patch.emotion?.[k] ?? base?.emotion?.[k] ?? config.response?.[k]?.baseline ?? 0}
           set={v => edit({...patch, emotion: {...patch.emotion, [k]: v}})}/>)}
       </fieldset>
     </details>
