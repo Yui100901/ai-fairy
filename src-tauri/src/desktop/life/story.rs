@@ -385,6 +385,11 @@ fn settle(app: &AppHandle, ids: &[String], ticket: Ticket, show: &Show) {
         ..
     } = &mut *state;
     let changed = show.settle(config, book.as_mut(), psychology.as_ref(), ids, ticket);
+    if changed {
+        for id in ids {
+            state.refresh_growth(id);
+        }
+    }
     drop(state);
     if changed {
         let _ = app.emit_to(MAIN, "partners-changed", ());

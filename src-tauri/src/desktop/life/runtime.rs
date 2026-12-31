@@ -238,15 +238,21 @@ impl State {
         }
         let [a, b] = s.ids;
         let root = self.observers.root(s.interaction).unwrap_or(s.interaction);
-        book.complete_episode(
-            clock,
-            [&a, &b],
-            (s.interaction, s.segment),
-            event,
-            policies,
-            root,
-        )
-        .unwrap_or(false)
+        let changed = book
+            .complete_episode(
+                clock,
+                [&a, &b],
+                (s.interaction, s.segment),
+                event,
+                policies,
+                root,
+            )
+            .unwrap_or(false);
+        if changed {
+            self.refresh_growth(&a);
+            self.refresh_growth(&b);
+        }
+        changed
     }
 
     fn walk(&mut self, member: &Member, now: u64) -> Option<Travel> {
@@ -1055,6 +1061,88 @@ mod tests {
         assert!(dock.observe(2540, (30., 0.), (0., 0.)));
         assert!(!dock.observe(2640, (30., 0.), (0., 0.)));
     }
+    #[test]
+    fn settlement_memory_and_reset_change_dormant_traits_without_a_new_stimulus() {
+        use ai_fairy::psychology::{state::MindEvent, Store};
+        use serde_json::{json, Value};
+        let path = std::path::Path::new(":memory:");
+        let mut store = Store::open(path).unwrap();
+        let mut module: Value = serde_json::from_str(include_str!(
+            "../../../../schemas/psychology/slow-warmup.json"
+        ))
+        .unwrap();
+        module["traits"]["extraversion"] = json!(50);
+        module["development"] = json!([{"id":"cooperate","on":"social.cooperation.completed",
+            "trait":"extraversion","minSessions":5,"minDays":3,"minPartners":2,
+            "step":1,"limit":15,"halfLifeMs":864000000}]);
+        store
+            .save(
+                "a",
+                0,
+                true,
+                Some(module.clone()),
+                Some(json!({"growth":"enabled"})),
+            )
+            .unwrap();
+        let mut state = super::super::coordinator(
+            Default::default(),
+            super::super::Config {
+                memory: true,
+                ..Default::default()
+            },
+            Some(Book::open(path).unwrap()),
+            Some(store),
+        );
+        let event = MindEvent::new("a", "pet.idle", "start", 0);
+        state
+            .minds
+            .report(&event, &module, 1, 0, &json!({"blocked":"busy"}))
+            .unwrap();
+        let read = |state: &State| state.minds.current("a").unwrap().traits["extraversion"];
+        let receipt = |id, partner: &str| Settlement {
+            interaction: id,
+            segment: 0,
+            action: Action::Paper,
+            ids: ["a".into(), partner.into()],
+        };
+        for (id, day, peer) in [
+            (1, 1, "b"),
+            (2, 1, "c"),
+            (3, 2, "b"),
+            (4, 2, "c"),
+            (5, 3, "b"),
+        ] {
+            assert!(state.settle(
+                receipt(id, peer),
+                Some(Clock {
+                    seconds: day * 86400,
+                    day
+                })
+            ));
+        }
+        assert!(state.openings.is_empty());
+        assert_eq!(read(&state), 51.);
+        state.refresh_memory_permission(false);
+        state.config.memory = false;
+        assert_eq!(read(&state), 50.);
+        assert!(!state.settle(
+            receipt(6, "c"),
+            Some(Clock {
+                seconds: 4 * 86400,
+                day: 4
+            })
+        ));
+        state.refresh_memory_permission(true);
+        state.config.memory = true;
+        assert_eq!(read(&state), 51.);
+        let book = state.book.as_mut().unwrap();
+        let revision = book.development("a").revision;
+        book.reset_development("a", revision, "offsets").unwrap();
+        state.refresh_growth("a");
+        assert_eq!(read(&state), 50.);
+        assert!(state.minds.current("b").is_none());
+    }
+
     #[test]
     fn settlement_requires_both_native_endpoints_even_after_a_late_takeover() {
         for action in [

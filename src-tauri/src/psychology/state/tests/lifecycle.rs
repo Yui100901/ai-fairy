@@ -450,3 +450,103 @@ fn live_receipts_distinguish_unplayed_interrupted_paid_and_capped() {
         assert_eq!(receipt, last(&host, at + 3));
     }
 }
+
+#[test]
+fn growth_revocation_splits_the_clock_without_resetting_receipts_or_sources() {
+    let mut base = recipe();
+    base["traits"] = json!({"extraversion":50});
+    base["needs"]["social"] = json!({"initial":0,"perMinute":1});
+    base["intents"][0]["cooldownMs"] = json!(30_000);
+    let profile = Snapshot {
+        revision: 1,
+        enabled: true,
+        module: Some(base.clone()),
+        local: json!({"growth":"enabled"}),
+        ..Default::default()
+    };
+    let offsets = json!({"extraversion":15});
+    let grown = resolve(&profile, &offsets);
+    let m = &grown["module"];
+    let mut host = Host::default();
+    let result = host
+        .report(
+            &idle("first", 0),
+            m,
+            1,
+            0,
+            &json!({"chance":1,"seedRandom":0}),
+        )
+        .unwrap();
+    let ticket = result["decision"]["decisionId"].as_str().unwrap();
+    host.ack("a", m, 1, 0, ticket, "playing", &Value::Null)
+        .unwrap();
+    host.ack("a", m, 1, 0, ticket, "completed", &Value::Null)
+        .unwrap();
+    let index = host.runs["a"].index;
+    let before = host.projected("a", m, 10_000, 1, false).state.unwrap();
+    assert_eq!(before.traits["extraversion"], 65.);
+    assert!(host.refresh_traits("a", &profile, &Value::Null, 10_000));
+    let now = host.current("a").unwrap();
+    assert_eq!(now.traits["extraversion"], 50.);
+    assert_eq!(now.needs, before.needs);
+    assert_eq!(now.emotion, before.emotion);
+    assert_eq!(now.history, before.history);
+    assert_eq!(now.version, before.version + 1);
+    assert_eq!(now.sequence, before.sequence);
+    assert_eq!(host.runs["a"].index, index);
+    assert!(!host.refresh_traits("a", &profile, &Value::Null, 11_000));
+    assert!(host
+        .report(&idle("first", 10_000), &base, 1, 10_000, &Value::Null)
+        .is_err());
+    assert!(host
+        .ack("a", &base, 1, 10_000, ticket, "completed", &Value::Null)
+        .is_err());
+    for _ in 0..100 {
+        let read = host.projected("a", &base, 610_000, 1, false).state.unwrap();
+        near(read.needs["social"], 1.15 / 6. + 10.);
+        assert_eq!(host.need_readings(&read, &base)["social"]["perMinute"], 1.);
+    }
+    assert_eq!(host.current("a").unwrap().at, 10_000);
+    host.report(&idle("next", 610_000), &base, 1, 610_000, &Value::Null)
+        .unwrap();
+    near(host.current("a").unwrap().needs["social"], 1.15 / 6. + 10.);
+}
+
+#[test]
+fn growth_changes_obey_revisions_offline_time_and_simulation_isolation() {
+    let mut m = recipe();
+    m["needs"]["social"] = json!({"perMinute":1});
+    let mut profile = Snapshot {
+        revision: 1,
+        enabled: true,
+        module: Some(m.clone()),
+        local: json!({"growth":"enabled"}),
+        ..Default::default()
+    };
+    let mut host = Host::default();
+    let offsets = json!({"extraversion":15});
+    assert!(!host.refresh_traits("a", &profile, &offsets, 0));
+    let d = host
+        .report(&idle("start", 0), &m, 1, 0, &Value::Null)
+        .unwrap();
+    let ticket = d["decision"]["decisionId"].as_str().unwrap();
+    assert!(host.refresh_traits("a", &profile, &offsets, 0));
+    assert!(host
+        .ack("a", &m, 1, 1, ticket, "playing", &Value::Null)
+        .is_err());
+    host.activity("a", 60_000, Activity::Offline);
+    assert!(host.refresh_traits("a", &profile, &Value::Null, 120_000));
+    assert!(!host.refresh_traits("a", &profile, &offsets, 110_000));
+    profile.revision = 2;
+    assert!(!host.refresh_traits("a", &profile, &offsets, 180_000));
+    assert!(host
+        .report(&idle("paused", 180_000), &m, 1, 180_000, &Value::Null)
+        .is_err());
+    host.activity("a", 180_000, Activity::Awake);
+    let s = host.projected("a", &m, 240_000, 1, false).state.unwrap();
+    near(s.needs["social"], 2.15);
+    assert_eq!(s.traits["extraversion"], 50.);
+    let mut lab = Host::simulation(initial("a", &m, 2, 0), 42);
+    assert!(lab.initialized_owners().is_empty());
+    assert!(!lab.refresh_traits("a", &profile, &offsets, 5));
+}
