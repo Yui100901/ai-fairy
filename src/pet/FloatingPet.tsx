@@ -2,6 +2,7 @@ import { ornaments } from '../calendar/clock'
 import { StoryChoice, useStory } from './StoryChoice'
 import { useReplyFrame } from './replyFrame'
 import { openChannel } from '../runtime/channel'
+import { touchTrace } from '../runtime/touchTrace'
 import { PerchControls, usePerchAlignment } from './Perch'
 import { hang, perchHint, seat } from '../social/perch'
 import { useLife, useMyLife } from '../social/useLife'
@@ -601,6 +602,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     return null
   }
 
+  function missedTouch() {
+    touchTrace()?.('miss')
+    abortPress()
+  }
   function abortPress() {
     approved.current = undefined
     caress.reset()
@@ -659,7 +664,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               mood.cancel()
               suppressed.current = !point
               origin.current = null
-              if (!point) return abortPress()
+              if (!point) return missedTouch()
               offers.press(point.hotspot, point.member)
               if (flying || flight.landing) {
                 lift.clear()
@@ -696,8 +701,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               const press = origin.current
               if (!event.isPrimary || !press || press.pointerId !== event.pointerId) return
               const point = hit(event)
-              if (!point || !sameHit(press.candidate, point) || moved(event) || menu ||
-                performance.now() - press.at! > 500) return abortPress()
+              if (!point || !sameHit(press.candidate, point)) return missedTouch()
+              if (moved(event) || menu || performance.now() - press.at! > 500) return abortPress()
               origin.current = null
               approved.current = point
               if (offers.release(point.hotspot, point.member)) {
@@ -721,7 +726,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 return
               }
               const point = hit(event)
-              if (!point || (release && !sameHit(release, point)) || (point.hotspot && !release)) return abortPress()
+              if (!point || (release && !sameHit(release, point)) || (point.hotspot && !release)) return missedTouch()
               if (wake(point.member)) return
               const spot = point.hotspot?.accepts.includes('touch') && !host?.solo ? point.hotspot.id : undefined
               if (event.detail === 1) {

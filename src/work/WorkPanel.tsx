@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
+import { nativeWork, type WorkApi } from './client'
 import type { PetId } from '../preview/model'
 import { appNames, petLabel, type Profile } from '../profiles/model'
 import type { Reaction } from '../pet/reactions'
@@ -8,15 +9,11 @@ import { workEvents, type ReportPhase } from '../psychology/phases'
 import { labels, type Phase, type WorkFeed, type WorkInput } from './model'
 import { MappingPanel } from './MappingPanel'
 import { details, type VisualCue } from './visual'
-import { useSubscription, type WorkApi, type Observe } from './subscription'
+import { useSubscription, type Observe } from './subscription'
 
-export type { WorkApi } from './subscription'
+export type { WorkApi } from './client'
 
-const native: WorkApi | undefined = isTauri() ? {
-  open: binding => invoke('open_work', { ...binding }),
-  poll: code => invoke('poll_work', { code }),
-  close: code => invoke('close_work', { code }),
-} : undefined
+const native = isTauri() ? nativeWork : undefined
 
 type Change = (id: PetId, phase?: Phase, invite?: boolean, cue?: VisualCue) => void
 type Effects = Partial<Record<PetId, Reaction>>
@@ -33,7 +30,7 @@ export function WorkTarget({ id, setTarget }: { id: PetId; setTarget: (next?: Ta
   return <div ref={attach} />
 }
 
-// A subscription owns its board. Only an opted-in simulation exposes a local
+// A simulation owns its board. Only an opted-in simulation exposes a local
 // action to the demo tab, and rebinding or disabling it revokes that action.
 function useDemo() {
   const [targets, set] = useState<Partial<Record<PetId, Simulate>>>({})

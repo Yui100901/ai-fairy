@@ -53,6 +53,8 @@ libloading = "0.9.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
 time = { version = "0.3", features = ["parsing"] }
 tokio = { version = "1", features = ["io-util", "process", "time", "sync", "macros"] }
+notify = "8.2.0"
+same-file = "1.0.6"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri = { version = "2.12.1", features = ["tray-icon"] }

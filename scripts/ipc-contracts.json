@@ -119,6 +119,16 @@
     ],
     "output": "清空指定原件的记录"
   },
+  "close_work": {
+    "bounds": "小屋至多 8 个租约，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
+    "caller": "小屋主窗口",
+    "cancel": "末份租约关闭、主文档更换、窗口销毁、撤权、换绑和退出时终止旧来源，重连只读快照不附带旧动作",
+    "client": "src/work/client.ts",
+    "input": [
+      "lease"
+    ],
+    "output": "关闭本租约，最后一条触发停止与清理"
+  },
   "discard_sentiment": {
     "bounds": "每窗口一次性凭据",
     "caller": "对话窗口",
@@ -184,6 +194,18 @@
       "visualRevision"
     ],
     "output": "目录与配置修订、活动状态、空闲间隔"
+  },
+  "open_work": {
+    "bounds": "小屋至多 8 个租约，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
+    "caller": "小屋主窗口",
+    "cancel": "末份租约关闭、主文档更换、窗口销毁、撤权、换绑和退出时终止旧来源，重连只读快照不附带旧动作",
+    "client": "src/work/client.ts",
+    "input": [
+      "generation",
+      "petId",
+      "runtime"
+    ],
+    "output": "本次接入码及独立租约标识"
   },
   "preview_action_rules": {
     "bounds": "一份规则草稿",
@@ -470,6 +492,29 @@
     ],
     "output": "基础场景、票据及结果"
   },
+  "solo_work": {
+    "bounds": "独立版每次授权一个来源，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
+    "caller": "已授权独立版的精灵窗口",
+    "cancel": "精灵页重载只移除旧观察者，撤权、换绑和退出时终止来源，重连快照不附带旧动作",
+    "client": "src/work/client.ts",
+    "input": [
+      "consumer",
+      "grant",
+      "stream"
+    ],
+    "output": "仅本次授权的独立版匿名版本快照"
+  },
+  "solo_work_unwatch": {
+    "bounds": "独立版每次授权一个来源，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
+    "caller": "已授权独立版的精灵窗口",
+    "cancel": "精灵页重载只移除旧观察者，撤权、换绑和退出时终止来源，重连快照不附带旧动作",
+    "client": "src/work/client.ts",
+    "input": [
+      "consumer",
+      "grant"
+    ],
+    "output": "撤下本视图，不撤销设置窗授权"
+  },
   "toss_pet": {
     "bounds": "只消费一次当前窗口的松手许可，最多一次真实落地",
     "caller": "签发松手许可的同一窗口",
@@ -493,6 +538,17 @@
     ],
     "output": "无"
   },
+  "unwatch_work": {
+    "bounds": "小屋至多 8 个租约，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
+    "caller": "小屋主窗口",
+    "cancel": "末份租约关闭、主文档更换、窗口销毁、撤权、换绑和退出时终止旧来源，重连只读快照不附带旧动作",
+    "client": "src/work/client.ts",
+    "input": [
+      "consumer",
+      "lease"
+    ],
+    "output": "移除本观察者，保留授权来源"
+  },
   "watch_metrics": {
     "bounds": "每次 1–9 项，每窗 64 订阅，总计 256。每来源单并发",
     "caller": "小屋或已注册精灵，精灵仅能订阅获准网速",
@@ -503,6 +559,18 @@
       "events"
     ],
     "output": "订阅编号及按需读数增量"
+  },
+  "watch_work": {
+    "bounds": "小屋至多 8 个租约，每来源 8 个视图、64 个任务、单批 64 个事件，消费者标识至多 128 字节",
+    "caller": "小屋主窗口",
+    "cancel": "末份租约关闭、主文档更换、窗口销毁、撤权、换绑和退出时终止旧来源，重连只读快照不附带旧动作",
+    "client": "src/work/client.ts",
+    "input": [
+      "consumer",
+      "lease",
+      "stream"
+    ],
+    "output": "本绑定匿名版本快照与一次性阶段凭据"
   },
   "write_interaction_chunk": {
     "bounds": "每次 48 字节头和 1 至 262144 字节载荷，最多一个在途块，图片 32 MiB、文档 1 MiB",

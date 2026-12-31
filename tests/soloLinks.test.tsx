@@ -6,13 +6,17 @@ import { LinkPanel } from '../src/solo/LinkPanel'
 import { granted, useLinks, type Change, type Links, type Surface } from '../src/solo/links'
 import type { Profile } from '../src/profiles/model'
 import { project } from '../src/panels/quota/petQuota'
+import { WorkBoard } from '../src/work/model'
+import type { Update } from '../src/work/client'
 import type { Reaction } from '../src/pet/reactions'
 
 const { invoke, react } = vi.hoisted(() => ({
-  invoke: vi.fn<(command: string, args?: { revision?: number; change?: Change; grant?: number }) => Promise<unknown>>(),
+  invoke: vi.fn<(command: string, args?: { revision?: number; change?: Change; grant?: number; stream?: { onmessage: (update: Update) => void } }) => Promise<unknown>>(),
   react: vi.fn<(_pet: Profile, effect?: Reaction) => void>(),
 }))
-vi.mock('@tauri-apps/api/core', async original => ({ ...(await original<object>()), invoke }))
+vi.mock('@tauri-apps/api/core', async original => ({ ...(await original<object>()), invoke,
+  Channel: class { constructor(readonly onmessage: (msg: Update) => void) {} },
+}))
 vi.mock('../src/pet/reactions', () => ({ useReactionDisplay: react }))
 const fresh = (): Surface => ({ reading: false, quota: null, fault: null, work: null })
 function initial(): Links {
@@ -111,29 +115,74 @@ it('keeps zero, unknown and timeouts distinct, and never publishes a stale accou
   expect(screen.getByRole('status').textContent).toContain('77%')
 })
 
-it('polls one granted work inbox, deduplicates completion and stops immediately on revocation', async () => {
+it('watches one granted work inbox, deduplicates completion and stops immediately on revocation', async () => {
   vi.useFakeTimers()
   const pet = { id: 'pet-' + 'a'.repeat(32), revision: 1 } as Profile
   const work = { runtime: 'codex', generation: 12 } as const
   const batch = { task: 1, at: Date.now(), kind: 'begin' }
   const done = { ...batch, at: batch.at + 1000, kind: 'done' }
-  invoke.mockResolvedValueOnce([batch]).mockResolvedValue([done])
+  const board = new WorkBoard(batch.at)
+  let push!: (event: Update) => void
+  invoke.mockImplementation(async (name, args) => {
+    if (name !== 'solo_work') return
+    push = args!.stream!.onmessage
+    board.accept([batch], Date.now())
+    push({ version: 1, phases: [], snapshot: board.snapshot(Date.now()) })
+  })
   const hook = renderHook((live: Surface) => useLinks(pet, live, true), { initialProps: fresh() })
   await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
   expect(invoke).not.toHaveBeenCalled()
   batch.at = Date.now()
   done.at = batch.at + 1000
   await act(async () => { hook.rerender({ ...fresh(), work }) })
-  expect(invoke).toHaveBeenCalledWith('solo_work', { grant: 12 })
+  expect(invoke).toHaveBeenCalledWith('solo_work', { grant: 12, consumer: expect.any(String), stream: expect.anything() })
   expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-thinking')
   await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+  board.accept([done], Date.now())
+  const event = { version: 2, phases: [], snapshot: board.snapshot(Date.now()), resultAt: done.at }
+  act(() => push(event))
   const effect = react.mock.calls.at(-1)?.[1]
   expect(effect?.action).toBe('work-done')
+  act(() => push(event))
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(react.mock.calls.at(-1)?.[1]).toBe(effect)
   hook.rerender(fresh())
+  expect(invoke).toHaveBeenCalledWith('solo_work_unwatch', { grant: 12, consumer: expect.any(String) })
+  act(() => push({ ...event, version: 3 }))
   const count = invoke.mock.calls.length
   await act(async () => { await vi.advanceTimersByTimeAsync(180000) })
   expect(invoke).toHaveBeenCalledTimes(count)
   expect(react.mock.calls.at(-1)?.[1]).toBeUndefined()
+})
+
+it('resumes the same solo grant on a new document and ignores stale callbacks from the old view', async () => {
+  const pet = { id: 'pet-' + 'b'.repeat(32), revision: 1 } as Profile
+  const live = { ...fresh(), work: { runtime: 'codex' as const, generation: 12 } }
+  const streams: ((update: Update) => void)[] = []
+  const at = Date.now()
+  const board = new WorkBoard(at)
+  board.accept([{ task: 1, at, kind: 'waiting' }], at)
+  const initial = { version: 5, phases: [], snapshot: board.snapshot(at) }
+  invoke.mockImplementation(async (name, args) => {
+    if (name !== 'solo_work') return
+    const push = args!.stream!.onmessage
+    streams.push(push)
+    push(initial)
+  })
+  const first = renderHook(() => useLinks(pet, live, true))
+  await act(async () => {})
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-waiting')
+  act(() => { window.dispatchEvent(new Event('pagehide')) })
+  first.unmount()
+  renderHook(() => useLinks(pet, live, true))
+  await act(async () => {})
+  expect(invoke.mock.calls.map(([name, args]) => [name, args?.grant])).toEqual([
+    ['solo_work', 12], ['solo_work_unwatch', 12], ['solo_work', 12],
+  ])
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-waiting')
+  act(() => streams[0]!({ ...initial, version: 6, closed: true }))
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-waiting')
+  board.accept([{ task: 1, at, kind: 'done' }], at)
+  act(() => streams[1]!({ version: 6, phases: [], snapshot: board.snapshot(at) }))
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-done')
 })
