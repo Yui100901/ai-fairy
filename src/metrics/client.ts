@@ -1,13 +1,23 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 
-export type Metric = 'cpu' | 'memory' | 'diskUsed' | 'diskFree' | 'download' | 'upload'
+export const extensions = { gpu: 'GPU 使用率', vram: '本地显存已用', diskBusy: '物理磁盘繁忙度' }
+export type Extension = keyof typeof extensions
+export type Metric = Extension | 'cpu' | 'memory' | 'diskUsed' | 'diskFree' | 'download' | 'upload'
+export interface Device {
+  metric: Extension
+  label: string
+  status: 'ready' | 'unsupported' | 'denied' | 'missing'
+  id: string | null
+  reason: string | null
+}
+export const listDevices = () => invoke<Device[]>('metric_devices')
 export interface Volume { id: string; label: string }
 export const readGrants = () => invoke<Permissions>('metric_permissions')
 export const saveGrants = (permissions: Permissions) => invoke<Permissions>('set_metric_permissions', { permissions })
 export const listVolumes = () => invoke<Volume[]>('metric_volumes')
 
-export interface Permissions {
+export interface Permissions extends Partial<Record<Extension, string | null>> {
   revision: number
   cpu: boolean
   memory: boolean
@@ -24,6 +34,8 @@ export interface Reading {
   status: 'ready' | 'warming' | 'offline' | 'missing' | 'denied' | 'unsupported' |
     'timeout' | 'disabled' | 'expired'
   value?: number
+  usedBytes?: number
+  totalBytes?: number
   reason?: string
 }
 
@@ -66,7 +78,7 @@ export function useMetrics(requested: readonly Metric[]): Readings {
       for (const item of Object.values(next)) {
         if (item.status !== 'ready') continue
         if (currentValue(item, now) === undefined) {
-          const { value: _, ...rest } = item
+          const { value: _, usedBytes: _used, totalBytes: _total, ...rest } = item
           next[item.metric] = { ...rest, status: 'expired', reason: '读数已过期' }
         } else deadline = Math.min(deadline, item.expiresAt)
       }

@@ -1,7 +1,8 @@
 import { crc32 } from 'node:zlib'
 import { expect, it, vi } from 'vitest'
 import { interactionAtoms } from '../../appearance/interactions'
-import { archive, utf8, type Files } from './archive'
+import { describe, validate, transfer, utf8, type Files } from './wire'
+import { Zip } from './zip'
 import { included, issue, match, mirror, pack, slots, type Art, type Artwork, type Group } from './kit'
 import { starter } from './example'
 import fixture from './fixture.json'
@@ -13,7 +14,13 @@ vi.mock('./paint', () => ({
   exampleImage: async (key: string) => new TextEncoder().encode('pixels-' + key),
   diagram: async () => new Uint8Array([1, 3, 5]),
 }))
-const text = (files: Files, path: string) => new TextDecoder().decode(files.get(path)!)
+async function archive(files: Files) {
+  const plan = describe(files)
+  const zip = new Zip(plan)
+  await transfer(files, validate(plan), '0'.repeat(32), async data => zip.write(data), new AbortController().signal)
+  return zip.finish()
+}
+const text = (files: Files, path: string) => new TextDecoder().decode(files.get(path) as Uint8Array)
 const parse = (files: Files, path: string) => JSON.parse(text(files, path))
 const credit = { name: '落地测试', author: 'AI Fairy', license: 'CC0' }
 const groups: Group[] = ['edge', 'flight', 'ledge', 'hold', 'mood', 'nap', 'duet']
@@ -34,7 +41,7 @@ it('shares a native import fixture, reuses a sheet for two cuts and stores absol
   }, render)
   expect(files.size).toBe(6)
   for (const [path, obj] of Object.entries(fixture)) expect(parse(files, path)).toEqual(obj)
-  expect(await archive(files).text()).not.toContain('private')
+  expect(await (await archive(files)).text()).not.toContain('private')
 })
 
 it('writes one image without bindings and skips unselected groups even when their drafts are invalid', async () => {
@@ -108,8 +115,8 @@ it('keeps the actual example in sync with the native manifest import and re-expo
 })
 
 it('writes standard stored ZIP records with correct CRC, lengths and offsets, never external paths', async () => {
-  const files = new Map([['manifest.json', utf8('芽芽')], ['art/idle.png', new Uint8Array([0, 1, 2, 3])]])
-  const bytes = Buffer.from(await archive(files).arrayBuffer())
+  const files = new Map([['appearance.json', utf8('{}')], ['art/idle.png', new Uint8Array([0, 1, 2, 3])], ['manifest.json', utf8('芽芽')]])
+  const bytes = Buffer.from(await (await archive(files)).arrayBuffer())
   const end = bytes.length - 22
   expect(bytes.readUInt32LE(end)).toBe(0x06054b50)
   expect(bytes.readUInt16LE(end + 10)).toBe(files.size)
@@ -127,7 +134,7 @@ it('writes standard stored ZIP records with correct CRC, lengths and offsets, ne
     pos += 46 + bytes.readUInt16LE(pos + 28)
   }
   expect(pos).toBe(end)
-  expect(() => archive(new Map([['../bad.png', utf8('bad')]]))).toThrow()
+  expect(() => describe(new Map([['../bad.png', utf8('bad')]]))).toThrow()
 })
 
 it('stores two independent hand anchors within the same frame, with strictly increasing timestamps', async () => {

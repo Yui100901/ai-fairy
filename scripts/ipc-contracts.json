@@ -16,6 +16,16 @@
     ],
     "output": "是否接受执行回执或只读语音诊断"
   },
+  "begin_interaction_kit": {
+    "bounds": "版本 1，3 至 1024 个有序生成项，图片编号至多 64 字符，单个任务",
+    "caller": "仅小屋主窗口，任务绑定当前页面",
+    "cancel": "取消、页面重载、关闭、退出和写入失败清理临时文件，拒绝过期任务",
+    "client": "src/studio/interactions/archive.ts",
+    "input": [
+      "plan"
+    ],
+    "output": "原生保存对话框确认后返回一次性会话 ID，取消返回空"
+  },
   "calendar_claim": {
     "bounds": "一次签收，5 秒期限，重查计划和原件修订",
     "caller": "小屋或独立精灵窗",
@@ -79,6 +89,16 @@
     ],
     "output": "订阅号与版本化展示请求"
   },
+  "cancel_interaction_kit": {
+    "bounds": "仅当前任务，重复取消幂等",
+    "caller": "仅小屋主窗口，任务绑定当前页面",
+    "cancel": "取消、页面重载、关闭、退出和写入失败清理临时文件，拒绝过期任务",
+    "client": "src/studio/interactions/archive.ts",
+    "input": [
+      "id"
+    ],
+    "output": "已释放对应任务和临时文件"
+  },
   "cancel_psychology_simulation": {
     "bounds": "单个任务编号",
     "caller": "主窗口",
@@ -120,8 +140,26 @@
     ],
     "output": "保存是否成功"
   },
+  "finish_interaction_kit": {
+    "bounds": "本地记录含头 256 MiB，目录 1 MiB，最终含尾 257 MiB",
+    "caller": "仅小屋主窗口，任务绑定当前页面",
+    "cancel": "取消、页面重载、关闭、退出和写入失败清理临时文件，拒绝过期任务",
+    "client": "src/studio/interactions/archive.ts",
+    "input": [
+      "id"
+    ],
+    "output": "复核后原子发布成功，目标存在时报错"
+  },
+  "metric_devices": {
+    "bounds": "小屋按需列出每项至多 64 个设备，与卷枚举共用单并发",
+    "caller": "小屋",
+    "cancel": "1.5 秒超时，系统调用返回前保留许可",
+    "client": "src/metrics/client.ts",
+    "input": [],
+    "output": "各指标可用性、不透明设备标识、槽位标签和受限原因"
+  },
   "metric_permissions": {
-    "bounds": "单个快照，至多一卷",
+    "bounds": "单个快照，至多一卷及各扩展指标一个设备",
     "caller": "小屋",
     "cancel": "收起后丢弃回包",
     "client": "src/metrics/client.ts",
@@ -442,14 +480,24 @@
     "output": "无"
   },
   "watch_metrics": {
-    "bounds": "每次 1–6 项，每窗 64 订阅，总计 256。每来源单并发",
+    "bounds": "每次 1–9 项，每窗 64 订阅，总计 256。每来源单并发",
     "caller": "小屋或已注册精灵，精灵仅能订阅获准网速",
-    "cancel": "取消订阅、撤权、换卷、窗口销毁或退出丢弃旧结果",
+    "cancel": "取消订阅、撤权、换卷或换设备、窗口销毁或退出丢弃旧结果",
     "client": "src/metrics/client.ts",
     "input": [
       "metrics",
       "events"
     ],
     "output": "订阅编号及按需读数增量"
+  },
+  "write_interaction_chunk": {
+    "bounds": "每次 48 字节头和 1 至 262144 字节载荷，最多一个在途块，图片 32 MiB、文档 1 MiB",
+    "caller": "仅小屋主窗口，任务绑定当前页面",
+    "cancel": "取消、页面重载、关闭、退出和写入失败清理临时文件，拒绝过期任务",
+    "client": "src/studio/interactions/archive.ts",
+    "frame": "AFK1 + 32 字节会话 ID + 小端 u32 项索引、偏移和文件长度 + 数据块",
+    "input": [],
+    "output": "已按序写入临时文件，末块完成该项复核",
+    "transport": "binary"
   }
 }

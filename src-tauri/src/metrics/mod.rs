@@ -1,4 +1,7 @@
 //! One demand-driven sampler per OS source for the whole desktop process.
+mod devices;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use devices::synthetic_gpu;
 mod platform;
 mod sample;
 #[cfg(test)]
@@ -35,32 +38,45 @@ pub(crate) struct Permissions {
     memory: bool,
     network: bool,
     volume: Option<String>,
+    #[serde(default)]
+    gpu: Option<String>,
+    #[serde(default)]
+    vram: Option<String>,
+    #[serde(default, rename = "diskBusy")]
+    disk_busy: Option<String>,
 }
 
 impl Permissions {
+    fn device(&self, kind: Kind) -> Option<&str> {
+        match kind {
+            Kind::Disk => self.volume.as_deref(),
+            Kind::Gpu => self.gpu.as_deref(),
+            Kind::Vram => self.vram.as_deref(),
+            Kind::DiskBusy => self.disk_busy.as_deref(),
+            _ => None,
+        }
+    }
     pub(crate) fn permits(&self, metric: Metric, scope: &str) -> bool {
-        self.allows(metric.kind())
-            && match metric.kind() {
-                Kind::Disk => self.volume.as_deref() == Some(scope),
-                _ => scope == "machine",
-            }
+        self.allows(metric.kind()) && self.device(metric.kind()).unwrap_or("machine") == scope
     }
     fn allows(&self, kind: Kind) -> bool {
         match kind {
             Kind::Cpu => self.cpu,
             Kind::Memory => self.memory,
             Kind::Network => self.network,
-            Kind::Disk => self.volume.is_some(),
+            _ => self.device(kind).is_some(),
         }
     }
-
     fn valid(&self) -> bool {
-        self.volume.as_ref().is_none_or(|id| {
-            id.len() == 64
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
+        [&self.volume, &self.gpu, &self.vram, &self.disk_busy]
+            .into_iter()
+            .flatten()
+            .all(|id| {
+                id.len() == 64
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
     }
 
     fn load(path: &Path) -> Option<Self> {
@@ -154,7 +170,7 @@ impl StateBook {
         self.dirty.retain(|id, _| self.clients.contains_key(id));
         let desired = self.demand();
         self.runners.retain(|kind, runner| {
-            desired.contains(kind) && (*kind != Kind::Disk || runner.volume == self.grants.volume)
+            desired.contains(kind) && runner.volume.as_deref() == self.grants.device(*kind)
         });
         self.cache
             .retain(|m, _| self.runners.contains_key(&m.kind()));
@@ -186,7 +202,7 @@ impl StateBook {
                 } else {
                     Status::Disabled
                 };
-                Reading::new(metric, self.grants.volume.as_deref(), at, Err(status))
+                Reading::new(metric, self.grants.device(metric.kind()), at, Err(status))
             })
     }
 }
@@ -220,7 +236,7 @@ impl Hub {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    // One drainer preserves channel order. It copies at most six current
+    // One drainer preserves channel order. It copies at most nine current
     // fields at a time and releases the book before entering WebView code.
     fn flush(&self) {
         let mut book = self.book();
@@ -265,9 +281,11 @@ impl Hub {
             grants.revision = grants.revision.checked_add(1).ok_or(SAVE_ERROR)?;
         }
         let hub = self.clone();
+        let previous = self.grants();
         let writer_task = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
             let _writer = writer;
+            devices::check_changes(&previous, &grants)?;
             grants.persist(&hub.path).map_err(|_| SAVE_ERROR)?;
             let _runtime = writer_task.enter();
             hub.apply(grants.clone());
@@ -323,7 +341,7 @@ impl Hub {
         if book.closed
             || book.clients.len() >= 256
             || metrics.is_empty()
-            || metrics.len() > 6
+            || metrics.len() > 9
             || book
                 .clients
                 .values()
@@ -376,11 +394,7 @@ impl Hub {
                 continue;
             }
             let (cancel, rx) = watch::channel(());
-            let volume = if kind == Kind::Disk {
-                book.grants.volume.clone()
-            } else {
-                None
-            };
+            let volume = book.grants.device(kind).map(str::to_owned);
             book.runners.insert(
                 kind,
                 Runner {
@@ -400,6 +414,7 @@ impl Hub {
         mut cancel: watch::Receiver<()>,
     ) {
         let mut baseline = Baseline::default();
+        let mut failures = 0_u32;
         let origin = Instant::now();
         loop {
             let next = self
@@ -456,12 +471,27 @@ impl Hub {
             if cancel.has_changed().is_err() {
                 return;
             }
+            #[cfg(target_os = "linux")]
+            let bytes = match &result {
+                Ok(Raw::Vram { used, total }) => Some((*used, *total)),
+                _ => None,
+            };
             let values = baseline.update(
                 kind,
                 result,
                 sampled.duration_since(origin).as_millis() as u64,
                 at,
             );
+            if matches!(kind, Kind::Gpu | Kind::Vram | Kind::DiskBusy) {
+                if values.is_err() && values != Err(Status::Warming) {
+                    failures = (failures + 1).min(4);
+                    let delay = (kind.interval() << failures).min(60_000);
+                    book.next
+                        .insert(kind, Instant::now() + Duration::from_millis(delay));
+                } else {
+                    failures = 0
+                }
+            }
             for metric in [
                 Metric::Cpu,
                 Metric::Memory,
@@ -469,10 +499,23 @@ impl Hub {
                 Metric::Upload,
                 Metric::DiskUsed,
                 Metric::DiskFree,
+                Metric::Gpu,
+                Metric::Vram,
+                Metric::DiskBusy,
             ] {
                 if metric.kind() == kind {
-                    book.cache
-                        .insert(metric, Reading::new(metric, volume.as_deref(), at, values));
+                    let reading = Reading::new(metric, volume.as_deref(), at, values);
+                    #[cfg(target_os = "linux")]
+                    let reading = if let (Some((used, total)), Ok(_)) = (bytes, values) {
+                        Reading {
+                            used_bytes: Some(used),
+                            total_bytes: Some(total),
+                            ..reading
+                        }
+                    } else {
+                        reading
+                    };
+                    book.cache.insert(metric, reading);
                 }
             }
             book.notify(None, Some(kind));
@@ -535,6 +578,26 @@ pub(crate) async fn metric_volumes(
     .map_err(|_| VOLUME_ERROR)?
     .map_err(|_| VOLUME_ERROR)?
     .map_err(|_| VOLUME_ERROR.into())
+}
+
+#[tauri::command]
+pub(crate) async fn metric_devices(
+    window: WebviewWindow,
+    hub: State<'_, Hub>,
+) -> Result<Vec<devices::Device>, String> {
+    main_only(window.label())?;
+    let error = "扩展设备列表暂不可用";
+    let permit = hub.list.clone().try_acquire_owned().map_err(|_| error)?;
+    timeout(
+        DEADLINE,
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            devices::list()
+        }),
+    )
+    .await
+    .map_err(|_| error)?
+    .map_err(|_| error.into())
 }
 
 #[tauri::command]

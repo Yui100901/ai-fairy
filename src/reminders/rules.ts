@@ -20,7 +20,7 @@ export interface Rules {
   routes: Partial<Record<SourceId, Route>>
 }
 
-export type MonitorMetric = 'cpu' | 'memory' | 'diskUsed' | 'download' | 'upload'
+export type MonitorMetric = import('../metrics/client').Extension | 'cpu' | 'memory' | 'diskUsed' | 'download' | 'upload'
 export interface MonitorRule {
   enabled: boolean
   scope: string

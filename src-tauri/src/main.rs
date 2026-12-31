@@ -37,6 +37,7 @@ fn main() {
         .manage(ai_fairy::session::Sessions::default())
         .manage(desktop::life::story::Stories::default())
         .manage(core::solo_export::Jobs::default())
+        .manage(packs::interaction_kit::Jobs::default())
         .manage(tts::Tts::default())
         .manage(core::chat::Keyring::default())
         .manage(core::chat::context::Previews::default())
@@ -116,6 +117,7 @@ fn main() {
             metrics::metric_permissions,
             metrics::set_metric_permissions,
             metrics::metric_volumes,
+            metrics::metric_devices,
             metrics::watch_metrics,
             metrics::unwatch_metrics,
             follow::get_follow_state,
@@ -141,7 +143,10 @@ fn main() {
             packs::catalog::api::switch_action_library,
             packs::catalog::api::import_action_library,
             packs::catalog::api::export_action_library,
-            packs::interaction_kit::export_interaction_kit,
+            packs::interaction_kit::begin_interaction_kit,
+            packs::interaction_kit::write_interaction_chunk,
+            packs::interaction_kit::finish_interaction_kit,
+            packs::interaction_kit::cancel_interaction_kit,
             packs::interaction_kit::export_psychology_recipe,
             packs::preview_pack,
             packs::commit_pack,
@@ -244,8 +249,16 @@ fn main() {
             desktop::list_visible_pets,
             desktop::set_pet_visible,
         ])
+        .on_page_load(|webview, _| {
+            if webview.label() == "main" {
+                webview.state::<packs::interaction_kit::Jobs>().close();
+            }
+        })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if window.label() == "main" {
+                    window.state::<packs::interaction_kit::Jobs>().close();
+                }
                 if let Some(hub) = window.try_state::<metrics::Hub>() {
                     hub.remove_window(window.label());
                 }
@@ -263,6 +276,7 @@ fn main() {
                 desktop::begin_exit(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<packs::interaction_kit::Jobs>().shutdown();
                 calendar::shutdown(app);
                 app.state::<metrics::Hub>().shutdown();
                 app.state::<broadcast::Broadcast>().shutdown();

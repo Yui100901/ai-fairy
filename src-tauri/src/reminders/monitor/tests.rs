@@ -274,3 +274,100 @@ fn busy_old_samples_and_withdrawn_permission_cancel_delivery_before_late_ack() {
     assert!(e.watch.is_none());
     assert!(b.0[0].live.reason.contains("离场"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn synthetic_drm_counter_to_one_high_and_one_recovery_with_real_dispatch() {
+    use crate::metrics::synthetic_gpu;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let card = dir.path().join("drm/card0/device");
+    fs::create_dir_all(&card).unwrap();
+    fs::write(card.join("unique_id"), "cafe").unwrap();
+    let (mut engine, mut book, w, out) = setup();
+    book.0.clear();
+    engine.active.truncate(1);
+    fs::write(card.join("gpu_busy_percent"), "95").unwrap();
+    let scope = synthetic_gpu(dir.path(), 0).scope;
+    engine.grants = Some(
+        serde_json::from_value(
+            json!({"cpu":false,"network":false,"memory":false,"volume":null,"gpu":scope}),
+        )
+        .unwrap(),
+    );
+    book.edit(
+        A,
+        Metric::Gpu,
+        Some(Rule {
+            scope,
+            high: 95.,
+            low: 85.,
+            high_seconds: 60,
+            ..rule()
+        }),
+    )
+    .unwrap();
+    let facts = Facts {
+        house: true,
+        ..Default::default()
+    };
+    let route = Routing {
+        windows: &w,
+        facts: &facts,
+    };
+    let mut serial = 0;
+    for sec in (0..=110).step_by(5) {
+        if sec == 75 {
+            fs::write(card.join("gpu_busy_percent"), "85").unwrap()
+        }
+        let now = sec * 1000;
+        let reading = synthetic_gpu(dir.path(), now);
+        let transition = engine.read(&w, &mut book, 7, false, &[reading], now);
+        assert_eq!(transition, sec == 60 || sec == 105);
+        engine.advance(&w, &mut book, &facts, &mut serial, now);
+        if transition {
+            assert!(engine.respond(route, &mut book, HOUSE, serial, true, now + 1));
+        }
+    }
+    assert!(!book.0[0].high);
+    let messages = out.lock().unwrap();
+    let shows: Vec<_> = messages.iter().filter(|m| m["kind"] == "show").collect();
+    assert_eq!(shows.len(), 2);
+    assert_eq!(shows[0]["motion"], "idle");
+    assert!(shows[0]["resource"].as_str().unwrap().contains("持续超限"));
+    assert!(shows[1]["resource"].as_str().unwrap().contains("已回落"));
+}
+
+#[test]
+fn full_but_idle_volume_and_busy_disk_with_free_space_only_alert_their_own_metric() {
+    let mut book = Book::default();
+    for metric in [Metric::DiskUsed, Metric::DiskBusy] {
+        let scope = (if metric == Metric::DiskUsed { "a" } else { "b" }).repeat(64);
+        book.edit(
+            A,
+            metric,
+            Some(Rule {
+                scope,
+                high: 95.,
+                low: 85.,
+                ..rule()
+            }),
+        )
+        .unwrap();
+    }
+    for sec in (0..=65).step_by(5) {
+        let now = sec * 1000;
+        for row in &mut book.0 {
+            let volume = row.metric == Metric::DiskUsed;
+            let value = if volume == (sec < 35) { 96. } else { 5. };
+            let reading = Reading::synthetic(row.metric, Some(&row.rule.scope), now, Some(value));
+            row.sample(&reading, now);
+            if sec == 30 {
+                assert_eq!(row.high, volume)
+            }
+            if sec == 65 {
+                assert_ne!(row.high, volume)
+            }
+        }
+    }
+}
