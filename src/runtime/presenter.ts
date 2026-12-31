@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useState } from 'react'
 import { getFrame } from '../appearance/frame'
 import type { PetId } from '../preview/model'
 import { planScene, type IdleRecipe, type PlannedScene } from '../runtime/scenePlan'
+import type { Inspection } from '../psychology/inspection'
 import type { Profile } from '../profiles/model'
 import type { Speech } from '../voice/speech'
 import { lineStages, newId, validCondition, type Behavior, type LineStage, type Scene } from '../studio/model'
@@ -39,6 +40,8 @@ export interface Playback {
   speech: Pick<Speech, 'phase' | 'line' | 'stopLine'>
   voiceRevision: number
   muted: boolean
+  // null keeps the window attached while editing, without accepting input.
+  inspection?: Inspection | null
   busy: boolean
 }
 
@@ -49,6 +52,7 @@ interface Slot {
   api?: SceneContent
   libraryId?: string
   idleMs: number
+  input: 'normal' | 'touch' | 'none'
   mind?: IdleRecipe | null
   blocked: boolean
   hardBlocked?: boolean
@@ -135,11 +139,17 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
 
   function schedule(slot: Slot) {
     env.cancel(slot.idle)
-    if (!env.visible() || slot.blocked || slot.hardBlocked || !slot.idleMs) return
+    if (context.muted || !env.visible() || slot.blocked || slot.hardBlocked || !slot.idleMs) return
     slot.idle = env.delay(() => {
       if (context.busy || slot.cue || context.speech.phase !== 'idle') schedule(slot)
       else void show(slot, 'idle')
     }, slot.idleMs)
+  }
+
+  function observedTouch(slot: Slot, event: Opportunity, signal?: LineSignal) {
+    return slot.input === 'touch' && event.source === 'window' && event.phase === 'instant' &&
+      ((event.name === 'pet.head' && signal?.stage === 'head') ||
+        (event.name === 'pet.interaction' && signal?.stage === 'body'))
   }
 
   async function show(slot: Slot, scene: Scene, gesture?: Opportunity,
@@ -150,7 +160,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       slot.pet.id, 0, newId(), now)
     const input = recent.get(slot.pet.id) ?? inbox(slot.pet.id)
     recent.set(slot.pet.id, input)
-    if (!input.receive(event, now, !context.muted && env.visible())) return
+    const permitted = (!context.muted || observedTouch(slot, event, signal)) && env.visible()
+    if (!input.receive(event, now, permitted)) return
     if (slot.hardBlocked || context.busy) return
     // A detail can speak during a physical pose without releasing its lock
     // or starting an ambient action. Multiple canvases share one round.
@@ -349,6 +360,12 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     targets = bindings
     const { api, busy, muted, voiceRevision } = next
     const active = new Set(bindings.filter(t => t.pet.enabled).map(t => t.pet.id))
+    // The page can inspect one original. Every open window keeps its own
+    // input identity, current recipe and blocks, including the other pets.
+    const page = next.inspection
+    const observing = page && bindings.some(({ pet, mind }) => pet.enabled &&
+      pet.id === page.id && pet.revision === page.visualRevision && mind?.revision === page.revision)
+    const input = !muted ? 'normal' : observing ? 'touch' : 'none'
     const open = new Set(bindings.filter(t => t.open).map(t => t.pet.id))
     const wasVisible = foreground
     foreground = env.visible()
@@ -375,20 +392,23 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       const key = JSON.stringify([visible, revision, pet.generation, pet.appearance, pet.packId,
         pet.dialogue, libraryId, pet.grant, voiceRevision, pet.behavior, preset, mind?.revision, mind?.idleMs, mind?.catalogRevision, pet.group])
       const old = slots.get(id)
+      const attached = page !== undefined && visible && !!mind
       if ((!next.reminders && !mind) ||
-          muted || blocked || (!foreground && !listening.has(id))) {
+          (muted && !attached) || blocked || (!foreground && !listening.has(id))) {
         if (old) dispose(old)
         continue
       }
       let slot = old
       if (!slot || key !== slot.key || api !== slot.api) {
         if (old) dispose(old)
-        slot = {key,pet,api,libraryId,idleMs:visible ? mind?.idleMs ?? 0 : 0,turn:0,blocked:false,mind}
+        slot = {key,pet,api,libraryId,input,idleMs:visible ? mind?.idleMs ?? 0 : 0,turn:0,blocked:false,mind}
         slots.set(id, slot)
         if (visible) connectWindow(slot)
         schedule(slot)
-      } else if (becameBusy) {
-        stop(slot)
+      } else if (slot.input !== input || becameBusy) {
+        slot.input = input
+        // Closing a live view need not interrupt an already accepted gesture.
+        if (input !== 'normal' || becameBusy) stop(slot)
         schedule(slot)
       } else if (slot.reminder && !allowed.has(slot.reminder)) {
         stop(slot)
@@ -399,7 +419,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         else stop(slot)
       }
       // Defer the first read through React's strict-mode setup/cleanup cycle.
-      if (summon && mind && foreground) {
+      if (summon && mind && foreground && !muted) {
         const target = slot
         queueMicrotask(() => {
           if (slots.get(id) === target && !target.turn) void show(target, 'summon')

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { Profile } from '../profiles/model'
@@ -7,6 +7,7 @@ import example from '../../schemas/psychology/slow-warmup.json'
 import type { PsychologyModule } from './config'
 import type { Snapshot } from './repository'
 import { clearTraces, readMindState, type MindSnapshot } from './bridge'
+import { InspectionContext } from './inspection'
 import { Readings } from './debugger/Results'
 import { Replay } from './debugger/Replay'
 import { Trial } from './debugger/Trial'
@@ -37,8 +38,21 @@ function Inspector({pet, snapshot, onEdit}: DebuggerProps) {
   const [mode, change] = useState<'live' | 'trial' | 'replay'>('live')
   const [copy, setCopy] = useState<Numeric>()
   const enabled = !!config
+  const observe = useContext(InspectionContext)
+  const [foreground, show] = useState(() => !document.hidden)
+  useLayoutEffect(() => {
+    const changed = () => show(!document.hidden)
+    document.addEventListener('visibilitychange', changed)
+    return () => document.removeEventListener('visibilitychange', changed)
+  }, [])
+  // A freeze pauses only projected reads. Neither a refresh nor a new state
+  // version replaces the page or replays any inputs.
+  const live = foreground && mode === 'live' && enabled && !!display
+  useLayoutEffect(() => {
+    if (live) return observe?.({ id: pet.id, visualRevision: pet.revision, revision: snapshot.revision })
+  }, [live, observe, pet.id, pet.revision, snapshot.revision])
   useEffect(() => {
-    if (!enabled || frozen || mode !== 'live') return
+    if (!foreground || !enabled || frozen || mode !== 'live') return
     if (!isTauri()) { tell('网页预览没有正式运行状态。'); return }
     let active = true, reading = false, again = false
     let stop: (() => void) | undefined
@@ -54,7 +68,7 @@ function Inspector({pet, snapshot, onEdit}: DebuggerProps) {
         }
         setDisplay(row)
         tell('')
-      }, () => { if (active) tell('暂时无法读取现场状态，请重试。') }).finally(() => {
+      }, () => { if (active) { setDisplay(undefined); tell('暂时无法读取现场状态，请重试。') } }).finally(() => {
         reading=false
         if (active && again) { again=false; read() }
       })
@@ -71,7 +85,7 @@ function Inspector({pet, snapshot, onEdit}: DebuggerProps) {
       if (active) setCatalog(value.revision)
     }, () => { if (active) setCatalog(undefined) })
     return () => { active = false; stop?.() }
-  }, [enabled, frozen, mode, refresh, pet.id, snapshot.revision, snapshot.local.tracking])
+  }, [foreground, enabled, frozen, mode, refresh, pet.id, snapshot.revision, snapshot.local.tracking])
   const state = display?.state
   const [paging, setPaging] = useState(false)
   async function older() {
@@ -100,7 +114,7 @@ function Inspector({pet, snapshot, onEdit}: DebuggerProps) {
     </div>
     {mode === 'live' ? (!config ? <p>本只未启用心理系统。可先用慢热小白示例试算。</p> : <>
       <div className="mind-row">
-        <button type="button" onClick={() => freeze(!frozen)}>{frozen ? '继续更新' : '冻结视图'}</button>
+        <button type="button" disabled={!display && !frozen} onClick={() => freeze(!frozen)}>{frozen ? '继续更新' : '冻结视图'}</button>
         <button type="button" disabled={frozen} onClick={() => retry(n => n+1)}>刷新现场</button>
         {state && <button type="button" onClick={() => {
           setCopy(trialCopy(state)); change('trial')

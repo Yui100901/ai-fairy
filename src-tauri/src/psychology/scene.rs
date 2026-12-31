@@ -837,6 +837,70 @@ mod tests {
     }
 
     #[test]
+    fn live_projection_preserves_real_head_decisions() {
+        use crate::psychology::state::{Host, MindEvent};
+        fn round(read_before: bool, read_during: bool) -> Value {
+            let mut i = index();
+            i.preset = json!({"events":{"head":{"cooldown":2}}});
+            i.lines = json!([line("one", 1), line("two", 1)]);
+            let mut scenes = Scenes::default();
+            let mut minds = Host::default();
+            let mut module: Value =
+                serde_json::from_str(include_str!("../../../schemas/psychology/slow-warmup.json"))
+                    .unwrap();
+            scenes.install(i, &module, 0);
+            let inspect = |minds: &Host, at: u64, module: &Value| {
+                let before = json!(minds.view("original", at, 7, true));
+                for _ in 0..3 {
+                    let projection = minds.projected("original", module, at, 7, true);
+                    assert_eq!(projection.version, before["version"].as_u64().unwrap());
+                }
+                assert_eq!(before, json!(minds.view("original", at, 7, true)));
+            };
+            let detail = json!({"member":0,"scene":"head","stage":"head"});
+            let mut results = vec![];
+            let mut draws = 0;
+            for (key, at) in [("tap-1", 100), ("tap-2", 2110)] {
+                if read_before {
+                    inspect(&minds, at, &module)
+                }
+                let e = MindEvent::new("original", "pet.head", key, at);
+                let options = json!({"tracking":true,"seedRandom":0.24});
+                assert!(minds.check_event(&e, &module, 7, at, &options).unwrap());
+                assert!(!scenes
+                    .prepare("pet.head", at, &detail, &mut module)
+                    .unwrap());
+                let fact = minds.report(&e, &module, 7, at, &options).unwrap();
+                assert!(minds.check_event(&e, &module, 7, at, &options).is_err());
+                let mut plan = json!({});
+                scenes.scene("pet.head", at, &detail, &mut plan, || {
+                    draws += 1;
+                    0.24
+                });
+                assert_eq!(plan["single"]["action"], "touched");
+                if read_during {
+                    inspect(&minds, at + 5, &module)
+                }
+                confirm(&mut scenes, &plan, at + 10);
+                let until = at + 2010;
+                assert!(scenes
+                    .prepare("pet.head", until - 1, &detail, &mut module)
+                    .is_err());
+                assert_eq!(scenes.scenes["head"], until);
+                if read_before {
+                    inspect(&minds, until - 1, &module)
+                }
+                results.push(json!([fact, plan, until]));
+            }
+            assert_eq!(minds.view("original", 4120, 7, true).version, 2);
+            json!([results, draws, minds.view("original", 4120, 7, true)])
+        }
+        let closed = round(false, false);
+        assert_eq!(closed, round(true, true));
+        assert_eq!(closed, round(true, false));
+    }
+
+    #[test]
     fn line_priority_and_cooldown_are_committed_only_by_a_real_start() {
         let mut i = index();
         i.preset = json!({"events":{"head":{"lineIds":["general","ear","pair"],"cooldown":2}}});

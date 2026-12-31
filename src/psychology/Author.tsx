@@ -66,9 +66,9 @@ export function Author({visible,pets,packs=[],tts,confirm,onDirty,onBusy}:Props)
   useEffect(()=>{
     let live=true
     read(undefined)
-    if(pet)void readPsychology(pet.id).then(x=>{if(live)read(x)},e=>{if(live)report(String(e))})
+    if(visible&&pet)void readPsychology(pet.id).then(x=>{if(live)read(x)},e=>{if(live)report(String(e))})
     return ()=>{live=false}
-  },[pet?.id,pet?.revision,refresh])
+  },[visible,pet?.id,pet?.revision,refresh])
   function change(next:PsychologyModule,mode:'edit'|'undo'|'redo'='edit') {
     if(mode==='undo'){history(past.slice(0,-1));redo([...future,recipe])}
     else{history([...past.slice(-19),recipe]);redo(mode==='redo'?future.slice(0,-1):[])}

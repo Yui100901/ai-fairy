@@ -19,7 +19,8 @@ export interface PsychologyPanelProps {
 }
 
 export function PsychologyPanel(props:PsychologyPanelProps) {
-  return <ProfilePanel key={props.pet.id} {...props}/>
+  if (props.mode === 'debug' && !props.visible) return null
+  return <ProfilePanel key={props.mode === 'debug' ? [props.pet.id, props.pet.revision].join('/') : props.pet.id} {...props}/>
 }
 function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:PsychologyPanelProps){
   const [current,setCurrent]=useState<Snapshot>()
@@ -38,7 +39,7 @@ function ProfilePanel({pet,mode,visible,onDirty,onBusy,temperament,onEdit}:Psych
     void Promise.all([readPsychology(pet.id),mode==='traits'?readShelf():undefined]).then(([snapshot,collection])=>{
       if(!live)return
       if(collection)setShelf(collection)
-      const suggested=snapshot.module||snapshot.problem?snapshot:applyTemplate(snapshot,suggest(temperament))
+      const suggested=mode==='debug'||snapshot.module||snapshot.problem?snapshot:applyTemplate(snapshot,suggest(temperament))
       if(dirty && current) {
         if(snapshot.revision!==current.revision) report('本只已在别处更新，草稿仍保留。可放弃草稿并重新读取。')
         return
