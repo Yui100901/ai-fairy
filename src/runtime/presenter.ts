@@ -11,7 +11,7 @@ import { beatAt, validReference, type ActionRef, type SingleSequence } from './s
 import { useEnvironment, type SceneEnvironment } from './environment'
 
 export interface SceneContent {
-  loadBook(id: string): Promise<Library | null>
+  loadBook?(id: string): Promise<Library | null>
   readAudio(token: string): Promise<ArrayBuffer>
 }
 
@@ -214,7 +214,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     const { member } = event
     const { api, libraryId, pet } = slot
     let book: Library | null = null
-    if (!scriptedText && libraryId && api && !(!specific && scene === 'idle' && slot.readFailed)) {
+    if (!scriptedText && libraryId && api?.loadBook && !(!specific && scene === 'idle' && slot.readFailed)) {
       try {
         slot.book ??= api.loadBook(libraryId)
         book = await slot.book

@@ -12,7 +12,6 @@ import { useLinks } from './links'
 import { soloHost, type Info } from './host'
 
 const content: SceneContent = {
-  loadBook: id => invoke('solo_book', { id }),
   readAudio: token => invoke('solo_audio', { token }),
 }
 

@@ -15,12 +15,26 @@ pub struct Summary {
     has_flat: bool,
     view: Option<Value>,
     library_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     behavior: Option<Behavior>,
     catalog: Option<Value>,
     pub(crate) persona: Option<Persona>,
     auto_lines: usize,
     #[serde(skip)]
     pub(crate) lines: BTreeMap<String, String>,
+}
+
+impl Summary {
+    /// Project the verified release only after the native services have
+    /// installed their own line authorization and rule indexes.
+    pub fn into_renderer(mut self) -> Self {
+        self.behavior = None;
+        self.lines.clear();
+        if let Some(Value::Object(catalog)) = &mut self.catalog {
+            catalog.retain(|key, _| matches!(key.as_str(), "revision" | "items"));
+        }
+        self
+    }
 }
 
 pub struct Content {

@@ -3,7 +3,6 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { SoloCatalog } from './actions'
 import type { ModelInfo } from '../appearance/model3d'
-import type { Behavior } from '../studio/model'
 import type { Persona } from '../wardrobe/Preview'
 import { bindModel } from './model'
 import type { Desktop } from '../desktop'
@@ -20,7 +19,7 @@ export interface Info {
     catalog?: SoloCatalog | null
     persona?: Persona | null; autoLines?: number
     packId?: string | null; model?: ModelInfo; hasFlat: boolean; view?: unknown
-    libraryId?: string | null; behavior?: Behavior | null
+    libraryId?: string | null
   }
   hostVersion: string
   key: string
@@ -56,7 +55,6 @@ export function profile({ manifest, preferences, copies, content }: Info): Profi
     shortcuts: pet.shortcuts, dialogue: { voice: pet.voice, idleSeconds: pet.idleSeconds },
     packId: content?.packId ?? null,
     modelSettings: content?.packId && content.model ? bindModel(content.packId, content.model, content.hasFlat, content.view) : undefined,
-    behavior: content?.behavior ?? undefined,
     previousLook: null, position: null, app: 'unbound', runtime: 'unbound',
     mode: 'manual', alerts: false, voice: '', accountRef: null, generation: 1, revision: 1,
   }

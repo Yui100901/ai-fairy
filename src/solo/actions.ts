@@ -1,6 +1,5 @@
 import type { CatalogSnapshot } from '../appearance/catalog'
 import type { Profile } from '../profiles/model'
-import type { RuleCandidate } from '../runtime/opportunity'
 import type { ActionId } from '../appearance/actionProtocol'
 import { permitted, prepareSingle, reference, type ActionRef } from '../runtime/single'
 import { lineAtom } from '../studio/lineActions'
@@ -10,7 +9,7 @@ export interface SoloSelection {
   variant: Target & { allowFallback: boolean }
   target: Target
 }
-export type SoloCatalog = CatalogSnapshot & { candidates: RuleCandidate[] }
+export type SoloCatalog = CatalogSnapshot
 
 // No house lookup or refresh. Each floating surface resolves against the
 // catalog validated by this release's native host.
