@@ -1,0 +1,224 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { clipLabel } from '../../appearance/ClipAudition'
+import { frameSample, loading, released, resourceSnapshot } from '../../appearance/diagnostics'
+import { hitThreshold } from '../../appearance/frame'
+import { autoView, type ModelInfo, type ModelTake } from '../../appearance/model3d'
+import type { SpatialGuide, SpatialPick, SpatialScene, SpatialZone } from '../../appearance/spatial'
+import type { Scene } from '../../appearance/three'
+import { partName } from './ZoneFields'
+
+const edge = 512
+const views = { front: '正面', left: '左侧', right: '右侧', back: '背面' }
+export type SpatialView = keyof typeof views
+// VRM 1 faces +Z. "Left" is the character's +X side, facing the camera
+// after rotating the model about Y by -90 degrees.
+const angles = { front: 0, left: -90, right: 90, back: 180 }
+const directions = Object.keys(views) as SpatialView[]
+const duration = (model: ModelInfo, clip: number | null) => clip === null ? 0
+  : Math.max(0, Math.round((model.animations[clip]?.duration ?? 0) * 1000))
+
+interface Pose { view: SpatialView; clip: number | null; elapsedMs: number }
+export interface SpatialCapture extends Pose { canvas: HTMLCanvasElement }
+export interface SpatialHint extends Pose {
+  partId: string
+  shape: 'rect' | 'ellipse'
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PreviewOptions {
+  packId: string
+  revision?: string
+  model: ModelInfo
+  disabled?: boolean
+  onCapture?: (capture: SpatialCapture) => void
+  onPoseChange?: (clip: number | null, elapsedMs: number) => void
+  hints?: readonly SpatialHint[]
+}
+
+interface Props extends PreviewOptions {
+  scene: Scene
+  picker: SpatialScene
+  focus?: SpatialZone
+  zones: readonly SpatialZone[]
+  allowPoint: boolean
+  onTrial: (result?: SpatialPick) => void
+  onPoint: (result?: SpatialPick) => void
+  fail: (reason: string) => void
+}
+
+function Guide({ guide, hints }: { guide: SpatialGuide; hints: readonly SpatialHint[] }) {
+  return <svg className="spatial-overlay" aria-hidden="true" viewBox="0 0 1 1" fill="none" strokeWidth=".005">
+    {!!guide.joints.length && <g stroke="#246c9c">
+      <path d={guide.joints.map(({ point, parent }) => parent
+        ? 'M' + parent.x + ' ' + parent.y + 'L' + point.x + ' ' + point.y : '').join('')} />
+      <path strokeLinecap="round" strokeWidth=".014"
+        d={guide.joints.map(({ point }) => 'M' + point.x + ' ' + point.y + 'h0').join('')} />
+    </g>}
+    <g stroke="#8948bd" strokeDasharray=".018 .012" fill="#8948bd1c">
+      {hints.map(({ shape, x, y, width, height }, i) => shape === 'rect'
+        ? <rect key={i} x={x} y={y} width={width} height={height} />
+        : <ellipse key={i} cx={x + width / 2} cy={y + height / 2} rx={width / 2} ry={height / 2} />)}
+    </g>
+    <g stroke="#c54b04">
+      {guide.outlines.map((path, i) => <polyline key={i} points={path.map(p => p.x + ',' + p.y).join(' ')} />)}
+      {guide.center && <circle cx={guide.center.x} cy={guide.center.y} r=".012" fill="white" />}
+    </g>
+  </svg>
+}
+
+export function Preview({ packId, model, revision, scene, picker, focus, zones, allowPoint, disabled,
+  onTrial, onPoint, onCapture, onPoseChange, hints = [], fail }: Props) {
+  const output = useRef<HTMLCanvasElement>(null)
+  const [yaw, setYaw] = useState(0)
+  const [skeleton, setSkeleton] = useState(false)
+  const [clip, setClip] = useState<number | null>(null)
+  const [elapsedMs, seek] = useState(0)
+  const [playing, play] = useState(false)
+  const [placing, place] = useState(false)
+  const [captureError, setCaptureError] = useState('')
+  const [guide, setGuide] = useState<SpatialGuide>({ joints: [], outlines: [] })
+  const take = useMemo<ModelTake>(() => ({
+    action: 'core:idle', revision: revision ?? '',
+    clip: clip === null ? undefined : { index: clip, weight: 1, cut: { mode: 'hold', markers: [] } },
+  }), [clip, revision])
+  const max = duration(model, clip)
+  const view = directions.find(d => angles[d] === yaw || (d === 'back' && yaw === -180))
+  const shown = hints.filter(h => h.view === view && h.clip === clip && h.elapsedMs === elapsedMs)
+  const pointMode = placing && allowPoint && !disabled
+  useEffect(() => { if (!allowPoint || disabled) place(false) }, [allowPoint, disabled])
+
+  useLayoutEffect(() => {
+    const canvas = output.current!
+    loading(canvas)
+    return () => released(canvas)
+  }, [])
+  useLayoutEffect(() => {
+    try {
+      const canvas = output.current!
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      if (!ctx) throw Error()
+      scene.update('idle', { packId, view: { ...autoView, yaw } }, false, take)
+      scene.seek?.({ elapsedMs })
+      ctx.clearRect(0, 0, edge, edge)
+      ctx.drawImage(scene.draw(edge, 0, false), 0, 0, edge, edge)
+      resourceSnapshot(canvas, { ...scene.stats(), clocks: +playing, animations: +playing })
+      frameSample(canvas, true)
+    } catch {
+      fail('三维预览暂时无法绘制，请重试。')
+    }
+  }, [scene, packId, take, yaw, elapsedMs, playing, fail])
+  useLayoutEffect(() => {
+    setGuide(picker.guide(focus?.target ?? '', focus?.volume, skeleton))
+  }, [picker, focus?.target, focus?.volume, skeleton, take, yaw, elapsedMs])
+  useEffect(() => {
+    if (!playing) return
+    const pause = () => { if (document.hidden) play(false) }
+    if (document.hidden || disabled || elapsedMs >= max) { play(false); return }
+    document.addEventListener('visibilitychange', pause)
+    const timer = window.setTimeout(() => seek(Math.min(max, elapsedMs + 83)), 83)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', pause)
+    }
+  }, [playing, disabled, elapsedMs, max])
+
+  function setPose(index: number | null, time: number) {
+    play(false)
+    setClip(index)
+    seek(time)
+    onPoseChange?.(index, time)
+  }
+  function capture() {
+    if (!view || playing || !output.current || !onCapture || disabled) return
+    setCaptureError('')
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = edge
+    try {
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw Error()
+      // The guide, checkerboard and hints are all separate DOM layers.
+      ctx.drawImage(output.current, 0, 0)
+    } catch {
+      setCaptureError('无法复制当前视图，请重新取景。')
+      return
+    }
+    onCapture({ canvas, view, clip, elapsedMs })
+  }
+  function sample(u: number, v: number) {
+    const ctx = output.current?.getContext('2d')
+    if (!ctx || !(u >= 0 && u < 1 && v >= 0 && v < 1)) return
+    const alpha = ctx.getImageData(Math.floor(u * edge), Math.floor(v * edge), 1, 1).data[3]!
+    if (alpha >= hitThreshold) return picker.pick(u, v, zones)
+  }
+
+  return <div className="spatial-view">
+    <button type="button" className="spatial-stage" aria-label={pointMode ? '点选模型表面添加球体' : '试触三维模型'}
+      onClick={event => {
+        const rect = output.current!.getBoundingClientRect()
+        const centered = !event.detail && !event.clientX && !event.clientY
+        const u = centered ? .5 : (event.clientX - rect.left) / rect.width
+        const v = centered ? .5 : (event.clientY - rect.top) / rect.height
+        if (playing) setPose(clip, elapsedMs)
+        const hit = sample(u, v)
+        if (pointMode) {
+          onPoint(hit)
+          if (hit) place(false)
+        } else onTrial(hit)
+      }}>
+      <canvas ref={output} width={edge} height={edge} />
+      <Guide guide={guide} hints={shown} />
+    </button>
+    <div className="spatial-row">
+      <button type="button" aria-pressed={!pointMode} onClick={() => place(false)}>试触</button>
+      <button type="button" aria-pressed={pointMode} disabled={!allowPoint || disabled} onClick={() => place(true)}>点选加球</button>
+      <label><input type="checkbox" checked={skeleton} onChange={e => setSkeleton(e.target.checked)} />显示骨架</label>
+    </div>
+    <div className="spatial-row">
+      {directions.map(key => <button type="button" key={key} aria-pressed={view === key}
+        onClick={() => setYaw(angles[key])}>{views[key]}</button>)}
+    </div>
+    <label className="spatial-row">旋转 {yaw}°
+      <input aria-label="旋转视角" type="range" min="-180" max="180" value={yaw}
+        onChange={e => setYaw(e.target.valueAsNumber)} />
+    </label>
+    {!!model.animations.length && <>
+      <label>检查姿势<select aria-label="检查姿势" value={clip ?? ''} onChange={e => {
+        setPose(e.target.value === '' ? null : Number(e.target.value), 0)
+      }}>
+        <option value="">静止姿势</option>
+        {model.animations.map((_, i) => <option key={i} value={i} disabled={!duration(model, i)}>
+          {clipLabel(model, i)}</option>)}
+      </select></label>
+      {clip !== null && <div className="spatial-row">
+        <button type="button" disabled={disabled} onClick={() => {
+          const next = !playing && elapsedMs >= max ? 0 : elapsedMs
+          seek(next)
+          play(!playing)
+          onPoseChange?.(clip, next)
+        }}>{playing ? '暂停' : '播放'}</button>
+        <input type="range" aria-label="动画进度（毫秒）" min="0" max={max} value={elapsedMs}
+          onChange={e => setPose(clip, e.target.valueAsNumber)} />
+        <small>{elapsedMs} ms</small>
+      </div>}
+    </>}
+    {onCapture && <button type="button" disabled={!view || playing || disabled} onClick={capture}>
+      {playing ? '暂停后截取' : !view ? '选择正侧背面后截取' : '截取' + views[view] + '干净视图'}
+    </button>}
+    {captureError && <p role="alert">{captureError}</p>}
+    {!!hints.length && <details className="spatial-hints">
+      <summary>核对视角候选 · {hints.length}</summary>
+      <small>点选可切换到相应姿势。紫色虚线仅供对照，需要你另行选择三维节点或体积。</small>
+      <div className="spatial-row">
+        {hints.map((hint, i) => <button key={i} type="button" aria-pressed={shown.includes(hint)}
+          disabled={!directions.includes(hint.view) || (hint.clip !== null && !model.animations[hint.clip])
+            || hint.elapsedMs < 0 || hint.elapsedMs > duration(model, hint.clip)}
+          onClick={() => { setYaw(angles[hint.view]); setPose(hint.clip, hint.elapsedMs) }}>
+          {partName(hint.partId)} · {views[hint.view]} · {hint.elapsedMs} ms
+        </button>)}
+      </div>
+    </details>}
+  </div>
+}
