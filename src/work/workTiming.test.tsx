@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react'
 import { performance } from 'node:perf_hooks'
+import { memoryUsage } from 'node:process'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { WorkApi, Update } from './client'
 import { useSubscription } from './subscription'
@@ -17,6 +18,24 @@ function Panel({ api, index }: { api: WorkApi; index: number }) {
 }
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
+
+// Sample outside the timed region. The peak includes jsdom, React, mocks
+// and runner allocations in the same worker, not native or GPU resources.
+function heapSampler() {
+  let baseline = 0
+  let peak = 0
+  return {
+    begin() {
+      if (!process.env.MEASURE_WORK_UI) return
+      globalThis.gc?.()
+      baseline = memoryUsage().heapUsed
+    },
+    record() {
+      if (process.env.MEASURE_WORK_UI) peak = Math.max(peak, memoryUsage().heapUsed - baseline)
+    },
+    get peakHeapBytes() { return peak },
+  }
+}
 
 const t = 1_800_000_000_000
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
@@ -58,14 +77,19 @@ it.each([1, 3])('keeps %i sources idle past a minute with no polling and renders
   for (const panel of panels) expect(panel.textContent).toBe('busy 63')
   // Measure the real hook and DOM commit, excluding native scan, IPC and GPU.
   const times = []
+  const heap = heapSampler()
   for (let i = 0; i < 110; i++) {
+    if (i === 10) heap.begin()
     const count = 1 + i % 3
     const update = packet(i + 4, count)
     const start = performance.now()
     act(() => sinks.forEach(push => push(update)))
     const text = panels[n - 1]!.textContent
     const elapsed = performance.now() - start
-    if (i >= 10) times.push(elapsed)
+    if (i >= 10) {
+      times.push(elapsed)
+      heap.record()
+    }
     expect(text).toBe('busy ' + count)
   }
   times.sort((a,b) => a-b)
@@ -77,7 +101,7 @@ it.each([1, 3])('keeps %i sources idle past a minute with no polling and renders
   expect(api.close).toHaveBeenCalledTimes(n)
   expect(api.unwatch).toHaveBeenCalledTimes(n)
   if (process.env.MEASURE_WORK_UI) console.log(JSON.stringify({
-    n, p50: times[49], p95: times[94], release,
+    n, p50: times[49], p95: times[94], max: times[99], peakHeapBytes: heap.peakHeapBytes, release,
     oldBurst: n * (bytes(events.slice(0, 64)) + bytes(events.slice(64))),
     burst: n * (bytes(burst[0]) + bytes(burst[1])),
     initial: n * bytes(packet(1, 0)),
@@ -126,7 +150,9 @@ it.runIf(!!process.env.MEASURE_WORK_UI)('replays the same active counts through 
     const queries = transport.poll.mock.calls.length
     expect(queries).toBe(n * 61)
     const times = []
+    const heap = heapSampler()
     for (let i = 0; i < 110; i++) {
+      if (i === 10) heap.begin()
       const count = i % 3 + 1
       const at = Date.now()
       rows = [1, 2, 3].flatMap(task => task <= count
@@ -134,7 +160,10 @@ it.runIf(!!process.env.MEASURE_WORK_UI)('replays the same active counts through 
       start = 0
       await act(async () => vi.advanceTimersByTimeAsync(1000))
       const text = outputs[n - 1]!.textContent
-      if (i >= 10) times.push(performance.now() - start)
+      if (i >= 10) {
+        times.push(performance.now() - start)
+        heap.record()
+      }
       expect(text).toBe('busy ' + count)
     }
     times.sort((a,b) => a-b)
@@ -144,7 +173,7 @@ it.runIf(!!process.env.MEASURE_WORK_UI)('replays the same active counts through 
     await Promise.resolve()
     const release = performance.now() - start
     expect(transport.close).toHaveBeenCalledTimes(n)
-    console.log(JSON.stringify({ baseline: n, p50: times[49], p95: times[94], release,
+    console.log(JSON.stringify({ baseline: n, p50: times[49], p95: times[94], max: times[99], peakHeapBytes: heap.peakHeapBytes, release,
       queries, idleBytes: queries * (bytes({ code }) + bytes([])) }))
   }
 })

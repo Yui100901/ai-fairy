@@ -7,7 +7,7 @@
 在包含基线提交 fac1559 的仓库根目录执行以下命令。首条命令需要完整 Git 历史，第二条命令可在浅克隆中验证现行前端。
 
 ```sh
-MEASURE_WORK_UI=1 pnpm exec vitest run --maxWorkers=1 --reporter=verbose --disableConsoleIntercept --testTimeout=30000 src/work/workTiming.test.tsx
+MEASURE_WORK_UI=1 pnpm exec vitest run --execArgv=--expose-gc --maxWorkers=1 --reporter=verbose --disableConsoleIntercept --testTimeout=30000 src/work/workTiming.test.tsx
 pnpm exec vitest run --maxWorkers=1 --testTimeout=30000 src/work src/pet/reactions.test.tsx src/pet/companionBusy.test.tsx tests/soloLinks.test.tsx
 ```
 
@@ -32,6 +32,19 @@ Linux 隔离环境，Node 24.22.3，Vitest 4.1.12，jsdom。使用假时钟，�
 | 3 | 新 | 0.584 | 4.138 | 3.512 |
 
 本轮新版页面 p95 与清理观察值更高。新路径消除了空闲查询和等待下一次轮询的窗口，仍需在实际设备复测长尾。共享 CPU、jsdom 和 React 测试调度都会影响数字。这里没有测文件监听、目录扫描、系统 IPC、原生关闭完成、绘制或 GPU。原生层另见[工作订阅记录](work-subscriptions.md)。
+
+## 补测最慢提交与 JS 堆占用
+
+加入主文档退出清理后，用上述首条命令独立运行五次。每次先预热 10 轮，调用一次显式 GC 并记录起始堆用量。随后 100 轮各在页面提交计时结束后采样一次 Node 工作进程的 heapUsed。两版使用相同的计时和采样方法。前三列耗时取五次结果的中位数，最后两列取五次运行中的最大观察值。旧版从 fac1559 读取。上节的单次初测保留作对照。
+
+| 绑定数 | 版本 | p50 ms | p95 ms | 清理 ms | 最慢提交 ms | 堆增量采样峰值 B |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 旧 | 0.153 | 0.326 | 0.508 | 0.948 | 5,157,408 |
+| 1 | 新 | 0.131 | 0.291 | 2.076 | 27.353 | 3,410,208 |
+| 3 | 旧 | 0.207 | 0.366 | 0.626 | 5.773 | 9,727,648 |
+| 3 | 新 | 0.227 | 0.334 | 0.931 | 51.400 | 6,341,632 |
+
+本轮两种负载的采样堆增量下降，清理和最慢一次提交的用时增加。三绑定时一次提交超过 50 ms，应在真实 WebView 复核。这里记录的是测试进程中的墙钟耗时，包含调度等待和 React 测试工具，不能据此推断浏览器长任务、掉帧率或变化原因。堆采样包含 jsdom、测试替身和运行器，可能漏过采样间的短峰。无论是否启用测量，CI 都只断言调用量、数据和清理结果。
 
 ## 回归边界
 
