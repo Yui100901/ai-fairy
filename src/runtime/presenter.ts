@@ -25,6 +25,7 @@ export interface SceneTarget {
 
 export type Appearance = { id: string; sequence?: SingleSequence }
 export interface Occasion {
+  reminder?: string
   cast: Appearance[]
   action: string
   message: string
@@ -32,6 +33,7 @@ export interface Occasion {
 }
 export interface Playback {
   reminders?: boolean
+  reminderTargets?: ReadonlyMap<string, readonly PetId[]>
   api?: SceneContent
   lineAction?: (pet: Profile, key: ActionRef) => Promise<SingleSequence | undefined>
   speech: Pick<Speech, 'phase' | 'line' | 'stopLine'>
@@ -60,6 +62,7 @@ interface Slot {
   idle?: number
   expiry?: number
   cue?: WindowCue
+  reminder?: string
 }
 
 export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
@@ -70,6 +73,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   let serial = 0
   let context: Playback
   let targets: readonly SceneTarget[] = []
+  let foreground = env.visible()
+  const allowed = new Map<string, readonly PetId[]>()
 
   function publish() {
     const cues: Cues = {}
@@ -84,6 +89,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
 
   function dismiss(slot: Slot) {
     env.cancel(slot.expiry)
+    slot.reminder = undefined
     if (!slot.cue) return
     slot.cue = undefined
     slot.bus?.postMessage({ type: 'clear' })
@@ -106,7 +112,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
 
   function schedule(slot: Slot) {
     env.cancel(slot.idle)
-    if (slot.blocked || !slot.idleMs) return
+    if (!env.visible() || slot.blocked || !slot.idleMs) return
     slot.idle = env.delay(() => {
       if (context.busy || slot.cue || context.speech.phase !== 'idle' ||
         !slot.history.ready('idle', slot.behavior.event('idle'), env.now())) schedule(slot)
@@ -210,7 +216,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       const elapsed = now - start
       const beat = beatAt(sequence, elapsed)
       const hasLine = elapsed < textDuration
-      if (!env.visible() || slot.blocked || context.busy || (!beat && !hasLine)) {
+      if ((!slot.reminder && !env.visible()) || slot.blocked || context.busy || (!beat && !hasLine)) {
         dismiss(slot)
         return
       }
@@ -262,6 +268,20 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     const { api, busy, muted, voiceRevision } = next
     const active = new Set(bindings.filter(t => t.pet.enabled).map(t => t.pet.id))
     const open = new Set(bindings.filter(t => t.open).map(t => t.pet.id))
+    const wasVisible = foreground
+    foreground = env.visible()
+    // The house alone supplies this allowlist. A paired occasion requires
+    // both live actors. Keep the window bus, never a voice or idle timer.
+    allowed.clear()
+    const listening = new Set<PetId>()
+    if (next.reminderTargets && !muted && !busy) {
+      const ready = new Set(bindings.filter(t => t.pet.enabled && t.open && !t.blocked).map(t => t.pet.id))
+      for (const [key, ids] of next.reminderTargets) {
+        if (!ids.every(id => ready.has(id))) continue
+        allowed.set(key, ids)
+        ids.forEach(id => listening.add(id))
+      }
+    }
     for (const id of summoned) if (!active.has(id) || !open.has(id)) summoned.delete(id)
     for (const id of histories.keys()) if (!active.has(id)) histories.delete(id)
     for (const id of recent.keys()) if (!active.has(id)) recent.delete(id)
@@ -275,7 +295,8 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
       const key = JSON.stringify([visible, revision, pet.generation, pet.appearance, pet.packId,
         dialogue, libraryId, pet.grant, voiceRevision, pet.behavior, preset, rules?.revision, rules?.candidates])
       const old = slots.get(id)
-      if ((!next.reminders && !libraryId && !pet.behavior && !preset && !rules?.candidates.length) || muted || blocked || !env.visible()) {
+      if ((!next.reminders && !libraryId && !pet.behavior && !preset && !rules?.candidates.length) ||
+          muted || blocked || (!foreground && !listening.has(id))) {
         if (old) dispose(old)
         continue
       }
@@ -296,9 +317,16 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
         slots.set(id, slot)
         if (visible) connectWindow(slot)
         schedule(slot)
+      } else if (slot.reminder && !allowed.has(slot.reminder)) {
+        stop(slot)
+        schedule(slot)
+      } else if (foreground !== wasVisible) {
+        if (foreground) schedule(slot)
+        else if (slot.reminder) env.cancel(slot.idle)
+        else stop(slot)
       }
       // Defer the first read through React's strict-mode setup/cleanup cycle.
-      if (summon) {
+      if (summon && foreground) {
         const target = slot
         queueMicrotask(() => {
           if (slots.get(id) === target && !target.turn) void show(target, 'summon')
@@ -325,13 +353,18 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   }
   // Claim all roles on the same turn. Write the occurrence before the first
   // frame, never from a window acknowledgement or a preview.
-  function celebrate({ cast, action, message, ornament }: Occasion, claim: () => boolean) {
-    if (!context.reminders || context.busy || context.muted || !env.visible() || context.speech.phase !== 'idle') return false
+  function celebrate({ cast, action, message, ornament, reminder }: Occasion, claim: () => boolean) {
+    if (!context.reminders || context.busy || context.muted || context.speech.phase !== 'idle') return false
+    if (context.reminderTargets) {
+      const ids = reminder && allowed.get(reminder)
+      if (!ids || ids.length !== cast.length || !ids.every((id, i) => cast[i]?.id === id)) return false
+    } else if (!env.visible()) return false
     const actors = cast.map(({ id }) => slots.get(id))
     if (!actors.length || actors.some(slot => !slot?.bus || slot.blocked || slot.cue) || !claim()) return false
     const start = env.now()
     cast.forEach(({ sequence }, index) => {
       const slot = actors[index]!
+      slot.reminder = context.reminderTargets ? reminder : undefined
       slot.turn++
       slot.since = start
       schedule(slot)

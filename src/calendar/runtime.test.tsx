@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defaults } from '../profiles/model'
 import { CalendarPanel } from './Calendar'
 import { decode, fresh, type Plan } from './clock'
-import { useDiary, useReminders } from './runtime'
+import { standard, type Settings } from '../social/model'
+import { reminderTargets, useDiary, useReminders } from './runtime'
 
 const key = 'ai-fairy:calendar:v1:house'
 const pets = defaults().pets.slice(0, 2).map(p => ({ ...p, name: '小白' }))
@@ -15,6 +16,20 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-12-31T11:50:00'))
 })
 afterEach(() => { cleanup(); localStorage.clear(); vi.useRealTimers() })
+
+it('revokes the entire anniversary cast when either the card or a participant is paused', () => {
+  const pair = { ...plan('bond'), kind: 'bond', partner: pets[0]!.id, event: 'paper' }
+  localStorage.setItem(key, JSON.stringify({ plans: [pair] }))
+  const diary = renderHook(() => useDiary()).result.current
+  const settings = { config: { memory: true, pauseUntil: 0, pets: {} }, storage: true,
+    pairs: [{ a: pair.partner, b: pair.target, paused: false, cards: [{ event: pair.event, day: 20240102 }] }] } as Settings
+  expect([...reminderTargets(diary, settings).values()]).toEqual([[pair.target, pair.partner]])
+  settings.pairs[0]!.paused = true
+  expect(reminderTargets(diary, settings).size).toBe(0)
+  settings.pairs[0]!.paused = false
+  settings.config.pets[pair.partner] = { ...standard, paused: true }
+  expect(reminderTargets(diary, settings).size).toBe(0)
+})
 
 it('waits for idle, debounces wake-ups, claims one identity and never plays a stale restart', async () => {
   localStorage.setItem(key, JSON.stringify({ plans: [plan('one'), plan('two')] }))

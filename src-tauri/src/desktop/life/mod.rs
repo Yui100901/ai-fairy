@@ -49,7 +49,6 @@ struct State {
     relay: Option<relay::Reservation>,
     next_tick: u64,
     rhythm: BTreeMap<String, rhythm::Rhythm>,
-    hidden_by_user: bool,
     dock: Option<runtime::Dock>,
 }
 type Life = Mutex<State>;
@@ -151,7 +150,6 @@ pub(super) fn setup(app: &AppHandle) {
         relay: None,
         next_tick: 0,
         rhythm: BTreeMap::new(),
-        hidden_by_user: false,
         dock: None,
     }));
     prune(app);
@@ -417,32 +415,4 @@ pub(super) fn tray(app: &AppHandle, action: &str) {
         }
     }
     changed(app);
-}
-
-pub(super) fn keep_pets(app: &AppHandle) -> bool {
-    let Some(life) = app.try_state::<Life>() else {
-        return false;
-    };
-    let mut state = life.lock().unwrap();
-    let c = &state.config;
-    let enabled = app.state::<super::Registry>().all().iter().any(|pet| {
-        let p = c.prefs(pet.id.as_str());
-        c.mode != Mode::Off || p.personal_activity(cfg!(windows))
-    });
-    state.hidden_by_user = enabled;
-    enabled
-}
-
-pub(super) fn restore_last(app: &AppHandle) {
-    if super::has_tray(app) || !app.state::<super::Registry>().all().is_empty() {
-        return;
-    }
-    let restore = std::mem::take(&mut app.state::<Life>().lock().unwrap().hidden_by_user);
-    if restore {
-        if let Some(w) = app.get_webview_window(MAIN) {
-            if !w.is_visible().unwrap_or(true) {
-                let _ = w.show();
-            }
-        }
-    }
 }

@@ -52,17 +52,6 @@ pub(super) struct Preferences {
     pub affection: bool,
 }
 
-impl Preferences {
-    pub(super) fn personal_activity(&self, windows: bool) -> bool {
-        self.gaze
-            || self.flee
-            || self.typing
-            || self.escape
-            || self.gravity
-            || (windows && (self.desktop_rhythm || self.perch))
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Ability {
@@ -167,18 +156,6 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_supported_personal_activity_keeps_the_house_alive() {
-        let mut p = Preferences::default();
-        assert!(!p.personal_activity(true));
-        p.perch = true;
-        assert!(!p.personal_activity(false));
-        assert!(p.personal_activity(true));
-        p.perch = false;
-        p.gravity = true;
-        assert!(p.personal_activity(false));
-    }
-
     #[test]
     fn editing_a_bystander_keeps_the_other_two_performing() {
         let base = Config {

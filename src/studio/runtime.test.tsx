@@ -3,6 +3,9 @@ import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { demoAction, openDemo } from '../../tests/demoHelpers'
+import { fresh } from '../calendar/clock'
+import { reminderTargets, useDiary, useReminders } from '../calendar/runtime'
+import { standard, type Settings } from '../social/model'
 import { FloatingPet } from '../pet/FloatingPet'
 import { Workbench } from '../App'
 import { pets } from '../preview/model'
@@ -43,6 +46,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  localStorage.removeItem('ai-fairy:calendar:v1:background')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -77,6 +81,89 @@ function fixture() {
 }
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+function calendar(open = true) {
+  const { options, pet, line, loadBook } = fixture()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  const reminder = { ...fresh(pet.id, Date.now() - 55_000), id: 'now', kind: 'delay', minutes: 1,
+    action: 'builtin/core:happy', message: '喝水啦' }
+  const later = { ...reminder, id: 'later', minutes: 20 }
+  localStorage.setItem('ai-fairy:calendar:v1:background', JSON.stringify({ plans: [reminder, later] }))
+  const view = renderHook(state => {
+    const diary = useDiary('background')
+    const speech = useSpeech(true, options.tts, options.pets)
+    const settings = { config: { pets: { [pet.id]: { ...standard, paused: state === 'paused' } } } } as Settings
+    const open = state === 'recalled' ? [] : options.pets.map(p => p.id)
+    const lines = useLines({ ...options, open, muted: state === 'quiet', busy: state === 'busy',
+      speech: { ...speech, line }, reminders: reminderTargets(diary, settings) })
+    useReminders({ diary, settings, pets: options.pets, eligible: id => open.includes(id),
+      busy: state === 'busy' || state === 'quiet', celebrate: lines.celebrate })
+    return { diary, ...lines }
+  }, { initialProps: open ? 'open' : 'recalled' })
+  const hide = (value: boolean) => {
+    hidden.mockReturnValue(value)
+    fireEvent(document, new Event('visibilitychange'))
+  }
+  const actions = () => Channel.sent.flatMap(data => {
+    const message = data as { type: string; action: string }
+    return message.type === 'show' ? [message.action] : []
+  })
+  return { view, pet, hide, line, loadBook, actions }
+}
+
+it('delivers one due sequence to the desktop while hidden without random lines, voice or replay', async () => {
+  const { view, pet, hide, line, loadBook, actions } = calendar()
+  await advance(5000)
+  expect([...Channel.all].map(c => c.name)).toEqual(['ai-fairy:lines:v1:' + pet.id + '/' + pet.revision])
+  expect(actions()).toEqual(['core:happy'])
+  const claimed = view.result.current.diary.book!.plans[0]!.through
+  expect(claimed).toBeTruthy()
+  for (let i = 0; i < 3; i++) { hide(false); hide(true) }
+  await advance(1200)
+  expect(actions()).toEqual(['core:happy', 'core:idle'])
+  view.result.current.trigger(pet.id, 'head')
+  await advance(30_000)
+  hide(false)
+  await advance()
+  expect(view.result.current.diary.book!.plans[0]!.through).toEqual(claimed)
+  expect(actions()).toEqual(['core:happy', 'core:idle'])
+  expect(loadBook).not.toHaveBeenCalled()
+  expect(line).not.toHaveBeenCalled()
+})
+
+it('finishes a foreground reminder on the desktop when the house is hidden between beats', async () => {
+  const { hide, actions } = calendar()
+  hide(false)
+  await advance(5000)
+  expect(actions()).toEqual(['core:happy'])
+  hide(true)
+  await advance(1250)
+  expect(actions()).toEqual(['core:happy', 'core:idle'])
+})
+
+it('keeps closed actors off the bus and unclaimed until they appear', async () => {
+  const { view, actions } = calendar(false)
+  await advance(10_000)
+  expect(Channel.all.size).toBe(0)
+  expect(view.result.current.diary.book!.plans[0]!.through).toBeUndefined()
+  view.rerender('open')
+  await advance(5000)
+  expect(actions()).toEqual(['core:happy'])
+})
+
+it.each(['recalled', 'quiet', 'busy', 'paused', 'revoked'])('interrupts a hidden reminder when %s', async reason => {
+  const { view, actions } = calendar()
+  await advance(5000)
+  expect(actions()).toEqual(['core:happy'])
+  if (reason === 'revoked') {
+    const diary = view.result.current.diary
+    act(() => { diary.save({ ...diary.book!, plans: diary.book!.plans.slice(1) }) })
+  } else view.rerender(reason)
+  expect(Channel.sent).toContainEqual({ type: 'clear' })
+  view.rerender('open')
+  await advance(10_000)
+  expect(actions()).toEqual(['core:happy'])
+})
 
 const tea: SingleSequence = {
   sourceId: 'tea', actionId: 'tea:pause', substitute: false, duration: 2200,
@@ -567,7 +654,7 @@ it('uses the floating owner visibility, deduplicates delivery and releases the l
   const api = { loadBook: options.api!.loadBook, readAudio: options.api!.readAudio }
   const window = new BroadcastChannel('standalone-test')
   const setup = renderHook(() => useSingleScene({
-    speech: { phase: 'idle', line, stopLine }, voiceRevision: 1, muted: false, busy: false, api,
+    reminders: true, speech: { phase: 'idle', line, stopLine }, voiceRevision: 1, muted: false, busy: false, api,
   }, { pet, open: true, blocked: false, libraryId: library.id }), {
     wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
   })
@@ -584,6 +671,9 @@ it('uses the floating owner visibility, deduplicates delivery and releases the l
   act(() => listeners.forEach(fn => fn()))
   expect(setup.result.current.cue).toBeUndefined()
   expect(stopLine).toHaveBeenCalledWith(pet.id)
+  const claim = vi.fn(() => true)
+  expect(setup.result.current.celebrate({ cast: [{ id: pet.id }], action: 'happy', message: '喝水', ornament: 'none' }, claim)).toBe(false)
+  expect(claim).not.toHaveBeenCalled()
   await advance(60_000)
   visible = true
   act(() => listeners.forEach(fn => fn()))

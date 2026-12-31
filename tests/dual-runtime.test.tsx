@@ -77,6 +77,7 @@ function replay() {
     const id: Builtin = args?.runtime
     switch (command) {
       case 'get_profiles': return defaults()
+      case 'house_close_mode': return 'tray'
       case 'desktop_life': return {
         config: { mode: 'off', revision: 0, reduced: false, memory: false, experimental: false,
           pauseUntil: 0, pets: {}, abilities: {}, exclusions: [] },
@@ -119,6 +120,25 @@ function emit(name: string, payload: unknown) {
     for (const listener of ipc.listeners.get(name) ?? []) listener({ payload })
   })
 }
+
+it('bridges the house preference, separate quit command and tray fallback notifications', async () => {
+  const house = desktop!.house!
+  ipc.invoke.mockResolvedValueOnce('tray').mockResolvedValue(undefined)
+  expect(await house.closeMode()).toBe('tray')
+  await house.setCloseMode('quit')
+  await house.quit()
+  expect(ipc.invoke.mock.calls).toEqual([
+    ['house_close_mode'], ['set_house_close_mode', { mode: 'quit' }], ['quit_fairy'],
+  ])
+  const show = vi.fn()
+  const stop = await house.watchCloseNotice(show)
+  emit('house-close-notice', 'unexpected')
+  emit('house-close-notice', 'minimized')
+  emit('house-close-notice', 'visible')
+  stop()
+  emit('house-close-notice', 'visible')
+  expect(show.mock.calls).toEqual([['minimized'], ['visible']])
+})
 
 // Scope repeated accessible queries to the active surface. A full-room role
 // scan for every keystroke also walks unrelated diagnostics and settings.

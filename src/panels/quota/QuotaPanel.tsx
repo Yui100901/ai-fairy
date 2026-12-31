@@ -93,10 +93,15 @@ function Source(props: Props & { runtime: SourceId; api: QuotaApi }) {
         if (runtime === 'codex' || runtime === 'antigravity') latest.current.onAccount(runtime, accountRef)
       },
       show(data) {
-        const { pets, muted, onAlert } = latest.current
-        if (runtime === 'dsh') return
-        const pet = pets.find(p => p.alerts)
-        if (!muted && pet) ledger.observe(data, (level, item) => onAlert(pet.id, level, item), Date.now())
+        const { pets, routing, muted, onAlert } = latest.current
+        if (runtime === 'dsh' || muted) return
+        // The visible house uses the first opted-in card. While hidden,
+        // only an open window on this source can consume the shared mark.
+        const targets = document.hidden
+          ? pets.filter(p => p.enabled && p.alerts && routing?.open.includes(p.id))
+          : pets.filter(p => p.alerts).slice(0, 1)
+        if (targets.length) ledger.observe(data, (level, item) =>
+          targets.some(p => onAlert(p.id, level, item)), Date.now())
       },
       update(next) {
         update(next)
