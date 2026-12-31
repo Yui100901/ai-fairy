@@ -24,7 +24,8 @@
     "test": "vitest run",
     "check:core": "node scripts/check-core.mjs",
     "check:solo-matrix": "node scripts/solo-matrix.mjs",
-    "check": "pnpm check:core && pnpm check:actions && pnpm check:solo-matrix && pnpm test && pnpm build",
+    "check:architecture": "node --test scripts/architecture.test.mjs && node scripts/check-architecture.mjs",
+    "check": "pnpm check:core && pnpm check:architecture && pnpm check:actions && pnpm check:solo-matrix && pnpm test && pnpm build",
     "check:actions": "node scripts/action-migration-check.mjs"
   },
   "dependencies": {
