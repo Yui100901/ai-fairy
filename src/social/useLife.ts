@@ -8,10 +8,14 @@ import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
 import { hangHands, perchBody, type Hands, type Edge, type PerchAction, type Support } from './perch'
 import { perform } from './scene'
+import { stimulate } from '../psychology/live'
+import type { MindEvent, Recent, ReceiveOptions } from '../psychology/engine'
 import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
+  psychology?: Pick<MindEvent, 'kind' | 'eventId' | 'rootId' | 'subject' | 'sessionId' | 'role'> &
+    Pick<ReceiveOptions, 'relationship'> & { experiences: Recent[] }
   goodnight?: number
   quota?: 'seat' | 'fixed'
   support?: Support
@@ -326,6 +330,10 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
         else if (result.quota === 'seat') result.baseline = (quotaBody[1]! - top + quotaBody[3]!) / size
         if (!preview || !placing.current) result.target = undefined
         if (!live) return
+        if (result.psychology && visible && !busy) {
+          const { kind, eventId, relationship, experiences, ...detail } = result.psychology
+          void stimulate(visual, kind, eventId, detail, { relationship, experiences })
+        }
         if (!result.support || result.cue || (result.ledge && !result.ledge.walk)) {
           pending.current = undefined
           previewHang(false)

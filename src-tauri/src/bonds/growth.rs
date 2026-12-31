@@ -1,0 +1,436 @@
+//! Optional on-device development. Only Book::complete_with supplies evidence.
+//! Never copy partner IDs, counts or learned traits into a public recipe.
+use super::{Book, Clock, Event, Policy};
+use crate::psychology::Snapshot;
+use rusqlite::{params, Connection, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Values = BTreeMap<String, f64>;
+pub(super) type Changes = Vec<(String, Progress)>;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Rule {
+    id: String,
+    on: String,
+    #[serde(rename = "trait")]
+    dimension: String,
+    min_sessions: usize,
+    min_days: usize,
+    min_partners: usize,
+    step: f64,
+    limit: f64,
+    half_life_ms: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Learning {
+    grow: bool,
+    rules: Vec<Rule>,
+}
+impl Learning {
+    pub(super) fn new(snapshot: &Snapshot) -> Self {
+        let mode = snapshot.local["growth"].as_str();
+        if !snapshot.enabled || !matches!(mode, Some("habits" | "enabled")) {
+            return Self::default();
+        }
+        let Some(module) = snapshot.module.as_ref() else {
+            return Self::default();
+        };
+        let mut rules =
+            serde_json::from_value::<Vec<Rule>>(module["development"].clone()).unwrap_or_default();
+        if let Some(locks) = snapshot.local["locked"].as_array() {
+            rules.retain(|r| !locks.iter().any(|k| k == &r.dimension))
+        }
+        Self {
+            grow: mode == Some("enabled"),
+            rules,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct Habit {
+    rule: String,
+    subject: String,
+    at: i64,
+    half_life: i64,
+    value: f64,
+    sessions: usize,
+    days: BTreeSet<i64>,
+}
+impl Habit {
+    fn strength(&self, at: i64) -> f64 {
+        let elapsed = at.saturating_sub(self.at).max(0);
+        self.value * 0.5f64.powf(elapsed as f64 / self.half_life.max(1) as f64)
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Progress {
+    revision: u64,
+    day: i64,
+    offsets: Values,
+    last_step: BTreeMap<String, i64>,
+    habits: Vec<Habit>,
+    // Per rule and channel, a story with multiple guests is one independent
+    // session. The Book watermark already deduplicates segment outcomes.
+    sessions: BTreeMap<String, (i64, u64)>,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthView {
+    pub revision: u64,
+    pub offsets: Values,
+    pub last_step: BTreeMap<String, i64>,
+    pub habit_count: usize,
+}
+
+impl Progress {
+    fn apply(
+        &mut self,
+        rule: &Rule,
+        partner: &str,
+        clock: Clock,
+        session: (i64, u64),
+        story: bool,
+        grow: bool,
+    ) -> bool {
+        let at = clock.seconds.saturating_mul(1000);
+        if self.day > clock.day || clock.day <= 0 || at < 0 {
+            return false;
+        }
+        let key = format!("{}:{}", u8::from(story), rule.id);
+        if self.sessions.get(&key).is_some_and(|last| *last >= session) {
+            return false;
+        }
+        if self.habits.iter().any(|h| h.rule == rule.id && h.at > at) {
+            return false;
+        }
+        if self.sessions.len() >= 256 && !self.sessions.contains_key(&key) {
+            self.sessions.pop_first();
+        }
+        self.sessions.insert(key, session);
+        self.day = clock.day;
+
+        self.habits.retain(|h| h.strength(at) >= 0.01);
+        let position = self
+            .habits
+            .iter()
+            .position(|h| h.rule == rule.id && h.subject == partner);
+        let mut habit = position
+            .map(|i| self.habits.remove(i))
+            .unwrap_or_else(|| Habit {
+                rule: rule.id.clone(),
+                subject: partner.into(),
+                at,
+                half_life: rule.half_life_ms,
+                value: 0.,
+                sessions: 0,
+                days: BTreeSet::new(),
+            });
+        habit.sessions = (habit.sessions + 1).min(1000);
+        habit.value = (habit.strength(at) + 10. / (habit.sessions as f64).sqrt()).min(100.);
+        habit.half_life = rule.half_life_ms;
+        habit.at = at;
+        habit.days.insert(clock.day);
+        if habit.days.len() > 365 {
+            habit.days.pop_first();
+        }
+        self.habits.push(habit);
+        if self.habits.len() > 256 {
+            self.habits.remove(0);
+        }
+
+        if !grow
+            || self
+                .last_step
+                .get(&rule.dimension)
+                .is_some_and(|day| *day >= clock.day)
+        {
+            return true;
+        }
+        let evidence = self.habits.iter().filter(|h| h.rule == rule.id);
+        let days = evidence
+            .clone()
+            .flat_map(|h| &h.days)
+            .collect::<BTreeSet<_>>();
+        if evidence.clone().count() >= rule.min_partners
+            && days.len() >= rule.min_days
+            && evidence.map(|h| h.sessions).sum::<usize>() >= rule.min_sessions
+        {
+            let offset = self.offsets.entry(rule.dimension.clone()).or_default();
+            let limit = rule.limit.clamp(0., 15.);
+            *offset = (*offset + rule.step.clamp(-1., 1.)).clamp(-limit, limit);
+            self.last_step.insert(rule.dimension.clone(), clock.day);
+        }
+        true
+    }
+}
+
+pub(super) fn load(db: &Connection) -> Result<BTreeMap<String, Progress>> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS development(
+        owner TEXT PRIMARY KEY, version INTEGER NOT NULL, data TEXT NOT NULL
+    ) STRICT;",
+    )?;
+    let mut map = BTreeMap::new();
+    let mut q = db.prepare("SELECT owner,data FROM development WHERE version=1")?;
+    let mut rows = q.query([])?;
+    while let Some(row) = rows.next()? {
+        let data: String = row.get(1)?;
+        if let Ok(p) = serde_json::from_str::<Progress>(&data) {
+            map.insert(row.get(0)?, p);
+        }
+    }
+    Ok(map)
+}
+
+pub(super) fn save(db: &Connection, updates: &Changes) -> Result<()> {
+    for (owner, progress) in updates {
+        let data = serde_json::to_string(progress).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if db.execute(
+            "INSERT INTO development VALUES (?1,1,?2) ON CONFLICT(owner)
+            DO UPDATE SET data=excluded.data WHERE development.version=1",
+            params![owner, data],
+        )? != 1
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+    }
+    Ok(())
+}
+
+impl Book {
+    pub fn development(&self, owner: &str) -> GrowthView {
+        let Some(p) = self.growth.get(owner) else {
+            return GrowthView::default();
+        };
+        GrowthView {
+            revision: p.revision,
+            offsets: p.offsets.clone(),
+            last_step: p.last_step.clone(),
+            habit_count: p.habits.len(),
+        }
+    }
+    pub fn habit(&self, owner: &str, partner: &str, at: i64) -> f64 {
+        self.growth
+            .get(owner)
+            .into_iter()
+            .flat_map(|p| &p.habits)
+            .filter(|h| h.subject == partner && at >= h.at)
+            .map(|h| h.strength(at))
+            .fold(0., f64::max)
+    }
+    pub fn reset_development(
+        &mut self,
+        owner: &str,
+        revision: u64,
+        scope: &str,
+    ) -> Result<GrowthView> {
+        let mut row = self.growth.get(owner).cloned().unwrap_or_default();
+        if row.revision != revision {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        match scope {
+            "habits" => row.habits.clear(),
+            "offsets" => row.offsets.clear(),
+            k if row.offsets.contains_key(k) => {
+                row.offsets.remove(k);
+            }
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        }
+        row.revision += 1;
+        let updates = vec![(owner.to_owned(), row)];
+        save(&self.db, &updates)?;
+        self.growth.extend(updates);
+        Ok(self.development(owner))
+    }
+
+    pub(super) fn learn(
+        &self,
+        clock: Clock,
+        ids: [&str; 2],
+        receipt: (i64, u64, u8),
+        event: Event,
+        policies: &[Option<Policy>; 2],
+    ) -> Changes {
+        let mut updates = vec![];
+        if event.warning() || event == Event::Rest {
+            return updates;
+        }
+        for (i, entry) in policies.iter().enumerate() {
+            let Some(policy) = entry else { continue };
+            let learning = &policy.learning;
+            if learning.rules.is_empty() {
+                continue;
+            }
+            let mut next = self.growth.get(ids[i]).cloned().unwrap_or_default();
+            let mut changed = false;
+            for rule in &learning.rules {
+                if rule.on != "social.cooperation.completed"
+                    && !(event == Event::Paper
+                        && receipt.2 > 0
+                        && rule.on == "social.relay.completed")
+                {
+                    continue;
+                }
+                changed |= next.apply(
+                    rule,
+                    ids[1 - i],
+                    clock,
+                    (receipt.0, receipt.1),
+                    event == Event::Story,
+                    learning.grow,
+                );
+            }
+            if changed {
+                next.revision += 1;
+                updates.push((ids[i].into(), next))
+            }
+        }
+        updates
+    }
+
+    pub(super) fn filter_habits(&self, keep: impl Fn(&str, &str) -> bool) -> Changes {
+        let mut changes = vec![];
+        for (owner, row) in &self.growth {
+            if row.habits.iter().all(|h| keep(owner, &h.subject)) {
+                continue;
+            }
+            let mut next = row.clone();
+            next.habits.retain(|h| keep(owner, &h.subject));
+            next.revision += 1;
+            changes.push((owner.clone(), next));
+        }
+        changes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn policy(mode: &str, locked: bool) -> Option<Policy> {
+        let mut local = json!({"growth":mode});
+        if locked {
+            local["locked"] = json!(["extraversion"]);
+        }
+        Some(Policy::from_snapshot(&Snapshot {
+            enabled: true,
+            local,
+            module: Some(
+                json!({"development":[{"id":"cooperate","on":"social.cooperation.completed",
+                "trait":"extraversion","minSessions":5,"minDays":3,"minPartners":2,
+                "step":1,"limit":15,"halfLifeMs":864000000}]}),
+            ),
+            ..Default::default()
+        }))
+    }
+    fn submit(
+        book: &mut Book,
+        day: i64,
+        scene: u64,
+        partner: &str,
+        mode: &str,
+        lock: bool,
+    ) -> Result<bool> {
+        let clock = Clock {
+            seconds: day * 86400,
+            day,
+        };
+        book.complete_with(
+            clock,
+            ["alpha", partner],
+            scene,
+            0,
+            Event::Paper,
+            [policy(mode, lock), None],
+        )
+    }
+    #[test]
+    fn growth_requires_independent_partners_and_survives_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("growth.sqlite");
+        let mut book = Book::open(&path).unwrap();
+        for _ in 0..100 {
+            submit(&mut book, 1, 1, "beta", "enabled", false).unwrap();
+        }
+        assert_eq!(book.development("alpha").revision, 1);
+        assert_eq!(book.development("beta").habit_count, 0);
+        assert_eq!(book.habit("alpha", "beta", 86400000), 10.);
+        for (day, scene, peer) in [
+            (1, 2, "gamma"),
+            (2, 3, "beta"),
+            (2, 4, "gamma"),
+            (3, 5, "beta"),
+            (3, 6, "gamma"),
+        ] {
+            assert!(submit(&mut book, day, scene, peer, "enabled", false).unwrap());
+        }
+        assert_eq!(book.development("alpha").offsets["extraversion"], 1.);
+        drop(book);
+        let mut book = Book::open(&path).unwrap();
+        for (seq, day, mode, locked) in [
+            (1, 3, "enabled", false),
+            (2, 2, "enabled", false),
+            (3, 4, "enabled", true),
+            (4, 5, "off", false),
+            (5, 6, "habits", false),
+        ] {
+            submit(&mut book, day, seq, "beta", mode, locked).unwrap();
+        }
+        assert_eq!(book.development("alpha").offsets["extraversion"], 1.);
+        for day in 7..30 {
+            submit(
+                &mut book,
+                day,
+                day as u64,
+                if day % 2 == 0 { "beta" } else { "gamma" },
+                "enabled",
+                false,
+            )
+            .unwrap();
+        }
+        assert_eq!(book.development("alpha").offsets["extraversion"], 15.);
+        book.forget("alpha", "beta").unwrap();
+        assert_eq!(book.habit("alpha", "beta", 30 * 86400000), 0.);
+        assert!(book.habit("alpha", "gamma", 30 * 86400000) > 0.);
+        assert!(!submit(&mut book, 30, 28, "beta", "enabled", false).unwrap());
+        let revision = book.development("alpha").revision;
+        assert!(book
+            .reset_development("alpha", revision - 1, "habits")
+            .is_err());
+        let cleared = book.reset_development("alpha", revision, "habits").unwrap();
+        assert_eq!(cleared.habit_count, 0);
+        assert_eq!(cleared.offsets["extraversion"], 15.);
+        let reset = book
+            .reset_development("alpha", cleared.revision, "extraversion")
+            .unwrap();
+        assert!(reset.offsets.is_empty());
+        book.retain(&BTreeSet::from(["gamma".to_string()])).unwrap();
+        drop(book);
+        assert_eq!(Book::open(&path).unwrap().development("alpha").revision, 0);
+    }
+    #[test]
+    fn failed_growth_write_rolls_back_pair_receipt_and_cache() {
+        let mut book = Book::open(std::path::Path::new(":memory:")).unwrap();
+        book.db.execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON development BEGIN SELECT RAISE(ABORT,'simulated failure'); END;").unwrap();
+        assert!(submit(&mut book, 1, 1, "beta", "enabled", false).is_err());
+        assert!(book.get("alpha", "beta").is_none());
+        assert_eq!(book.development("alpha").revision, 0);
+        let n: i64 = book
+            .db
+            .query_row("SELECT count(*) FROM friends", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+        book.db.execute_batch("DROP TRIGGER refuse").unwrap();
+        assert!(submit(&mut book, 1, 1, "beta", "enabled", false).unwrap());
+        assert_eq!(book.development("alpha").revision, 1);
+        assert_eq!(book.get("alpha", "beta").unwrap().score, 1);
+    }
+}

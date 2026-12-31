@@ -1,3 +1,4 @@
+import { PartnerAttitudes } from './PartnerAttitudes'
 import type { ActionCategory } from '../profiles/actionCategories'
 import { QuotaDemo } from './QuotaDemo'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -92,6 +93,8 @@ function Partners({ pets, source, value, run }: {
     </div>
     <p>{found?.recent.length ? '近期相遇 · ' + found.recent.map(id =>
       Object.hasOwn(recent, id) ? recent[id] : '互动').join('、') : '还没有共同经历。'}</p>
+    {value.config.memory && found && <PartnerAttitudes key={other.id} pair={found} sourceId={source.id}
+      source={petLabel(source, pets)} partner={petLabel(other, pets)} eventLabels={recent}/>}
     {found && !!found.cards?.length && <details className="life-album">
       <summary>伙伴纪念卡 · {found.cards.length} 张</summary>
       <ul>{found.cards.map(card => {

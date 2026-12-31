@@ -176,6 +176,7 @@ fn main() {
             desktop::life::psychology::commit_psychology_state,
             desktop::life::psychology::trace_psychology,
             desktop::life::psychology::clear_psychology_traces,
+            desktop::life::psychology::reset_psychology_growth,
             desktop::life::save_life,
             desktop::life::manage_pair,
             desktop::life::my_life,

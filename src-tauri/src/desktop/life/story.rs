@@ -273,20 +273,24 @@ fn settle(app: &AppHandle, ids: &[String], ticket: Ticket) {
     if !state.config.memory {
         return;
     }
-    let Some(book) = state.book.as_mut() else {
+    let Some(clock) = state.book.as_ref().and_then(|book| book.clock().ok()) else {
         return;
     };
-    let Ok(clock) = book.clock() else { return };
     let mut changed = false;
     for (i, a) in ids.iter().enumerate() {
         for b in &ids[i + 1..] {
+            let policies = state.policies([a, b]);
+            let Some(book) = state.book.as_mut() else {
+                return;
+            };
             changed |= book
-                .complete(
+                .complete_with(
                     clock,
                     [a, b],
                     ticket.session,
                     ticket.round as u8,
                     Event::Story,
+                    policies,
                 )
                 .unwrap_or(false);
         }

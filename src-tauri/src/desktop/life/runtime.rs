@@ -47,6 +47,8 @@ pub(crate) struct Reply {
     now: u64,
     cue: Option<Cue>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    psychology: Option<ai_fairy::social::signal::Signal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     goodnight: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quota: Option<&'static str>,
@@ -200,6 +202,7 @@ struct Encounter {
 
 impl State {
     fn settle(&mut self, s: Settlement, clock: Option<Clock>) -> bool {
+        let policies = self.policies([&s.ids[0], &s.ids[1]]);
         let (Some(event), Some(clock), Some(book)) = (event(s.action), clock, self.book.as_mut())
         else {
             return false;
@@ -208,7 +211,7 @@ impl State {
             return false;
         }
         let [a, b] = s.ids;
-        book.complete(clock, [&a, &b], s.interaction, s.segment, event)
+        book.complete_with(clock, [&a, &b], s.interaction, s.segment, event, policies)
             .unwrap_or(false)
     }
 
@@ -380,9 +383,22 @@ impl State {
             let book = self.book.as_ref();
             let clock = book.and_then(|b| b.clock().ok());
             let memory = self.config.memory;
-            let completed = self.engine.tick(now, self.config.mode, &members, |a, b| {
-                affinity(book, clock, memory, a, b)
-            });
+            let prior = self.engine.last_decision().map(|d| d.seed);
+            let context = super::encounters::Context {
+                book,
+                clock,
+                memory,
+                profiles: self.psychology.as_ref(),
+                minds: &self.minds,
+            };
+            let completed = self.engine.tick_with(
+                now,
+                self.config.mode,
+                &members,
+                |a, b| affinity(book, clock, memory, a, b),
+                |a, b| context.read(now, a, b),
+            );
+            self.social_trace(app, now, prior);
             // A native takeover can race the last acknowledgement. Re-read
             // the exact shared ticket after validation and before any reward.
             if let Some(s) = completed.filter(|s| {
@@ -393,6 +409,7 @@ impl State {
                     confirmed(s.action, status)
                 }
             }) {
+                self.social_result(now, &s);
                 changed = Some(Encounter {
                     ids: s.ids.clone(),
                     interaction: s.interaction,
@@ -469,6 +486,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         motion::cancel(app, window.label());
         terrain::clear(app, window.label());
         return Ok(Reply {
+            psychology: None,
             now: 0,
             cue: None,
             goodnight: None,
@@ -773,7 +791,9 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     // reply at dispatch so a late window can seek past that time as well.
     let dispatch = s.origin.elapsed().as_millis() as u64;
     if let (Some(active), Some(frame)) = (cue.as_ref(), sample.first_frame) {
-        s.timings.observe(dispatch, active, frame);
+        if s.timings.observe(dispatch, active, frame) {
+            s.social_frame(dispatch, active);
+        }
     }
     let goodnight = s.night.show(id, dispatch);
     let beat =
@@ -788,6 +808,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         };
     Ok(Reply {
         now: dispatch,
+        psychology: s.signals.take(dispatch, id),
         goodnight,
         quota,
         walking: (moving || ledge.is_some()) && cue.is_none(),
