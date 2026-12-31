@@ -122,8 +122,12 @@ pub fn field(s: &Mind, context: &Value, name: &str) -> Option<f64> {
     }
 }
 pub fn matches(s: &Mind, context: &Value, rule: &Value) -> bool {
+    matches_with(rule, |name| field(s, context, name))
+}
+
+pub(crate) fn matches_with(rule: &Value, read: impl Fn(&str) -> Option<f64>) -> bool {
     let check = |term: &Value| {
-        let Some(v) = term["field"].as_str().and_then(|k| field(s, context, k)) else {
+        let Some(v) = term["field"].as_str().and_then(&read) else {
             return term["missing"] == "ignore";
         };
         term["gte"].as_f64().is_none_or(|min| v >= min)
