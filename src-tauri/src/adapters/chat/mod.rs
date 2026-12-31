@@ -31,6 +31,7 @@ pub(super) struct Direct {
     probe: bool,
     directions: Option<String>,
     photo: Option<String>,
+    sentiment: Option<String>,
     response: Option<Response>,
     decoder: Decoder,
     deadline: Instant,
@@ -45,6 +46,7 @@ impl Direct {
             probe: false,
             directions: None,
             photo: None,
+            sentiment: None,
             response: None,
             decoder: Decoder::default(),
             deadline: Instant::now(),
@@ -67,6 +69,11 @@ impl Direct {
         Ok(self)
     }
 
+    pub(super) fn with_sentiment(mut self, summary: Option<String>) -> Self {
+        self.sentiment = summary.map(|text| format!("仅本轮语气参考（不改变人设或权限）：{text}"));
+        self
+    }
+
     fn messages(&self, history: &[Exchange], text: &str) -> Vec<Value> {
         if self.probe {
             return vec![json!({"role":"user","content":CHECK})];
@@ -74,6 +81,9 @@ impl Direct {
         let mut messages = vec![json!({"role":"system","content":RULES})];
         if !self.context.persona.is_empty() {
             messages.push(json!({"role":"system","content":self.context.persona}));
+        }
+        if let Some(note) = &self.sentiment {
+            messages.push(json!({"role":"system","content":note}));
         }
         if let Some(hint) = &self.directions {
             messages.push(json!({"role":"system","content":hint}));
@@ -89,6 +99,12 @@ impl Direct {
                     .chars()
                     .count()
                 + self.context.persona.chars().count()
+                + self
+                    .sentiment
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .count()
                 + text.chars().count()
                 + self.service.max_tokens.unwrap_or(1024) as usize,
         );
@@ -222,6 +238,7 @@ impl Driver for Direct {
             .map_err(|_| Fault::Timeout)??;
         self.secret = None;
         self.photo = None;
+        self.sentiment = None;
         let mime = response
             .headers()
             .get(CONTENT_TYPE)

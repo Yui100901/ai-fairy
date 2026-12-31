@@ -134,6 +134,7 @@ pub(crate) struct ChatInput {
     pub request: Request,
     pub reply_actions: Option<Vec<String>>,
     pub photo: Option<Confirm>,
+    pub sentiment: Option<crate::core::chat::sentiment::Confirmation>,
 }
 
 pub(crate) async fn send_direct(
@@ -148,12 +149,13 @@ pub(crate) async fn send_direct(
         request,
         reply_actions,
         photo,
+        sentiment,
     } = input;
     let profiles = window.state::<Profiles>();
     let sessions = window.state::<Sessions>();
     let (scope, png) = match photo {
         Some(confirmation) => {
-            if omit_memory != Some(true) || preview_id.is_some() {
+            if omit_memory != Some(true) || preview_id.is_some() || sentiment.is_some() {
                 return Err(Fault::Restricted);
             }
             let (scope, png) = window
@@ -164,13 +166,43 @@ pub(crate) async fn send_direct(
         }
         None => (None, None),
     };
+    let service = profiles.direct_service(&request.target)?;
+    let service_revision = service.revision;
+    let sharing = sentiment.is_some();
     let current = |t: &Target| match &scope {
+        None if sharing => profiles
+            .direct_service(t)
+            .is_ok_and(|s| s.revision == service_revision),
         Some(approved) => approved.current(&profiles, t),
         None => profiles.matches_chat_target(t),
     };
     let emit = |chunk| stream.send(chunk).map_err(|_| Fault::Disconnected);
 
-    let service = profiles.direct_service(&request.target)?;
+    // Check the exact snapshot before sending starts. The later
+    // chat.thinking event belongs to this request and must not invalidate it.
+    use crate::desktop::life::psychology::{summary_revision, summary_trace};
+    let id = &request.target.pet_id;
+    let (summary, fields) = if let Some(confirm) = sentiment {
+        main_only(window.label())?;
+        let revision = summary_revision(&window, id).ok_or(Fault::Invalid)?;
+        match window.state::<Previews>().summaries.consume(
+            &request.target,
+            &text,
+            service_revision,
+            confirm,
+            revision,
+        ) {
+            Ok((text, fields)) => (Some(text), fields),
+            Err(error) => {
+                summary_trace(&window, id, "summary-expired", Default::default());
+                return Err(error);
+            }
+        }
+    } else {
+        window.state::<Previews>().summaries.discard(id, None);
+        (None, Default::default())
+    };
+    let reviewer = window.clone();
     let app = window.app_handle().clone();
     let target = request.target.clone();
     let prompt = text.clone();
@@ -184,9 +216,21 @@ pub(crate) async fn send_direct(
                 preview_id,
                 omit_memory.unwrap_or(false),
             )?;
-            Direct::new(service, key, context)
+            let direct = Direct::new(service, key, context)
                 .with_actions(reply_actions)?
-                .with_photo(png)
+                .with_photo(png)?
+                .with_sentiment(summary);
+            summary_trace(
+                &reviewer,
+                &target.pet_id,
+                if sharing {
+                    "summary-included"
+                } else {
+                    "summary-skipped"
+                },
+                fields,
+            );
+            Ok(direct)
         })
         .await
         .map_err(|_| Fault::Failed)?
@@ -210,7 +254,7 @@ pub(crate) async fn send_chat(
     if request.request.target.direct.is_some() {
         return send_direct(window, request, text, stream, preview_id, omit_memory).await;
     }
-    if request.reply_actions.is_some() || request.photo.is_some() {
+    if request.reply_actions.is_some() || request.photo.is_some() || request.sentiment.is_some() {
         return Err(Fault::Restricted);
     }
     let request = request.request;

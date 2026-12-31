@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { invoke } from '@tauri-apps/api/core'
 import { builtinSnapshot } from '../../appearance/catalog'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -7,7 +8,17 @@ import type { ChatApi, ChatRequest } from './api'
 import { defaultBinding, type ChatService } from './binding'
 import { ChatPanel } from './ChatPanel'
 
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke:vi.fn(),
+}))
+
 beforeEach(() => {
+  vi.mocked(invoke).mockReset()
+  vi.mocked(invoke).mockImplementation(async cmd=>{
+    if(cmd==='preview_sentiment') return {token:'one-use',revision:1,version:7,text:'有些紧张',expiresMs:45000}
+    if(cmd==='preview_chat') return {previewId:'facts',enabled:true,facts:[]}
+    if(cmd!=='discard_sentiment') throw Error(cmd)
+  })
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true },
     close(this: HTMLDialogElement) { this.open = false },
@@ -258,4 +269,89 @@ it('limits a solo recipient to the exported catalog and revokes in-flight action
   expect(screen.queryByLabelText('回复动作')).toBeNull()
   send('再次')
   expect(requests[1]!.request.replyActions).toBeUndefined()
+})
+
+const authorizeReview=()=>fireEvent.click(screen.getByLabelText('发送前核对本轮情绪摘要'))
+
+it('reviews locally and includes a one-time confirmation only on the original direct send',async()=>{
+  const {api,requests}=mount()
+  send('普通问题')
+  expect(requests[0]!.request.sentiment).toBeUndefined()
+  expect(invoke).not.toHaveBeenCalledWith('preview_sentiment',expect.anything())
+  await act(async()=>requests[0]!.resolve())
+  authorizeReview()
+  send('怎么啦')
+  expect(await screen.findByText(/将附加「有些紧张」/)).toBeTruthy()
+  expect(api.send).toHaveBeenCalledTimes(1)
+  expect(invoke).toHaveBeenCalledWith('preview_sentiment',expect.objectContaining({
+    target:expect.objectContaining({petId:'codex'}),text:'怎么啦',serviceRevision:3,
+    options:expect.objectContaining({feelings:2,publicTrait:false,visibleEvent:false}),
+  }))
+  click('仅本轮授权并发送')
+  expect(requests[1]!.request.sentiment).toEqual({token:'one-use',confirmed:true})
+  expect(requests[1]!.text).toBe('怎么啦')
+  expect(JSON.stringify(requests[1]!.request)).not.toContain('有些紧张')
+  await act(async()=>requests[1]!.reject('network'))
+  click('重试')
+  expect(requests[2]!.request.sentiment).toBeUndefined()
+  await act(async()=>requests[2]!.resolve())
+  expect(transcript()).not.toContain('有些紧张')
+})
+
+it('invalidates on editing, switching, consent loss and skip, with no submission on cancel',async()=>{
+  const {api,props,requests,rerender}=mount()
+  authorizeReview()
+  send('测试')
+  await screen.findByText(/将附加/)
+  write('编辑后')
+  expect(screen.queryByText(/将附加/)).toBeNull()
+  expect(invoke).toHaveBeenCalledWith('discard_sentiment',{petId:'codex',token:'one-use'})
+  click('发送')
+  await screen.findByText(/将附加/)
+  click('取消')
+  expect(api.send).not.toHaveBeenCalled()
+  authorizeReview()
+  click('发送')
+  await screen.findByText(/将附加/)
+  click(/星星/)
+  send('另一只')
+  expect(requests[0]!.request.sentiment).toBeUndefined()
+  click(/小白/)
+  authorizeReview()
+  click('发送')
+  await screen.findByText(/将附加/)
+  click('跳过摘要并发送')
+  expect(requests[1]!.request.sentiment).toBeUndefined()
+  await act(async()=>requests[1]!.resolve())
+  authorizeReview()
+  send('撤权')
+  await screen.findByText(/将附加/)
+  const pets=props.pets.map(p=>({...p,chat:{...p.chat!,authorized:false}}))
+  rerender(<ChatPanel {...props} pets={pets}/>)
+  expect(screen.queryByText(/将附加/)).toBeNull()
+  expect(screen.queryByLabelText('发送前核对本轮情绪摘要')).toBeNull()
+  expect(api.send).toHaveBeenCalledTimes(2)
+})
+
+it('keeps omitted history and summary consent independent',async()=>{
+  const {props,requests,rerender}=mount()
+  const pets=props.pets.map(p=>({...p,chat:{...p.chat!,memoryRevision:9}}))
+  rerender(<ChatPanel {...props} pets={pets}/>)
+  authorizeReview()
+  send('一轮')
+  await screen.findByText(/本轮没有匹配的事实/)
+  click('不用记忆，核对摘要')
+  await screen.findByText(/将附加/)
+  click('跳过摘要并发送')
+  expect(requests[0]!.request.omitMemory).toBe(true)
+  expect(requests[0]!.request.sentiment).toBeUndefined()
+  await act(async()=>requests[0]!.resolve())
+  authorizeReview()
+  send('二轮')
+  await screen.findByText(/本轮没有匹配的事实/)
+  click('不用记忆，核对摘要')
+  await screen.findByText(/将附加/)
+  click('仅本轮授权并发送')
+  expect(requests[1]!.request).toMatchObject({omitMemory:true,sentiment:{confirmed:true}})
+  expect(requests[1]!.request.previewId).toBeUndefined()
 })

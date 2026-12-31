@@ -995,6 +995,58 @@ pub(crate) async fn reset_psychology_growth(
     Ok(result)
 }
 
+use crate::core::chat::sentiment::{self, Categories, Options, Projection};
+
+pub(crate) fn summary(window: &WebviewWindow, id: &str, options: Options) -> Option<Projection> {
+    let life = window.try_state::<Life>()?;
+    let host = life.lock().ok()?;
+    let config = host.psychology.as_ref()?.active(id)?;
+    sentiment::describe(id, config, host.minds.current(id), now(&host), options)
+}
+
+pub(crate) fn summary_revision(window: &WebviewWindow, id: &str) -> Option<(u64, u64)> {
+    let life = window.try_state::<Life>()?;
+    let host = life.lock().ok()?;
+    let config = host.psychology.as_ref()?.active(id)?;
+    Some((
+        config.revision,
+        host.minds.current(id).map_or(0, |s| s.version),
+    ))
+}
+
+pub(crate) fn summary_trace(
+    window: &WebviewWindow,
+    id: &str,
+    reason: &'static str,
+    fields: Categories,
+) {
+    let Some(life) = window.try_state::<Life>() else {
+        return;
+    };
+    let Ok(mut host) = life.lock() else { return };
+    let Some(config) = host
+        .psychology
+        .as_ref()
+        .and_then(|s| s.active(id))
+        .filter(|c| tracking(c))
+    else {
+        return;
+    };
+    let revision = config.revision;
+    let version = host.minds.current(id).map_or(0, |s| s.version);
+    let at = now(&host);
+    let trace = serde_json::json!({
+        "traceId":format!("summary-{at}"), "at":at,"kind":"chat.thinking","source":"work",
+        "stage":"decision","reason":reason,"before":version,"after":version,
+        "metrics":{"revision":revision,"summaryTrait":u8::from(fields.public_trait),
+            "summaryFeelings":fields.feelings,"summaryEvent":u8::from(fields.visible_event)}
+    });
+    if host.minds.trace(id, at, trace) {
+        drop(host);
+        let _ = window.emit_to(super::MAIN, "psychology-state-changed", ());
+    }
+}
+
 #[cfg(test)]
 mod boundary_tests {
     use super::*;

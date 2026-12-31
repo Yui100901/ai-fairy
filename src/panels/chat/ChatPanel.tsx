@@ -3,7 +3,8 @@ import type { ReportPhase } from '../../psychology/phases'
 import { Portrait } from './Portrait'
 import { useReplyStage, type ReplyStage } from './ReplyStage'
 import type { CatalogSnapshot } from '../../appearance/catalog'
-import { Review } from './memory/Review'
+import { Review, type MemoryUse } from './memory/Review'
+import { SentimentReview } from './SentimentReview'
 import { destination, TargetNotice, type Destination } from './Target'
 import type { ModelSettings } from './settings/model'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -235,7 +236,8 @@ function Thread({
   route: Destination
   toggle?: () => void
 }) {
-  const [review, reviewFor] = useState<{ text: string; retry?: Turn }>()
+  const [review, reviewFor] = useState<{ text: string; retry?: Turn; memory?: MemoryUse }>()
+  const [share, chooseShare] = useState(false)
   const [portrait, camera] = useState<'self' | 'group'>()
   const [confirm, setConfirm] = useState(false)
   const [automatic, setAutomatic] = useState(false)
@@ -256,6 +258,7 @@ function Thread({
     mic.cancel(pet.id)
     speech.stopChat(pet.id)
     setAutomatic(false)
+    chooseShare(false)
     reviewFor(undefined)
     return thread.reset(clear)
   }
@@ -267,6 +270,12 @@ function Thread({
   const official = route.kind === 'official' && isBuiltin(runtime) && (runtime !== 'dsh' || pet.dshEnabled)
   const canSend = !disabled && !pending && !resetting && !warning && !confirm && !review
   const direct = !demo && route.kind === 'direct' && route.target.direct
+  const service = direct && !disabled && !modelSettings?.solo && !modelSettings?.preview && pet.chat?.authorized
+    ? modelSettings?.snapshot.chat?.services.find(s=>s.serviceId===direct.serviceId) : undefined
+  useLayoutEffect(()=>{
+    chooseShare(false)
+    reviewFor(undefined)
+  },[service?.revision,thread.target.sessionId,thread.pending])
   const canShoot = direct && canSend && !mic.view && modelSettings && !modelSettings.preview
   if (portrait && canShoot && modelSettings) {
     const { pets, chat } = modelSettings.snapshot
@@ -282,6 +291,7 @@ function Thread({
     const text = retry?.prompt ?? draft
     if (!canSend || composing.current || tooLong(text) || !text.trim()) return
     if (direct && direct.memoryRevision) reviewFor({ text, retry })
+    else if (service && share && !retry) reviewFor({ text, memory:{} })
     else void send(retry)
   }
 
@@ -329,9 +339,22 @@ function Thread({
         disabled={disabled} retry={canSend ? submit : undefined}
         remember={!!direct && !disabled && !!modelSettings && !modelSettings.preview}
         read={reading?.available ? turn => speech.read(pet, turn, stage.reader(turn.id)) : undefined} />
-      {review && !disabled && !confirm && <Review target={thread.target} prompt={review.text}
+      {review?.memory && service && !confirm && review.text===draft && <SentimentReview
+        target={thread.target} text={review.text} serviceRevision={service.revision} omitMemory={review.memory.omitMemory}
+        cancel={()=>{reviewFor(undefined); chooseShare(false)}}
+        send={token=>{
+          reviewFor(undefined)
+          chooseShare(false)
+          if (draft===review.text) void send(undefined, undefined, review.memory, undefined, token)
+        }}/>}
+      {review && !review.memory && !disabled && !confirm && <Review target={thread.target} prompt={review.text}
+        nextStep={!!service && share && !review.retry}
         cancel={() => reviewFor(undefined)}
         confirm={use => {
+          if(service && share && !review.retry && review.text===draft){
+            reviewFor({...review,memory:use})
+            return
+          }
           reviewFor(undefined)
           if (review.retry || review.text === draft) void send(review.retry, undefined, use)
         }} />}
@@ -369,6 +392,10 @@ function Thread({
           {mic.available && <label title="已绑定账号、在线且没有其他草稿时生效">
             <input type="checkbox" checked={automatic && allowSend} disabled={!allowSend || !!mic.view}
               onChange={event => setAutomatic(event.currentTarget.checked)} />松手即发{direct && !!direct.memoryRevision && '（不带记忆及历史）'}
+          </label>}
+          {service && !pending && !review && <label>
+            <input type="checkbox" checked={share} disabled={!canSend || !!mic.view}
+              onChange={e=>chooseShare(e.target.checked)}/>发送前核对本轮情绪摘要
           </label>}
           <span>Shift + Enter 换行</span>
         </div>
