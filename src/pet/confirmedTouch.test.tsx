@@ -13,6 +13,9 @@ const { pick, head, detail, gesture } = vi.hoisted(() => ({
 }))
 let visual: Visual
 let gravity = false
+const report = vi.hoisted(()=>vi.fn())
+vi.mock('../psychology/bridge',()=>({stimulate:report}))
+vi.mock('../psychology/useMind',()=>({useWindowMind:()=>({status:'ready',mind:{revision:1}}),useActivity:vi.fn()}))
 vi.mock('../profiles/useProfiles', () => ({ useVisual: () => ({ value: visual }) }))
 vi.mock('./gesture', async original => ({ ...await original<typeof import('./gesture')>(), memberHit: pick }))
 vi.mock('./lines', () => ({ useWindowLines: () => ({ detail, gesture }) }))
@@ -40,6 +43,16 @@ beforeEach(() => {
   vi.stubGlobal('BroadcastChannel', undefined)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   gravity = false
+  // Frozen native responses. Exact thresholds and distributions are
+  // exercised by psychology::touch, independent of this pointer fixture.
+  const replies = [
+    [1,undefined,false],[2,undefined,false],[3,'curious',true],[4,'curious',false],
+    [5,'curious',false],[6,'weary',true],[7,'weary',false],[7,'weary',false],[0,'soothed',true],
+  ]
+  report.mockImplementation(async (_pet,kind)=>{
+    const [count,mood,announce]=kind.startsWith('touch.') ? replies.shift()! : []
+    return {revision:1,single:count===undefined ? {} : {touch:{count,mood,announce,round:1,quick:1,remainingMs:20000}}}
+  })
   visual = { ...defaults().pets[0]!, packId: 'synthetic' }
   pick.mockReturnValue(point(ear))
 })
@@ -56,6 +69,7 @@ const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAs
 const mouse = { pointerType: 'mouse', pointerId: 7, button: 0, isPrimary: true, clientX: 32, clientY: 32, screenX: 120 }
 function surface(member = 0, toss?: import('../desktop').Desktop['toss']) {
   const host = {
+    releaseGrip: async () => ({ schema: 1 as const, requestId: 1, revision: visual.revision, fast: !!toss }),
     toss, list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
     openChat: vi.fn(async () => {}), grip: vi.fn(async () => {}), interaction: vi.fn(async () => {}),
   }
@@ -103,6 +117,7 @@ it.each(['changed zone', 'changed pose', 'new revision', 'new member', 'transpar
   pick.mockReturnValue(point(ear))
   tap()
   tap()
+  await advance(0)
   expect(detail).not.toHaveBeenCalled()
   expect(gesture.mock.calls.map(call => call[3])).toEqual(['ear', 'ear'])
 })
@@ -127,6 +142,8 @@ it('crossing the drag threshold keeps the pressed grip and never counts the rele
   expect(canvas.dataset).toMatchObject({ phase: 'release', round })
   await advance(1200)
   expect(canvas.dataset.phase).toBeUndefined()
+  expect(report.mock.calls.map(([,kind])=>kind)).toEqual(['lift.start','lift.held','lift.release.gentle'])
+  expect(gesture).toHaveBeenCalledWith('land',0,false,undefined,report.mock.calls[0]![2])
   expect(gesture.mock.calls.some(([kind]) => kind === 'body' || kind === 'head')).toBe(false)
   expect(detail).not.toHaveBeenCalled()
   expect(head).not.toHaveBeenCalled()
@@ -145,8 +162,11 @@ it('preserves body double-click chat without contributing a poke to the next rou
   pick.mockReturnValue(point(ear))
   tap()
   tap()
+  await advance(0)
   expect(detail).not.toHaveBeenCalled()
   tap()
+  await advance(0)
+  expect(report.mock.calls.map(([,kind])=>kind)).toEqual(Array(3).fill('touch.poke.confirmed'))
   expect(detail).toHaveBeenCalledWith('curious', 1, 'ear')
 })
 
@@ -184,6 +204,7 @@ it('gives waking priority over local reactions and body chat', async () => {
 it('changes mood once per threshold, then accepts one real head stroke and one ordinary comfort click', async () => {
   const { button, canvas, tap } = surface()
   for (let i = 0; i < 7; i++) tap()
+  await advance(0)
   expect(detail.mock.calls).toEqual([['curious', 1, 'ear'], ['weary', 1, 'ear']])
   expect(head).not.toHaveBeenCalled()
   expect(canvas.dataset.action).toBe('interaction:weary')
@@ -198,7 +219,9 @@ it('changes mood once per threshold, then accepts one real head stroke and one o
   expect(detail).toHaveBeenCalledTimes(2)
   pick.mockReturnValue(point(undefined, 'head'))
   tap()
+  await advance(0)
   expect(head).toHaveBeenCalledTimes(2)
+  expect(report.mock.calls.slice(-2).map(([,kind])=>kind)).toEqual(Array(2).fill('touch.soothe.confirmed'))
   expect(detail.mock.calls.at(-1)).toEqual(['soothed', 1, undefined])
   await advance(2000)
   expect(canvas.dataset.action).toBe('idle')
@@ -209,7 +232,7 @@ it.each([true, false])('keeps the carried expression until the final native rece
   gravity = true
   const { down, up, canvas, pointer } = surface(0, async (_velocity, _revision, started) => {
     started({ ms: 200, spin: 0, hard, glide: false, impacts: [30, 120] })
-    return new Promise(resolve => window.setTimeout(() => resolve(true), 200))
+    return new Promise(resolve => window.setTimeout(() => resolve({ status: 'landed' }), 200))
   })
   down()
   pointer('pointermove', 40)
@@ -223,4 +246,5 @@ it.each([true, false])('keeps the carried expression until the final native rece
   expect(canvas.dataset.phase).toBeUndefined()
   expect(canvas.dataset.action).toBe(hard ? 'interaction:land-hard' : 'interaction:land-soft')
   expect(gesture.mock.calls.filter(([name]) => name === (hard ? 'dizzy' : 'land'))).toHaveLength(1)
+  expect(gesture).toHaveBeenCalledWith(hard?'dizzy':'land',0,true,undefined,report.mock.calls[0]![2])
 })

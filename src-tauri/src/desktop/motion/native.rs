@@ -311,6 +311,8 @@ impl Performance {
             }
             for &label in &labels {
                 let track = tracks.entry(label.to_owned()).or_default();
+                track.pending = None;
+                track.wall = None;
                 track.temporary = true;
                 track.issued = None;
                 track.ticket = Some(ticket.clone());
@@ -369,6 +371,13 @@ impl Performance {
             now.saturating_duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64(),
             self.route.lift,
         );
+        // Even on a slow compositor, visit the exact side contact before
+        // advancing to the reflected leg and publishing its impact cue.
+        let next = self
+            .route
+            .flight
+            .as_ref()
+            .map_or(next, |f| f.step(self.sent, next));
         if next >= 1.
             && self
                 .route
@@ -437,6 +446,7 @@ impl Performance {
                 (self.sent * flight.ms as f64).round() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            self.ticket.changed.notify_one();
         }
         if self.sent >= 1. {
             return Some(false);
@@ -669,6 +679,7 @@ mod tests {
         let launch = Launch {
             velocity: [0., 0.],
             preset: Preset::Normal,
+            side_impact: Default::default(),
             silhouette: None,
             quota: None,
         };

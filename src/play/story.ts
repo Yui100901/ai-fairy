@@ -24,11 +24,11 @@ export const storyApi: StoryApi = {
 
 // The host compiles a published definition against live native windows and
 // returns an expiring, single-use reservation, never a renderer-authored plan.
-export async function startStory(key: ActionRef, cast: PetId[], claim?: () => boolean): Promise<boolean> {
+export async function startStory(key: ActionRef, cast: PetId[], claim?: () => boolean | Promise<boolean>): Promise<boolean> {
   if (!validReference(key) || !cast.length || cast.length > 3 || new Set(cast).size !== cast.length) return false
   try {
     const token = await invoke<number>('story_prepare', { key, cast })
-    if (!Number.isSafeInteger(token) || (claim && !claim())) return false
+    if (!Number.isSafeInteger(token) || (claim && !await claim())) return false
     await invoke('story_begin', { token })
     return true
   } catch { return false }

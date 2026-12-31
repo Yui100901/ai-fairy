@@ -248,6 +248,146 @@ impl Packs {
     }
 }
 
+impl Packs {
+    // Pin catalog and layer resolution once per visual revision, sharing the
+    // installed metadata across all atoms and composite tracks.
+    pub(crate) fn scene_assets(
+        &self,
+        owner: &str,
+        look: &str,
+        view: &serde_json::Value,
+    ) -> Result<(u64, serde_json::Value, serde_json::Value), String> {
+        use serde_json::json;
+        let info = crate::packs::valid_id(look)
+            .then(|| self.installed(look))
+            .transpose()?;
+        let shelf = self.shelf()?;
+        let mut rules: Vec<_> = shelf
+            .index
+            .rules
+            .iter()
+            .filter(|r| r.pet_id == owner && r.appearance_id == look && r.enabled)
+            .collect();
+        rules.sort_by_key(|r| (r.order, &r.rule_id, &r.source_id));
+        let mut targets = Vec::new();
+        let mut cache = BTreeMap::new();
+        for item in shelf.compiled.items.values().filter(|i| {
+            i.reason.is_none()
+                && i.entry.slots == 1
+                && i.entry.entries.iter().any(|s| s == "rule")
+                && (i.atom.is_some() || i.composite.is_some())
+        }) {
+            let source = &item.source_id;
+            let action = &item.entry.action_id;
+            let library = shelf.library(source)?;
+            let mut resolve = |request: &str| {
+                cache
+                    .entry((source.clone(), request.to_owned()))
+                    .or_insert_with(|| {
+                        if let Some(info) = &info {
+                            let plan = info
+                                .atomic(request, Some(library), |id| {
+                                    Ok(shelf.layers_for(Some(source), owner, look, id))
+                                })
+                                .ok()?;
+                            plan.scene_target(view, request).map(str::to_owned)
+                        } else {
+                            request
+                                .strip_prefix("core:")
+                                .filter(|name| crate::packs::valid_action(name))
+                                .map(|_| request.to_owned())
+                        }
+                    })
+                    .clone()
+            };
+            let mut target = json!({"sourceId":source,"actionId":action,"major":library.major});
+            if let Some(atom) = &item.atom {
+                if atom.capabilities.iter().any(|k| k != "body")
+                    || atom.required_slots.unwrap_or(1) != 1
+                {
+                    continue;
+                }
+                let actual = resolve(action).or_else(|| {
+                    // A built-in appearance has no pack resolver. Advertise only
+                    // the atom's declared, published single-body fallback.
+                    // Rule and intent permissions are checked before the draw.
+                    if info.is_some() {
+                        return None;
+                    }
+                    let fallback = atom.fallback.as_deref()?;
+                    let base = shelf.compiled.items.get(&format!("builtin:{fallback}"))?;
+                    if base.reason.is_some()
+                        || base.entry.slots != 1
+                        || !base.entry.entries.iter().any(|e| e == "rule")
+                        || base
+                            .atom
+                            .as_ref()
+                            .is_none_or(|a| a.capabilities.iter().any(|c| c != "body"))
+                        || shelf
+                            .sources
+                            .get(source)?
+                            .library
+                            .hidden
+                            .iter()
+                            .any(|key| key == fallback)
+                    {
+                        return None;
+                    }
+                    resolve(fallback)
+                });
+                let Some(actual) = actual else { continue };
+                if actual != *action {
+                    if (actual == "core:idle" || !action.starts_with("core:"))
+                        && atom.fallback.as_ref() != Some(&actual)
+                    {
+                        continue;
+                    }
+                    target["actual"] = json!({"sourceId":source,"actionId":actual});
+                }
+            } else if let Some(composite) = &item.composite {
+                let mut body = false;
+                let mut scripted = false;
+                let ready = composite
+                    .segments
+                    .iter()
+                    .flat_map(|s| &s.steps)
+                    .all(|step| {
+                        if step.slot != Some(0) {
+                            return step.optional;
+                        }
+                        match step.kind.as_str() {
+                            "dialogue" => {
+                                scripted = true;
+                                true
+                            }
+                            "body" => {
+                                body = true;
+                                step.action
+                                    .as_ref()
+                                    .is_some_and(|key| resolve(key).as_ref() == Some(key))
+                            }
+                            "prop" => {
+                                matches!(
+                                    step.prop.as_deref().unwrap_or(&step.id),
+                                    "cookie" | "star" | "plane"
+                                ) || step.optional
+                            }
+                            _ => step.optional,
+                        }
+                    });
+                if !ready || !body {
+                    continue;
+                }
+                if scripted {
+                    target["scripted"] = json!(true);
+                }
+            }
+            targets.push(target);
+        }
+        Ok((shelf.revision(), json!(rules), json!(targets)))
+    }
+}
+
 #[tauri::command]
 pub(crate) fn patch_action_rule(
     window: WebviewWindow,

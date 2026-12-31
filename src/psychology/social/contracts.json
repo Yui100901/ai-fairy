@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "programs": {
+    "greet": {
+      "host": "greet", "roles": ["initiator","responder"], "segments": 1, "durationMs": 1600,
+      "swap": true, "channels": ["body","dialogue"], "permissions": ["initiate","respond"],
+      "handoffs": 0, "fallback": "social:greet", "settlement": "none"
+    },
+    "paper": {
+      "host": "paper", "roles": ["initiator","responder"], "segments": 1, "durationMs": 2400,
+      "swap": true, "channels": ["body","dialogue"], "permissions": ["initiate","respond"],
+      "handoffs": 1, "fallback": "social:paper", "settlement": "cooperation"
+    },
+    "relay": {
+      "host": "paper", "roles": ["initiator","responder","relay"], "segments": 2, "durationMs": 2400,
+      "swap": true, "channels": ["body","dialogue"], "permissions": ["initiate","respond","handoff"],
+      "handoffs": 2, "fallback": "social:paper", "settlement": "per-leg"
+    },
+    "comfort-in-place": {
+      "host": "greet", "roles": ["initiator","responder"], "segments": 1, "durationMs": 1600,
+      "swap": true, "channels": ["body","dialogue"], "permissions": ["initiate","respond","observer"],
+      "handoffs": 0, "fallback": null, "settlement": "comfort"
+    }
+  }
+}

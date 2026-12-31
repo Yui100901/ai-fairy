@@ -68,6 +68,10 @@ pub(super) fn predict(stage: &Stage, [a, b]: [Rect; 2], intent: Intent) -> Optio
         return None;
     }
     let contact = response.attached();
+    // Only an earlier, physical catch can supersede an end at the wall.
+    if flight.edge.is_some() && !contact {
+        return None;
+    }
     let [first, second] = if contact {
         anchors?.map(|p| mul(p, scale))
     } else {
@@ -88,6 +92,9 @@ pub(super) fn predict(stage: &Stage, [a, b]: [Rect; 2], intent: Intent) -> Optio
         }
     }
     let (cost, meet, caught, reach) = best?;
+    if flight.edge.is_some() && meet >= flight.ms {
+        return None;
+    }
     let side = if a.x < b.x { -1. } else { 1. };
     let release = meet
         + if response == Response::Rescue {
@@ -167,6 +174,8 @@ pub(super) fn predict(stage: &Stage, [a, b]: [Rect; 2], intent: Intent) -> Optio
     }
     if contact {
         flight.impacts.retain(|ms| *ms < meet);
+        flight.walls.retain(|hit| hit.at_ms < meet);
+        flight.edge = None;
         flight.hard = false;
         flight.spin = 0;
     }
@@ -231,12 +240,31 @@ mod tests {
                 launch: Launch {
                     velocity,
                     preset: Preset::Normal,
+                    side_impact: Default::default(),
                     silhouette: None,
                     quota: None,
                 },
                 anchors: Some([(50., 80.), (40., 55.)]),
             },
         )
+    }
+
+    #[test]
+    fn only_a_confirmed_earlier_catch_supersedes_a_wall() {
+        let (mut stage, actors, mut intent) = fixture(Response::Catch);
+        stage.work.w = 960.;
+        intent.launch.side_impact = toss::SideImpact::Peek;
+        let solo = toss::plan(&stage, actors[0], intent.launch)
+            .unwrap()
+            .flight
+            .unwrap();
+        assert!(solo.edge.is_some());
+        let proposal = predict(&stage, actors, intent).unwrap();
+        assert!(proposal.cue.meet < solo.ms);
+        let caught = proposal.route.flight.unwrap();
+        assert!(caught.walls.is_empty() && caught.edge.is_none());
+        intent.response = Response::Dodge;
+        assert!(predict(&stage, actors, intent).is_none());
     }
 
     #[test]

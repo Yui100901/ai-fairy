@@ -1,0 +1,16 @@
+{
+  "format":"ai-fairy-psychology","version":1,"revision":1,"id":"paper-relay",
+  "traits":{"activity":75,"extraversion":80,"curiosity":80},
+  "appraisal":[
+    {"id":"notice","on":"social.ball.near","effects":[{"field":"emotion.curiosity","delta":12}]},
+    {"id":"caught","on":"social.cooperation.completed","effects":[{"field":"emotion.joy","delta":12}]},
+    {"id":"passed","on":"social.relay.completed","effects":[{"field":"emotion.joy","delta":15}]}
+  ],
+  "expressions":[{"id":"pass","variants":[
+    {"sourceId":"builtin","actionId":"social:paper","slots":2,"roles":["initiator","responder"],"weight":1,"allowFallback":false}
+  ]}],
+  "intents":[{"id":"offer","on":"social.encounter","weight":4,"expression":"pass","score":[
+    {"field":"relationship.trust","points":[[0,-1],[20,0],[75,1]]},
+    {"field":"memory.cooperation","points":[[0,0],[100,0.5]]}
+  ]}]
+}

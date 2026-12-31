@@ -149,6 +149,7 @@ pub(crate) async fn choose_runtime(
     if runtime == Runtime::Codex {
         app.state::<super::watch::Watches>().clear(None);
     }
+    super::watch::changed(&app, super::watch::Hint::Reset(runtime));
     app.state::<session::Sessions>()
         .account_changed(runtime, None);
     Ok(true)

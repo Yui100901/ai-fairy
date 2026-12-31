@@ -292,6 +292,35 @@ impl Info {
     }
 }
 
+impl Plan {
+    pub(in crate::packs) fn scene_target(
+        &self,
+        view: &serde_json::Value,
+        requested: &str,
+    ) -> Option<&str> {
+        let model = view["mode"].as_str().map_or_else(
+            || serde_json::to_value(self.preferred).is_ok_and(|mode| mode == "3d"),
+            |mode| mode == "3d",
+        );
+        if self.model.is_some() && (self.candidates.is_empty() || model) {
+            if let Some(slot) = requested
+                .strip_prefix("core:")
+                .and_then(|k| view.get("clips")?.get(k))
+            {
+                return slot.is_u64().then_some(self.requested_action.as_deref()?);
+            }
+            return self
+                .model_binding
+                .as_ref()?
+                .slots
+                .iter()
+                .find(|s| !s.clips.is_empty())
+                .map(|s| s.action.as_str());
+        }
+        (!self.candidates.is_empty()).then_some(&self.resolved_action)
+    }
+}
+
 impl Packs {
     pub(in crate::packs) fn atomic_plan(
         &self,

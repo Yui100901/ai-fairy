@@ -1,0 +1,341 @@
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use tokio::{task::yield_now, time::advance};
+
+#[test]
+fn rates_use_actual_intervals_and_never_mix_devices_or_reset_counters() {
+    let mut b = Baseline::default();
+    let mut step = |ms, wall, interfaces: &[(u64, (u64, u64))]| {
+        b.update(
+            Kind::Network,
+            Ok(Raw::Network(interfaces.iter().copied().collect())),
+            ms,
+            wall,
+        )
+    };
+    let warm = Err(Status::Warming);
+    let start = [(2, (0, 12)), (3, (0, 200))];
+    let traffic = [(2, (3_000_000, 212)), (3, (1_000_000, 200))];
+    assert_eq!(step(0, 0, &start), warm);
+    assert_eq!(step(2000, 2000, &traffic), Ok((2_000_000., 100.)));
+    assert_eq!(step(3000, 3000, &traffic), Ok((0., 0.)));
+    // One counter rolled back even though the sum increased.
+    assert_eq!(
+        step(4000, 4000, &[(2, (3_000_000, 211)), (3, (1_000_000, 300))]),
+        warm
+    );
+    assert_eq!(step(5000, 5000, &[(3, (1_000_000, 301))]), warm);
+    assert_eq!(step(6000, 6000, &[(4, (2_000_000, 700))]), warm);
+    assert_eq!(step(7000, 7000, &traffic), warm);
+    assert_eq!(step(8000, 8000, &[]), Err(Status::Offline));
+    assert_eq!(step(9000, 9000, &traffic), warm);
+    assert_eq!(step(10000, 51000, &traffic), warm); // suspend with monotonic paused
+    assert_eq!(step(40000, 81000, &traffic), warm); // sample gap
+    assert_eq!(step(40001, 81001, &traffic), warm);
+    assert_eq!(step(41001, 82001, &traffic), Ok((0., 0.)));
+    assert_eq!(
+        b.update(Kind::Network, Err(Status::Denied), 42001, 83001),
+        Err(Status::Denied)
+    );
+    assert_eq!(
+        b.update(
+            Kind::Network,
+            Ok(Raw::Network(traffic.into())),
+            43001,
+            84001
+        ),
+        warm
+    );
+}
+
+#[test]
+fn cpu_and_capacity_reject_inconsistent_samples_and_expire_without_zeros() {
+    let mut b = Baseline::default();
+    let mut cpu = |ms, busy, total| b.update(Kind::Cpu, Ok(Raw::Cpu { busy, total }), ms, ms);
+    assert_eq!(cpu(0, 100, 1000), Err(Status::Warming));
+    assert_eq!(cpu(3000, 130, 1200), Ok((15., 0.)));
+    assert_eq!(cpu(6000, 140, 1201), Err(Status::Warming));
+    assert_eq!(cpu(9000, 20, 50), Err(Status::Warming));
+    let mut capacity =
+        |available, total| b.update(Kind::Disk, Ok(Raw::Capacity { available, total }), 0, 0);
+    assert_eq!(capacity(0, 0), Err(Status::Missing));
+    assert_eq!(capacity(201, 200), Err(Status::Missing));
+    let values = capacity(20, 200);
+    let pct = Reading::new(Metric::DiskUsed, Some("test"), 1000, values);
+    assert_eq!(pct.value, Some(90.));
+    let free = Reading::new(Metric::DiskFree, Some("test"), 1000, values);
+    assert_eq!(free.value, Some(20.));
+    assert!(free.current(90999));
+    assert!(!free.current(91000));
+    assert!(!free.current(999));
+    assert_eq!(
+        serde_json::to_value(&free).unwrap(),
+        serde_json::json!({
+            "metric":"diskFree","unit":"B","scope":"test","value":20.0,
+            "sampledAt":1000,"expiresAt":91000,"status":"ready",
+        })
+    );
+}
+
+#[tokio::test]
+async fn grants_fail_closed_and_only_the_house_manages_them() {
+    assert!(main_only("main").is_ok());
+    for owner in ["", "main-1", "fairy-view-1", "solo-settings"] {
+        assert!(main_only(owner).is_err())
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let open = || Hub::open(dir.path().into());
+    let hub = open();
+    assert_eq!(hub.book().grants, Permissions::default());
+    let mut grants = Permissions {
+        network: true,
+        ..Default::default()
+    };
+    let stale = grants.clone();
+    grants = hub.save(grants).await.unwrap();
+    assert_eq!(grants.revision, 1);
+    assert!(hub.save(stale).await.is_err());
+    let busy = hub.writes.lock().await;
+    assert!(hub.save(grants.clone()).await.is_err());
+    drop(busy);
+    assert_eq!(open().book().grants, grants);
+    assert!(hub.book().runners.is_empty());
+    grants.volume = Some("/private/path".into());
+    assert!(hub.save(grants.clone()).await.is_err());
+    fs::write(&hub.path, serde_json::to_vec(&grants).unwrap()).unwrap();
+    assert_eq!(open().book().grants, Permissions::default());
+    fs::remove_file(&hub.path).unwrap();
+    fs::create_dir(&hub.path).unwrap();
+    assert!(hub
+        .save(Permissions {
+            revision: 1,
+            ..Default::default()
+        })
+        .await
+        .is_err());
+    assert!(hub.book().grants.network);
+}
+
+// Allow blocking pool jobs to complete without automatically advancing the
+// test clock to the next tick or timeout.
+async fn until(mut done: impl FnMut() -> bool) {
+    let started = std::time::Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "worker did not advance"
+        );
+        yield_now().await;
+    }
+}
+
+fn capture(hub: &Hub, owner: &str, requested: Vec<Metric>) -> (u32, Arc<Mutex<Vec<Reading>>>) {
+    let received = Arc::new(Mutex::new(vec![]));
+    let dest = received.clone();
+    let id = hub
+        .subscribe(
+            owner.into(),
+            requested,
+            Box::new(move |data| {
+                dest.lock().unwrap().extend(data);
+                true
+            }),
+        )
+        .unwrap();
+    (id, received)
+}
+
+#[tokio::test(start_paused = true)]
+async fn three_pets_and_two_house_views_share_one_source_until_last_close_or_revocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::open(dir.path().into());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    hub.probe = Arc::new(move |kind, _| {
+        assert_eq!(kind, Kind::Network);
+        count.fetch_add(1, SeqCst);
+        Ok(Raw::Network([(1, (1, 2))].into()))
+    });
+    let (first, events) = capture(&hub, "pet-a", vec![Metric::Download]);
+    capture(&hub, "pet-b", vec![Metric::Upload]);
+    capture(&hub, "pet-c", vec![Metric::Download, Metric::Upload]);
+    let (view, _) = capture(&hub, "main", vec![Metric::Upload]);
+    let (last, latest) = capture(&hub, "main", vec![Metric::Download]);
+    assert!(hub.book().runners.is_empty());
+    assert_eq!(events.lock().unwrap()[0].status, Status::Disabled);
+    let enabled = Permissions {
+        network: true,
+        ..Default::default()
+    };
+    hub.apply(enabled.clone());
+    until(|| events.lock().unwrap().len() == 3).await;
+    assert_eq!(calls.load(SeqCst), 1);
+    assert_eq!(hub.book().runners.len(), 1);
+    hub.remove("pet-b", Some(first));
+    assert_eq!(hub.book().clients.len(), 5);
+    hub.remove("pet-a", Some(first));
+    hub.remove_window("pet-b");
+    hub.remove_window("pet-c");
+    hub.remove("main", Some(view));
+    assert_eq!(hub.book().clients.len(), 1);
+    advance(Duration::from_millis(1000)).await;
+    until(|| latest.lock().unwrap().len() == 4).await;
+    assert_eq!(calls.load(SeqCst), 2);
+    assert!(latest
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|item| item.metric == Metric::Download));
+    assert_eq!(events.lock().unwrap().len(), 3);
+    hub.remove("main", Some(last));
+    assert!(hub.book().runners.is_empty());
+    assert!(hub.book().cache.is_empty());
+    // Churning a subscription cannot bypass the source's rate limit.
+    let (_, again) = capture(&hub, "main", vec![Metric::Upload]);
+    yield_now().await;
+    advance(Duration::from_millis(500)).await;
+    yield_now().await;
+    assert_eq!(calls.load(SeqCst), 2);
+    hub.apply(Permissions::default());
+    assert_eq!(
+        again.lock().unwrap().last().unwrap().status,
+        Status::Disabled
+    );
+    advance(Duration::from_secs(10)).await;
+    yield_now().await;
+    assert_eq!(calls.load(SeqCst), 2);
+    hub.apply(enabled);
+    until(|| calls.load(SeqCst) == 3).await;
+    hub.shutdown();
+    assert!(hub.book().runners.is_empty());
+    assert!(hub.book().clients.is_empty());
+    assert!(hub
+        .subscribe("new".into(), vec![Metric::Upload], Box::new(|_| true))
+        .is_err());
+    advance(Duration::from_secs(10)).await;
+    yield_now().await;
+    assert_eq!(calls.load(SeqCst), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn timeout_contains_blocked_probes_and_disk_change_drops_late_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::open(dir.path().into());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(wait);
+    hub.probe = Arc::new(move |kind, id| {
+        assert_eq!(kind, Kind::Disk);
+        let n = count.fetch_add(1, SeqCst);
+        if n == 0 {
+            assert!(id.unwrap().starts_with('a'));
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            Ok(Raw::Capacity {
+                available: 1,
+                total: 100,
+            })
+        } else {
+            assert!(id.unwrap().starts_with('b'));
+            Ok(Raw::Capacity {
+                available: 2,
+                total: 100,
+            })
+        }
+    });
+    let disk = |letter: &str| Permissions {
+        volume: Some(letter.repeat(64)),
+        ..Default::default()
+    };
+    hub.apply(disk("a"));
+    let (_, events) = capture(&hub, "main", vec![Metric::DiskFree]);
+    until(|| calls.load(SeqCst) == 1).await;
+    advance(DEADLINE).await;
+    until(|| events.lock().unwrap().len() == 2).await;
+    assert_eq!(events.lock().unwrap()[1].status, Status::Timeout);
+    hub.apply(disk("b"));
+    assert_eq!(events.lock().unwrap().last().unwrap().scope, "b".repeat(64));
+    advance(Duration::from_secs(30)).await;
+    until(|| events.lock().unwrap().len() == 4).await;
+    assert_eq!(events.lock().unwrap()[3].status, Status::Timeout);
+    assert_eq!(calls.load(SeqCst), 1);
+    release.send(()).unwrap();
+    until(|| hub.book().permits[&Kind::Disk].available_permits() == 1).await;
+    advance(Duration::from_secs(30)).await;
+    until(|| events.lock().unwrap().len() == 5).await;
+    assert_eq!(calls.load(SeqCst), 2);
+    assert_eq!(events.lock().unwrap().last().unwrap().value, Some(2.));
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|item| item.value != Some(1.)));
+    hub.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_unmounted_denied_and_unsupported_never_publish_raw_os_errors_or_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::open(dir.path().into());
+    let calls = AtomicUsize::new(0);
+    hub.probe = Arc::new(move |_, _| match calls.fetch_add(1, SeqCst) {
+        0 => Err(io::Error::new(io::ErrorKind::PermissionDenied, "private-file").into()),
+        1 => Err(Status::Unsupported),
+        2 => Err(Status::Missing),
+        _ => Ok(Raw::Capacity {
+            available: 33,
+            total: 100,
+        }),
+    });
+    hub.apply(Permissions {
+        volume: Some("a".repeat(64)),
+        ..Default::default()
+    });
+    let (_, events) = capture(&hub, "main", vec![Metric::DiskFree]);
+    for (i, status) in [
+        Status::Denied,
+        Status::Unsupported,
+        Status::Missing,
+        Status::Ready,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i != 0 {
+            advance(Duration::from_secs(30)).await
+        }
+        until(|| events.lock().unwrap().len() == i + 2).await;
+        let data = events.lock().unwrap();
+        let item = data.last().unwrap();
+        assert_eq!(item.status, status);
+        assert_eq!(item.value, (i == 3).then_some(33.));
+        assert!(!serde_json::to_string(item)
+            .unwrap()
+            .contains("private-file"));
+    }
+    hub.shutdown();
+}
+
+#[tokio::test]
+async fn channel_delivery_releases_book_and_retires_failed_sinks() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::open(dir.path().into());
+    let state = hub.state.clone();
+    hub.subscribe(
+        "main".into(),
+        vec![Metric::Cpu],
+        Box::new(move |_| {
+            assert!(
+                state.try_lock().is_ok(),
+                "must not send IPC under the hub lock"
+            );
+            false
+        }),
+    )
+    .unwrap();
+    let book = hub.book();
+    assert!(book.clients.is_empty() && book.dirty.is_empty() && !book.draining);
+}

@@ -11,6 +11,26 @@ import { readMask } from './hitMap'
 import { applyPeek } from './peekGeometry'
 
 const { head, detail, gesture } = vi.hoisted(() => ({ head: vi.fn(), detail: vi.fn(), gesture: vi.fn() }))
+const report = vi.hoisted(() => vi.fn())
+vi.mock('../psychology/bridge', () => ({ stimulate: report }))
+vi.mock('../psychology/useMind', () => ({
+  useWindowMind: () => ({ status: 'ready', mind: { revision: 1 } }), useActivity: vi.fn(),
+}))
+
+// Replay the actual Rust round boundaries. The page never computes thresholds
+// or infers a new round from the duration of a painted animation.
+function replayRounds() {
+  const replies = [
+    [1, 1, null, false], [1, 2, null, false], [1, 3, 'curious', true],
+    [1, 3, 'curious', false], [1, 0, 'soothed', true],
+    [2, 1, null, false], [2, 2, null, false], [2, 3, 'curious', true],
+  ]
+  report.mockImplementation(async (_pet, kind) => {
+    if (!kind.startsWith('touch.')) return
+    const [round, count, mood, announce] = replies.shift()!
+    return { revision: 1, single: { touch: { round, count, mood, announce, remainingMs: count ? 20000 : 800 } } }
+  })
+}
 let visual: Visual
 vi.mock('../profiles/useProfiles', () => ({ useVisual: () => ({ value: visual }) }))
 vi.mock('./lines', () => ({ useWindowLines: () => ({ detail, gesture }) }))
@@ -26,6 +46,7 @@ vi.mock('../appearance/Fairy', () => ({
 }))
 
 beforeEach(() => {
+  report.mockReset().mockResolvedValue(undefined)
   vi.useFakeTimers()
   vi.stubGlobal('BroadcastChannel', undefined)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -96,16 +117,20 @@ it('keeps head-only legacy packs head-only and handles an unmarked spot on an ol
   const first = setup(example['appearance.json'].regions as Region[])
   first.point(45).tap()
   first.point(45, 45).tap()
+  await advance(0)
   expect(head).toHaveBeenCalledOnce()
   expect(gesture.mock.calls.map(([kind]) => kind)).toEqual(['head'])
   cleanup()
   gesture.mockClear()
+  report.mockClear()
+  replayRounds()
   const { point, host } = setup()
   point(43).tap()
   await advance(170)
   point(43, 79, 2).tap()
   await advance(2500)
   expect(host.openChat).toHaveBeenCalledOnce()
+  expect(report).not.toHaveBeenCalled()
   expect(gesture.mock.calls.map(([kind]) => kind)).toEqual(['chat'])
   for (let i = 0; i < 3; i++) {
     point(43).tap()
@@ -114,6 +139,7 @@ it('keeps head-only legacy packs head-only and handles an unmarked spot on an ol
   expect(detail.mock.calls).toEqual([['curious', 1, undefined]])
   point(42, 40).tap()
   point(42, 40).tap()
+  await advance(0)
   expect(detail.mock.calls.at(-1)).toEqual(['soothed', 1, undefined])
 })
 
@@ -146,12 +172,14 @@ it('uses current alpha, crop and held-frame priority again on release before dis
   point(58).tap()
   paint([sleeve, prop], 3)
   point(58).tap()
+  await advance(0)
   expect(gesture.mock.calls.map(call => call[3])).toEqual(['star', 'sleeve'])
   expect(host.openChat).not.toHaveBeenCalled()
   expect(detail).not.toHaveBeenCalled()
 })
 
 it('does not let the previous soothed animation leak into a new confirmed round', async () => {
+  replayRounds()
   const { point, canvas, paint } = setup()
   paint([sleeve])
   for (let i = 0; i < 3; i++) {
@@ -161,13 +189,21 @@ it('does not let the previous soothed animation leak into a new confirmed round'
   point(44, 40).tap()
   await advance(100)
   point(44, 40).tap()
+  await advance(0)
   expect(canvas.dataset.action).toBe('interaction:soothed')
   await advance(200)
   point(43).tap()
+  await advance(0)
   expect(canvas.dataset.action).not.toBe('interaction:soothed')
   expect(detail.mock.calls.map(([stage, round]) => [stage, round])).toEqual([['curious', 1], ['soothed', 1]])
   await advance(600)
   point(43).tap()
   point(43).tap()
+  await advance(0)
+  expect(report.mock.calls.map(call => call[1])).toEqual([
+    'touch.poke.confirmed', 'touch.poke.confirmed', 'touch.poke.confirmed',
+    'touch.soothe.confirmed', 'touch.soothe.confirmed',
+    'touch.poke.confirmed', 'touch.poke.confirmed', 'touch.poke.confirmed',
+  ])
   expect(detail.mock.calls.at(-1)).toEqual(['curious', 2, 'sleeve'])
 })

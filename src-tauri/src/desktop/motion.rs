@@ -16,9 +16,11 @@ mod native;
 mod path;
 pub(crate) mod quota;
 pub(super) mod relay;
+pub(super) mod release;
 pub(crate) mod terrain;
 pub(super) use native::predict;
 pub(super) mod toss;
+pub(super) mod wall;
 pub(super) use native::start;
 type Point = PhysicalPosition<i32>;
 
@@ -80,6 +82,7 @@ impl LedgeCue {
 struct Ticket {
     outcome: Mutex<Outcome>,
     confirmed_ms: AtomicU64,
+    changed: tokio::sync::Notify,
     ledge: Option<LedgeCue>,
 }
 impl Ticket {
@@ -91,12 +94,14 @@ impl Ticket {
     // both participants have acknowledged their social segment.
     fn revoke(&self) {
         *self.outcome.lock().unwrap() = Outcome::Cancelled;
+        self.changed.notify_one();
     }
 
     fn finish(&self, outcome: Outcome) {
         let mut state = self.outcome.lock().unwrap();
         if *state == Outcome::Running {
             *state = outcome;
+            self.changed.notify_one();
         }
     }
 }
@@ -133,6 +138,10 @@ impl Receipt {
         self.inspect(&app.state::<State>().0.lock().unwrap())
     }
 
+    pub async fn changed(&self) {
+        self.ticket.changed.notified().await;
+    }
+
     pub fn confirmed_ms(&self) -> u64 {
         self.ticket.confirmed_ms.load(Ordering::Relaxed)
     }
@@ -144,6 +153,7 @@ impl Receipt {
 
 struct Control {
     start: Option<Point>,
+    grip: Option<u64>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -158,6 +168,9 @@ struct Track {
     // Keep this flag after animation end. Position callbacks have no source ID
     // and can arrive arbitrarily late. A real drag or explicit recall releases it.
     temporary: bool,
+    release: u32,
+    pending: Option<release::Pending>,
+    wall: Option<wall::Rest>,
     control: Option<Control>,
     ticket: Option<Arc<Ticket>>,
     issued: Option<Point>,
@@ -178,6 +191,8 @@ impl Track {
     }
 
     fn interrupt(&mut self) {
+        self.disarm();
+        self.wall = None;
         self.deferred = None;
         if let Some(run) = self.ticket.take() {
             run.finish(Outcome::Cancelled);
@@ -208,8 +223,12 @@ impl Track {
 
     fn interact(&mut self, active: bool, point: Point) -> Option<native::Rollback> {
         if active {
+            self.disarm();
             // Overlapping menu and drag requests must keep the first origin.
-            self.control.get_or_insert(Control { start: Some(point) });
+            self.control.get_or_insert(Control {
+                start: Some(point),
+                grip: None,
+            });
             if let Some(ticket) = &self.ticket {
                 ticket.revoke();
             }
@@ -246,6 +265,16 @@ pub(super) fn ledge_cue(app: &AppHandle, label: &str) -> Option<LedgeCue> {
         return None;
     }
     track.ticket.as_ref()?.ledge
+}
+
+pub(super) fn retire(app: &AppHandle, label: &str) {
+    if let Some(track) = app.state::<State>().0.lock().unwrap().get_mut(label) {
+        track.disarm();
+        track.wall = None;
+        if let Some(ticket) = &track.ticket {
+            ticket.revoke();
+        }
+    }
 }
 
 pub(crate) fn cancel(app: &AppHandle, label: &str) {
@@ -319,7 +348,10 @@ pub(super) fn interaction(window: &WebviewWindow, active: bool) {
     } else {
         // An unknown position cannot distinguish a drag from a menu.
         track.interrupt();
-        track.control = active.then_some(Control { start: None });
+        track.control = active.then_some(Control {
+            start: None,
+            grip: None,
+        });
         None
     };
     drop(tracks);

@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { validateActionLibrary } from '../../appearance/actionProtocol'
 import { readLibrary, type CatalogItem } from '../../appearance/catalog'
 import { project } from '../../play/projection'
@@ -8,6 +9,11 @@ import { prepareSingle } from '../../runtime/single'
 import { addAtom, addGroup, addRule, blankDocument, copyDocument, definitions,
   getBinding, removeAction, setBinding, simulation } from './builder'
 import { tryRules } from './ruleTrial'
+
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
+  isTauri:vi.fn(()=>false), invoke:vi.fn(),
+}))
 
 it('expands both snack scripts, swaps cast positions, and simulates only the selected branch', () => {
   const doc = blankDocument('snacks')
@@ -87,7 +93,7 @@ it('renames without changing keys, clones references and keeps author bindings i
   expect(custom.library.atoms[0]!.fallback).toBe('core:idle')
 })
 
-it('reports why competing rules would be excluded without changing the real library', () => {
+it('keeps the draft intact without running a browser-side rule selector', async () => {
   const { library } = blankDocument('tea')
   const target = addAtom(library, true)
   const first = addRule(library, target.id)
@@ -98,9 +104,30 @@ it('reports why competing rules would be excluded without changing the real libr
   const before = structuredClone(library)
   const input = { event: 'pet.idle', elapsed: 90000, sinceLast: 90000,
     near: true, familiar: false, alone: true, busy: false }
-  expect(tryRules(library, input).map(item => item.reason)).toEqual(['', '本次已选过同一目标', '权重为零', '优先级较低'])
-  expect(tryRules(library, { ...input, near: false })[0]!.reason).toBe('条件未满足')
-  expect(tryRules(library, { ...input, sinceLast: 89999 })[0]!.reason).toBe('仍在冷却')
-  expect(tryRules({ ...library, hidden: [first.id] }, input)[0]!.reason).toBe('规则模板已隐藏')
+  expect(await tryRules(library,input)).toBeUndefined()
   expect(library).toEqual(before)
+})
+
+it('previews the exact rule inputs and renders the native priority order without sharing the draft', async () => {
+  const {library}=blankDocument('tea')
+  const target=addAtom(library,true)
+  const disabled=addRule(library,target.id)
+  disabled.name='private title'
+  disabled.weight=0
+  const preferred=addRule(library,target.id)
+  preferred.condition='near'
+  preferred.priority=3
+  const input={event:'pet.idle',elapsed:30_000,sinceLast:60_000,near:true,familiar:false,alone:true,busy:false}
+  vi.mocked(isTauri).mockReturnValueOnce(true)
+  vi.mocked(invoke).mockResolvedValueOnce([{order:1,reason:''},{order:0,reason:'权重为零'}])
+  const rows=await tryRules(library,input)
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('preview_action_rules',{
+    rules:[
+      expect.objectContaining({action:target.id,weight:0}),
+      expect.objectContaining({action:target.id,condition:'near',priority:3}),
+    ],
+    input,
+  })
+  expect(JSON.stringify(vi.mocked(invoke).mock.calls)).not.toContain(disabled.name)
+  expect(rows).toEqual([{order:1,reason:'',rule:preferred},{order:0,reason:'权重为零',rule:disabled}])
 })

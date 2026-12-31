@@ -1,29 +1,39 @@
+import { setInteraction } from '../pet/interaction'
 import { contentBounds } from '../appearance/atomic'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { interactionId } from '../appearance/interactions'
 import type { Visual } from '../profiles/model'
+import type { ReleaseGrant } from '../pet/gravity'
+import type { WallUpdate, WallWatch } from '../pet/dock'
 import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
 import { hangHands, perchBody, type Hands, type Edge, type PerchAction, type Support } from './perch'
+import type { ProgramTrack } from '../psychology/social/programs'
 import { perform } from './scene'
+import { stimulate } from '../psychology/bridge'
+import type { MindEvent } from '../psychology/engine'
 import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
+  watch?: { requestMs: number; sulkMs: number }
+  program?: ProgramTrack
+  psychology?: Pick<MindEvent, 'kind' | 'eventId'>
+  wall?: WallUpdate
   goodnight?: number
   quota?: 'seat' | 'fixed'
   support?: Support
   target?: Edge | 'none'
   baseline?: number
-  fall?: boolean; beat?: boolean; walking: boolean; pointer: [number, number] | null
+  fall?: boolean; drop?: ReleaseGrant; beat?: boolean; walking: boolean; pointer: [number, number] | null
   ledge?: { anchor?: number; walk?: boolean; climb: boolean; side: 'left' | 'right' | null }
 }
 type Receipt = [number, number, 'ready' | 'done' | 'refuse']
 type Action = 'stop' | 'pause' | 'home' | 'fix' | { regrab: { revision: number } }
 const evade = async (reason: 'flee' | 'escape') => {
-  if (reason === 'escape') await invoke('set_pet_interaction', { active: false })
+  if (reason === 'escape') await setInteraction(false)
   await invoke<void>('evade', { reason })
 }
 const control = (action: Action) => invoke<void>('life_control', { action })
@@ -38,12 +48,15 @@ function sameFields<T extends object>(a: T | null, b: T | null) {
 
 function sameMine(a: Mine, b: Mine) {
   return a.muted === b.muted && a.social === b.social && a.reduced === b.reduced && a.pauseUntil === b.pauseUntil &&
-    sameFields(a.prefs, b.prefs) && sameFields(a.ability, b.ability)
+    // Only the native player samples the wall policy on the next release.
+    // Keep the current placement subscription alive while it is edited.
+    sameFields({ ...a.prefs, sideImpact: b.prefs.sideImpact }, { ...b.prefs, sideImpact: b.prefs.sideImpact }) &&
+    sameFields(a.ability, b.ability)
 }
 
 // Subscribe before the first read. A delayed reply cannot restore a withdrawn
 // permission or a previous profile. Pausing schedules one wakeup, no polling.
-function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled: boolean, command: string,
+function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled: boolean, command: 'my_life' | 'desktop_life',
   key: string, same?: (a: T, b: T) => boolean) {
   const [snapshot, set] = useState<{ key: string; data: T; paused: boolean }>()
   const value = enabled && snapshot?.key === key ? snapshot.data : undefined
@@ -57,7 +70,7 @@ function useSnapshot<T extends { pauseUntil?: number; config?: Config }>(enabled
     const refresh = async () => {
       const order = ++version
       try {
-        const data = await invoke<T>(command)
+        const data = await invoke<T>(command === 'my_life' ? 'my_life' : 'desktop_life')
         if (!live || order !== version) return
         window.clearTimeout(timer)
         fail(false)
@@ -106,7 +119,7 @@ export function useLifeSettings(enabled: boolean, rosterRevision: number) {
 }
 
 interface Options {
-  settings?: Mine; pinSummary?: boolean
+  settings?: Mine; pinSummary?: boolean; wall?: WallWatch
   sleepTurn?: number; sleepBlocked?: boolean
   enabled: boolean; root: RefObject<HTMLElement | null>; visual: Visual
   busy: boolean; holdPerch?: boolean; flying?: boolean; hidden: boolean; compatible: boolean
@@ -151,7 +164,7 @@ export function useMyLife(visual: Visual, enabled: boolean) {
   return useSnapshot<Mine>(enabled, 'my_life', lifeKey(visual), sameMine).value
 }
 
-export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled, root, visual, busy, holdPerch, flying, hidden, compatible, original }: Options) {
+export function useLife({ settings, wall, pinSummary, sleepTurn, sleepBlocked, enabled, root, visual, busy, holdPerch, flying, hidden, compatible, original }: Options) {
   const { left, top, size } = original
   const key = lifeKey(visual)
   const [reply, set] = useState<Reply>()
@@ -162,6 +175,8 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
   const pending = useRef<Request | undefined>(undefined)
   const [tryingHang, previewHang] = useState(false)
   const [perchNote, note] = useState('')
+  const wallWatch = useRef(wall)
+  wallWatch.current = wall
   const flight = useRef(flying)
   flight.current = flying
   const blocked = useRef(busy)
@@ -225,7 +240,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
     if (value) { pending.current = undefined; previewHang(false); note('') }
   }
   const scene = active && reply.cue ? perform(reply.cue, reply.now, !!settings?.reduced ||
-    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) :
+    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches, reply.program) :
     active && reply.walking ? { action: 'moving' as const, message: '' } : undefined
   // Ignore a walk cue whose support was already retired. Its direction
   // alone cannot authorize a jump or resume the previous route.
@@ -316,6 +331,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
           (presence.current !== 'withdraw' || send)
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
           ...(quotaBody && { quotaBody }),
+          wall: wallWatch.current,
           night: !visible ? undefined : turn !== undefined ? { turn, enter: send }
             : !busy && !previous?.walking && !previous?.cue ? {} : undefined,
           ...command,
@@ -324,6 +340,8 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
           ...(precise.current && { precise: true }),
           anchor: point ? [left + point.x * size, top + point.y * size] : null,
           touch: touch.current, receipt: receipt ?? null,
+          programFrame: !busy && frame && !reduced && previous?.cue
+            ? [previous.cue.interaction, previous.cue.segment, previous.now] : undefined,
           firstFrame: !busy && frame ? takeFrame(previous?.cue) : undefined }
         invitation.current.send = false
         if (sample.night) presence.current = 'offered'
@@ -337,6 +355,10 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
         else if (result.quota === 'seat') result.baseline = (quotaBody[1]! - top + quotaBody[3]!) / size
         if (!preview || !placing.current) result.target = undefined
         if (!live) return
+        if (result.psychology && frame && !settings.muted && !busy) {
+          const { kind, eventId } = result.psychology
+          void stimulate(visual, kind, eventId)
+        }
         if (!result.support || result.cue || (result.ledge && !result.ledge.walk)) {
           pending.current = undefined
           previewHang(false)
@@ -344,6 +366,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
         } else if (command?.perchAction === 'hang' && !pending.current) previewHang(false)
         previous = result
         set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
+          old.wall?.requestId === result.wall?.requestId && old.wall?.near === result.wall?.near &&
           old.goodnight === result.goodnight && old.quota === result.quota && old.target === result.target && old.baseline === result.baseline &&
           sameFields(old.support ?? null, result.support ?? null) &&
           old.ledge?.walk === result.ledge?.walk && old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
@@ -375,12 +398,12 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
     pointer: cursor ? { x: cursor[0], y: cursor[1] } : null,
   }, evade } : undefined
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
-    ? { id: reply.cue.interaction, playing: !!scene } : undefined
+    ? { id: reply.cue.interaction, playing: !!scene, ...reply.watch } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, quota, goodnight, ledge, stride, precise, perch, support, choosePerch, placement,
+  return { scene, quota, goodnight, wall: reply?.wall, ledge, stride, precise, perch, support, choosePerch, placement,
     target: perch && busy && placing.current ? reply?.target : undefined,
     tryingHang: !!support && tryingHang, perchNote: support && perchNote,
     baseline: (support && !reply?.ledge) || ledge || quota === 'seat' ? reply?.baseline : undefined,
-    assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.now : undefined, reserved: !!(active && (reply.cue || reply.walking || goodnight)), head, attention, prefs, control,
+    assisting: !!(active && reply.cue?.relay), lost: active && reply.fall ? reply.drop : undefined, reserved: !!(active && (reply.cue || reply.walking || goodnight)), head, attention, prefs, control,
     watch, affection, paused: !!settings && !on, reduced: !!settings?.reduced, quiet: !!settings?.muted, gravity: !!(physical && prefs?.gravity && !prefs.fixed) }
 }

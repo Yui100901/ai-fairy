@@ -3,7 +3,8 @@ import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { demoAction, openDemo } from '../../tests/demoHelpers'
-import { fresh } from '../calendar/clock'
+import { fresh, type Diary } from '../calendar/clock'
+import * as calendarClient from '../calendar/client'
 import { reminderTargets, useDiary, useReminders } from '../calendar/runtime'
 import { standard, type Settings } from '../social/model'
 import { FloatingPet } from '../pet/FloatingPet'
@@ -17,9 +18,7 @@ import { defaultStudio, type Library, type Line, type Scene, type StudioApi } fr
 import { useLines } from './runtime'
 import { pageEnvironment, RuntimeEnvironment } from '../runtime/environment'
 import { useSingleScene } from '../runtime/presenter'
-import type { RuntimeRules } from '../runtime/rules'
 import type { SingleSequence } from '../runtime/single'
-import { linePicker } from './scenes'
 
 vi.mock('../pet/groupFrames', () => ({
   useGroupFrames: (_: unknown, frames: { action: string }[]) =>
@@ -29,10 +28,17 @@ vi.mock('../pet/groupFrames', () => ({
 class Channel {
   static all = new Set<Channel>()
   static sent: unknown[] = []
+  static paint = true
   onmessage?: (event: MessageEvent) => void
   constructor(readonly name: string) { Channel.all.add(this) }
   postMessage(data: unknown) {
     if (this.name.startsWith('ai-fairy:lines:')) Channel.sent.push(data)
+    const cue=data as {type?:string;confirm?:boolean;round?:number;action?:string}
+    if (cue?.type==='show' && cue.confirm && Channel.paint) {
+      queueMicrotask(()=>this.onmessage?.(new MessageEvent('message',{data:{
+        type:'painted',round:cue.round,action:cue.action,
+      }})))
+    }
     for (const other of Channel.all) {
       if (other !== this && other.name === this.name) other.onmessage?.(new MessageEvent('message', { data }))
     }
@@ -46,11 +52,12 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
-  localStorage.removeItem('ai-fairy:calendar:v1:background')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
   Channel.sent = []
+  Channel.paint=true
+  subscriptions.clear()
   expect(Channel.all.size).toEqual(0)
 })
 
@@ -85,10 +92,35 @@ const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(
 function calendar(open = true) {
   const { options, pet, line, loadBook } = fixture()
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
-  const reminder = { ...fresh(pet.id, Date.now() - 55_000), id: 'now', kind: 'delay', minutes: 1,
+  const reminder = { ...fresh(pet.id, Date.now() - 55_000), id: 'now', kind: 'delay' as const, minutes: 1,
     action: 'builtin/core:happy', message: '喝水啦' }
   const later = { ...reminder, id: 'later', minutes: 20 }
-  localStorage.setItem('ai-fairy:calendar:v1:background', JSON.stringify({ plans: [reminder, later] }))
+  let book: Diary = { plans: [reminder, later], revision: 1 }
+  let changed: (revision: number) => void = () => {}
+  vi.spyOn(calendarClient, 'nativeCalendar').mockReturnValue(true)
+  vi.spyOn(calendarClient, 'openDiary').mockImplementation(async () => book)
+  vi.spyOn(calendarClient, 'onChange').mockImplementation(async callback => {
+    changed = callback
+    return () => {}
+  })
+  vi.spyOn(calendarClient, 'editDiary').mockImplementation(async () =>
+    book = { plans: [later], revision: book.revision + 1 })
+  let offer: (event: calendarClient.Offer) => void = () => {}
+  vi.spyOn(calendarClient, 'watch').mockImplementation(present => {
+    offer = present
+    return () => { offer = () => {} }
+  })
+  async function deliver() {
+    await advance()
+    await act(async () => offer({ id: 'now', ticket: 7, actors: [pet.revision], revision: book.revision }))
+    await advance()
+  }
+  vi.spyOn(calendarClient, 'claim').mockImplementation(async (_, accepted) => {
+    if (!accepted || book.revision !== 1) return false
+    book = { revision: 2, plans: [{ ...reminder, through: 'fixture', delivered: true }, later] }
+    changed(book.revision)
+    return true
+  })
   const view = renderHook(state => {
     const diary = useDiary('background')
     const speech = useSpeech(true, options.tts, options.pets)
@@ -108,12 +140,12 @@ function calendar(open = true) {
     const message = data as { type: string; action: string }
     return message.type === 'show' ? [message.action] : []
   })
-  return { view, pet, hide, line, loadBook, actions }
+  return { view, pet, hide, line, loadBook, actions, deliver }
 }
 
 it('delivers one due sequence to the desktop while hidden without random lines, voice or replay', async () => {
-  const { view, pet, hide, line, loadBook, actions } = calendar()
-  await advance(5000)
+  const { view, pet, hide, line, loadBook, actions, deliver } = calendar()
+  await deliver()
   expect([...Channel.all].map(c => c.name)).toEqual(['ai-fairy:lines:v1:' + pet.id + '/' + pet.revision])
   expect(actions()).toEqual(['core:happy'])
   const claimed = view.result.current.diary.book!.plans[0]!.through
@@ -132,9 +164,9 @@ it('delivers one due sequence to the desktop while hidden without random lines, 
 })
 
 it('finishes a foreground reminder on the desktop when the house is hidden between beats', async () => {
-  const { hide, actions } = calendar()
+  const { hide, actions, deliver } = calendar()
   hide(false)
-  await advance(5000)
+  await deliver()
   expect(actions()).toEqual(['core:happy'])
   hide(true)
   await advance(1250)
@@ -142,22 +174,22 @@ it('finishes a foreground reminder on the desktop when the house is hidden betwe
 })
 
 it('keeps closed actors off the bus and unclaimed until they appear', async () => {
-  const { view, actions } = calendar(false)
+  const { view, actions, deliver } = calendar(false)
   await advance(10_000)
   expect(Channel.all.size).toBe(0)
   expect(view.result.current.diary.book!.plans[0]!.through).toBeUndefined()
   view.rerender('open')
-  await advance(5000)
+  await deliver()
   expect(actions()).toEqual(['core:happy'])
 })
 
 it.each(['recalled', 'quiet', 'busy', 'paused', 'revoked'])('interrupts a hidden reminder when %s', async reason => {
-  const { view, actions } = calendar()
-  await advance(5000)
+  const { view, actions, deliver } = calendar()
+  await deliver()
   expect(actions()).toEqual(['core:happy'])
   if (reason === 'revoked') {
     const diary = view.result.current.diary
-    act(() => { diary.save({ ...diary.book!, plans: diary.book!.plans.slice(1) }) })
+    await act(async () => { await diary.save('now') })
   } else view.rerender(reason)
   expect(Channel.sent).toContainEqual({ type: 'clear' })
   view.rerender('open')
@@ -169,139 +201,106 @@ const tea: SingleSequence = {
   sourceId: 'tea', actionId: 'tea:pause', substitute: false, duration: 2200,
   beats: [{ at: 0, action: 'tea:pick' }, { at: 1000, action: 'tea:sip' }],
 }
-function scheduleTea(scene: Scene, resolve: RuntimeRules['resolve']): RuntimeRules {
-  return { revision: 1, candidates: [{
-    sourceId: 'tea', actionId: 'tea:pause', ruleId: 'tea:break', enabled: true, allowFallback: false,
-    order: 0, weight: 1, priority: 10, event: 'pet.' + scene, cooldownMs: 90000,
-    afterMs: scene === 'idle' ? 90000 : 0, petId: 'codex', appearanceId: 'codex',
-  }], resolve }
+import type { IdleRecipe } from '../runtime/scenePlan'
+import type { Plan, stimulate } from '../psychology/bridge'
+
+const subscriptions = vi.hoisted(()=>new Map<string,IdleRecipe>())
+vi.mock('../psychology/useMind',()=>({
+  useHouseMinds:()=>({loading:false,recipes:subscriptions}),
+  useWindowMind:()=>({status:'detached'}),useActivity:()=>{},
+}))
+
+// These fixtures are fixed host responses. Native scene tests exercise the
+// clock, weighted tiers, cooldowns, substitution and actor allocation.
+function nativeScene(idleMs=10_000){
+  const receipt=vi.fn<NonNullable<IdleRecipe['receipt']>>(async()=>true)
+  const report=vi.fn<typeof stimulate>(async(_pet,kind,id,detail)=>{
+    if (!detail?.scene || kind==='pet.interaction') return
+    const scene=detail.scene as Scene
+    const action={summon:'happy',head:'talking',play:'playing',land:'happy',idle:'idle'}[scene]
+    return proposal(id,scene,{member:detail.member,action})
+  })
+  const mind:IdleRecipe={revision:1,catalogRevision:1,idleMs,report,receipt}
+  subscriptions.set('codex',mind)
+  return {mind,report,receipt}
+}
+function proposal(id:string,scene:Scene,single:Plan['single']={}):Plan{
+  return {kind:`pet.${scene}`,decisionId:id,revision:1,catalogRevision:1,version:1,reason:'selected',
+    single:{action:'happy',line:phrase(scene,{voice:'tts'}),libraryId:library.id,...single}}
 }
 
-it('runs a 90 second library idle without a book and respects inherited zero and false', async () => {
-  const { pet, line } = fixture()
-  const resolve = vi.fn(async () => tea)
-  const rules = scheduleTea('idle', resolve)
-  const setup = renderHook(({ idleSeconds, enabled }) => useSingleScene({
-    speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
-  }, { pet, open: true, blocked: false, rules, preset: { idleSeconds, events: { idle: { enabled } } } }),
-  { initialProps: { idleSeconds: 0, enabled: true } })
-  await advance(95_000)
-  setup.rerender({ idleSeconds: 10, enabled: false })
-  await advance(95_000)
-  setup.rerender({ idleSeconds: 10, enabled: true })
+it('does not start a fallback scene while the original is loading or unavailable',async()=>{
+  const {setup,loadBook,line}=fixture()
+  const view=setup()
+  await advance(240_000)
+  expect(view.result.current.cues).toEqual({})
+  expect(loadBook).not.toHaveBeenCalled()
+  expect(line).not.toHaveBeenCalled()
+  expect(Channel.sent).toEqual([])
+})
+
+it('cancels an unresolved sentence atom on takeover and displays only the next native plan', async () => {
+  const { pet, line, options } = fixture()
+  const {mind,report,receipt}=nativeScene()
+  let complete!: (value: SingleSequence) => void
+  const resolve = vi.fn<() => Promise<SingleSequence>>()
+  resolve.mockImplementationOnce(() => new Promise(done => { complete = done }))
+  report.mockImplementation(async(_pet,kind,id)=>kind==='pet.head' ? proposal(id,'head',{action:'tea/tea:pick'}):undefined)
+  const setup = renderHook((blocked:boolean) => useSingleScene({
+    api: options.api, speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
+    lineAction: resolve,
+  }, { pet, mind, open: true, blocked, libraryId: library.id }), {initialProps:false})
+  await advance()
+  const head=()=>act(async()=>{setup.result.current.trigger('head')})
+  await head()
+  expect(resolve).toHaveBeenCalledOnce()
+  setup.rerender(true)
+  await act(async()=>complete(tea))
+  expect(receipt).toHaveBeenCalledWith(pet,expect.anything(),'cancelled')
+  expect(line).not.toHaveBeenCalled()
+  report.mockImplementation(async(_pet,kind,id)=>kind==='pet.head'?proposal(id,'head',{action:'done'}):undefined)
+  setup.rerender(false)
+  await head()
+  expect(setup.result.current.cue).toMatchObject({action:'done',message:'head 台词'})
+  expect(resolve).toHaveBeenCalledOnce()
+  expect(line).toHaveBeenCalledOnce()
+})
+
+it('accepts the same immutable sequence, line and voice once across its beats',async()=>{
+  const {mind,receipt,report}=nativeScene(90_000)
+  report.mockImplementation(async(_pet,kind,id)=>kind==='pet.idle' ? proposal(id,'idle',{action:'tea/tea:pick'}):undefined)
+  const {pet,line,options}=fixture()
+  const resolve=vi.fn(async()=>tea)
+  const view=renderHook(()=>useSingleScene({api:options.api,lineAction:resolve,
+    speech:{phase:'idle',line,stopLine:vi.fn()},voiceRevision:1,muted:false,busy:false},
+  {pet,mind,open:true,blocked:false,libraryId:library.id}))
   await advance(89_999)
   expect(resolve).not.toHaveBeenCalled()
   await advance(1)
-  expect(setup.result.current.cue).toMatchObject({ sourceId: 'tea', action: 'tea:pick', message: '' })
+  expect(view.result.current.cue).toMatchObject({sourceId:'tea',action:'tea:pick',message:'idle 台词'})
   await advance(1000)
-  expect(setup.result.current.cue?.action).toBe('tea:sip')
-  await advance(1200)
-  expect(setup.result.current.cue).toBeUndefined()
+  expect(view.result.current.cue?.action).toBe('tea:sip')
+  await advance(2500)
+  expect(view.result.current.cue).toBeUndefined()
   expect(resolve).toHaveBeenCalledOnce()
-  expect(line).not.toHaveBeenCalled()
-  setup.unmount()
-  expect(vi.getTimerCount()).toBe(0)
+  expect(line).toHaveBeenCalledOnce()
+  expect(receipt.mock.calls.map(row=>row[2])).toEqual(['playing','completed'])
 })
 
-it('cancels a late library rule without spending cooldown and plays one line across all beats', async () => {
-  const { pet, line, options } = fixture()
-  const resolve = vi.fn<RuntimeRules['resolve']>(async () => tea)
-  let finish!: (result: SingleSequence) => void
-  resolve.mockImplementationOnce(() => new Promise(done => { finish = done }))
-  const rules = scheduleTea('head', resolve)
-  const setup = renderHook((blocked: boolean) => useSingleScene({
-    api: options.api, speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
-  }, { pet, open: false, blocked, rules, libraryId: library.id }), { initialProps: false })
-  const head = () => act(async () => { setup.result.current.trigger('head') })
-  await head()
-  setup.rerender(true)
-  await act(async () => { finish(tea) })
+it('does not consume or voice a plan without an actual paint',async()=>{
+  const {report,receipt}=nativeScene()
+  Channel.paint=false
+  const {setup,line,loadBook}=fixture()
+  setup()
+  await advance(3600)
+  expect(report).toHaveBeenCalledOnce()
+  expect(receipt.mock.calls.map(row=>row[2])).toEqual(['cancelled'])
   expect(line).not.toHaveBeenCalled()
-  setup.rerender(false)
-  await head()
-  expect(setup.result.current.cue).toMatchObject({ action: 'tea:pick', message: 'head 台词' })
-  await advance(1500)
-  expect(setup.result.current.cue).toMatchObject({ action: 'tea:sip', message: 'head 台词' })
-  await advance(700)
-  expect(setup.result.current.cue?.action).toBe('core:idle')
-  expect(line).toHaveBeenCalledOnce()
-  await advance(1300)
-  expect(setup.result.current.cue).toBeUndefined()
-  await head()
-  expect(resolve).toHaveBeenCalledTimes(2)
-  expect(line).toHaveBeenCalledOnce()
-})
-
-it('sends a scripted dialogue to one free member without recursively drawing or voicing a line', async () => {
-  const { pet, line, options, loadBook } = fixture()
-  const resolve = vi.fn(async () => ({ ...tea, beats: [{ ...tea.beats[0]!, message: '烫，慢慢喝。' }] }))
-  const rules = scheduleTea('play', resolve)
-  const local = { ...pet, group: { copies: [1], mode: 'free' as const } }
-  const setup = renderHook(() => useSingleScene({
-    api: options.api, speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
-  }, { pet: local, open: true, blocked: false, rules, libraryId: library.id }))
-  const bus = new BroadcastChannel('ai-fairy:lines:v1:' + pet.id + '/' + pet.revision)
-  const gesture = { type: 'gesture', scene: 'play', member: 1, eventId: 'play-1' }
-  await act(async () => { bus.postMessage(gesture) })
-  await act(async () => { bus.postMessage({ ...gesture, member: 0 }) })
-  expect(resolve).toHaveBeenCalledOnce()
-  expect(setup.result.current.cue).toMatchObject({ sourceId: 'tea', message: '烫，慢慢喝。' })
-  expect(Channel.sent).toContainEqual(expect.objectContaining({ type: 'show', member: 1, action: 'tea:pick' }))
   expect(loadBook).not.toHaveBeenCalled()
-  expect(line).not.toHaveBeenCalled()
-  bus.close()
-})
-
-it('does not spend sentence cooldown on a cancelled atom and honours the explicit behaviour action first', async () => {
-  const { pet, line, options, loadBook } = fixture()
-  const single = { ...tea, beats: [tea.beats[0]!] }
-  const resolve = vi.fn<() => Promise<SingleSequence>>(async () => single)
-  let complete!: (value: SingleSequence) => void
-  resolve.mockImplementationOnce(() => new Promise(done => { complete = done }))
-  loadBook.mockResolvedValue({ ...library, lines: [phrase('head', { cooldown: 60, action: 'tea/tea:pick' })] })
-  const setup = renderHook(({ blocked, explicit }) => useSingleScene({
-    api: options.api, speech: { phase: 'idle', line, stopLine: vi.fn() }, voiceRevision: 1, muted: false, busy: false,
-    lineAction: resolve,
-  }, { pet, open: false, blocked, libraryId: library.id,
-    preset: explicit ? { events: { head: { action: 'done' } } } : undefined }),
-  { initialProps: { blocked: false, explicit: false } })
-  const head = () => act(async () => { setup.result.current.trigger('head') })
-  await head()
-  expect(resolve).toHaveBeenCalledOnce()
-  setup.rerender({ blocked: true, explicit: false })
-  await act(async () => complete(single))
-  expect(line).not.toHaveBeenCalled()
-  setup.rerender({ blocked: false, explicit: false })
-  await head()
-  expect(setup.result.current.cue).toMatchObject({ action: 'tea:pick', sourceId: 'tea', message: 'head 台词' })
-  expect(line).toHaveBeenCalledOnce()
-  await head()
-  expect(line).toHaveBeenCalledOnce()
-  await advance(60_000)
-  setup.rerender({ blocked: false, explicit: true })
-  await head()
-  expect(setup.result.current.cue).toEqual({ action: 'done', message: 'head 台词' })
-  expect(resolve).toHaveBeenCalledTimes(2)
-  expect(line).toHaveBeenCalledTimes(2)
-})
-
-it('weights only the highest eligible tier, skips repeats, and falls through during cooldown', () => {
-  const pick = linePicker()
-  const a = phrase('head', { id: 'a', cooldown: 3 })
-  const b = phrase('head', { id: 'b', weight: 3, cooldown: 1 })
-  const c = phrase('head', { id: 'c', priority: 5, weight: 100, cooldown: 2 })
-  const lines = [a, b, c, phrase('summon', { priority: 100 })]
-  expect(pick(lines, 'play', 0)).toBeUndefined()
-  expect(pick(lines, 'head', 0, () => 0.25)).toBe(b)
-  expect(pick(lines, 'head', 100, () => 0.8)).toBe(a)
-  expect(pick(lines, 'head', 200)).toBe(c)
-  expect(pick(lines, 'head', 300)).toBeUndefined()
-  expect(pick(lines, 'head', 1000)).toBe(b)
-  expect(pick(lines, 'head', 3100, () => 0.95)).toBe(a)
-  expect(linePicker()(lines, 'head', 3100, () => 0.24)).toBe(a)
 })
 
 it('fires once on a real opening, never on strict remounts, renames, unmuting or a profile refresh', async () => {
+  nativeScene()
   const { setup, options, loadBook, line, pet } = fixture()
   const { rerender, result, unmount } = setup({ ...options, busy: true })
   await advance()
@@ -309,7 +308,7 @@ it('fires once on a real opening, never on strict remounts, renames, unmuting or
   rerender(options)
   await advance()
   expect(line).toHaveBeenCalledOnce()
-  expect(loadBook).toHaveBeenCalledExactlyOnceWith(library.id)
+  expect(loadBook).not.toHaveBeenCalled()
   expect(result.current.cues.codex).toEqual({ action: 'happy', message: 'summon 台词' })
   rerender({ ...options, pets: [{ ...pet, name: '新名字', revision: 9 }] })
   rerender({ ...options, muted: true })
@@ -325,30 +324,12 @@ it('fires once on a real opening, never on strict remounts, renames, unmuting or
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it('isolates the same book per slot, supports cabin touches without an open window and keeps explicit silence', async () => {
-  const { setup, options, pet, line, loadBook } = fixture()
-  const other = { ...options.pets[1]!, packId: 'pack-blue' }
-  const studio = { ...options.studio, defaults: { 'pack-blue': library.id } }
-  loadBook.mockResolvedValue({ ...library, lines: [phrase('head', { cooldown: 30 })] })
-  const { result, rerender } = setup({ ...options, open: [], studio, pets: [pet, other] })
-  const head = (id = pet.id) => act(async () => { result.current.trigger(id, 'head') })
-  await head()
-  await head(other.id)
-  expect(line).toHaveBeenCalledTimes(2)
-  await head()
-  expect(result.current.cues.codex).toBeUndefined()
-  expect(result.current.cues.antigravity?.message).toBe('head 台词')
-  rerender({ ...options, open: [], pets: [{ ...pet, dialogue: { ...pet.dialogue, libraryId: 'none' } }] })
-  await advance(60_000)
-  await head()
-  expect(line).toHaveBeenCalledTimes(2)
-})
-
 it.each(['close', 'outfit', 'book', 'mute', 'busy pet', 'hidden', 'timeout'] as const)(
   'drops late results on %s and does not leak an idle task', async reason => {
-    const { setup, options, pet, line, loadBook } = fixture()
-    let complete!: (data: Library) => void
-    loadBook.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    const { setup, options, pet, line } = fixture()
+    const {report,receipt}=nativeScene()
+    let complete!: (data: Plan) => void
+    report.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
     const { result, rerender, unmount } = setup()
     await advance()
     if (reason === 'close') rerender({ ...options, open: [] })
@@ -361,7 +342,8 @@ it.each(['close', 'outfit', 'book', 'mute', 'busy pet', 'hidden', 'timeout'] as 
       fireEvent(document, new Event('visibilitychange'))
     }
     if (reason === 'timeout') await advance(3001)
-    await act(async () => complete(library))
+    await act(async () => complete(proposal('stale','summon')))
+    expect(receipt.mock.calls.map(row=>row[2])).toEqual(['cancelled'])
     expect(result.current.cues.codex).toBeUndefined()
     expect(line).not.toHaveBeenCalled()
     unmount()
@@ -369,22 +351,8 @@ it.each(['close', 'outfit', 'book', 'mute', 'busy pet', 'hidden', 'timeout'] as 
   },
 )
 
-it('keeps built-in feedback on missing or damaged content and disables idle explicitly', async () => {
-  const { setup, options, pet, line, loadBook } = fixture()
-  loadBook.mockRejectedValueOnce('missing').mockResolvedValueOnce(null)
-  const { result, rerender } = setup()
-  await advance(20_000)
-  expect(line).not.toHaveBeenCalled()
-  await act(async () => { result.current.trigger('codex', 'head') })
-  expect(result.current.cues.codex).toBeUndefined()
-  rerender({ ...options, pets: [{ ...pet, dialogue: { ...pet.dialogue, idleSeconds: 0 } }] })
-  await advance(60_000)
-  expect(line).not.toHaveBeenCalled()
-  await act(async () => { result.current.trigger('codex', 'head') })
-  expect(result.current.cues.codex?.action).toEqual('talking')
-})
-
 it('uses the saved slot and a single system voice for both a cabin card and its live desktop copy', async () => {
+  nativeScene()
   const { options, pet, loadBook } = fixture()
   const speak = vi.fn()
   const cancel = vi.fn()
@@ -429,15 +397,16 @@ it('uses the saved slot and a single system voice for both a cabin card and its 
 
 it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions in a %s group to one speaker', async mode => {
   const { setup, options, pet, line } = fixture()
+  nativeScene()
   const group = { mode, copies: [1] }
-  // Keep random sibling play out of the mock's no-paint wake deadlines.
-  vi.spyOn(Math, 'random').mockReturnValue(.99)
+  // The house and floating window must agree on the shared original's members.
+  const grouped = { ...options, groups: { [pet.id]: group } }
   const host = {
     list: async () => [], show: vi.fn(), watch: vi.fn(), drag: vi.fn(async () => {}),
     profiles: { list: vi.fn(), update: vi.fn(), recover: vi.fn(),
       visual: async () => ({ ...pet, group }), watch: async () => () => {} },
   }
-  const { rerender } = setup()
+  const { rerender } = setup(grouped)
   await advance()
   render(<FloatingPet pet={pets[0]} host={host} />)
   await advance()
@@ -465,6 +434,7 @@ it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions i
   await advance(1500)
   await advance(10500)
   expect(text()).toBe('呼噜呼噜…')
+  expect(line.mock.calls.map(call => call[2].scene)).toEqual(['summon', 'head', 'play', 'land'])
   menu()
   fireEvent.click(screen.getByText('叫醒'))
   // This fixture has no painted canvas receipts. Let each wake phase
@@ -478,112 +448,18 @@ it.each(['free', 'sync'] as Group['mode'][])('links real floating interactions i
   expect(text()).toBe('idle 台词')
   expect(line.mock.calls.map(call => call[2].scene)).toEqual(['summon', 'head', 'play', 'land', 'idle'])
   expect(JSON.stringify(Channel.sent)).not.toMatch(/private-token|secret-account|lib-sample/)
-  rerender({ ...options, muted: true })
+  rerender({ ...grouped, muted: true })
   expect(text()).toBe('')
   fireEvent.click(member())
   await advance()
   expect(text()).toBe('再摸一下！')
 })
 
-it('keeps independent per-instance behavior, cooldowns and idle clocks with one shared preset', async () => {
-  const { setup, options, pet, line, loadBook } = fixture()
-  const preset = { idleSeconds: 20, events: {
-    summon: { enabled: false }, head: { action: 'happy', cooldown: 2 }, idle: { action: 'restored' },
-  } }
-  const base = { ...pet, packId: 'pack-blue' }
-  const first = { ...base, id: 'pet-' + '4'.repeat(32),
-    behavior: { idleSeconds: 10, events: { head: { action: 'low' } } } }
-  const second = { ...base, id: 'pet-' + '5'.repeat(32) }
-  const config = { ...options, presets: { 'pack-blue': preset }, pets: [first, second], open: [first.id, second.id] }
-  const { result, rerender } = setup(config)
-  const head = (id: string) => act(async () => { result.current.trigger(id, 'head') })
-  await advance()
-  expect(loadBook).not.toHaveBeenCalled()
-  await head(first.id)
-  await head(first.id)
-  await head(second.id)
-  expect(line).toHaveBeenCalledTimes(2)
-  expect(result.current.cues[first.id]?.action).toBe('low')
-  expect(result.current.cues[second.id]?.action).toBe('happy')
-  await advance(9999)
-  expect(line).toHaveBeenCalledTimes(2)
-  await advance(1)
-  expect(result.current.cues[first.id]?.action).toBe('restored')
-  expect(result.current.cues[second.id]).toBeUndefined()
-  await advance(10000)
-  expect(line).toHaveBeenCalledTimes(5)
-  expect(result.current.cues[second.id]?.action).toBe('restored')
-  rerender({ ...config, pets: [{ ...first, behavior: undefined }, second] })
-  await head(first.id)
-  expect(result.current.cues[first.id]?.action).toBe('happy')
-  expect(result.current.cues[second.id]?.action).toBe('restored')
-  await advance(10000)
-  expect(line).toHaveBeenCalledTimes(6)
-})
-
-it('supports silent action-only feedback on a static or built-in appearance with no services', async () => {
-  const { setup, options, pet, line, loadBook } = fixture()
-  const local = { ...pet, dialogue: { ...pet.dialogue, libraryId: 'none' },
-    behavior: { idleSeconds: 10, events: {
-      summon: { action: 'happy' }, head: { action: 'tired' }, idle: { action: 'thinking', cooldown: 20 },
-    } } }
-  const config = { ...options, api: undefined, pets: [local] }
-  const { result, rerender, unmount } = setup(config)
-  await advance()
-  expect(result.current.cues[pet.id]).toEqual({ message: '', action: 'happy' })
-  await act(async () => { result.current.trigger(pet.id, 'head') })
-  expect(result.current.cues[pet.id]).toEqual({ message: '', action: 'tired' })
-  await advance(10000)
-  expect(result.current.cues[pet.id]?.action).toBe('thinking')
-  await advance(10000)
-  expect(result.current.cues[pet.id]).toBeUndefined()
-  await advance(10000)
-  expect(result.current.cues[pet.id]?.action).toBe('thinking')
-  rerender({ ...config, pets: [{ ...local, behavior: { ...local.behavior, idleSeconds: 0 } }] })
-  await advance(60000)
-  expect(result.current.cues[pet.id]).toBeUndefined()
-  expect(loadBook).not.toHaveBeenCalled()
-  expect(line).not.toHaveBeenCalled()
-  unmount()
-  expect(vi.getTimerCount()).toBe(0)
-})
-
-it('cancels old timers on pack changes, suspension, deletion and hiding without catching up on resume', async () => {
-  const { setup, options, pet, line } = fixture()
-  const first = { ...pet, packId: 'pack-a' }
-  const second = { ...pet, packId: 'pack-b' }
-  const config = { ...options, pets: [first], presets: {
-    'pack-a': { idleSeconds: 10, events: { summon: { enabled: false } } },
-    'pack-b': { idleSeconds: 20, events: { summon: { enabled: false } } },
-  } }
-  const { rerender } = setup(config)
-  const next = { ...config, pets: [second] }
-  await advance(9999)
-  rerender(next)
-  await advance(19999)
-  rerender({ ...next, muted: true })
-  await advance(60000)
-  rerender(next)
-  await advance(19999)
-  expect(line).not.toHaveBeenCalled()
-  await advance(1)
-  expect(line).toHaveBeenCalledOnce()
-  rerender({ ...next, open: [] })
-  await advance(60000)
-  rerender(next)
-  await advance(1000)
-  rerender({ ...next, pets: [{ ...second, enabled: false }] })
-  await advance(60000)
-  rerender(next)
-  await advance(1000)
-  rerender({ ...next, pets: [] })
-  await advance(60000)
-  expect(line).toHaveBeenCalledOnce()
-  expect(Channel.all.size).toBe(0)
-})
-
 it('sends a single action and no line or voice to the floating view when all books are disabled', async () => {
   const { setup, options, pet, line, loadBook } = fixture()
+  const {report}=nativeScene(0)
+  report.mockImplementation(async(_pet,kind,id)=>kind==='pet.head'?
+    proposal(id,'head',{action:'restored',line:undefined,libraryId:undefined}):undefined)
   const local = { ...pet, dialogue: { ...pet.dialogue, libraryId: 'none' },
     behavior: { events: { head: { action: 'restored', cooldown: 5 }, play: { enabled: false } } } }
   setup({ ...options, pets: [local] })
@@ -610,45 +486,8 @@ it('sends a single action and no line or voice to the floating view when all boo
   expect(line).not.toHaveBeenCalled()
 })
 
-it('runs every scene with the same choices in the house and in a single-window host', async () => {
-  const { pet, options } = fixture()
-  const env = {
-    ...pageEnvironment, random: () => 0.9,
-    channel: () => undefined, visible: () => true,
-  }
-  const line = vi.fn()
-  const spoken = vi.fn()
-  const wrapper = ({ children }: { children: React.ReactNode }) =>
-    <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>
-  const house = renderHook(() => {
-    const speech = useSpeech(true, options.tts, [pet])
-    return useLines({ ...options, pets: [pet], speech: { ...speech, line } })
-  }, { wrapper })
-  const target = { pet, open: true, blocked: false, libraryId: library.id }
-  const single = renderHook(() => useSingleScene({
-    speech: { phase: 'idle', line: spoken, stopLine: vi.fn() },
-    voiceRevision: options.tts.revision, api: options.api, muted: false, busy: false,
-  }, target), { wrapper })
-  await advance()
-  for (const scene of ['summon', 'head', 'play', 'land', 'idle'] as const) {
-    if (scene === 'idle') await advance(10_000)
-    else if (scene !== 'summon') {
-      await act(async () => {
-        house.result.current.trigger(pet.id, scene)
-        single.result.current.trigger(scene)
-      })
-    }
-    expect(single.result.current.cue?.message).toBe(scene + ' 台词')
-    expect(single.result.current.cue).toEqual(house.result.current.cues[pet.id])
-  }
-  expect(spoken).toHaveBeenCalledTimes(5)
-  expect(spoken.mock.calls.map(c => c[2])).toEqual(line.mock.calls.map(c => c[2]))
-  house.unmount()
-  single.unmount()
-  expect(vi.getTimerCount()).toBe(0)
-})
-
 it('uses the floating owner visibility, deduplicates delivery and releases the local bridge', async () => {
+  const {mind}=nativeScene()
   const { pet, options, line } = fixture()
   let visible = true
   const listeners = new Set<() => void>()
@@ -663,7 +502,7 @@ it('uses the floating owner visibility, deduplicates delivery and releases the l
   const window = new BroadcastChannel('standalone-test')
   const setup = renderHook(() => useSingleScene({
     reminders: true, speech: { phase: 'idle', line, stopLine }, voiceRevision: 1, muted: false, busy: false, api,
-  }, { pet, open: true, blocked: false, libraryId: library.id }), {
+  }, { pet, mind, open: true, blocked: false, libraryId: library.id }), {
     wrapper: ({ children }) => <RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
   })
   await advance()
@@ -697,12 +536,17 @@ it('uses the floating owner visibility, deduplicates delivery and releases the l
 
 it('deduplicates phase updates across copies and lets a collision retire a late throw before audio', async () => {
   const { pet, line, loadBook } = fixture()
-  let release!: (book: Library) => void
-  loadBook.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  const {mind,report}=nativeScene()
+  let release!: (plan:Plan) => void
+  report.mockImplementation(async(_pet,kind,id,detail)=>{
+    if (kind!=='pet.interaction') return
+    if (detail?.stage==='release') return new Promise<Plan>(resolve=>{release=resolve})
+    return proposal(id,'land',{action:'idle',line:phrase('land',{text:detail?.stage==='collision'?'撞到了！':'醒啦。'})})
+  })
   const api = { loadBook, readAudio: vi.fn() }
   const stopLine = vi.fn()
   const bus = pageEnvironment.channel(pet.id, pet.revision)!
-  const target = { pet, open: true, blocked: false, libraryId: library.id }
+  const target = { pet, mind, open: true, blocked: false, libraryId: library.id }
   const view = renderHook(() => useSingleScene({
     api, speech: { phase: 'idle', line, stopLine }, muted: false, busy: false, voiceRevision: 0,
   }, target))
@@ -715,11 +559,7 @@ it('deduplicates phase updates across copies and lets a collision retire a late 
     bus.postMessage(detail('release', 'throw'))
     bus.postMessage(detail('collision', 'hit'))
     bus.postMessage(detail('collision', 'copy', 1))
-    release({ ...library, lines: [
-      phrase('play', { stage: 'release', voice: 'audio', text: '起飞！' }),
-      phrase('land', { stage: 'collision', voice: 'audio', text: '撞到了！', action: 'touched' }),
-      phrase('idle', { stage: 'sleep-call', text: '醒啦。' }),
-    ] })
+    release(proposal('old','play'))
   })
   expect(line).toHaveBeenCalledTimes(1)
   expect(view.result.current.cue).toMatchObject({ message: '撞到了！', action: 'idle' })
@@ -744,9 +584,15 @@ it('deduplicates phase updates across copies and lets a collision retire a late 
 })
 
 it('routes the same visible hotspot to independent libraries and ignores a stale revision', async () => {
-  const { pet, options, setup, loadBook, line } = fixture()
+  const { pet, options, setup, line } = fixture()
   const other = { ...pet, id: 'pet-two', dialogue: { ...pet.dialogue, libraryId: 'other' } }
-  loadBook.mockImplementation(async id => ({ id, name: id, lines: [phrase('head', { hotspot: 'ear', text: id })] }))
+  const {mind,report}=nativeScene()
+  subscriptions.set(other.id,mind)
+  report.mockImplementation(async(owner,kind,id)=>{
+    if (kind!=='pet.head') return
+    const libraryId=owner.id===pet.id?library.id:'other'
+    return proposal(id,'head',{libraryId,line:phrase('head',{hotspot:'ear',text:libraryId})})
+  })
   const view = setup({ ...options, pets: [pet, other], open: [pet.id, other.id] })
   const a = pageEnvironment.channel(pet.id, pet.revision)!
   const b = pageEnvironment.channel(other.id, other.revision)!

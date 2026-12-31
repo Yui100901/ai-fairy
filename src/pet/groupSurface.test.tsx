@@ -9,6 +9,7 @@ import { autoView } from '../appearance/model3d'
 import { pets } from '../preview/model'
 import { defaults, type Group, type Visual } from '../profiles/model'
 import { FloatingPet } from './FloatingPet'
+import { pageEnvironment, RuntimeEnvironment } from '../runtime/environment'
 
 const invoke = vi.hoisted(() => vi.fn())
 const openScene = vi.hoisted(() => vi.fn())
@@ -57,10 +58,18 @@ async function setup(mode: Group['mode'], copies = [1], packId: string | null = 
       watch: async (callback: () => void) => { changed = callback; return () => {} },
     },
   }
-  const ui = render(<FloatingPet pet={pets[0]} host={host} />)
+  const bus = {onmessage: (_: {data:object})=>{},postMessage:vi.fn(),close:vi.fn()}
+  const env={...pageEnvironment,channel:()=>bus as unknown as BroadcastChannel}
+  const ui = render(<RuntimeEnvironment.Provider value={env}><FloatingPet pet={pets[0]} host={host} /></RuntimeEnvironment.Provider>)
   await act(async () => {})
   return {
     host, ui,
+    // The window must wait for the native group decision, even after its
+    // old local timer would have fired. The first native draw is a ball.
+    showBall(member:number){
+      act(()=>bus.onmessage({data:{type:'show',round:8,member,confirm:true,action:'playing',
+        shortcut:'ball',message:'',expires:Date.now()+2700}}))
+    },
     async change(group: Group, patch?: Partial<Visual>) {
       visual = { ...visual, ...patch, group, revision: visual.revision + 1 }
       await act(async () => changed())
@@ -69,12 +78,13 @@ async function setup(mode: Group['mode'], copies = [1], packId: string | null = 
 }
 
 it('plays a shared action on the full group and opens only one chat for the selected copy', async () => {
-  vi.spyOn(Math, 'random').mockReturnValue(0)
-  const { host, ui } = await setup('sync', [1, 0.75])
+  const { host, ui, showBall } = await setup('sync', [1, 0.75])
   expect(screen.getAllByRole('main')).toHaveLength(1)
   expect(screen.getAllByRole('button')).toHaveLength(3)
   expect(member(2).style.width).toBe('123px')
   advance(5000)
+  expect(toyCount('ball')).toBe(0)
+  showBall(0)
   expect(toyCount('ball')).toBe(3)
   pick(1, '吃零食')
   expect(toyCount('ball')).toBe(0)
@@ -97,11 +107,12 @@ it('plays a shared action on the full group and opens only one chat for the sele
   expectTimers(0)
 })
 
-it('keeps a free member asleep while another plays randomly, and cancels only the selected action', async () => {
-  vi.spyOn(Math, 'random').mockReturnValue(0)
-  const { host } = await setup('free')
+it('keeps a free member asleep while another plays a native selection, and cancels only the selected action', async () => {
+  const { host,showBall } = await setup('free')
   pick(0, '打个盹')
   advance(5000)
+  expect(toyCount('ball')).toBe(0)
+  showBall(1)
   expect(member(0).querySelector('.fairy-toy')).toBeNull()
   expect(member(1).querySelector('.fairy-ball')).toBeTruthy()
   pick(1, '吃零食')
@@ -132,11 +143,11 @@ it('cleans up hidden, switched and cancelled groups and refits resized members',
   expect(toyCount('toy')).toBe(0)
   hidden.mockReturnValue(false)
   fireEvent(document, new Event('visibilitychange'))
-  expectTimers(1)
+  expectTimers(0) // visibility never arms a local random timer
   pick(1, '打个盹')
   await change({ mode: 'sync', copies: [1] })
   expect(screen.queryByText('呼噜呼噜…')).toBeNull()
-  expectTimers(1)
+  expectTimers(0)
   expect(host.resize).toHaveBeenCalledOnce()
   await change({ mode: 'sync', copies: [1.5] })
   expect(host.resize).toHaveBeenCalledTimes(2)

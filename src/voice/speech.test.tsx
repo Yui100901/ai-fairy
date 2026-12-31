@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { defaults, type Profile } from '../profiles/model'
 import { useWindowLines } from '../pet/lines'
 import { useSingleScene } from '../runtime/presenter'
+import type { NativeScene } from '../runtime/nativeScene'
 import type { Line } from '../studio/model'
 import { ChatPanel } from '../panels/chat/ChatPanel'
 import type { ChatApi } from '../panels/chat/api'
@@ -339,18 +340,28 @@ it.each(['silent', 'no audio', 'read failure', 'decode failure', 'no grant', 'le
       voice: reason === 'silent' || reason === 'legacy' ? 'silent' : reason === 'no grant' ? 'tts' : 'preferAudio',
       audio: reason === 'no audio' ? undefined : sentence.audio }
     const book = { loadBook: async () => ({ name: '星邮', id: libraryId, lines: [line] }), readAudio: original }
+    // A real interaction cue only reaches the player after a paint receipt.
+    // Feed an already selected line instead of choosing it in the renderer.
+    const receipt = vi.fn(async () => true)
+    const mind: NativeScene = { revision: 1, catalogRevision: 1, idleMs: 0,
+      plan: async (event) => {
+        if (event.name !== (reason === 'legacy' ? 'pet.land' : 'pet.interaction')) return
+        return { ticket: { single: { action: 'idle', member: 0, line, libraryId } }, receipt }
+      },
+    }
     const { result, rerender } = renderHook((paused: boolean) => {
       const speech = useSpeech(true, config, [pet], api)
       const host = useSingleScene({ api: book, speech, muted: false, busy: false, voiceRevision: 1 },
-        { pet, open: true, blocked: false, libraryId })
+        { pet, open: true, blocked: false, libraryId, mind })
       const surface = useWindowLines(pet, true, paused, undefined, paused)
       return { speech, host, surface }
     }, { initialProps: false })
     await act(async () => { result.current.surface.detail('collision', 1) })
     if (reason === 'legacy') {
       expect(result.current.surface.cue).toBeUndefined()
-      await act(async () => result.current.surface.gesture('land'))
+      await act(async () => result.current.surface.gesture('land', 0, true))
     }
+    expect(receipt.mock.calls).toEqual([['playing']])
     expect(result.current.host.cue?.message).toBe(line.text)
     expect(result.current.surface.cue?.message).toBe(line.text)
     expect(result.current.speech.phase).toBe('idle')
@@ -377,13 +388,15 @@ it('never sends an imported line to a network service without its current saved 
   const { result, rerender } = renderHook((pet: Profile) => useSpeech(true, config, [localPet, pet], api),
     { initialProps: remotePet })
   const authorized = { ...remotePet, grant }
-  const play = (item = sentence) => act(async () => { result.current.line(authorized, libraryId, item, load) })
+  const report = vi.fn()
+  const play = (item = sentence) => act(async () => { result.current.line(authorized, libraryId, item, load, Infinity, {mode:'follow',report}) })
   for (const saved of [undefined, { ...grant, revision: 0 }, { ...grant, libraryId: 'lib-other' },
     { ...grant, serviceId: 'other' }]) {
     rerender({ ...remotePet, grant: saved })
     await play({ ...sentence, voice: 'tts' })
     expect(result.current.phase).toBe('idle')
     await play()
+    expect(report).toHaveBeenLastCalledWith('voice-audio',expect.objectContaining({fallback:1,needsGrant:1,adjusted:0}))
     expect(result.current.phase).toBe('playing')
     act(() => result.current.stopLine())
   }
@@ -636,4 +649,80 @@ it('keeps a missing interaction sound local even with an existing remote reading
   rerender(pet)
   await act(async () => { result.current.line(pet, libraryId, { ...item, voice: 'tts' }, load) })
   expect(api.synthesize).toHaveBeenCalledOnce()
+})
+
+it('requires separate line expression consent and reports cancellation without a late replay', async () => {
+  const {api,contexts} = audio()
+  const report = vi.fn(), read = vi.fn(async()=>new ArrayBuffer(16))
+  const saved:Profile = {...remotePet,grant}
+  const {result,rerender} = renderHook((p:Profile)=>useSpeech(true,config,[p],api),{initialProps:saved})
+  const line = (speed=1.1) => act(async()=>result.current.line(saved,libraryId,{...sentence,voice:'tts'},
+    read,Infinity,{mode:'fixed',style:'bright',speed,report}))
+  await line()
+  expect(report).toHaveBeenCalledWith('voice-unconfirmed',expect.anything())
+  const approved = {...saved,grant:{...grant,expressive:true}}
+  rerender(approved)
+  await line(1.5)
+  expect(api.synthesize).not.toHaveBeenCalled()
+  let release!: (bytes:ArrayBuffer)=>void
+  api.synthesize.mockReturnValueOnce(new Promise(resolve=>{release=resolve}))
+  await line()
+  expect(api.synthesize).toHaveBeenCalledExactlyOnceWith({
+    requestId:expect.any(String),serviceId:'server',revision:3,petId:saved.id,generation:saved.generation,
+    line:{libraryId,id:'hello'},text:sentence.text,
+    params:{voice:'',language:'',volume:20,speed:1.1,pitch:1,emotion:'轻快',instructions:''},
+  })
+  expect(report).toHaveBeenCalledWith('voice-http',expect.objectContaining({adjusted:1,emotion:1,pitch:0}))
+  rerender(saved)
+  expect(api.cancel).toHaveBeenCalledOnce()
+  await act(async()=>release(new ArrayBuffer(16)))
+  expect(report).toHaveBeenLastCalledWith('voice-cancelled')
+  expect(contexts.every(x=>!x.source.start.mock.calls.length)).toBe(true)
+  expect(read).not.toHaveBeenCalled()
+  expect(JSON.stringify(report.mock.calls)).not.toMatch(/我来啦|voice.example|private-ref/)
+})
+
+it('never synthesizes muted or zero-volume expressions, and uses the original audio at most once', async () => {
+  const {api,speak} = audio()
+  const load = vi.fn(async()=>new ArrayBuffer(16))
+  const saved:Profile = {...remotePet,grant:{...grant,expressive:true}}
+  const {result,rerender} = renderHook((p:Profile)=>useSpeech(true,config,[p],api),{initialProps:saved})
+  const line = (mode:'off'|'relative') => act(async()=>result.current.line(saved,libraryId,
+    {...sentence,voice:'preferAudio'},load,Infinity,{mode,speed:1.1}))
+  await line('off')
+  rerender({...saved,tts:{...saved.tts,volume:0}})
+  await line('relative')
+  rerender({...saved,tts:{...saved.tts,disabled:true}})
+  await line('relative')
+  expect(load).not.toHaveBeenCalled()
+  rerender(saved)
+  await line('relative')
+  await line('relative')
+  expect(load).toHaveBeenCalledOnce()
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(speak).not.toHaveBeenCalled()
+})
+
+it('speaks one authorized local reminder without queueing, replays, or sending anything remotely', () => {
+  const { api, speak, cancel } = audio()
+  const { result, rerender } = renderHook((enabled: boolean) => useSpeech(enabled, config, pets, api), { initialProps: true })
+  const announce = (pet: Profile, expires = Date.now() + 2000) => {
+    act(() => { result.current.remind(pet, '额度不多啦', expires) })
+  }
+  announce(remotePet)
+  announce(localPet, Date.now())
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(speak).not.toHaveBeenCalled()
+  announce(localPet)
+  announce(localPet)
+  expect(speak).toHaveBeenCalledOnce()
+  expect(result.current.waiting).toBe(0)
+  rerender(false)
+  expect(cancel).toHaveBeenCalledOnce()
+  announce(localPet)
+  rerender(true)
+  const resume = result.current.interrupt()
+  announce(localPet)
+  resume()
+  expect(speak).toHaveBeenCalledOnce()
 })

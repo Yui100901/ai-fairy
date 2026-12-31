@@ -1384,6 +1384,7 @@ mod tests {
                 let launch = Launch {
                     velocity,
                     preset: Preset::Spring,
+                    side_impact: Default::default(),
                     silhouette: None,
                     quota: None,
                 };
@@ -1400,6 +1401,43 @@ mod tests {
                 let ordinary = simulate(&stage, actor, launch, None).unwrap();
                 assert!(ordinary.sample(1.)[0].1 > end.1);
             }
+        }
+    }
+
+    #[test]
+    fn descending_ledge_must_be_reached_no_later_than_the_side() {
+        use super::super::{
+            path::Stage,
+            toss::{simulate, Launch, Preset, SideImpact},
+        };
+        let work = rect(0., 0., 1200., 960.);
+        let stage = Stage {
+            work,
+            scale: 1.,
+            obstacles: vec![],
+            visit: None,
+        };
+        let actor = rect(1055., 50., 140., 180.);
+        let body = rect(1075., 60., 80., 90.);
+        for gap in [4., 5., 6.] {
+            let supports = Supports::new(&[window(1, 750., 150. + gap, 450.)], body, work);
+            let route = simulate(
+                &stage,
+                actor,
+                Launch {
+                    preset: Preset::Normal,
+                    velocity: [1000., 977.5],
+                    side_impact: SideImpact::Stop,
+                    silhouette: None,
+                    quota: None,
+                },
+                Some(&supports),
+            )
+            .unwrap();
+            let flight = route.flight.unwrap();
+            assert_eq!(flight.ms, 10);
+            assert_eq!(flight.landing.is_some(), gap <= 5.);
+            assert_eq!(flight.edge.is_some(), gap > 5.);
         }
     }
 
@@ -2041,6 +2079,7 @@ mod tests {
         let quiet = Launch {
             velocity: [0., 0.],
             preset: Preset::Spring,
+            side_impact: Default::default(),
             silhouette: None,
             quota: None,
         };

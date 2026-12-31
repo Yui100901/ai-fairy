@@ -1,0 +1,416 @@
+{
+  "acknowledge_psychology": {
+    "bounds": "起播票据 3 秒有效，语音仅允许 1 次来源与 1 次终止原因，9 项能力与降级标记",
+    "caller": "动作由发起窗口回执，语音仅主窗口",
+    "cancel": "取消、换装、到期释放，关闭或清空追踪即拒绝晚到语音",
+    "client": "src/psychology/bridge.ts",
+    "input": [
+      "actual",
+      "catalogRevision",
+      "decisionId",
+      "id",
+      "revision",
+      "stage",
+      "visualRevision",
+      "voice"
+    ],
+    "output": "是否接受执行回执或只读语音诊断"
+  },
+  "calendar_claim": {
+    "bounds": "一次签收，5 秒期限，重查计划和原件修订",
+    "caller": "小屋或独立精灵窗",
+    "cancel": "到期或旧票拒收，先持久化再展示",
+    "client": "src/calendar/client.ts",
+    "input": [
+      "ticket",
+      "accepted"
+    ],
+    "output": "原生确认本次展示可执行"
+  },
+  "calendar_edit": {
+    "bounds": "一次新增、修改、删除或清除摘要，信箱 32 条",
+    "caller": "小屋或独立设置窗",
+    "cancel": "拒绝过期修订，成功后旧票作废",
+    "client": "src/calendar/client.ts",
+    "input": [
+      "revision",
+      "change"
+    ],
+    "output": "宿主校验并持久化的新修订快照"
+  },
+  "calendar_open": {
+    "bounds": "至多 64 条、256 KiB，仅无文件时可导入旧库",
+    "caller": "小屋或独立版授权窗口",
+    "cancel": "未确认前保留旧库，失效视图丢弃回包",
+    "client": "src/calendar/client.ts",
+    "input": [
+      "legacy"
+    ],
+    "output": "日历只读快照和导入确认"
+  },
+  "calendar_unwatch": {
+    "bounds": "一条订阅号",
+    "caller": "原展示窗口",
+    "cancel": "忽略过时编号，停止唤醒",
+    "client": "src/calendar/client.ts",
+    "input": [
+      "watchId"
+    ],
+    "output": "无"
+  },
+  "calendar_vote": {
+    "bounds": "每名参与者一次，900 毫秒期限",
+    "caller": "本轮指定精灵窗口",
+    "cancel": "拒收、离线和迟到均不能提交",
+    "client": "src/calendar/receipt.ts",
+    "input": [
+      "ticket",
+      "accepted"
+    ],
+    "output": "就绪或拒收回执"
+  },
+  "calendar_watch": {
+    "bounds": "一个展示订阅，最多两名参与者",
+    "caller": "小屋或独立精灵窗",
+    "cancel": "换订阅、关闭、到期失效",
+    "client": "src/calendar/client.ts",
+    "input": [
+      "events"
+    ],
+    "output": "订阅号与版本化展示请求"
+  },
+  "cancel_psychology_simulation": {
+    "bounds": "单个任务编号",
+    "caller": "主窗口",
+    "cancel": "幂等撤销",
+    "client": "src/psychology/debugger/runTrial.ts",
+    "input": [
+      "jobId"
+    ],
+    "output": "取消指定试算"
+  },
+  "clear_psychology_traces": {
+    "bounds": "最多 100 条",
+    "caller": "主窗口",
+    "cancel": "一次完成",
+    "client": "src/psychology/bridge.ts",
+    "input": [
+      "id"
+    ],
+    "output": "清空指定原件的记录"
+  },
+  "discard_sentiment": {
+    "bounds": "每窗口一次性凭据",
+    "caller": "对话窗口",
+    "cancel": "撤权或有效期结束",
+    "client": "src/panels/chat/SentimentReview.tsx",
+    "input": [
+      "petId",
+      "token"
+    ],
+    "output": "销毁本轮摘要授权"
+  },
+  "export_psychology_recipe": {
+    "bounds": "单个公开配方 128 KiB",
+    "caller": "主窗口",
+    "cancel": "文件选择取消，无覆盖",
+    "client": "src/psychology/author/recipes.ts",
+    "input": [
+      "module"
+    ],
+    "output": "保存是否成功"
+  },
+  "metric_permissions": {
+    "bounds": "单个快照，至多一卷",
+    "caller": "小屋",
+    "cancel": "收起后丢弃回包",
+    "client": "src/metrics/client.ts",
+    "input": [],
+    "output": "授权项与修订号"
+  },
+  "metric_volumes": {
+    "bounds": "单个后台枚举，至多 128 卷",
+    "caller": "小屋",
+    "cancel": "1.5 秒超时，系统调用结束前保留许可",
+    "client": "src/metrics/client.ts",
+    "input": [],
+    "output": "不透明标识和系统槽位标签"
+  },
+  "open_psychology": {
+    "bounds": "同时最多 6 次索引初始化",
+    "caller": "主窗口或所属原件",
+    "cancel": "失效版本拒绝",
+    "client": "src/psychology/bridge.ts",
+    "input": [
+      "id",
+      "visualRevision"
+    ],
+    "output": "目录与配置修订、活动状态、空闲间隔"
+  },
+  "preview_action_rules": {
+    "bounds": "一份规则草稿",
+    "caller": "主窗口",
+    "cancel": "切换草稿丢弃",
+    "client": "src/studio/actions/ruleTrial.ts",
+    "input": [
+      "input",
+      "rules"
+    ],
+    "output": "候选顺序与排除原因"
+  },
+  "preview_psychology": {
+    "bounds": "256 KiB 单份只读",
+    "caller": "主窗口",
+    "cancel": "丢弃旧草稿结果",
+    "client": "src/psychology/preview.ts",
+    "input": [
+      "local",
+      "module",
+      "offsets",
+      "seed"
+    ],
+    "output": "草稿派生值、单位与来源"
+  },
+  "preview_sentiment": {
+    "bounds": "每只 45 秒一次性凭据",
+    "caller": "对话窗口",
+    "cancel": "撤权、过期或取消",
+    "client": "src/panels/chat/SentimentReview.tsx",
+    "input": [
+      "options",
+      "serviceRevision",
+      "target",
+      "text"
+    ],
+    "output": "授权范围内的只读摘要"
+  },
+  "preview_voice_expression": {
+    "bounds": "单个配方，最多 18 个数值",
+    "caller": "主窗口",
+    "cancel": "切换草稿丢弃",
+    "client": "src/psychology/author/VoicePreview.tsx",
+    "input": [
+      "fields",
+      "index",
+      "module"
+    ],
+    "output": "冻结的表达参数与强度"
+  },
+  "psychology_activity": {
+    "bounds": "单个活动枚举与修订",
+    "caller": "原件浮窗",
+    "cancel": "旧修订拒绝",
+    "client": "src/psychology/bridge.ts",
+    "input": [
+      "activity",
+      "revision",
+      "visualRevision"
+    ],
+    "output": "单调时钟的活动边沿"
+  },
+  "quota_attach": {
+    "bounds": "每窗口保留一个通道",
+    "caller": "当前注册精灵窗口",
+    "cancel": "窗口失效或通道替换后不再投递旧结果",
+    "client": "src/reminders/client.ts",
+    "input": [
+      "events"
+    ],
+    "output": "无内容邀约及本轮接受后的展示增量"
+  },
+  "quota_dispose": {
+    "bounds": "一次释放一份订阅",
+    "caller": "小屋",
+    "cancel": "忽略过期编号并停止后台查询",
+    "client": "src/reminders/client.ts",
+    "input": [
+      "key"
+    ],
+    "output": "无"
+  },
+  "quota_listen": {
+    "bounds": "共享一个宿主信箱，容量 64",
+    "caller": "小屋",
+    "cancel": "换订阅或释放后丢弃旧结果",
+    "client": "src/reminders/client.ts",
+    "input": [
+      "events",
+      "legacy"
+    ],
+    "output": "订阅编号及规则、读数与送达增量"
+  },
+  "quota_preferences": {
+    "bounds": "单条规则或查询请求，信箱 64 条",
+    "caller": "小屋",
+    "cancel": "拒绝旧订阅与过期修订",
+    "client": "src/reminders/client.ts",
+    "input": [
+      "key",
+      "revision",
+      "edit"
+    ],
+    "output": "单次编辑结果，规则通过订阅返回"
+  },
+  "quota_presence": {
+    "bounds": "一组窗口事实，最多 1024 个不可用原件",
+    "caller": "小屋",
+    "cancel": "旧订阅无效，宿主复核实际可用性",
+    "client": "src/reminders/client.ts",
+    "input": [
+      "key",
+      "busy",
+      "blocked",
+      "hidden"
+    ],
+    "output": "无"
+  },
+  "quota_response": {
+    "bounds": "一张待处理票，核对原始窗口",
+    "caller": "本轮小屋或指定精灵窗口",
+    "cancel": "拒收或超时尝试候补，重复与迟到无效",
+    "client": "src/reminders/client.ts",
+    "input": [
+      "ticket",
+      "accepted"
+    ],
+    "output": "无"
+  },
+  "read_psychology_state": {
+    "bounds": "每页最多 20 条，保留最近 100 条",
+    "caller": "主窗口",
+    "cancel": "按需查询，关闭后停止",
+    "client": "src/psychology/bridge.ts",
+    "input": [
+      "before",
+      "id"
+    ],
+    "output": "单只状态与一页只读诊断"
+  },
+  "read_quota": {
+    "bounds": "仅 DSH，核验该原件钱包授权，按适配器期限结束",
+    "caller": "小屋手动刷新",
+    "cancel": "撤权、绑定变化或请求超时丢弃",
+    "client": "src/adapters/quota.ts",
+    "input": [
+      "runtime",
+      "petId"
+    ],
+    "output": "只读钱包快照"
+  },
+  "rehearse_toss": {
+    "bounds": "并发 1 不排队，双路径各 400 步，单路径至多 120 点、24 阶段和 4 次侧碰",
+    "caller": "小屋",
+    "cancel": "结束后丢弃过期响应，关闭面板不写正式状态",
+    "client": "src/play/tossSimulation.ts",
+    "input": [
+      "request"
+    ],
+    "output": "带请求号的原生试抛轨迹、阶段和 32% 对照"
+  },
+  "report_psychology_fact": {
+    "bounds": "每只每分钟最多 512 个输入，32 个待处理表现",
+    "caller": "主窗口或所属原件",
+    "cancel": "过期、重复、无权限及旧修订拒绝",
+    "client": "src/psychology/bridge.ts",
+    "input": [
+      "catalogRevision",
+      "detail",
+      "eventId",
+      "id",
+      "kind",
+      "revision",
+      "visualRevision"
+    ],
+    "output": "最小计划或静默原因"
+  },
+  "reset_psychology_growth": {
+    "bounds": "一次一只、按作用域",
+    "caller": "主窗口",
+    "cancel": "双修订校验，原子提交",
+    "client": "src/psychology/repository.ts",
+    "input": [
+      "expectedRevision",
+      "growthRevision",
+      "id",
+      "scope"
+    ],
+    "output": "清理后的本只成长视图"
+  },
+  "set_metric_permissions": {
+    "bounds": "校验上次修订，单个写者，不排队",
+    "caller": "小屋",
+    "cancel": "受理后原子提交，旧修订重读",
+    "client": "src/metrics/client.ts",
+    "input": [
+      "permissions"
+    ],
+    "output": "写入后授权与新修订"
+  },
+  "set_pet_interaction": {
+    "bounds": "每窗一张票，宿主核验原件修订和抓取阶段",
+    "caller": "活动精灵窗口",
+    "cancel": "两秒超时，重抓或失去资格后拒绝旧票",
+    "client": "src/pet/interaction.ts",
+    "input": [
+      "active",
+      "choice",
+      "release"
+    ],
+    "output": "当前抓取可获一次性松手编号和速度分类"
+  },
+  "simulate_psychology": {
+    "bounds": "1–3 只、64 步或 100 次",
+    "caller": "主窗口",
+    "cancel": "任务编号取消，过期草稿丢弃",
+    "client": "src/psychology/debugger/runTrial.ts",
+    "input": [
+      "jobId",
+      "request"
+    ],
+    "output": "独立试算摘要与分页结果"
+  },
+  "solo_scene": {
+    "bounds": "仅当前独立精灵",
+    "caller": "独立版窗口",
+    "cancel": "过期或回执取消",
+    "client": "src/solo/scene.ts",
+    "input": [
+      "request"
+    ],
+    "output": "基础场景、票据及结果"
+  },
+  "toss_pet": {
+    "bounds": "只消费一次当前窗口的松手许可，最多一次真实落地",
+    "caller": "签发松手许可的同一窗口",
+    "cancel": "超时、重抓、撤权或窗口失效取消旧回执",
+    "client": "src/desktop.ts",
+    "input": [
+      "schema",
+      "revision",
+      "requestId",
+      "started"
+    ],
+    "output": "单轮初始计划、阶段增量和终态回执"
+  },
+  "unwatch_metrics": {
+    "bounds": "单个订阅编号",
+    "caller": "原订阅窗口",
+    "cancel": "重复取消无副作用，最后一位离开后停止",
+    "client": "src/metrics/client.ts",
+    "input": [
+      "watchId"
+    ],
+    "output": "无"
+  },
+  "watch_metrics": {
+    "bounds": "每次 1–6 项，每窗 64 订阅，总计 256。每来源单并发",
+    "caller": "小屋或已注册精灵，精灵仅能订阅获准网速",
+    "cancel": "取消订阅、撤权、换卷、窗口销毁或退出丢弃旧结果",
+    "client": "src/metrics/client.ts",
+    "input": [
+      "metrics",
+      "events"
+    ],
+    "output": "订阅编号及按需读数增量"
+  }
+}

@@ -285,6 +285,7 @@ impl Request {
             return Err("ttsTooLong".into());
         }
         let empty = Preferences::default();
+        let mut expressive = false;
         let (config, prefs) = if let Some(preview) = &self.preview {
             let change = preview.change.as_ref().ok_or("ttsUnconfirmed")?;
             if change.confirmed != Some(true) || change.service_id != self.service_id {
@@ -314,11 +315,14 @@ impl Request {
                 return Err(STALE.into());
             }
             if let Some(line) = &self.line {
-                if !pet.grant.as_ref().is_some_and(|g| {
-                    g.library_id == line.library_id && snapshot.config.grant_matches(pet, g)
-                }) {
-                    return Err("ttsUnconfirmed".into());
-                }
+                let grant = pet
+                    .grant
+                    .as_ref()
+                    .filter(|g| {
+                        g.library_id == line.library_id && snapshot.config.grant_matches(pet, g)
+                    })
+                    .ok_or("ttsUnconfirmed")?;
+                expressive = grant.expressive == Some(true);
             }
             (current, &pet.tts)
         };
@@ -326,7 +330,9 @@ impl Request {
         if service.kind == Kind::System
             || service.service_id != self.service_id
             || service.revision != self.revision
-            || params != self.params
+            || (self.line.is_some() && params.volume == Some(0.))
+            || (params != self.params
+                && !(expressive && config.allows_expression(service, prefs, &params, &self.params)))
         {
             return Err(STALE.into());
         }

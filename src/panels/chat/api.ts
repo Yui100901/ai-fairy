@@ -23,6 +23,7 @@ export interface ChatRequest extends ChatTarget {
   photo?: PhotoConfirm
   requestId: string
   replyActions?: string[]
+  sentiment?: { token:string; confirmed:true }
   previewId?: string
   omitMemory?: boolean
 }

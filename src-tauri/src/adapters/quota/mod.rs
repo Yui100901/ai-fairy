@@ -10,8 +10,7 @@ mod runtime;
 use super::{bridge::main_only, locations, Fault, Processes, Runtime};
 use crate::core::Profiles;
 pub(crate) use claude::run_if_requested as run_statusline_if_requested;
-use model::ReadError;
-pub(super) use model::Snapshot;
+pub(crate) use model::{ReadError, Snapshot};
 use percentage::percentage;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -23,14 +22,14 @@ use tokio::time::timeout;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct QuotaItem {
-    pub(super) id: String,
-    pub(super) group: String,
-    pub(super) window: String,
-    pub(super) unit: &'static str,
-    pub(super) currency: Option<String>,
-    pub(super) remaining: Option<f64>,
-    pub(super) reset_at: Option<u64>,
+pub(crate) struct QuotaItem {
+    pub(crate) id: String,
+    pub(crate) group: String,
+    pub(crate) window: String,
+    pub(crate) unit: &'static str,
+    pub(crate) currency: Option<String>,
+    pub(crate) remaining: Option<f64>,
+    pub(crate) reset_at: Option<u64>,
 }
 
 // Keep the wire value a single string for both chat notifications and reads.
@@ -66,7 +65,7 @@ impl<'de> Deserialize<'de> for QuotaAdapter {
 }
 
 impl QuotaAdapter {
-    const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Runtime(Runtime::Codex),
         Self::Runtime(Runtime::Antigravity),
         Self::Runtime(Runtime::Dsh),
@@ -114,7 +113,7 @@ impl QuotaAdapter {
         }
     }
 
-    async fn read(
+    pub(crate) async fn read(
         self,
         window: &WebviewWindow,
         processes: &Processes,
@@ -212,12 +211,14 @@ pub(crate) async fn read_quota(
     window: WebviewWindow,
     processes: State<'_, Processes>,
     runtime: QuotaAdapter,
-    watch_id: Option<u32>,
     pet_id: Option<String>,
 ) -> Result<Snapshot, ReadError> {
     main_only(window.label())?;
+    if runtime != QuotaAdapter::Runtime(Runtime::Dsh) || pet_id.is_none() {
+        return Err(Fault::Restricted.into());
+    }
     runtime
-        .read(&window, &processes, watch_id, pet_id.as_deref())
+        .read(&window, &processes, None, pet_id.as_deref())
         .await
 }
 

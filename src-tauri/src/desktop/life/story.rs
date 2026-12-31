@@ -1,6 +1,6 @@
 //! Published interactive plays. The workbench may select a key and cast, but
 //! only the original, registered actor window can acknowledge or answer.
-use super::{main_only, pet_id, random, unix, Event, Life, Profiles, MAIN};
+use super::{main_only, pet_id, random, unix, Book, Config, Event, Life, Profiles, MAIN};
 use crate::{core::PetId, desktop::Registry, packs::Packs};
 use ai_fairy::{
     actions::Segment,
@@ -27,6 +27,10 @@ struct Show {
     source: String,
     catalog: u64,
     cast: Vec<Actor>,
+    // Only the directions enabled when the desktop performance started
+    // may be credited. A rehearsal has no native ticket or capture.
+    directions: BTreeMap<String, u64>,
+    memory_grant: Option<u64>,
 }
 #[derive(Default)]
 struct Stage {
@@ -68,6 +72,32 @@ impl Stage {
     }
 }
 
+// Keep the same lock order as story_poll. A clear or pause must also
+// invalidate any pending or running story, including its *next* segment.
+pub(super) fn with_recall(
+    app: &AppHandle,
+    pair: Option<[&str; 2]>,
+    update: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let Some([a, b]) = pair else { return update() };
+    let shows = app.state::<Stories>();
+    let mut stage = shows.0.lock().unwrap();
+    update()?;
+    let involved =
+        |actors: &[Actor]| actors.iter().any(|m| m.id == a) && actors.iter().any(|m| m.id == b);
+    stage.pending.retain(|_, p| !involved(p.plan.roles()));
+    let cancel: Vec<_> = stage
+        .shows
+        .values()
+        .filter(|s| involved(&s.cast))
+        .map(|s| s.ticket)
+        .collect();
+    for ticket in cancel {
+        stage.stop(ticket);
+    }
+    Ok(())
+}
+
 const CHANGED: &str = "角色、窗口或动作库已变化，请重新选择";
 fn current(app: &AppHandle, actor: &Actor) -> bool {
     let Ok(id) = PetId::parse(&actor.id) else {
@@ -93,7 +123,15 @@ fn available(app: &AppHandle, cast: &[Actor], catalog: u64) -> bool {
     }
     let life = app.state::<Life>();
     let state = life.lock().unwrap();
-    state.config.pause_until <= unix() && cast.iter().all(|a| !state.config.prefs(&a.id).paused)
+    state.config.pause_until <= unix()
+        && cast.iter().all(|a| !state.config.prefs(&a.id).paused)
+        && !state.book.as_ref().is_some_and(|book| {
+            cast.iter().enumerate().any(|(i, a)| {
+                cast[i + 1..]
+                    .iter()
+                    .any(|b| book.get(&a.id, &b.id).is_some_and(|p| p.paused))
+            })
+        })
 }
 
 #[tauri::command]
@@ -224,6 +262,20 @@ pub(crate) async fn story_begin(window: WebviewWindow, token: u64) -> Result<(),
         .coordinator
         .start(plan, revision, false, Priority::Manual, now, &roster)
         .map_err(|_| CHANGED)?;
+    let (memory_grant, directions) = {
+        let life = app.state::<Life>();
+        let state = life.lock().unwrap();
+        let revisions = cast
+            .iter()
+            .filter_map(|m| {
+                Some((
+                    m.id.clone(),
+                    state.psychology.as_ref()?.active(&m.id)?.revision,
+                ))
+            })
+            .collect();
+        (state.config.memory_grant(), revisions)
+    };
     stage.shows.insert(
         ticket.session,
         Show {
@@ -231,6 +283,8 @@ pub(crate) async fn story_begin(window: WebviewWindow, token: u64) -> Result<(),
             source,
             catalog,
             cast: cast.clone(),
+            memory_grant,
+            directions,
         },
     );
     drop(stage);
@@ -267,28 +321,73 @@ pub(crate) struct Frame {
     segment: Option<Segment>,
 }
 
-fn settle(app: &AppHandle, ids: &[String], ticket: Ticket) {
+impl Show {
+    fn permitted(&self, config: &Config) -> bool {
+        self.memory_grant.is_some() && self.memory_grant == config.memory_grant()
+    }
+
+    fn affinity(&self, config: &Config, book: Option<&Book>, a: &str, b: &str) -> Option<u8> {
+        if !self.permitted(config) {
+            return None;
+        }
+        book?
+            .get(a, b)
+            .filter(|pair| !pair.paused)
+            .map(|pair| pair.score)
+    }
+
+    fn settle(
+        &self,
+        config: &Config,
+        book: Option<&mut Book>,
+        profiles: Option<&ai_fairy::psychology::Store>,
+        ids: &[String],
+        ticket: Ticket,
+    ) -> bool {
+        if !self.permitted(config) {
+            return false;
+        }
+        let Some(book) = book else { return false };
+        let Ok(clock) = book.clock() else {
+            return false;
+        };
+        let mut changed = false;
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[i + 1..] {
+                let policies = [a, b].map(|id| {
+                    let current = profiles?.active(id)?;
+                    (self.directions.get(id) == Some(&current.revision))
+                        .then(|| super::Policy::from_snapshot(current))
+                });
+                changed |= book
+                    .complete_with(
+                        clock,
+                        [a, b],
+                        ticket.session,
+                        ticket.round as u8,
+                        Event::Story,
+                        policies,
+                    )
+                    .unwrap_or(false);
+            }
+        }
+        changed
+    }
+}
+
+fn settle(app: &AppHandle, ids: &[String], ticket: Ticket, show: &Show) {
     let life = app.state::<Life>();
     let mut state = life.lock().unwrap();
-    if !state.config.memory {
-        return;
-    }
-    let Some(book) = state.book.as_mut() else {
-        return;
-    };
-    let Ok(clock) = book.clock() else { return };
-    let mut changed = false;
-    for (i, a) in ids.iter().enumerate() {
-        for b in &ids[i + 1..] {
-            changed |= book
-                .complete(
-                    clock,
-                    [a, b],
-                    ticket.session,
-                    ticket.round as u8,
-                    Event::Story,
-                )
-                .unwrap_or(false);
+    let super::State {
+        config,
+        book,
+        psychology,
+        ..
+    } = &mut *state;
+    let changed = show.settle(config, book.as_mut(), psychology.as_ref(), ids, ticket);
+    if changed {
+        for id in ids {
+            state.refresh_growth(id);
         }
     }
     drop(state);
@@ -362,20 +461,12 @@ pub(crate) async fn story_poll(
                     .ack_with_bonds(now, msg, &show.cast, |a, b| {
                         let life = app.state::<Life>();
                         let state = life.lock().ok()?;
-                        if !state.config.memory {
-                            return None;
-                        }
-                        state
-                            .book
-                            .as_ref()?
-                            .get(a, b)
-                            .filter(|p| !p.paused)
-                            .map(|p| p.score)
+                        show.affinity(&state.config, state.book.as_ref(), a, b)
                     });
                 match outcome {
                     Outcome::Finished(done) => {
                         if done.cooperative {
-                            settle(app, &done.ids, done.ticket);
+                            settle(app, &done.ids, done.ticket, &show);
                         }
                         let Some(next) = done.next else {
                             stage.shows.remove(&session);
@@ -427,4 +518,63 @@ pub(crate) async fn story_poll(
         elapsed: start.map(|s| now.saturating_sub(s)),
         segment,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn begin(config: &Config, session: u64) -> Show {
+        Show {
+            ticket: Ticket {
+                session,
+                segment: 0,
+                round: 1,
+            },
+            source: "test".into(),
+            catalog: 1,
+            cast: vec![],
+            directions: BTreeMap::new(),
+            memory_grant: config.memory_grant(),
+        }
+    }
+
+    fn edit(old: &Config, enabled: bool) -> Config {
+        // A save comes from a serialized form, which never carries a grant.
+        let value = serde_json::to_value(old).unwrap();
+        assert!(value.get("memoryEpoch").is_none());
+        let mut next: Config = serde_json::from_value(value).unwrap();
+        next.memory = enabled;
+        next.advance_from(old);
+        next
+    }
+
+    #[test]
+    fn old_performance_cannot_read_or_settle_across_a_memory_toggle() {
+        let mut book = Book::open(std::path::Path::new(":memory:")).unwrap();
+        let ids = ["a".to_owned(), "b".to_owned()];
+        let enabled = edit(&Config::default(), true);
+        let first = begin(&enabled, 1);
+        assert!(first.settle(&enabled, Some(&mut book), None, &ids, first.ticket));
+        let stale = begin(&enabled, 2);
+        assert_eq!(stale.affinity(&enabled, Some(&book), "a", "b"), Some(1));
+
+        let disabled = edit(&enabled, false);
+        let unapproved = begin(&disabled, 3);
+        let resumed = edit(&disabled, true);
+        for show in [&stale, &unapproved] {
+            for config in [&disabled, &resumed] {
+                assert_eq!(show.affinity(config, Some(&book), "a", "b"), None);
+                assert!(!show.settle(config, Some(&mut book), None, &ids, show.ticket));
+            }
+        }
+        assert_eq!(book.get("a", "b").unwrap().recent.len(), 1);
+
+        let fresh = begin(&resumed, 4);
+        let unrelated = edit(&resumed, true);
+        assert_eq!(fresh.affinity(&unrelated, Some(&book), "a", "b"), Some(1));
+        assert!(fresh.settle(&unrelated, Some(&mut book), None, &ids, fresh.ticket));
+        assert!(!fresh.settle(&unrelated, Some(&mut book), None, &ids, fresh.ticket));
+        assert_eq!(book.get("a", "b").unwrap().recent.len(), 2);
+    }
 }

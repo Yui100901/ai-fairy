@@ -1,5 +1,4 @@
 import { napStage, nextNap, waking, type Nap, type NapStage } from './nap'
-import { toys } from './shortcutCatalog'
 import { useCallback, useEffect, useState } from 'react'
 import { feedback, type Activity } from './Play'
 
@@ -77,38 +76,4 @@ export function useGroupActivity(count: number, free: boolean, interaction: stri
   const sleepEvent = nap && nap.stage !== 'return' && (nap.stage !== 'sleep-deep' || nap.painted)
     ? { stage: nap.stage, round: original.turn } : undefined
   return { plays, play, kind: latest.kind, latest, wake, painted, cancelNaps, sleepEvent }
-}
-
-// Hold independent deadlines, not one interval per copy. Only presentation
-// actions are eligible, and only the explicit menu can put a member to sleep.
-export function useRandomActivity(count: number, free: boolean, paused: boolean,
-  play: ReturnType<typeof useGroupActivity>['play']) {
-  useEffect(() => {
-    if (count === 1 || paused) return
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-    let timer: number | undefined
-    const restart = () => {
-      window.clearTimeout(timer)
-      if (motion?.matches || document.hidden) return
-      const next = () => Date.now() + 5000 + Math.floor(Math.random() * 8000)
-      const due = Array.from({ length: free ? count : 1 }, next)
-      const tick = () => {
-        if (document.hidden) return
-        const now = Date.now()
-        due.forEach((time, index) => {
-          if (time > now) return
-          play(toys[Math.floor(Math.random() * toys.length)]!, index, true)
-          due[index] = next()
-        })
-        timer = window.setTimeout(tick, Math.max(0, Math.min(...due) - Date.now()))
-      }
-      tick()
-    }
-    restart()
-    motion?.addEventListener('change', restart)
-    return () => {
-      window.clearTimeout(timer)
-      motion?.removeEventListener('change', restart)
-    }
-  }, [count, free, paused, play])
 }

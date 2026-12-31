@@ -1,10 +1,18 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { EdgeReply } from './dock'
+import type { WallHit } from '../social/physics'
 import type { Desktop } from '../desktop'
 import type { Action } from '../appearance/actions'
 import { interactionFor } from '../appearance/interactions'
 
 export type Vector = [number, number]
+export type ReleaseGrant = { schema: 1; requestId: number; revision: number; fast: boolean }
+type SideFinish = { status: 'entered'; requestId: number; edge: EdgeReply }
+  | { status: 'stopped'; right: boolean; reason?: string | null }
+  | { status: 'blocked' }
+export type TossFinish = SideFinish | { status: 'landed' | 'caught' | 'cancelled' }
 export type Flight = {
+  walls?: WallHit[]
   ms: number; impacts: number[]; spin: number; hard: boolean; glide: boolean
   progress?: { falling: boolean; hits: number; step: number; quota?: boolean }
 }
@@ -40,17 +48,14 @@ export function velocity(samples: Sample[], end: Sample): Vector | undefined {
   if (dt < .008) return
   const x = (end.screenX - start.screenX) / dt
   const y = (end.screenY - start.screenY) / dt
-  const speed = Math.hypot(x, y)
-  if (!Number.isFinite(speed)) return
-  if (speed < 650) return [0, 0]
-  const limit = Math.max(1, speed / 1800)
-  return [x / limit, y / limit]
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return
+  return [x, y]
 }
 
 // Keep pointer capture in the webview only on capable hosts. OS title-bar
 // dragging may swallow pointerup, so it never enters this path.
 export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: number,
-  done: (ok: boolean, confirmed: boolean, velocity?: Vector) => void, attempt?: () => void, precise?: () => void) {
+  done: (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => void, attempt?: () => void, precise?: () => void) {
   const samples: Sample[] = [first]
   const scale = window.devicePixelRatio
   let active = true
@@ -63,10 +68,11 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   const long = attempt && window.setTimeout(attempt, 1200)
   const limit = window.setTimeout(abort, 30_000)
   const listeners = new AbortController()
-  function unlock() {
+  async function unlock(speed?: Vector) {
     if (unlocked) return
     unlocked = true
-    return host.interaction?.(false)
+    if (speed && placed && host.releaseGrip) return host.releaseGrip(speed, revision)
+    await host.interaction?.(false)
   }
   function cancel() {
     if (!active) return
@@ -74,7 +80,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     window.clearTimeout(limit)
     window.clearTimeout(long)
     listeners.abort()
-    void unlock()?.catch(() => {})
+    void unlock().catch(() => {})
   }
   function abort() {
     if (!active) return
@@ -119,10 +125,10 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     listeners.abort()
     window.clearTimeout(long)
     const speed = forced || e.shiftKey || scale !== window.devicePixelRatio ? undefined : velocity(samples, e)
-    void pending.then(unlock).then(() => {
+    void pending.then(() => unlock(speed)).then(grant => {
       if (!active) return
       cancel()
-      done(placed, placed && !!speed, speed)
+      done(placed, placed && !!grant, grant)
     }).catch(abort)
   }
   const { signal } = listeners
@@ -146,6 +152,7 @@ type Landing = { phase: 'land-hard' | 'land-soft' | 'dizzy'; round: number }
 export function useFlight(identity: string) {
   const [frame, set] = useState<Frame>()
   const [landing, landed] = useState<Landing>()
+  const [notice, explain] = useState('')
   const token = useRef(0)
   const timers = useRef<number[]>([])
   const stop = useCallback(() => {
@@ -154,13 +161,15 @@ export function useFlight(identity: string) {
     timers.current = []
     set(undefined)
     landed(undefined)
+    explain('')
   }, [])
   useLayoutEffect(() => stop, [identity, stop])
-  function launch(toss: NonNullable<Desktop['toss']>, speed: Vector, revision: number, land: (hard: boolean) => void) {
+  function launch(toss: NonNullable<Desktop['toss']>, grant: ReleaseGrant, revision: number, land: (hard: boolean) => void,
+    settle?: (end: SideFinish) => void) {
     stop()
     const round = token.current
     let received: Flight | undefined
-    const drop = !speed.some(Boolean)
+    const drop = !grant.fast
     set({ action: 'dragging', message: drop ? '轻轻放下' : '起飞啦！', round })
     const waiting = window.setTimeout(stop, 5000)
     timers.current.push(waiting)
@@ -175,7 +184,7 @@ export function useFlight(identity: string) {
       }, interactionFor('collision')!.durationMs)
       timers.current.push(collision)
     }
-    void toss(speed, revision, flight => {
+    void toss(grant, revision, flight => {
       if (token.current !== round) return
       const next = flight.progress
       if (received && (!next || !received.progress || next.step <= received.progress.step)) return
@@ -183,11 +192,6 @@ export function useFlight(identity: string) {
         window.clearTimeout(waiting)
         // The paired receipt barrier follows the last physical frame.
         timers.current.push(window.setTimeout(stop, flight.ms + 1700))
-        // Legacy paired routes have a single native schedule. The duet
-        // controller owns their body while the two actors are engaged.
-        if (!next) for (const ms of flight.impacts) {
-          timers.current.push(window.setTimeout(() => impact(flight), ms))
-        }
       }
       const quota = next?.quota && !received?.progress?.quota
       const hits = received?.progress?.hits ?? 0
@@ -198,10 +202,23 @@ export function useFlight(identity: string) {
       if (quota) impact(flight, true)
       else if (next && next.hits > hits && !next.quota) impact(flight)
       else if (collision === undefined) set(air)
-    }).catch(() => false).then(valid => {
+    }).catch(() => undefined).then(result => {
       if (token.current !== round) return
       stop()
-      if (!valid || !received || document.hidden) return
+      if (!result || document.hidden) return
+      if (result.status !== 'landed') {
+        if (result.status === 'blocked' || (received && (result.status === 'entered' || result.status === 'stopped'))) {
+          settle?.(result)
+          const reason = result.status === 'blocked' ? '没有安全空位，已留在原处'
+            : result.status === 'stopped' && result.reason
+          if (reason) {
+            explain(reason)
+            timers.current.push(window.setTimeout(() => explain(''), 3000))
+          }
+        }
+        return
+      }
+      if (!received) return
       // One legacy event, even if a hard landing has a follow-up pose.
       land(received.hard)
       landed({ phase: received.hard ? 'land-hard' : 'land-soft', round })
@@ -213,5 +230,5 @@ export function useFlight(identity: string) {
       }
     })
   }
-  return { frame, landing, stop, launch }
+  return { frame, landing, notice, stop, launch }
 }

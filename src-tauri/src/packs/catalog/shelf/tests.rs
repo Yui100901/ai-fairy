@@ -74,6 +74,105 @@ fn demo(shelf: &Shelf, id: &str) -> Vec<String> {
         .collect()
 }
 #[test]
+fn builtin_appearance_indexes_only_declared_available_fallbacks_and_requires_consent() {
+    use ai_fairy::psychology::{
+        scene::{SceneIndex, Scenes},
+        state::{Host, MindEvent},
+    };
+    use serde_json::Value;
+    let dir = tempdir().unwrap();
+    let packs = Packs::new(dir.path().into());
+    let mut tea = single("tea", 1);
+    tea.dependencies.push(actions::Requirement {
+        source_id: "builtin".into(),
+        major: 1,
+        actions: vec!["core:tired".into()],
+    });
+    let atom = &mut tea.atoms[0];
+    atom.id = "tea:rest".into();
+    atom.fallback = Some("core:tired".into());
+    let mut preview = atom.clone();
+    preview.id = "tea:preview".into();
+    preview.entries = vec!["demo".into()];
+    let mut missing = atom.clone();
+    missing.id = "tea:missing".into();
+    missing.fallback = None;
+    let mut hidden = atom.clone();
+    hidden.id = "tea:hidden".into();
+    tea.hidden.push(hidden.id.clone());
+    tea.atoms.extend([preview, missing, hidden]);
+    submit(&mut packs.shelf().unwrap(), tea);
+
+    let (revision, _, targets) = packs
+        .scene_assets("codex", "classic", &Value::Null)
+        .unwrap();
+    let candidates = targets.as_array().unwrap();
+    assert!(candidates.iter().any(|t| t["sourceId"] == "builtin"
+        && t["actionId"] == "core:tired"
+        && t["actual"].is_null()));
+    let tea: Vec<_> = candidates
+        .iter()
+        .filter(|t| t["sourceId"] == "tea")
+        .collect();
+    assert_eq!(tea.len(), 1);
+    assert_eq!(tea[0]["actionId"], "tea:rest");
+    assert_eq!(
+        tea[0]["actual"],
+        json!({"sourceId":"tea","actionId":"core:tired"})
+    );
+
+    // Use the real index, including source/major checks, in the production selector.
+    let choose = |declared: bool, allowed: bool| {
+        let mut module = json!({"behavior":{"chance":1},
+            "intents":[{"id":"rest","on":"pet.idle","expression":"rest","weight":1}],
+            "expressions":[{"id":"rest","variants":[{"sourceId":"tea","actionId":"tea:rest","weight":1,"allowFallback":allowed}]}]});
+        if declared {
+            module["dependencies"] = json!([{"sourceId":"tea","major":1,"actions":["tea:rest"]}]);
+        }
+        let event = MindEvent::new("codex", "pet.idle", "idle", 90_000);
+        let options = json!({"targets":targets,"catalogRevision":revision});
+        Host::default()
+            .report(&event, &module, 1, 90_000, &options)
+            .unwrap()["decision"]
+            .take()
+    };
+    let plan = choose(true, true);
+    assert_eq!(plan["chosen"]["variant"]["actionId"], "tea:rest");
+    assert_eq!(plan["chosen"]["target"], tea[0]["actual"]);
+    for (decision, reason) in [
+        (choose(false, true), "undeclared-action"),
+        (choose(true, false), "fallback-denied"),
+    ] {
+        assert!(decision["chosen"].is_null());
+        assert_eq!(decision["excluded"][0]["reason"], reason);
+    }
+    // Old single-pet rules share the same capability index and retain their
+    // own explicit permission when the psychology module is disabled.
+    for allowed in [false, true] {
+        let mut scenes = Scenes::default();
+        let index = SceneIndex {
+            revision,
+            profile: json!({"seconds":90}),
+            targets: targets.clone(),
+            rules: json!([{"ruleId":"test:idle","sourceId":"tea","actionId":"tea:rest","event":"pet.idle",
+                "weight":1,"enabled":true,"allowFallback":allowed}]),
+            ..Default::default()
+        };
+        scenes.install(index, &Value::Null, 0);
+        let mut module = Value::Null;
+        let result = scenes.prepare("pet.idle", 90_000, &Value::Null, &mut module);
+        if !allowed {
+            assert!(result.is_err());
+            continue;
+        }
+        assert!(!result.unwrap());
+        let mut plan = json!({});
+        scenes.scene("pet.idle", 90_000, &Value::Null, &mut plan, || 0.);
+        assert_eq!(plan["chosen"]["target"], tea[0]["actual"]);
+    }
+}
+
+#[test]
 fn read_only_builtin_and_independent_entry_revisions() {
     let dir = tempdir().unwrap();
     let p = Packs::new(dir.path().into());

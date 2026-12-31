@@ -44,3 +44,34 @@
 @media (max-height: 520px) {
   .interaction-tabs button { padding-block: 7px; }
 }
+.pet-editor .interaction-panel > fieldset[hidden] { display: none; }
+.pet-editor .interaction-panel > :not([hidden]) + :not([hidden]) { margin-top: 12px; }
+.action-switch, .action-samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.action-switch { padding: 8px var(--inset); background: white; }
+.action-switch button, .action-guide button, .action-copy button {
+  color: var(--accent); font-size: 13px; background: var(--tint); padding: 7px 10px; border-radius: 9px;
+}
+.action-switch button:first-child { margin-right: auto; }
+.action-samples button[aria-pressed=true] { color: white; background: var(--accent); }
+.action-guide p { font-size: 13px; line-height: 1.6; color: #465f78; }
+.action-guide > * + * { margin-top: 8px; }
+.action-example { display: flex; gap: 10px; align-items: center; }
+.action-example p { flex: 1; min-width: 0; }
+.pet-editor .action-copy { padding-bottom: 0; }
+.action-copy ul { padding-left: 1.25rem; }
+.action-copy li { margin-block: 6px; line-height: 1.55; }
+.pet-editor .action-copy select { max-width: 65%; }
+@media (max-width: 570px) {
+  .interaction-tabs.action-tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .interaction-tabs.action-tabs button { white-space: normal; padding-block: 7px; }
+  .action-switch { gap: 3px; padding: 5px 6px; }
+  .action-switch button { font-size: 12px; padding: 6px 5px; }
+}
+@media (max-height: 490px) {
+  .interaction-settings { overflow-y: auto; }
+  .interaction-settings .interaction-panel { overflow-y: visible; flex-shrink: 0; }
+}
+.action-frequencies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(218px, 100%), 1fr)); gap: 12px; }
+.pet-editor .action-frequencies label { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin: 0; }
+.pet-editor .action-frequencies select { width: 100%; min-width: 0; }
+.action-frequencies small { display: block; margin-top: 5px; color: #52647b; line-height: 1.5; }

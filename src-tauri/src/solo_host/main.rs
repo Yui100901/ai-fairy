@@ -1,6 +1,10 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 // Separate binary and IPC allowlist. No house startup, profile discovery,
 // protocol handlers, authoring interfaces or login plugins run here.
+#[path = "../calendar/mod.rs"]
+mod calendar;
+#[path = "../calendar/solo.rs"]
+mod calendar_host;
 mod cleanup;
 #[path = "../desktop/edge.rs"]
 mod edge;
@@ -11,6 +15,7 @@ mod media;
 mod members;
 #[path = "../desktop/platform.rs"]
 mod platform;
+mod scene;
 mod session;
 #[cfg(all(windows, test))]
 mod smoke;
@@ -219,13 +224,21 @@ fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) 
         let shown = w.state::<Host>().session().shown;
         Some((view, shown))
     });
+    app.manage(scene::Player::new(&media, bundle.manifest.pet.idle_seconds));
     app.manage(media::Media::new(media));
     app.manage(platform::Platform::startup());
     app.manage(input::Masks::default());
     app.manage(members::Positions::default());
+    if let Ok(directory) = instance.private_dir() {
+        calendar::install(
+            app,
+            directory,
+            Some(format!("pet-{}", bundle.manifest.release)),
+        );
+    }
     app.manage(Host {
         manifest: bundle.manifest,
-        content,
+        content: content.into_renderer(),
         services,
         session: Mutex::new(Session::new(instance)),
         changes: tauri::async_runtime::Mutex::new(()),
@@ -288,6 +301,12 @@ fn embedded() -> Result<(Bundle, Scope)> {
 fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .invoke_handler(links::handler(services::handler(tauri::generate_handler![
+            calendar::calendar_open,
+            calendar::calendar_edit,
+            calendar::calendar_watch,
+            calendar::calendar_unwatch,
+            calendar::calendar_vote,
+            calendar::calendar_claim,
             cleanup::solo_request_cleanup,
             cleanup::solo_cleanup_review,
             cleanup::solo_finish_cleanup,
@@ -301,7 +320,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_hit_map,
             solo_members,
             solo_interaction,
-            media::solo_book,
+            scene::solo_scene,
             media::solo_audio,
             media::resolve_pack_action,
             media::read_pack_still,
@@ -420,6 +439,7 @@ fn main() {
                 });
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                calendar::shutdown(app);
                 cleanup::close(app);
                 links::close(app);
                 services::close(app, true);

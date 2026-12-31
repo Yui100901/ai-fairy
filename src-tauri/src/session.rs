@@ -1,11 +1,13 @@
 //! Request ownership is local. Never use the selected tab or the runtime alone
 //! to route a delta. Each turn owns one disposable connection and one lease.
+pub mod sentiment;
+pub mod work;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     future::Future,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{sync::oneshot, time::timeout};
 
@@ -187,8 +189,50 @@ struct Active {
     stop: oneshot::Sender<()>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ChatState {
+    Pending,
+    Replied,
+    Failed,
+    Cancelled,
+}
+
+// The input correlation ID is already in Slot::recent. Only the numeric
+// lease and phase sequence can leave the session registry for diagnostics.
+struct Phase {
+    state: ChatState,
+    at: Instant,
+    last: u8,
+}
+impl Phase {
+    fn set(&mut self, state: ChatState) {
+        self.state = state;
+        self.at = Instant::now();
+    }
+    fn claim(&mut self, kind: &str) -> Option<u8> {
+        let (next, age) = match (self.state, kind) {
+            (ChatState::Pending, "chat.thinking") => (1, Duration::from_secs(3)),
+            (ChatState::Replied, "chat.replied") | (ChatState::Failed, "chat.failed") => {
+                (2, Duration::from_secs(3))
+            }
+            // Actual playback is observed in the WebView. Only the current
+            // completed turn can produce one start and one stop edge.
+            (ChatState::Replied, "chat.speaking") => (3, IDLE),
+            (ChatState::Replied, "chat.ended") if self.last == 3 => (4, IDLE),
+            (ChatState::Cancelled, "chat.ended") => (4, Duration::from_secs(3)),
+            _ => return None,
+        };
+        if next <= self.last || self.at.elapsed() >= age {
+            return None;
+        }
+        self.last = next;
+        Some(next)
+    }
+}
+
 #[derive(Default)]
 struct Slot {
+    phase: Option<Phase>,
     active: Option<Active>,
     owner: Option<Target>,
     history: Vec<Exchange>,
@@ -209,12 +253,16 @@ fn remember<T>(queue: &mut VecDeque<T>, value: T) {
 impl Slot {
     fn revoke(&mut self) {
         if let Some(active) = self.active.take() {
+            if let Some(phase) = &mut self.phase {
+                phase.set(ChatState::Cancelled)
+            }
             let _ = active.stop.send(());
         }
     }
 
     fn clear(&mut self) {
         self.revoke();
+        self.phase = None;
         self.history.clear();
         self.owner = None;
     }
@@ -264,6 +312,9 @@ impl Turn<'_> {
             slot.history = std::mem::take(&mut self.history);
         }
         slot.active = None;
+        if let Some(phase) = &mut slot.phase {
+            phase.set(ChatState::Replied)
+        }
         Ok(())
     }
 }
@@ -278,6 +329,9 @@ impl Drop for Turn<'_> {
             // On failure retain only earlier completed turns. Never retry.
             slot.history = std::mem::take(&mut self.history);
             slot.active = None;
+            if let Some(phase) = &mut slot.phase {
+                phase.set(ChatState::Failed)
+            }
         }
     }
 }
@@ -317,6 +371,11 @@ impl Sessions {
         }
         slot.owner = Some(request.target.clone());
         slot.lease = slot.lease.wrapping_add(1);
+        slot.phase = Some(Phase {
+            state: ChatState::Pending,
+            at: Instant::now(),
+            last: 0,
+        });
         remember(&mut slot.recent, id.clone());
         let (stop, cancelled) = oneshot::channel();
         slot.active = Some(Active {
@@ -343,6 +402,19 @@ impl Sessions {
                     .as_ref()
                     .is_some_and(|id| slot.retired.contains(id))
             })
+    }
+
+    /// Consume one observed edge of the exact live or just-finished turn.
+    /// The adapter rechecks this target against the current profile binding.
+    pub fn claim_chat_phase(&self, id: &str, kind: &str, proof: &str) -> Option<(Target, String)> {
+        let mut registry = self.lock();
+        let slot = registry.get_mut(id)?;
+        if slot.recent.back()?.as_str() != proof {
+            return None;
+        }
+        let owner = slot.owner.clone()?;
+        let phase = slot.phase.as_mut()?.claim(kind)?;
+        Some((owner, format!("chat-{}-{phase}", slot.lease)))
     }
 
     pub fn busy(&self, id: &str) -> bool {

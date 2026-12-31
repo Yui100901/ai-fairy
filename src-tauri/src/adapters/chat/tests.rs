@@ -763,3 +763,43 @@ async fn photo_is_one_confirmed_user_part_and_never_rejoins_text_history() {
         json!({"role":"assistant","content":"你好"})
     );
 }
+
+#[tokio::test]
+async fn sentiment_is_a_single_extra_system_message_and_never_an_exchange() {
+    let (server, service) = local().await;
+    let sessions = Sessions::default();
+    for n in 1..=3 {
+        let direct = Direct::new(
+            service.clone(),
+            None,
+            Context {
+                omit_history: n == 2,
+                ..Context::default()
+            },
+        )
+        .with_sentiment((n == 2).then(|| "谨慎，有些紧张".to_owned()));
+        let run = sessions.run(
+            request("codex", n),
+            format!("问题{n}"),
+            direct,
+            |_| true,
+            |_| Ok(()),
+        );
+        let (result, (_, body)) = tokio::join!(run, reply(&server, 200, SSE, COMPLETE));
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            body.to_string().matches("有些紧张").count(),
+            usize::from(n == 2)
+        );
+        assert!(body.get("tools").is_none());
+        assert!(!body.to_string().contains("codex"));
+        if n == 2 {
+            assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+            assert_eq!(body["messages"][1]["role"], "system");
+            assert_eq!(body["messages"][2]["content"], "问题2");
+        }
+    }
+    assert!(timeout(Duration::from_millis(25), server.accept())
+        .await
+        .is_err());
+}

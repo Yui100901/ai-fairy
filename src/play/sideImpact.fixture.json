@@ -1,0 +1,7 @@
+[
+  {"preset":"normal", "speed":950, "height":340, "atMs":580, "incoming":950, "outgoing":-476.583333, "stopHeight":176, "landMs":1070, "landX":395},
+  {"preset":"spring", "speed":-1450, "height":520, "atMs":390, "incoming":-1450, "outgoing":896.583333, "stopHeight":575, "landMs":1880, "landX":529},
+  {"preset":"heavy", "speed":1600, "height":560, "atMs":360, "incoming":1600, "outgoing":-1045.333333, "stopHeight":468, "landMs":800, "landX":164},
+  {"preset":"glide", "speed":-950, "height":460, "atMs":580, "incoming":-923.5862, "outgoing":457.640145, "stopHeight":442, "landMs":1690, "landX":-292},
+  {"preset":"normal", "speed":700, "height":400, "atMs":850, "incoming":364, "outgoing":-132.835733, "stopHeight":29, "landMs":1080, "landX":521}
+]

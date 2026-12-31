@@ -40,7 +40,7 @@ const work: Work = { name: '小树', appearance: 'codex', id: 'first', packId: p
 async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelInfo) {
   let snapshot: Snapshot = { ...defaults(), studio: { ...defaultStudio(), works: saved ? [saved] : [] } }
   const config = defaultTts()
-  config.services.push({ ...initialService('openai'), serviceId: 'demo', enabled: true, revision: 7,
+  config.services.push({ ...initialService('openai'), serviceId: 'demo', enabled: true, revision: 7, speed: true,
     model: 'fake', defaults: { voice: 'mock' }, url: 'https://voice.example.test/v1' })
   config.global.serviceId = 'demo'
   snapshot.pets[0]!.tts = { serviceId: 'system' }
@@ -322,10 +322,10 @@ it('uses focusable controls to build tracks, flag overlaps and cycles, and try a
   activate('新建规则')
   set('触发事件', 'pet.head')
   set('附加条件', 'near')
-  expect(screen.getByText(/条件未满足/)).toBeTruthy()
+  expect(await screen.findByText(/请在桌面工作台试算规则/)).toBeTruthy()
   click('靠近')
   set('规则权重', '0')
-  expect(screen.getByText(/权重为零/)).toBeTruthy()
+  expect(await screen.findByText(/请在桌面工作台试算规则/)).toBeTruthy()
   await submit('检查并发布')
   expect(api.validate).toHaveBeenCalledOnce()
   expect(draft().library.rules[0]).toMatchObject({ event: 'pet.head', condition: 'near', weight: 0 })
@@ -416,11 +416,15 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   click('应用与导出')
   fireEvent.click(screen.getByLabelText(/同时应用台词与语音/))
   fireEvent.click(field('允许此精灵自动联网朗读该库'))
+  expect(screen.getByText(/核对服务版本 7/)).toBeTruthy()
+  expect(screen.getByText('夜色很美。',{selector:'li'})).toBeTruthy()
+  fireEvent.click(screen.getByLabelText(/同时允许心理表现调整/))
   set('目标精灵', 'codex')
   set('目标精灵', 'antigravity')
   fireEvent.click(screen.getByLabelText(/同时应用台词与语音/))
   expect(field('允许此精灵自动联网朗读该库').checked).toBe(false)
   fireEvent.click(field('允许此精灵自动联网朗读该库'))
+  expect((screen.getByLabelText(/同时允许心理表现调整/) as HTMLInputElement).checked).toBe(false)
   await submit('仅应用')
   expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 0,
     dialogue: true, grant: { serviceId: 'demo', revision: 7, libraryId: 'lib-0' } })

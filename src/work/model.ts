@@ -31,22 +31,31 @@ export interface WorkFeed extends WorkSnapshot {
   readonly generation: number
 }
 
-interface Signal { task: number; at: number; kind: Kind }
+interface Signal { task: number; at: number; kind: Kind; proof?: string }
 const fresh = 60_000
 const terminal = (k: Kind) => k === 'end' || k === 'done' || k === 'failed'
 const ties = { begin: 0, thinking: 1, busy: 2, testing: 3, compacting: 4, workspace: 5, assisting: 6, waiting: 7, end: 8, done: 9, failed: 10 }
 const rank = { waiting: 5, busy: 4, thinking: 3, failed: 2, done: 1 }
 
 function valid(value: unknown): value is Signal {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return false
+  if (!value || typeof value !== 'object' ||
+    Object.keys(value).some(k => !['task','at','kind','proof'].includes(k))) return false
   const raw = value as Signal
-  return Number.isInteger(raw.task) && raw.task >= 1 && raw.task <= 9999 &&
+  return (raw.proof===undefined || typeof raw.proof==='string' && /^work-[0-9]{1,20}-[0-9]{1,20}$/.test(raw.proof)) &&
+    Number.isInteger(raw.task) && raw.task >= 1 && raw.task <= 9999 &&
     Number.isSafeInteger(raw.at) && typeof raw.kind === 'string' && Object.hasOwn(ties, raw.kind)
+}
+
+function normalizedPhase(kind: Kind): Phase | undefined {
+  if (kind === 'end') return
+  if (kind === 'begin') return 'thinking'
+  return Object.hasOwn(rank,kind) ? kind as Phase : 'busy'
 }
 
 // One board per opt-in and binding generation. Keep terminal records after
 // their animation expires, so an older in-flight start cannot resurrect one.
 export class WorkBoard {
+  private edges: {stage:Phase; proof:string}[] = []
   private freshResults = new Set<Signal>()
   private tasks = new Map<number, Signal>()
   private updated?: number
@@ -57,6 +66,7 @@ export class WorkBoard {
     this.prune(now)
     this.freshResults.clear()
     let accepted = false
+    this.edges = []
     const events = batch.slice(0, 64).filter(valid)
     events.sort((a, b) => a.at - b.at || ties[a.kind] - ties[b.kind])
     for (const event of events) {
@@ -66,6 +76,10 @@ export class WorkBoard {
         if (event.at < last.at || (event.at === last.at && ties[event.kind] <= ties[last.kind])) continue
         if (terminal(last.kind) && event.at > last.at && event.kind !== 'begin') continue
       } else if (this.tasks.size >= 64) continue
+      // The visual board never infers a new psychological opportunity.
+      // Only native phase transitions carry a one-time proof.
+      const stage = normalizedPhase(event.kind)
+      if (event.proof && stage) this.edges.push({stage,proof:event.proof})
       this.tasks.set(event.task, event)
       this.updated = Math.max(this.updated ?? 0, event.at)
       if (last && last.at === event.at && (last.kind === 'done' || last.kind === 'failed')) this.results[last.kind]--
@@ -86,6 +100,12 @@ export class WorkBoard {
       }
     }
     return accepted
+  }
+
+  takePhases() {
+    const phases = this.edges
+    this.edges = []
+    return phases
   }
 
   // A waiting or busy task can mask an unrelated result. Never invite a
@@ -124,8 +144,7 @@ export class WorkBoard {
     for (const { kind, at } of this.tasks.values()) {
       const until = at + (terminal(kind) ? 4500 : fresh)
       if (kind === 'end' || until <= now) continue
-      const normalized = kind === 'begin' ? 'thinking' : kind
-      const next: Phase = Object.hasOwn(rank, normalized) ? normalized as Phase : 'busy'
+      const next = normalizedPhase(kind)!
       counts[next]++
       if (next === 'busy' && (at > newest || (at === newest && ties[kind] > ties[detail ?? 'busy']))) {
         newest = at

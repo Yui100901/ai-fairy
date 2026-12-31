@@ -308,6 +308,10 @@ pub async fn probe_runtime(
                 Login::SignedOut | Login::ApiKey | Login::Other
             ))
     {
+        watch::changed(
+            window.app_handle(),
+            watch::Hint::Login(runtime, report.account_ref.clone()),
+        );
         window
             .state::<session::Sessions>()
             .account_changed(runtime, report.account_ref.as_deref());

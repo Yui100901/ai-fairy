@@ -1,12 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Preferences } from '../social/model'
 
-type Phase = 'request' | 'sulk'
 interface Options {
   enabled: boolean
   available: boolean
   revision: string
-  watch?: { id: number; playing: boolean }
+  watch?: { id: number; playing: boolean; requestMs?:number; sulkMs?:number }
   temperament?: Preferences['temperament']
 }
 
@@ -17,55 +16,53 @@ const invitations = {
   brave: '下一位，我！',
 }
 
-// A short, per-opening response to a confirmed watch. The coordinator
-// still owns partner choice, reservations and settlement. No extra IPC.
-export function useAffection({ enabled, available, revision, watch, temperament }: Options) {
-  const [phase, set] = useState<Phase>()
-  const [soothed, answer] = useState(false)
+// The original social first-frame receipt carries the one native invitation.
+// Repeated samples contain no timing grant, so cannot reopen the request.
+export function useAffection({enabled,available,revision,watch,temperament}:Options) {
+  const [phase,set] = useState<{id:number;requestMs:number;sulkMs:number}>()
+  const [soothed,answer] = useState(false)
   const last = useRef<number>(undefined)
-  const quietUntil = useRef(0)
+  const generation = useRef(0)
   const id = watch?.playing ? watch.id : undefined
+  const requestMs=watch?.requestMs, sulkMs=watch?.sulkMs
 
-  useLayoutEffect(() => {
-    last.current = undefined
-    quietUntil.current = 0
+  useLayoutEffect(()=>{
+    last.current=undefined
     set(undefined)
     answer(false)
-  }, [revision])
+    return ()=>{generation.current++}
+  },[revision,enabled])
 
-  useLayoutEffect(() => {
+  useLayoutEffect(()=>{
     if (!enabled || !available) {
-      if (id !== undefined) last.current = id
-      if (!enabled) answer(false)
+      if (id!==undefined) last.current=id
       set(undefined)
       return
     }
     answer(false)
-    if (id === undefined || last.current === id) return
-    last.current = id
-    const now = performance.now()
-    if (now < quietUntil.current) return
-    quietUntil.current = now + 180_000
-    set('request')
-  }, [enabled, available, id])
+    if (id===undefined || last.current===id || !requestMs || !sulkMs) return
+    last.current=id
+    set({id,requestMs,sulkMs})
+  },[enabled,available,id,requestMs,sulkMs])
 
-  useLayoutEffect(() => {
+  useLayoutEffect(()=>{
     if (!phase) return
-    const timer = window.setTimeout(() => set(phase === 'request' ? 'sulk' : undefined),
-      phase === 'request' ? 2400 : 3600)
-    return () => window.clearTimeout(timer)
-  }, [phase])
+    const timer=window.setTimeout(()=>set(phase.requestMs ? {...phase,requestMs:0} : undefined),
+      phase.requestMs || phase.sulkMs)
+    return ()=>window.clearTimeout(timer)
+  },[phase])
 
-  const head = useCallback(() => {
-    if (!enabled) return
-    quietUntil.current = performance.now() + 300_000
-    answer(!!phase)
+  const head = useCallback((soothe:(id:number)=>Promise<boolean>)=>{
+    if (!enabled || !phase) return false
+    const token=++generation.current
     set(undefined)
-  }, [enabled, phase])
+    void soothe(phase.id).then(ok=>{if (token===generation.current) answer(ok)})
+    return true
+  },[enabled,phase])
 
-  const reaction = enabled && available && phase
-    ? phase === 'request' ? { action: 'listening' as const, message: invitations[temperament ?? 'calm'] }
-      : { action: 'tired' as const, message: '哼，先歇一会儿…' }
+  const reaction=enabled && available && phase
+    ? phase.requestMs ? { action:'listening' as const, message:invitations[temperament ?? 'calm'] }
+      : {action:'tired' as const,message:'哼，先歇一会儿…'}
     : undefined
-  return { head, reaction, soothed: enabled && soothed }
+  return { head, reaction, soothed:enabled && soothed }
 }

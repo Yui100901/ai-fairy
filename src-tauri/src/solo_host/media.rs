@@ -51,10 +51,6 @@ async fn read<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn solo_book(window: WebviewWindow, id: String) -> Read<Value> {
-    read(window, false, move |c| c.book(&id)).await
-}
-#[tauri::command]
 pub async fn solo_audio(window: WebviewWindow, token: String) -> Read<Response> {
     read(window, true, move |c| c.audio(&token).map(Response::new)).await
 }

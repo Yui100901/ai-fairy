@@ -1,0 +1,17 @@
+.fs-body.psy-studio { --accent:#236457; display:flex; flex-flow:column; gap:14px; min-width:0; text-align:left; }
+.psy-studio[hidden] {display:none}
+.psy-studio .mind-row,.psy-group,.psy-leaf {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+.psy-studio button,.psy-studio input,.psy-studio select {max-width:100%; min-width:0}
+.psy-studio .psy-group {align-items:flex-start; gap:10px; padding-block:6px}
+.psy-studio .psy-complex {width:100%; display:flex; align-items:flex-start; border-left:2px solid #bee3d8; padding:5px 0 5px 10px}
+.psy-complex>details,.psy-complex>.psy-list {flex:1; min-width:0}
+.psy-studio summary {cursor:pointer; color:var(--accent); padding:5px 0; font-weight:600}
+.psy-studio small,.psy-studio .psy-add {color:#567080}
+.psy-studio .psy-add {background:#f4f8fa}
+.psy-studio textarea {width:100%; min-height:300px; resize:vertical; font:13px/1.5 monospace}
+.psy-studio label {display:flex; flex-wrap:wrap; align-items:center; gap:5px; max-width:100%}
+.psy-studio .psy-leaf input[type=number]{width:106px}
+.psy-studio .psy-panel {background:#fff; border:1px solid #dce9ed; border-radius:12px; padding:12px; overflow-wrap:anywhere}
+.psy-studio button[aria-pressed=true],.psy-studio .psy-save {color:white; background:var(--accent)}
+.psy-studio [role=alert]{color:#9e442c}
+.psy-studio :focus-visible {outline:2px solid #3c9589; outline-offset:2px}

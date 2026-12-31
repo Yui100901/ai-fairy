@@ -24,8 +24,12 @@ export interface Plan {
   digest: boolean
   since: number
   through?: string
+  delivered?: boolean
+  nextAt?: number
+  waiting?: boolean
 }
 export interface Diary {
+  revision: number
   plans: Plan[]
   missed?: { id: string; at: number }
   cooldown?: number
@@ -46,24 +50,13 @@ export function valid(p: Plan, solo?: string) {
     typeof p.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time) &&
     integer(p.weekday, 0, 6) && integer(p.minutes, 1, 525600) && integer(p.window, 1, 120) &&
     integer(p.since, 0, 8e15) && (p.through === undefined || typeof p.through === 'string') &&
+    (p.delivered === undefined || typeof p.delivered === 'boolean') &&
     typeof p.message === 'string' && p.message.trim().length > 0 && p.message.length <= 160 &&
     (p.program === undefined || typeof p.program === 'boolean') &&
     (!p.program || (!solo && typeof p.action === 'string' && validReference(p.action))) &&
     typeof p.action === 'string' && (Object.hasOwn(actionNames, p.action) || (!solo && validReference(p.action))) &&
     typeof p.ornament === 'string' && p.ornament.length <= 32
 }
-export function decode(data: string | null, solo?: string): Diary {
-  if (data === null) return { plans: [] }
-  const book = JSON.parse(data) as Diary
-  if (!Array.isArray(book?.plans) || book.plans.length > 64 || !book.plans.every(p => valid(p, solo)) ||
-    new Set(book.plans.map(p => p.id)).size !== book.plans.length ||
-    (book.cooldown !== undefined && !integer(book.cooldown, 0, 8e15)) ||
-    (book.missed !== undefined && (!integer(book.missed?.at, 0, 8e15) || typeof book.missed.id !== 'string'))) throw Error('日历格式异常')
-  // Old calendars can safely lose a decoration without losing reminders.
-  book.plans = book.plans.map(p => ({ ...p, ornament: Object.hasOwn(ornaments, p.ornament) ? p.ornament : 'none' }))
-  return book
-}
-
 export function cards(settings: Settings | undefined, id: string) {
   if (!settings?.storage || !settings.config.memory) return []
   return settings.pairs.flatMap(pair => {
@@ -77,60 +70,4 @@ export function cards(settings: Settings | undefined, id: string) {
 }
 export function permitted(p: Plan, settings?: Settings) {
   return p.kind !== 'bond' || cards(settings, p.target).some(c => c.partner === p.partner && c.event === p.event)
-}
-function wall(date: string, time: string) {
-  const d = new Date(date + 'T12:00')
-  if (dateOf(d) !== date) return
-  // Date chooses the first offset in a fold. In a gap 02:30 may normalize
-  // to 03:30. Rewind to the first valid minute, e.g. 03:00 instead.
-  const minutes = Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
-  d.setHours(0, minutes, 0, 0)
-  while (d.getHours() * 60 + d.getMinutes() > minutes) {
-    const prev = new Date(d.getTime() - 60000)
-    if (dateOf(prev) !== date || prev.getHours() * 60 + prev.getMinutes() < minutes) break
-    d.setTime(prev.getTime())
-  }
-  return d.getTime()
-}
-export function occurrence(p: Plan, now: number, next: boolean, settings?: Settings) {
-  const accept = (at: number, stamp: string) => {
-    if (at < p.since || (at > now) !== next || (p.through && stamp <= p.through)) return
-    return { at, stamp, key: JSON.stringify([p.id, [p.target, p.partner].sort(), stamp]) }
-  }
-  if (p.kind === 'delay') {
-    const at = p.since + p.minutes * 60000
-    return accept(at, String(at))
-  }
-  const first = p.kind === 'bond' ? cards(settings, p.target).find(c => c.partner === p.partner && c.event === p.event)?.date : p.date
-  if (!first) return
-  const today = new Date(now)
-  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12)
-  const daily = p.kind === 'daily' || p.kind === 'weekly'
-  for (let i = 0; i <= 8; i++) {
-    const offset = next ? i : -i
-    const local = new Date(day.getFullYear(), day.getMonth(), day.getDate() + offset, 12)
-    if (p.kind === 'weekly' && local.getDay() !== p.weekday) continue
-    const date = daily ? dateOf(local) : p.kind === 'once' ? first : String(today.getFullYear() + offset) + first.slice(4)
-    if (p.kind === 'bond' && date <= first) continue
-    const at = wall(date, p.time)
-    const found = at === undefined ? undefined : accept(at, date + 'T' + p.time)
-    if (found || p.kind === 'once') return found
-  }
-}
-
-export function edit(book: Diary, id: string, value?: Plan): Diary {
-  return { ...book, plans: [...book.plans.filter(p => p.id !== id), ...(value ? [value] : [])],
-    missed: book.missed?.id === id ? undefined : book.missed }
-}
-export function due(book: Diary, now: number, settings?: Settings) {
-  return book.plans.flatMap(p => {
-    const found = p.enabled && occurrence(p, now, false, settings)
-    return found ? [{ plan: p, ...found, expired: now >= found.at + p.window * 60000 }] : []
-  }).sort((a, b) => b.at - a.at)
-}
-export function record(book: Diary, item: ReturnType<typeof due>[number], now: number) {
-  const { plan, at, stamp, expired } = item
-  return { plans: book.plans.map(p => p === plan ? { ...p, through: stamp } : p),
-    cooldown: expired ? book.cooldown : now + 15000,
-    missed: expired && plan.digest && at > (book.missed?.at ?? 0) ? { at, id: plan.id } : book.missed }
 }
