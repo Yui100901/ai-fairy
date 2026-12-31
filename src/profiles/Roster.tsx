@@ -30,7 +30,7 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
   const wizard = action?.type === 'create' || action?.type === 'copy'
   const dialog = useRef<HTMLDialogElement>(null)
   const [importing, showImport] = useState(!!startImport && canImport)
-  const [working, setWorking] = useState(false)
+  const [wardrobeStatus, setWardrobeStatus] = useState('')
   const [error, warn] = useState('')
   const [notice, notify] = useState('')
   const [packs, listed] = useState<Pack[]>()
@@ -72,7 +72,7 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
 
   function returnToForm(id?: string | null) {
     if (id) select('pack:' + id)
-    setWorking(false)
+    setWardrobeStatus('')
     showImport(false)
   }
 
@@ -84,7 +84,7 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
     select('codex')
     listed(undefined)
     showImport(false)
-    setWorking(false)
+    setWardrobeStatus('')
   }
 
   async function commit(change: RosterEdit) {
@@ -121,12 +121,13 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
       aria-label={importing ? '导入初始形象' : target ? '独立复制精灵' : '创建独立精灵'}
       onCancel={event => {
         event.preventDefault()
-        if (!busy && !working) importing ? returnToForm() : begin()
+        if (!busy && !wardrobeStatus) importing ? returnToForm() : begin()
       }}>
       {importing ? <>
-        <button type="button" disabled={working || busy} onClick={() => returnToForm()}>返回创建</button>
+        <button type="button" disabled={!!wardrobeStatus || busy} onClick={() => returnToForm()}>返回创建</button>
         <p>安装形象后仍需填写昵称并确认创建。返回时会取消尚未安装的预览。</p>
-        <Wardrobe creating packId={selected} choose={returnToForm} onBusy={setWorking} />
+        <Wardrobe creating packId={selected} choose={returnToForm} onStatus={setWardrobeStatus} />
+        <div className="roster-import-status" role="status" aria-atomic="true">{wardrobeStatus}</div>
       </> : <form className="roster-create" onSubmit={event => {
         event.preventDefault()
         if (!name.trim() || missing) return

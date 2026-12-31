@@ -67,8 +67,8 @@ it('uses no local file operations in browser preview', () => {
 
 it('previews one local copy, handles a name collision, and only changes the draft on commit', async () => {
   const submit = vi.fn()
-  const busy = vi.fn()
-  render(<form onSubmit={submit}><Wardrobe packId={null} choose={choose} onBusy={busy} /></form>)
+  const status = vi.fn()
+  render(<form onSubmit={submit}><Wardrobe packId={null} choose={choose} onStatus={status} /></form>)
   await screen.findByLabelText('已导入')
   expect(native.invoke).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByText('选择文件夹'))
@@ -87,7 +87,10 @@ it('previews one local copy, handles a name collision, and only changes the draf
   fireEvent.click(screen.getByText('用新版换装'))
   await waitFor(() => expect(choose).toHaveBeenCalledWith('two'))
   expect(native.invoke).toHaveBeenCalledWith('commit_pack', { packId: 'two' })
-  expect(busy.mock.calls).toEqual([[true], [false], [true], [false]])
+  expect(status.mock.calls).toEqual([
+    ['正在选择或检查本地形象，当前形象尚未更换。'], [''],
+    ['正在安装并选用形象，保存设置后生效。'], ['正在刷新本地形象…'], [''],
+  ])
   expect(submit).not.toHaveBeenCalled()
 })
 
@@ -131,6 +134,7 @@ it('requires confirmation to delete an unbound copy and offers no removal for on
   fireEvent.click(screen.getByText('移除副本'))
   expect(native.invoke).not.toHaveBeenCalledWith('delete_pack', expect.anything())
   fireEvent.click(screen.getByText('确认移除'))
+  expect(screen.getByText('正在移除本地副本…').getAttribute('role')).toBe('status')
   await waitFor(() => expect(removed).toHaveBeenCalledWith('one'))
   expect(native.invoke).toHaveBeenCalledWith('delete_pack', { packId: 'one' })
 })
@@ -196,6 +200,7 @@ it('keeps both namesakes without changing the chosen look or deleting anything',
   await screen.findByLabelText('已导入')
   fireEvent.click(screen.getByText('选择图片'))
   fireEvent.click(await screen.findByText('保留两份'))
+  expect(screen.getByText('正在安装本地副本，当前选择保持不变。')).toBeTruthy()
   await screen.findByText('选择图片')
   expect(native.invoke).toHaveBeenCalledWith('commit_pack', { packId: 'two' })
   expect(native.invoke).not.toHaveBeenCalledWith('delete_pack', expect.anything())
@@ -240,6 +245,7 @@ it('sorts eligible copies by last use, protects active, previous and draft selec
   expect(native.invoke).not.toHaveBeenCalledWith('delete_pack', expect.anything())
   fireEvent.click(screen.getByRole('button', { name: '清理 白云 old' }))
   fireEvent.click(screen.getByText('确认清理此副本'))
+  expect(screen.getByText('正在清理本地副本…')).toBeTruthy()
   await waitFor(() => expect(screen.queryByText('本地形象空间不足')).toBeNull())
   expect(native.invoke).toHaveBeenCalledWith('delete_pack', { packId: 'old' })
   expect(native.invoke).not.toHaveBeenCalledWith('cancel_pack', expect.anything())
@@ -329,7 +335,7 @@ it('renames an active copy by id, survives a reordered list and keeps namesakes 
   const host = native.invoke.getMockImplementation()!
   const current = { ...item, packId: 'first-123456', inUse: true, protection: 'active', canRemove: false }
   const other = { ...item, packId: 'other-123456', displayName: '晴天' }
-  const busy = vi.fn()
+  const status = vi.fn()
   const submit = vi.fn()
   let renamed = false
   native.invoke.mockImplementation(async (command, args) => {
@@ -343,7 +349,7 @@ it('renames an active copy by id, survives a reordered list and keeps namesakes 
   })
   render(<form onSubmit={submit}>
     <label>昵称<input defaultValue="小白" /></label>
-    <Wardrobe packId={current.packId} choose={choose} onBusy={busy} />
+    <Wardrobe packId={current.packId} choose={choose} onStatus={status} />
   </form>)
   const list = await screen.findByLabelText('已导入') as HTMLSelectElement
   fireEvent.click(screen.getByText('重命名'))
@@ -359,7 +365,7 @@ it('renames an active copy by id, survives a reordered list and keeps namesakes 
   expect(screen.getByRole('group', { name: '晴天预览' })).toBeTruthy()
   expect(screen.getByText(/已选 first-123456 · 晴天/)).toBeTruthy()
   expect((screen.getByLabelText('昵称') as HTMLInputElement).value).toBe('小白')
-  expect(busy.mock.calls).toEqual([[true], [false]])
+  expect(status.mock.calls).toEqual([['正在重命名本地形象…'], ['正在刷新本地形象…'], ['']])
   expect(submit).not.toHaveBeenCalled()
   expect(choose).not.toHaveBeenCalled()
   expect(screen.queryByText('移除副本')).toBeNull()
@@ -408,8 +414,8 @@ it('exports a protected previous copy, releases the picker lock on cancel or fai
     if (command === 'export_pack') return picker(args)
     return host(command, args)
   })
-  const busy = vi.fn()
-  render(<Wardrobe packId={item.packId} choose={choose} onBusy={busy} />)
+  const status = vi.fn()
+  render(<Wardrobe packId={item.packId} choose={choose} onStatus={status} />)
   const list = await screen.findByLabelText('已导入') as HTMLSelectElement
   fireEvent.change(list, { target: { value: previous.packId } })
   await screen.findByRole('group', { name: '月亮预览' })
@@ -435,7 +441,7 @@ it('exports a protected previous copy, releases the picker lock on cancel or fai
   expect(list.value).toBe('prior')
   expect(screen.getByText(/已选 one · 月亮/)).toBeTruthy()
   expect(choose).not.toHaveBeenCalled()
-  expect(busy.mock.calls).toEqual([[true], [false], [true], [false], [true], [false]])
+  expect(status.mock.calls).toEqual(Array(3).fill([['正在选择导出位置或导出角色包…'], ['']]).flat())
 })
 
 it('distinguishes namesakes with the same short id during cleanup and confirmation', async () => {

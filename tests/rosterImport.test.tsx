@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Workbench } from '../src/App'
 import { autoView } from '../src/appearance/model3d'
 import type { Desktop } from '../src/desktop'
+import { Editor } from '../src/profiles/Editor'
 import { defaults, type ProfileApi } from '../src/profiles/model'
 import { studioApi } from '../src/studio/api'
 import type { Pack } from '../src/wardrobe/Preview'
@@ -95,6 +96,104 @@ const click = async (label: string) => {
   await act(async () => { fireEvent.click(button) })
 }
 const initial = () => (screen.getByLabelText('初始形象') as HTMLSelectElement).value
+
+function pause() {
+  let resume!: () => void
+  const ready = new Promise<void>(done => { resume = done })
+  return { ready, resume }
+}
+
+it('keeps picker and install feedback in the editor footer until only a manual save writes the profile', async () => {
+  vi.stubGlobal('innerWidth', 360)
+  vi.stubGlobal('innerHeight', 440)
+  const { installed } = desktop()
+  const pick = pause(), commit = pause(), refresh = pause(), save = pause()
+  const invoke = native.invoke.getMockImplementation()!
+  native.invoke.mockImplementation(async (name, args) => {
+    if (name === 'preview_pack') await pick.ready
+    if (name === 'commit_pack') await commit.ready
+    if (name === 'list_packs' && installed.length) await refresh.ready
+    return invoke(name, args)
+  })
+  const original = defaults().pets[0]!
+  const onSave = vi.fn(() => save.ready), close = vi.fn()
+  render(<Editor original={original} persistent onSave={onSave} onClose={close} />)
+  await click('形象')
+  const submit = screen.getByText('保存')
+  const footer = submit.closest('footer')!
+  const status = () => footer.querySelector('[role=status]')?.textContent
+  await click('选择 manifest.json')
+  expect(status()).toBe('正在选择或检查本地形象，当前形象尚未更换。')
+  expect(screen.queryByText('保存中…')).toBeNull()
+  expect(submit.matches(':disabled')).toBe(true)
+  expect(screen.getByLabelText('关闭设置').matches(':disabled')).toBe(true)
+  expect(screen.getByText('选择图片').matches(':disabled')).toBe(true)
+  fireEvent.submit(submit.closest('form')!)
+  fireEvent.click(screen.getByText('选择图片'))
+  await click('基础设置')
+  expect(status()).toContain('尚未更换')
+  expect(close).not.toHaveBeenCalled()
+  expect(native.invoke.mock.calls.filter(([name]) => name === 'preview_pack')).toHaveLength(1)
+  await act(async () => pick.resume())
+  expect(submit.matches(':disabled')).toBe(false)
+  await click('形象')
+  await click('导入并选用')
+  expect(status()).toBe('正在安装并选用形象，保存设置后生效。')
+  expect(screen.getByText('取消导入').matches(':disabled')).toBe(true)
+  await act(async () => commit.resume())
+  expect(status()).toBe('正在刷新本地形象…')
+  expect(submit.matches(':disabled')).toBe(true)
+  await act(async () => refresh.resume())
+  expect(status()).toBe('仅保存在这台设备')
+  expect(submit.matches(':disabled')).toBe(false)
+  expect(onSave).not.toHaveBeenCalled()
+  await click('保存')
+  expect(screen.getByText('保存中…').matches(':disabled')).toBe(true)
+  expect(onSave).toHaveBeenCalledExactlyOnceWith(original, expect.objectContaining({ packId: glb.packId }))
+  await act(async () => save.resume())
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('keeps the creation wizard locked during preflight and recovers from dismissal, rejection and a full library', async () => {
+  vi.stubGlobal('innerWidth', 360)
+  vi.stubGlobal('innerHeight', 440)
+  const { host, editRoster, installed } = desktop()
+  render(<Workbench host={host} />)
+  await click(entry)
+  const back = screen.getByText('返回创建')
+  const dialog = back.closest('dialog')!
+  const pending = pause()
+  native.invoke.mockReturnValueOnce(pending.ready.then(() => null))
+  await click('选择 manifest.json')
+  const status = dialog.querySelector('[role=status]')!
+  expect(status.textContent).toBe('正在选择或检查本地形象，初始形象尚未更换。')
+  expect(status.closest('.wardrobe, [aria-busy=true], fieldset')).toBeNull()
+  expect(back.matches(':disabled')).toBe(true)
+  expect(screen.getByText('选择图片').matches(':disabled')).toBe(true)
+  fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  expect(screen.queryByLabelText('新昵称')).toBeNull()
+  await act(async () => pending.resume())
+  expect(status.textContent).toBe('')
+  expect(back.matches(':disabled')).toBe(false)
+  native.invoke.mockRejectedValueOnce('形象校验失败')
+  await click('选择图片')
+  expect(screen.getByRole('alert').textContent).toBe('形象校验失败')
+  expect(status.textContent).toBe('')
+  native.invoke.mockResolvedValueOnce({ ...glb, maxBytes: 1, maxPacks: 2 })
+  await click('选择文件夹')
+  expect(screen.getByText('本地形象空间不足')).toBeTruthy()
+  expect(status.textContent).toBe('')
+  expect(screen.getByText('导入并选用').matches(':disabled')).toBe(true)
+  const cancel = pause()
+  native.invoke.mockReturnValueOnce(cancel.ready)
+  await click('取消导入')
+  expect(status.textContent).toBe('正在取消导入…')
+  await act(async () => cancel.resume())
+  await click('返回创建')
+  expect(initial()).toBe('codex')
+  expect(installed).toEqual([])
+  expect(editRoster).not.toHaveBeenCalled()
+})
 
 it('opens a manual picker in an empty room, distinguishes install and cancel, and requires explicit creation', async () => {
   const { host, editRoster, installed } = desktop()

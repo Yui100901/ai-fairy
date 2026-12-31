@@ -25,7 +25,7 @@ interface Props {
   packId: string | null
   choose: (id: string | null) => void
   creating?: boolean
-  onBusy?: (value: boolean) => void
+  onStatus?: (message: string) => void
   onRenaming?: (value: boolean) => void
   onListed?: (ids: string[]) => void
   onRemoved?: (id: string) => void
@@ -176,7 +176,7 @@ export function Wardrobe(props: Props) {
   return isTauri() ? <LocalWardrobe {...props} /> : null
 }
 
-function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creating, onBusy, onRenaming, onListed, onRemoved }: Props) {
+function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creating, onStatus, onRenaming, onListed, onRemoved }: Props) {
   const [packs, setPacks] = useState<Installed[]>([])
   const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState(packId)
@@ -185,7 +185,8 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   const confirm = action === 'remove'
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const busy = !!status
   const alive = useRef(false)
   const pending = useRef<string | null>(null)
   const locked = useRef(false)
@@ -211,7 +212,14 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   const renaming = !draft && !!current && action === 'rename'
   useEffect(() => { onRenaming?.(renaming) }, [renaming, onRenaming])
 
+  function report(message: string) {
+    setStatus(message)
+    onStatus?.(message)
+  }
+
   async function refresh() {
+    if (!alive.current) return
+    if (locked.current) report('正在刷新本地形象…')
     const request = ++revision.current
     try {
       const items = await invoke<Installed[]>('list_packs')
@@ -235,29 +243,26 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
     }
   }, [])
 
-  async function run(job: () => Promise<void>) {
+  async function run(message: string, job: () => Promise<void>) {
     if (locked.current) return
     locked.current = true
     setError('')
     setNotice('')
-    setBusy(true)
+    report(message)
     if (confirm) setAction(undefined)
-    onBusy?.(true)
     try {
       await job()
     } catch (reason) {
       if (alive.current) setError(typeof reason === 'string' ? reason : '操作未完成，请重试。')
     } finally {
       locked.current = false
-      if (alive.current) {
-        setBusy(false)
-        onBusy?.(false)
-      }
+      if (alive.current) report('')
     }
   }
 
   function pick(kind: 'model' | 'image' | 'folder' | 'native' | 'dsh') {
-    void run(async () => {
+    // The native picker and preflight share one request, with no intermediate events.
+    void run(creating ? '正在选择或检查本地形象，初始形象尚未更换。' : '正在选择或检查本地形象，当前形象尚未更换。', async () => {
       const next = await invoke<Draft | null>('preview_pack', { kind })
       if (!next) return
       if (!alive.current) return discard(next.packId)
@@ -268,7 +273,10 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   }
 
   function finish(item: Draft, choice: 'keep' | 'wear' | 'cancel') {
-    void run(async () => {
+    const message = choice === 'cancel' ? '正在取消导入…'
+      : choice === 'keep' ? '正在安装本地副本，当前选择保持不变。'
+      : creating ? '正在安装并选用初始形象，仍需确认创建。' : '正在安装并选用形象，保存设置后生效。'
+    void run(message, async () => {
       const id = item.packId
       if (choice === 'cancel') await discard(id)
       else {
@@ -293,7 +301,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
 
   function remove(item: Installed) {
     if (item.inUse || !item.canRemove || item.packId === packId) return
-    void run(async () => {
+    void run(draft ? '正在清理本地副本…' : '正在移除本地副本…', async () => {
       try { await invoke<void>('delete_pack', { packId: item.packId }) }
       catch (reason) { await refresh(); throw reason }
       if (!alive.current) return
@@ -304,7 +312,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   }
 
   function rename(item: Installed, name: string) {
-    void run(async () => {
+    void run('正在重命名本地形象…', async () => {
       await invoke<void>('rename_pack', { packId: item.packId, name })
       if (!alive.current) return
       setAction(undefined)
@@ -316,7 +324,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   }
 
   function exportPack(item: Installed, libraryId: string, modules: PublicModules) {
-    void run(async () => {
+    void run('正在选择导出位置或导出角色包…', async () => {
       const folder = await invoke<string | null>('export_pack', { packId: item.packId, libraryId, modules })
       if (alive.current) setNotice(folder === null ? '已取消导出。' : '已导出到新文件夹“' + folder + '”。')
     })
@@ -327,8 +335,8 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   }
 
   return (
-    <section className="wardrobe" aria-label="本地形象" aria-busy={busy}>
-      <fieldset disabled={busy}>
+    <section className="wardrobe" aria-label="本地形象">
+      <fieldset disabled={busy} aria-busy={busy}>
         <div className="wardrobe-row">
           <strong>本地形象</strong>
           {!draft && (
@@ -394,7 +402,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
           ? <p className="wardrobe-note">已选 {label(chosen)}{creating ? '。' : '，更换后请保存设置。'}</p>
           : <p className="warning">未找到当前形象，请重新导入或选择内置形象。</p>)}
       </fieldset>
-      {busy && <p role="status">正在处理本地形象…</p>}
+      {!onStatus && busy && <p role="status">{status}</p>}
       {!busy && notice && <p role="status" className="wardrobe-note">{notice}</p>}
       {error && <p role="alert">{error}</p>}
     </section>
