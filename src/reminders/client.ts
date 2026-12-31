@@ -2,7 +2,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type { Action } from '../appearance/actions'
 import type { PetId } from '../preview/model'
 import type { Level, QuotaItem, Snapshot, SourceId } from '../quota/api'
-import type { Presentation, Route, Rules } from './rules'
+import type { MonitorMetric, MonitorRule, MonitorView, Presentation, Route, Rules } from './rules'
 
 export interface Status {
   level: Level
@@ -30,15 +30,18 @@ export interface Show {
   item: QuotaItem | null
   expires: number
   voiceUntil: number | null
+  resource?: string
 }
 type PetEvent = Show | { kind: 'offer'; ticket: number; id: PetId; revision: number }
   | { kind: 'clear'; ticket: number; id: PetId }
 export type Event = PetEvent | RulesView | { kind: 'error' }
+  | { kind: 'monitors'; rows: MonitorView[] }
   | { kind: 'account'; source: SourceId; accountRef: string | null }
   | { kind: 'view'; source: SourceId; reading: number; busy: boolean; error: string | null;
       snapshot: Snapshot | null; status: Status | null; limits: (number | null)[] }
 
 export type Edit =
+  | { kind: 'monitor'; id: PetId; metric: MonitorMetric; value: MonitorRule | null }
   | { kind: 'present'; id: PetId; value: Presentation }
   | { kind: 'route'; source: SourceId; value: Route }
   | { kind: 'select'; id: PetId; value: string }

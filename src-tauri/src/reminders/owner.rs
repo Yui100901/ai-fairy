@@ -121,8 +121,8 @@ impl Slot {
     }
 }
 
-type Windows = BTreeMap<String, Channel<Event>>;
-fn emit(w: &Windows, label: &str, e: Event) -> bool {
+pub(super) type Windows = BTreeMap<String, Channel<Event>>;
+pub(super) fn emit(w: &Windows, label: &str, e: Event) -> bool {
     w.get(label).is_some_and(|c| c.send(e).is_ok())
 }
 fn cancel(w: &Windows, slot: &mut Slot) {
@@ -274,6 +274,19 @@ impl Owner {
         let mut next = self.store.clone();
         let mut temporary = None;
         match edit {
+            Edit::Monitor { id, metric, value } => {
+                if value.is_some() && !self.roster.iter().any(|pet| pet.id == id && pet.enabled) {
+                    return Err("提醒对象不可用".into());
+                }
+                next.monitors.edit(id, metric, value.map(|b| *b))?;
+                next.rules.revision += 1;
+                next.save(self.path.clone())
+                    .await
+                    .map_err(|_| "本机监控规则未保存")?;
+                self.store = next;
+                self.notify = true;
+                return Ok(());
+            }
             Edit::Refresh { source: Some(key) } => {
                 if let Some(s) = self.slots.get_mut(&key) {
                     if !s.busy {
@@ -608,9 +621,12 @@ struct Driver {
     serial: u64,
     inflight: BTreeMap<String, u64>,
     scan: Option<u64>,
+    monitor: super::monitor::Engine,
 }
 impl Driver {
     fn stop(&mut self, owner: &mut Option<Owner>) {
+        self.monitor
+            .stop(&self.app.state::<crate::metrics::Hub>(), &self.windows);
         if let Some(mut old) = owner.take() {
             for s in old.slots.values_mut() {
                 revoke(&self.app.state::<Watches>(), &self.windows, s)
@@ -749,11 +765,12 @@ impl Driver {
 pub(super) async fn run(app: AppHandle, tx: Sender, mut rx: Receiver<Message>) {
     let mut d = Driver {
         app: app.clone(),
-        tx,
+        tx: tx.clone(),
         windows: BTreeMap::new(),
         serial: 0,
         inflight: BTreeMap::new(),
         scan: None,
+        monitor: Default::default(),
     };
     let mut owner: Option<Owner> = None;
     let mut wake = u64::MAX;
@@ -827,17 +844,50 @@ pub(super) async fn run(app: AppHandle, tx: Sender, mut rx: Receiver<Message>) {
         let w = &d.windows;
         let mut facts = o.reconcile(&app, w, &main);
         let now = clock();
+        let hub = app.state::<crate::metrics::Hub>();
+        let route = super::monitor::Routing {
+            windows: w,
+            facts: &facts,
+        };
+        d.monitor.sync(
+            &hub,
+            &tx,
+            route,
+            &mut o.store.monitors,
+            &o.roster,
+            &mut d.serial,
+        );
         match msg {
+            Some(Message::Metrics(generation, gap, batch)) => {
+                o.dirty |= d
+                    .monitor
+                    .read(w, &mut o.store.monitors, generation, gap, &batch, now);
+            }
             Some(Message::Edit(key, revision, edit, reply)) => {
+                let monitor_edit = matches!(edit, Edit::Monitor { .. });
                 let result = if key == o.session {
                     o.edit(w, revision, edit, now).await
                 } else {
                     Err(ERROR.into())
                 };
+                if monitor_edit && result.is_ok() {
+                    d.monitor.stop(&hub, w);
+                    d.monitor.sync(
+                        &hub,
+                        &tx,
+                        route,
+                        &mut o.store.monitors,
+                        &o.roster,
+                        &mut d.serial,
+                    );
+                }
                 let _ = reply.send(result);
                 facts = o.reconcile(&app, w, &main);
             }
             Some(Message::Response(label, n, accepted)) => {
+                o.dirty |=
+                    d.monitor
+                        .respond(route, &mut o.store.monitors, &label, n, accepted, now);
                 o.respond(w, &label, n, accepted, &facts, now)
             }
             Some(Message::Scan(n, available)) if n == o.session => {
@@ -874,7 +924,10 @@ pub(super) async fn run(app: AppHandle, tx: Sender, mut rx: Receiver<Message>) {
             }
             _ => {}
         }
-        wake = d.tick(o, &main, &facts, clock());
+        let next = d
+            .monitor
+            .advance(w, &mut o.store.monitors, &facts, &mut d.serial, clock());
+        wake = d.tick(o, &main, &facts, clock()).min(next);
         if o.dirty {
             o.dirty = false;
             if o.store.save(o.path.clone()).await.is_err() {

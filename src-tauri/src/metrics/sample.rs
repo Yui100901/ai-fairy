@@ -90,21 +90,35 @@ impl From<std::io::Error> for Status {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Reading {
-    pub(super) metric: Metric,
-    pub(super) scope: String,
+    pub(crate) metric: Metric,
+    pub(crate) scope: String,
     unit: &'static str,
-    sampled_at: u64,
-    expires_at: u64,
+    pub(crate) sampled_at: u64,
+    pub(crate) expires_at: u64,
     pub(super) status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'static str>,
+    pub(crate) reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) value: Option<f64>,
+    pub(crate) value: Option<f64>,
 }
 
 pub(super) type Values = Result<(f64, f64), Status>;
 
 impl Reading {
+    #[cfg(test)]
+    pub(crate) fn synthetic(
+        metric: Metric,
+        volume: Option<&str>,
+        at: u64,
+        value: Option<f64>,
+    ) -> Self {
+        Self::new(
+            metric,
+            volume,
+            at,
+            value.map(|v| (v, v)).ok_or(Status::Missing),
+        )
+    }
     pub(super) fn new(
         metric: Metric,
         volume: Option<&str>,
@@ -139,7 +153,7 @@ impl Reading {
         }
     }
 
-    pub(super) fn current(&self, now: u64) -> bool {
+    pub(crate) fn current(&self, now: u64) -> bool {
         self.sampled_at <= now && now < self.expires_at
     }
 }

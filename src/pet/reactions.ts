@@ -40,6 +40,7 @@ export function describe(reaction: Reaction) {
   const { action, percent, item } = reaction
   const play = reaction.motion ? { ...reactions[action], pose: actionPose(reaction.motion), action: reaction.motion }
     : withCue(reactions[action], reaction.workCue)
+  if (reaction.alert?.resource) return { ...play, message: reaction.alert.resource, level: action }
   const amount = percent != null && (action === 'urgent' || action === 'low')
     ? '额度还剩 ' + percent.toLocaleString(undefined, { maximumSignificantDigits: 8 }) + '%' : play.message
   const reset = action !== 'restored' && item?.resetAt && item.resetAt > Date.now()
@@ -56,7 +57,7 @@ export function useReactions() {
   const [current, set] = useState<Current>({})
   const chat = useCallback((id: PetId, action: ChatActivity) => {
     set(old => {
-      if (action === 'clear' && old[id]?.item) return old
+      if (action === 'clear' && old[id]?.alert) return old
       return { ...old, [id]: action === 'clear' ? undefined : { action } }
     })
   }, [])
