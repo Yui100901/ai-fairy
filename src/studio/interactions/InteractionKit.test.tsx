@@ -93,6 +93,53 @@ it('edits a strip without altering another binding that reuses its pixels', asyn
   expect(bindings['interaction:land-hard'][0]).toMatchObject({ firstFrame: 6, lastFrame: 13, markers: [{ atMs: 300 }] })
 })
 
+it('binds a part once, copies to an explicit pose, and limits changes to the selected playback frame', async () => {
+  vi.mocked(download).mockResolvedValueOnce('saved')
+  render(<InteractionKit />)
+  change('角色名称', '短帧')
+  fireEvent.change(screen.getByLabelText('选择待机图片'), { target: { files: [png('stand')] } })
+  await screen.findByText(/stand.png/)
+  fireEvent.click(screen.getByLabelText(/逐帧标定/))
+  fireEvent.click(button('新增热区'))
+  change('标准部位', 'ear-left')
+  fireEvent.click(screen.getByLabelText('锁定热区'))
+  fireEvent.click(button('撤销上一步'))
+  expect((screen.getByLabelText('锁定热区') as HTMLInputElement).checked).toBe(false)
+  fireEvent.click(button('重做上一步'))
+  expect((screen.getByLabelText('锁定热区') as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(button(/轻落地/))
+  change('复用其他动作的图和帧段', 'core:idle')
+  expect(screen.getByLabelText(/逐帧标定局部热区（0）/)).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('按精灵图划分帧段'))
+  change('列数', '7')
+  change('原画顺序与停留（可选）', '2×2 5')
+  fireEvent.click(button(/^待机/))
+  fireEvent.click(screen.getByLabelText(/逐帧标定/))
+  change('复制到其他姿势', 'interaction:land-soft')
+  fireEvent.click(button('复制到该姿势的首帧'))
+  fireEvent.click(button(/轻落地/))
+  fireEvent.click(screen.getByLabelText(/逐帧标定/))
+  expect((screen.getByLabelText('锁定热区') as HTMLInputElement).checked).toBe(false)
+  expect((screen.getByLabelText('标准部位') as HTMLSelectElement).value).toBe('ear-left')
+  change('跳到原画的首次播放', '5')
+  expect(screen.getByLabelText('播放帧 2 · 原画 5')).toBeTruthy()
+  expect(screen.getByText(/选中项不含当前帧/)).toBeTruthy()
+  fireEvent.click(button('前一帧'))
+  expect(screen.getByLabelText('播放帧 1 · 原画 2')).toBeTruthy()
+  fireEvent.click(button('复制到当前帧'))
+  change('优先级', '42')
+  fireEvent.click(button('导出 v3 角色包'))
+  await waitFor(() => expect(download).toHaveBeenCalledOnce())
+  const files = vi.mocked(download).mock.calls[0]![0]
+  const look = JSON.parse(new TextDecoder().decode(files.get('appearance.json') as Uint8Array))
+  expect(look.hotspots).toMatchObject([
+    { id: 'idle-1', action: 'core:idle', priority: 0 },
+    { action: 'interaction:land-soft', firstFrame: 0, lastFrame: 0, priority: 0 },
+    { action: 'interaction:land-soft', firstFrame: 1, lastFrame: 1, priority: 42 },
+  ])
+  expect(Object.values(look.interactions.zones)).toEqual(['ear-left', 'ear-left', 'ear-left'])
+})
+
 it('keeps the draft dirty after a cancelled save or a collision until a retry succeeds', async () => {
   const dirty = vi.fn()
   vi.mocked(download).mockResolvedValueOnce('cancelled')

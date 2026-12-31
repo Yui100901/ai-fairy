@@ -56,6 +56,29 @@ it('writes one image without bindings and skips unselected groups even when thei
   await expect(pack({ ...credit, name: 'https://example.org' }, [], art, render)).rejects.toThrow('name')
 })
 
+it('exports only the enabled hotspot-to-part mapping and keeps mirrored identities and private draft data separate', async () => {
+  const left = slots.find(s => s.key === 'edge-peek-left')!
+  const right = slots.find(s => s.key === 'edge-peek-right')!
+  const source: Art = {
+    ...idle(),
+    hotspots: [{ id: 'pin', action: left.id, x: .2, y: .1, width: .3, height: .2, shape: 'ellipse',
+      priority: 0, base: 'head', accepts: ['touch'] }],
+    zoneNotes: [{ source: 'manual', locked: true, partId: 'earring' }],
+  }
+  const flipped = mirror(source, right, ['pin', 'pin-right'])
+  const project = { 'core:idle': idle(), [left.id]: source, [right.id]: flipped }
+  const files = await pack(credit, ['edge'], project, render)
+  const look = parse(files, 'appearance.json')
+  expect(look.hotspots[1]).toMatchObject({ x: .5, id: 'pin-right-2', action: right.id })
+  expect(look.interactions).toEqual({ zones: { pin: 'earring', 'pin-right-2': 'earring' } })
+  expect(text(files, 'appearance.json')).not.toMatch(/source|locked|zoneNotes|manual|partId/)
+  expect(parse(await pack(credit, [], project, render), 'appearance.json')).not.toHaveProperty('interactions')
+  expect(parse(await pack(credit, ['edge'], { 'core:idle': idle(), [left.id]: { ...source, zoneNotes: undefined } }, render),
+    'appearance.json')).not.toHaveProperty('interactions')
+  source.zoneNotes![0]!.partId = 'bad id'
+  await expect(pack(credit, ['edge'], project, render)).rejects.toThrow('部位编号')
+})
+
 it('uses the runtime catalog for every base and direction, with explicit per-image mirroring only', async () => {
   expect(slots.filter(s => s.id.startsWith('interaction:')).map(s => s.id)).toEqual(interactionAtoms.map(a => a.id))
   const art: Artwork = { 'core:idle': idle() }

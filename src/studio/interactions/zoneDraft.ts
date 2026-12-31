@@ -1,5 +1,4 @@
 import { semanticId, validHotspots, type Hotspot } from '../../appearance/hotspots'
-import { partById } from './parts'
 import type { PartCandidate } from './recognition'
 
 // Parallel to the editor's hotspots. None of this private draft state is a
@@ -14,7 +13,7 @@ export const uses = { touch: '触摸', grip: '抓取', prop: '道具' }
 export const capacity = 64
 
 export function noteFor(zone: Hotspot, note?: ZoneNote, parts?: Readonly<Record<string, string>>): ZoneNote {
-  const partId = parts && Object.hasOwn(parts, zone.id) ? parts[zone.id] : note ? note.partId : partById(zone.id)?.id
+  const partId = parts && Object.hasOwn(parts, zone.id) ? parts[zone.id] : note?.partId
   return { source: note?.source ?? 'author', locked: !!note?.locked, partId }
 }
 

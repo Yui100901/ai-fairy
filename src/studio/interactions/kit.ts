@@ -1,6 +1,8 @@
 import { interactions, interactionId, type Interaction } from '../../appearance/interactions'
 import { layout } from './sequence'
 import { validHotspots, type Hotspot, type Region } from '../../appearance/pack'
+import { semanticId } from '../../appearance/hotspots'
+import { freeId, type ZoneNote } from './zoneDraft'
 import type { BindingCandidate } from '../../appearance/catalog'
 import duet from '../../appearance/duetActions.json'
 import { utf8, type Resource, type Files } from './wire'
@@ -32,7 +34,7 @@ export interface Picture { file: File; width: number; height: number }
 interface Point { x: number; y: number }
 export interface Mark extends Point { id: string; frame: number; right?: Point }
 export interface Grid { columns: number; rows: number; fps: number; first: number; last: number; sequence?: string; mark?: Mark }
-export interface Art { picture: Picture; grid?: Grid; mirror?: boolean; hotspots?: Hotspot[] }
+export interface Art { picture: Picture; grid?: Grid; mirror?: boolean; hotspots?: Hotspot[]; zoneNotes?: ZoneNote[] }
 export type Artwork = Record<string, Art | undefined>
 export type Head = Omit<Region, 'id'>
 export function validHead({ x, y, width, height }: Head) {
@@ -44,12 +46,20 @@ export function match(file: File) {
   const key = file.name.toLowerCase().replace(/\.(png|webp)$/, '')
   return slots.find(slot => slot.key === key)
 }
-export function mirror(art: Art, target?: Slot): Art {
+export function mirror(art: Art, target?: Slot, reserved: readonly string[] = []): Art {
   const { grid } = art
   const flip = <T extends Point>(p: T) => ({ ...p, x: 1 - p.x })
-  const hotspots = art.hotspots?.map(zone => ({ ...zone, x: 1 - (zone.x + zone.width),
-    ...(target && { action: target.id, id: zone.id + '-' + target.side }) }))
-  return { ...art, ...(hotspots && { hotspots }), mirror: !art.mirror, grid: grid?.mark ?
+  const used = [...reserved]
+  const hotspots = art.hotspots?.map(zone => {
+    const flipped = { ...zone, x: 1 - (zone.x + zone.width), accepts: [...zone.accepts] }
+    if (!target) return flipped
+    const suffix = '-' + target.side
+    const id = freeId(zone.id.slice(0, 64 - suffix.length) + suffix, used)
+    used.push(id)
+    return { ...flipped, action: target.id, id }
+  })
+  const zoneNotes = art.zoneNotes?.map(n => ({ ...n }))
+  return { ...art, ...(hotspots && { hotspots, zoneNotes }), mirror: !art.mirror, grid: grid?.mark ?
     { ...grid, mark: { ...flip(grid.mark), right: grid.mark.right && flip(grid.mark.right) } } : grid }
 }
 export function issue(slot: Slot, art?: Art): string | undefined {
@@ -58,6 +68,9 @@ export function issue(slot: Slot, art?: Art): string | undefined {
   const zones = (first: number, last: number) => {
     if (art.hotspots && !validHotspots(art.hotspots, id => id === slot.id ? { first, last } : undefined))
       return '请检查热区编号、范围、交互类型、优先级与播放帧段'
+    if (art.zoneNotes && (art.zoneNotes.length !== (art.hotspots?.length ?? 0) ||
+        art.zoneNotes.some(n => n.partId !== undefined && !semanticId.test(n.partId))))
+      return '请检查部位编号与热区对应关系'
   }
   if (!g) return zones(0, 0)
   if (slot === idle) return '待机图只接受静图'
@@ -101,6 +114,7 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
   const assets: Record<string, object> = {}
   const actions: Record<string, string[]> = {}
   const bindings: Record<string, BindingCandidate[]> = {}
+  const zones: [string, string][] = []
   const files: Files = new Map()
   const media: { picture: Picture; spec: string; key: string }[] = []
   for (const slot of included(selection)) {
@@ -108,6 +122,10 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
     const problem = issue(slot, item)
     if (problem) throw Error(slot.key + ' · ' + problem)
     if (!item) continue
+    item.hotspots?.forEach((spot, i) => {
+      const part = item.zoneNotes?.[i]?.partId
+      if (part) zones.push([spot.id, part])
+    })
     const { grid, picture } = item
     const sheet = layout(item)
     const g = grid && { ...grid, ...sheet }
@@ -146,6 +164,7 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
   }
   files.set('manifest.json', json(manifest))
   const regions = head && [{ id: 'head', x: head.x, y: head.y, width: head.width, height: head.height }]
-  files.set('appearance.json', json({ assets, actions, regions, hotspots: hotspots.length ? hotspots : undefined }))
+  const interactions = zones.length ? { zones: Object.fromEntries(zones) } : undefined
+  files.set('appearance.json', json({ assets, actions, regions, hotspots: hotspots.length ? hotspots : undefined, interactions }))
   return files
 }

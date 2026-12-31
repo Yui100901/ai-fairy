@@ -6,7 +6,8 @@ import {
 } from './kit'
 import { Rehearsal } from './Rehearsal'
 import { Zones } from './Zones'
-import { order } from './sequence'
+import { capacity, duplicate, noteFor } from './zoneDraft'
+import { layout, order } from './sequence'
 import { inspect, rasterize } from './paint'
 import './kit.css'
 
@@ -100,6 +101,7 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
   const { credit, modules, art, head } = project
   const [saved, remember] = useState(initial)
   const [history, save] = useState<Project[]>([])
+  const [future, pending] = useState<Project[]>([])
   const [selected, select] = useState('core:idle')
   const [busy, wait] = useState(false)
   const controller = useRef<AbortController | null>(null)
@@ -111,6 +113,10 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
   const rows = included(modules)
   const slot = rows.find(s => s.id === selected) ?? rows[0]!
   const item = art[slot.id]
+  const others = rows.filter(s => s.id !== slot.id && art[s.id])
+  const reserved = others.flatMap(s => art[s.id]?.hotspots?.map(zone => zone.id) ?? [])
+  const used = [...reserved, ...(item?.hotspots?.map(zone => zone.id) ?? [])]
+  const mirrorFull = used.length + (item?.hotspots?.length ?? 0) > capacity
   const problem = issue(slot, item)
   const opposite = slot.side && rows.find(s => s.base === slot.base && s.side && s.side !== slot.side)
   const reuse = rows.filter(s => art[s.id] && s.id !== slot.id && (slot.group || !art[s.id]?.grid))
@@ -120,6 +126,7 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
 
   function edit(patch: Partial<Project>) {
     save(list => [...list.slice(-11), project])
+    pending([])
     set({ ...project, ...patch })
     fail('')
     say('')
@@ -250,7 +257,7 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
         }} /></label>
         {reuse.length > 0 && <label>复用其他动作的图和帧段<select value="" onChange={e => {
           const source = art[e.target.value]
-          if (source) assign(slot.group ? { ...source, hotspots: undefined } : { picture: source.picture })
+          if (source) assign(slot.group ? { ...source, hotspots: undefined, zoneNotes: undefined } : { picture: source.picture })
         }}>
           <option value="">选择后可独立调整</option>
           {reuse.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -267,10 +274,19 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
           {item.grid && <label>原画顺序与停留（可选）<input placeholder="0×2 1×2 2×3" value={item.grid.sequence ?? ''}
             onChange={e => assign({ ...item, grid: { ...item.grid!, sequence: e.target.value } })} /></label>}
           {item.grid?.sequence && <small>从所选帧段取原画。接点和热区从编排后的第 0 帧算起，结束后按该阶段规则回到待机或下一动作。</small>}
-          <Zones key={slot.id} slot={slot} change={assign} item={item} visible={visible} head={head && validHead(head) ? head : undefined} />
+          <Zones key={slot.id} slot={slot} change={assign} item={item} visible={visible} head={head && validHead(head) ? head : undefined}
+            reserved={reserved} targets={others.filter(s => !issue(s, art[s.id]))} onCopy={(zone, note, id) => {
+              const dest = art[id]!
+              const copy = duplicate(zone, note, id, used, dest.grid ? layout(dest).first : undefined)
+              const zones = dest.hotspots ?? []
+              const notes = dest.zoneNotes ?? zones.map(z => noteFor(z))
+              edit({ art: { ...art, [id]: { ...dest, hotspots: [...zones, copy.zone], zoneNotes: [...notes, copy.note] } } })
+              say('已复制到' + others.find(s => s.id === id)!.name + '的首帧，请切换姿势校准新热区 ' + copy.zone.id + '。')
+            }} />
           <div className="fs-row">
-            {opposite && !art[opposite.id] && <button type="button" onClick={() => {
-              edit({ art: { ...art, [opposite.id]: mirror(item, opposite) } })
+            {opposite && !art[opposite.id] && mirrorFull && <small>镜像后全包将超过 64 个热区，请先合并或删减。</small>}
+            {opposite && !art[opposite.id] && <button type="button" disabled={mirrorFull} onClick={() => {
+              edit({ art: { ...art, [opposite.id]: mirror(item, opposite, used) } })
               select(opposite.id)
             }}>允许镜像到{opposite.side === 'right' ? '右' : '左'}侧</button>}
             <button type="button" onClick={() => assign()}>移除本项图片</button>
@@ -283,11 +299,19 @@ export function InteractionKit({ onBusy, onDirty, visible = true }: Props) {
     <small>仅本次编辑有效，退出前请导出。作品只含公开字段和勾选模块引用的图片，原图文件名与本机设置不会写入。静图不能标记精确接点，模型和视频请在安装后用已有精灵编辑。</small>
     <div className="fs-row">
       <button type="button" disabled={!history.length} onClick={() => {
+        pending([...future, project])
         set(history.at(-1)!)
         save(history.slice(0, -1))
         say('')
         fail('')
       }}>撤销上一步</button>
+      <button type="button" disabled={!future.length} onClick={() => {
+        save([...history, project])
+        set(future.at(-1)!)
+        pending(future.slice(0, -1))
+        say('')
+        fail('')
+      }}>重做上一步</button>
       <button type="button" className="fs-primary" disabled={!art['core:idle'] || !credit.name.trim() || batch.length > 0 || !!head && !validHead(head)}
         onClick={() => run(() => generate('project'))}>导出 v3 角色包</button>
       {error ? <p role="alert">{error}</p> : <p role="status">{busy ? '正在本地处理…' : notice}</p>}

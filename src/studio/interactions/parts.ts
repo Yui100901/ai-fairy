@@ -32,6 +32,6 @@ export const standardParts: readonly Part[] = [
   { id: 'prop', name: '道具', base: 'body', parent: 'body' },
 ]
 
-export function partById(id: string) {
-  return standardParts.find(part => part.id === id)
+export function partById(id: string, custom: readonly Part[] = []) {
+  return standardParts.find(part => part.id === id) ?? custom.find(part => part.id === id)
 }
