@@ -12,7 +12,13 @@ export interface SpatialEditorProps extends PreviewOptions {
   zones: readonly SpatialZone[]
   // Native validation shares one ID namespace with the pack's 2D hotspots.
   reservedIds?: readonly string[]
+  partOptions?: readonly import('../interactions/parts').Part[]
   onChange: (updated: SpatialZone[]) => void
+  annotations?: {
+    locks: ReadonlySet<string>
+    lock: (id: string, enabled: boolean) => void
+    commit: (zones: SpatialZone[], id: string, source: 'offline' | 'manual') => void
+  }
   onHit?: (zone?: SpatialZone) => void
   onPendingChange?: (pending: boolean) => void
 }
@@ -41,7 +47,8 @@ const reasons = { volume: '局部体积', skin: '蒙皮权重', surface: '可见
 function Bindings(props: SpatialEditorProps & Session) {
   const { zones, picker, disabled, onChange, onHit } = props
   const [selected, choose] = useState('')
-  const [locked, lock] = useState<Set<string>>(new Set())
+  const [sessionLocks, lock] = useState<Set<string>>(new Set())
+  const locked = props.annotations?.locks ?? sessionLocks
   const [review, setReview] = useState<SpatialZone[]>()
   const [draft, edit] = useState<Draft>()
   const [notice, tell] = useState('')
@@ -95,7 +102,9 @@ function Bindings(props: SpatialEditorProps & Session) {
   function commit() {
     if (disabled || !pending || error || isLocked || proposed.length > 64) return
     choose(pending.zone.id)
-    onChange([...proposed])
+    if (props.annotations) props.annotations.commit([...proposed], pending.zone.id,
+      pending.source === '离线候选' ? 'offline' : 'manual')
+    else onChange([...proposed])
     edit(undefined)
     tell('已更新草稿，可继续试触或调整。')
   }
@@ -138,7 +147,7 @@ function Bindings(props: SpatialEditorProps & Session) {
       </div>}
       {focus ? <>
         {pending && <strong>{pending.source} · 待确认</strong>}
-        <ZoneFields zone={focus} picker={picker} locked={isLocked || !!disabled} change={zone => {
+        <ZoneFields zone={focus} picker={picker} partOptions={props.partOptions} locked={isLocked || !!disabled} change={zone => {
           edit({ zone, source: pending?.source ?? '编辑', original })
           tell('当前改动只在试触中预览，确认后应用到草稿。')
         }} />
@@ -152,8 +161,9 @@ function Bindings(props: SpatialEditorProps & Session) {
             const next = new Set(locked)
             if (isLocked) next.delete(focus.id)
             else next.add(focus.id)
-            lock(next)
-            tell(isLocked ? '本条已解锁。' : '本次编辑期间锁定此条，仍可试触。')
+            if (props.annotations) props.annotations.lock(focus.id, !isLocked)
+            else lock(next)
+            tell(isLocked ? '本条已解锁。' : props.annotations ? '已在草稿中锁定此条。' : '本次编辑期间锁定此条，仍可试触。')
           }}>{isLocked ? '解锁本条' : '锁定本条'}</button>
           <button type="button" disabled={disabled || isLocked} onClick={() => {
             onChange(zones.filter(z => z.id !== focus.id))

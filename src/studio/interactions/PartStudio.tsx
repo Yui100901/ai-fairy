@@ -1,0 +1,161 @@
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import type { PartDesign } from '../../appearance/partBindings'
+import type { Profile, Snapshot } from '../../profiles/model'
+import type { Pack } from '../../wardrobe/Preview'
+import { SpatialEditor, type SpatialVision } from '../spatial/SpatialEditor'
+import { PartVision, type VisionCandidate } from '../vision/PartVision'
+import { changeSheet, draftError, sheet, updateFlat, updateSpatial, updateTable, type Sheet } from './designDraft'
+import { InstalledFrames } from './InstalledFrames'
+import { adoptVision, type InstalledFrame } from './installedVision'
+import { PartRehearsal } from './PartRehearsal'
+import { PartRules } from './PartRules'
+import { partCatalog, type Choice } from './partRuleOptions'
+import './partStudio.css'
+
+export interface PartStudioProps {
+  pet: Profile
+  pack: Pack
+  chat: Snapshot['chat']
+  lines?: readonly Choice[]
+  disabled?: boolean
+  onDirty?: (dirty: boolean) => void
+  onSave: (design: PartDesign | null) => Promise<void>
+}
+
+export function PartStudio(props: PartStudioProps) {
+  const { pet, pack } = props
+  if (pet.packId !== pack.packId || !pet.enabled) return <p role="alert">当前精灵或形象已更换，请重新选择。</p>
+  return <Editor key={JSON.stringify([pet.id, pet.revision, pack.packId])} {...props} />
+}
+
+function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty }: PartStudioProps) {
+  const { packId, model } = pack
+  const [saved, remember] = useState(() => sheet(pack, pet.partDesigns?.[packId] ?? null))
+  const [history, change] = useReducer(changeSheet, { past: [], present: saved, future: [], version: 0 })
+  const { present, version } = history
+  const { flat, spatial, design } = present
+  const [saving, wait] = useState(false)
+  const active = useRef(false)
+  const [pendingRule, setRule] = useState(false)
+  const [pendingZone, setZone] = useState(false)
+  const [frames, capture] = useState<InstalledFrame[]>([])
+  const [session, setSession] = useState<SpatialVision>()
+  const [notice, tell] = useState('')
+  const [problem, warn] = useState('')
+  const [selected, select] = useState<string>()
+  const hasFlat = !model || pack.kinds.length > 0
+  const [dimension, view] = useState<'2d' | '3d'>(() =>
+    model && (!hasFlat || pet.modelSettings?.mode === '3d') ? '3d' : '2d')
+  const locked = saving || !!disabled
+  const pending = pendingRule || pendingZone
+  const dirty = present.design !== saved.design || pending
+  const problemDraft = draftError(present)
+  const parts = useMemo(() => partCatalog(pack.interactions ?? {}, design?.interactions ?? {}), [pack, design])
+  const options = useMemo(() => [...parts.values()], [parts])
+  const spatialIds = useMemo(() => spatial.map(z => z.id), [spatial])
+  const marked = [...Object.values(flat.parts), ...spatial.map(z => z.partId)]
+  const locks = new Set(spatial.filter(z => design?.notes?.[z.id]?.locked).map(z => z.id))
+  const actions = (pack.interactionActions ?? []).map(id => ({ id, name: id }))
+
+  useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
+
+  function apply(next: Sheet | 'undo' | 'redo', message = '') {
+    if (active.current || disabled) return
+    change(next)
+    select(undefined)
+    tell(message)
+    warn('')
+  }
+  function accept(items: VisionCandidate[]) {
+    if (locked || pending) return
+    const result = adoptVision(flat, items, frames, spatialIds)
+    const message = '已采纳 ' + result.applied + ' 处，跳过 ' + result.skipped + ' 处。保留原有标注，建议台词和动作需另行设置。'
+    if (result.applied) apply(updateFlat(present, packId, result.draft), message)
+    else tell(message)
+  }
+  async function save() {
+    if (active.current || locked || pending || !dirty || problemDraft) return
+    active.current = true
+    wait(true)
+    tell('')
+    warn('')
+    try {
+      await onSave(design)
+      remember(present)
+      tell(design ? '已保存本只设置。' : '已恢复作者设置。')
+    } catch (error) {
+      warn(typeof error === 'string' ? error : error instanceof Error ? error.message : '保存失败，草稿已保留。')
+    } finally {
+      active.current = false
+      wait(false)
+    }
+  }
+
+  const index = flat.zones.findIndex(z => z.id === selected)
+  const zone = dimension === '2d' ? flat.zones[index] : spatial.find(z => z.id === selected)
+  const hit = zone && {
+    id: zone.id,
+    partId: 'partId' in zone ? zone.partId : flat.notes[index]?.partId ?? zone.base,
+    note: 'partId' in zone ? design?.notes?.[zone.id] : flat.notes[index],
+    geometry: ('target' in zone ? zone.target : zone.shape === 'rect' ? '矩形' : '椭圆') + ' · 优先级 ' + zone.priority,
+  }
+
+  return <section className="part-studio" aria-label="部位互动编辑器">
+    <div className="part-controls">
+      <div className="part-tools">
+        <strong>{dirty ? '草稿未保存' : design ? '本只设置' : '跟随作者'}</strong>
+        <span>二维 {flat.zones.length} · 三维 {spatial.length}</span>
+        <button type="button" disabled={locked || pending || !history.past.length}
+          onClick={() => apply('undo')}>撤销</button>
+        <button type="button" disabled={locked || pending || !history.future.length}
+          onClick={() => apply('redo')}>重做</button>
+        <button type="button" disabled={locked || pending || !design}
+          onClick={() => apply(sheet(pack, null), '已恢复作者原稿，保存后清除本只覆盖。仍可撤销。')}>恢复作者设置</button>
+        <button type="button" disabled={locked || pending || !dirty} onClick={() =>
+          apply(saved, '已回到上次保存的设置。')}>放弃草稿</button>
+        <button type="button" className="part-save" disabled={locked || pending || !dirty || !!problemDraft}
+          onClick={() => void save()}>{saving ? '正在保存…' : '保存部位互动'}</button>
+      </div>
+      {pending && <span role="status">请先应用或放弃正在编辑的{pendingRule ? '规则或部位' : '三维绑定'}。</span>}
+      {notice && <span role="status">{notice}</span>}
+      {(problemDraft || problem) && <span role="alert">{problemDraft || problem}</span>}
+    </div>
+    {hasFlat && model && <div className="part-tools" role="group" aria-label="选择标定画面">
+      {(['2d', '3d'] as const).map(mode => <button type="button" key={mode} aria-pressed={dimension === mode}
+        disabled={locked || pending} onClick={() => {
+          if (dimension === mode) return
+          select(undefined)
+          capture([])
+          setSession(undefined)
+          view(mode)
+        }}>{mode === '2d' ? '二维热区' : '三维骨骼'}</button>)}
+    </div>}
+    <fieldset className="part-board" disabled={locked || pendingRule}>
+      <legend>{dimension === '2d' ? '二维热区' : '三维骨骼与网格'}</legend>
+      {dimension === '2d' ?
+        <InstalledFrames {...flat} pack={pack} petId={pet.id} revision={pet.revision}
+          reservedIds={spatialIds} partOptions={options} onFrames={capture} onHit={z => select(z?.id)}
+          onChange={(zones, parts, notes) => apply(updateFlat(present, packId, { zones, parts, notes }))} />
+        : model && <SpatialEditor model={model} packId={packId} revision={String(pet.revision)}
+          visionOwner={pet.id} visionRevision={version} onVisionChange={setSession} zones={spatial}
+          partOptions={options} reservedIds={flat.zones.map(z => z.id)} disabled={locked || pendingRule}
+          onPendingChange={setZone} onHit={z => select(z?.id)}
+          onChange={zones => apply(updateSpatial(present, packId, zones))}
+          annotations={{
+            locks,
+            lock: (id, locked) => apply(updateSpatial(present, packId, spatial, id, { locked })),
+            commit: (zones, id, source) => apply(updateSpatial(present, packId, zones, id, { source })),
+          }} />}
+    </fieldset>
+    <PartRehearsal pet={pet} design={design} parts={parts} dimension={dimension} hit={hit}
+      disabled={locked || pending || !!problemDraft} />
+    {!locked && !pending && !problemDraft && (dimension === '2d'
+      ? <PartVision pet={pet} chat={chat} revision={version} frames={frames}
+        partName={id => parts.get(id)?.name} onApply={accept} />
+      : session && <PartVision {...session} pet={pet} chat={chat} partName={id => parts.get(id)?.name} />)}
+    <PartRules value={design?.interactions ?? {}} author={pack.interactions}
+      disabled={locked || pendingZone || !!problemDraft} onPendingChange={setRule}
+      onChange={table => apply(updateTable(present, packId, table))}
+      actions={actions} lines={lines} partIds={marked} />
+  </section>
+}

@@ -76,13 +76,14 @@ function VolumeFields({ volume, change }: { volume: SpatialVolume; change: (valu
 }
 
 interface FieldsProps {
+  partOptions?: readonly import('../interactions/parts').Part[]
   zone: SpatialZone
   picker: SpatialScene
   change: (value: SpatialZone) => void
   locked: boolean
 }
 
-export function ZoneFields({ zone, picker, change, locked }: FieldsProps) {
+export function ZoneFields({ zone, picker, change, locked, partOptions }: FieldsProps) {
   const list = useId()
   const entry = picker.resolve(zone.target)
   const targets = useMemo(() => picker.targets().map(item =>
@@ -92,7 +93,10 @@ export function ZoneFields({ zone, picker, change, locked }: FieldsProps) {
     <legend>{locked ? '已锁定' : '部位参数'}</legend>
     <label>部位编号<input list={list} value={zone.partId} aria-label="部位编号" maxLength={64}
       onChange={e => change({ ...zone, partId: e.target.value })} /></label>
-    <datalist id={list}>{Object.entries(labels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</datalist>
+    <datalist id={list}>
+      {(partOptions ?? Object.entries(labels).map(([id, name]) => ({ id, name })))
+        .map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+    </datalist>
     <label>绑定目标<select aria-label="绑定目标" value={entry?.target ?? zone.target} onChange={e => {
       const target = e.target.value
       const next = picker.resolve(target)!
