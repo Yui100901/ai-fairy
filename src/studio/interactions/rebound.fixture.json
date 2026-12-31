@@ -1,0 +1,19 @@
+{
+  "manifest.json": {
+    "format": "ai-fairy", "schemaVersion": 3, "name": "回弹", "appearance": "appearance.json", "actionBindings": "bindings.json"
+  },
+  "appearance.json": {
+    "assets": {
+      "idle": { "type": "image", "src": "art/idle.png" },
+      "land-hard": { "type": "spritesheet", "src": "art/land-hard.png", "columns": 7, "rows": 1, "fps": 20, "frameCount": 7, "frameWidth": 2, "frameHeight": 2 }
+    },
+    "actions": { "idle": ["idle"] },
+    "hotspots": [
+      { "id": "foot", "action": "interaction:land-hard", "x": 0.25, "y": 0.7, "width": 0.5, "height": 0.3,
+        "priority": 0, "shape": "rect", "base": "body", "accepts": ["touch"], "firstFrame": 4, "lastFrame": 6 }
+    ]
+  },
+  "bindings.json": {
+    "interaction:land-hard": [{ "asset": "land-hard", "mode": "once", "firstFrame": 0, "lastFrame": 6, "markers": [{ "id": "foot", "atMs": 300, "x": 0.5, "y": 1 }] }]
+  }
+}

@@ -551,3 +551,56 @@ fn reject_invalid_grips_ranges_and_bones_before_replacing_an_installation() {
     }
     assert!(store.installed(&id).is_ok());
 }
+
+#[test]
+fn compiled_rebound_retains_held_pixels_contact_and_hotspot_on_reimport() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let docs: Value = serde_json::from_str(include_str!(
+        "../../../../../src/studio/interactions/rebound.fixture.json"
+    ))
+    .unwrap();
+    let src = tempdir().unwrap();
+    for (file, data) in docs.as_object().unwrap() {
+        write(src.path(), file, data);
+    }
+    let art = src.path().join("art");
+    fs::create_dir(&art).unwrap();
+    image(&art.join("idle.png"), 2, 10);
+    let frames = [40, 40, 100, 100, 220, 220, 220];
+    RgbaImage::from_fn(14, 2, |x, _| Rgba([frames[(x / 2) as usize], 0, 0, 255]))
+        .save(art.join("land-hard.png"))
+        .unwrap();
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let id = store.stage(src.path(), Kind::Folder).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    drop(src);
+    let dest = tempdir().unwrap();
+    let out = dest.path().join(store.export(&id, dest.path()).unwrap());
+    let other = tempdir().unwrap();
+    let receiver = Packs::new(other.path().into());
+    let copy = receiver.stage(&out, Kind::Folder).unwrap().info;
+    assert_eq!(json!(copy.hotspots), docs["appearance.json"]["hotspots"]);
+    let id = &copy.pack_id;
+    receiver.finish(id, true).unwrap();
+    drop(dest);
+    let plan = receiver
+        .atomic_plan(id, "interaction:land-hard", false, None, Some("builtin"))
+        .unwrap();
+    let sheet = &plan.candidates[0];
+    let data = json!(sheet);
+    assert_eq!(data["frameCount"], 7);
+    assert_eq!(data["cut"]["lastFrame"], 6);
+    assert_eq!(data["cut"]["markers"][0]["atMs"], 300);
+    assert_eq!(data["cut"]["markers"][0]["y"].as_f64(), Some(1.0));
+    let mut pixels = Vec::new();
+    for index in 0..7_u32.div_ceil(sheet.per_strip) {
+        let strip = receiver.strip(id, sheet.asset_id, index, false).unwrap();
+        let png = image::load_from_memory(&STANDARD.decode(strip.png).unwrap()).unwrap();
+        let width = png.width() / strip.frames;
+        for i in 0..strip.frames {
+            pixels.push(png.get_pixel(i * width + width / 2, png.height() / 2)[0]);
+        }
+    }
+    assert_eq!(pixels, frames);
+}

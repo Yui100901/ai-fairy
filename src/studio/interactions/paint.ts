@@ -1,3 +1,4 @@
+import { layout } from './sequence'
 import { contentBounds } from '../../appearance/atomic'
 import { canvasFrame } from '../../appearance/frame'
 import type { Art, Head, Picture, Slot } from './kit'
@@ -59,38 +60,35 @@ function frame(ctx: CanvasRenderingContext2D, art: Art, image: ImageBitmap, inde
 export async function rasterize(art: Art) {
   const image = await read(art.picture.file)
   try {
-    const ctx = context(image.width, image.height)
-    const { columns = 1, rows = 1 } = art.grid ?? {}
-    const w = image.width / columns
-    const h = image.height / rows
+    const { width: w, height: h, columns, rows, frames } = layout(art)
+    const ctx = context(w * columns, h * rows)
     for (let i = 0; i < columns * rows; i++) {
       ctx.setTransform(1, 0, 0, 1, i % columns * w, Math.floor(i / columns) * h)
-      frame(ctx, art, image, i, w, h)
+      frame(ctx, art, image, frames?.[i] ?? i, w, h)
     }
     return await png(ctx)
   } finally { image.close() }
 }
 
-export function preview(canvas: HTMLCanvasElement, art: Art, report: (message: string) => void, head?: Head) {
+export function preview(canvas: HTMLCanvasElement, art: Art, report: (message: string) => void, head?: Head, pause?: number) {
   let active = true
   let timer: number | undefined
   let bitmap: ImageBitmap | undefined
   read(art.picture.file).then(image => {
     if (!active) { image.close(); return }
     bitmap = image
-    const { columns = 1, rows = 1, fps = 1, first = 0, last = 0 } = art.grid ?? {}
-    const w = image.width / columns
-    const h = image.height / rows
+    const { width: w, height: h, first, last, frames } = layout(art)
+    const fps = art.grid?.fps ?? 1
     const scale = 240 / Math.max(w, h)
     canvas.width = Math.max(1, Math.round(w * scale))
     canvas.height = Math.max(1, Math.round(h * scale))
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    const mark = art.grid?.mark
-    let index = mark?.frame ?? first
+    const mark = pause === undefined ? art.grid?.mark : undefined
+    let index = pause ?? mark?.frame ?? first
     const draw = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height)
-      frame(ctx, art, image, index, canvas.width, canvas.height)
+      frame(ctx, art, image, frames?.[index] ?? index, canvas.width, canvas.height)
       const bounds = mark && contentBounds(canvasFrame(canvas, ctx))
       if (head) {
         ctx.strokeStyle = '#2051bd'
@@ -114,7 +112,7 @@ export function preview(canvas: HTMLCanvasElement, art: Art, report: (message: s
       index = index < last ? index + 1 : first
     }
     draw()
-    if (!mark && first < last && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (pause === undefined && !mark && first < last && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       timer = window.setInterval(draw, 1000 / fps)
     }
   }).catch(error => { if (active) report(error.message) })
@@ -157,6 +155,14 @@ function sprout(ctx: CanvasRenderingContext2D, squash: number, side: number, han
 }
 
 export async function exampleImage(key: string) {
+  if (key === 'rebound') {
+    const ctx = context(384, 128)
+    for (const [i, squash] of [.32, -.02, 0].entries()) {
+      ctx.setTransform(1, 0, 0, 1, i * 128, 0)
+      sprout(ctx, squash, 0)
+    }
+    return png(ctx)
+  }
   const sheet = key === 'land-soft'
   const ctx = context(sheet ? 896 : 128, sheet ? 256 : 128)
   if (sheet) {

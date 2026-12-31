@@ -1,5 +1,6 @@
 import { interactions, interactionId, type Interaction } from '../../appearance/interactions'
-import type { Region } from '../../appearance/pack'
+import { layout } from './sequence'
+import { validHotspots, type Hotspot, type Region } from '../../appearance/pack'
 import type { BindingCandidate } from '../../appearance/catalog'
 import duet from '../../appearance/duetActions.json'
 import { utf8, type Bytes, type Files } from './archive'
@@ -30,8 +31,8 @@ export const included = (selection: Group[]) => slots.filter(s => !s.group || se
 export interface Picture { file: File; width: number; height: number }
 interface Point { x: number; y: number }
 export interface Mark extends Point { id: string; frame: number; right?: Point }
-export interface Grid { columns: number; rows: number; fps: number; first: number; last: number; mark?: Mark }
-export interface Art { picture: Picture; grid?: Grid; mirror?: boolean }
+export interface Grid { columns: number; rows: number; fps: number; first: number; last: number; sequence?: string; mark?: Mark }
+export interface Art { picture: Picture; grid?: Grid; mirror?: boolean; hotspots?: Hotspot[] }
 export type Artwork = Record<string, Art | undefined>
 export type Head = Omit<Region, 'id'>
 export function validHead({ x, y, width, height }: Head) {
@@ -43,26 +44,36 @@ export function match(file: File) {
   const key = file.name.toLowerCase().replace(/\.(png|webp)$/, '')
   return slots.find(slot => slot.key === key)
 }
-export function mirror(art: Art): Art {
+export function mirror(art: Art, target?: Slot): Art {
   const { grid } = art
   const flip = <T extends Point>(p: T) => ({ ...p, x: 1 - p.x })
-  return { ...art, mirror: !art.mirror, grid: grid?.mark ?
+  const hotspots = art.hotspots?.map(zone => ({ ...zone, x: 1 - (zone.x + zone.width),
+    ...(target && { action: target.id, id: zone.id + '-' + target.side }) }))
+  return { ...art, ...(hotspots && { hotspots }), mirror: !art.mirror, grid: grid?.mark ?
     { ...grid, mark: { ...flip(grid.mark), right: grid.mark.right && flip(grid.mark.right) } } : grid }
 }
 export function issue(slot: Slot, art?: Art): string | undefined {
   if (!art) return slot === idle ? '请先提供待机图' : undefined
   const { grid: g, picture: { width, height } } = art
-  if (!g) return
+  const zones = (first: number, last: number) => {
+    if (art.hotspots && !validHotspots(art.hotspots, id => id === slot.id ? { first, last } : undefined))
+      return '请检查热区编号、范围、交互类型、优先级与播放帧段'
+  }
+  if (!g) return zones(0, 0)
   if (slot === idle) return '待机图只接受静图'
   if (![g.columns, g.rows].every(n => Number.isInteger(n) && n > 0) || width % g.columns || height % g.rows ||
     g.columns * g.rows > 4096) return '行列必须能整分图片，总格数至多 4096'
   if (!(g.fps >= 1 && g.fps <= 60)) return '帧率须在 1–60 之间'
   if (!Number.isInteger(g.first) || !Number.isInteger(g.last) || g.first < 0 || g.first > g.last ||
     g.last >= g.columns * g.rows) return '首尾帧越界或顺序错误'
+  let range
+  try { range = layout(art) } catch (error) { return (error as Error).message }
+  const problem = zones(range.first, range.last)
+  if (problem) return problem
   const m = g.mark
   if (m?.right && (m.id !== 'left-hand' || ![m.right.x, m.right.y].every(v => v >= 0 && v <= 1))) return '请检查左右手接点'
   if (m && (!/^[a-z][a-z0-9_-]{0,31}$/.test(m.id) || !Number.isInteger(m.frame) ||
-    m.frame < g.first || m.frame > g.last || ![m.x, m.y].every(v => v >= 0 && v <= 1))) {
+    m.frame < range.first || m.frame > range.last || ![m.x, m.y].every(v => v >= 0 && v <= 1))) {
     return '接点编号须以小写字母开头，仅含小写字母、数字、_ 或 -，至多 32 位，帧号须在所选帧段内，坐标须在 0–1 之间'
   }
 }
@@ -85,6 +96,8 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
     ...(credit.author.trim() && { author: field(credit.author, 'author') }),
     ...(credit.license.trim() && { license: field(credit.license, 'license') }),
   }
+  const hotspots = included(selection).flatMap(slot => art[slot.id]?.hotspots ?? [])
+  if (!validHotspots(hotspots)) throw Error('appearance.json · 热区编号须全包唯一，最多 64 项，请检查坐标与用途。')
   const assets: Record<string, object> = {}
   const actions: Record<string, string[]> = {}
   const bindings: Record<string, BindingCandidate[]> = {}
@@ -96,8 +109,10 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
     const problem = issue(slot, item)
     if (problem) throw Error(slot.key + ' · ' + problem)
     if (!item) continue
-    const { grid: g, picture } = item
-    const spec = [g?.columns, g?.rows, g?.fps, !!item.mirror].join('/')
+    const { grid, picture } = item
+    const sheet = layout(item)
+    const g = grid && { ...grid, ...sheet }
+    const spec = [grid?.columns, grid?.rows, g?.fps, !!item.mirror, sheet.frames?.join(',')].join('/')
     const asset = media.find(r => r.picture === picture && r.spec === spec)?.key ?? slot.key
     if (!assets[asset]) {
       const src = 'art/' + asset + '.png'
@@ -108,7 +123,7 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
       files.set(src, image)
       assets[asset] = g ? {
         type: 'spritesheet', src, columns: g.columns, rows: g.rows, fps: g.fps,
-        frameCount: g.columns * g.rows, frameWidth: picture.width / g.columns, frameHeight: picture.height / g.rows,
+        frameCount: g.columns * g.rows, frameWidth: g.width, frameHeight: g.height,
       } : { type: 'image', src }
       media.push({ picture, spec, key: asset })
     }
@@ -136,6 +151,6 @@ export async function pack(credit: Credit, selection: Group[], art: Artwork, ras
   }
   files.set('manifest.json', json(manifest))
   const regions = head && [{ id: 'head', x: head.x, y: head.y, width: head.width, height: head.height }]
-  files.set('appearance.json', json({ assets, actions, regions }))
+  files.set('appearance.json', json({ assets, actions, regions, hotspots: hotspots.length ? hotspots : undefined }))
   return files
 }

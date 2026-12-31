@@ -28,3 +28,7 @@
   .kit-body { grid-template-columns: minmax(0, 1fr); }
   .kit-list { max-height: 145px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.kit-overlay { position: relative; max-width: 100%; }
+.kit-overlay canvas { display: block; }
+.kit-overlay[data-draw] canvas { cursor: crosshair; touch-action: none; }
+.kit-overlay i { position: absolute; box-sizing: border-box; border: 2px solid; pointer-events: none; }
