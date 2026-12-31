@@ -296,7 +296,7 @@ pub(in crate::adapters) async fn quota(
 // None of default, auto, accept-edits or plan establishes that guarantee.
 const VERIFIED_MAIN_MODES: &[(&str, &str)] = &[];
 
-fn verified_mode(probe: &Probe) -> Result<&'static str, Fault> {
+pub(in crate::adapters) fn verified_mode(probe: &Probe) -> Result<&'static str, Fault> {
     if probe.runtime != Runtime::Antigravity || !crate::adapters::certified(probe) {
         return Err(Fault::Restricted);
     }

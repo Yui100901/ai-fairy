@@ -64,7 +64,7 @@ it.each([
   ['unverified', 'timeout', '隔离未验证，已关闭', '检测超时'],
 ])('renders chat %s independently of quota %s for the same CLI', async (chat, quota, chatText, quotaText) => {
   vi.mocked(invoke).mockResolvedValueOnce({ cli: 'ready', version: '1.0.0' })
-    .mockResolvedValueOnce({ cli: 'ready', version: '1.0.0', login: 'chatgpt', chat, quota })
+    .mockResolvedValueOnce({ cli: 'ready', version: '1.0.0', transport: 'ready', login: 'chatgpt', chat, quota })
   render(<Diagnostics />)
   fireEvent.click(screen.getByText('本机 AI 检测'))
   const row = within(screen.getByLabelText('Codex 检测'))
@@ -141,4 +141,18 @@ it('distinguishes a missing DSH plugin, a different provider and opt-in balance 
     await dsh.findByText(label)
   }
   expect(vi.mocked(invoke).mock.calls.every(([method]) => method === 'probe_runtime')).toBe(true)
+})
+
+it('never upgrades ACP or usage to a verified login or a usable session', async () => {
+  const base = { cli: 'ready', version: '1.5.29', transport: 'ready', quota: 'ready', login: 'unknown', chat: 'ready' }
+  vi.mocked(invoke).mockResolvedValueOnce({ cli: 'ready', version: '1.5.29' }).mockResolvedValueOnce(base)
+  render(<Diagnostics />)
+  const row = within(screen.getByLabelText('Antigravity 检测'))
+  fireEvent.click(row.getByText('检测版本'))
+  await row.findByText('1.5.29')
+  fireEvent.click(row.getByText('检测登录与额度'))
+  await row.findByText(/均不能确认登录/)
+  expect(row.getByText('查询额度').nextElementSibling?.textContent).toBe('可用')
+  expect(row.getByText('CLI 登录').nextElementSibling?.textContent).toBe('未确认')
+  expect(row.getByText('文字对话').nextElementSibling?.textContent).toContain('已关闭')
 })

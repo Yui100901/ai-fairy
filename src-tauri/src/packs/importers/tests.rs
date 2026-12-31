@@ -236,3 +236,16 @@ fn retired_entry_never_installs_or_modifies_old_sources() {
     assert_eq!(load(Kind::Folder, root).err().unwrap(), RETIRED);
     assert_eq!(fs::read_to_string(old).unwrap(), "unchanged");
 }
+
+#[cfg(unix)]
+#[test]
+fn retired_name_does_not_override_link_checks() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempdir().unwrap();
+    let old = tmp.path().join("fairy.json");
+    let target = tmp.path().join("other.json");
+    fs::write(&target, []).unwrap();
+    symlink(&target, &old).unwrap();
+    assert!(load(Kind::Native, &old).err().unwrap().contains("符号链接"));
+}

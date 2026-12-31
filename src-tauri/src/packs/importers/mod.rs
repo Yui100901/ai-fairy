@@ -125,7 +125,7 @@ fn validate(mut pack: PackSpec) -> Result<PackSpec, String> {
 }
 
 pub(super) fn load(kind: Kind, path: &Path) -> Result<PackSpec, String> {
-    let is_dir = not_link(path)?.is_dir();
+    let selected = not_link(path)?;
     let mut pack = PackSpec::default();
     if let Some(name) = path
         .file_stem()
@@ -151,19 +151,24 @@ pub(super) fn load(kind: Kind, path: &Path) -> Result<PackSpec, String> {
             pack.actions.insert("idle".into(), vec!["idle".into()]);
         }
         Kind::Dsh => dsh::load(path, &mut pack)?,
-        Kind::Native if !is_dir => {
+        Kind::Native if selected.is_file() => {
+            let name = path.file_name().and_then(|s| s.to_str());
+            // Reject a retired file without inspecting unrelated siblings.
+            // Every supported entry still requires the full directory check.
+            if name == Some("fairy.json") {
+                return Err(RETIRED.into());
+            }
             let root = parent()?;
             media::scan(root)?;
-            match path.file_name().and_then(|s| s.to_str()) {
+            match name {
                 Some("manifest.json") => manifest_entry(root, &mut pack)?,
-                Some("fairy.json") => return Err(RETIRED.into()),
                 Some("character.json") => crosspet::load(root, &mut pack)?,
                 Some("pets.json") => indexed(root, &mut pack)?,
                 _ => return Err("请选择 manifest.json 或受支持的第三方角色文件。".into()),
             }
         }
         Kind::Native | Kind::Folder => {
-            if !is_dir {
+            if !selected.is_dir() {
                 return Err("请选择角色目录".into());
             }
             media::scan(path)?;

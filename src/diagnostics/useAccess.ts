@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Desktop } from '../desktop'
 import type { Builtin, PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
-import type { Report } from './Diagnostics'
+import { sessionReady, type Report } from './Diagnostics'
 
 interface Access { notice?: string; enabled: boolean; accountRef: string | null; epoch: number }
 
@@ -51,8 +51,8 @@ export function useAccess(host: Desktop | undefined, pets: Profile[]) {
     set(prev => ({ ...prev, [runtime]: { enabled: false, accountRef: null, epoch } }))
     return (result: Report) => {
       if (visits.current[runtime] !== epoch) return false
-      const loggedIn = result.login === 'chatgpt' || result.login === 'signedIn'
-      const enabled = loggedIn && result.chat === 'ready'
+      const loggedIn = result.login === (runtime === 'codex' ? 'chatgpt' : 'signedIn')
+      const enabled = sessionReady(runtime, result)
       const accountRef = loggedIn ? result.accountRef ?? null : null
       if (result.login !== 'unknown' && (observed.current[runtime] !== accountRef || !loggedIn)) {
         // Revoke the old snapshot immediately, even if the next read fails.

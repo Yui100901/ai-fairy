@@ -157,6 +157,11 @@ impl Probe {
                 }
             };
             if let Err(reason) = result {
+                // A negative response on the session channel is account
+                // evidence. A usage-only failure is not an ACP login probe.
+                if reason == Check::SignedOut {
+                    report.revoke_login();
+                }
                 if report.transport == Check::Ready {
                     report.quota = reason;
                 } else {
@@ -182,6 +187,46 @@ impl Probe {
     }
 }
 
+impl Report {
+    fn revoke_login(&mut self) {
+        self.account_ref = None;
+        self.login = Login::SignedOut;
+        self.chat = Check::Unverified;
+    }
+
+    // No quota field participates in a positive decision. In particular,
+    // ACP initialize proves transport only, even if usage succeeds.
+    fn session_chat(&self, runtime: Runtime, isolated: bool) -> Check {
+        let required = match runtime {
+            Runtime::Codex => Login::Chatgpt,
+            Runtime::Antigravity | Runtime::Dsh => Login::SignedIn,
+        };
+        if isolated
+            && self.cli == Check::Ready
+            && self.version.as_ref().is_some_and(|v| !v.is_empty())
+            && self.transport == Check::Ready
+            && self.login == required
+        {
+            Check::Ready
+        } else {
+            Check::Unverified
+        }
+    }
+
+    fn finish_chat(&mut self, probe: &Probe) {
+        // Preserve detailed SDK denials. Stored credentials alone don't
+        // establish a signed-in session, even on a certified build.
+        if probe.runtime == Runtime::Dsh && self.chat != Check::Ready {
+            return;
+        }
+        let isolated = match probe.runtime {
+            Runtime::Antigravity => antigravity::verified_mode(probe).is_ok(),
+            Runtime::Codex | Runtime::Dsh => certified(probe),
+        };
+        self.chat = self.session_chat(probe.runtime, isolated);
+    }
+}
+
 async fn inspect(
     dir: PathBuf,
     processes: &Processes,
@@ -196,16 +241,7 @@ async fn inspect(
     report.cli = Check::Ready;
     if metadata {
         let result = probe.metadata(processes, report).await;
-        if runtime == Runtime::Antigravity && report.quota == Check::Ready {
-            report.login = Login::SignedIn;
-        }
-        if runtime != Runtime::Dsh
-            && certified(&probe)
-            && report.transport == Check::Ready
-            && matches!(report.login, Login::Chatgpt | Login::SignedIn)
-        {
-            report.chat = Check::Ready;
-        }
+        report.finish_chat(&probe);
         result?;
     }
     Ok(())
@@ -264,11 +300,6 @@ pub async fn probe_runtime(
             }
             report.quota = reason;
         }
-    }
-    if runtime != Runtime::Dsh && report.quota == Check::SignedOut {
-        report.login = Login::SignedOut;
-        report.account_ref = None;
-        report.chat = Check::Unverified;
     }
     if metadata
         && (report.account_ref.is_some()
