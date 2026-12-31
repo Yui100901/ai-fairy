@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import { test, expect, vi, afterEach } from 'vitest'
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { defaults } from '../profiles/model'
+import { readPsychology, readShelf } from './repository'
+import { parseRecipe } from './validation'
+import { Author } from './Author'
+import { changed, fromFile, inspect, json, samples } from './author/recipes'
+afterEach(cleanup)
+const button=(name:string)=>fireEvent.click(screen.getByText(name,{selector:'button'}))
+const set=(key:string,value:string)=>fireEvent.change(screen.getByLabelText(key),{target:{value}})
+const pets=defaults().pets.slice(0,2).map((pet,i)=>({...pet,id:'original-'+i,name:'同名'}))
+const props={pets,visible:true,confirm:(_:string,__:string,proceed:()=>void)=>proceed(),onDirty:vi.fn(),onBusy:vi.fn()}
+
+test('samples survive a JSON roundtrip, warn on missing assets, and never import local information',async()=>{
+  for(const {module} of samples){
+    expect(parseRecipe(json(module))).toEqual(module)
+    expect(changed(module,structuredClone(module))).toEqual([])
+    if(module.expressions?.length)expect(inspect(module,[]).warnings.length).toBeGreaterThan(0)
+    expect(()=>parseRecipe(json({...module,local:{tracking:true}}))).toThrow()
+  }
+  await expect(fromFile({size:131073} as File)).rejects.toThrow('128 KiB')
+})
+test('edits curves using native controls, preserves the preview and reports invalid JSON',async()=>{
+  render(<Author {...props}/>)
+  const field=screen.getByLabelText('勇敢') as HTMLInputElement
+  expect(field.value).toBe('20')
+  set('勇敢','90')
+  button('撤销')
+  expect(field.value).toBe('20')
+  button('重做')
+  button('JSON')
+  const text=screen.getByLabelText('配方 JSON') as HTMLTextAreaElement
+  expect(JSON.parse(text.value).traits.courage).toBe(90)
+  fireEvent.change(text,{target:{value:'{"incomplete":1}'}})
+  button('校验并更新表单')
+  expect(screen.getByRole('alert')).toBeTruthy()
+  button('预览配方')
+  expect(screen.getByText(/这里显示最近通过校验的公开配方/)).toBeTruthy()
+  expect(JSON.parse(document.querySelector('pre')!.textContent!).traits.courage).toBe(90)
+  expect(screen.queryByText('运行一步')).toBeNull()
+  expect((await readPsychology(pets[0]!.id)).module).toBeNull()
+})
+test('a blank form adds and removes optional fields, persists an independent preset and targets one original',async()=>{
+  render(<Author {...props}/>)
+  button('新建配方')
+  button('＋ 性格')
+  button('＋ 勇敢')
+  set('勇敢','30')
+  button('发布与应用')
+  set('配方名称','白昼')
+  button('另存一份')
+  await screen.findByText(/配方已保存/)
+  expect((await readShelf()).presets.find(x=>x.name==='白昼')?.module.traits).toEqual({courage:30})
+  set('配方应用对象',pets[0]!.id)
+  await screen.findByText('应用到本只')
+  button('应用到本只')
+  await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('本只配置已保存'))
+  expect(await readPsychology(pets[0]!.id)).toMatchObject({enabled:false,module:{traits:{courage:30}}})
+  expect((await readPsychology(pets[1]!.id)).module).toBeNull()
+})
+
+test('an author selects the role held by this original in past partner events',()=>{
+  render(<Author {...props}/>)
+  button('新建配方')
+  button('＋ 关系')
+  button('＋ 经历中的本人角色')
+  set('经历中的本人角色','responder')
+  button('JSON')
+  const module=JSON.parse((screen.getByLabelText('配方 JSON') as HTMLTextAreaElement).value)
+  expect(module.relationship).toEqual({memoryRole:'responder'})
+})

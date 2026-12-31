@@ -1,3 +1,4 @@
+import { readShelf, type Preset } from '../psychology/repository'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ModelActions, type ActionPreview } from './ModelActions'
@@ -23,6 +24,7 @@ import { actionPose, sceneAction } from './scenes'
 import { ApplyPersona, PublicEditor, moduleError } from './Modules'
 import './studio.css'
 
+const MindWorkbench = lazy(async () => ({ default: (await import('../psychology/Author')).Author }))
 const ActionWorkbench = lazy(async () => ({ default: (await import('./actions/ActionWorkbench')).ActionWorkbench }))
 
 interface Props {
@@ -39,7 +41,7 @@ interface Props {
 }
 
 const builtins: Record<Builtin, string> = { codex: '白龙', antigravity: '星猫', dsh: '蓝鲸' }
-const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为', '动作库']
+const pages = ['形象搭配', '台词与语音', '应用与导出', '人设与行为', '动作库', '心理与行为']
 
 function blank(id: string = newId()): Work {
   return { id, name: '', appearance: 'codex', packId: null, scale: 1,
@@ -83,6 +85,19 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   apply: (summon: boolean, choices: Choices) => void
   run: Run
 }) {
+  const [companions,setCompanions]=useState<Preset[]>([])
+  const [companion,setCompanion]=useState<Preset>()
+  const [share,include]=useState(false)
+  const [loadError,warn]=useState('')
+  useEffect(()=>{
+    setCompanion(undefined);include(false);warn('')
+  },[work.id,work.packId])
+  useEffect(()=>{
+    if(!share)return
+    let active=true
+    void readShelf().then(s=>{if(active){setCompanions(s.presets);warn(s.problem??'')}},()=>{if(active)warn('无法读取配方库')})
+    return ()=>{active=false}
+  },[share])
   const [allow, setAllow] = useState(false)
   const [dialogue, setDialogue] = useState(false)
   const [details, setDetails] = useState(false)
@@ -100,7 +115,7 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   const pack = work.packId
   const selected = shelf.packs.find(p => p.packId === pack)
   const files = ['manifest.json', 'appearance.json', '动作素材', ...(library ? ['lines.json', ...(library.lines.some(l => l.audio) ? ['台词原音'] : [])] : []),
-    ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : [])]
+    ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : []), ...(share&&companion?['psychology.json']:[])]
   return <>
     {create && <div className="fs-module">
       <strong>新建 · {work.name}</strong>
@@ -137,6 +152,17 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     {pet && work.persona && !disabled && <ApplyPersona run={run} pet={pet} persona={work.persona} />}
     <ExportProgram api={api?.solo} item={saved} kind="work" dirty={dirty} />
     <strong>导出素材</strong>
+    {api&&pack&&!selected?.model&&<div className="fs-module">
+      <label><input type="checkbox" checked={share} onChange={e=>{include(e.target.checked);setCompanion(undefined)}}/>随形象包附带公开心理配方</label>
+      {share&&<>
+        <select aria-label="随包心理配方" value={companion?.module.id??''} onChange={e=>setCompanion(companions.find(p=>p.module.id===e.target.value))}>
+          <option value="">选择已另存的配方</option>
+          {companions.map(p=><option key={p.module.id} value={p.module.id}>{p.name} · v{p.module.revision}</option>)}
+        </select>
+        <p>{loadError||'独立程序不采用心理附件。配方仅包含公开设置，不带本只调整、经历、授权或历史版本。'}</p>
+        {companion?.module.dependencies?.map(d=><p key={d.sourceId}>{d.sourceId} v{d.major} · {d.actions.join('、')}</p>)}
+      </>}
+    </div>}
     {pack && !selected?.model && <p>分享清单 · {files.join('、')}</p>}
     <p>{selected?.model ? '含三维模型的形象包不自动分享，可单独导出台词库。'
       : pack ? '形象包包含形象、动作、当前选定的台词库及其原音。' : '内置形象由程序绘制，仅支持单独导出台词库。'}
@@ -145,8 +171,12 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
       {api && library && <button disabled={!!shelf.draft} onClick={() => run(async () => {
         if (await api.exportBook(library.id)) return '已导出台词库和原音。'
       })}>导出台词库</button>}
-      {api && pack && !selected?.model && <button disabled={disabled} onClick={() => run(async () => {
-        if (await api.exportPack(pack, library?.id ?? 'none', { persona: work.persona, behavior: work.behavior })) return '已导出形象包。'
+      {api && pack && !selected?.model && <button disabled={disabled||(share&&!companion)} onClick={() => run(async () => {
+        if(share&&companion) {
+          const current=(await readShelf()).presets.find(p=>p.module.id===companion.module.id)
+          if(JSON.stringify(current?.module)!==JSON.stringify(companion.module))throw Error('配方已变化，请重新选择。')
+        }
+        if (await api.exportPack(pack, library?.id ?? 'none', { persona: work.persona, behavior: work.behavior, ...(share&&companion?{psychology:companion.module}:{}) })) return '已导出形象包。'
       })}>导出作品形象包</button>}
     </div>
   </>
@@ -159,6 +189,9 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   const [work, setWork] = useState(() => initial ?? blank())
   const [target, setTarget] = useState('')
   const [page, setPage] = useState(0)
+  const [openedMind, openMind] = useState(false)
+  const [mindDirty, setMindDirty] = useState(false)
+  const [mindBusy, setMindBusy] = useState(false)
   const [openedActions, openActions] = useState(false)
   const [actionDirty, setActionDirty] = useState(false)
   const [actionBusy, setActionBusy] = useState(false)
@@ -230,8 +263,9 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
   }
 
   function leave(proceed: () => void) {
-    if (busy || actionBusy) return
-    if (actionDirty) confirm(dirty || generating ? '放弃未保存的动作、作品和台词修改并清理临时语音？' :
+    if (busy || actionBusy || mindBusy) return
+    if (mindDirty) confirm('放弃未保存的心理配方和工作台中的其他草稿？', '放弃修改', proceed)
+    else if (actionDirty) confirm(dirty || generating ? '放弃未保存的动作、作品和台词修改并清理临时语音？' :
       '放弃未保存的动作修改并离开工作台？', '放弃修改', proceed)
     else guard(proceed)
   }
@@ -283,10 +317,10 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
       event.preventDefault()
       leave(close)
     }}>
-    <fieldset className="fs-shell" disabled={busy || actionBusy}>
+    <fieldset className="fs-shell" disabled={busy || actionBusy || mindBusy}>
       <div className="fs-top fs-row">
         <h2 id="fs-title">精灵工作台</h2>
-        {page === 4 ? <span className="fs-grow">动作库</span> : <>
+        {page >= 4 ? <span className="fs-grow">{pages[page]}</span> : <>
         <select className="fs-grow" aria-label="我的作品" value={saved?.id ?? ''}
           onChange={event => {
             const next = studio.works.find(item => item.id === event.target.value)
@@ -305,8 +339,8 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
         </>}
         <button className="fs-close" aria-label="关闭工作台" onClick={() => leave(close)}>×</button>
       </div>
-      <div className={page === 4 ? 'fs-middle fs-actions' : 'fs-middle'}>
-        {page !== 4 && <div className="fs-side">
+      <div className={page >= 4 ? 'fs-middle fs-actions' : 'fs-middle'}>
+        {page < 4 && <div className="fs-side">
           <div className={'fs-scene ' + work.appearance}>
             <div className="sky"><i /><i /><i /><i /></div>
             <div className="fs-bubble">{line?.text.trim() || '很高兴见到你！'}</div>
@@ -331,15 +365,18 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
         <div className="fs-main">
           <div className="fs-tabs" role="group" aria-label="工作台页面">
             {pages.map((label, index) => <button key={index} aria-pressed={page === index}
-              onClick={() => { if (index === 4) openActions(true); setPage(index); setStatus(undefined) }}>
-              {label}{index === 4 && actionDirty && <span aria-hidden="true" title="有未保存修改"> •</span>}
+              onClick={() => { if (index === 4) openActions(true); if (index === 5) openMind(true); setPage(index); setStatus(undefined) }}>
+              {label}{((index === 4 && actionDirty) || (index === 5 && mindDirty)) && <span aria-hidden="true" title="有未保存修改"> •</span>}
             </button>)}
           </div>
+          {openedMind && <Suspense fallback={page === 5 ? <p role="status">正在打开心理配方…</p> : null}>
+            <MindWorkbench visible={page === 5} packs={packs} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
+          </Suspense>}
           {openedActions && <Suspense fallback={page === 4 ? <p role="status">正在打开动作库…</p> : null}>
             <ActionWorkbench visible={page === 4} api={api?.author} packs={packs} pets={pets}
               onBusy={setActionBusy} onDirty={setActionDirty} confirm={confirm} />
           </Suspense>}
-          {page !== 4 && <div className="fs-body" ref={body}>
+          {page < 4 && <div className="fs-body" ref={body}>
             {model.prompt}
             {!api && <p className="fs-warning">当前为浏览器预览。保存、导入、导出及联网合成请使用桌面版。</p>}
             {shelf.error && <div className="fs-row">
@@ -445,12 +482,12 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
                 return '已新建 ' + created.name + ' · ' + shortId(created.id) + '。'
               }))} key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
               work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
-              saved={saved} dirty={dirty || conflict || actionDirty}
-              apply={(show, choices) => show && actionDirty ? leave(() => apply(true, choices)) : apply(show, choices)} run={run} />}
+              saved={saved} dirty={dirty || conflict || actionDirty || mindDirty}
+              apply={(show, choices) => show && (actionDirty || mindDirty) ? leave(() => apply(true, choices)) : apply(show, choices)} run={run} />}
           </div>}
         </div>
       </div>
-      {page !== 4 && <div className="fs-bottom fs-row">
+      {page < 4 && <div className="fs-bottom fs-row">
         <div className="fs-message" role={status?.error ? 'alert' : 'status'}>
           {busy ? '处理中…' : generating ? '正在生成语音，修改台词或切换精灵将停止。' : status?.text ||
             (draft ? shelf.invalid || '台词库尚未保存。' : shelf.loading ? '正在读取素材…' :

@@ -62,6 +62,16 @@
     ],
     "output": "订阅号与版本化展示请求"
   },
+  "export_psychology_recipe": {
+    "bounds": "单个公开配方 128 KiB",
+    "caller": "主窗口",
+    "cancel": "文件选择取消，无覆盖",
+    "client": "src/psychology/author/recipes.ts",
+    "input": [
+      "module"
+    ],
+    "output": "保存是否成功"
+  },
   "metric_permissions": {
     "bounds": "单个快照，至多一卷",
     "caller": "小屋",
