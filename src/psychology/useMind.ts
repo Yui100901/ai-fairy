@@ -10,8 +10,8 @@ import { resolvePsychology } from './resolve'
 
 // Load configuration on revision changes. Stimuli read current state when
 // they occur. No additional timer polls the mind or drives autonomous play.
-export function useHouseMinds(pets: Profile[]) {
-  const key = isTauri() ? JSON.stringify(pets.filter(p => p.enabled).map(p => [p.id,p.revision])) : ''
+export function useHouseMinds(pets: Profile[], enabled: boolean) {
+  const key = enabled && isTauri() ? JSON.stringify(pets.filter(p => p.enabled).map(p => [p.id,p.revision])) : ''
   const [saved,set] = useState<{key:string; recipes:Map<string,IdleRecipe>}>()
   useEffect(() => {
     if (!key) return

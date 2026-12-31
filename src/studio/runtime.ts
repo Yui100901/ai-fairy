@@ -12,6 +12,7 @@ import { resolveLineAction } from './lineActions'
 export { actionPose, sceneAction } from './scenes'
 
 interface Options {
+  psychology?: boolean
   reminders?: boolean | ReadonlyMap<string, readonly PetId[]>
   api?: StudioApi
   listRules?: typeof import('../appearance/catalog').listRules
@@ -45,7 +46,7 @@ export function usePackPresets(pets: Profile[], api?: Pick<StudioApi, 'listPacks
 // The playback layer receives only the selected, read-only references.
 export function useLines(options: Options) {
   const { api, speech, tts, muted, busy, open, studio, presets, blocked } = options
-  const minds = useHouseMinds(options.pets)
+  const minds = useHouseMinds(options.pets, !!options.psychology)
   const rules = usePublishedRules(options.pets, options.listRules)
   const reminderTargets = typeof options.reminders === 'object' ? options.reminders : undefined
   return useScenes({ reminders: options.reminders === true || !!reminderTargets?.size, reminderTargets,

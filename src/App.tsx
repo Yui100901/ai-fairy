@@ -326,6 +326,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const diary = useDiary()
   const remindersReady = !windows.error && !life.failed && (!host?.life || !!lifeConfig)
   const lines = useLines({
+    psychology:canEdit && !!host?.life && !!host.profiles,
     reminders: remindersReady ? reminderTargets(diary, life.value) : new Map(),
     presets: packs.presets,
     listRules: canEdit ? host?.profiles?.listRules : undefined,
