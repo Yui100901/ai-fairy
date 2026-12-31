@@ -43,6 +43,32 @@ fn screens(app: &AppHandle) -> Vec<Area> {
         .collect()
 }
 
+fn primary_area(app: &AppHandle) -> Option<Area> {
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .as_ref()
+        .map(Area::from)
+        .filter(Area::usable)
+}
+
+// A compositor may report a primary monitor but still own all positioning.
+// Never send an absolute move in that case, even to regroup temporary copies.
+fn center_group(
+    can_position: bool,
+    scales: &[f64],
+    primary: impl FnOnce() -> Option<Area>,
+    place_at: impl FnOnce(tauri::Position) -> Result,
+) -> Result {
+    if can_position && scales.len() > 1 {
+        if let Some(area) = primary() {
+            let point = area.center(grid_size(scales, Some(&area)));
+            place_at(area.native(point))?;
+        }
+    }
+    Ok(())
+}
+
 fn place(view: &WebviewWindow, saved: Option<[i32; 2]>) -> Result {
     let app = view.app_handle();
     let scales = app.state::<Host>().session().scales();
@@ -57,13 +83,7 @@ fn place(view: &WebviewWindow, saved: Option<[i32; 2]>) -> Result {
     let point = saved
         .filter(|_| app.state::<Platform>().can_position)
         .map(|[x, y]| PhysicalPosition::new(x, y));
-    let primary = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .as_ref()
-        .map(Area::from)
-        .filter(Area::usable);
+    let primary = primary_area(app);
     let keep = point.and_then(|p| {
         areas
             .iter()
@@ -159,19 +179,12 @@ fn perform(app: &AppHandle, action: Action, manual: bool) -> Result {
                 edge::reset(&view);
                 app.state::<members::Positions>().truncate(MAIN, 0);
                 let scales = host.session().scales();
-                if scales.len() > 1 {
-                    if let Some(area) = app
-                        .primary_monitor()
-                        .ok()
-                        .flatten()
-                        .as_ref()
-                        .map(Area::from)
-                    {
-                        let point = area.center(grid_size(&scales, Some(&area)));
-                        view.set_position(area.native(point))
-                            .map_err(|_| WINDOW_ERROR)?;
-                    }
-                }
+                center_group(
+                    app.state::<Platform>().can_position,
+                    &scales,
+                    || primary_area(app),
+                    |point| view.set_position(point).map_err(|_| WINDOW_ERROR),
+                )?;
                 place(&view, None)?;
                 // Recall also clears a saved preference masked by compatibility mode.
                 if host.session().instance.preferences().through {
@@ -289,4 +302,38 @@ fn watch(view: WebviewWindow) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recalling_copies_skips_unsupported_moves_before_restoring_the_window() {
+        for count in 1..=3 {
+            for can_position in [false, true] {
+                for has_primary in [false, true] {
+                    let mut moved = false;
+                    center_group(
+                        can_position,
+                        &vec![1.; count],
+                        || {
+                            has_primary.then_some(Area {
+                                name: "primary".into(),
+                                origin: PhysicalPosition::new(-800, 0),
+                                size: tauri::PhysicalSize::new(800, 600),
+                                scale: 1.,
+                            })
+                        },
+                        |_| {
+                            moved = true;
+                            can_position.then_some(()).ok_or(WINDOW_ERROR)
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(moved, can_position && has_primary && count > 1);
+                }
+            }
+        }
+    }
 }
