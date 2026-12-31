@@ -6,7 +6,9 @@ import type { Desktop } from '../desktop'
 import { setFrame } from '../appearance/frame'
 import type { Reading } from '../metrics/client'
 import { NetworkStrip, rate, stripPosition } from './NetworkStrip'
-import { useHitMap } from './hitMap'
+import { readMask, useHitMap } from './hitMap'
+import { interpolate, type Preview } from '../play/tossSimulation'
+import plans from '../../tests/fixtures/toss-plans.json'
 
 const invoke = vi.hoisted(() => vi.fn(async (_name: string, _params: unknown) => 42))
 vi.mock('@tauri-apps/api/core', () => ({
@@ -82,4 +84,61 @@ it('reuses the actual mask, consumes two directions with one watch and no furthe
   unmount()
   expect(stop).toHaveBeenCalledOnce()
   expect(invoke).toHaveBeenLastCalledWith('unwatch_metrics', { watchId: 42 })
+})
+
+it('keeps original and copy masks unchanged at all native toss endpoints, with one subscription per original', async () => {
+  vi.useFakeTimers()
+  invoke.mockClear()
+  const hosts = [0, 1].map(() => ({ setMask: vi.fn(async () => {}) } as unknown as Desktop))
+  const failed = vi.fn()
+  function Group({ host, enabled }: { host: Desktop; enabled: boolean }) {
+    const root = useRef<HTMLElement>(null)
+    useHitMap(host, root, 'three', false, failed)
+    return <main ref={root}>
+      {[0, 1, 2].map(member => <button data-member={member} key={member}><canvas /></button>)}
+      {enabled && <NetworkStrip host={host} />}
+    </main>
+  }
+  function Pair({ enabled }: { enabled: boolean }) {
+    return <>{hosts.map((host, i) => <Group key={i} host={host} enabled={enabled} />)}</>
+  }
+  const ui = render(<Pair enabled={false} />)
+  const roots = Array.from(ui.container.querySelectorAll('main'))
+  const canvases: HTMLCanvasElement[] = []
+  for (const root of roots) {
+    Object.defineProperties(root, { clientWidth: { value: 1200 }, clientHeight: { value: 700 } })
+    const group = Array.from(root.querySelectorAll('canvas'))
+    canvases.push(group[0]!)
+    group.forEach((canvas, index) => {
+      setFrame(canvas, { aspect: 1, regions: [], rect: { x: 0, y: 0, width: 1, height: 1 },
+        alphaAt: () => 255, copyTo() {} })
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(200 * index, 100, 40, 40))
+    })
+  }
+  const endpoints = plans.map(({ plan }) => interpolate(plan as Preview).at(-1)!)
+  function masks() {
+    return endpoints.map(({ x, y }, i) => {
+      const actor = i % 2
+      vi.mocked(canvases[actor]!.getBoundingClientRect).mockReturnValue(new DOMRect(550 + x, 600 - y, 100, 100))
+      const rows = readMask(roots[actor]!)
+      expect(rows.some(row => row.length > 0)).toBe(true)
+      return rows
+    })
+  }
+  const baseline = masks()
+  for (const canvas of canvases) vi.mocked(canvas.getBoundingClientRect).mockReturnValue(new DOMRect(300, 200, 100, 100))
+  await act(async () => vi.advanceTimersByTimeAsync(50))
+  await act(async () => ui.rerender(<Pair enabled />))
+  const watches = invoke.mock.calls.filter(([name]) => name === 'watch_metrics')
+  expect(watches).toHaveLength(2)
+  for (const [, params] of watches) {
+    const { events } = params as { events: { send(values: Reading[]): void } }
+    act(() => events.send([down(900000), { ...down(0), metric: 'upload' }]))
+  }
+  expect(ui.container.querySelectorAll('.network-strip:not([hidden])')).toHaveLength(2)
+  expect(masks()).toEqual(baseline)
+  expect(failed).not.toHaveBeenCalled()
+  for (const host of hosts) expect(host.setMask).toHaveBeenCalledOnce()
+  await act(async () => ui.rerender(<Pair enabled={false} />))
+  expect(invoke.mock.calls.filter(([name]) => name === 'unwatch_metrics')).toHaveLength(2)
 })

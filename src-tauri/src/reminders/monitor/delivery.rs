@@ -378,14 +378,17 @@ impl Engine {
                 round.mirror = Some(window.clone());
             }
         }
-        for &i in &round.candidates {
+        // All matching rules share one speaker. Candidates before the
+        // accepted ticket were already skipped or declined. Keep their
+        // individual reasons even after the alternate has acknowledged.
+        for (position, &i) in round.candidates.iter().enumerate() {
             let row = &mut book.0[i];
             row.by = Some(t.id);
-            row.live.reason = if row.id == t.id {
-                "已送达"
-            } else {
-                "同一读数合并播报"
-            };
+            if i == round.current() {
+                row.live.reason = "已送达";
+            } else if position >= round.cursor {
+                row.live.reason = "同一读数合并播报";
+            }
         }
         round.shown = true;
         t.until = until;

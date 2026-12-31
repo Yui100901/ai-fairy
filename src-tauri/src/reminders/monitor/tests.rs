@@ -227,6 +227,8 @@ fn same_reading_rechecks_owner_window_falls_back_and_publishes_a_single_voice() 
     assert!(e.respond(route, &mut book, HOUSE, 2, true, 30003));
     assert!(!e.respond(route, &mut book, HOUSE, 2, true, 30004));
     assert!(book.0.iter().all(|row| row.by == Some(B)));
+    assert_eq!(book.0[0].live.reason, "窗口拒收、静默或读数过期");
+    assert_eq!(book.0[1].live.reason, "已送达");
     let messages = out.lock().unwrap();
     let shows: Vec<_> = messages.iter().filter(|m| m["kind"] == "show").collect();
     assert_eq!(shows.len(), 1);
@@ -370,4 +372,220 @@ fn full_but_idle_volume_and_busy_disk_with_free_space_only_alert_their_own_metri
             }
         }
     }
+}
+
+#[test]
+fn cross_525_alternate_preserves_a_busy_reason_but_untried_candidates_are_merged() {
+    for blocked in [true, false] {
+        let (mut engine, mut book, w, out) = setup();
+        for sec in 0..=30 {
+            engine.read(&w, &mut book, 7, false, &[reading(sec, 90.)], sec * 1000);
+        }
+        let facts = Facts {
+            house: true,
+            blocked: blocked.then_some(A).into_iter().collect(),
+            ..Default::default()
+        };
+        let route = Routing {
+            windows: &w,
+            facts: &facts,
+        };
+        let mut serial = 0;
+        engine.advance(&w, &mut book, &facts, &mut serial, 30000);
+        assert!(engine.respond(route, &mut book, HOUSE, serial, true, 30001));
+        engine.advance(&w, &mut book, &facts, &mut serial, 30002);
+        let messages = out.lock().unwrap();
+        let rows = &messages.last().unwrap()["rows"];
+        let winner = if blocked { B } else { A };
+        assert_eq!(rows[0]["by"], winner.as_str());
+        assert_eq!(rows[1]["by"], winner.as_str());
+        if blocked {
+            assert_eq!(rows[0]["reason"], "目标忙碌或已离场");
+            assert_eq!(rows[1]["reason"], "已送达");
+        } else {
+            assert_eq!(rows[0]["reason"], "已送达");
+            assert_eq!(rows[1]["reason"], "同一读数合并播报");
+        }
+        assert_eq!(messages.iter().filter(|e| e["kind"] == "show").count(), 1);
+    }
+}
+
+#[test]
+fn cross_525_work_occupancy_blocks_idle_and_encounter_but_another_original_can_accept() {
+    use ai_fairy::{
+        psychology::state::{Host, MindEvent},
+        social::{Member, Proximity, Rect},
+    };
+    let facts = Facts {
+        house: true,
+        blocked: BTreeSet::from([A]),
+        ..Default::default()
+    };
+    let module: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../schemas/psychology/slow-warmup.json"
+    ))
+    .unwrap();
+    let mut minds = Host::default();
+    let mut control = Proximity::default();
+    let mut occupied = Proximity::default();
+    let mut control_count = 0;
+    for at in (28_000..=30_000).step_by(500) {
+        let mut members = [A, B].map(|id| Member {
+            id: id.as_str().into(),
+            label: id.as_str().into(),
+            screen: "screen".into(),
+            scale: 1.,
+            sampled_at: at,
+            body: Rect {
+                x: if id == A { 0. } else { 110. },
+                y: 0.,
+                width: 100.,
+                height: 100.,
+            },
+            initiate: true,
+            respond: true,
+            ..Default::default()
+        });
+        control_count += control.observe(at, &members).len();
+        if at == 30_000 {
+            members[0].busy = facts.blocked.contains(&A);
+        }
+        assert!(occupied.observe(at, &members).is_empty());
+    }
+    assert_eq!(control_count, 1);
+    let idle = MindEvent::new(A.as_str(), "pet.idle", "idle-1", 30_000);
+    let decision = minds
+        .report(&idle, &module, 1, 30_000, &json!({"blocked":"busy"}))
+        .unwrap();
+    assert_eq!(decision["decision"]["reason"], "busy");
+    assert!(decision["decision"]["chosen"].is_null());
+    assert!(decision["decision"].get("draw").is_none());
+
+    let (mut engine, mut book, w, out) = setup();
+    for t in 0..=30 {
+        engine.read(&w, &mut book, 7, false, &[reading(t, 90.)], t * 1000);
+    }
+    let mut serial = 0;
+    engine.advance(&w, &mut book, &facts, &mut serial, 30_000);
+    let route = Routing {
+        windows: &w,
+        facts: &facts,
+    };
+    assert!(engine.respond(route, &mut book, HOUSE, serial, true, 30_001));
+    assert!(!engine.respond(route, &mut book, HOUSE, serial, true, 30_002));
+    assert_eq!(book.0[0].live.reason, "目标忙碌或已离场");
+    assert_eq!(book.0[0].by, Some(B));
+    let events = out.lock().unwrap();
+    let offers: Vec<_> = events
+        .iter()
+        .filter(|m| m["kind"] == "offer" || m["kind"] == "show")
+        .collect();
+    assert_eq!(offers.len(), 2);
+    assert!(offers.iter().all(|m| m["id"] == B.as_str()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn cross_525_two_originals_share_sampler_with_reminders_and_tray_reconnect_never_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::cross_525_hub(dir.path().into());
+    assert_eq!(hub.cross_525_counts(), (2, 1));
+    let (_, mut book, w, out) = setup();
+    let mut engine = Engine::default();
+    for pet in [A, B] {
+        book.edit(
+            pet,
+            Metric::Download,
+            Some(Rule {
+                unit: "MB/s".into(),
+                high: 20.,
+                low: 15.,
+                high_seconds: 1,
+                low_seconds: 1,
+                ..rule()
+            }),
+        )
+        .unwrap();
+    }
+    let mut facts = Facts {
+        house: true,
+        windows: [A, B].map(|id| (id, id.as_str().into())).into(),
+        ..Default::default()
+    };
+    let roster = [owner(A), owner(B)];
+    let mut serial = 0;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    engine.sync(
+        &hub,
+        &tx,
+        Routing {
+            windows: &w,
+            facts: &facts,
+        },
+        &mut book,
+        &roster,
+        &mut serial,
+    );
+    assert_eq!(hub.cross_525_counts(), (3, 2));
+    // Warming pushes are not observations.
+    assert!(matches!(rx.try_recv(), Ok(Message::Metrics(..))));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let mut feed = |at, value, engine: &mut Engine, book: &mut Book| {
+        hub.cross_525_network(at, value);
+        let Message::Metrics(generation, gap, batch) = rx.try_recv().unwrap() else {
+            panic!("missing native sample")
+        };
+        engine.read(&w, book, generation, gap, &batch, at)
+    };
+    assert!(!feed(now - 2000, Some(20_000_000.), &mut engine, &mut book));
+    assert!(feed(now - 1000, Some(20_000_000.), &mut engine, &mut book));
+    engine.advance(&w, &mut book, &facts, &mut serial, now - 1000);
+    assert!(engine.respond(
+        Routing {
+            windows: &w,
+            facts: &facts
+        },
+        &mut book,
+        HOUSE,
+        serial,
+        true,
+        now - 999
+    ));
+    facts.house = false;
+    engine.advance(&w, &mut book, &facts, &mut serial, now - 800);
+    assert!(!feed(now - 500, None, &mut engine, &mut book));
+    facts.house = true;
+    engine.sync(
+        &hub,
+        &tx,
+        Routing {
+            windows: &w,
+            facts: &facts,
+        },
+        &mut book,
+        &roster,
+        &mut serial,
+    );
+    assert!(!feed(now, Some(23_000_000.), &mut engine, &mut book));
+    engine.advance(&w, &mut book, &facts, &mut serial, now);
+    assert!(book
+        .0
+        .iter()
+        .filter(|r| r.metric == Metric::Download)
+        .all(|r| r.high && r.by == Some(A)));
+    assert_eq!(
+        out.lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m["kind"] == "show")
+            .count(),
+        1
+    );
+    hub.remove_window("a");
+    hub.remove_window("b");
+    assert_eq!(hub.cross_525_counts(), (1, 2));
+    engine.stop(&hub, &w);
+    assert_eq!(hub.cross_525_counts(), (0, 0));
 }
