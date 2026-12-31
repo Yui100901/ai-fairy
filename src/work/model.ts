@@ -52,7 +52,7 @@ function normalizedPhase(kind: Kind): Phase | undefined {
   return Object.hasOwn(rank,kind) ? kind as Phase : 'busy'
 }
 
-// One board per opt-in and binding generation. Keep terminal records after
+// Simulation only. Native feeds arrive as typed snapshots. Keep terminal records after
 // their animation expires, so an older in-flight start cannot resurrect one.
 export class WorkBoard {
   private edges: {stage:Phase; proof:string}[] = []

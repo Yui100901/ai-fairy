@@ -89,8 +89,7 @@ function readiness() {
 const isQuota = (action: string) => ['low', 'urgent', 'empty', 'restored'].includes(action)
 const terminal = (action: Action) => action === 'work-done' || action === 'work-failed'
 const delivered = new WeakSet<Reaction>()
-const duration = (action: Action) => action === 'thinking' || action === 'talking' ? 120_000 :
-  action.startsWith('work-') && !terminal(action) ? 60_000 : 4500
+const duration = (action: Action) => action === 'thinking' || action === 'talking' ? 120_000 : 4500
 
 export function useReactionDisplay(
   pet: Visual, current: Reaction | undefined, visible: boolean,
@@ -129,19 +128,16 @@ export function useReactionDisplay(
     // before consuming its only terminal notification.
     if (terminal(action)) void Promise.resolve().then(send)
     else send()
-    let refresh: number | undefined
     const ready = work && !result ? readiness() : undefined
     if (ready) {
       // A pet resubscribes after a drag, recording or play action.
       ready.onmessage = ({ data }) => {
         if (data?.id === id && data.revision === revision && data.action === 'ready') send()
       }
-      refresh = window.setInterval(send, 30_000)
     }
     return () => {
       live = false
       ready?.close()
-      window.clearInterval(refresh)
       if (sent) bus.postMessage({ id, revision, action: 'clear' })
       bus.close()
     }
@@ -197,17 +193,29 @@ export function useWindowReaction(pet: Visual, blocked: boolean, companionBusy?:
         setCurrent({ action: data.action, workCue })
       }
     }
-    const ready = readiness()
-    ready?.postMessage?.({ id, revision, action: 'ready' })
-    ready?.close()
+    // Subscribe once and request the current active pose after a hidden
+    // interval. A terminal is never replayed to a newly visible window.
+    const resume = () => {
+      if (document.hidden) {
+        setCurrent(old => old?.action.startsWith('work-') ? undefined : old)
+        return
+      }
+      const ready = readiness()
+      ready?.postMessage?.({ id, revision, action: 'ready' })
+      ready?.close()
+    }
+    resume()
+    document.addEventListener('visibilitychange', resume)
     return () => {
       active = false
+      document.removeEventListener('visibilitychange', resume)
       bus.close()
     }
   }, [id, revision, blocked, companionBusy])
 
   useEffect(() => {
-    if (!current) return
+    // The owning source sends clear on expiry, revocation or replacement.
+    if (!current || current.action.startsWith('work-')) return
     const timer = window.setTimeout(() => setCurrent(undefined), current.alert ? current.alert.expires - Date.now() : duration(current.action))
     return () => window.clearTimeout(timer)
   }, [current])

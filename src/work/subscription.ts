@@ -1,17 +1,12 @@
 import { useEffectEvent, useLayoutEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { subscribe, type Update, type WorkApi } from './client'
 import type { Action } from '../appearance/actions'
-import type { Builtin, PetId } from '../preview/model'
+import type { PetId } from '../preview/model'
 import type { Profile } from '../profiles/model'
 import { WorkBoard, type Phase, type WorkInput, type WorkFeed } from './model'
 import { cueFor, readMapping, type VisualCue } from './visual'
 import { localSignal } from '../runtime/signals'
-
-interface Binding { petId: PetId; runtime: Builtin; generation: number }
-export interface WorkApi {
-  open: (binding: Binding) => Promise<string>
-  poll: (code: string) => Promise<unknown[]>
-  close: (code: string) => Promise<void>
-}
 
 export type Observe = (id: PetId, feed?: WorkFeed, disconnected?: boolean) => void
 interface SessionProps {
@@ -37,36 +32,35 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
     total(0)
     show(undefined)
     if (!enabled) return
-    const board = new WorkBoard(Date.now())
     const signal = localSignal(id, 'work.phase')
     let active: Phase | undefined
     let hint: VisualCue | undefined
     let epoch = 0
     let closed = false
-    let channel: string | undefined
-    let expiry: number | undefined
     let due = Infinity
-    let polling: number | undefined
     let unsubscribe: (() => void) | undefined
 
-    function publish() {
+    function publish({ snapshot: snap, phases, resultAt, pulse }: Omit<Update, 'version'>) {
       if (closed) return
       const now = Date.now()
-      const snap = board.snapshot(now)
-      const next = { phase: snap.phase, expires: snap.expires ?? Infinity }
+      // Force a separate commit for a native start/end pair captured in the
+      // same scan. Otherwise React can batch the entire interruption away.
+      if (pulse && !document.hidden && snap.updated !== undefined && snap.updated <= now && now - snap.updated < 3000)
+        flushSync(() => change(id, pulse))
+      if (closed) return
+      if (snap.updated !== undefined) seen(true)
       total(snap.active)
-      observe?.(id, { ...snap, runtime, generation, source: api ? 'local' : 'simulation' })
-      const terminal = next.phase === 'done' || next.phase === 'failed'
-      const phases = board.takePhases()
-      if (active !== next.phase || terminal || phases.length) { hint = undefined; epoch++ }
-      if (active !== next.phase || terminal) signal.end(now)
-      active = next.phase
-      if (active && !terminal && !signal.extend(now, next.expires)) active = undefined
+      const { phase, active: running, tier: level, counts, detail, updated, expires, results } = snap
+      observe?.(id, { phase, active: running, tier: level, counts, detail, updated, expires, results,
+        runtime, generation, source: api ? 'local' : 'simulation' })
+      const interrupt = api && running > 0 && (!active || active === 'done' || active === 'failed')
+      const terminal = phase === 'done' || phase === 'failed'
+      if (active !== phase || terminal || phases.length) { hint = undefined; epoch++ }
+      active = phase
+      due = expires ?? Infinity
       show(active)
-      // Use the original event time. A visible but late completion, a
-      // simulation or an unmasked older result cannot invite another pet.
-      const at = api && terminal && active ? board.takeResultAt(active, now) : undefined
-      const invite = at !== undefined && !!signal.instant(at, now)
+      // The host supplies this opportunity only for a fresh terminal edge.
+      const invite = resultAt !== undefined && terminal && !!signal.instant(resultAt, now)
       const mapping = readMapping(id)
       const fallback = active ? cueFor(snap, mapping) : undefined
       const tier = snap.tier >= 3 ? 'group' : snap.tier === 2 ? 'double' : 'single'
@@ -87,17 +81,15 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
           change(id,stage,false,hint)
         })
       }
-      if (cue && !(cue.slot === 'single' && cue.atom === 'thinking')) change(id, active, invite, cue)
-      else if (invite) change(id, active, true)
-      else change(id, active)
-      window.clearTimeout(expiry)
-      due = next.expires
-      if (Number.isFinite(due)) expiry = window.setTimeout(publish, due - now)
-    }
-
-    function resume() {
-      // Timers can be suspended while wall-clock deadlines continue to pass.
-      if (!document.hidden && Date.now() >= due) publish()
+      function display() {
+        if (cue && !(cue.slot === 'single' && cue.atom === 'thinking')) change(id, active, invite, cue)
+        else if (invite) change(id, active, true)
+        else change(id, active)
+      }
+      // Separate adjacent native batches, too. Tauri can deliver both
+      // callbacks in one JS turn after a brief scheduling delay.
+      if (interrupt) flushSync(display)
+      else display()
     }
 
     function stop(disconnected = false) {
@@ -105,14 +97,9 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
       closed = true
       signal.end(Date.now())
       unsubscribe?.()
-      window.clearTimeout(expiry)
-      window.clearTimeout(polling)
-      document.removeEventListener('visibilitychange', resume)
-      window.removeEventListener('focus', resume)
-      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('pagehide', error)
       observe?.(id, undefined, disconnected)
       change(id)
-      if (channel) void api?.close(channel).catch(() => {})
     }
 
     function error() {
@@ -121,37 +108,40 @@ export function useSubscription({ pet, api, change, register, enabled, failed, o
       failed()
     }
 
-    async function poll() {
-      if (!api || !channel || closed) return
-      try {
-        const batch = await api.poll(channel)
+    if (api && runtime !== 'unbound') {
+      window.addEventListener('pagehide', error)
+      unsubscribe = subscribe(api, { petId: id, runtime, generation }, { opened, receive: publish, failed: error })
+    } else {
+      // Simulations have no native owner and keep their own presentation clock.
+      const board = new WorkBoard(Date.now())
+      let expiry: number | undefined
+      function renderDemo() {
         if (closed) return
         const now = Date.now()
-        const accepted = board.accept(batch, now)
-        if (accepted) seen(true)
-        if (accepted || now >= due) publish()
-        polling = window.setTimeout(poll, 1000)
-      } catch { error() }
-    }
-
-    document.addEventListener('visibilitychange', resume)
-    window.addEventListener('focus', resume)
-    window.addEventListener('pageshow', resume)
-    observe?.(id, { ...board.snapshot(Date.now()), runtime, generation, source: api ? 'local' : 'simulation' })
-    if (api && runtime !== 'unbound') {
-      void api.open({ petId: id, runtime, generation }).then(value => {
-        if (closed) return api.close(value)
-        channel = value
-        opened(value)
-        void poll()
-      }).catch(error)
-    } else {
-      unsubscribe = register(id, (task, phase) => {
+        publish({ snapshot: board.snapshot(now), phases: [] })
+        window.clearTimeout(expiry)
+        if (Number.isFinite(due)) expiry = window.setTimeout(renderDemo, Math.max(1, due - now))
+      }
+      function resume() {
+        if (!document.hidden && Date.now() >= due) renderDemo()
+      }
+      document.addEventListener('visibilitychange', resume)
+      window.addEventListener('focus', resume)
+      window.addEventListener('pageshow', resume)
+      observe?.(id, { ...board.snapshot(Date.now()), runtime, generation, source: 'simulation' })
+      const release = register(id, (task, phase) => {
         if (closed) return
         const now = Date.now()
         board.accept([{ task, at: now, kind: phase === 'thinking' ? 'begin' : phase }], now)
-        publish()
+        renderDemo()
       })
+      unsubscribe = () => {
+        release()
+        window.clearTimeout(expiry)
+        document.removeEventListener('visibilitychange', resume)
+        window.removeEventListener('focus', resume)
+        window.removeEventListener('pageshow', resume)
+      }
     }
     return stop
   }, [id, runtime, generation, api, change, failed, register, enabled, observe])
