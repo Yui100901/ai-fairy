@@ -18,6 +18,7 @@ const hand: SpatialZone = { id: 'hand', partId: 'hand-left', target: 'node:LeftH
   base: 'body', accepts: ['touch'] }
 const change = vi.fn(), hit = vi.fn(), capture = vi.fn(), pose = vi.fn()
 const drawImage = vi.fn(), seek = vi.fn(), dispose = vi.fn()
+const ellipse = vi.fn(), lineTo = vi.fn()
 let alpha = 255
 
 // The only replacement is WebGL presentation and native asset loading. The
@@ -26,6 +27,8 @@ beforeEach(() => {
   alpha = 255
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     clearRect: vi.fn(), drawImage, getImageData: () => ({ data: [0, 0, 0, alpha] }),
+    beginPath: vi.fn(), stroke: vi.fn(), fill: vi.fn(), setLineDash: vi.fn(),
+    arc: vi.fn(), ellipse, rect: vi.fn(), moveTo: vi.fn(), lineTo,
   } as unknown as CanvasRenderingContext2D)
   vi.mocked(loadModel).mockImplementation(async (_pack, _model, _revision, _fail, signal) => {
     const palm = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ side: DoubleSide }))
@@ -124,8 +127,10 @@ it('discards transparent picks and binds a local capsule from a visible point', 
   set('圆柱半高', '0.3')
   set('旋转 Z (°)', '-45')
   set('部位编号', 'hand-left')
+  lineTo.mockClear()
   fireEvent.click(field('显示骨架'))
-  expect(view.container.querySelectorAll('polyline')).toHaveLength(4)
+  expect(view.container.querySelectorAll('canvas')).toHaveLength(2)
+  expect(lineTo.mock.calls.length).toBeGreaterThanOrEqual(4 * 32)
   click('试触三维模型')
   expect(screen.getByRole('status').textContent).toContain('局部体积')
   click('加入草稿')
@@ -140,12 +145,12 @@ it('copies a clean paused cardinal view and displays AI projections only at the 
   }]} />)
   await ready()
   fireEvent.click(field('显示骨架'))
-  expect(view.container.querySelector('ellipse')).toBeNull()
+  expect(ellipse).not.toHaveBeenCalled()
   set('旋转视角', '21')
   expect(button('选择正侧背面后截取').disabled).toBe(true)
   fireEvent.click(screen.getByText(/核对视角候选/))
   click(/左手 .*左侧 .*420 ms/)
-  expect(view.container.querySelector('ellipse')).toBeTruthy()
+  expect(ellipse).toHaveBeenCalled()
   expect(pose).toHaveBeenCalledWith(0, 420)
   expect(seek).toHaveBeenLastCalledWith({ elapsedMs: 420 })
   expect(capture).not.toHaveBeenCalled()
@@ -154,8 +159,10 @@ it('copies a clean paused cardinal view and displays AI projections only at the 
   const canvas = view.container.querySelector('canvas')
   expect(drawImage).toHaveBeenLastCalledWith(canvas, 0, 0)
   expect(capture.mock.lastCall![0].canvas).not.toBe(canvas)
+  expect(drawImage).not.toHaveBeenCalledWith(view.container.querySelector('canvas[aria-hidden]'), 0, 0)
+  ellipse.mockClear()
   set('动画进度（毫秒）', '421')
-  expect(view.container.querySelector('ellipse')).toBeNull()
+  expect(ellipse).not.toHaveBeenCalled()
   expect(change).not.toHaveBeenCalled()
   expect(loadModel).toHaveBeenCalledOnce()
 })

@@ -50,23 +50,53 @@ interface Props extends PreviewOptions {
 }
 
 function Guide({ guide, hints }: { guide: SpatialGuide; hints: readonly SpatialHint[] }) {
-  return <svg className="spatial-overlay" aria-hidden="true" viewBox="0 0 1 1" fill="none" strokeWidth=".005">
-    {!!guide.joints.length && <g stroke="#246c9c">
-      <path d={guide.joints.map(({ point, parent }) => parent
-        ? 'M' + parent.x + ' ' + parent.y + 'L' + point.x + ' ' + point.y : '').join('')} />
-      <path strokeLinecap="round" strokeWidth=".014"
-        d={guide.joints.map(({ point }) => 'M' + point.x + ' ' + point.y + 'h0').join('')} />
-    </g>}
-    <g stroke="#8948bd" strokeDasharray=".018 .012" fill="#8948bd1c">
-      {hints.map(({ shape, x, y, width, height }, i) => shape === 'rect'
-        ? <rect key={i} x={x} y={y} width={width} height={height} />
-        : <ellipse key={i} cx={x + width / 2} cy={y + height / 2} rx={width / 2} ry={height / 2} />)}
-    </g>
-    <g stroke="#c54b04">
-      {guide.outlines.map((path, i) => <polyline key={i} points={path.map(p => p.x + ',' + p.y).join(' ')} />)}
-      {guide.center && <circle cx={guide.center.x} cy={guide.center.y} r=".012" fill="white" />}
-    </g>
-  </svg>
+  const overlay = useRef<HTMLCanvasElement>(null)
+  useLayoutEffect(() => {
+    const ctx = overlay.current?.getContext('2d')
+    if (!ctx) return
+    ctx.clearRect(0, 0, edge, edge)
+    ctx.lineWidth = 2.5
+    ctx.strokeStyle = '#246c9c'
+    ctx.fillStyle = '#e8fcff'
+    ctx.beginPath()
+    for (const { point, parent } of guide.joints) {
+      if (parent) {
+        ctx.moveTo(parent.x * edge, parent.y * edge)
+        ctx.lineTo(point.x * edge, point.y * edge)
+      }
+      ctx.moveTo(point.x * edge + 4, point.y * edge)
+      ctx.arc(point.x * edge, point.y * edge, 4, 0, Math.PI * 2)
+    }
+    ctx.fill()
+    ctx.stroke()
+    ctx.strokeStyle = '#8948bd'
+    ctx.fillStyle = '#8948bd1c'
+    ctx.setLineDash([9, 6])
+    for (const { shape, x, y, width, height } of hints) {
+      if (!(width > 0 && height > 0 && x >= 0 && y >= 0 && x + width <= 1 && y + height <= 1)) continue
+      ctx.beginPath()
+      if (shape === 'rect') ctx.rect(x * edge, y * edge, width * edge, height * edge)
+      else ctx.ellipse((x + width / 2) * edge, (y + height / 2) * edge, width * edge / 2, height * edge / 2,
+        0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    }
+    ctx.setLineDash([])
+    ctx.strokeStyle = '#c54b04'
+    ctx.fillStyle = 'white'
+    for (const path of guide.outlines) {
+      ctx.beginPath()
+      path.forEach(({ x, y }, i) => i ? ctx.lineTo(x * edge, y * edge) : ctx.moveTo(x * edge, y * edge))
+      ctx.stroke()
+    }
+    if (guide.center) {
+      ctx.beginPath()
+      ctx.arc(guide.center.x * edge, guide.center.y * edge, 6, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    }
+  }, [guide, hints])
+  return <canvas ref={overlay} width={edge} height={edge} aria-hidden="true" />
 }
 
 export function Preview({ packId, model, revision, scene, picker, focus, zones, allowPoint, disabled,

@@ -49,7 +49,7 @@
   cursor: crosshair;
   background: repeating-conic-gradient(#f1f5f6 0% 25%, #fff 0% 50%) 50% / 24px 24px;
 }
-.spatial-editor .spatial-stage :is(canvas, svg) {
+.spatial-editor .spatial-stage canvas {
   position: absolute;
   inset: 0;
   width: 100%;
