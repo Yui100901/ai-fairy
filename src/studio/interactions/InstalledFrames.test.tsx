@@ -95,6 +95,7 @@ it('opens a single unmarked PNG, captures a separate clean image and only writes
   expect(changed).not.toHaveBeenCalled()
   expect(canvas.parentElement?.querySelectorAll('i').length).toBeGreaterThan(0)
   const photo = current()[0]!
+  expect(photo).toMatchObject({ frameScoped: false })
   const capture = await photo.capture()
   expect(capture).not.toBe(canvas)
   expect([capture.width, capture.height, capture.isConnected]).toEqual([120, 80, false])
@@ -117,11 +118,12 @@ it('uses original strip coordinates and cut intersections, reuses a strip and re
   const canvas = await visible('moon:nod', 2)
   expect([canvas.width, canvas.height]).toEqual([40, 80])
   expect(invoke).toHaveBeenCalledWith('resolve_pack_action', expect.objectContaining({
-    action: 'moon:nod', packId: 'sample', petId: 'codex', sourceId: 'sample',
+    action: 'moon:nod', packId: 'sample', petId: undefined, sourceId: 'sample',
   }))
   expect(invoke).toHaveBeenCalledWith('read_pack_strip', { packId: 'sample', catalogRevision: 8, assetId: 2, index: 0 })
   expect(drawImage.mock.calls.at(-1)?.slice(1)).toEqual([80, 0, 40, 80, 0, 0, 40, 80])
   expect(current().map(f => f.frame)).toEqual([2, 3, 4])
+  expect(current()[0]).toMatchObject({ frameScoped: true })
   const remote = current()[2]!
   await remote.capture()
   expect(drawImage.mock.calls.at(-1)?.slice(1)).toEqual([40, 0, 40, 80, 0, 0, 40, 80])
@@ -212,7 +214,29 @@ it('does not silently edit a substitute, video, untrusted cut or a disjoint set 
   await expect(resolve({ candidates: [still, { ...still, kind: 'video' }] })).rejects.toThrow('全部候选')
   await expect(resolve({ candidates: [{ ...strip, cut: { firstFrame: 1, lastFrame: 6 } }] })).rejects.toThrow('范围无效')
   await expect(resolve({ candidates: [still, limited] })).rejects.toThrow('没有共同播放帧')
+  await expect(resolveMedia(pack.packId, { id: custom.actionId, sourceId: 'other' })).rejects.toThrow('作者原画')
   expect(decode).not.toHaveBeenCalled()
+})
+
+it('keeps the wearer out of direct views, discovery and copy targets, including exact-action remaps', async () => {
+  const base = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'resolve_pack_action' && args.petId) {
+      return { requestedAction: args.action, resolvedAction: args.action, candidates: [{ ...still, assetId: 99 }] }
+    }
+    return base(command, args)
+  })
+  render(<Editor initial={{ zones: [ear], notes: [], parts: {} }} />)
+  await visible()
+  expect(invoke).toHaveBeenCalledWith('read_pack_still', expect.objectContaining({ assetId: 1 }))
+  change('复制到其他姿势', 'moon:nod')
+  click('复制到该姿势的首帧')
+  await waitFor(() => expect(last().zones.at(-1)).toMatchObject({ action: 'moon:nod', firstFrame: 2 }))
+  click('查找更多绑定动作')
+  await screen.findByText(/额外找到/)
+  const plans = invoke.mock.calls.filter(([name]) => name === 'resolve_pack_action').map(([, args]) => args)
+  expect(plans.length).toBeGreaterThan(2)
+  expect(plans.every(args => !args.petId && !args.localPose)).toBe(true)
 })
 
 it('refuses an asynchronous copy when the source was changed while checking the target', async () => {

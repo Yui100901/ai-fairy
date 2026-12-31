@@ -38,7 +38,8 @@ export function installedActions(pack: Pack, zones: readonly Hotspot[], catalog:
   if (!actions.size && pack.kinds.some(kind => kind === 'still' || kind === 'strip')) include('idle')
   for (const zone of [...(pack.hotspots ?? []), ...zones]) if (!actions.has(zone.action)) include(zone.action)
   for (const item of catalog) {
-    if (item.kind !== 'atom' || item.reason || item.packId !== pack.packId || !ACTION_ID.test(item.actionId)) continue
+    if (item.kind !== 'atom' || item.reason || item.packId !== pack.packId || item.sourceId !== pack.packId ||
+      !ACTION_ID.test(item.actionId)) continue
     actions.set(item.actionId, { id: item.actionId, name: item.name, sourceId: item.sourceId })
   }
   return [...actions.values()].sort((a, b) => Number(b.id === 'core:idle') - Number(a.id === 'core:idle'))
@@ -46,13 +47,17 @@ export function installedActions(pack: Pack, zones: readonly Hotspot[], catalog:
 
 // Hotspots refer to an action, not to a specific random candidate. A frame
 // range must therefore be valid for every authorized cut of the action.
-export async function resolveMedia(packId: string, action: Pick<InstalledAction, 'id' | 'sourceId'>, petId?: string): Promise<InstalledMedia> {
+export async function resolveMedia(packId: string, action: Pick<InstalledAction, 'id' | 'sourceId'>): Promise<InstalledMedia> {
   const { id, sourceId } = action
+  if (sourceId !== packId && sourceId !== 'builtin') throw Error('只能标定当前角色包的作者原画。')
   // Some old duet slots predate the atomic library and only accept their
   // original flat slot name. Never retry an explicit skip as a legacy request.
   const legacy = id.replace(':', '-')
   const raw = isDuet(legacy) && !dictionary.has(id)
-  const plan = await resolveAction(packId, raw ? legacy : id, !raw && petId ? { petId, sourceId } : undefined)
+  // A wearer override may resolve to the very same action id but draw
+  // another asset. Only ask for the immutable author surface, even for
+  // discovery and copy targets. The wearer's id is a UI lifetime key only.
+  const plan = await resolveAction(packId, raw ? legacy : id, raw ? undefined : { sourceId })
   if (canonical(plan.resolvedAction) !== id || plan.reason || plan.requestedAction && canonical(plan.requestedAction) !== id)
     throw Error('当前动作使用替代画面，请选择有专属素材的姿势。')
   if (!plan.candidates.length || plan.candidates.some(item => item.kind !== 'still' && item.kind !== 'strip'))

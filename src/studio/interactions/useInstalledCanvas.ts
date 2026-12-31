@@ -2,11 +2,11 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { hitThreshold } from '../../appearance/frame'
 import { hotspotAt, type Hotspot } from '../../appearance/hotspots'
 import type { Candidate } from '../../appearance/pack'
-import type { VisionFrame } from '../vision/client'
+import type { InstalledFrame } from './installedVision'
 import { captureCell, loadCells, paintCell, type Cells, type InstalledMedia } from './installedMedia'
 
 export interface FrameEvents {
-  onFrames?: (frames: VisionFrame[]) => void
+  onFrames?: (frames: InstalledFrame[]) => void
   onHit?: (zone?: Hotspot) => void
 }
 
@@ -58,7 +58,7 @@ export function useInstalledCanvas(media: InstalledMedia, asset: Candidate, fram
     const { action, first, last } = media
     const frames = [...new Set([frame, first, Math.floor((first + last) / 2), last])]
     callbacks.current.onFrames?.(frames.map(n => ({
-      action, frame: n, view: 'flat',
+      action, frame: n, view: 'flat', frameScoped: media.frameScoped,
       capture: () => captureCell(media, asset, cells, n, () => active),
     })))
     return () => { active = false; callbacks.current.onFrames?.([]) }

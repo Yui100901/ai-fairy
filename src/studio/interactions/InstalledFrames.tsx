@@ -32,7 +32,7 @@ export function InstalledFrames(props: InstalledFramesProps) {
 }
 
 function Library(props: InstalledFramesProps) {
-  const { pack, petId, zones } = props
+  const { pack, zones } = props
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [selected, choose] = useState('')
   const [retry, reload] = useState(0)
@@ -63,7 +63,7 @@ function Library(props: InstalledFramesProps) {
       while (mounted.current && queue.length) {
         const row = queue.shift()!
         try {
-          await resolveMedia(pack.packId, row, petId)
+          await resolveMedia(pack.packId, row)
           found.add(row.id)
         } catch { /* Missing, replaced or non-flat poses are not editable. */ }
       }
@@ -75,6 +75,7 @@ function Library(props: InstalledFramesProps) {
     }
   }
   return <section className="kit-editor" aria-label="已安装形象的二维部位">
+    <small>仅标定角色包的作者原画。精灵改绑素材或使用替代画面时，这些热区暂不生效。</small>
     <div className="kit-fields">
       {action && <label>标定姿势<select value={action.id} onChange={e => choose(e.target.value)}>
         {actions.map(a => <option key={a.id} value={a.id}>{a.name === a.id ? a.id : a.name + ' · ' + a.id}</option>)}
@@ -94,20 +95,20 @@ function Pose({ action, targets, editor }: {
   action: InstalledAction; targets: InstalledAction[]; editor: InstalledFramesProps
 }) {
   const { id, sourceId } = action
-  const { pack: { packId }, petId } = editor
+  const { pack: { packId } } = editor
   const [media, loaded] = useState<InstalledMedia>()
   const [problem, fail] = useState('')
   const [index, choose] = useState(0)
   const [cursor, seek] = useState(0)
   useEffect(() => {
     let active = true
-    void resolveMedia(packId, { id, sourceId }, petId).then(result => {
+    void resolveMedia(packId, { id, sourceId }).then(result => {
       if (active) loaded(result)
     }).catch(error => {
       if (active) fail(error instanceof Error ? error.message : '无法读取当前姿势，请检查已安装的素材。')
     })
     return () => { active = false }
-  }, [id, sourceId, packId, petId])
+  }, [id, sourceId, packId])
   if (!media) return <small role="status">{problem || '正在读取动作…'}</small>
   const { first, last, plan: { candidates } } = media
   const frame = Math.max(first, Math.min(cursor, last))
@@ -153,7 +154,7 @@ function Board({ media, index, frame, editor, targets }: {
     const baseline = stamp(editor)
     report('正在核对目标帧段…')
     try {
-      const dest = await resolveMedia(media.packId, target, editor.petId)
+      const dest = await resolveMedia(media.packId, target)
       if (token !== version.current) return
       if (stamp(live.current) !== baseline) return report('草稿已更新，未复制。请重试。')
       const changed = copyInto(editor, mirror ? { ...zone, x: 1 - (zone.x + zone.width) } : zone, note, to,
