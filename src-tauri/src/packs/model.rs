@@ -57,6 +57,8 @@ pub(super) struct Info {
     pub persona: Option<super::Persona>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub behavior: Option<super::Behavior>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psychology: Option<serde_json::Value>,
     pub bytes: u64,
     pub warnings: Vec<String>,
     pub regions: Vec<Region>,
@@ -211,6 +213,10 @@ impl Info {
                 .poster
                 .as_deref()
                 .is_some_and(|file| file != "poster.png")
+            || self
+                .psychology
+                .as_ref()
+                .is_some_and(|m| super::public::validate_psychology(m).is_err())
             || self.persona.as_ref().is_some_and(|v| v.validate().is_err())
             || self
                 .behavior

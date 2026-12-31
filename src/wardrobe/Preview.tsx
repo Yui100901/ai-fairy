@@ -22,6 +22,7 @@ export interface Behavior {
   events?: Partial<Record<Scene, Rule>>
 }
 export interface PublicModules {
+  psychology?: import('../psychology/config').PsychologyModule
   persona?: Persona
   behavior?: Behavior
 }
@@ -215,6 +216,13 @@ function PackPreview({ pack, size, display }: PreviewProps) {
       {pack.description && <p>{pack.description}</p>}
       {pack.lineCount ? <p>{pack.lineCount} 句原配台词 · {pack.lineAudioCount ?? 0} 段语音</p>
         : <p>未附台词库，保留内置互动。</p>}
+      {pack.psychology && <details>
+        <summary>心理配方 · {pack.psychology.id} · 修订 {pack.psychology.revision}</summary>
+        <p>此附件仅供预览。换装不会替换本只性格，也不会启用互动。</p>
+        {pack.psychology.dependencies?.map(d => <p key={d.sourceId}>
+          {d.sourceId} v{d.major} · {d.actions.join('、')}
+        </p>)}
+      </details>}
       <TemplateDetails persona={pack.persona} behavior={pack.behavior} />
       <div className="wardrobe-poses" role="group" aria-label="预览姿态">
         {poses.map(id => (

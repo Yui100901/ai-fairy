@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Fairy } from '../appearance/Fairy'
 import { Wardrobe } from './Wardrobe'
+import psychology from '../../schemas/psychology/slow-warmup.json'
 
 const native = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -18,7 +19,7 @@ const item = {
   bytes: 3500, warnings: [], inUse: false, canRemove: true, protection: null, lastUsedAt: 5000,
 }
 const selected = {
-  ...item, packId: 'two', lineCount: 7, lineAudioCount: 1, warnings: ['已有同名角色。'],
+  ...item, psychology, packId: 'two', lineCount: 7, lineAudioCount: 1, warnings: ['已有同名角色。'],
   duplicate: true, maxPacks: 256, maxBytes: 256 * 1024 * 1024,
 }
 const paint = vi.fn()
@@ -72,6 +73,9 @@ it('previews one local copy, handles a name collision, and only changes the draf
   fireEvent.click(screen.getByText('选择文件夹'))
   await screen.findByText('用新版换装')
   expect(screen.getByText('7 句原配台词 · 1 段语音')).toBeTruthy()
+  fireEvent.click(screen.getByText('心理配方 · slow-warmup · 修订 1'))
+  expect(screen.getByText('builtin v1 · core:thinking、core:playing')).toBeTruthy()
+  expect(screen.getByText(/换装不会替换本只性格/)).toBeTruthy()
   expect(native.invoke).toHaveBeenCalledWith('preview_pack', { kind: 'folder' })
   expect(screen.getByText(/同名角色/)).toBeTruthy()
   expect(choose).not.toHaveBeenCalled()

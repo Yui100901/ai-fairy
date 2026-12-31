@@ -108,6 +108,9 @@ fn summary<S: serde::Serializer>(info: &Info, serializer: S) -> Result<S::Ok, S:
     if let Some(value) = &info.persona {
         map.serialize_entry("persona", value)?;
     }
+    if let Some(value) = &info.psychology {
+        map.serialize_entry("psychology", value)?;
+    }
     if let Some(value) = &info.behavior {
         map.serialize_entry("behavior", value)?;
     }

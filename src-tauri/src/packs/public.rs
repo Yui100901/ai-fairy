@@ -141,6 +141,18 @@ impl Behavior {
     }
 }
 
+// A companion file has the public schema only. Local settings, permissions
+// and live state are never accepted, including for previously installed packs.
+pub(super) fn validate_psychology(module: &serde_json::Value) -> Result<(), String> {
+    if let Some(issue) = ai_fairy::psychology::validate(module).first() {
+        return Err(format!(
+            "psychology.json · {} · {}",
+            issue.path, issue.message
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicModules {
@@ -148,6 +160,8 @@ pub struct PublicModules {
     pub persona: Option<Persona>,
     #[serde(default, deserialize_with = "supplied")]
     pub behavior: Option<Behavior>,
+    #[serde(default, deserialize_with = "supplied")]
+    pub psychology: Option<serde_json::Value>,
 }
 
 impl Packs {
