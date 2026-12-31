@@ -29,7 +29,7 @@ interface Frame {
 function clear(copy: HTMLCanvasElement | null) {
   if (!copy) return
   if (getFrame(copy)) copy.width = copy.width
-  setFrame(copy, null)
+  setFrame(copy, null, true, true)
 }
 
 function copyFrame(frame: RenderFrame, copy: HTMLCanvasElement) {
@@ -37,7 +37,7 @@ function copyFrame(frame: RenderFrame, copy: HTMLCanvasElement) {
   if (copy.width !== edge || copy.height !== edge) copy.width = copy.height = edge
   try {
     frame.copyTo(copy)
-    setFrame(copy, frame, !getFrame(copy))
+    setFrame(copy, frame, !getFrame(copy), true)
     painted()
   } catch {
     clear(copy)
