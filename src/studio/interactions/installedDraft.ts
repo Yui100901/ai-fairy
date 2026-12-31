@@ -1,10 +1,26 @@
-import type { Hotspot } from '../../appearance/hotspots'
+import { semanticId, type Hotspot } from '../../appearance/hotspots'
+import { partById, type Part } from './parts'
 import { capacity, duplicate, noteFor, type ZoneNote } from './zoneDraft'
 
 export interface InstalledDraft {
   zones: Hotspot[]
   notes: ZoneNote[]
   parts: Record<string, string>
+}
+
+// A label is attached to the logical part, never to an action or a local
+// hotspot id. Also expose valid free-form bindings from other poses.
+export function reusableParts(draft: InstalledDraft, declared: readonly Part[] = []) {
+  const options = new Map<string, Part>()
+  for (const part of declared) {
+    if (semanticId.test(part.id) && !partById(part.id)) options.set(part.id, part)
+  }
+  draft.zones.forEach((zone, i) => {
+    const id = noteFor(zone, draft.notes[i], draft.parts).partId
+    if (id && semanticId.test(id) && !partById(id) && !options.has(id))
+      options.set(id, { id, name: id, base: zone.base })
+  })
+  return [...options.values()]
 }
 
 export function poseDraft(draft: InstalledDraft, action: string) {
@@ -46,10 +62,11 @@ export function replacePose(draft: InstalledDraft, action: string, next: Hotspot
   return { zones: result, notes: metadata, parts: Object.fromEntries(pairs) }
 }
 
-export function copyInto(draft: InstalledDraft, zone: Hotspot, note: ZoneNote, target: string, frame?: number): InstalledDraft {
+export function copyInto(draft: InstalledDraft, zone: Hotspot, note: ZoneNote, target: string, frame?: number,
+  reservedIds: readonly string[] = []): InstalledDraft {
   const { zones, notes, parts } = draft
   if (zones.length >= capacity) throw Error('全包最多 64 个热区，请合并或删减。')
-  const copy = duplicate(zone, note, target, zones.map(z => z.id), frame)
+  const copy = duplicate(zone, note, target, [...zones.map(z => z.id), ...reservedIds], frame)
   const metadata = zones.map((z, i) => notes[i] ?? noteFor(z, undefined, parts))
   return {
     zones: [...zones, copy.zone], notes: [...metadata, copy.note],

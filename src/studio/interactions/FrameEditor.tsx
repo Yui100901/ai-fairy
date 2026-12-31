@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } 
 import { hotspotAt, type Hotspot } from '../../appearance/hotspots'
 import { hitThreshold } from '../../appearance/frame'
 import type { Bounds } from './silhouette'
-import { partById } from './parts'
+import { partById, type Part } from './parts'
 import { adopt, capacity, checkZone, duplicate, freeId, inFrame, noteFor, sources, uses, type ZoneNote } from './zoneDraft'
 import { useRecognition } from './useRecognition'
 import { ZoneFields, type CopyTargets } from './ZoneFields'
@@ -45,6 +45,8 @@ interface Props extends CopyTargets {
   mirrored?: boolean
   zones: readonly Hotspot[]
   reserved?: readonly string[]
+  reservedIds?: readonly string[]
+  partOptions?: readonly Part[]
   notes?: readonly ZoneNote[]
   parts?: Readonly<Record<string, string>>
   onChange: (zones: Hotspot[], notes: ZoneNote[]) => void
@@ -54,7 +56,7 @@ interface Props extends CopyTargets {
 // The caller decodes and paints the clean current frame on this canvas.
 // Outlines are DOM siblings. Neither sampling nor export can include them.
 export function FrameEditor({ canvasRef, ready, action, frame, first, last, frameScoped, head, mirrored, zones,
-  notes: saved, parts, reserved = [], onChange, onParts, targets, onCopy }: Props) {
+  notes: saved, parts, reserved = [], reservedIds = [], partOptions = [], onChange, onParts, targets, onCopy }: Props) {
   const [selection, choose] = useState(0)
   const [mode, setMode] = useState<Mode>('draw')
   const [probe, show] = useState<{ point: Point; visible: boolean }>()
@@ -64,9 +66,10 @@ export function FrameEditor({ canvasRef, ready, action, frame, first, last, fram
   const notes = zones.map((z, i) => noteFor(z, saved?.[i] ?? local.current.get(z), parts))
   const index = Math.min(selection, Math.max(zones.length - 1, 0))
   const zone = zones[index], note = notes[index]
-  const taken = [...reserved, ...zones.flatMap((z, i) => i === index ? [] : [z.id])]
+  const taken = [...reserved, ...reservedIds, ...zones.flatMap((z, i) => i === index ? [] : [z.id])]
   const used = zone ? [...taken, zone.id] : taken
-  const available = capacity - used.length
+  // Spatial regions share the id namespace but have their own quota.
+  const available = capacity - reserved.length - zones.length
   const active = (z: Hotspot) => inFrame(z, action, frame)
   const existing = new Set(zones.flatMap((z, i) => active(z) ? [notes[i]!.partId ?? z.id] : []))
   const single = !(frameScoped ?? (first !== last || first !== 0))
@@ -148,7 +151,7 @@ export function FrameEditor({ canvasRef, ready, action, frame, first, last, fram
       mode === 'move' ? '在画面中拖动已选热区。' : '选择或新增热区后，在画面中拖出选区。'}
       {head && '蓝框是头部安全区。'}橙框是编辑项。优先级高者先命中，同级按列表顺序。</small>
     <output>当前命中 · {!probe ? '移入画面查看' : !probe.visible ? '透明点透' : !winner || !origin ? '普通分区' :
-      [winner.id, partById(origin.partId ?? '')?.name, sources[origin.source], '优先级 ' + winner.priority,
+      [winner.id, partById(origin.partId ?? '', partOptions)?.name ?? origin.partId, sources[origin.source], '优先级 ' + winner.priority,
         winner.accepts.map(kind => uses[kind]).join('、')].filter(Boolean).join(' · ')}</output>
     {recognition.controls}
     <div className="fs-row">
@@ -160,6 +163,7 @@ export function FrameEditor({ canvasRef, ready, action, frame, first, last, fram
     {zone && note && <>
       {!active(zone) && <small>选中项不含当前帧。可调整帧段，或复制到当前帧后编辑。</small>}
       <ZoneFields zone={zone} note={note} frame={frame} first={first} last={last}
+        partOptions={partOptions} reservedIds={reservedIds}
         problem={checkZone(zone, action, first, last, taken)} full={available <= 0}
         update={update} targets={targets} onCopy={onCopy} remove={() =>
           commit(zones.filter((_, i) => i !== index), notes.filter((_, i) => i !== index), 0)}

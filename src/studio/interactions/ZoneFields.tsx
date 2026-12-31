@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { semanticId, type Hotspot } from '../../appearance/hotspots'
-import { partById, standardParts } from './parts'
+import { partById, standardParts, type Part } from './parts'
 import { sources, uses, type ZoneNote } from './zoneDraft'
 
 export interface CopyTargets {
@@ -10,6 +10,8 @@ export interface CopyTargets {
 interface Props extends CopyTargets {
   zone: Hotspot
   note: ZoneNote
+  partOptions: readonly Part[]
+  reservedIds: readonly string[]
   frame: number
   first: number
   last: number
@@ -20,31 +22,46 @@ interface Props extends CopyTargets {
   full: boolean
 }
 
-export function ZoneFields({ zone, note, frame, first, last, problem,
+export function ZoneFields({ zone, note, frame, first, last, problem, partOptions, reservedIds,
   update, remove, duplicate, full, targets, onCopy }: Props) {
   const [to, choose] = useState('')
   const target = targets?.find(item => item.id === to)
+  const [collision, block] = useState<{ zone: Hotspot; id: string }>()
+  const pendingId = collision?.zone === zone ? collision.id : undefined
+  const current = note.partId && partById(note.partId, partOptions)
+  // Let the user finish typing a longer name without ever publishing a
+  // spatial id into the 2D draft or displacing its original part mapping.
+  function rename(id: string) {
+    if (reservedIds.includes(id)) return block({ zone, id })
+    block(undefined)
+    update({ id })
+  }
   function bind(partId: string) {
-    const part = partById(partId)
-    if (!part) return
-    update({ base: part.base }, { partId })
+    const part = partById(partId, partOptions)
+    update(part ? { base: part.base } : {}, { partId: partId || undefined })
   }
   return <div className="kit-zone">
     <div className="fs-row">
-      <strong>{sources[note.source]} · {note.partId ? partById(note.partId)?.name ?? note.partId : '未绑定标准部位'}</strong>
+      <strong>{sources[note.source]} · {current ? current.name : note.partId ?? '未绑定部位'}</strong>
       <label><input type="checkbox" checked={note.locked} onChange={e => update({}, { locked: e.target.checked })} />锁定热区</label>
     </div>
     {problem && <small className="fs-warning">{problem}</small>}
+    {pendingId && <small className="fs-warning">此编号已用于三维区域，未修改热区。请更换编号。</small>}
     <fieldset disabled={note.locked}>
       <div className="kit-fields">
-        <label>标准部位<select value={note.partId ?? ''} onChange={e => bind(e.target.value)}>
-          <option value="" disabled>选择部位</option>
-          {note.partId && !partById(note.partId) && <option value={note.partId}>{note.partId}</option>}
+        <label>{partOptions.length ? '绑定部位' : '标准部位'}<select value={note.partId ?? ''} onChange={e => bind(e.target.value)}>
+          <option value="">未绑定</option>
+          {note.partId && !current && <option value={note.partId}>{note.partId}</option>}
+          {!!partOptions.length && <optgroup label="自定义部位">
+            {partOptions.map(part => <option value={part.id} key={part.id}>
+              {part.name === part.id ? part.id : part.name + ' · ' + part.id}</option>)}
+          </optgroup>}
           {standardParts.map(part => <option value={part.id} key={part.id}>{part.name} · {part.id}</option>)}
         </select></label>
         <label>部位编号<input maxLength={64} value={note.partId ?? ''} placeholder="可留空"
-          onChange={e => update({}, { partId: e.target.value || undefined })} /></label>
-        <label>热区编号<input maxLength={64} value={zone.id} onChange={e => update({ id: e.target.value })} /></label>
+          onChange={e => bind(e.target.value)} /></label>
+        <label>热区编号<input maxLength={64} value={pendingId ?? zone.id} aria-invalid={!!pendingId}
+          onBlur={() => block(undefined)} onChange={e => rename(e.target.value)} /></label>
         <label>形状<select value={zone.shape} onChange={e => update({ shape: e.target.value as Hotspot['shape'] })}>
           <option value="ellipse">椭圆</option><option value="rect">矩形</option></select></label>
         <label>基础分区<select value={zone.base} onChange={e => update({ base: e.target.value as Hotspot['base'] })}>

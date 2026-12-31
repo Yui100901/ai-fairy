@@ -4,7 +4,8 @@ import type { Hotspot } from '../../appearance/hotspots'
 import type { Pack } from '../../wardrobe/Preview'
 import { FrameEditor } from './FrameEditor'
 import { builtins, installedActions, resolveMedia, type InstalledAction, type InstalledMedia } from './installedMedia'
-import { copyInto, poseDraft, replacePose, type InstalledDraft } from './installedDraft'
+import { copyInto, poseDraft, replacePose, reusableParts, type InstalledDraft } from './installedDraft'
+import type { Part } from './parts'
 import { useInstalledCanvas, type FrameEvents } from './useInstalledCanvas'
 import type { ZoneNote } from './zoneDraft'
 
@@ -12,6 +13,8 @@ export interface InstalledFramesProps extends InstalledDraft, FrameEvents {
   pack: Pack
   petId?: string
   revision?: number | string
+  partOptions?: readonly Part[]
+  reservedIds?: readonly string[]
   onChange: (zones: Hotspot[], parts: Record<string, string>, notes: ZoneNote[]) => void
 }
 
@@ -150,7 +153,7 @@ function Board({ media, index, frame, editor, targets }: {
     const target = targets.find(t => t.id === to)
     if (!target) return
     const token = ++version.current
-    const stamp = ({ zones, parts, notes }: InstalledDraft) => JSON.stringify([zones, parts, notes])
+    const stamp = ({ zones, parts, notes, reservedIds }: InstalledFramesProps) => JSON.stringify([zones, parts, notes, reservedIds])
     const baseline = stamp(editor)
     report('正在核对目标帧段…')
     try {
@@ -158,7 +161,7 @@ function Board({ media, index, frame, editor, targets }: {
       if (token !== version.current) return
       if (stamp(live.current) !== baseline) return report('草稿已更新，未复制。请重试。')
       const changed = copyInto(editor, mirror ? { ...zone, x: 1 - (zone.x + zone.width) } : zone, note, to,
-        dest.frameScoped ? dest.first : undefined)
+        dest.frameScoped ? dest.first : undefined, editor.reservedIds)
       live.current.onChange(changed.zones, changed.parts, changed.notes)
       report('已复制到' + target.name + '的第 ' + dest.first + ' 帧，请切换姿势校准。')
     } catch (error) {
@@ -170,6 +173,7 @@ function Board({ media, index, frame, editor, targets }: {
     <div hidden={!board.ready} onPointerDownCapture={board.onPointerDownCapture} onPointerUpCapture={board.onPointerUpCapture}>
       <FrameEditor canvasRef={board.canvasRef} ready={board.ready} action={action} frame={frame}
         first={first} last={last} frameScoped={frameScoped} head={plan.regions.find(r => r.id === 'head')}
+        reservedIds={editor.reservedIds} partOptions={reusableParts(editor, editor.partOptions)}
         {...current} targets={targets} onCopy={copy} onChange={(zones, notes) => {
           const changed = replacePose(editor, action, zones, notes)
           editor.onChange(changed.zones, changed.parts, changed.notes)

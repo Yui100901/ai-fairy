@@ -6,7 +6,7 @@ import { testPng } from '../../appearance/pngFixture'
 import { validHotspots, type Hotspot } from '../../appearance/hotspots'
 import type { Pack } from '../../wardrobe/Preview'
 import type { VisionFrame } from '../vision/client'
-import { InstalledFrames } from './InstalledFrames'
+import { InstalledFrames, type InstalledFramesProps } from './InstalledFrames'
 import type { InstalledDraft } from './installedDraft'
 import { resolveMedia } from './installedMedia'
 
@@ -32,9 +32,11 @@ const drawImage = vi.fn()
 const bitmap = () => ({ width: 120, height: 80, close: vi.fn() })
 const decode = vi.fn(async () => bitmap())
 
-function Editor({ source = pack, revision = 0, initial }: { source?: Pack; revision?: number; initial?: InstalledDraft }) {
+function Editor({ source = pack, revision = 0, initial, ...options }: {
+  source?: Pack; revision?: number; initial?: InstalledDraft
+} & Pick<InstalledFramesProps, 'partOptions' | 'reservedIds'>) {
   const [draft, update] = useState<InstalledDraft>(() => initial ?? { zones: [], notes: [], parts: {} })
-  return <InstalledFrames pack={source} petId="codex" revision={revision} {...draft} onFrames={frames} onHit={hit}
+  return <InstalledFrames pack={source} petId="codex" revision={revision} {...draft} {...options} onFrames={frames} onHit={hit}
     onChange={(zones, parts, notes) => {
       const next = { zones, parts, notes }
       changed(next)
@@ -145,6 +147,61 @@ it('uses original strip coordinates and cut intersections, reuses a strip and re
   expect(last().zones[0]).toMatchObject({ action: 'moon:nod', firstFrame: 4, lastFrame: 4 })
   change('热区末帧', '5')
   expect(screen.getByText(/帧段须在 2–4/)).toBeTruthy()
+})
+
+it('reuses a named part in different poses and never writes a reserved spatial id while typing or copying', async () => {
+  const options = [{ id: 'pendant', name: '铃铛', base: 'body' as const }]
+  render(<Editor initial={{ zones: [ear], notes: [], parts: {} }} partOptions={options}
+    reservedIds={['pendant', 'charm', 'charm-flat-2']} />)
+  const canvas = await visible()
+  change('绑定部位', 'pendant')
+  expect(last().parts).toEqual({ visor: 'pendant' })
+  expect(last().zones[0]?.base).toBe('body')
+  expect(screen.getByText('手动 · 铃铛')).toBeTruthy()
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 120, 80))
+  fireEvent.pointerMove(canvas, { clientX: 18, clientY: 18 })
+  expect(screen.getByText(/当前命中/).textContent).toContain('visor · 铃铛')
+  change('热区编号', 'charm')
+  expect(screen.getByText(/已用于三维区域/)).toBeTruthy()
+  expect(changed).toHaveBeenCalledOnce()
+  change('热区编号', 'charm-flat')
+  expect(screen.queryByText(/已用于三维区域/)).toBeNull()
+  change('复制到其他姿势', custom.actionId)
+  click('复制到该姿势的首帧')
+  await waitFor(() => expect(last().zones).toHaveLength(2))
+  expect(last().parts).toEqual({ 'charm-flat': 'pendant', 'charm-flat-3': 'pendant' })
+  change('标定姿势', custom.actionId)
+  await visible(custom.actionId, 2)
+  expect(screen.getByText('手动 · 铃铛')).toBeTruthy()
+  expect(screen.getAllByText('铃铛 · pendant')).toHaveLength(1)
+  expect((screen.getByLabelText('绑定部位') as HTMLSelectElement).value).toBe('pendant')
+})
+
+it('offers a free-form id from another pose without inferring a part from a hotspot name', async () => {
+  render(<Editor initial={{ zones: [ear], notes: [], parts: {} }} />)
+  await visible()
+  change('部位编号', 'moon-bell')
+  change('基础分区', 'body')
+  change('标定姿势', custom.actionId)
+  await visible(custom.actionId, 2)
+  click('新增热区')
+  expect(screen.queryByRole('option', { name: 'visor' })).toBeNull()
+  change('绑定部位', 'moon-bell')
+  expect(last().parts).toEqual({ visor: 'moon-bell', 'nod-1': 'moon-bell' })
+  expect(last().zones.map(z => z.base)).toEqual(['body', 'body'])
+})
+
+it('reserves spatial ids for all generated 2D regions without charging them against the flat quota', async () => {
+  const reserved = ['head', 'body', 'head-2', 'head-3-2', 'idle-4', ...Array.from({ length: 59 }, (_, i) => 's' + i)]
+  render(<Editor reservedIds={reserved} />)
+  await visible()
+  click('识别当前帧')
+  click('全选候选')
+  click('确认所选（2）')
+  click('复制为新热区')
+  click('新增热区')
+  expect(last().zones.map(z => z.id)).toEqual(['head-3', 'body-2', 'head-3-3', 'idle-4-2'])
+  expect(last().parts).toEqual({ 'head-3': 'head', 'body-2': 'body', 'head-3-3': 'head' })
 })
 
 it('keeps untouched poses, locks and logical bindings through renames, copies and deletion', async () => {
