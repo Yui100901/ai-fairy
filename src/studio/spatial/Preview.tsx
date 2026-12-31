@@ -2,33 +2,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clipLabel } from '../../appearance/ClipAudition'
 import { frameSample, loading, released, resourceSnapshot } from '../../appearance/diagnostics'
 import { hitThreshold } from '../../appearance/frame'
-import { autoView, type ModelInfo, type ModelTake } from '../../appearance/model3d'
+import type { ModelInfo, ModelTake } from '../../appearance/model3d'
 import type { SpatialGuide, SpatialPick, SpatialScene, SpatialZone } from '../../appearance/spatial'
 import type { Scene } from '../../appearance/three'
 import { partName } from './ZoneFields'
+import { angles, directions, drawPose, edge, useSpatialVision, views,
+  type SpatialCapture, type SpatialHint, type VisionOptions } from './vision'
 
-const edge = 512
-const views = { front: '正面', left: '左侧', right: '右侧', back: '背面' }
-export type SpatialView = keyof typeof views
-// VRM 1 faces +Z. "Left" is the character's +X side, facing the camera
-// after rotating the model about Y by -90 degrees.
-const angles = { front: 0, left: -90, right: 90, back: 180 }
-const directions = Object.keys(views) as SpatialView[]
 const duration = (model: ModelInfo, clip: number | null) => clip === null ? 0
   : Math.max(0, Math.round((model.animations[clip]?.duration ?? 0) * 1000))
 
-interface Pose { view: SpatialView; clip: number | null; elapsedMs: number }
-export interface SpatialCapture extends Pose { canvas: HTMLCanvasElement }
-export interface SpatialHint extends Pose {
-  partId: string
-  shape: 'rect' | 'ellipse'
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-export interface PreviewOptions {
+export interface PreviewOptions extends VisionOptions {
   packId: string
   revision?: string
   model: ModelInfo
@@ -41,6 +25,7 @@ export interface PreviewOptions {
 interface Props extends PreviewOptions {
   scene: Scene
   picker: SpatialScene
+  draft: string
   focus?: SpatialZone
   zones: readonly SpatialZone[]
   allowPoint: boolean
@@ -100,7 +85,8 @@ function Guide({ guide, hints }: { guide: SpatialGuide; hints: readonly SpatialH
 }
 
 export function Preview({ packId, model, revision, scene, picker, focus, zones, allowPoint, disabled,
-  onTrial, onPoint, onCapture, onPoseChange, hints = [], fail }: Props) {
+  onTrial, onPoint, onCapture, onPoseChange, hints = [], fail, draft,
+  onVisionChange, visionOwner, visionRevision }: Props) {
   const output = useRef<HTMLCanvasElement>(null)
   const [yaw, setYaw] = useState(0)
   const [skeleton, setSkeleton] = useState(false)
@@ -109,6 +95,7 @@ export function Preview({ packId, model, revision, scene, picker, focus, zones, 
   const [playing, play] = useState(false)
   const [placing, place] = useState(false)
   const [captureError, setCaptureError] = useState('')
+  const [selectedHint, selectHint] = useState<SpatialHint>()
   const [guide, setGuide] = useState<SpatialGuide>({ joints: [], outlines: [] })
   const take = useMemo<ModelTake>(() => ({
     action: 'core:idle', revision: revision ?? '',
@@ -116,7 +103,6 @@ export function Preview({ packId, model, revision, scene, picker, focus, zones, 
   }), [clip, revision])
   const max = duration(model, clip)
   const view = directions.find(d => angles[d] === yaw || (d === 'back' && yaw === -180))
-  const shown = hints.filter(h => h.view === view && h.clip === clip && h.elapsedMs === elapsedMs)
   const pointMode = placing && allowPoint && !disabled
   useEffect(() => { if (!allowPoint || disabled) place(false) }, [allowPoint, disabled])
 
@@ -130,10 +116,8 @@ export function Preview({ packId, model, revision, scene, picker, focus, zones, 
       const canvas = output.current!
       const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) throw Error()
-      scene.update('idle', { packId, view: { ...autoView, yaw } }, false, take)
-      scene.seek?.({ elapsedMs })
       ctx.clearRect(0, 0, edge, edge)
-      ctx.drawImage(scene.draw(edge, 0, false), 0, 0, edge, edge)
+      ctx.drawImage(drawPose({ scene, packId, take, elapsedMs }, yaw), 0, 0, edge, edge)
       resourceSnapshot(canvas, { ...scene.stats(), clocks: +playing, animations: +playing })
       frameSample(canvas, true)
     } catch {
@@ -154,6 +138,15 @@ export function Preview({ packId, model, revision, scene, picker, focus, zones, 
       document.removeEventListener('visibilitychange', pause)
     }
   }, [playing, disabled, elapsedMs, max])
+
+  const { projections, clear } = useSpatialVision({ scene, packId, take, elapsedMs, clip, yaw, draft, fail,
+    enabled: !playing && !disabled, onVisionChange, visionOwner, visionRevision })
+  const allHints = [...hints, ...projections]
+  const shown = allHints.filter(h => h.view === view && h.clip === clip && h.elapsedMs === elapsedMs)
+  const isolated = selectedHint && shown.includes(selectedHint) ? selectedHint : undefined
+  useEffect(() => {
+    if (selectedHint && !hints.includes(selectedHint) && !projections.includes(selectedHint)) selectHint(undefined)
+  }, [selectedHint, hints, projections])
 
   function setPose(index: number | null, time: number) {
     play(false)
@@ -199,7 +192,7 @@ export function Preview({ packId, model, revision, scene, picker, focus, zones, 
         } else onTrial(hit)
       }}>
       <canvas ref={output} width={edge} height={edge} />
-      <Guide guide={guide} hints={shown} />
+      <Guide guide={guide} hints={isolated ? [isolated] : shown} />
     </button>
     <div className="spatial-row">
       <button type="button" aria-pressed={!pointMode} onClick={() => place(false)}>试触</button>
@@ -238,17 +231,24 @@ export function Preview({ packId, model, revision, scene, picker, focus, zones, 
       {playing ? '暂停后截取' : !view ? '选择正侧背面后截取' : '截取' + views[view] + '干净视图'}
     </button>}
     {captureError && <p role="alert">{captureError}</p>}
-    {!!hints.length && <details className="spatial-hints">
-      <summary>核对视角候选 · {hints.length}</summary>
-      <small>点选可切换到相应姿势。紫色虚线仅供对照，需要你另行选择三维节点或体积。</small>
-      <div className="spatial-row">
-        {hints.map((hint, i) => <button key={i} type="button" aria-pressed={shown.includes(hint)}
+    {!!allHints.length && <details className="spatial-hints" open={!!projections.length}>
+      <summary>核对视角候选 · {allHints.length}</summary>
+      <small>点选可单独查看，再点一次显示同视角全部候选。紫色虚线仅供对照，请手动选择三维节点或体积。</small>
+      <div className="spatial-row spatial-candidates">
+        {allHints.map((hint, i) => <button key={i} type="button" aria-pressed={isolated === hint}
           disabled={!directions.includes(hint.view) || (hint.clip !== null && !model.animations[hint.clip])
             || hint.elapsedMs < 0 || hint.elapsedMs > duration(model, hint.clip)}
-          onClick={() => { setYaw(angles[hint.view]); setPose(hint.clip, hint.elapsedMs) }}>
+          onClick={() => {
+            selectHint(isolated === hint ? undefined : hint)
+            setYaw(angles[hint.view])
+            if (playing || hint.clip !== clip || hint.elapsedMs !== elapsedMs) setPose(hint.clip, hint.elapsedMs)
+          }}>
           {partName(hint.partId)} · {views[hint.view]} · {hint.elapsedMs} ms
+          {hint.uncertain && <small> · 不确定</small>}
+          {hint.note && <small> · 建议 {hint.note}</small>}
         </button>)}
       </div>
+      {!!projections.length && <button type="button" onClick={clear}>清除临时投影</button>}
     </details>}
   </div>
 }

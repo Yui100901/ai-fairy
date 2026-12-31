@@ -8,7 +8,8 @@ import { autoView, type ModelInfo } from '../../appearance/model3d'
 import { loadModel } from '../../appearance/modelPlayer'
 import { stage } from '../../appearance/three/stage'
 import type { SpatialZone } from '../../appearance/spatial'
-import { SpatialEditor, type SpatialEditorProps } from './SpatialEditor'
+import type { VisionCandidate } from '../vision/client'
+import { SpatialEditor, type SpatialEditorProps, type SpatialVision } from './SpatialEditor'
 
 vi.mock('../../appearance/modelPlayer', () => ({ loadModel: vi.fn() }))
 
@@ -18,7 +19,8 @@ const hand: SpatialZone = { id: 'hand', partId: 'hand-left', target: 'node:LeftH
   base: 'body', accepts: ['touch'] }
 const change = vi.fn(), hit = vi.fn(), capture = vi.fn(), pose = vi.fn()
 const drawImage = vi.fn(), seek = vi.fn(), dispose = vi.fn()
-const ellipse = vi.fn(), lineTo = vi.fn()
+const ellipse = vi.fn(), rect = vi.fn(), lineTo = vi.fn()
+const drawn = vi.fn(() => document.createElement('canvas')), rotate = vi.fn()
 let alpha = 255
 
 // The only replacement is WebGL presentation and native asset loading. The
@@ -28,7 +30,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     clearRect: vi.fn(), drawImage, getImageData: () => ({ data: [0, 0, 0, alpha] }),
     beginPath: vi.fn(), stroke: vi.fn(), fill: vi.fn(), setLineDash: vi.fn(),
-    arc: vi.fn(), ellipse, rect: vi.fn(), moveTo: vi.fn(), lineTo,
+    arc: vi.fn(), ellipse, rect, moveTo: vi.fn(), lineTo,
   } as unknown as CanvasRenderingContext2D)
   vi.mocked(loadModel).mockImplementation(async (_pack, _model, _revision, _fail, signal) => {
     const palm = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ side: DoubleSide }))
@@ -43,7 +45,8 @@ beforeEach(() => {
       dispose()
     }, { once: true })
     return {
-      ...subject, draw: () => document.createElement('canvas'),
+      ...subject, draw: drawn,
+      update(...args) { rotate(args[1]?.view?.yaw); subject.update(...args) },
       seek(sample) { seek(sample); subject.seek(sample) },
       stats: () => ({ scenes: 1, contexts: 1, animations: 0, clocks: 0, geometries: 1, textures: 0,
         estimatedBytes: 32, cachedBytes: 0 }),
@@ -173,6 +176,144 @@ it('copies a clean paused cardinal view and displays AI projections only at the 
   expect(ellipse).not.toHaveBeenCalled()
   expect(change).not.toHaveBeenCalled()
   expect(loadModel).toHaveBeenCalledOnce()
+})
+
+const projection: VisionCandidate = {
+  action: 'idle', frame: 0, view: 'left', partId: 'hand-left', shape: 'ellipse', base: 'body',
+  x: .2, y: .3, width: .25, height: .1, confidence: .9, uncertain: false,
+  suggestion: { action: 'happy', emotion: 'joy', line: '击个掌吧' },
+}
+
+it('lazily captures clean cardinal views from the active stage and restores its pose even on a copy error', async () => {
+  const notify = vi.fn<(session?: SpatialVision) => void>()
+  const view = render(<Host zones={[hand]} onVisionChange={notify} />)
+  await ready()
+  const idle = notify.mock.lastCall![0]!
+  expect(idle.frames.map(({ view, action, frame }) => [view, action, frame])).toEqual(
+    ['front', 'left', 'right', 'back'].map(side => [side, 'idle', 0]))
+  expect(drawn).toHaveBeenCalledOnce()
+  set('检查姿势', '0')
+  set('动画进度（毫秒）', '420')
+  const active = notify.mock.lastCall![0]!
+  expect(active.revision).toBeGreaterThan(idle.revision)
+  expect(active.frames.every(f => f.action === 'clip-0' && f.frame === 420)).toBe(true)
+  set('旋转视角', '31')
+  fireEvent.click(field('显示骨架'))
+  expect(notify.mock.lastCall![0]).toBe(active)
+  rotate.mockClear()
+  drawImage.mockClear()
+  drawn.mockClear()
+  seek.mockClear()
+  const copies = await Promise.all(active.frames.map(f => f.capture()))
+  expect(new Set(copies).size).toBe(4)
+  expect(copies.every(c => c.width === 512 && c.height === 512 && !view.container.contains(c))).toBe(true)
+  expect(rotate.mock.calls.flat()).toEqual([0, 31, -90, 31, 90, 31, 180, 31])
+  expect(seek.mock.calls.flat()).toEqual(Array(8).fill({ elapsedMs: 420 }))
+  expect(drawImage).toHaveBeenCalledTimes(4)
+  copies.forEach((_, i) => expect(drawImage).toHaveBeenNthCalledWith(i + 1, drawn.mock.results[i * 2]!.value, 0, 0))
+  drawImage.mockImplementationOnce(() => { throw Error('copy failed') })
+  expect(active.frames[1]!.capture).toThrow('copy failed')
+  expect(rotate).toHaveBeenLastCalledWith(31)
+  expect(field('旋转视角').value).toBe('31')
+  click('试触三维模型')
+  expect(hit).toHaveBeenLastCalledWith(hand)
+  expect(loadModel).toHaveBeenCalledOnce()
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('accepts only captured views of this pose as temporary overlays, with no binding or rule changes', async () => {
+  const notify = vi.fn<(session?: SpatialVision) => void>()
+  render(<Host onVisionChange={notify} onPoseChange={pose} />)
+  await ready()
+  const active = notify.mock.lastCall![0]!
+  await active.frames[1]!.capture()
+  act(() => active.onApply([projection, { ...projection, view: 'front' }, { ...projection, view: 'flat' },
+    { ...projection, frame: 1 }, { ...projection, action: 'clip-0' }, { ...projection, x: .85 },
+    { ...projection, y: NaN }, { ...projection, width: .001 }, { ...projection, partId: 'node:LeftHand' }]))
+  expect(screen.getByText('核对视角候选 · 1')).toBeTruthy()
+  expect(ellipse).not.toHaveBeenCalled()
+  click(/左手 .*左侧 .*击个掌吧/)
+  expect(ellipse).toHaveBeenCalledWith(.325 * 512, .35 * 512, .125 * 512, .05 * 512, 0, 0, Math.PI * 2)
+  expect(pose).not.toHaveBeenCalled()
+  expect(notify).toHaveBeenCalledOnce()
+  act(() => active.onApply([projection, { ...projection, partId: 'body', shape: 'rect' }]))
+  expect(screen.getByText('核对视角候选 · 2')).toBeTruthy()
+  rect.mockClear()
+  ellipse.mockClear()
+  click(/身体 .*左侧/)
+  expect(rect).toHaveBeenCalled()
+  expect(ellipse).not.toHaveBeenCalled()
+  click(/身体 .*左侧/)
+  expect(ellipse).toHaveBeenCalled()
+  click('清除临时投影')
+  expect(screen.queryByText(/核对视角候选/)).toBeNull()
+  expect(screen.getByText(/还没有绑定/)).toBeTruthy()
+  expect(change).not.toHaveBeenCalled()
+  expect(hit).not.toHaveBeenCalled()
+})
+
+it('keeps all reviewed views of the same parts, including uncertain areas, outside the 64 binding limit', async () => {
+  const notify = vi.fn<(session?: SpatialVision) => void>()
+  render(<Host onVisionChange={notify} />)
+  await ready()
+  const active = notify.mock.lastCall![0]!
+  await Promise.all(active.frames.map(f => f.capture()))
+  const parts = ['head', 'crown', 'ear-left', 'ear-right', 'body', 'chest', 'arm-left', 'arm-right',
+    'hand-left', 'hand-right', 'leg-left', 'leg-right', 'foot-left', 'foot-right', 'tail', 'bag', 'prop']
+  act(() => active.onApply(active.frames.flatMap(({ view }) => parts.map(partId => ({
+    ...projection, view, partId, uncertain: partId === 'tail', suggestion: undefined,
+  })))))
+  expect(screen.getByText('核对视角候选 · 68')).toBeTruthy()
+  expect(screen.getAllByText(/不确定/)).toHaveLength(4)
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('revokes stale frame access and replies on draft, owner, time, playback, read-only and unmount changes', async () => {
+  const notify = vi.fn<(session?: SpatialVision) => void>()
+  const editor = (owner: string, revision: number, disabled = false) =>
+    <Host onVisionChange={s => notify(s)} visionOwner={owner} visionRevision={revision} disabled={disabled} />
+  const view = render(editor('first', 1))
+  await ready()
+  const session = () => notify.mock.lastCall![0]!
+  const first = session()
+  await first.frames[1]!.capture()
+  act(() => first.onApply([projection]))
+  expect(screen.getByText(/核对视角候选/)).toBeTruthy()
+  view.rerender(editor('first', 1))
+  expect(session()).toBe(first)
+  view.rerender(editor('first', 2))
+  const updated = session()
+  expect(updated.revision).toBeGreaterThan(first.revision)
+  expect(first.frames[1]!.capture).toThrow(/重新预览/)
+  expect(loadModel).toHaveBeenCalledOnce()
+  expect(screen.queryByText(/核对视角候选/)).toBeNull()
+  await updated.frames[1]!.capture()
+  view.rerender(editor('second', 2))
+  expect(updated.frames[1]!.capture).toThrow(/重新预览/)
+  await ready()
+  expect(loadModel).toHaveBeenCalledTimes(2)
+  expect(session().revision).toBeGreaterThan(updated.revision)
+  act(() => updated.onApply([projection]))
+  expect(screen.queryByText(/核对视角候选/)).toBeNull()
+  set('检查姿势', '0')
+  const start = session()
+  set('动画进度（毫秒）', '84')
+  expect(start.frames[0]!.capture).toThrow(/重新预览/)
+  const moved = session()
+  click('播放')
+  expect(session()).toBeUndefined()
+  expect(moved.frames[0]!.capture).toThrow(/重新预览/)
+  click('暂停')
+  const paused = session()
+  view.rerender(editor('second', 2, true))
+  expect(session()).toBeUndefined()
+  expect(paused.frames[0]!.capture).toThrow(/重新预览/)
+  view.rerender(editor('second', 2))
+  const last = session()
+  view.unmount()
+  expect(session()).toBeUndefined()
+  expect(last.frames[0]!.capture).toThrow(/重新预览/)
+  expect(change).not.toHaveBeenCalled()
 })
 
 it('pauses a silent clip when hidden and releases the model on a revision change', async () => {
