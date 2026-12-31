@@ -19,6 +19,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   const silent = useRef(hardBlocked)
   const landing = useRef<{ eventId: string; mapped: boolean }>(undefined)
   const interaction = useRef<string>(undefined)
+  const touch = useRef<{ member: number; hotspot: string; at: number }>(undefined)
   const issued = useRef(new Map<LineStage, number>())
   const serial = useRef(0)
   const count = 1 + (group?.copies.length ?? 0)
@@ -26,6 +27,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   useLayoutEffect(() => {
     setCue(undefined)
     landing.current = interaction.current = undefined
+    touch.current = undefined
     issued.current.clear()
     if (!enabled) return
     const channel = env.channel(id, revision)
@@ -34,6 +36,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     const unwatch = env.watch(() => {
       if (!env.visible()) {
         interaction.current = landing.current = undefined
+        touch.current = undefined
         setCue(undefined)
         channel.postMessage({ type: 'stop' })
       }
@@ -74,6 +77,7 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
     silent.current = hardBlocked
     if (hardBlocked) {
       interaction.current = landing.current = undefined
+      touch.current = undefined
       setCue(undefined)
     } else if (blocked) setCue(previous => previous?.interactionId ? previous : undefined)
     bus.current?.postMessage({ type: 'state', blocked, hardBlocked })
@@ -106,6 +110,14 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
   }, [detail, phase?.stage, phase?.round, id, revision, count, enabled])
 
   const gesture = useCallback((kind: Activity, member = 0, mapped = false, hotspot?: string) => {
+    // Merge repeated pokes before replacing the pending reply ID. Otherwise
+    // a slow first read can start its voice but lose its matching caption.
+    if (hotspot && (kind === 'body' || kind === 'head') && bus.current && !silent.current && env.visible()) {
+      const at = env.now()
+      const prior = touch.current
+      if (prior?.member === member && prior.hotspot === hotspot && at >= prior.at && at - prior.at < 650) return
+      touch.current = { member, hotspot, at }
+    }
     if (kind === 'body') {
       detail('body', ++serial.current, hotspot, member)
       return

@@ -580,3 +580,53 @@ it('keeps a missing interaction sound local even with an existing remote reading
   await act(async () => { result.current.line(pet, libraryId, { ...item, voice: 'tts' }, load) })
   expect(api.synthesize).toHaveBeenCalledOnce()
 })
+
+it('expires an unstarted local fallback but lets a voice that started on time finish after the caption', () => {
+  vi.useFakeTimers()
+  const { api, speak, cancel } = audio()
+  const { result } = renderHook(() => useSpeech(true, config, pets, api))
+  const load = vi.fn()
+  const item: Line = { ...sentence, scene: 'play', stage: 'lift', voice: 'preferAudio', audio: undefined }
+  const play = () => act(() => result.current.line(localPet, libraryId, item, load, Date.now() + 3500))
+  play()
+  const first = speak.mock.calls[0]![0]
+  const lateStart = first.onstart!.bind(first)
+  act(() => vi.advanceTimersByTime(3500))
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(result.current.phase).toBe('idle')
+  play()
+  const second = speak.mock.calls[1]![0]
+  act(() => {
+    lateStart({} as SpeechSynthesisEvent)
+    vi.advanceTimersByTime(3499)
+    second.onstart!({} as SpeechSynthesisEvent)
+    vi.advanceTimersByTime(1000)
+  })
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(result.current.phase).toBe('playing')
+  act(() => second.onend!({} as SpeechSynthesisEvent))
+  expect(result.current.phase).toBe('idle')
+  expect(load).not.toHaveBeenCalled()
+  expect(api.synthesize).not.toHaveBeenCalled()
+})
+
+it('withdraws synthesis permission mid-request without disabling original audio or replaying stale bytes', async () => {
+  const { api, contexts, decode } = audio()
+  const pet = { ...remotePet, grant }
+  const { result, rerender } = renderHook((synthesis: boolean) => useSpeech(true, config, [pet], api, synthesis),
+    { initialProps: true })
+  let resolve!: (bytes: ArrayBuffer) => void
+  api.synthesize.mockReturnValueOnce(new Promise(done => { resolve = done }))
+  const item: Line = { ...sentence, scene: 'land', stage: 'collision', voice: 'tts' }
+  const load = vi.fn(async () => new ArrayBuffer(24))
+  act(() => result.current.line(pet, libraryId, item, load))
+  rerender(false)
+  expect(api.cancel).toHaveBeenCalledExactlyOnceWith(api.synthesize.mock.calls[0]![0].requestId)
+  await act(async () => resolve(new ArrayBuffer(32)))
+  expect(decode).not.toHaveBeenCalled()
+  await act(async () => result.current.line(pet, libraryId, { ...item, voice: 'preferTts' }, load))
+  expect(load).toHaveBeenCalledExactlyOnceWith(sentence.audio)
+  expect(contexts.at(-1)!.source.start).toHaveBeenCalledTimes(1)
+  rerender(true)
+  expect(api.synthesize).toHaveBeenCalledTimes(1)
+})

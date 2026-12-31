@@ -7,6 +7,7 @@ import { fresh } from '../calendar/clock'
 import { reminderTargets, useDiary, useReminders } from '../calendar/runtime'
 import { standard, type Settings } from '../social/model'
 import { FloatingPet } from '../pet/FloatingPet'
+import { useWindowLines } from '../pet/lines'
 import { Workbench } from '../App'
 import { pets } from '../preview/model'
 import { defaults, type Group } from '../profiles/model'
@@ -756,7 +757,8 @@ it('routes the same visible hotspot to independent libraries and ignores a stale
     a.postMessage(touched)
     b.postMessage(touched)
   })
-  expect(view.result.current.cues[pet.id]?.message).toBe(library.id)
+  expect(view.result.current.cues[pet.id]).toMatchObject({ message: library.id, action: 'idle' })
+  expect(Channel.sent).toContainEqual(expect.objectContaining({ type: 'show', message: library.id, textOnly: true }))
   expect(view.result.current.cues[other.id]?.message).toBe('other')
   view.rerender({ ...options, pets: [{ ...pet, revision: 9 }], open: [pet.id] })
   await act(async () => a.postMessage({ ...touched, eventId: 'old' }))
@@ -764,4 +766,74 @@ it('routes the same visible hotspot to independent libraries and ignores a stale
   expect(view.result.current.cues[pet.id]).toBeUndefined()
   a.close()
   b.close()
+})
+
+it('keeps the first caption with its voice when a second poke is merged during a slow read', async () => {
+  const { pet, setup, line, loadBook } = fixture()
+  let release!: (book: Library) => void
+  loadBook.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  const house = setup()
+  const surface = renderHook(() => useWindowLines(pet, true, false))
+  await advance()
+  const poke = () => act(() => surface.result.current.gesture('body', 0, false, 'sleeve'))
+  poke()
+  await advance(100)
+  poke()
+  const text = '袖口沾了颗星。'
+  await act(async () => release({ ...library, lines: [
+    phrase('play', { stage: 'body', hotspot: 'sleeve', voice: 'audio', text }),
+  ] }))
+  expect(line).toHaveBeenCalledTimes(1)
+  expect(house.result.current.cues[pet.id]?.message).toBe(text)
+  expect(surface.result.current.cue?.message).toBe(text)
+  await advance(550)
+  poke()
+  await advance()
+  expect(line).toHaveBeenCalledTimes(2)
+  expect(surface.result.current.cue?.message).toBe(text)
+})
+
+it.each(['head', 'body'] as const)('merges rapid %s taps only on the same hotspot of the same free member', async kind => {
+  const { options, pet, setup, line, loadBook } = fixture()
+  const visual = { ...pet, group: { mode: 'free' as const, copies: [1] } }
+  loadBook.mockResolvedValue({ ...library, lines: [
+    phrase(kind === 'head' ? 'head' : 'play', { stage: kind, hotspot: 'star', voice: 'audio' }),
+  ] })
+  setup({ ...options, pets: [visual] })
+  const surface = renderHook(() => useWindowLines(visual, true, false))
+  await advance()
+  const tap = async (member: number) => {
+    await act(async () => surface.result.current.gesture(kind, member, false, 'star'))
+    await advance(100)
+    expect(surface.result.current.cue?.member).toBe(member)
+  }
+  await tap(0)
+  await tap(0)
+  expect(line).toHaveBeenCalledTimes(1)
+  await tap(1)
+  await tap(1)
+  expect(line).toHaveBeenCalledTimes(2)
+  await tap(0)
+  expect(line).toHaveBeenCalledTimes(3)
+})
+
+it.each(['head', 'land'] as const)('retires a slow %s read even if the busy interval ends before it resolves', async scene => {
+  const { pet, options, setup, line, loadBook } = fixture()
+  let release!: (book: Library) => void
+  loadBook.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  const view = setup()
+  const surface = renderHook(() => useWindowLines(pet, true, false))
+  await advance()
+  const touch = () => act(() => surface.result.current.gesture(scene, 0, scene === 'land'))
+  touch()
+  view.rerender({ ...options, busy: true })
+  await advance(60)
+  view.rerender(options)
+  await act(async () => release({ ...library, lines: [phrase(scene, { stage: scene, voice: 'audio', cooldown: 10 })] }))
+  expect(line).not.toHaveBeenCalled()
+  expect(surface.result.current.cue).toBeUndefined()
+  touch()
+  await advance()
+  expect(line).toHaveBeenCalledTimes(1)
+  expect(surface.result.current.cue?.message).toBe(scene + ' 台词')
 })
