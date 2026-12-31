@@ -57,6 +57,7 @@
 .pet-editor footer { display: block; margin: 0; padding: 12px var(--inset); }
 .pet-editor footer .error { margin: 0 0 8px; max-height: 12vh; overflow-y: auto; overflow-wrap: anywhere; }
 .pet-editor .editor-actions { margin: 0; }
+.pet-editor .editor-actions small { min-width: 0; overflow-wrap: anywhere; }
 .pet-editor .editor-actions button { flex-shrink: 0; }
 .pet-editor .editor-actions small button {
   padding: 2px 6px; color: var(--accent); background: var(--tint); border-radius: 7px; font-size: 12px; margin-left: 6px;

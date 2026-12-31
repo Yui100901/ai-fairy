@@ -52,4 +52,9 @@
 .roster-wizard::backdrop { background: #1a344955; }
 .roster-wizard .roster-create { margin: 0; }
 .roster-wizard .wardrobe { margin-bottom: 0; }
+.roster-import-status:not(:empty) {
+  position: sticky; bottom: 0; padding: 8px 12px;
+  color: #27466b; background: #eef5ff; border: 1px solid #cadaef; border-radius: 10px;
+  font-size: 13px; font-weight: 600; line-height: 1.5;
+}
 .roster-wizard .wardrobe-list { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }

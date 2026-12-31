@@ -102,8 +102,8 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const unlinkedMode = useRef<Profile['mode']>('manual')
   const [saving, setBusy] = useState(false)
   const [renaming, setRenaming] = useState(false)
-  const [importing, setImporting] = useState(false)
-  const busy = saving || importing || independentBusy
+  const [wardrobeStatus, setWardrobeStatus] = useState('')
+  const busy = saving || !!wardrobeStatus || independentBusy
   const blocked: [Page, string, InteractionPage?] | undefined = !draft.name.trim() ? ['basic', '请填写昵称']
     : renaming ? ['appearance', '请先保存名称或取消重命名']
     : mappingDirty ? ['appearance', '请先保存或放弃本只动作映射']
@@ -307,7 +307,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
             {persistent && <Wardrobe packId={draft.packId} choose={packId => change({ packId })}
               displaySettings={draft.modelSettings ?? undefined}
               changeDisplay={settings => change({ modelSettings: settings ?? null })}
-              onBusy={setImporting} onRenaming={setRenaming} onListed={setAvailable}
+              onStatus={setWardrobeStatus} onRenaming={setRenaming} onListed={setAvailable}
               onRemoved={id => { if (previous?.packId === id) setPrevious(null) }} />}
             {persistent && base.enabled && (base.packId ?
               <Suspense fallback={<p role="status">正在载入动作映射…</p>}>
@@ -390,14 +390,14 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           {requested && <p role="status" className="error">当前草稿已保留。请关闭本页后再打开{requested}的动作。</p>}
           {message && <p className="error" role="alert">{message}</p>}
           <div className="editor-actions">
-            <small aria-live="polite">{blocked ? <>
+            <small role="status" aria-atomic="true">{wardrobeStatus || (blocked ? <>
               {blocked[1]}
               {(active !== blocked[0] || (destination && destination !== interaction)) &&
                 <button type="button" disabled={busy} onClick={revealBlocked}>
                   前往{destination ? interactionLabels[destination] : pages.find(([id]) => id === blocked[0])?.[1]}
                 </button>}
-            </> : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'}</small>
-            <button type="submit" disabled={busy || !!blocked}>{busy ? '保存中…' : '保存'}</button>
+            </> : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置')}</small>
+            <button type="submit" disabled={busy || !!blocked}>{saving || independentBusy ? '保存中…' : '保存'}</button>
           </div>
         </footer>
       </form>
