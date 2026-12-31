@@ -120,7 +120,12 @@ fn catalog<T: Accelerator>(
     };
     let mut devices = Vec::with_capacity(cards.len() * 2);
     for (index, Slot { id, service }) in cards.into_iter().enumerate() {
-        let stats = id.as_ref().map_err(|e| *e).and_then(|_| service.stats());
+        // A sleeping or detached driver can retain a statistics dictionary.
+        // A stale snapshot must not make a new grant look available.
+        let stats = id.as_ref().map_err(|e| *e).and_then(|_| {
+            let stats = service.stats()?;
+            service.active().then_some(stats).ok_or(Status::Missing)
+        });
         for metric in metrics.clone() {
             let status = stats
                 .as_ref()

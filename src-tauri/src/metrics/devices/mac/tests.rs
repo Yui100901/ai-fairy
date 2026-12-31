@@ -200,3 +200,19 @@ fn dedicated_pool_needs_static_capacity_and_exact_used_bytes() {
     ]);
     assert!(matches!(card.probe(Kind::Vram), Err(Status::Unsupported)));
 }
+
+#[test]
+fn inactive_service_with_cached_fields_cannot_offer_either_grant() {
+    let mut card = Card::new(44, &[("Device Utilization %", 95), ("vramUsedBytes", 5)]);
+    card.memory = Some(Ok((0x1002, 4)));
+    card.attached = false;
+    let list = catalog(BOTH, || slots(BOOT, vec![card.clone()]));
+    assert_eq!(list.len(), 2);
+    assert!(list
+        .iter()
+        .all(|d| d.status == Status::Missing && d.id.is_none() && d.reason.is_some()));
+    card.attached = true;
+    assert!(catalog(BOTH, || slots(BOOT, vec![card]))
+        .iter()
+        .all(|d| d.status == Status::Ready && d.id.is_some()));
+}
