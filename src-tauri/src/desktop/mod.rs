@@ -162,6 +162,7 @@ pub fn desktop_status(window: WebviewWindow) -> Result<platform::Status, String>
 #[serde(rename_all = "camelCase")]
 pub enum PetControl {
     Settings,
+    Actions,
     Home,
     Recall,
 }
@@ -179,6 +180,14 @@ pub async fn pet_control(
     let app = window.app_handle();
     match action {
         PetControl::Settings => crate::follow::activate(app),
+        PetControl::Actions => {
+            // Only the live original associated with this window may be targeted.
+            // Neither the child window nor a group member supplies an instance ID.
+            crate::follow::activate(app);
+            window
+                .emit_to(MAIN, "open-pet-actions", pet.id)
+                .map_err(|_| "无法在小屋打开本只动作设置")?;
+        }
         PetControl::Home => {
             motion::interaction(&window, false);
             input::interact(&window, false)?;
@@ -661,7 +670,7 @@ mod tests {
 
     #[test]
     fn pet_controls_accept_only_fixed_local_actions() {
-        for action in ["settings", "recall", "home"] {
+        for action in ["settings", "actions", "recall", "home"] {
             assert!(serde_json::from_value::<PetControl>(action.into()).is_ok());
         }
         for action in ["open", "hide", "quit", "pet-codex", "main", ""] {

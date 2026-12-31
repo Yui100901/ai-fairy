@@ -101,3 +101,28 @@ it('retains a missing reference until it is disabled or explicitly removed', asy
   await act(async () => { click('确认移除这条规则') })
   expect(patchRule).toHaveBeenLastCalledWith(expect.objectContaining({ remove: true, catalogRevision: 4 }))
 })
+
+it('rebinds a compatible source rule to the destination as a new disabled draft', async () => {
+  const from = defaults().pets[1]!
+  const source = { ...original, sourceId: 'builtin', actionId: 'core:sleep' as const, petId: from.id,
+    appearanceId: from.appearance }
+  const item: CatalogItem = { ...tea, sourceKind: 'builtin', sourceId: 'builtin', actionId: 'core:sleep',
+    atom: { ...tea.atom!, id: 'core:sleep' } }
+  vi.mocked(queryCatalog).mockResolvedValue({ revision: 4, items: [item] })
+  vi.mocked(listRules).mockResolvedValue([source, { ...source, ruleId: 'local:head', event: 'pet.head' }])
+  vi.mocked(patchRule).mockResolvedValue(5)
+  render(<PublishedRules pet={pet} draft={pet} scenes={['idle']} roster={[pet, from]} onBusy={vi.fn()} onDirty={vi.fn()} />)
+  await act(async () => { click('管理本只规则') })
+  await act(async () => { change('规则来源', from.id) })
+  expect(screen.getByLabelText<HTMLSelectElement>('来源规则').options).toHaveLength(2)
+  await act(async () => { change('来源规则', source.ruleId) })
+  expect(screen.getByText(/可用 · core:sleep/)).toBeTruthy()
+  fireEvent.click(screen.getByText('核对后新建草稿'))
+  expect(screen.getByLabelText<HTMLInputElement>('启用这条规则').checked).toBe(false)
+  expect(patchRule).not.toHaveBeenCalled()
+  await act(async () => { click('保存这条规则') })
+  expect(patchRule).toHaveBeenCalledWith(expect.objectContaining({
+    petId: pet.id, enabled: false, sourceId: 'builtin', actionId: 'core:sleep',
+    appearanceId: pet.appearance, ruleId: expect.not.stringMatching(/^local:tea$/), catalogRevision: 4,
+  }))
+})
