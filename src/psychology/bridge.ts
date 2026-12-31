@@ -48,10 +48,14 @@ export function reportActivity(visualRevision:number, revision:number, activity:
 // Only cache the subscription generation. A rejected fact is never retried:
 // a reloaded pet must not get an extra opportunity for the same gesture.
 const generations=new Map<string,{visual:number;revision:number;catalogRevision:number;tracking:boolean}>()
-export async function loadMind(visual:Visual):Promise<LiveMind|undefined> {
+export async function loadMind(visual:Visual,refreshing=false):Promise<LiveMind|undefined> {
   if (!isTauri()) return
   const {id,revision:visualRevision}=visual
-  const generation={visual:visualRevision,revision:-1,catalogRevision:-1,tracking:false}
+  // During refresh keep the confirmed revisions available for this exact
+  // opening. Rust still checks both stamps on every fact and receipt.
+  const previous=refreshing ? generations.get(id) : undefined
+  const generation=previous?.visual===visualRevision ? {...previous}
+    : {visual:visualRevision,revision:-1,catalogRevision:-1,tracking:false}
   generations.set(id,generation)
   try {
     const live=await invoke<LiveMind>('open_psychology',{id,visualRevision})
