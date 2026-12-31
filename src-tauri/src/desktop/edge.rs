@@ -158,6 +158,13 @@ pub(super) fn near(view: &WebviewWindow, right: bool, expanded: bool) -> bool {
     expanded || distance <= (width * 0.38).clamp(36., 160.)
 }
 
+#[allow(dead_code)] // Shared with the solo host, which has no toss command.
+pub(super) fn still_exterior(view: &WebviewWindow, right: bool) -> bool {
+    apply(view, Request::Read, &[]).is_ok_and(|reply| {
+        !reply.joined && reply.right == right && (0.0..=1.0).contains(&reply.gap)
+    })
+}
+
 // The motion player already verified all obstacles and placed the entire
 // window. Unlike manual docking this must never seek a slot or change sides.
 #[allow(dead_code)] // Shared with the solo host, which has no toss command.

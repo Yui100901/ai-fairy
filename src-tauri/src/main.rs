@@ -179,6 +179,7 @@ fn main() {
             desktop::life::runtime::evade,
             desktop::life::runtime::gravity::track_grip,
             desktop::life::runtime::gravity::toss_pet,
+            desktop::life::runtime::gravity::rehearse_toss,
             desktop::close_mode::house_close_mode,
             desktop::close_mode::set_house_close_mode,
             desktop::quit_fairy,

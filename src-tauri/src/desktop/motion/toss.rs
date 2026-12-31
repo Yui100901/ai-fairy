@@ -1,5 +1,6 @@
 //! Resolve a user's release once in logical units. The window player samples
 //! the immutable route at its own frame rate and checks each actual sweep too.
+pub(crate) mod preview;
 use super::{
     path::{Rect, Route, Stage},
     quota::{Bar, Contact},
@@ -136,6 +137,16 @@ pub(super) fn simulate(
     launch: Launch,
     supports: Option<&Supports>,
 ) -> Option<Route> {
+    simulate_with(stage, body, launch, supports, rebound)
+}
+
+fn simulate_with(
+    stage: &Stage,
+    body: Rect,
+    launch: Launch,
+    supports: Option<&Supports>,
+    reflect: fn(f64, usize) -> f64,
+) -> Option<Route> {
     let [mut vx, mut vy] = launch.velocity;
     if !stage.clear(body, body) || !vx.is_finite() || !vy.is_finite() {
         return None;
@@ -243,7 +254,7 @@ pub(super) fn simulate(
                 let at_right = horizontal > 0.;
                 x = if at_right { right } else { left };
                 if launch.side_impact == SideImpact::Bounce {
-                    vx = rebound(horizontal, impacts.len());
+                    vx = reflect(horizontal, impacts.len());
                     // Keep the original vertical integration on an ordinary
                     // bounce. A second contact must wait for its own sweep.
                     let tail = (to.0, from.1 + dy * unit);

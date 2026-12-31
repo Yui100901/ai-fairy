@@ -188,7 +188,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const rows = usePetQuota(visual, !!(host && (!host.solo || host.solo.quota)))
   const pinSummary = !!(rows.length && host?.life && !host.solo && host.grip && host.toss && host.interaction &&
     status?.canPosition && !grouped && !dock.active && !hidden && !failed && !error)
-  const life = useLife({ settings, pinSummary, enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
+  const life = useLife({ settings, wall: dock.wall, pinSummary, enabled: !!host?.life, root, visual, hidden, flying, compatible, original: members[0]!,
     sleepBlocked: menu || !!live || !!custom || !!failed || !!error || hidden || recording,
     sleepTurn: activity.sleepEvent?.stage === 'sleep-deep' ? activity.sleepEvent.round : undefined,
     holdPerch: !dock.active && !hidden && !failed && !error &&
@@ -198,8 +198,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     // the same native ticket before the next bounce or landing.
     busy: story.active || dock.active || menu || !!custom || hidden || !!cue || !!live ||
       (!!line && !(flying && line.textOnly && line.interactionId)) || (kind !== 'idle' && kind !== 'escape') || failed || error })
+  useLayoutEffect(() => {
+    if (!life.gravity && dock.wall) dock.observe({ requestId: dock.wall.requestId, near: null })
+    else if (life.wall) dock.observe(life.wall)
+  }, [life.gravity, life.wall, dock.wall?.requestId])
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
-    story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level)
+    story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level, dock.wall?.near)
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed
   const mapped = !!packId && !host?.solo && !grouped && motionAllowed
   const onStrip = life.quota === 'seat'
@@ -509,8 +513,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       if (ok && confirmed && velocity && host.toss) {
         flight.launch(host.toss, velocity, visual.revision,
           hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped), end => {
-            if (life.precise) life.precise.current = true
-            if (end.status === 'entered') dock.enter(end.edge)
+            if (end.status === 'entered') dock.enter(end.edge, end.requestId)
           })
       }
     }

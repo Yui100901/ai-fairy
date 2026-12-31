@@ -60,7 +60,7 @@ export interface Desktop {
   show: (petId: PetId, visible: boolean) => Promise<void>
   drag: () => Promise<void>
   grip?: (anchor: Vector, revision: number) => Promise<void>
-  toss?: (velocity: Vector, revision: number, started: (flight: Flight) => void) => Promise<TossFinish | boolean>
+  toss?: (velocity: Vector, revision: number, started: (flight: Flight) => void) => Promise<TossFinish>
   watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
   hideAll?: () => Promise<void>
@@ -73,6 +73,33 @@ export interface Desktop {
 }
 
 const sendPetControl = (action: 'settings' | 'recall' | 'actions') => invoke<void>('pet_control', { action })
+type Stamp = { schema: 1; requestId: number; revision: number }
+type TossSignal = Stamp & ({ kind: 'start'; flight: Flight } |
+  { kind: 'progress'; progress: NonNullable<Flight['progress']> })
+
+let release = 0
+async function toss(velocity: Vector, revision: number, started: (flight: Flight) => void): Promise<TossFinish> {
+  const requestId = ++release
+  const current = (msg: Stamp) => msg.schema === 1 && msg.revision === revision && msg.requestId === requestId
+  let flight: Flight | undefined
+  let done = false
+  const channel = new Channel<TossSignal>(msg => {
+    if (done || !current(msg)) return
+    if (msg.kind === 'start') {
+      if (flight || !msg.flight.progress) return
+      flight = msg.flight
+    } else {
+      if (!flight?.progress || msg.kind !== 'progress' || msg.progress.step <= flight.progress.step) return
+      flight = { ...flight, progress: msg.progress }
+    }
+    started(flight)
+  })
+  try {
+    const reply = await invoke<Stamp & TossFinish>('toss_pet', { velocity, revision, schema: 1, requestId, started: channel })
+    if (!current(reply) || (!flight && reply.status !== 'blocked')) return { status: 'cancelled' }
+    return reply
+  } finally { done = true }
+}
 
 export const desktop: Desktop | undefined = isTauri() ? {
   shortcut: (key, revision) => invoke('get_pet_shortcut', { key, revision }),
@@ -120,7 +147,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),
   drag: () => getCurrentWindow().startDragging(),
   grip: (anchor, revision) => invoke('track_grip', { anchor, revision }),
-  toss: (velocity, revision, started) => invoke('toss_pet', { velocity, revision, started: new Channel<Flight>(started) }),
+  toss,
   watchMove: moved => getCurrentWindow().onMoved(moved),
   hideAll: () => invoke('hide_all_pets'),
   showAll: () => invoke('show_all_pets'),

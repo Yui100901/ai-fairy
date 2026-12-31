@@ -1,21 +1,21 @@
 //! Reservations have two phases. Before the shared motion ticket is issued,
 //! a decline lets the original release try its unchanged solo route. Afterwards
 //! only terminal receipts for that exact ticket can finish the release.
-use super::runtime::gravity::Finish;
+use super::runtime::gravity::{Finish, Signals};
 use super::{motion, random, runtime::affinity, travel::fresh, Config, Life, State};
 use ai_fairy::social::{Affinity, Member, Mode, Response, Temperament};
 use motion::{
     relay::{Intent, Proposal},
-    toss::{Flight, Launch},
+    toss::Launch,
 };
 use std::time::Duration;
-use tauri::{ipc::Channel, AppHandle, Manager};
+use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 
 pub(super) struct Reservation {
     pub id: u64,
     pub proposal: Proposal,
-    channel: Channel<Flight>,
+    channel: Signals,
     issued: bool,
     result: oneshot::Sender<Option<Finish>>,
 }
@@ -23,10 +23,7 @@ pub(super) struct Reservation {
 impl Reservation {
     pub fn issue(&mut self, ticket: &motion::Receipt) -> bool {
         self.issued = true;
-        ticket
-            .flight
-            .clone()
-            .is_some_and(|f| self.channel.send(f).is_ok())
+        ticket.flight.clone().is_some_and(|f| self.channel.start(f))
     }
 
     pub fn resolve(self, success: bool) {
@@ -219,7 +216,7 @@ pub(super) fn reserve(
     app: &AppHandle,
     actor: &Member,
     launch: Launch,
-    channel: Channel<Flight>,
+    channel: Signals,
 ) -> Option<Pending> {
     let state = app.state::<Life>();
     let candidates = {

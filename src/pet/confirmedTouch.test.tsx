@@ -209,7 +209,7 @@ it.each([true, false])('keeps the carried expression until the final native rece
   gravity = true
   const { down, up, canvas, pointer } = surface(0, async (_velocity, _revision, started) => {
     started({ ms: 200, spin: 0, hard, glide: false, impacts: [30, 120] })
-    return new Promise(resolve => window.setTimeout(() => resolve(true), 200))
+    return new Promise(resolve => window.setTimeout(() => resolve({ status: 'landed' }), 200))
   })
   down()
   pointer('pointermove', 40)

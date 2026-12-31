@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { actionPose } from '../appearance/actions'
 import { interactionFor, interactionId } from '../appearance/interactions'
 import { useInteractionReceipt } from '../pet/interactionReceipt'
@@ -7,8 +7,7 @@ import type { Profile } from '../profiles/model'
 import type { Work } from '../studio/model'
 import { presets, sideImpacts, type Physics, type SideImpact } from '../social/physics'
 import type { LiftInput } from '../appearance/pack'
-import { rehearse, rehearseLift, stepMs, type Point } from './tossSimulation'
-export { rehearse } from './tossSimulation'
+import { canRehearse, interpolate, rehearseLift, stepMs, unavailable, useTossPlan, type Point, type TossInput } from './tossSimulation'
 import { useStill } from './Playroom'
 import './toss.css'
 
@@ -25,7 +24,11 @@ export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boole
   const [held, hold] = useState(false)
   const [speed, setSpeed] = useState(950)
   const [height, setHeight] = useState(340)
-  const [frames, run] = useState<Point[]>([])
+  const [request, run] = useState<TossInput>()
+  const response = useTossPlan(request)
+  const plan = response?.plan
+  const lift = useMemo(() => plan && held && !reduced ? rehearseLift(height) : [], [plan, held, reduced, height])
+  const frames = useMemo(() => plan ? [...lift, ...interpolate(plan)] : [], [plan, lift])
   const [index, seek] = useState(0)
   const [round, restart] = useState(0)
   const root = useRef<HTMLDivElement>(null)
@@ -39,13 +42,13 @@ export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boole
   const actionId = action && interactionId(action.key, wall?.right ? 'right' : 'left')
   const receipt = useInteractionReceipt(root, String(round), actionId)
   const revision = 'generation' in pet ? pet.generation : undefined
-  useLayoutEffect(() => { run([]) }, [pet.id, pet.packId, pet.appearance, revision])
+  useLayoutEffect(() => { run(undefined) }, [pet.id, pet.packId, pet.appearance, revision])
   useEffect(() => {
-    if (!frames.length) return
-    const stop = () => { if (document.hidden) run([]) }
+    if (!request) return
+    const stop = () => { if (document.hidden) run(undefined) }
     document.addEventListener('visibilitychange', stop)
     return () => document.removeEventListener('visibilitychange', stop)
-  }, [frames])
+  }, [request])
   useEffect(() => {
     if (!frames.length || reduced) return
     const start = performance.now()
@@ -57,30 +60,33 @@ export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boole
     }
     return () => cancelAnimationFrame(id)
   }, [frames, reduced, last])
-  const turn = !reduced && !frames[end]?.edge && end - (held ? 350 : 0) > 48 && Math.abs(speed) >= 650 && (preset === 'spring' || preset === 'normal')
+  const turn = reduced ? 0 : plan?.spin ?? 0
+  if (!canRehearse()) return <p role="status">{unavailable}</p>
   return <div className="toss-preview" ref={root}>
-    <p>独立静音试抛。不会移动桌面精灵或修改偏好。要启用请到本只设置的「用户互动」。</p>
-    <label>试抛预设<select value={preset} onChange={e => { choose(e.target.value as Physics); run([]) }}>
+    <p>独立静音试抛。不会移动桌面精灵或修改偏好。要启用请到本只设置的「桌面物理」。</p>
+    <label>试抛预设<select value={preset} onChange={e => { choose(e.target.value as Physics); run(undefined) }}>
       {Object.entries(presets).map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}
     </select></label>
-    <label>试抛侧碰<select value={side} onChange={e => { setSide(e.target.value as SideImpact); run([]) }}>
+    <label>试抛侧碰<select value={side} onChange={e => { setSide(e.target.value as SideImpact); run(undefined) }}>
       {Object.entries(sideImpacts).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
     </select></label>
     <label>水平初速 {speed} 像素/秒<input type="range" min={-1600} max={1600} step={50} value={speed}
-      onChange={e => { setSpeed(e.target.valueAsNumber); run([]) }} /></label>
+      onChange={e => { setSpeed(e.target.valueAsNumber); run(undefined) }} /></label>
     <label>起始高度 {height} 像素<input type="range" min={20} max={600} step={20} value={height}
-      onChange={e => { setHeight(e.target.valueAsNumber); run([]) }} /></label>
-    <label><input type="checkbox" checked={held} onChange={e => { hold(e.target.checked); run([]) }} />先提起、急晃、久提再松手</label>
+      onChange={e => { setHeight(e.target.valueAsNumber); run(undefined) }} /></label>
+    <label><input type="checkbox" checked={held} onChange={e => { hold(e.target.checked); run(undefined) }} />先提起、急晃、久提再松手</label>
     {held && <small>缺图时按目录回退。停止或换装会取消本轮，减动时只显示终点。</small>}
     <button type="button" onClick={() => { seek(0); restart(n => n + 1)
-      run([...(held && !reduced ? rehearseLift(height) : []), ...rehearse(preset, speed, height, side)])
+      run({ preset, speed, height, side })
     }}>开始试抛</button>
+    {request && <button type="button" onClick={() => run(undefined)}>停止试抛</button>}
+    {response?.error && <p role="status">{response.error}</p>}
+    {request && !response && <small>正在试算…</small>}
     {frame && <>
-      <button type="button" onClick={() => run([])}>停止试抛</button>
       <div className="toss-stage">
         <div style={{ left: 50 + frame.x / 14 + '%', bottom: frame.y / 9 + '%',
-          rotate: (turn ? Math.sign(speed) * 360 * Math.max(0, Math.min(index, end) - (held ? 350 : 0)) /
-            Math.max(1, end - (held ? 350 : 0)) : 0) + 'deg' }}>
+          rotate: (turn * Math.max(0, Math.min(index, end) - lift.length) /
+            Math.max(1, end - lift.length)) + 'deg' }}>
           <Fairy {...('generation' in pet ? { target: 'home', instanceId: pet.id, revision: pet.generation }
             : { target: 'work/' + pet.id })} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
             appearance={pet.appearance} pose={actionPose(action?.fallback ?? (frame.edge ? 'idle' : 'dragging'))}
@@ -92,7 +98,8 @@ export function TossPreview({ pet, still }: { pet: Profile | Work; still?: boole
       <output>{frame.edge ? sideImpacts[frame.edge] : phase === 'land-soft' ? '轻轻落地' : phase === 'dizzy' ? '重落地后眩晕' :
         action?.name ?? '拖动'} · 轨迹时长 {end * stepMs} 毫秒</output>
       {wall && <small>{wall.right ? '右' : '左'}侧碰撞 · 水平速度 {Math.round(wall.incoming)} → {Math.round(wall.outgoing)} 像素/秒
-        {side === 'bounce' && '（固定 32% 对照 ' + Math.round(-wall.incoming * .32) + '）'}</small>}
+        {plan?.reference && '（固定 32% 对照 ' + Math.round(plan.reference.outgoing) +
+          '，首次反弹后于 ' + plan.reference.ms + ' 毫秒落地，水平偏移 ' + plan.reference.x + ' 像素）'}</small>}
       {action && receipt && <small>{receipt}</small>}
     </>}
   </div>

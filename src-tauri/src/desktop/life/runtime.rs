@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 pub(crate) struct Sample {
     revision: u64,
     night: Option<super::goodnight::Signal>,
+    wall: Option<motion::wall::Watch>,
     body: Option<[f64; 4]>,
     quota_body: Option<[f64; 4]>,
     anchor: Option<[f64; 2]>,
@@ -50,6 +51,8 @@ pub(crate) struct Reply {
     goodnight: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quota: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wall: Option<motion::wall::Update>,
     pointer: Option<[f64; 2]>,
     walking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,6 +71,18 @@ struct Geometry {
     size: [f64; 2],
     origin: [f64; 2],
     pointer: Option<[f64; 2]>,
+}
+
+impl Geometry {
+    fn placement(&self, revision: u64) -> motion::wall::Placement {
+        motion::wall::Placement {
+            revision,
+            screen: self.screen.clone(),
+            origin: self.origin,
+            size: self.size,
+            scale: self.scale,
+        }
+    }
 }
 
 fn geometry(w: &WebviewWindow, watch: bool) -> Option<Geometry> {
@@ -473,6 +488,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             cue: None,
             goodnight: None,
             quota: None,
+            wall: motion::wall::sample(&window, sample.wall, |_| false, true).1,
             pointer: None,
             walking: false,
             ledge: None,
@@ -498,6 +514,22 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         }
     }
     let muted = crate::follow::muted(app);
+    let (at_wall, wall) = motion::wall::sample(
+        &window,
+        sample.wall,
+        |at| {
+            prefs.gravity
+                && single
+                && !prefs.fixed
+                && !reduce
+                && at.revision == revision
+                && at.screen == g.screen
+                && at.size == g.size
+                && at.origin == g.origin
+                && at.scale == g.scale
+        },
+        muted,
+    );
     let quota = motion::quota::sync(
         &window,
         id,
@@ -563,7 +595,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
             scale: g.scale,
             touch: sample.touch,
             reduced: reduce,
-            busy: sample.busy || (moving && !in_pair),
+            busy: sample.busy || at_wall || (moving && !in_pair),
             initiate: prefs.initiate,
             respond: prefs.respond,
             temperament: prefs.temperament,
@@ -598,7 +630,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
     let controlled = motion::controlled(&window);
     let placing = sample.placement && controlled && sample.busy;
     let terrain = quota != Some("seat")
-        && (!sample.precise || placing)
+        && ((!at_wall && !sample.precise) || placing)
         && terrain_allowed(&prefs, single, reduce, cfg!(windows))
         && !muted;
     let mut target = None;
@@ -790,6 +822,7 @@ pub(crate) async fn life_sample(window: WebviewWindow, sample: Sample) -> Result
         now: dispatch,
         goodnight,
         quota,
+        wall,
         walking: (moving || ledge.is_some()) && cue.is_none(),
         ledge,
         target,

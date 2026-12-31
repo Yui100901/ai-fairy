@@ -1,29 +1,28 @@
-import { expect, it } from 'vitest'
-import type { Physics } from '../social/physics'
-import cases from './sideImpact.fixture.json'
-import { rehearse, stepMs } from './tossSimulation'
+import { expect, it, vi } from 'vitest'
+import { interpolate, rehearse, type Preview, type TossInput } from './tossSimulation'
 
-it.each(cases)('matches the native $preset sweep for speed $speed', c => {
-  for (const side of ['bounce', 'peek', 'stop'] as const) {
-    const frames = rehearse(c.preset as Physics, c.speed, c.height, side)
-    const hit = frames.find(f => f.wall)?.wall
-    expect(hit?.atMs).toBe(c.atMs)
-    expect(hit?.right).toBe(c.speed > 0)
-    expect(hit?.incoming).toBeCloseTo(c.incoming, 5)
-    const last = frames.at(-1)!
-    if (side === 'bounce') {
-      expect(hit?.outgoing).toBeCloseTo(c.outgoing, 5)
-      expect((frames.length - 1) * stepMs).toBe(c.landMs)
-      expect(Math.round(last.x)).toBe(c.landX)
-      expect(last.y).toBe(0)
-      expect(last.phase).toMatch(/^land-/)
-    } else {
-      expect(hit?.outgoing).toBe(0)
-      expect((frames.length - 1) * stepMs).toBe(c.atMs)
-      expect(last.edge).toBe(side)
-      expect(last.x).toBe(Math.sign(c.speed) * 550)
-      expect(Math.round(last.y)).toBe(c.stopHeight)
-      expect(frames.some(f => f.phase?.startsWith('land-'))).toBe(false)
-    }
-  }
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
+
+const input: TossInput = { preset: 'glide', speed: -950, height: 460, side: 'peek' }
+const planned: Preview = {
+  schema: 1, requestId: 1, ms: 80, spin: 0, walls: [], reference: null,
+  points: [[0, 0, 460], [40, -15, 460], [80, -40, 430]],
+  stages: [[0, 'falling'], [20, 'collision'], [80, 'peek']],
+}
+
+it('requests once and interpolates positions without inferring phases or sides from speed', async () => {
+  invoke.mockImplementationOnce((_cmd, { request }) => ({ ...planned, requestId: request.requestId }))
+  const plan = await rehearse(input)
+  expect(invoke.mock.calls).toEqual([['rehearse_toss', { request: { schema: 1, requestId: plan.requestId, ...input } }]])
+  const frames = interpolate(plan)
+  expect(frames[0]?.phase).toBe('falling')
+  expect(frames[2]).toMatchObject({ phase: 'collision', x: -7.5, y: 460 })
+  expect(frames.at(-1)).toMatchObject({ edge: 'peek', x: -40, y: 430 })
 })
+
+it.each([{ schema: 2 }, { requestId: 0 }, { ms: 4100 }, { points: Array(121) }, { stages: [] }])(
+  'rejects stale, incompatible and oversized replies %#', async patch => {
+    invoke.mockImplementationOnce((_cmd, { request }) => ({ ...planned, requestId: request.requestId, ...patch }))
+    await expect(rehearse(input)).rejects.toThrow('试抛回执已失效')
+  })

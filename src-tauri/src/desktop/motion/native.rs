@@ -311,6 +311,7 @@ impl Performance {
             }
             for &label in &labels {
                 let track = tracks.entry(label.to_owned()).or_default();
+                track.wall = None;
                 track.temporary = true;
                 track.issued = None;
                 track.ticket = Some(ticket.clone());
@@ -444,6 +445,7 @@ impl Performance {
                 (self.sent * flight.ms as f64).round() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            self.ticket.changed.notify_one();
         }
         if self.sent >= 1. {
             return Some(false);

@@ -6,7 +6,7 @@ import type { Action } from '../appearance/actions'
 import { interactionFor } from '../appearance/interactions'
 
 export type Vector = [number, number]
-type SideFinish = { status: 'entered'; edge: EdgeReply }
+type SideFinish = { status: 'entered'; requestId: number; edge: EdgeReply }
   | { status: 'stopped'; right: boolean; reason?: string | null }
   | { status: 'blocked' }
 export type TossFinish = SideFinish | { status: 'landed' | 'caught' | 'cancelled' }
@@ -193,11 +193,6 @@ export function useFlight(identity: string) {
         window.clearTimeout(waiting)
         // The paired receipt barrier follows the last physical frame.
         timers.current.push(window.setTimeout(stop, flight.ms + 1700))
-        // Legacy paired routes have a single native schedule. The duet
-        // controller owns their body while the two actors are engaged.
-        if (!next) for (const ms of flight.impacts) {
-          timers.current.push(window.setTimeout(() => impact(flight), ms))
-        }
       }
       const quota = next?.quota && !received?.progress?.quota
       const hits = received?.progress?.hits ?? 0
@@ -208,13 +203,11 @@ export function useFlight(identity: string) {
       if (quota) impact(flight, true)
       else if (next && next.hits > hits && !next.quota) impact(flight)
       else if (collision === undefined) set(air)
-    }).catch(() => false).then(result => {
+    }).catch(() => undefined).then(result => {
       if (token.current !== round) return
       stop()
       if (!result || document.hidden) return
-      // Legacy hosts only returned a Boolean. A terminal side receipt from
-      // the new host never synthesizes a land, even after an earlier impact.
-      if (result !== true && result.status !== 'landed') {
+      if (result.status !== 'landed') {
         if (result.status === 'blocked' || (received && (result.status === 'entered' || result.status === 'stopped'))) {
           settle?.(result)
           const reason = result.status === 'blocked' ? '没有安全空位，已留在原处'

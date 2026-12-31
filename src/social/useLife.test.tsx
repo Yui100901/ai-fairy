@@ -731,3 +731,25 @@ it('sends a revision-scoped regrab while keeping full retirement for a hidden op
   hook.rerender({ ...hook.options, hidden: true })
   expect(invoke).toHaveBeenLastCalledWith('life_control', { action: 'stop' })
 })
+
+it('uses existing samples for native peek changes and stops acknowledging them on detach', async () => {
+  const settings = { ...mine, social: false, prefs: { ...standard, gravity: true } }
+  let wall: {requestId: number; near: boolean | null} | undefined
+  const hook = await mount(() => settings, () => ({ ...empty, wall }))
+  expect(hook.samples()).toHaveLength(1)
+  hook.rerender({ ...hook.options, busy: true, wall: { requestId: 9, near: false } })
+  wall = { requestId: 9, near: true }
+  await nextPoll()
+  expect(hook.samples()[1].wall).toEqual({ requestId: 9, near: false })
+  expect(hook.result.current.wall).toEqual(wall)
+  hook.rerender({ ...hook.options, busy: true, wall: { requestId: 9, near: true } })
+  wall = { requestId: 9, near: null }
+  await nextPoll()
+  expect(hook.samples()[2].wall).toEqual({ requestId: 9, near: true })
+  expect(hook.result.current.wall).toEqual(wall)
+  hook.rerender(hook.options)
+  wall = undefined
+  await nextPoll()
+  expect(hook.samples()[3].wall).toBeUndefined()
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(['my_life', ...Array(4).fill('life_sample')])
+})

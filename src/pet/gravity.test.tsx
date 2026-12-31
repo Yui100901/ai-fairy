@@ -6,7 +6,7 @@ import { FloatingPet } from './FloatingPet'
 import { pets } from '../preview/model'
 import { RuntimeEnvironment, pageEnvironment } from '../runtime/environment'
 import { defaults } from '../profiles/model'
-import { TossPreview, rehearse } from '../play/TossPreview'
+import { TossPreview } from '../play/TossPreview'
 import { beginGrip, useFlight, velocity, type Flight } from './gravity'
 
 const placement = vi.hoisted(() => vi.fn())
@@ -101,36 +101,29 @@ const flight: Flight = { ms: 900, impacts: [130, 650], spin: 360, hard: true, gl
 it.each(['land', 'cancel', 'retire', 'supersede', 'timeout'])('only the last confirmed native ticket may land (%s)', async outcome => {
   const hook = renderHook(useFlight, { initialProps: 'a' })
   const land = vi.fn()
-  let finish!: (value: boolean) => void
+  let finish!: (value: { status: 'landed' | 'cancelled' }) => void
   const launch = () => hook.result.current.launch((_v, _r, started) => {
     started(flight)
     return new Promise(resolve => { finish = resolve })
   }, [1000, 0], 1, land)
   act(launch)
   act(() => vi.advanceTimersByTime(140))
-  expect(hook.result.current.frame?.action).toBe('touched')
+  expect(hook.result.current.frame?.action).toBe('moving') // A predicted impact is not confirmation.
   if (outcome === 'retire') hook.rerender('b')
   if (outcome === 'supersede') act(hook.result.current.stop)
   if (outcome === 'timeout') act(() => vi.advanceTimersByTime(6000))
-  await act(async () => finish(outcome !== 'cancel'))
+  await act(async () => finish({ status: outcome === 'cancel' ? 'cancelled' : 'landed' }))
   act(() => vi.advanceTimersByTime(10_000))
   expect(land.mock.calls).toEqual(outcome === 'land' ? [[true]] : [])
   expect(hook.result.current.frame).toBeUndefined()
 })
 
-it('rehearses locally with a still result for reduced motion and no desktop gesture or voice', () => {
+it('degrades explicitly in a browser without a native or WASM solver', () => {
   const events = vi.spyOn(window, 'postMessage')
   render(<TossPreview pet={defaults().pets[0]!} still />)
-  fireEvent.change(screen.getByLabelText('试抛预设'), { target: { value: 'glide' } })
-  fireEvent.click(screen.getByText('开始试抛'))
-  expect(screen.getByText(/轻轻落地/)).toBeTruthy()
+  expect(screen.getByText(/没有同源物理计算模块/)).toBeTruthy()
+  expect(screen.queryByText('开始试抛')).toBeNull()
   expect(events).not.toHaveBeenCalled()
-  for (const preset of ['heavy', 'spring', 'glide', 'normal'] as const) {
-    const route = rehearse(preset, 1450, 580)
-    expect(route.length).toBeLessThanOrEqual(401)
-    expect(route.at(-1)?.y).toBe(0)
-    expect(route.every(frame => Math.abs(frame.x) <= 550 && frame.y >= 0 && frame.y <= 600)).toBe(true)
-  }
 })
 
 it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge', 'fast edge', 'peek edge', 'stop edge'])('arbitrates one release for %s drag', async mode => {
@@ -141,7 +134,7 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   const host: Desktop = {
     list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
     interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
-    toss: vi.fn(async (_v, _revision, started) => { started(flight); return true }),
+    toss: vi.fn(async (_v, _revision, started) => { started(flight); return { status: 'landed' as const } }),
   }
   if (mode === 'solo' || mode === 'group') {
     host.solo = { visual, exit: vi.fn() }
@@ -154,7 +147,7 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
       localStorage.setItem('ai-fairy:dock:v1:' + pets[0].id, JSON.stringify({ mode: 'free', side: 'right', snap: 'free' }))
       host.toss = vi.fn<NonNullable<Desktop['toss']>>(async (_v, _revision, start) => {
         start(flight)
-        return mode === 'peek edge' ? { status: 'entered', edge } : { status: 'stopped', right: false }
+        return mode === 'peek edge' ? { status: 'entered', edge, requestId: 1 } : { status: 'stopped', right: false }
       })
     }
     host.edge = vi.fn(async () => edge)
@@ -194,7 +187,7 @@ it('uses the recent direction after a turn, and forgets speed after settling or 
 
 it('uses confirmed flight progress, suppresses stale collisions and keeps one round through landing', async () => {
   const hook = renderHook(useFlight, { initialProps: 'launch' })
-  let finish!: (ok: boolean) => void
+  let finish!: (value: { status: 'landed' }) => void
   let update!: (next: Flight) => void
   const land = vi.fn()
   act(() => hook.result.current.launch((_v, _r, onFrame) => {
@@ -219,7 +212,7 @@ it('uses confirmed flight progress, suppresses stale collisions and keeps one ro
   expect(hook.result.current.frame?.phase).toBe('airborne')
   emit(5, true, 1)
   expect(land).not.toHaveBeenCalled()
-  await act(async () => finish(true))
+  await act(async () => finish({ status: 'landed' }))
   expect(hook.result.current.landing).toEqual({ round, phase: 'land-hard' })
   emit(6, true, 2)
   act(() => vi.advanceTimersByTime(300))
@@ -241,7 +234,7 @@ it.each(['soft', 'hard', 'grab', 'seat'] as const)('renders the selected pack on
     interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
     toss: async (_v, _revision, started) => {
       started({ ...flight, hard: mode === 'hard', progress: { falling: true, hits: 0, step: 1 } })
-      return new Promise(resolve => { window.setTimeout(() => resolve(true), 150) })
+      return new Promise(resolve => { window.setTimeout(() => resolve({ status: 'landed' }), 150) })
     },
   }
   const env = { ...pageEnvironment, channel: () => bus as unknown as BroadcastChannel }
@@ -316,7 +309,7 @@ it.each(['entered', 'stopped', 'caught', 'cancelled', 'blocked', 'landed'] as co
     const land = vi.fn(), settle = vi.fn()
     const point = { monitor: 'one', x: 0, y: .4 }
     const edge = { before: point, point, right: false, gap: 0 }
-    const result = status === 'entered' ? { status, edge } : status === 'stopped'
+    const result = status === 'entered' ? { status, edge, requestId: 1 } : status === 'stopped'
       ? { status, right: false, reason: '两屏接缝，已在原侧停下' } : { status }
     await act(async () => hook.result.current.launch(async (_v, _r, start) => {
       if (status !== 'blocked') start(flight)

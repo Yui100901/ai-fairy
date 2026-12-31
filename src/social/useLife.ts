@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { interactionId } from '../appearance/interactions'
 import type { Visual } from '../profiles/model'
+import type { WallUpdate, WallWatch } from '../pet/dock'
 import type { AttentionHost } from '../pet/attention'
 import { bodyBox, contactPoint, type Ability, type Config, type Preferences, type Settings } from './model'
 import { hangHands, perchBody, type Hands, type Edge, type PerchAction, type Support } from './perch'
@@ -12,6 +13,7 @@ import { useFirstFrame, visibleFrame, type ClockedCue } from './firstFrame'
 
 type Mine = { muted?: boolean; prefs: Preferences; ability: Ability | null; social: boolean; reduced: boolean; pauseUntil: number }
 type Reply = ClockedCue & {
+  wall?: WallUpdate
   goodnight?: number
   quota?: 'seat' | 'fixed'
   support?: Support
@@ -109,7 +111,7 @@ export function useLifeSettings(enabled: boolean, rosterRevision: number) {
 }
 
 interface Options {
-  settings?: Mine; pinSummary?: boolean
+  settings?: Mine; pinSummary?: boolean; wall?: WallWatch
   sleepTurn?: number; sleepBlocked?: boolean
   enabled: boolean; root: RefObject<HTMLElement | null>; visual: Visual
   busy: boolean; holdPerch?: boolean; flying?: boolean; hidden: boolean; compatible: boolean
@@ -154,7 +156,7 @@ export function useMyLife(visual: Visual, enabled: boolean) {
   return useSnapshot<Mine>(enabled, 'my_life', lifeKey(visual), sameMine).value
 }
 
-export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled, root, visual, busy, holdPerch, flying, hidden, compatible, original }: Options) {
+export function useLife({ settings, wall, pinSummary, sleepTurn, sleepBlocked, enabled, root, visual, busy, holdPerch, flying, hidden, compatible, original }: Options) {
   const { left, top, size } = original
   const key = lifeKey(visual)
   const [reply, set] = useState<Reply>()
@@ -165,6 +167,8 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
   const pending = useRef<Request | undefined>(undefined)
   const [tryingHang, previewHang] = useState(false)
   const [perchNote, note] = useState('')
+  const wallWatch = useRef(wall)
+  wallWatch.current = wall
   const flight = useRef(flying)
   flight.current = flying
   const blocked = useRef(busy)
@@ -310,6 +314,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
         const visible = frame && !preview && settings.social && settings.prefs.goodnight && !settings.muted
         const sample = { revision: visual.revision, body: body ?? null, busy, reduced,
           ...(quotaBody && { quotaBody }),
+          wall: wallWatch.current,
           night: !visible ? undefined : turn !== undefined ? { turn, enter: send }
             : !busy && !previous?.walking && !previous?.cue ? {} : undefined,
           ...command,
@@ -336,6 +341,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
         } else if (command?.perchAction === 'hang' && !pending.current) previewHang(false)
         previous = result
         set(old => old && !old.fall && !result.fall && !old.beat && !result.beat && !old.cue && !result.cue && old.walking === result.walking &&
+          old.wall?.requestId === result.wall?.requestId && old.wall?.near === result.wall?.near &&
           old.goodnight === result.goodnight && old.quota === result.quota && old.target === result.target && old.baseline === result.baseline &&
           sameFields(old.support ?? null, result.support ?? null) &&
           old.ledge?.walk === result.ledge?.walk && old.ledge?.side === result.ledge?.side && old.ledge?.climb === result.ledge?.climb &&
@@ -369,7 +375,7 @@ export function useLife({ settings, pinSummary, sleepTurn, sleepBlocked, enabled
   const watch = active && prefs?.affection && reply.cue?.action === 'watch' && reply.cue.role === 1
     ? { id: reply.cue.interaction, playing: !!scene } : undefined
   const affection = !!(physical && settings.social && !settings.muted && prefs?.affection)
-  return { scene, quota, goodnight, ledge, stride, precise, perch, support, choosePerch, placement,
+  return { scene, quota, goodnight, wall: reply?.wall, ledge, stride, precise, perch, support, choosePerch, placement,
     target: perch && busy && placing.current ? reply?.target : undefined,
     tryingHang: !!support && tryingHang, perchNote: support && perchNote,
     baseline: (support && !reply?.ledge) || ledge || quota === 'seat' ? reply?.baseline : undefined,
