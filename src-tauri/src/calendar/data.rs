@@ -19,9 +19,37 @@ pub(super) enum Kind {
     Weekly,
     Yearly,
     Delay,
+    Rest,
     Birthday,
     Holiday,
     Bond,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Rest {
+    pub days: Vec<u8>,
+    pub start: String,
+    pub end: String,
+    pub bubble: bool,
+    pub voice: bool,
+}
+
+impl Rest {
+    fn valid(&self, minutes: u32, solo: Option<&str>) -> bool {
+        let (Some(start), Some(end)) = (clock::hour(&self.start), clock::hour(&self.end)) else {
+            return false;
+        };
+        (end - start).whole_minutes() > i64::from(minutes)
+            && (!self.voice || solo.is_none())
+            && (1..=7).contains(&self.days.len())
+            && self.days.iter().all(|d| *d < 7)
+            && self.days.windows(2).all(|d| d[0] < d[1])
+    }
+
+    fn schedule(&self) -> (&[u8], &str, &str) {
+        (&self.days, &self.start, &self.end)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,6 +65,8 @@ pub(crate) struct Entry {
     pub time: String,
     pub weekday: u8,
     pub minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) rest: Option<Rest>,
     pub window: u8,
     pub message: String,
     #[serde(default)]
@@ -150,6 +180,11 @@ impl Entry {
             && clock::hour(&self.time).is_some()
             && self.weekday < 7
             && (1..=525_600).contains(&self.minutes)
+            && match (self.kind, &self.rest) {
+                (Kind::Rest, Some(rest)) => !self.program && rest.valid(self.minutes, solo),
+                (Kind::Rest, None) | (_, Some(_)) => false,
+                (_, None) => true,
+            }
             && (1..=120).contains(&self.window)
             && !self.message.trim().is_empty()
             && self.message.encode_utf16().count() <= 160
@@ -285,7 +320,9 @@ impl Diary {
                     p.kind, &p.date, &p.time, p.minutes, p.weekday, &p.target, &p.partner, &p.event,
                 ) == (
                     n.kind, &n.date, &n.time, n.minutes, n.weekday, &n.target, &n.partner, &n.event,
-                ) {
+                ) && p.rest.as_ref().map(Rest::schedule) == n.rest.as_ref().map(Rest::schedule)
+                    && (p.kind != Kind::Rest || p.enabled == n.enabled)
+                {
                     plan.through = old.through.clone();
                     plan.delivered = old.delivered;
                     if p.enabled == n.enabled {

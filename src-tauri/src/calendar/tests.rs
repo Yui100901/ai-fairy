@@ -296,3 +296,160 @@ fn one_ticket_needs_both_original_openings_and_cannot_outlive_a_revision_or_time
         .due
         .is_empty());
 }
+
+fn rest() -> Plan {
+    let mut p = plan("rest");
+    p.entry.minutes = 45;
+    p.entry.rest = Some(data::Rest {
+        days: vec![1, 2, 3, 4, 5],
+        start: "09:00".into(),
+        end: "18:00".into(),
+        bubble: true,
+        voice: true,
+    });
+    p
+}
+
+fn put(book: &Diary, entry: Entry, now: i64) -> Diary {
+    book.edit(
+        book.revision,
+        Change::Put {
+            entry: Box::new(entry),
+        },
+        now,
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn weekday_rest_after_enable_resume_and_retime_never_replays() {
+    let friday = |time| at("2024-01-05", time);
+    let host = Fake::default();
+    let next = |b: &Diary, now| b.snapshot(&host, now, &utc).plans[0].next_at;
+    let mut book = put(&diary(vec![plan("delay")]), rest().entry, friday("09:06"));
+    assert_eq!(next(&book, friday("09:06")), Some(friday("09:51")));
+    let now = friday("09:51");
+    let mut due = book.schedule(&host, now, &utc, &BTreeMap::new()).due;
+    assert_eq!(due.len(), 1);
+    let (index, item) = due.remove(0);
+    book.record(index, &item, true, now);
+    for t in [now, now + 1, now + 20_000] {
+        assert!(book
+            .schedule(&host, t, &utc, &BTreeMap::new())
+            .due
+            .is_empty());
+    }
+    let mut entry = book.plans[0].entry.clone();
+    entry.enabled = false;
+    book = put(&book, entry.clone(), friday("12:00"));
+    assert_eq!(next(&book, friday("12:01")), None);
+    entry.enabled = true;
+    book = put(&book, entry.clone(), friday("13:01"));
+    assert_eq!(next(&book, friday("13:01")), Some(friday("13:46")));
+    entry.message = "other".into();
+    book = put(&book, entry.clone(), friday("13:15"));
+    assert_eq!(next(&book, friday("13:15")), Some(friday("13:46")));
+    entry.minutes = 30;
+    book = put(&book, entry, friday("13:20"));
+    assert_eq!(next(&book, friday("13:20")), Some(friday("13:50")));
+    assert!(book
+        .schedule(&host, friday("13:46"), &utc, &BTreeMap::new())
+        .due
+        .is_empty());
+    let wake = at("2024-01-07", "13:00");
+    let mut loaded = Diary::decode(&serde_json::to_vec(&book).unwrap(), None).unwrap();
+    assert_eq!(next(&loaded, wake), Some(at("2024-01-08", "09:30")));
+    let agenda = loaded.schedule(&host, wake, &utc, &BTreeMap::new());
+    assert!(agenda.due.is_empty());
+    assert_eq!(agenda.misses.len(), 1);
+    let (index, item) = &agenda.misses[0];
+    assert_eq!(item.at, friday("17:50"));
+    loaded.record(*index, item, false, wake);
+    assert_eq!(loaded.missed.as_ref().unwrap().at, item.at);
+    let clear = loaded
+        .edit(loaded.revision, Change::Dismiss, wake, None)
+        .unwrap();
+    assert!(clear.missed.is_none());
+    assert!(clear
+        .schedule(&host, wake + 1, &utc, &BTreeMap::new())
+        .misses
+        .is_empty());
+}
+
+#[test]
+fn rest_wait_is_bounded_by_closing_time_and_rechecks_target_and_revision() {
+    let now = at("2024-01-03", "17:15");
+    let mut p = rest();
+    p.entry.window = 120;
+    let book = diary(vec![p]);
+    let host = Fake::default();
+    let paused = Fake {
+        paused: true,
+        ..Default::default()
+    };
+    assert!(book
+        .schedule(&paused, now, &utc, &BTreeMap::new())
+        .due
+        .is_empty());
+    let close = at("2024-01-03", "18:00");
+    let item = book.schedule(&host, close - 1, &utc, &BTreeMap::new()).due[0]
+        .1
+        .clone();
+    assert_eq!(item.at, now);
+    let mut pending = Pending::new(
+        &book,
+        0,
+        item,
+        dispatch::cast(&book.plans[0].entry, &host).unwrap(),
+        close - 2,
+        false,
+        7,
+    );
+    pending.vote("codex-window", 7, close - 1).unwrap();
+    assert_eq!(pending.offer(&book).voice_until, Some(close));
+    assert!(pending.valid(&book, &host, close - 1, &utc));
+    assert!(!pending.valid(&book, &host, close, &utc));
+    for source in [
+        paused,
+        Fake {
+            gone: true,
+            ..Default::default()
+        },
+        Fake {
+            changed: true,
+            ..Default::default()
+        },
+    ] {
+        assert!(!pending.valid(&book, &source, close - 1, &utc));
+    }
+    let mut e = rest().entry;
+    e.target = "next".into();
+    let retarget = put(&book, e, close - 1);
+    let mut e = rest().entry;
+    e.enabled = false;
+    let pause = put(&book, e, close - 1);
+    let delete = book
+        .edit(1, Change::Delete { id: "one".into() }, close - 1, None)
+        .unwrap();
+    for other in [retarget, pause, delete] {
+        assert!(!pending.valid(&other, &host, close - 1, &utc));
+    }
+}
+
+#[test]
+fn rest_schedule_is_validated_at_the_owner_boundary() {
+    let mut e = rest().entry;
+    assert!(!e.valid(Some("codex")));
+    e.rest.as_mut().unwrap().voice = false;
+    assert!(e.valid(Some("codex")));
+    for days in [vec![], vec![7], vec![2, 2]] {
+        e.rest.as_mut().unwrap().days = days;
+        assert!(!e.valid(None));
+    }
+    e.rest.as_mut().unwrap().days = vec![0];
+    e.rest.as_mut().unwrap().end = "09:45".into();
+    assert!(!e.valid(None));
+    e.kind = Kind::Delay;
+    assert!(!e.valid(None));
+}

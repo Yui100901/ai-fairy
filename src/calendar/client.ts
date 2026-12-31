@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { Diary, Plan } from './clock'
 import { legacyCalendar } from './migration'
 
-export interface Offer { ticket: number; id: string; revision: number; actors: number[] }
+export interface Offer { ticket: number; id: string; revision: number; actors: number[]; voiceUntil?: number }
 type Draft = Omit<Plan, 'since' | 'through' | 'delivered' | 'waiting' | 'nextAt'>
 type Change = { type: 'delete'; id: string } | { type: 'put'; entry: Draft } | { type: 'dismiss' }
 

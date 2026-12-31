@@ -59,7 +59,7 @@ export type Calendar = ReturnType<typeof useDiary>
 
 // Editing a plan changes "since". Recording its occurrence changes only
 // "through", so a successful claim cannot revoke its own running sequence.
-const reminderKey = (plan: Plan) => JSON.stringify([plan.id, plan.since, plan.action])
+const reminderKey = (plan: Plan) => JSON.stringify([plan.id, plan.since, plan.target, plan.action, plan.rest])
 
 export function reminderTargets(diary: Calendar, settings?: Settings) {
   const targets = new Map<string, string[]>()
@@ -76,7 +76,7 @@ export function reminderTargets(diary: Calendar, settings?: Settings) {
 export async function resolve(plan: Plan, pets: Profile[]) {
   const cast = [plan.target, plan.partner].filter(Boolean).map(id => pets.find(p => p.id === id))
   if (!cast.every((p): p is Profile => !!p)) throw Error('精灵不在小屋')
-  if (!validReference(plan.action)) return cast.map(p => ({ id: p.id, sequence: undefined }))
+  if (plan.rest?.bubble || !validReference(plan.action)) return cast.map(p => ({ id: p.id, sequence: undefined }))
   const item = (await queryCatalog({ entry: 'rule', slots: 1 })).items.find(i => reference(i) === plan.action && permitted(i, 'rule'))
   if (!item) throw Error('动作已下架')
   return Promise.all(cast.map(async p => ({ id: p.id, sequence: await prepareSingle(item, p, 'rule') })))
@@ -88,6 +88,7 @@ interface Runtime {
   settings?: Settings
   busy: boolean
   story?: (key: ActionRef, ids: string[], claim: () => Promise<boolean>) => Promise<boolean>
+  remind?: (pet: Profile, text: string, until: number) => (() => void) | undefined
   eligible?: (id: string) => boolean
   celebrate(event: Occasion, claim: () => Promise<boolean>): boolean | Promise<boolean>
 }
@@ -96,7 +97,14 @@ interface Runtime {
 // acceptance. No clock, catch-up, routing or delivery ledger in this hook.
 export function useReminders(options: Runtime) {
   const current = useRef(options)
-  useLayoutEffect(() => { current.current = options })
+  const voice = useRef<{ key: string; stop: () => void } | undefined>(undefined)
+  useLayoutEffect(() => {
+    current.current = options
+    if (voice.current && (options.busy || !options.diary.book?.plans.some(p => p.enabled && reminderKey(p) === voice.current?.key))) {
+      voice.current.stop()
+      voice.current = undefined
+    }
+  })
   useEffect(() => {
     if (!options.diary.active) return
     let live = true
@@ -125,18 +133,26 @@ export function useReminders(options: Runtime) {
           if (validReference(plan.action)) await current.current.story?.(plan.action, ids, accept)
           return
         }
-        let action = plan.action
+        let action = plan.rest?.bubble ? 'idle' : plan.action
         const cast = await resolve(plan, pets).catch(() => {
           action = 'idle'
           return ids.map(id => ({ id }))
         })
-        if (ready()) await current.current.celebrate({ cast, action, message: plan.message,
-          ornament: plan.ornament, reminder: reminderKey(plan) }, accept)
+        if (!ready()) return
+        const key = reminderKey(plan)
+        const shown = await current.current.celebrate({ cast, action, message: plan.message,
+          ornament: plan.rest?.bubble ? 'none' : plan.ornament, reminder: key }, accept)
+        if (shown && live && offer.voiceUntil && !current.current.busy &&
+          current.current.diary.book?.plans.some(p => p.enabled && reminderKey(p) === key)) {
+          const pet = pets.find(p => p.id === plan.target)
+          const stop = pet && current.current.remind?.(pet, '休息一下吧。', offer.voiceUntil)
+          if (stop) voice.current = { key, stop }
+        }
       } finally {
         if (live && !replied) await claim(offer.ticket, false)
       }
     }
     const stop = watch(offer => { void present(offer).catch(() => {}) }, () => current.current.diary.fail(true))
-    return () => { live = false; stop() }
+    return () => { live = false; stop(); voice.current?.stop(); voice.current = undefined }
   }, [options.diary.active])
 }
