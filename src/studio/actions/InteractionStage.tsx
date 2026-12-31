@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ActionId } from '../../appearance/actionProtocol'
 import { actionPose } from '../../appearance/actions'
 import { contentBounds, projectContact } from '../../appearance/atomic'
 import { Fairy, WardrobeFrame } from '../../appearance/Fairy'
+import { usePeekOffset } from '../../pet/interactionPhase'
 import { interactionId } from '../../appearance/interactions'
 import { getFrame } from '../../appearance/frame'
 import { modelContact, selectModelTake } from '../../appearance/model3d'
@@ -13,9 +14,12 @@ import { fallback, handoff, sequence, type Finding, type Row, type Side, type St
 
 export type Checks = Map<ActionId, Finding>
 
-function Actor({ target, action, result, still }: {
-  target: Target; action: ActionId; result?: Finding; still: boolean
+function Actor({ target, action, result, still, side }: {
+  target: Target; action: ActionId; result?: Finding; still: boolean; side?: Side
 }) {
+  const root = useRef<HTMLDivElement>(null)
+  const peek = !still && /^interaction:edge-(hide|peek)/.test(action) ? side : undefined
+  usePeekOffset(root, peek)
   const [notice, report] = useState('')
   const [point, mark] = useState<{ x: number; y: number }>()
   const { packId, pet } = target
@@ -39,7 +43,7 @@ function Actor({ target, action, result, still }: {
   }
   return <div className="as-actor">
     <strong>{target.label}</strong>
-    <div className="as-picture">
+    <div ref={root} data-peek-demo={peek}><div className="as-picture">
       {plan && packId ? <WardrobeFrame packId={packId} instanceId={pet?.id} action={action} plan={plan}
         sourceId="builtin" size={128} modelSettings={mode} candidate={0} listen={false} still={still}
         onNotice={report} onPaint={align} onInvalidate={() => mark(undefined)} /> :
@@ -47,7 +51,7 @@ function Actor({ target, action, result, still }: {
           action={fallback(action)} pose={actionPose(fallback(action))} still={still} />}
       {point && <span className="as-reticle" aria-label={'素材接点 ' + marker} role="img"
         style={{ left: point.x * 100 + '%', top: point.y * 100 + '%' }} />}
-    </div>
+    </div></div>
     <code>{action}</code>
     <small>{result?.detail ?? (packId ? '方案读取中，仅示意' : '内置姿态示意，不计入专用素材')}</small>
     {notice && <p className="fs-warning">{notice}</p>}
@@ -130,7 +134,7 @@ export function InteractionStage({ row, target, peer, results, others }: Props) 
     {exact && transfer && typeof transfer !== 'string' ?
       <ScorePreview {...transfer} draftSource="builtin" still={still} close={() => calibrate(false)} /> :
       <div className={'as-simulation ' + group + ' ' + side}>
-        <Actor key={actor.key + id} target={actor} action={id} result={from.get(id)} still={still} />
+        <Actor key={actor.key + id} target={actor} side={group === 'edge' ? side : undefined} action={id} result={from.get(id)} still={still} />
         {duo && other && <Actor key={other.key + partner} target={other} action={partner} result={to.get(partner)} still={still} />}
       </div>}
     {duo ? typeof transfer === 'string'

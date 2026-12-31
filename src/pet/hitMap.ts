@@ -1,6 +1,7 @@
 import { useEffect, type RefObject } from 'react'
 import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
+import { belowShoulder, peekMask } from './peekGeometry'
 import { inside } from './gesture'
 import { getFrame, hitThreshold } from '../appearance/frame'
 
@@ -26,7 +27,7 @@ function merge(row: number[], left: number, right: number) {
 }
 
 function addCanvas(mask: number[][], width: number, height: number, canvas: Box,
-  image?: Pixels, frame?: RenderFrame) {
+  image?: Pixels, frame?: RenderFrame, peek?: ReturnType<typeof peekMask>) {
   if (!canvas.width || !canvas.height) return
   const rect = frame?.rect
   const right = Math.min(width, Math.ceil(canvas.left + canvas.width))
@@ -39,6 +40,7 @@ function addCanvas(mask: number[][], width: number, height: number, canvas: Box,
     for (let x = Math.max(0, Math.floor(canvas.left)); x < right; x++) {
       const u = (x + 0.5 - canvas.left) / canvas.width
       const hit = u >= 0 && u < 1 && (!rect || inside(rect, u, v)) &&
+        (!peek?.clip || !belowShoulder(peek.clip, u, v)) &&
         (image ? image.data[(row + Math.floor(u * image.width)) * 4 + 3]! : frame!.alphaAt(u, v)) >= hitThreshold
       if (hit && start < 0) start = x
       if (!hit && start >= 0) {
@@ -69,7 +71,7 @@ export function readMask(element: HTMLElement) {
     // backends may choose to supply just the normalized hit function.
     const pixels = cache.get(frame) ?? frame.mask?.()
     if (pixels) cache.set(frame, pixels)
-    addCanvas(mask, width, height, box, pixels, frame)
+    addCanvas(mask, width, height, box, pixels, frame, peekMask(canvas))
   }
   return mask
 }

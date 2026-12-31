@@ -1,5 +1,6 @@
 import type { RenderFrame } from '../appearance/frame'
 import type { Region } from '../appearance/pack'
+import { belowShoulder, peekMask } from './peekGeometry'
 import { getFrame, hitThreshold } from '../appearance/frame'
 
 export type Zone = Region['id']
@@ -27,6 +28,8 @@ export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: 
   const v = (clientY - bounds.top) / bounds.height
   try {
     const frame = getFrame(canvas)
+    const peek = peekMask(canvas)
+    if (peek?.clip && belowShoulder(peek.clip, u, v)) return null
     // The native mask is sampled less frequently than animation frames.
     // Recheck the actual point before committing to a gesture.
     if (!frame || !inside(frame.rect, u, v) || !(frame.alphaAt(u, v) >= hitThreshold)) return null
@@ -40,7 +43,9 @@ export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: 
     const matches = areas.filter(r =>
       x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
     const match = matches.find(r => r.id === 'head') ?? matches[0]
-    return match ? point(match.id, match.width) : null
+    // In peek mode the exposed shoulder and hand are also grips, even
+    // when the author only supplied a head hotspot.
+    return match ? point(match.id, match.width) : peek ? point('body') : null
   } catch {
     return null
   }

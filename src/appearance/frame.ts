@@ -1,4 +1,5 @@
 import { frameSample } from './diagnostics'
+import type { Contact } from './atomic'
 import type { Region } from './pack'
 
 export const hitThreshold = 24
@@ -9,7 +10,7 @@ export interface RenderFrame {
   // Temporary video posters do not count as playback.
   placeholder?: boolean
   fallback?: string
-  interaction?: { request: string; selected: string; media: string; reason?: string }
+  interaction?: { request: string; selected: string; media: string; reason?: string; markers?: readonly Contact[] }
   project?(node: string): { x: number; y: number } | undefined
   aspect: number
   rect: { x: number; y: number; width: number; height: number }

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { applyPeek, peekGeometry } from './peekGeometry'
 import { getFrame, type RenderFrame } from '../appearance/frame'
 import { interactionFor, interactionId, type InteractionId } from '../appearance/interactions'
 
@@ -26,38 +27,40 @@ export function useEdgeStage(side: Side | undefined, collapsed: boolean) {
 
 interface Box { size: number; left: number }
 
-// Use the actual projected area, including the letterbox and the free
-// window margins. With no safe head region keep the complete image visible.
-export function peekOffset(side: Side, width: number, { size, left }: Box, frame?: RenderFrame | null) {
+function offset(side: Side, width: number, { size, left }: Box, inset: number) {
   const right = side === 'right'
   const margin = right ? width - left - size : left
-  const bound = (fraction: number) => (right ? 1 : -1) * Math.max(0, Math.floor(margin + fraction * size))
-  if (!frame || frame.placeholder) return bound(0)
-  const { rect, regions } = frame
-  const heads = regions.filter(r => r.id === 'head')
-  if (!heads.length || heads.some(r => !(r.x >= 0 && r.width > 0 && r.x + r.width <= 1))) return bound(0)
-  // Never crop past the most exposed head. Leave room for outline and grip.
-  const free = Math.min(...heads.map(r => right
-    ? 1 - rect.x - rect.width * (r.x + r.width)
-    : rect.x + rect.width * r.x))
-  return bound(Number.isFinite(free) ? Math.min(.44, Math.max(0, free - .06)) : 0)
+  return (right ? 1 : -1) * Math.max(0, Math.floor(margin + inset * size))
 }
 
+export function peekOffset(side: Side, width: number, box: Box, frame?: RenderFrame | null) {
+  return offset(side, width, box, peekGeometry(side, frame).inset)
+}
+
+// Desktop viewports include margins outside the canvas, preview viewports
+// match the canvas and may be fluid. Both use the same projected crop.
 export function usePeekOffset(root: RefObject<HTMLElement | null>, side: Side | undefined,
-  width: number, { size, left }: Box) {
+  width?: number, { size, left }: Box = { size: 1, left: 0 }) {
   useLayoutEffect(() => {
     const element = root.current
     if (!element || !side) return
+    let previous: HTMLCanvasElement | null = null
     const align = () => {
       const canvas = element.querySelector('canvas')
-      const x = peekOffset(side, width, { size, left }, canvas && getFrame(canvas))
-      element.style.setProperty('--peek-offset', x + 'px')
+      if (previous && previous !== canvas) applyPeek(previous)
+      previous = canvas
+      const layout = peekGeometry(side, canvas && getFrame(canvas))
+      if (canvas) applyPeek(canvas, layout)
+      const x = width === undefined ? (side === 'right' ? 100 : -100) * layout.inset + '%' :
+        offset(side, width, { size, left }, layout.inset) + 'px'
+      element.style.setProperty('--peek-offset', x)
     }
     align()
     element.addEventListener('fairy-frame-ready', align)
     return () => {
       element.removeEventListener('fairy-frame-ready', align)
       element.style.removeProperty('--peek-offset')
+      if (previous) applyPeek(previous)
     }
   }, [root, side, width, size, left])
 }

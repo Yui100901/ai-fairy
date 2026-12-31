@@ -1,6 +1,8 @@
 import { readMapping, selectCue } from '../work/visual'
 import type { Phase, Detail } from '../work/model'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { interactionId } from '../appearance/interactions'
+import { usePeekOffset } from '../pet/interactionPhase'
 import { Fairy } from '../appearance/Fairy'
 import { actionNames, type Action } from '../appearance/actions'
 import { feedback, type Shortcut } from '../pet/Play'
@@ -74,11 +76,18 @@ interface Props {
   work: ReturnType<typeof useWork>['demo']
 }
 
+type Side = 'left' | 'right'
+function DemoTouch({ children, peek }: { children: ReactNode; peek?: Side }) {
+  const root = useRef<HTMLDivElement>(null)
+  usePeekOffset(root, peek)
+  return <div className="touch" ref={root} data-peek-demo={peek}>{children}</div>
+}
+
 const edgePreview = [
-  { action: 'moving', message: '进入右侧外沿' },
-  { action: 'idle', message: '缩回边缘' },
-  { action: 'duet-wave', message: '靠近探头，挥手打招呼' },
-  { action: 'happy', message: '缺少挥手片段时回退到开心' },
+  { action: 'idle', message: '贴边驻留，显示全身' },
+  { action: 'idle', stage: 'edge-hide', message: '移开，缩回边缘' },
+  { action: 'idle', stage: 'edge-peek', message: '保持露头，缺少头部安全区时完整贴边' },
+  { action: 'duet-wave', stage: 'edge-show', message: '靠近，向屏内探出' },
   { action: 'moving', message: '退出并恢复自由位置' },
 ]
 type Take = { edge?: boolean; action: string; message: string; toy?: Shortcut; ms?: number; partner?: Reaction; work?: { phase: Phase; count: number; detail?: Detail } }
@@ -92,6 +101,7 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
   const [response, respond] = useState<Response>('catch')
   const [tossing, toss] = useState(false)
   const [phase, step] = useState(0)
+  const [side, changeSide] = useState<Side>('right')
   const [score, stage] = useState<Score>()
   const [turn, advance] = useState(0)
   const [pose, select] = useState<Action>('happy')
@@ -251,15 +261,18 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
         const cue = pass ? { action: 'playing', message: pass } : role ?? cues[pet.id] ??
           (!state.sleeping && !state.reaction && effect ? describe(effect) : undefined)
         const action = cue?.action ?? (muted ? 'idle' : state.reaction === 'pet' ? 'touched' : state.reaction)
+        const stage = take?.edge && !still ? edgePreview[phase]?.stage : undefined
+        const mapped = stage && pet.packId ? interactionId(stage, side) : undefined
         return <article className={'card ' + pet.appearance} key={pet.id} data-pet-id={pet.id} aria-label={label}>
-          <div className="meadow" data-edge-demo={take?.edge ? phase : undefined}>
+          <div className="meadow" data-edge-demo={take?.edge && !still && phase !== edgePreview.length - 1 ? side : undefined}>
             <div className="identity"><strong>{label}</strong>{!link.active && <small>{state.remaining}%</small>}</div>
-            <div className="touch">
+            <DemoTouch peek={stage && stage !== 'edge-show' ? side : undefined}>
               <Fairy target="home" instanceId={pet.id} demoRoll={mirrored || touched ? roll : undefined} revision={pet.generation}
                 packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} appearance={pet.appearance}
-                pose={take?.edge && phase === 2 ? 'happy' : action ? actionPose(action) : pose} action={action} still={still} size={152} />
+                pose={stage === 'edge-show' ? 'happy' : action ? actionPose(action) : pose} action={mapped ?? action}
+                sourceId={mapped ? 'builtin' : undefined} still={still} size={152} />
               {!still && take?.toy && <i key={turn} className={'fairy-toy fairy-' + take.toy} aria-hidden="true" />}
-            </div>
+            </DemoTouch>
             <div role="status" className="bubble" data-line={cue && true} title={cue?.message}>{cue?.message ?? (muted ? '' : message)}</div>
           </div>
         </article>
@@ -278,6 +291,9 @@ export function ActionDemo({ pets, selection, previews, paper, cues, effects, on
           </select>
           <button className="demo-primary" type="button" disabled={locked || playing || asleep || !poses.some(([id]) => id === pose)}
             onClick={() => run({ action: pose, message: actionNames[pose] })}>{count > 1 ? '同步演示' : '开始演示'}</button>
+          <select aria-label="探头预演侧边" value={side} disabled={!ready} onChange={e => changeSide(e.target.value as Side)}>
+            <option value="left">屏幕左侧</option><option value="right">屏幕右侧</option>
+          </select>
           <button type="button" disabled={!ready || asleep}
             onClick={() => run({ ...edgePreview[0]!, edge: true, ms: edgePreview.length * 1050 })}>贴边与探头预演</button>
         </div>
