@@ -328,6 +328,13 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             media::read_pack_media,
             media::read_pack_model
         ])))
+        .on_page_load(|webview, payload| {
+            if webview.label() == MAIN
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                links::retire_work_view(webview.app_handle());
+            }
+        })
         .on_window_event(|w, event| {
             let app = w.app_handle();
             if let WindowEvent::CloseRequested { api, .. } = event {

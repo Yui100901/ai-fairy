@@ -352,6 +352,17 @@ pub fn surface(app: &AppHandle) -> Option<Surface> {
     let live = slot.lock().ok()?;
     Some(live.surface())
 }
+/// Only a reload of the pet document retires the old presentation. A
+/// settings document reload must leave both the source and its views intact.
+pub fn retire_work_view(app: &AppHandle) {
+    let work = app
+        .try_state::<Links>()
+        .and_then(|slot| slot.lock().ok().and_then(|live| live.work.clone()));
+    if let Some(work) = work {
+        work.retire_view();
+    }
+}
+
 pub fn close(app: &AppHandle) {
     if let Some(slot) = app.try_state::<Links>() {
         if let Ok(mut live) = slot.lock() {

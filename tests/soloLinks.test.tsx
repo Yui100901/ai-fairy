@@ -154,3 +154,35 @@ it('watches one granted work inbox, deduplicates completion and stops immediatel
   expect(invoke).toHaveBeenCalledTimes(count)
   expect(react.mock.calls.at(-1)?.[1]).toBeUndefined()
 })
+
+it('resumes the same solo grant on a new document and ignores stale callbacks from the old view', async () => {
+  const pet = { id: 'pet-' + 'b'.repeat(32), revision: 1 } as Profile
+  const live = { ...fresh(), work: { runtime: 'codex' as const, generation: 12 } }
+  const streams: ((update: Update) => void)[] = []
+  const at = Date.now()
+  const board = new WorkBoard(at)
+  board.accept([{ task: 1, at, kind: 'waiting' }], at)
+  const initial = { version: 5, phases: [], snapshot: board.snapshot(at) }
+  invoke.mockImplementation(async (name, args) => {
+    if (name !== 'solo_work') return
+    const push = args!.stream!.onmessage
+    streams.push(push)
+    push(initial)
+  })
+  const first = renderHook(() => useLinks(pet, live, true))
+  await act(async () => {})
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-waiting')
+  act(() => { window.dispatchEvent(new Event('pagehide')) })
+  first.unmount()
+  renderHook(() => useLinks(pet, live, true))
+  await act(async () => {})
+  expect(invoke.mock.calls.map(([name, args]) => [name, args?.grant])).toEqual([
+    ['solo_work', 12], ['solo_work_unwatch', 12], ['solo_work', 12],
+  ])
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-waiting')
+  act(() => streams[0]!({ ...initial, version: 6, closed: true }))
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-waiting')
+  board.accept([{ task: 1, at, kind: 'done' }], at)
+  act(() => streams[1]!({ version: 6, phases: [], snapshot: board.snapshot(at) }))
+  expect(react.mock.calls.at(-1)?.[1]?.action).toBe('work-done')
+})

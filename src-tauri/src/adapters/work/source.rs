@@ -193,6 +193,15 @@ impl Source {
         }
     }
 
+    #[cfg(any(test, feature = "solo-host"))]
+    pub fn discard_views(&self) {
+        // The recipient has one pet document. Its old callbacks are no
+        // longer valid, but the settings grant and board must survive.
+        if let Ok(mut state) = self.feed.state.lock() {
+            state.views.clear();
+        }
+    }
+
     pub fn claim(&self, kind: &str, proof: &str) -> Option<bool> {
         let mut state = self.feed.state.lock().ok()?;
         if !self.live() {

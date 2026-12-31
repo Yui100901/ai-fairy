@@ -496,3 +496,37 @@ fn disconnected_presenter_cannot_swallow_the_single_live_edge() {
     assert!(snapshot["phases"].as_array().unwrap().is_empty());
     assert_eq!(feed.state.lock().unwrap().views.len(), 2);
 }
+
+#[test]
+fn solo_pet_reload_frees_view_slots_but_keeps_the_grant_and_snapshot() {
+    let solo = SoloWork::new("codex", Runtime::Codex, 7).unwrap();
+    let dir = path(&solo.code);
+    let feed = &solo.source.feed;
+    // Initial navigation runs before the first attachment.
+    solo.retire_view();
+    let mut current = subscribe(feed, "solo", "first");
+    assert_eq!(next(&current)["version"], 1);
+    fs::write(dir.join(format!("1.{}.waiting.fairy", now())), []).unwrap();
+    let waiting = next(&current);
+    assert_eq!(waiting["snapshot"]["phase"], "waiting");
+    for i in 0..=MAX_VIEWS {
+        solo.retire_view();
+        assert!(matches!(
+            current.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+        assert!(solo.live() && dir.join(".active").is_file());
+        assert_eq!(solo.generation, 7);
+        current = subscribe(feed, "solo", &format!("view-{i}"));
+        let initial = next(&current);
+        assert_eq!(initial["snapshot"], waiting["snapshot"]);
+        assert!(initial["phases"].as_array().unwrap().is_empty());
+    }
+    fs::write(dir.join(format!("1.{}.done.fairy", now())), []).unwrap();
+    let result = next(&current);
+    assert_eq!(result["snapshot"]["phase"], "done");
+    assert_eq!(result["snapshot"]["results"]["done"], 1);
+    solo.close();
+    assert_eq!(next(&current)["closed"], true);
+    assert!(!dir.exists());
+}

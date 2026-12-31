@@ -218,6 +218,10 @@ impl SoloWork {
         self.source.unwatch("solo", Some(consumer))
     }
 
+    pub(crate) fn retire_view(&self) {
+        self.source.discard_views();
+    }
+
     pub(crate) fn invalidate(&self) {
         self.source.invalidate();
     }
