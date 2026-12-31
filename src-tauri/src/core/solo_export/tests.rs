@@ -321,7 +321,18 @@ fn solo_selected_programs_run_without_the_house() {
             .unwrap();
         assert!(status.success(), "{status}");
         assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 1);
-        fs::remove_file(file).unwrap();
+        // An exited image can briefly remain mapped by Windows or a scanner.
+        // Retry only ERROR_SHARING_VIOLATION, never execution or validation.
+        for attempt in 0..=20 {
+            match fs::remove_file(&file) {
+                Ok(()) => break,
+                Err(error) if error.raw_os_error() == Some(32) && attempt < 20 => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(error) => panic!("cannot remove exported fixture {file:?}: {error}"),
+            }
+        }
+        assert!(!file.try_exists().unwrap());
         let source = if custom { "work" } else { "pet" };
         println!("\nsolo-windows-fixture-ok {source} {expected}");
     }
