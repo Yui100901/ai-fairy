@@ -72,7 +72,17 @@ export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = f
     watch: changed => listen('solo-changed', changed),
     show: (id, shown) => id === pet.id && !shown ? action('hide') : Promise.reject(new Error('本窗口没有此权限')),
     petControl: action,
-    drag: () => invoke('solo_drag'),
+    drag: async () => {
+      const ticket = await invoke<unknown>('solo_drag', { schema: 1 })
+      if (ticket === null) return // System drag only, e.g. on Wayland.
+      if (typeof ticket !== 'number' || !Number.isInteger(ticket) || ticket < 1 || ticket > 0xffff_ffff)
+        throw Error('无法核对本次拖动。')
+      return ticket
+    },
+    confirmDrag: async ({ schema, ticket, grip, sample }) => {
+      if (!ticket || grip) return false
+      return await invoke<unknown>('solo_confirm_drag', { request: { schema, ticket, sample } }) === true
+    },
     placeMembers: drag => invoke('solo_members', { drag }),
     watchMove: moved => getCurrentWindow().onMoved(moved),
     setMask: rows => invoke('solo_hit_map', { rows }),

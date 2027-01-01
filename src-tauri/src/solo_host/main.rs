@@ -6,6 +6,8 @@ mod calendar;
 #[path = "../calendar/solo.rs"]
 mod calendar_host;
 mod cleanup;
+#[path = "../desktop/drag.rs"]
+mod drag;
 #[path = "../desktop/edge.rs"]
 mod edge;
 #[path = "../desktop/input.rs"]
@@ -13,6 +15,7 @@ mod input;
 mod media;
 #[path = "../desktop/members.rs"]
 mod members;
+mod placement;
 #[path = "../desktop/platform.rs"]
 mod platform;
 mod scene;
@@ -142,13 +145,10 @@ async fn solo_edge(
     let state = window.try_state::<Host>().ok_or(DENIED)?;
     let _guard = state.changes.lock().await;
     owner(&window)?.require(Role::Pet)?;
+    if !matches!(request, edge::Request::Read) {
+        state.session().drag.interact(false);
+    }
     edge::apply(&window, request, &[])
-}
-
-#[tauri::command]
-fn solo_drag(window: WebviewWindow) -> Result {
-    owner(&window)?.require(Role::Pet)?;
-    window.start_dragging().map_err(|_| WINDOW_ERROR)
 }
 
 #[tauri::command]
@@ -186,7 +186,13 @@ fn solo_interaction(
             let _ = window.set_focusable(choosing);
         }
     }
-    input::interact(&window, active)
+    let result = input::interact(&window, active);
+    window
+        .state::<Host>()
+        .session()
+        .drag
+        .interact(active && result.is_ok());
+    result
 }
 
 fn start(app: &AppHandle, bundle: Bundle, scope: Scope, base: &std::path::Path) -> Result {
@@ -316,7 +322,8 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_change,
             solo_edge,
             solo_edge_near,
-            solo_drag,
+            placement::solo_drag,
+            placement::solo_confirm_drag,
             solo_hit_map,
             solo_members,
             solo_interaction,
@@ -332,11 +339,19 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             if webview.label() == MAIN
                 && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
             {
+                if let Some(host) = webview.try_state::<Host>() {
+                    host.session().drag.interact(false);
+                }
                 links::retire_work_view(webview.app_handle());
             }
         })
         .on_window_event(|w, event| {
             let app = w.app_handle();
+            if w.label() == MAIN && matches!(event, WindowEvent::Focused(false)) {
+                if let Some(host) = app.try_state::<Host>() {
+                    host.session().drag.interact(false);
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if cleanup::running(app) {
                     api.prevent_close();

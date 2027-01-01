@@ -8,7 +8,11 @@ import { Cleanup } from '../src/solo/Cleanup'
 import { profile, soloHost, type Info } from '../src/solo/host'
 import { readSolo } from '../src/solo/manifest'
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(async (_cmd: string, _args?: unknown) => undefined) }))
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(async (cmd: string, _args?: unknown) => {
+  if (cmd === 'solo_drag') return 17
+  if (cmd === 'solo_confirm_drag') return true
+  return undefined
+}) }))
 vi.mock('@tauri-apps/api/core', async original => ({ ...(await original<object>()), invoke }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onMoved: async () => () => {} }) }))
 vi.mock('../src/pet/gesture', async original => ({ ...(await original<object>()), memberHit: () => ({ zone: 'body', member: 0, grip: { x: .5, y: .5 } }) }))
@@ -73,8 +77,9 @@ it('routes the context menu, keyboard, drag, double click, hide and exit only to
   expect(invoke).toHaveBeenCalledWith('solo_action', { action: 'settings' })
   fireEvent.contextMenu(pet)
   await act(async () => { fireEvent.mouseDown(screen.getByTitle('按住名牌拖动'), { button: 0 }) })
-  expect(invoke).toHaveBeenCalledWith('solo_drag')
-  fireEvent.pointerUp(window, { button: 0 })
+  expect(invoke).toHaveBeenCalledWith('solo_drag', { schema: 1 })
+  await act(async () => { fireEvent.pointerUp(window, { button: 0 }) })
+  expect(invoke).toHaveBeenCalledWith('solo_confirm_drag', { request: { schema: 1, ticket: 17, sample: undefined } })
   fireEvent.contextMenu(pet)
   fireEvent.click(screen.getByText('收起'))
   expect(invoke).toHaveBeenCalledWith('solo_action', { action: 'hide' })

@@ -61,7 +61,8 @@ export interface Desktop {
   list: () => Promise<PetId[]>
   watch: (changed: () => void) => Promise<() => void>
   show: (petId: PetId, visible: boolean) => Promise<void>
-  drag: () => Promise<void>
+  // A standalone Windows host issues a one-shot proof for this particular drag.
+  drag: () => Promise<void | number>
   confirmDrag?: (request: DragCheck) => Promise<boolean | null>
   grip?: (anchor: Vector, revision: number) => Promise<void>
   releaseGrip?: (velocity: Vector, revision: number) => Promise<ReleaseGrant | undefined>

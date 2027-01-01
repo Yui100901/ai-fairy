@@ -1,0 +1,172 @@
+//! Window-relative geometry and release checks shared by the house and the standalone host.
+use super::platform;
+use serde::Deserialize;
+use tauri::{Manager, PhysicalPosition, WebviewWindow};
+
+type Point = PhysicalPosition<i32>;
+
+pub(crate) struct Geometry {
+    pub(crate) screen: String,
+    pub(crate) scale: f64,
+    pub(crate) size: [f64; 2],
+    pub(crate) origin: [f64; 2],
+    pub(crate) pointer: Option<[f64; 2]>,
+}
+
+pub(crate) fn geometry(w: &WebviewWindow, watch: bool) -> Option<Geometry> {
+    if platform::compatible(w.app_handle(), w.label())
+        || !w.is_visible().ok()?
+        || w.is_minimized().ok()?
+    {
+        return None;
+    }
+    let monitor = w.current_monitor().ok()??;
+    let area = monitor.work_area();
+    let pos = w.inner_position().ok()?;
+    let size = w.inner_size().ok()?;
+    let scale = monitor.scale_factor();
+    if area.size.width == 0
+        || area.size.height == 0
+        || !scale.is_finite()
+        || scale <= 0.
+        || w.scale_factor().ok()? != scale
+        || size.width == 0
+        || size.height == 0
+    {
+        return None;
+    }
+    let origin = [f64::from(pos.x), f64::from(pos.y)];
+    let pointer = watch
+        .then(|| {
+            let p = w.cursor_position().ok()?;
+            #[cfg(target_os = "macos")]
+            let unit = w.primary_monitor().ok()??.scale_factor();
+            #[cfg(not(target_os = "macos"))]
+            let unit = scale;
+            let local = [
+                p.x / unit - origin[0] / scale,
+                p.y / unit - origin[1] / scale,
+            ];
+            local.iter().all(|x| x.is_finite()).then_some(local)
+        })
+        .flatten();
+    Some(Geometry {
+        screen: format!("{:?}:{:?}:{:?}", monitor.name(), area.position, area.size),
+        scale,
+        origin,
+        size: [size.width as f64 / scale, size.height as f64 / scale],
+        pointer,
+    })
+}
+
+impl Geometry {
+    pub(crate) fn valid(&self, [x, y]: [f64; 2]) -> bool {
+        x >= 0. && y >= 0. && x <= self.size[0] + 1. && y <= self.size[1] + 1.
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Release {
+    anchor: [f64; 2],
+    local: [f64; 2],
+    scale: f64,
+    at: u64,
+}
+
+pub(crate) fn correction(
+    start: Point,
+    actual: Point,
+    g: &Geometry,
+    sample: &Release,
+    now: u64,
+) -> Option<Point> {
+    // No late cursor chase, cross-DPI correction or second displacement
+    // after native placement. The quiet interval is also the witness TTL.
+    if actual != start
+        || now.checked_sub(sample.at)? > 350
+        || g.scale != sample.scale
+        || !g.valid(sample.anchor)
+        || !sample.local.iter().all(|x| x.is_finite())
+    {
+        return None;
+    }
+    let [x, y] = g.pointer?;
+    let [ax, ay] = sample.anchor;
+    let [rx, ry] = sample.local;
+    // WebView2 may round a CSS point on a fractional scale.
+    if (x - rx).abs() > 1. || (y - ry).abs() > 1. || (rx - ax).hypot(ry - ay) < 6. {
+        return None;
+    }
+    Some(Point::new(
+        (g.origin[0] + (x - ax) * g.scale).round() as i32,
+        (g.origin[1] + (y - ay) * g.scale).round() as i32,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(start: Point, scale: f64, local: [f64; 2]) -> (Geometry, Release) {
+        let view = Geometry {
+            screen: "one".into(),
+            origin: [start.x as f64, start.y as f64],
+            scale,
+            size: [176., 200.],
+            pointer: Some(local),
+        };
+        let end = Release {
+            anchor: [90., 90.],
+            local,
+            scale,
+            at: 2000,
+        };
+        (view, end)
+    }
+
+    #[test]
+    fn repairs_compressed_moves_once_at_the_native_cursor() {
+        // Replays the two 150% Windows captures, then a left-hand monitor.
+        for (from, scale, local, expected) in [
+            ([1857, 570], 1.5, [16., 188.], [1746, 717]),
+            ([1857, 570], 1.5, [28., 38.666687], [1764, 493]),
+            ([-800, 30], 1.25, [210., -42.], [-650, -135]),
+            ([10, 20], 1., [120., 70.], [40, 0]),
+        ] {
+            let start = Point::new(from[0], from[1]);
+            let (g, mut end) = sample(start, scale, local);
+            end.local = local.map(f64::round);
+            let point = correction(start, start, &g, &end, 2030).unwrap();
+            assert_eq!(point, Point::new(expected[0], expected[1]));
+            assert!(correction(start, point, &g, &end, 2040).is_none());
+        }
+    }
+
+    #[test]
+    fn no_repair_for_taps_return_to_origin_changed_dpi_or_unrelated_cursor() {
+        let start = Point::new(100, 50);
+        for local in [[90., 90.], [94., 94.], [100., 50.]] {
+            let (mut g, mut end) = sample(start, 1.5, local);
+            if local != [100., 50.] {
+                assert!(correction(start, start, &g, &end, 2001).is_none());
+                continue;
+            }
+            assert!(correction(start, start, &g, &end, 1999).is_none());
+            assert!(correction(start, start, &g, &end, 2351).is_none());
+            g.pointer = None;
+            assert!(correction(start, start, &g, &end, 2010).is_none());
+            g.pointer = Some([100., 52.]);
+            assert!(correction(start, start, &g, &end, 2010).is_none());
+            g.pointer = Some(local);
+            end.scale = 1.25;
+            assert!(correction(start, start, &g, &end, 2010).is_none());
+            end.scale = g.scale;
+            end.anchor[0] = -1.;
+            assert!(correction(start, start, &g, &end, 2010).is_none());
+            end.anchor[0] = 90.;
+            end.local[1] = f64::NAN;
+            assert!(correction(start, start, &g, &end, 2010).is_none());
+        }
+    }
+}
