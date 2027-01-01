@@ -14,7 +14,7 @@ vi.mock('../src/appearance/Fairy', () => ({
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const radio = (mode: HouseCloseMode) => screen.getByLabelText(
-  mode === 'tray' ? '最小化到系统托盘（默认）' : '完全退出程序') as HTMLInputElement
+  mode === 'tray' ? /^(最小化到系统托盘|最小化窗口|收起小屋)（默认）$/ : '完全退出程序') as HTMLInputElement
 const tab = (name: string) => screen.getByRole('tab', { name })
 
 function pending<T>() {
@@ -47,6 +47,32 @@ function fixture() {
   return { host, api, stop, notify: (notice: HouseCloseNotice) => act(() => emit(notice)) }
 }
 
+it('describes how to restore this window without resetting the close preference when tray status changes', async () => {
+  const { api } = fixture()
+  const view = render(<HouseCloseSettings api={api} />)
+  await act(async () => {})
+  const option = screen.getByLabelText('收起小屋（默认）') as HTMLInputElement
+  const description = () => document.getElementById(option.getAttribute('aria-describedby')!)!.textContent
+  expect(option.checked).toBe(true)
+  expect(description()).toContain('再次启动')
+  expect(description()).not.toContain('从托盘')
+  option.focus()
+  view.rerender(<HouseCloseSettings api={api} tray={false} />)
+  expect(screen.getByLabelText('最小化窗口（默认）')).toBe(option)
+  expect(description()).toContain('再次启动')
+  expect(description()).toContain('若最小化失败')
+  expect(description()).not.toContain('从托盘')
+  expect(description()).not.toContain('任务栏')
+  expect(document.activeElement).toBe(option)
+  view.rerender(<HouseCloseSettings api={api} tray />)
+  expect(screen.getByLabelText('最小化到系统托盘（默认）')).toBe(option)
+  expect(description()).toContain('从托盘')
+  expect(description()).not.toContain('不可用')
+  expect(option.checked).toBe(true)
+  expect(api.closeMode).toHaveBeenCalledOnce()
+  expect(api.setCloseMode).not.toHaveBeenCalled()
+})
+
 it('keeps tray preferences available with just one unsummoned card and no desktop interaction', async () => {
   const { host, api, stop, notify } = fixture()
   const view = render(<Workbench host={host} />)
@@ -55,7 +81,7 @@ it('keeps tray preferences available with just one unsummoned card and no deskto
   expect(screen.getByRole('article', { name: '静态测试人偶' })).toBeTruthy()
   expect(screen.getByText('召唤到桌面')).toBeTruthy()
   notify('minimized')
-  expect(screen.getByText(/已将小屋最小化到任务栏/).closest('[hidden]')).toBeNull()
+  expect(screen.getByText(/已将小屋最小化.*再次启动/).closest('[hidden]')).toBeNull()
   notify('visible')
   expect(screen.getByText(/小屋仍保持打开/)).toBeTruthy()
   expect(tab('我的精灵').getAttribute('aria-selected')).toBe('true')

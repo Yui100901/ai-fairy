@@ -18,8 +18,8 @@ export function CloseNotice({ api }: { api: HouseApi }) {
   if (!notice) return null
   return <div className="house-close-notice" role="status">
     <span>{notice === 'minimized'
-      ? '无法收起到系统托盘，刚才已将小屋最小化到任务栏。AI 精灵仍在运行。'
-      : '无法收起到系统托盘或最小化到任务栏，小屋仍保持打开。可在通用设置中完全退出。'}</span>
+      ? '刚才已将小屋最小化，AI 精灵仍在运行。可再次启动应用找回小屋。'
+      : '无法收起或最小化窗口，小屋仍保持打开。可在通用设置中完全退出。'}</span>
     <button type="button" onClick={() => show(undefined)}>知道了</button>
   </div>
 }
@@ -81,10 +81,12 @@ export function HouseCloseSettings({ api, tray }: { api: HouseApi; tray?: boolea
       <label>
         <input type="radio" name="house-close" value="tray" checked={mode === 'tray'}
           aria-describedby="house-tray-info" onChange={() => void save('tray')} />
-        最小化到系统托盘（默认）
+        {tray === undefined ? '收起小屋（默认）' : tray ? '最小化到系统托盘（默认）' : '最小化窗口（默认）'}
       </label>
-      <p id="house-tray-info">从托盘可重新打开小屋。桌面精灵保持当前状态，提醒和跟随继续按设置运行。
-        {tray === false && <strong>当前系统托盘不可用，将改为最小化到任务栏。若最小化失败，小屋会保持打开。</strong>}
+      <p id="house-tray-info">
+        {tray === false && <strong>当前系统托盘不可用。若最小化失败，小屋会保持打开。</strong>}
+        {tray ? '从托盘可重新打开小屋。' : '可再次启动应用找回小屋。'}
+        桌面精灵保持当前状态，提醒和跟随继续按设置运行。
       </p>
       <label>
         <input type="radio" name="house-close" value="quit" checked={mode === 'quit'}
