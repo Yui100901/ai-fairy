@@ -77,7 +77,7 @@ export interface Selection {
 
 // A progress message is not a failure or a substitution. In particular,
 // consumers that need the original actor must still wait for its frame.
-export type RenderNotice = (message: string, phase?: 'loading') => void
+export type RenderNotice = (message: string, phase?: 'loading' | 'ready') => void
 
 export interface RenderContext extends Viewport {
   takeModel?: ModelOpening['take']

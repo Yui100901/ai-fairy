@@ -84,6 +84,18 @@ function fixture(id: string, audio = true, reduced = false, listen = true) {
   }
 }
 
+it('marks only temporary video progress and successful muted playback as informational', async () => {
+  const f = fixture('portrait', true, false, false)
+  await advance()
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('首帧'), 'loading')
+  f.load()
+  await advance(200)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('静音'), 'ready')
+  f.sample.mockReturnValue({ data: Uint8ClampedArray.of(0, 0, 0, 255) })
+  await advance(150)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('静态图'))
+})
+
 it.each(['hold', 'once', 'loop'])('keeps a cropped video in its source interval (%s)', async mode => {
   const f = fixture('crop-' + mode, false, false, false)
   const original = invoke.getMockImplementation()!
@@ -174,7 +186,8 @@ it.each(['silent', 'broken-audio'])('A23 %s tracks cannot interrupt the transpar
   expect(f.videos[0]!.muted).toBe(true)
   expect(f.urls).toEqual(new Set(['video/webm']))
   expect(f.requests).toEqual(name === 'silent' ? [false] : [false, true])
-  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining(name === 'silent' ? '无音轨' : '静音播放'))
+  if (name === 'silent') expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('无音轨'), 'ready')
+  else expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('静音播放'))
   expect(f.draw.mock.calls.length).toBeGreaterThan(2)
   f.sample.mockReturnValue({ data: Uint8ClampedArray.of(0, 0, 0, 255) })
   await advance(120)
