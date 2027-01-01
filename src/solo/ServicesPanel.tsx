@@ -5,6 +5,7 @@ import { PrivateEditor } from '../panels/chat/memory/Editor'
 import { ChatSettings } from '../panels/chat/settings'
 import type { ModelSettings } from '../panels/chat/settings/model'
 import { PetModel } from '../panels/chat/settings/PetModel'
+import type { Snapshot } from '../profiles/model'
 import { ApplyPersona } from '../studio/Modules'
 import { TtsSettings } from '../voice/settings'
 import { Destination } from '../voice/settings/Audition'
@@ -37,12 +38,16 @@ export function ServicesPanel({ state }: { state: Info }) {
   const canRead = remote && content?.libraryId && content.autoLines
   const ask = canRead ? { libraryId: content.libraryId, revision: remote.revision, serviceId: remote.serviceId } : null
 
-  async function run(task: () => Promise<string | void>) {
+  async function run(task: () => Promise<string | void | Snapshot>) {
     if (busy) return
     lock(true)
     error('')
     report('')
-    try { report((await task()) ?? '') } catch (e) {
+    try {
+      const result = await task()
+      // useServices refreshes the snapshot on solo-services-changed. Only show explicit notices.
+      if (typeof result === 'string') report(result)
+    } catch (e) {
       error(typeof e === 'string' ? e : '无法更新设置，请重新打开本只设置后再试。')
     } finally { lock(false) }
   }
@@ -74,7 +79,7 @@ export function ServicesPanel({ state }: { state: Info }) {
         <label><input type="checkbox" checked={speechEnabled}
           onChange={e => {
             const enabled = e.target.checked
-            void run(() => invoke<void>('solo_voice', { revision: pet.revision, enabled }))
+            void run(() => invoke<Snapshot>('solo_voice', { revision: pet.revision, enabled }))
           }} />允许本只朗读</label>
         {speechEnabled && <>
           <TtsSettings solo config={snapshot.tts} pets={pets} speech={speech} api={tts} readOnly={busy}
@@ -83,7 +88,7 @@ export function ServicesPanel({ state }: { state: Info }) {
             <strong>允许自动朗读场景台词</strong>
             <Destination service={remote} />
             <p>触发时会发送该句文字、音色及合成参数，服务可能逐次收费。共 {content?.autoLines} 句允许合成。分身共用一次播放。</p>
-            <button onClick={() => void run(() => invoke<void>('solo_grant',
+            <button onClick={() => void run(() => invoke<Snapshot>('solo_grant',
               { revision: pet.revision, permission: pet.grant ? null : ask }))}>
               {pet.grant ? '撤销场景朗读授权' : '确认授权场景朗读'}
             </button>
