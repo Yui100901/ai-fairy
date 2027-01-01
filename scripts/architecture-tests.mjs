@@ -38,6 +38,50 @@ test('rejects undeclared clients, drift on either side, dynamic commands and mis
   assert.match(inspect(call.replace('send(', 'const copy = send; copy(')), /转交/)
 })
 
+test('enforces an explicit IPC contract even when the call was in the frozen inventory', () => {
+  const file = 'src/events/client.ts'
+  const frozen = { 'host report_event': 1, [file + ' ipc report_event(eventId)']: 1 }
+  const check = (spec, code = call, rust = host) =>
+    audit(new Map([[file, code], ['src-tauri/src/main.rs', rust]]), frozen, spec).errors.join('\n')
+  assert.equal(check({}), '')
+  assert.equal(check(contract), '')
+  assert.match(check({ report_event: { ...contract.report_event, client: 'src/other.ts' } }), /没有对应的调用/)
+  assert.match(check({ report_event: { ...contract.report_event, cancel: '' } }), /未登记/)
+  assert.match(check({ report_event: { ...contract.report_event, input: ['changed'] } }), /字段/)
+  assert.match(check(contract, call, host.replace('event_id', 'other')), /字段/)
+  assert.match(check(contract, call + ';send("report_event", {eventId})'), /未登记/)
+  assert.match(check(contract, ''), /没有对应的调用/)
+})
+
+test('the frozen three-field export stays with Wardrobe, never a second Studio call or another file', () => {
+  const legacy = 'src/wardrobe/Wardrobe.tsx'
+  const client = 'src/studio/api.ts'
+  const signature = ' ipc export_pack(libraryId,modules,packId)'
+  const frozen = { [legacy + signature]: 1, [client + signature]: 1 }
+  const input = ['packId', 'libraryId', 'modules', 'schemaVersion', 'partReview']
+  const spec = { export_pack: { ...contract.report_event, client, input } }
+  const rust = host.replaceAll('report_event', 'export_pack').replace('event_id: u32',
+    'pack_id: String, library_id: String, modules: Modules, schema_version: Option<u8>, part_review: Option<Approval>')
+  const old = "send('export_pack', { packId, libraryId, modules })"
+  const current = "send('export_pack', { packId, libraryId, modules, schemaVersion, partReview })"
+  const source = code => "import {invoke as send} from '@tauri-apps/api/core'; " + code
+  const check = (file, previous, active = current) => audit(new Map([
+    [file, source(previous)], [client, source(active)], ['src-tauri/src/main.rs', rust],
+  ]), frozen, spec).errors.join('\n')
+  assert.equal(check(legacy, old), '')
+  assert.match(check(legacy, old + ';' + old), /未登记/)
+  assert.match(check(legacy, current), /字段/)
+  assert.match(check('src/other.ts', old), /未登记/)
+  assert.match(check(legacy, old, current + ';' + old), /未登记/)
+})
+
+test('reads fields after a Rust State holding Mutex<()> without admitting extra fields', () => {
+  const guarded = host.replace('Service', 'Mutex<()>')
+  assert.equal(inspect(call, undefined, guarded), '')
+  assert.match(inspect(call, undefined, guarded.replace('event_id', 'other')), /字段/)
+  assert.match(inspect(call, undefined, guarded.replace('event_id:', 'extra: bool, event_id:')), /字段/)
+})
+
 test('rejects production decisions, cross-layer imports and window-owned business data', () => {
   for (const [path, source, why] of [
     ['src/psychology/engine/roll.ts', 'export const choose = t => t.chance > .5', /心理计算/],
