@@ -105,7 +105,7 @@ pub(crate) fn request(window: &tauri::WebviewWindow) -> Result<(), String> {
                 ticket,
                 point,
                 || mouse_buttons_down(|button| unsafe { GetAsyncKeyState(button) }),
-                |hole| target.set_ignore_cursor_events(hole).is_ok(),
+                |hole| super::route_cursor(&target, hole).is_ok(),
             );
         })
         .map_err(|_| "无法复核精灵热区".to_string())

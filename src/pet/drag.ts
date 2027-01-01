@@ -1,5 +1,6 @@
 import type { Desktop } from '../desktop'
 import type { Vector } from './gravity'
+import { dragTrace } from './dragTrace'
 
 export type DragCheck = {
   schema: 1
@@ -50,6 +51,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
     window.removeEventListener('lostpointercapture', abortPointer)
     window.removeEventListener('blur', loseFocus)
     stop?.()
+    if (dragTrace && host.interaction) dragTrace.mark('unlock')
     void host.interaction?.(false).catch(() => {})
   }
   function finish(ok: boolean | 'stationary') {
@@ -72,6 +74,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
       if (!active) return
       if (!locked) return finish(false)
       if (ticket !== undefined && cancelled) return finish('stationary')
+      dragTrace?.mark('confirm')
       const moved = await verify({ schema: 1, revision, grip: false,
         ...(ticket !== undefined && { ticket }),
         sample: !cancelled && !observed ? sample : undefined })
@@ -120,7 +123,9 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
     if (active) stop = off
     else off()
   }).catch(() => {}) // Still have the pointer event and the quiet timer.
+  if (dragTrace && host.interaction) dragTrace.mark('lock')
   const locking = host.interaction?.(true).then(() => true, () => false) ?? Promise.resolve(false)
+  dragTrace?.mark('drag')
   void host.drag().then(issued => {
     if (!active) return
     if (typeof issued === 'number') ticket = issued

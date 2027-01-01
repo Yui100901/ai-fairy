@@ -47,6 +47,7 @@ jobs:
       - run: pnpm check:actions
       - run: pnpm check:solo-matrix
       - run: node --test scripts/installer-tests.mjs scripts/performance-tests.mjs integrations/deepseek-harness/balance-plugin/tests.mjs
+      - run: python3 -B -m unittest discover -s scripts/drag-trace -p test_analyze.py
       - run: pnpm test
       - run: pnpm build
 

@@ -465,6 +465,8 @@ fn main() {
                 });
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(all(windows, debug_assertions))]
+                input::trace::finish(app);
                 calendar::shutdown(app);
                 cleanup::close(app);
                 links::close(app);

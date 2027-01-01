@@ -5,6 +5,7 @@ import type { Desktop } from '../desktop'
 import type { Action } from '../appearance/actions'
 import { interactionFor } from '../appearance/interactions'
 import { releaseSample } from './drag'
+import { dragTrace } from './dragTrace'
 
 export type Vector = [number, number]
 export type ReleaseGrant = { schema: 1; requestId: number; revision: number; fast: boolean }
@@ -86,6 +87,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   async function unlock(speed?: Vector) {
     if (unlocked) return
     unlocked = true
+    dragTrace?.mark('unlock')
     if (speed && placed && host.releaseGrip) return host.releaseGrip(speed, revision)
     await host.interaction?.(false)
   }
@@ -123,6 +125,8 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
       tracking = false
     }
   }
+  dragTrace?.mark('grip')
+  dragTrace?.mark('lock')
   let pending = host.interaction!(true).then(follow).catch(abort)
   function force() {
     if (!forced) precise?.()
@@ -149,6 +153,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     void pending.then(async () => {
       if (!active) return
       if (host.confirmDrag) {
+        dragTrace?.mark('confirm')
         const moved = await host.confirmDrag({ schema: 1, revision, grip: true, sample: placed ? undefined : sample })
         if (!active) return
         if (moved && !placed && !forced && !e.shiftKey) started?.()
