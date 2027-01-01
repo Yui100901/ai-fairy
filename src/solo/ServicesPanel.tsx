@@ -70,7 +70,7 @@ export function ServicesPanel({ state }: { state: Info }) {
       </>}
       {voice && snapshot.tts && <fieldset disabled={busy}>
         <legend>朗读与原音</legend>
-        <p>原音遵循台词策略。缺少原音时不会自动购买合成语音。{quiet && '当前静音。'}</p>
+        <p>随包原音按台词设置播放，无需开启朗读，静音时停止。缺少原音时不会自动购买合成语音。{quiet && '当前静音。'}</p>
         <label><input type="checkbox" checked={speechEnabled}
           onChange={e => {
             const enabled = e.target.checked

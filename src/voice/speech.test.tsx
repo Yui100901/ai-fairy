@@ -887,6 +887,40 @@ it('expires an unstarted local fallback but lets a voice that started on time fi
   expect(api.synthesize).not.toHaveBeenCalled()
 })
 
+it.each(['audio', 'preferAudio', 'preferTts'] as const)(
+  'plays a bundled %s line with recipient synthesis off and stops on mute', async voice => {
+    const { api, contexts, speak } = audio()
+    const pet = { ...remotePet, tts: { disabled: true } }
+    const load = vi.fn(async () => new ArrayBuffer(24))
+    const { result, rerender } = renderHook((enabled: boolean) => useSpeech(enabled, config, [pet], api, false),
+      { initialProps: true })
+    await act(async () => result.current.line(pet, libraryId, { ...sentence, voice }, load))
+    expect(load).toHaveBeenCalledExactlyOnceWith(sentence.audio)
+    expect(contexts[0]!.source.start).toHaveBeenCalledOnce()
+    rerender(false)
+    expect(contexts[0]!.source.stop).toHaveBeenCalledOnce()
+    await act(async () => result.current.line(pet, libraryId, { ...sentence, voice }, load))
+    expect(load).toHaveBeenCalledOnce()
+    expect(api.synthesize).not.toHaveBeenCalled()
+    expect(speak).not.toHaveBeenCalled()
+  })
+
+it.each(['house', 'zero', 'off', 'silent', 'tts', 'missing', 'inline'] as const)(
+  'keeps a disabled voice from requesting audio or synthesis for %s', async reason => {
+    const { api, contexts, speak } = audio()
+    const load = vi.fn(async () => new ArrayBuffer(24))
+    const pet = { ...remotePet, grant, tts: { ...remotePet.tts, disabled: true, volume: reason === 'zero' ? 0 : 20 } }
+    const { result } = renderHook(() => useSpeech(true, config, [pet], api, reason === 'house'))
+    const line: Line = { ...sentence, voice: reason === 'silent' || reason === 'tts' ? reason : 'preferAudio',
+      audio: reason === 'missing' ? undefined : sentence.audio }
+    await act(async () => result.current.line(pet, reason === 'inline' ? undefined : libraryId,
+      line, load, Infinity, { mode: reason === 'off' ? 'off' : 'follow' }))
+    expect(load).not.toHaveBeenCalled()
+    expect(contexts).toHaveLength(0)
+    expect(api.synthesize).not.toHaveBeenCalled()
+    expect(speak).not.toHaveBeenCalled()
+  })
+
 it('withdraws synthesis permission mid-request without disabling original audio or replaying stale bytes', async () => {
   const { api, contexts, decode } = audio()
   const pet = { ...remotePet, grant }
