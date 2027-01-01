@@ -86,3 +86,21 @@ it('ignores stale verification replies and pointer releases for another contact'
   expect(host.interaction.mock.calls).toEqual([[true], [false]])
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it.each(['before', 'after'] as const)('releases the drag lock once when cancelled %s completion', async when => {
+  const { host, done, accept, cancel } = drag()
+  host.confirmDrag.mockResolvedValue(true)
+  const off = await host.watchMove.mock.results[0]!.value
+  if (when === 'before') cancel()
+  accept()
+  fire('pointerup')
+  fire('pointerup')
+  await vi.advanceTimersByTimeAsync(0)
+  // The component can still hold the cleanup while awaiting tryDock.
+  cancel()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(off).toHaveBeenCalledOnce()
+  expect(host.confirmDrag).toHaveBeenCalledTimes(when === 'before' ? 0 : 1)
+  expect(done).toHaveBeenCalledTimes(when === 'before' ? 0 : 1)
+  expect(vi.getTimerCount()).toBe(0)
+})

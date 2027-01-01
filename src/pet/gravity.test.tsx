@@ -524,3 +524,33 @@ it('ignores a late side receipt after re-grab or a size change', async () => {
     hook.unmount()
   }
 })
+
+it('unlocks once if hidden after a system drag while the snap check is pending', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
+  const interaction = vi.fn(async (_active: boolean) => {})
+  const edge = vi.fn<NonNullable<Desktop['edge']>>(() => new Promise(() => {}))
+  const host: Desktop = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(), interaction, edge,
+    drag: vi.fn(async () => {}), confirmDrag: vi.fn(async () => true),
+    status: async () => ({ mode: 'desktop', canPosition: true, tray: false }),
+  }
+  await act(async () => { render(<FloatingPet pet={pets[0]} host={host} />) })
+  const touch = screen.getByLabelText('摸摸小白的头')
+  Object.assign(touch, { hasPointerCapture: () => true })
+  fireEvent(touch, pointer('pointerdown', 10, { clientX: 80, clientY: 80 }))
+  fireEvent(touch, pointer('pointermove', 20, { clientX: 102, clientY: 80 }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(20) })
+  fireEvent(touch, pointer('pointerup', 40, { clientX: 102, clientY: 80, buttons: 0 }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  expect(host.drag).toHaveBeenCalledOnce()
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+  expect(interaction.mock.calls).toEqual([[true], [false]])
+  expect(edge.mock.calls.length).toBeGreaterThanOrEqual(2)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(400)
+  })
+  expect(interaction.mock.calls).toEqual([[true], [false]])
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+})
