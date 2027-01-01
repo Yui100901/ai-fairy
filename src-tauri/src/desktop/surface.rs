@@ -5,6 +5,38 @@ use tauri::{
 };
 pub(super) const MARGIN: f64 = 24.0;
 
+#[cfg(any(target_os = "linux", test))]
+fn gtk_request(size: tauri::Size, scale: i32) -> (i32, i32) {
+    let size = size.to_logical::<i32>(f64::from(scale.max(1)));
+    (size.width.max(1), size.height.max(1))
+}
+
+// A non-resizable GTK window can retain its original minimum dimensions
+// after resize(). Keep the widget request in sync with every pet resize,
+// including the return from a wide group to its single owner.
+pub(super) fn resize(
+    view: &tauri::WebviewWindow,
+    size: impl Into<tauri::Size>,
+) -> tauri::Result<()> {
+    let size = size.into();
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        use tauri::Manager;
+        if view.state::<super::platform::Platform>().can_position {
+            let target = view.clone();
+            return view.run_on_main_thread(move || {
+                if let Ok(native) = target.gtk_window() {
+                    let (width, height) = gtk_request(size, native.scale_factor());
+                    native.set_size_request(width, height);
+                    native.resize(width, height);
+                }
+            });
+        }
+    }
+    view.set_size(size)
+}
+
 pub(super) fn dimensions(scale: f64) -> LogicalSize<f64> {
     LogicalSize::new(
         (176.0 * scale).round().max(160.0),
@@ -157,4 +189,19 @@ pub(super) fn floating<'a>(
         .focused(false)
         .focusable(compat)
         .visible(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_bounds_and_a_restored_single_use_the_same_gtk_units() {
+        for scale in [1, 2] {
+            let physical = PhysicalSize::new(176u32 * scale as u32, 678u32 * scale as u32);
+            assert_eq!(gtk_request(physical.into(), scale), (176, 678));
+            assert_eq!(gtk_request(dimensions(1.).into(), scale), (176, 200));
+            assert_eq!(gtk_request(dimensions(0.5).into(), scale), (160, 118));
+        }
+    }
 }

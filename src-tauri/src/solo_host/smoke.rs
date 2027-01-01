@@ -35,6 +35,20 @@ fn exercise(app: &AppHandle) -> Result {
         },
     )?;
     let panel = app.get_webview_window(PANEL).ok_or(WINDOW_ERROR)?;
+    #[cfg(target_os = "linux")]
+    if app.state::<platform::Platform>().can_position {
+        eprintln!("checking that the fixed X11 pet window can shrink below its initial size");
+        let original = view.inner_size().map_err(|_| WINDOW_ERROR)?;
+        let scale = view.scale_factor().map_err(|_| WINDOW_ERROR)?;
+        for target in [
+            tauri::LogicalSize::new(516., 208.).to_physical::<u32>(scale),
+            surface::dimensions(0.5).to_physical::<u32>(scale),
+            original,
+        ] {
+            surface::resize(&view, target).map_err(|_| WINDOW_ERROR)?;
+            until(|| view.inner_size().ok() == Some(target), || {})?;
+        }
+    }
     eprintln!("checking settings and two temporary copies");
     until(
         || host.session().copies.extra == 2,

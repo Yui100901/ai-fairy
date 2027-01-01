@@ -95,7 +95,7 @@ fn place(view: &WebviewWindow, saved: Option<[i32; 2]>) -> Result {
     });
     let area = keep.or(primary.as_ref()).or(areas.first());
     let size = grid_size(&scales, area);
-    view.set_size(size).map_err(|_| WINDOW_ERROR)?;
+    surface::resize(view, size).map_err(|_| WINDOW_ERROR)?;
     if !app.state::<Platform>().can_position {
         return Ok(());
     }

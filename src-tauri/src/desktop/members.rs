@@ -421,7 +421,7 @@ pub(super) fn update(
         (h * scale / u).round() as u32,
     );
     if view.inner_size().ok() != Some(size) {
-        view.set_size(size).map_err(|_| error())?;
+        super::surface::resize(view, size).map_err(|_| error())?;
     }
     let members = slots
         .iter()
