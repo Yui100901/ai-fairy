@@ -1,6 +1,7 @@
 import type { Desktop } from '../desktop'
 
 type Mark = 'drag' | 'grip' | 'confirm' | 'lock' | 'unlock' | 'edge-restore'
+  | 'lock-ok' | 'lock-error' | 'drag-ok' | 'drag-error' | 'confirm-yes' | 'confirm-no' | 'confirm-unknown'
 type Kind = Mark | 'pointerdown' | 'pointerup' | 'pointercancel' | 'capture' | 'lost'
   | 'down' | 'up' | 'click' | 'contextmenu' | 'move' | 'focus' | 'blur' | 'move-unavailable'
 type Trace = {
@@ -19,7 +20,8 @@ declare global {
 }
 
 // One pet WebView, one explicit run. Never retain events, coordinates or
-// native payloads. These marks describe requests, not native completion.
+// native payloads. Bind a gesture to this recording so late replies cannot
+// appear in the next trial. A resolved drag request alone is not movement.
 let record: ((kind: Mark) => void) | undefined
 
 function observe(signal: AbortSignal, add: (kind: Kind) => void) {
@@ -99,4 +101,4 @@ function attach(host: Pick<Desktop, 'watchMove'>) {
 }
 
 export const dragTrace = import.meta.env.DEV && import.meta.env.VITE_FAIRY_DRAG_TRACE === '1'
-  ? { attach, mark: (kind: Mark) => record?.(kind) } : undefined
+  ? { attach, current: () => record, mark: (kind: Mark) => record?.(kind) } : undefined

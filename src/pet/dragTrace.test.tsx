@@ -162,6 +162,45 @@ it('distinguishes system drag, grip, final confirmation and restoring the free p
   const status = { mode: 'desktop' as const, tray: false, canPosition: true }
   await act(async () => { renderHook(() => useDock('unit', host, status, false, false, 'layout')) })
   expect(host.edge).toHaveBeenCalledWith({ op: 'restore', point: free })
-  expect(kinds(api.finish())).toEqual(['move-unavailable', 'lock', 'drag', 'pointerup', 'confirm', 'unlock',
-    'grip', 'lock', 'pointerup', 'confirm', 'unlock', 'edge-restore'])
+  expect(kinds(api.finish())).toEqual(['move-unavailable', 'lock', 'drag', 'pointerup', 'lock-ok', 'drag-ok',
+    'confirm', 'confirm-yes', 'unlock', 'grip', 'lock', 'pointerup', 'confirm', 'confirm-yes', 'unlock', 'edge-restore'])
+})
+
+it.each([false, null] as const)('keeps lost capture and the native reply %s distinct without an up', async reply => {
+  const api = await install(async () => vi.fn<() => void>())
+  const { beginDrag } = await import('./drag')
+  vi.useFakeTimers()
+  const host = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
+    interaction: vi.fn(async () => {}), confirmDrag: vi.fn(async () => reply),
+  }
+  await api.start('loss')
+  window.dispatchEvent(pointer('pointerdown'))
+  window.dispatchEvent(pointer('gotpointercapture'))
+  beginDrag(host, vi.fn(), undefined, { pointerId: 17, revision: 2, captured: true, anchor: [1, 2] })
+  window.dispatchEvent(pointer('lostpointercapture', { button: -1 }))
+  await vi.advanceTimersByTimeAsync(350)
+  expect(kinds(api.finish())).toEqual(['pointerdown', 'capture', 'lock', 'drag', 'lost', 'lock-ok', 'drag-ok',
+    'confirm', reply === null ? 'confirm-unknown' : 'confirm-no', 'unlock'])
+})
+
+it('keeps late drag replies in their original session and drops failure payloads', async () => {
+  const api = await install(async () => vi.fn<() => void>())
+  const { beginDrag } = await import('./drag')
+  vi.useFakeTimers()
+  const host = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
+    interaction: vi.fn(async (_active: boolean) => {}), confirmDrag: vi.fn(async () => true),
+  }
+  const origin = { pointerId: 17, revision: 2, captured: true, anchor: [1, 2] as [number, number] }
+  await api.start('first')
+  beginDrag(host, vi.fn(), undefined, origin)
+  expect(kinds(api.finish())).toEqual(['lock', 'drag'])
+  await api.start('retry')
+  await vi.advanceTimersByTimeAsync(350)
+  host.interaction.mockRejectedValueOnce(Error('do not record'))
+  host.drag.mockRejectedValueOnce(Error('do not record'))
+  beginDrag(host, vi.fn(), undefined, origin)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(kinds(api.finish())).toEqual(['lock', 'drag', 'lock-error', 'drag-error', 'unlock'])
 })

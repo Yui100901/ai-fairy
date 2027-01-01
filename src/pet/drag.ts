@@ -22,6 +22,7 @@ export function releaseSample(anchor: Vector, scale: number, e: PointerEvent): D
 // movement to settle. Even a stalled IPC must release the interaction lock.
 export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', confirmed: boolean) => void,
   tug?: { pointerId: number; attempt?: () => void; started?: () => void }, origin?: Origin) {
+  const mark = dragTrace?.current()
   let active = true
   let stop: (() => void) | undefined
   let quiet: number | undefined
@@ -52,7 +53,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
     window.removeEventListener('lostpointercapture', abortPointer)
     window.removeEventListener('blur', loseFocus)
     stop?.()
-    if (dragTrace && host.interaction) dragTrace.mark('unlock')
+    if (mark && host.interaction) mark('unlock')
     void host.interaction?.(false).catch(() => {})
   }
   function finish(ok: boolean | 'stationary') {
@@ -75,11 +76,12 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
       if (!active) return
       if (!locked) return finish(false)
       if (ticket !== undefined && cancelled) return finish('stationary')
-      dragTrace?.mark('confirm')
+      mark?.('confirm')
       const moved = await verify({ schema: 1, revision, grip: false,
         ...(ticket !== undefined && { ticket }),
         sample: !cancelled && !observed ? sample : undefined })
       if (!active) return
+      mark?.(moved === null ? 'confirm-unknown' : moved ? 'confirm-yes' : 'confirm-no')
       if (ticket !== undefined && (cancelled || moved !== true)) return finish('stationary')
       if (moved !== false) start()
       finish(moved === false ? 'stationary' : true)
@@ -124,16 +126,26 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
     if (active) stop = off
     else off()
   }).catch(() => {}) // Still have the pointer event and the quiet timer.
-  if (dragTrace && host.interaction) dragTrace.mark('lock')
-  const locking = host.interaction?.(true).then(() => true, () => false) ?? Promise.resolve(false)
-  dragTrace?.mark('drag')
+  if (mark && host.interaction) mark('lock')
+  const locking = host.interaction?.(true).then(() => {
+    if (active) mark?.('lock-ok')
+    return true
+  }, () => {
+    if (active) mark?.('lock-error')
+    return false
+  }) ?? Promise.resolve(false)
+  mark?.('drag')
   void host.drag().then(issued => {
     if (!active) return
+    mark?.('drag-ok')
     if (typeof issued === 'number') ticket = issued
     accepted = true
     if (!verify || observed) start()
     if (released) check()
     else settle()
-  }, () => finish(false))
+  }, () => {
+    if (active) mark?.('drag-error')
+    finish(false)
+  })
   return cancel
 }

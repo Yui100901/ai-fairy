@@ -69,6 +69,7 @@ export function velocity(samples: Sample[], end: Sample): Vector | undefined {
 export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: number,
   done: (ok: boolean, confirmed: boolean, grant?: ReleaseGrant) => void, attempt?: () => void, precise?: () => void,
   started?: () => void) {
+  const mark = dragTrace?.current()
   const samples: Sample[] = [first]
   const scale = window.devicePixelRatio
   let active = true
@@ -97,7 +98,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   async function unlock(speed?: Vector) {
     if (unlocked) return
     unlocked = true
-    dragTrace?.mark('unlock')
+    mark?.('unlock')
     if (speed && placed && host.releaseGrip) return host.releaseGrip(speed, revision)
     await host.interaction?.(false)
   }
@@ -135,8 +136,8 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
       tracking = false
     }
   }
-  dragTrace?.mark('grip')
-  dragTrace?.mark('lock')
+  mark?.('grip')
+  mark?.('lock')
   let pending = host.interaction!(true).then(follow).catch(abort)
   function force() {
     if (!forced) precise?.()
@@ -166,9 +167,10 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     void pending.then(async () => {
       if (!active) return
       if (host.confirmDrag) {
-        dragTrace?.mark('confirm')
+        mark?.('confirm')
         const moved = await host.confirmDrag({ schema: 1, revision, grip: true, sample: placed ? undefined : sample })
         if (!active) return
+        mark?.(moved === null ? 'confirm-unknown' : moved ? 'confirm-yes' : 'confirm-no')
         if (moved && !placed && !forced && !e.shiftKey) started?.()
         placed = moved ?? placed
         // Ask for the ordinary placement grant only after explicit native

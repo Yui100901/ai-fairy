@@ -4,7 +4,7 @@
 
 ## 准备独立版调试样例
 
-使用单独的开发检出和测试账号，准备 Windows MSVC、WebView2、项目锁定依赖和带 Tk 的 Python 3。先关闭同一实例的旧进程。以下 PowerShell 命令均从仓库根目录执行。每轮更换编号，限 1–48 个英文字母、数字、下划线或短横线。
+使用单独的开发检出和测试账号，准备 Windows MSVC、WebView2、项目锁定依赖和带 Tk 的 Python 3.8 或更高版本。先关闭同一实例的旧进程。以下 PowerShell 命令均从仓库根目录执行。每轮更换编号，限 1–48 个英文字母、数字、下划线或短横线。
 
 在第一个终端打开下层对照窗，让控件铺满预期落点。调整窗口后再开始。关闭时才写文件，已有同名文件会被拒绝。
 
@@ -44,7 +44,7 @@ python -B scripts/drag-trace/analyze.py --input physical --case fast "$env:TEMP/
 
 ## 对照矩阵
 
-物理鼠标 `physical` 与既有自动化 `automation` 分组，每格分别使用 `--mode button` 和 `--mode release`。两种控件旁观自身收到的按下和抬起，普通按钮按 Tk 默认语义产生 click，另一种只在抬起时触发 release-action。先在无遮挡区域做完整点击校准。轮次记录带上构建、环境、方式、实际完成次数、未完成原因和是否启用调试。保留关闭探针的对照。
+物理鼠标 `physical` 与既有自动化 `automation` 分组，每格分别使用 `--mode button` 和 `--mode release`。两种控件旁观自身收到的按下和抬起，普通按钮按 Tk 默认语义产生 click，另一种只在抬起时触发 release-action。先在无遮挡区域做完整点击校准，校准单独编号、单独记录。轮次记录带上构建、环境、方式、实际完成次数、未完成原因和是否启用调试。保留关闭探针的对照。
 
 | --case | 现场动作 |
 | --- | --- |
@@ -63,3 +63,41 @@ python -B scripts/drag-trace/analyze.py --input physical --case fast "$env:TEMP/
 - 每端最多 2,048 条。分析器拒绝有丢弃、错轮、字段不符、序号中断、时间倒退或超过 512 KiB 的文件。工具不记录坐标、窗口标题或事件载荷，不安装全局钩子，不拦截或转发输入。启动开发者工具会影响焦点和时序，不能据此给操作系统或应用定责。
 
 本地回归可运行 `python -B -m unittest discover -s scripts/drag-trace`。Tk 控件测试需要图形环境。另有 `src/pet/dragTrace.test.tsx` 和 Rust `desktop::input::trace` 测试。
+
+## 区分已移动、失捕和只有抬起
+
+对照 [#754](https://github.com/Yui100901/ai-fairy/issues/754) 与 [#759](https://github.com/Yui100901/ai-fairy/issues/759) 时，在同一小屋和相同目标上分别做系统拖动与打开提起后的跟手拖动。记录物理鼠标或自动化、左右探头或自由位置、有没有实际位移、是否出现落地反馈。无位移轮单独列出。等静默核验结束后再导出，不要用一次补点来结束采样。
+
+- `pet.captureLoss` 为 `without-up` 表示捕获后发生失捕，页面没有收到 pointerup。`before-up`、`after-up` 分别标记失捕相对松手的顺序。取消、多个手势或证据不足时为 null。失捕本身不证明手指已经松开。
+- 系统拖动中的 `lock-ok` / `lock-error` 和 `drag-ok` / `drag-error` 只表示页面收到了对应请求的成功或失败回执。即使拖动请求成功，窗口也可能没移动。核验结果见 `pet.confirmation`。单次系统拖动或跟手核验明确返回 true、false、null 时分别为 `confirm-yes`、`confirm-no`、`confirm-unknown`。false 也可能是宿主无法确认。旧记录、无回执、错序和多次核验均保留 null，不能按零位移统计。
+- `native.locks` 按原生序号列出每次 lock，以及前后相邻的穿透请求结果 before 和 after。相同毫秒仍保留先后。after 只查到下一次 lock，可能在 unlock 后出现。保留 pass-error，不推测实际窗口样式。先筛选已移动的对照轮，再比较 lock 前的 pass-on/off 与 `lower.onlyUp`。后者只在下层仅有一次 up、可伴一次 release-action 时成立，触发次数见 counts。
+- 读取旧版三字段事件时不会填造额外信息。新版原生记录可附 `origin`、`revision` 和 `hit`。revision 是原生遮罩状态修订，互动和整窗穿透变化也会递增。hit 为 solid、hole 或 unknown，无法取到有效点及直接请求不推断像素命中。`native.firstSolid` 是该窗口记录中首个有效实心采样，可能发生在正式动作之前。
+
+## 稳定窗口的点击对照
+
+[#762](https://github.com/Yui100901/ai-fairy/issues/762) 需分开统计工具拒绝和真正落入下层的整次点击。下层保持非置顶，校准、直达和同点预悬停分别开轮。保持窗口位置、层级和姿态稳定，区分待机与转身动画。每轮保存独立的页面和下层记录，原生文件可选。没有原生记录时可以在同一稳定窗口连续开始和结束页面轮次，但下层也需按轮次单独记录。不要把覆盖多次操作的原生长日志当作多个独立样本。
+
+在日志目录创建 UTF-8 清单 `trials.json`，以下是一轮的示例。
+
+```json
+[
+  {
+    "run": "W01", "input": "automation", "path": "direct", "delivery": "sent",
+    "target": "visible", "model": "3d", "side": "left", "scale": 150,
+    "pet": "pet-W01.json", "lower": "lower-W01.json", "native": "fairy-drag-W01.json"
+  }
+]
+```
+
+| 字段 | 填写方法 |
+| --- | --- |
+| input、path | physical 或 automation。由透明区直达用 direct，同点预悬停用 hover，校准用 calibration |
+| delivery | 确实投递用 sent，只有自动化工具明确在按下前拒绝才用 refused，不能确认用 unknown |
+| target、model、side、scale | 预期目标 visible / transparent，2d / 3d，left / right，系统缩放 100 / 150。分别测两耳及旁边透明区 |
+| pet、lower、native | 同一目录内的普通 JSON 文件名，主体限 1–80 个英文字母、数字、下划线或短横线。无原生文件时省略 native |
+
+在仓库根目录运行 `python -B scripts/drag-trace/clicks.py "$env:TEMP/trials.json"`。清单限 64 KiB、1–128 个不重复编号。每份记录沿用单轮上限。单轮的路由细节仍可用 analyze.py 加 `--case direct`、`hover` 或 `calibration` 查看。
+
+- trials 显示每轮观察，groups 按上述条件、下层控件和有无原生记录分别汇总。仅当目标为 visible 才把 lower-click 列为疑似整次漏点。点击透明处的 lower-click 是对照。
+- pet-click、lower-click 都要求同一侧依次有 down、up、click。lower-release 是只响应抬起的控件收到完整按下、抬起并触发动作，lower-up-only 是只有抬起、可伴随该动作。both 表示两侧都有按键相关事件，不一定都发生了完整点击。
+- refused 只计明确拒绝且两边无按键的轮次。若声明拒绝却出现按键，记 conflict。empty 表示没观察到按键，incomplete 表示单边序列不完整或重复。保留这些记录，不计为上层成功。

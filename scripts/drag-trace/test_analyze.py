@@ -53,6 +53,56 @@ class CompareTests(unittest.TestCase):
             report = compare(self.load(trace("pet", *marks)), lower)
             self.assertIs(report["pet"]["firstMoveAfterPointerUp"], expected)
 
+    def test_legacy_lock_order_does_not_require_synchronized_clocks(self):
+        pet = trace("pet", "pointerdown", "capture", "drag", "pointerup", "lost", "move")
+        lower = trace("lower", "up", "release-action", mode="release")
+        native = trace("native", "pass-off", "pass-on", "lock", "pass-off", "move", "unlock")
+        native["events"][1]["ms"] = native["events"][2]["ms"]
+        result = compare(*map(self.load, (pet, lower, native)))
+        lock, = result["native"]["locks"]
+        self.assertEqual(lock["before"], native["events"][1])
+        self.assertEqual(lock["after"], native["events"][3])
+        self.assertTrue(result["lower"]["onlyUp"])
+        self.assertEqual(result["pet"]["captureLoss"], "after-up")
+        self.assertIsNone(result["pet"]["confirmation"])
+        self.assertIsNone(result["native"]["firstSolid"])
+
+    def test_route_metadata_and_multiple_interactions(self):
+        native = trace("native", "lock", "unlock", "route-sample", "route-held", "pass-off",
+                       "lock", "pass-error", "route-stale")
+        for index in [2, 3, 4, 6, 7]:
+            native["events"][index].update(origin="poll", hit="solid", revision=7)
+        result = compare(trace("pet"), trace("lower", "down", "up", "click", mode="button"), self.load(native))
+        self.assertFalse(result["lower"]["onlyUp"])
+        self.assertEqual(result["native"]["firstSolid"], native["events"][2])
+        one, two = result["native"]["locks"]
+        self.assertIsNone(one["before"])
+        self.assertEqual(two["before"]["revision"], 7)
+        self.assertEqual(two["after"]["kind"], "pass-error")
+        self.assertEqual(result["native"]["counts"]["route-held"], 1)
+        for patch in (dict(origin="other"), dict(hit="yes"), dict(revision=-1), dict(revision=True),
+                      dict(revision=2**64), dict(pixel=1), dict(kind="move")):
+            with self.assertRaises(ValueError):
+                self.load(dict(native, events=[dict(native["events"][2], seq=1, **patch)]))
+        with self.assertRaises(ValueError):
+            self.load(trace("native", "route-held"))
+
+    def test_loss_without_up_does_not_imply_no_displacement(self):
+        lower = trace("lower", "up", mode="button")
+        start = ("pointerdown", "capture", "lock", "drag", "lost", "lock-ok", "drag-ok", "confirm")
+        for reply in ["confirm-no", "confirm-yes", "confirm-unknown"]:
+            result = compare(self.load(trace("pet", *start, reply, "unlock")), lower)
+            self.assertEqual(result["pet"]["captureLoss"], "without-up")
+            self.assertEqual(result["pet"]["confirmation"], reply)
+            self.assertIsNone(result["pet"]["firstMoveAfterPointerUp"])
+            self.assertTrue(result["lower"]["onlyUp"])
+        for extra in [(), ("unlock", "confirm-yes"), ("unlock", "confirm-yes", "unlock"),
+                      ("confirm-no", "confirm-yes"), ("drag", "confirm-yes")]:
+            self.assertIsNone(compare(self.load(trace("pet", *start, *extra)), lower)["pet"]["confirmation"])
+        for extra, expected in [(("pointerup",), "before-up"), (("pointercancel",), None),
+                                (("pointerdown", "pointerup"), None)]:
+            self.assertEqual(compare(self.load(trace("pet", *start, *extra)), lower)["pet"]["captureLoss"], expected)
+
     def test_mismatch_truncation_and_bad_data_are_not_clean_trials(self):
         lower = trace("lower", "up", mode="button")
         with self.assertRaises(ValueError):
