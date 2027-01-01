@@ -540,12 +540,13 @@ it('unlocks once if hidden after a system drag while the snap check is pending',
   fireEvent(touch, pointer('pointerdown', 10, { clientX: 80, clientY: 80 }))
   fireEvent(touch, pointer('pointermove', 20, { clientX: 102, clientY: 80 }))
   await act(async () => { await vi.advanceTimersByTimeAsync(20) })
+  const beforeRelease = edge.mock.calls.length
   fireEvent(touch, pointer('pointerup', 40, { clientX: 102, clientY: 80, buttons: 0 }))
   await act(async () => { await vi.advanceTimersByTimeAsync(1) })
   expect(host.drag).toHaveBeenCalledOnce()
   expect(host.confirmDrag).toHaveBeenCalledOnce()
   expect(interaction.mock.calls).toEqual([[true], [false]])
-  expect(edge.mock.calls.length).toBeGreaterThanOrEqual(2)
+  expect(edge.mock.calls.slice(beforeRelease)).toEqual([[{ op: 'read' }]])
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   await act(async () => {
     document.dispatchEvent(new Event('visibilitychange'))
