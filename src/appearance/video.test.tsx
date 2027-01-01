@@ -393,3 +393,41 @@ it.each([
     expect(f.notice).toHaveBeenLastCalledWith(reason + '已显示静态图。')
   }
 })
+
+it.each([1500, undefined])('isolates a failed end at %s from a shorter cut of the same video', async end => {
+  const id = 'same-start-' + end
+  const f = fixture('initial-' + id, false, false, false)
+  const original = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (name, args) => {
+    const result = await original(name, args)
+    if (name === 'resolve_pack_action') result.candidates[0].cut = {
+      inMs: 0, outMs: args.action === 'playing' ? 600 : end, mode: 'hold', markers: [],
+    }
+    return result
+  })
+  f.change(id, 'idle')
+  await advance()
+  const count = f.requests.length
+  f.load()
+  await advance(100)
+  f.videos.at(-1)!.currentTime = 1.1
+  f.sample.mockReturnValueOnce({ data: Uint8ClampedArray.of(0, 0, 0, 0) })
+  await advance(120)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频播放中出现不可见帧'))
+
+  f.change(id, 'playing')
+  await advance()
+  expect(f.requests).toHaveLength(count + 1)
+  f.load()
+  await advance(100)
+  expect(f.draw.mock.calls.at(-1)![0]).not.toBe(f.poster)
+  const short = f.videos.at(-1)!
+  short.currentTime = .6
+  short.dispatchEvent(new Event('timeupdate'))
+  expect(short.hasAttribute('src')).toBe(false)
+
+  f.change(id, 'idle')
+  await advance()
+  expect(f.requests).toHaveLength(count + 1)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频播放中出现不可见帧'))
+})
