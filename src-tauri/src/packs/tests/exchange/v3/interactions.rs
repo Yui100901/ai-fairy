@@ -345,6 +345,44 @@ fn one_part_can_span_two_poses_and_roundtrip_without_draft_state() {
 }
 
 #[test]
+fn desktop_hit_map_revision_tracks_flat_geometry_and_permissions_only() {
+    let home = tempdir().unwrap();
+    let store = Packs::new(home.path().into());
+    let png = home.path().join("single.png");
+    image(&png, 2, 10);
+    let id = store.stage(&png, Kind::Image).unwrap().info.pack_id;
+    store.finish(&id, true).unwrap();
+    let input = |raw: &Value| {
+        let design = serde_json::from_value(raw.clone()).unwrap();
+        json!(store.input_map(&id, Some(&design)).unwrap())
+    };
+    let mut data = json!({"packId":id,"interactions":{}});
+    assert!(input(&data).get("hotspotRevision").is_none());
+    data["hotspots"] = json!([]);
+    let empty = input(&data);
+    assert!(empty["hotspotRevision"].is_string());
+    data["hotspots"] = json!([{
+        "id":"belly","action":"core:idle","shape":"rect","priority":50,
+        "base":"body","x":0.3,"y":0.57,"width":0.4,"height":0.23,"accepts":["grip"]}]);
+    data["interactions"]["zones"] = json!({"belly":"body"});
+    let grip = input(&data);
+    assert_ne!(grip["hotspotRevision"], empty["hotspotRevision"]);
+    data["hotspots"][0]["accepts"] = json!(["touch", "grip"]);
+    let touch = input(&data);
+    assert_ne!(touch["hotspotRevision"], grip["hotspotRevision"]);
+    data["hotspots"][0]["x"] = json!(0.1);
+    assert_ne!(input(&data)["hotspotRevision"], touch["hotspotRevision"]);
+    data["hotspots"][0]["x"] = json!(0.3);
+    data["notes"] = json!({"belly":{"source":"manual","locked":true}});
+    data["interactions"]["rules"] = json!([
+        {"id":"drop","partId":"body","gesture":"release","line":"收到。"}]);
+    let revised = input(&data);
+    assert_eq!(revised["hotspotRevision"], touch["hotspotRevision"]);
+    assert!(revised.get("hotspots").is_none());
+    assert!(!revised.to_string().contains("收到。"));
+}
+
+#[test]
 fn local_overrides_are_scoped_reversible_and_only_shared_by_explicit_export() {
     let src = tempdir().unwrap();
     let look = marked(src.path());

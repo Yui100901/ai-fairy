@@ -91,6 +91,9 @@ function Source({ visual, frame, slot, report }: {
   // The retry and revision belong to the player, even when its largest
   // member changes. Mirrors have no player and cannot register retries.
   const [revision, retry] = useReducer((value: number) => value + 1, 0)
+  // A saved change to the hit map invalidates even a fully painted still.
+  // Keep an unrelated owner edit (e.g. adding a copy) off the media clock.
+  const hotspots = visual.interactionMap?.hotspotRevision
   const { size, pose, action, expression, paint } = frame
   const painted = useCallback((canvas: HTMLCanvasElement) => {
     slot.paint(canvas)
@@ -98,7 +101,8 @@ function Source({ visual, frame, slot, report }: {
   }, [slot, paint])
   return <Fairy key={expression} appearance={visual.appearance} packId={visual.packId} modelSettings={visual.modelSettings ?? undefined}
     instanceId={visual.id} sourceId={frame.sourceId} round={frame.round} target={'desktop/' + slot.id} size={size}
-    revision={revision} ownerRevision={visual.revision} onModelFailure={reason => report?.(retry, reason)}
+    revision={hotspots ? hotspots + '/' + revision : revision}
+    ownerRevision={visual.revision} onModelFailure={reason => report?.(retry, reason)}
     purpose={visual.group?.copies.length ? 'group' : 'desktop'}
     pose={pose} gaze={frame.gaze} lift={frame.lift} action={action} localPose={frame.localPose}
     still={frame.still} demoRoll={frame.demoRoll} demoTime={frame.demoTime}

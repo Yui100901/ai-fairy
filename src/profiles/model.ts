@@ -24,6 +24,8 @@ export type GroupEdit =
 // A read-only input index. The host resolves inherited rules, including
 // explicit disables, without exposing the rule contents to the pet window.
 export interface InteractionMap {
+  // The renderer captures the authorized 2D hotspots in its current frame.
+  hotspotRevision?: string
   zones?: Record<string, string>
   spatial?: SpatialZone[]
   gestures?: Record<string, PartGesture[]>

@@ -302,7 +302,7 @@ fn dependency_fingerprint(dependencies: &[Dependency]) -> Result<String, String>
     Ok(digest(&encoded))
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let mut hash = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
