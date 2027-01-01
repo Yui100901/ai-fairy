@@ -160,9 +160,28 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     fallback(message)
   }
 
+  function readPixels(context: CanvasRenderingContext2D, width: number, height: number) {
+    context.clearRect(0, 0, width, height)
+    context.drawImage(video, 0, 0, width, height)
+    return context.getImageData(0, 0, width, height).data
+  }
+
+  function readyToRead() {
+    return video.readyState === video.HAVE_ENOUGH_DATA && video.networkState === video.NETWORK_IDLE
+  }
+
+  function sameFrame(position: number, before: VideoPlaybackQuality) {
+    if (disposed || document.hidden || video.paused || video.seeking || video.ended ||
+        video.currentTime !== position || !readyToRead() || !deliveredFrames(before)) return false
+    const after = video.getVideoPlaybackQuality?.()
+    return after && after.totalVideoFrames === before.totalVideoFrames &&
+      after.droppedVideoFrames === before.droppedVideoFrames &&
+      after.corruptedVideoFrames === before.corruptedVideoFrames
+  }
+
   // Decode off-screen, inspect the *unletterboxed* image, then copy only
   // that exact checked frame. Transparent margins added by layout never count.
-  function show(): boolean {
+  function show(position = -1, quality?: VideoPlaybackQuality): boolean {
     if (disposed) return false
     try {
       const { videoWidth: w, videoHeight: h } = video
@@ -176,9 +195,15 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       }
       const context = frame.getContext('2d', { willReadFrequently: true })
       if (!context) throw new Error()
-      context.clearRect(0, 0, width, height)
-      context.drawImage(video, 0, 0, width, height)
-      const reason = transparency(context.getImageData(0, 0, width, height).data, shown)
+      const retryable = webKitGtk && shown && missedCallbacks && quality !== undefined && readyToRead()
+      const pixels = readPixels(context, width, height)
+      let reason = transparency(pixels, shown)
+      // Under load WebKitGTK may leave the cleared canvas untouched. Try
+      // exactly one synchronous read of the same frame, never the next one.
+      if (reason && retryable && !pixels.some(Boolean) && sameFrame(position, quality)) {
+        const second = readPixels(context, width, height)
+        if (sameFrame(position, quality) && !transparency(second, true)) reason = ''
+      }
       if (reason) {
         fail(reason, true)
         return false
@@ -203,8 +228,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     const position = video.currentTime
     const remaining = video.duration - position
     if (!(position > 0 && remaining >= 0 && remaining <= .25) || video.paused ||
-        video.seeking || document.hidden || video.readyState !== video.HAVE_ENOUGH_DATA ||
-        video.networkState !== video.NETWORK_IDLE) {
+        video.seeking || document.hidden || !readyToRead()) {
       tailPosition = -1
       return false
     }
@@ -235,8 +259,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     return false
   }
 
-  function deliveredFrames() {
-    const quality = video.getVideoPlaybackQuality?.()
+  function deliveredFrames(quality = video.getVideoPlaybackQuality?.()) {
     if (!quality) return
     const frames = quality.totalVideoFrames - quality.droppedVideoFrames
     return Number.isSafeInteger(frames) && frames >= 0 ? frames : undefined
@@ -258,9 +281,11 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
 
   function tick() {
     if (disposed || timer !== undefined || videoCallback !== undefined || document.hidden || boundary() || video.paused) return
-    if (!video.seeking && video.currentTime * 1000 >= startMs && performance.now() - updated >= 1000 / 24) {
-      const current = missedCallbacks ? deliveredFrames() : undefined
-      if ((current === undefined || current !== sampledFrame) && !show()) return
+    const position = video.currentTime
+    if (!video.seeking && position * 1000 >= startMs && performance.now() - updated >= 1000 / 24) {
+      const quality = missedCallbacks ? video.getVideoPlaybackQuality?.() : undefined
+      const current = quality && deliveredFrames(quality)
+      if ((current === undefined || current !== sampledFrame) && !show(position, quality)) return
       sampledFrame = current
     }
     if (!missedCallbacks && typeof video.requestVideoFrameCallback === 'function') {
