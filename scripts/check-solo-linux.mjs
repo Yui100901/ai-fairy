@@ -59,6 +59,36 @@ function checkRestart(root, launcher, image, env) {
   assert.equal(args('manual', []), '')
 }
 
+// A loader may report missing weak symbols with exit status 0. Test the
+// packaged launcher with deterministic ldd output, including mixed failures.
+function checkLoader(root, launcher, env) {
+  const app = join(root, '检查 共享库')
+  const host = join(app, 'usr/bin/fairy-solo')
+  const script = join(app, 'AppRun')
+  mkdirSync(join(app, 'usr/bin'), { recursive: true })
+  copyFileSync(launcher, script)
+  copyFileSync('/bin/echo', host)
+  const mock = join(app, 'ldd')
+  writeFileSync(mock, '#!/bin/sh\n[ "$LC_ALL" = C ] || exit 2\nprintf "%s\\n" "$REPORT"\nexit "$CODE"\n', { mode: 0o755 })
+  function check(report, expected, code = 0) {
+    const result = spawnSync(script, ['--solo-self-check'], {
+      env: { ...env, PATH: app + ':' + env.PATH, REPORT: report, CODE: String(code) },
+      encoding: 'utf8', timeout: 10000,
+    })
+    assert.equal(result.status, expected, result.stderr)
+    assert.equal(result.stdout.trim(), expected === 0 ? '--solo-self-check' : '')
+    return result.stderr
+  }
+  const weak = host + ": /lib/x86_64-linux-gnu/libc.so.6: weak version `GLIBC_2.39' not found (required by " + host + ")"
+  const missing = '  libmissing.so => not found'
+  const strong = weak.replace('weak version', 'version')
+  assert.match(check(weak, 0), /weak version/)
+  assert.match(check(weak + '\n' + missing, 69), /libmissing\.so/)
+  assert.match(check(missing + '\n' + weak, 69), /libmissing\.so/)
+  assert.match(check(weak + '\n' + strong, 69), /GLIBC_2\.39/)
+  assert.match(check(weak, 69, 1), /GLIBC_2\.39/)
+}
+
 function check(root) {
   // Cargo features are additive. Either package can pull Tao's global
   // XInput listener back in even when the app doesn't request it (#804, #805).
@@ -133,6 +163,7 @@ function check(root) {
   assert.equal(text(desktop).split('\n').find(s => s.startsWith('Name=')), 'Name=' + manifest.program)
   assert.ok(text(desktop).includes('X-AppImage-Version=' + manifest.edition + '\n'))
   checkRestart(root, launcher, image, env)
+  checkLoader(root, launcher, env)
   const deps = run(launcher, ['--solo-dependencies'])
   for (const item of ['libgtk-3.so.0', 'libwebkit2gtk-4.1.so.0', 'GStreamer', '/dev/fuse', 'WebGL']) {
     assert.ok(deps.includes(item), item)
