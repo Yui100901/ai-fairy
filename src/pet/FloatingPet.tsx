@@ -426,14 +426,18 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const mask = [positions, life.baseline, question?.key, collapsed, motionAllowed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
   useHitMap(host, root, mask.join('/'), compatible, fail)
 
-  const play = useCallback((next: Activity, index?: number, member = index, physical = false, hotspot?: string, silent = false, sessionId?:string) => {
+  const play = useCallback((next: Activity, index?: number, member = index, physical = false, hotspot?: string,
+    silent = false, landing?: { sessionId?:string; afterRelease?:string }) => {
     flight.stop()
     pins.stop()
     if (!hotspot && (next === 'head' || next === 'pat') && !member) {
       life.head()
       if (affection.head(psychology.sootheWatch)) silent = true
     }
-    if (!silent && next !== 'pat' && next !== 'tickle') gesture(next, member, physical, hotspot, sessionId)
+    if (!silent && next !== 'pat' && next !== 'tickle') {
+      if (landing?.afterRelease) gesture(next, member, physical, hotspot, landing.sessionId, undefined, landing.afterRelease)
+      else gesture(next, member, physical, hotspot, landing?.sessionId)
+    }
     activity.play(next, index, false, hotspot)
     setPanel(undefined)
   }, [activity.play, gesture, life.head, affection.head, pins.stop, flight.stop, psychology.sootheWatch])
@@ -546,7 +550,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       if (candidate) sendPart(candidate, partSignal(candidate, inputMap, 'grip'))
     }
     const released = () => {
-      if (placed && candidate) sendPart(candidate, partSignal(candidate, inputMap, 'release'))
+      if (placed && candidate) return sendPart(candidate, partSignal(candidate, inputMap, 'release'))
     }
     if (placement.start && start) {
       const space = members[member]!
@@ -559,8 +563,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
           : [fraction((start.clientX - space.left) / space.size), fraction((start.clientY - space.top) / space.size)],
       }, ok => {
         dragging.current = undefined
-        if (ok) released()
-        play(ok ? 'land' : 'idle', target)
+        const afterRelease = ok ? released() : undefined
+        play(ok ? 'land' : 'idle', target, target, false, undefined, false, { afterRelease })
       }, started)
       return
     }
@@ -575,7 +579,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         !life.prefs?.fixed && !life.prefs?.paused && await dock.tryDock()
       if (dragging.current !== owner) return
       dragging.current = undefined
-      if (ok && confirmed) released()
+      const afterRelease = ok && confirmed ? released() : undefined
       if (result === false && !grip) fail()
       // A precise or cancelled placement must also suppress the next idle
       // terrain pass. A new normal drag re-enables window attachment.
@@ -588,11 +592,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       if (ok && confirmed && grip) lift.release()
       else lift.clear()
       if (!grip || !gravity) return play(ok && (grip ? confirmed : !gravity || confirmed) ? 'land' : 'idle',
-        undefined, member, false, undefined, false, sessionId)
-      play('idle')
+        undefined, member, false, undefined, false, { sessionId, afterRelease })
+      // Reset the physical pose for flight without sending a competing stop.
+      play('idle', undefined, member, false, undefined, !!afterRelease)
       if (ok && confirmed && grant && host.toss) {
         flight.launch(host.toss, grant, visual.revision,
-          hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped, undefined, false, sessionId), end => {
+          hard => play(hard ? 'dizzy' : 'land', undefined, member, mapped, undefined, false, { sessionId }), end => {
             if (end.status === 'entered') dock.enter(end.edge, end.requestId)
           })
       }
@@ -667,7 +672,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   function sendPart(point: MemberHit, signal?: PartSignal) {
     if (!signal || document.hidden || (blockLines && !(receiving && signal.gesture === 'prop')) ||
       point.petId !== pet.id || point.revision !== visual.revision || !members[point.member]) return
-    gesture(point.zone, point.member, false, locationOf(point)?.id, undefined, signal)
+    return gesture(point.zone, point.member, false, locationOf(point)?.id, undefined, signal)
   }
 
   function touchSpot(point: MemberHit) {

@@ -112,7 +112,12 @@ pub struct Scenes {
     rules: BTreeMap<String, u64>,
     tickets: BTreeMap<String, Ticket>,
     eligible: Vec<Value>,
-    hotspots: BTreeMap<(u64, String), u64>,
+    hotspots: BTreeMap<(u64, String), Contact>,
+}
+
+struct Contact {
+    until: u64,
+    awaiting_release: Option<&'static str>,
 }
 
 struct Ticket {
@@ -273,16 +278,58 @@ impl Scenes {
         {
             // A shared host clock, but distinct physical contacts. Alternating
             // members or spots cannot re-arm an earlier contact prematurely.
-            self.hotspots.retain(|_, until| *until > now);
+            self.hotspots.retain(|_, contact| contact.until > now);
             let contact = (ms(&detail["member"]), key.to_owned());
-            if self.hotspots.contains_key(&contact) {
-                return Err("部位重复触摸".into());
+            // validate_part checked the installed zone's part. A changed
+            // mapping clears contacts on install. Never pair a base fallback.
+            let stage = match (kind, scene, detail["stage"].as_str()) {
+                ("pet.head", "head", Some("head")) => Some("head"),
+                ("pet.interaction", "play", Some("body")) => Some("body"),
+                _ => None,
             }
-            if self.hotspots.len() >= 32 {
+            .filter(|_| {
+                detail["specific"] == true
+                    && detail["mapped"] != true
+                    && self.index.profile["interactions"]["zones"][key].is_string()
+            });
+            if let Some(previous) = self.hotspots.get(&contact) {
+                if detail["gesture"] != "release"
+                    || stage.is_none()
+                    || previous.awaiting_release != stage
+                {
+                    return Err("部位重复触摸".into());
+                }
+            } else if self.hotspots.len() >= 32 {
                 return Err("短时间内触摸部位过多".into());
             }
-            self.hotspots.insert(contact, now.saturating_add(650));
+            // The confirmed drag may end before its first frame. Pair once
+            // on admission, without committing any presentation cooldown.
+            let result = self.prepare_draw(kind, scene, now, detail, module);
+            let awaiting_release = if result.is_ok() && detail["gesture"] == "grip" {
+                stage
+            } else {
+                None
+            };
+            self.hotspots.insert(
+                contact,
+                Contact {
+                    until: now.saturating_add(650),
+                    awaiting_release,
+                },
+            );
+            return result;
         }
+        self.prepare_draw(kind, scene, now, detail, module)
+    }
+
+    fn prepare_draw(
+        &mut self,
+        kind: &str,
+        scene: &str,
+        now: u64,
+        detail: &Value,
+        module: &mut Value,
+    ) -> Result<bool, String> {
         self.eligible.clear();
         self.tickets.retain(|_, p| p.expires > now);
         if self.tickets.len() >= 32 {

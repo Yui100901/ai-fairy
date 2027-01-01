@@ -48,6 +48,9 @@ export interface Playback {
 }
 
 type Cues = Partial<Record<PetId, Cue>>
+interface Release extends Pick<Opportunity, 'eventId' | 'member' | 'expires'> {
+  ready?: Promise<void>
+}
 interface Slot {
   key: string
   pet: Profile
@@ -60,7 +63,7 @@ interface Slot {
   hardBlocked?: boolean
   awake?: string
   interaction?: string
-  touch?: { accepted: number }
+  touch?: { accepted: number; release?: Release }
   // Delivery of the prop and retirement of its question can cross windows
   // in either order. Hold one confirmed fact, never renew its deadline.
   prop?: () => void
@@ -161,7 +164,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
   }
 
   async function show(slot: Slot, scene: Scene, gesture?: Opportunity,
-    signal?: LineSignal & { round?: number; mapped?: boolean; sessionId?:string },
+    signal?: LineSignal & { round?: number; mapped?: boolean; sessionId?:string; release?:Release; afterRelease?:string },
     received?: number, trace?: TouchTrace) {
     if (!slot.mind) return trace?.('muted')
     const now = received ?? env.now()
@@ -173,6 +176,19 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     if (!permitted) return trace?.('muted')
     if (!input.receive(event, now, permitted, trace)) return
     if (slot.hardBlocked || context.busy) return trace?.('busy')
+    // A confirmed placement can produce two facts in the same tick. Keep
+    // the landing fact (including the lift session), but give its release
+    // first choice of the caption. Never wait on a different contact.
+    const release = slot.touch?.release
+    let preserve = false
+    if (scene === 'land' && release && signal?.afterRelease === release.eventId &&
+        event.member === release.member && now < release.expires) {
+      await release.ready
+      if (slot.touch?.release !== release || slot.hardBlocked || context.busy || !env.visible() ||
+        env.now() >= event.expires) return
+      slot.touch.release = undefined
+      preserve = slot.cue?.partReceipt === release.eventId
+    }
     // A detail can speak during a physical pose without releasing its lock
     // or starting an ambient action. Multiple canvases share one round.
     const physical = signal?.gesture === 'grip' || signal?.gesture === 'release'
@@ -193,19 +209,21 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     if (!specific && slot.blocked) return
     if (!specific && scene === 'idle' && !slot.idleMs) return
     if (contact) {
+      if (signal?.release) stop(slot)
       slot.touch ??= { accepted: 0 }
+      if (signal?.release) slot.touch.release = signal.release
       // A body pose soft-locks the window before the plan can arrive.
       if (specific) slot.interaction ??= event.eventId
     } else if (specific) {
       ++slot.turn
       slot.touch = undefined
       slot.interaction = event.eventId
-    } else {
+    } else if (!preserve) {
       stop(slot)
       schedule(slot)
     }
     const turn = slot.turn
-    const touch = slot.touch
+    const touch = preserve ? undefined : slot.touch
     const request = touch ? ++serial : 0
     const current = () => (touch ? slot.touch === touch && request > touch.accepted : slot.turn === turn) &&
       env.visible() && !context.busy && !slot.hardBlocked && (specific || !slot.blocked) && env.now() < event.expires
@@ -238,7 +256,10 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     if (!sequence && action && validReference(action) && context.lineAction) {
       sequence=await context.lineAction(pet,action).catch(()=>undefined)
     }
-    if (!current() || (line && !inline && libraryId!==slot.libraryId) || (!sequence && (!action || validReference(action)))) {
+    // Only an actual landing sequence, including a resolved library action,
+    // outranks a selected part response.
+    if (!current() || (line && !inline && libraryId!==slot.libraryId) ||
+        (!sequence && (preserve || !action || validReference(action)))) {
       void plan.receipt('cancelled')
       return trace?.(env.now() >= event.expires ? 'expired' : 'cancelled')
     }
@@ -253,10 +274,13 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     }}
     if (touch) {
       touch.accepted = request
+      // A rejected later tap must not break the pending landing handoff.
+      touch.release = signal?.release
       ++slot.turn
       slot.interaction = specific ? event.eventId : undefined
     }
-    if (specific || touch) {
+    if (preserve) stop(slot)
+    else if (specific || touch) {
       dismiss(slot)
       context.speech.stopLine(slot.pet.id)
     }
@@ -400,7 +424,16 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
           }
           return
         }
-        void show(slot, tap.scene, tap.event, tap.signal, received, trace)
+        if (tap.signal.gesture === 'release') {
+          const { eventId, member, expires } = tap.event
+          const release:Release = { eventId, member, expires }
+          release.ready = show(slot, tap.scene, tap.event, { ...tap.signal, release }, received, trace)
+          void release.ready.then(() => {
+            if (slot.touch?.release === release && slot.cue?.partReceipt !== release.eventId) {
+              bus.postMessage({ type:'release-declined', eventId:release.eventId, member:release.member })
+            }
+          })
+        } else void show(slot, tap.scene, tap.event, tap.signal, received, trace)
       } else if (data?.type === 'interaction' && typeof data.stage === 'string' && Object.hasOwn(lineStages, data.stage) &&
         Number.isSafeInteger(data.round) && data.round >= 0 && Number.isSafeInteger(data.at) && Number.isSafeInteger(data.expires)) {
         const stage = data.stage as LineStage
@@ -421,6 +454,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
           data.eventId, data.at, data.expires)
         if (!validCondition(scene, data) || (data.stage && !['head', 'land', 'dizzy'].includes(data.stage))) return
         void show(slot, scene, event, { stage: data.stage, hotspot: data.hotspot, mapped: scene === 'land' && data.mapped === true,
+          afterRelease: scene === 'land' && typeof data.afterRelease==='string' ? data.afterRelease : undefined,
           sessionId: scene === 'land' && typeof data.sessionId==='string' ? data.sessionId : undefined })
       }
     }

@@ -6,6 +6,39 @@ import { RuntimeEnvironment, pageEnvironment } from '../runtime/environment'
 import { useWindowLines, type LinePhase } from './lines'
 
 afterEach(cleanup)
+it.each(['airborne','falling','collision','expired','blocked'] as const)(
+  'only resumes a still-current phase after a declined release (%s)', mode => {
+    const pet = defaults().pets[0]!
+    const bus = { postMessage:vi.fn(), close:vi.fn(), onmessage:(_e:{data:unknown})=>{} }
+    let now=100
+    const env = { ...pageEnvironment, now:()=>now, channel:()=>bus as unknown as BroadcastChannel }
+    const { result, rerender }=renderHook(({ phase, hard }:{ phase?:LinePhase; hard?:boolean })=>
+      useWindowLines(pet,true,true,phase,!!hard), {
+      initialProps:{},
+      wrapper:({children})=><RuntimeEnvironment.Provider value={env}>{children}</RuntimeEnvironment.Provider>,
+    })
+    act(()=>{ result.current.gesture('head',0,false,'ear',undefined,{partId:'ear-left',gesture:'release'}) })
+    const eventId=bus.postMessage.mock.calls.find(([v])=>v.gesture==='release')![0].eventId
+    const phases=()=>bus.postMessage.mock.calls.map(([v])=>v).filter(v=>v.type==='interaction')
+    const decline=(member=0)=>act(()=>bus.onmessage({data:{type:'release-declined',eventId,member}}))
+    rerender({phase:{stage:'release',round:1}})
+    now+=20
+    rerender({phase:{stage:'airborne',round:2}})
+    decline(1)
+    expect(phases()).toEqual([])
+    now+=30
+    if (mode==='falling' || mode==='collision') rerender({phase:{stage:mode,round:2}})
+    if (mode==='blocked') rerender({phase:{stage:'airborne',round:2},hard:true})
+    now+=mode==='expired'?1200:35
+    decline()
+    decline()
+    const at=mode==='airborne'?120:150
+    expect(phases()).toEqual(mode==='expired'||mode==='blocked'?[]:[
+      expect.objectContaining({stage:mode,at,expires:at+1200}),
+    ])
+  },
+)
+
 it('accepts an exact part action only for a live receipt on the same member',()=>{
   const pet={...defaults().pets[0]!,group:{mode:'free' as const,copies:[1]}}
   const bus={postMessage:vi.fn(),close:vi.fn(),onmessage:(_e:{data:unknown})=>{}}

@@ -23,12 +23,12 @@ function house(answer:NativePlan['ticket']['single']={member:1,part,action:'idle
   const playback: Playback={speech,api:{readAudio:vi.fn()},busy:false,muted:false,voiceRevision:0}
   const send=(data:unknown)=>bus.onmessage?.({data} as MessageEvent)
   const select=vi.fn(async(e:Opportunity,_facts:SceneFacts)=>e.name==='pet.summon'?undefined:{ticket:{single:answer},receipt})
-  host.configure(playback,[{pet,open:true,blocked:false,libraryId:'book',
-    mind:{revision:4,catalogRevision:1,idleMs:0,plan:select}}])
+  const target={pet,open:true,blocked:false,libraryId:'book',mind:{revision:4,catalogRevision:1,idleMs:0,plan:select}}
+  host.configure(playback,[target])
   const shown=()=>vi.mocked(bus.postMessage).mock.calls.map(([v])=>v).filter(v=>v.type==='show')
   const paint=(v=shown().at(-1))=>send({type:'painted',round:v.round,action:v.action})
   select.mockClear()
-  return {close,send,shown,paint,select,receipt,speech}
+  return {close,send,shown,paint,select,receipt,speech,host,target,playback}
 }
 
 it('forwards only a paired part and gesture on the existing owner envelope',()=>{
@@ -101,4 +101,140 @@ it('waits for the accepted prop question to release its lock without renewing ex
     expect(h.shown()).toHaveLength(ms===50?1:0)
     h.close()
   }
+})
+
+const drop=()=>({...fact('drop'),gesture:'release'})
+const landing=()=>({type:'gesture',scene:'land',stage:'land',eventId:'land',member:1,
+  at:Date.now(),expires:Date.now()+3000,sessionId:'lift-session',afterRelease:'drop'})
+const reply={member:1,part:{...part,gesture:'release' as const},action:'idle',line,libraryId:'book'}
+const generic={member:1,action:'happy',line:{...line,text:'已着陆'},libraryId:'book'}
+
+it.each([0,50])('preserves the selected release on immediate placement (decision takes %ims)',async delay=>{
+  const h=house(generic)
+  const release=vi.fn(async()=>true)
+  h.select.mockImplementationOnce(async()=>{
+    await new Promise(resolve=>setTimeout(resolve,delay))
+    return {ticket:{single:reply},receipt:release}
+  })
+  h.send(drop())
+  h.send(landing())
+  await vi.advanceTimersByTimeAsync(delay)
+  expect(h.select.mock.calls.map(([e])=>e.name)).toEqual(['pet.interaction','pet.land'])
+  const details=h.select.mock.calls[1]![1]
+  expect(details).toMatchObject({scene:'land',member:1,sessionId:'lift-session'})
+  expect(details).not.toHaveProperty('afterRelease')
+  expect(h.shown()).toEqual([expect.objectContaining({partReceipt:'drop',member:1,message:line.text})])
+  expect(h.receipt.mock.calls).toEqual([['cancelled']])
+  expect(release).not.toHaveBeenCalled()
+  h.paint()
+  h.paint()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(release.mock.calls).toEqual([['playing']])
+  expect(h.speech.line).toHaveBeenCalledOnce()
+  h.close()
+})
+
+it.each(['missing','disabled','expired'])('keeps ordinary landing when the release is %s',async reason=>{
+  const h=house(generic)
+  const release=vi.fn(async()=>true)
+  h.select.mockImplementationOnce(async()=>{
+    if (reason==='missing') return
+    if (reason==='expired') await new Promise(resolve=>setTimeout(resolve,1201))
+    return {ticket:{single:{...reply,part:{...reply.part,blocked:reason==='disabled'}}},receipt:release}
+  })
+  h.send(drop())
+  h.send(landing())
+  await vi.advanceTimersByTimeAsync(1201)
+  expect(h.shown()).toEqual([expect.objectContaining({landingEventId:'land',message:generic.line.text})])
+  expect(release).not.toHaveBeenCalledWith('playing')
+  h.paint()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(h.receipt.mock.calls).toEqual([['playing']])
+  h.close()
+})
+
+it.each(['stop','blocked','revision','permission','close','new-input','expired'])(
+  'does not revive the delayed release or its landing after %s',async reason=>{
+    const h=house()
+    const release=vi.fn(async()=>true)
+    h.select.mockImplementationOnce(async()=>{
+      await new Promise(resolve=>setTimeout(resolve,reason==='expired'?3100:10))
+      return {ticket:{single:reply},receipt:release}
+    })
+    h.send(drop())
+    h.send(landing())
+    if (reason==='stop') h.send({type:'stop'})
+    if (reason==='blocked') h.send({type:'state',blocked:true,hardBlocked:true})
+    if (reason==='revision') h.host.configure(h.playback,[{...h.target,pet:{...pet,revision:pet.revision+1}}])
+    if (reason==='permission') h.host.configure(h.playback,[{...h.target,libraryId:undefined}])
+    if (reason==='close') h.host.configure(h.playback,[])
+    if (reason==='new-input') h.send({...fact('new'),round:4})
+    await vi.advanceTimersByTimeAsync(3110)
+    expect(h.shown().map(v=>v.partReceipt)).toEqual(reason==='new-input'?['new']:[])
+    expect(h.select.mock.calls.some(([e])=>e.name==='pet.land')).toBe(false)
+    expect(release.mock.calls).toEqual([['cancelled']])
+    expect(h.speech.line).not.toHaveBeenCalled()
+    h.close()
+  })
+
+it.each(['different-id','other-member','unpaired'])('does not extend a release to %s landing',async kind=>{
+  const h=house(generic)
+  const release=vi.fn(async()=>true)
+  const member=kind==='other-member'?0:1
+  h.select.mockResolvedValueOnce({ticket:{single:reply},receipt:release})
+    .mockResolvedValueOnce({ticket:{single:{...generic,member}},receipt:h.receipt})
+  h.send(drop())
+  h.send({...landing(),member,afterRelease:member===0?'drop':kind==='unpaired'?undefined:'forged'})
+  await vi.advanceTimersByTimeAsync(0)
+  expect(h.shown()).toEqual([expect.objectContaining({member,landingEventId:'land'})])
+  expect(release.mock.calls).toEqual([['cancelled']])
+  h.close()
+})
+
+it('does not split a paired landing when the next contact is rejected',async()=>{
+  const h=house(generic)
+  h.select.mockImplementationOnce(async()=>{
+    await new Promise(resolve=>setTimeout(resolve,20))
+    return {ticket:{single:reply},receipt:h.receipt}
+  }).mockResolvedValueOnce(undefined)
+  h.send(drop())
+  h.send(landing())
+  h.send({...fact('new'),round:4})
+  await vi.advanceTimersByTimeAsync(20)
+  expect(h.shown().map(v=>v.partReceipt)).toEqual(['drop'])
+  expect(h.select.mock.calls.filter(([e])=>e.name==='pet.land')).toHaveLength(1)
+  h.close()
+})
+
+it('does not pair an old release even when its painted caption is still visible',async()=>{
+  const h=house(generic)
+  h.select.mockResolvedValueOnce({ticket:{single:reply},receipt:h.receipt})
+  h.send(drop())
+  await vi.advanceTimersByTimeAsync(0)
+  h.paint()
+  await vi.advanceTimersByTimeAsync(1201)
+  h.send(landing())
+  await vi.advanceTimersByTimeAsync(0)
+  expect(h.shown().at(-1)).toMatchObject({landingEventId:'land'})
+  h.close()
+})
+
+it.each([true,false])('only a resolved landing sequence takes priority (resolved %s)',async resolved=>{
+  const h=house({...generic,action:'book/picnic:bite'})
+  const lineAction=vi.fn<NonNullable<Playback['lineAction']>>(async()=>resolved?{
+    actionId:'picnic:bite',sourceId:'book',beats:[{at:0,action:'core:idle'}],duration:500,substitute:false,
+  }:undefined)
+  h.host.configure({...h.playback,lineAction},[h.target])
+  const release=vi.fn(async()=>true)
+  h.select.mockResolvedValueOnce({ticket:{single:reply},receipt:release})
+  h.send(drop())
+  h.send(landing())
+  await vi.advanceTimersByTimeAsync(0)
+  expect(lineAction).toHaveBeenCalledOnce()
+  expect(h.shown().at(-1)).toMatchObject(resolved?{sourceId:'book',message:generic.line.text}:{partReceipt:'drop'})
+  h.paint()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(release.mock.calls).toEqual([[resolved?'cancelled':'playing']])
+  expect(h.speech.line).toHaveBeenCalledOnce()
+  h.close()
 })
