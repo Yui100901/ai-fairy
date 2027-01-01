@@ -41,6 +41,7 @@ export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', conf
   const limit = window.setTimeout(() => finish(false), 30_000)
 
   function cancel() {
+    if (!active) return
     active = false
     window.clearTimeout(limit)
     window.clearTimeout(longDrag)
