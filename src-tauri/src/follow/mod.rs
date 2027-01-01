@@ -6,6 +6,8 @@ mod policy;
 mod presence;
 #[cfg(test)]
 mod tests;
+#[cfg(target_os = "linux")]
+pub(crate) mod xdg;
 
 use crate::{
     core::{Mode, PetId, Profiles, Provider},
@@ -20,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{async_runtime, AppHandle, Emitter, Manager, WebviewWindow};
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Notify;
@@ -73,6 +76,9 @@ pub(crate) fn muted(app: &AppHandle) -> bool {
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
+    #[cfg(target_os = "linux")]
+    let autostart = xdg::house(app).and_then(|entry| entry.is_enabled().ok());
+    #[cfg(not(target_os = "linux"))]
     let autostart = app.autolaunch().is_enabled().ok();
     let service = app.state::<Service>();
     let state = service.lock();
@@ -95,6 +101,9 @@ pub async fn get_follow_state(window: WebviewWindow) -> Result<Snapshot, String>
 pub async fn set_autostart(window: WebviewWindow, enabled: bool) -> Result<Snapshot, String> {
     main_only(&window)?;
     let app = window.app_handle();
+    #[cfg(target_os = "linux")]
+    let launch = xdg::house(app).ok_or("无法确定登录启动目录或程序位置")?;
+    #[cfg(not(target_os = "linux"))]
     let launch = app.autolaunch();
     (if enabled {
         launch.enable()
