@@ -60,12 +60,17 @@ it('validates before explicitly saving only local policy fields against the orig
   input('好感度上限', '999')
   const next = { enabled: true, cooldownSeconds: 3, dailyCap: 4, decayDays: 0, cap: 999 }
   expect(invoke).toHaveBeenCalledTimes(1)
-  invoke.mockResolvedValueOnce({ ...initial, revision: 1, policy: next })
+  let finishSave!: (view: View) => void
+  invoke.mockImplementationOnce(() => new Promise<View>(resolve => { finishSave = resolve }))
   fireEvent.click(save)
   expect(onBusy).toHaveBeenLastCalledWith(true)
-  await screen.findByText(/已保存本只/)
+  expect(onDirty).toHaveBeenLastCalledWith(true)
+  expect(screen.queryByText(/已保存本只/)).toBeNull()
+  await act(async () => { finishSave({ ...initial, revision: 1, policy: next }) })
+  expect(screen.getByRole('status').textContent).toMatch(/已保存本只/)
   expect(onDirty).toHaveBeenLastCalledWith(false)
   expect(onBusy).toHaveBeenLastCalledWith(false)
+  expect(invoke).toHaveBeenCalledTimes(2)
   expect(invoke).toHaveBeenLastCalledWith('configure_touch_affinity', {
     petId: owner!.id, revision: 0, policy: next,
   })
