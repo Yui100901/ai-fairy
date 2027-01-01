@@ -39,6 +39,7 @@ export interface Candidate {
 }
 
 export interface Plan extends ModelSource {
+  modelRevision?: string
   requestedAction?: string
   catalogRevision?: number
   reason?: string

@@ -26,6 +26,10 @@ pub struct Plan {
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<super::avatar::glb::Details>,
+    // Plain poses such as idle can share the same checked scene with a
+    // bound action. A new installation of the pack has a new revision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model_binding: Option<atomic::ModelBinding>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +184,7 @@ impl Info {
             catalog_revision: None,
             reason: None,
             model: self.model.as_ref().map(|m| m.details.clone()),
+            model_revision: self.model.as_ref().map(|m| m.revision(&self.pack_id)),
             model_binding: None,
             preferred: self.preferred,
             regions: self.regions.clone(),

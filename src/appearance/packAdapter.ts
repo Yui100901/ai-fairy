@@ -323,6 +323,7 @@ export const packAdapter: Adapter = {
       if (!ctx.current()) return
       const flat = async (reason = '') => {
         if (!ctx.current()) return
+        ctx.dropModel?.()
         // A live scene can outlast its original action, size and screen.
         // Re-resolve the current static pose only if its request has changed.
         const currentPlan = !ctx.plan && !atomic && latest.action !== action ? await resolveAction(packId, latest.action) : plan
@@ -356,6 +357,7 @@ export const packAdapter: Adapter = {
         return player?.update?.(next) ?? false
       },
       claimEdge: action => player?.claimEdge?.(action),
+      freezeModel: expire => player?.freezeModel?.(expire),
       gazeChanged() { player?.gazeChanged?.() },
       listen(value) {
         listening = value

@@ -276,6 +276,9 @@ fn v3_binds_clip_zero_and_rejects_a_stale_model_handle_after_reinstallation() {
         assert!(clip["cut"]["markers"][1].get("node").is_none());
         let revision = model["revision"].as_str().unwrap();
         assert_eq!(summary["modelRevision"], revision);
+        let idle = json!(packs.plan(&id, "idle", false).unwrap());
+        assert_eq!(idle["modelRevision"], revision);
+        assert_eq!(plan["modelRevision"], revision);
         assert_eq!(
             packs.bound_model(&id, 0, false, Some(revision)).unwrap(),
             data
