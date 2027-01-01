@@ -701,6 +701,68 @@ async function gtkTail(id: string) {
   return f
 }
 
+async function gtkLocalLoop(id: string) {
+  const f = await gtkTail(id)
+  Object.defineProperties(f.video, {
+    buffered: { value: { length: 1, start: () => 0, end: () => 2 }, configurable: true },
+    networkState: { value: HTMLMediaElement.NETWORK_LOADING },
+    readyState: { value: HTMLMediaElement.HAVE_FUTURE_DATA },
+  })
+  f.video.currentTime = .75
+  await advance(80)
+  return { ...f, stall() { f.video.dispatchEvent(new Event('stalled')) } }
+}
+
+it('keeps a buffered GTK loop through a spurious stall only after another verified frame', async () => {
+  const f = await gtkLocalLoop('gtk-local')
+  const before = f.sample.mock.calls.length
+  f.stall()
+  f.progress(23)
+  await advance(1300)
+  expect(f.video.hasAttribute('src')).toBe(true)
+  expect(f.sample).toHaveBeenCalledTimes(before + 1)
+  expect(f.requests).toEqual([false])
+  expect(f.notice).not.toHaveBeenCalledWith(expect.stringContaining('视频播放中断'))
+  f.stall()
+  f.view.unmount()
+  expect(f.urls.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['clock', 'counter', 'neither'])('limits a stalled GTK loop even with only %s progress', async kind => {
+  const f = await gtkLocalLoop('gtk-local-' + kind)
+  f.stall()
+  if (kind === 'clock') f.video.currentTime = 1
+  if (kind === 'counter') f.frame(24)
+  await advance(660)
+  expect(f.video.hasAttribute('src')).toBe(true)
+  f.stall()
+  await advance(350)
+  expect(f.urls.size).toBe(0)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频播放中断'))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['partial', 'split', 'current', 'error', 'invisible', 'hide'])('preserves %s fallback and cleanup during a GTK stall', async kind => {
+  const f = await gtkLocalLoop('gtk-stall-' + kind)
+  if (kind === 'partial' || kind === 'split') Object.defineProperty(f.video, 'buffered', {
+    value: { length: kind === 'partial' ? 1 : 2, start: () => 0, end: () => kind === 'partial' ? 1.9 : 2 },
+  })
+  if (kind === 'current') Object.defineProperty(f.video, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA })
+  f.stall()
+  if (kind === 'error') f.video.dispatchEvent(new Event('error'))
+  if (kind === 'invisible') {
+    f.sample.mockReturnValueOnce({ data: new Uint8ClampedArray(8) })
+    f.progress(24)
+  }
+  if (kind === 'hide') f.hide(true)
+  await advance(100)
+  expect(f.urls.size).toBe(0)
+  if (kind === 'invisible') expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频播放中出现不可见帧'))
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('recovers a fully loaded final frame without ended, never rewinding still or slowly advancing frames early', async () => {
   const f = await gtkTail('gtk-tail')
   f.video.currentTime = 1.1

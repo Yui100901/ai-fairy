@@ -132,6 +132,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   let tailPosition = -1
   let tailSince = 0
   let recoveringTail = false
+  let stall: { timer: number; position: number; frames: number } | undefined
 
   function cancelPending() {
     window.clearTimeout(timer)
@@ -146,6 +147,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   function stop() {
     if (disposed) return
     disposed = true
+    if (stall) window.clearTimeout(stall.timer)
     window.clearTimeout(watchdog)
     cancelPending()
     if (firstFrame !== undefined) window.cancelAnimationFrame(firstFrame)
@@ -265,6 +267,28 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     return Number.isSafeInteger(frames) && frames >= 0 ? frames : undefined
   }
 
+  // WebKitGTK may send stalled for a fully buffered local loop while it
+  // is still drawing. Give the existing clock one second to prove progress
+  // with a different, alpha-checked frame. Repeated events cannot renew it.
+  function stalled() {
+    if (disposed) return
+    if (webKitGtk && wholeLoop && missedCallbacks && shown && !document.hidden &&
+        !video.paused && !video.seeking && !video.ended && !video.error &&
+        video.networkState === video.NETWORK_LOADING && video.readyState >= video.HAVE_FUTURE_DATA &&
+        performance.now() - updated < 1000) {
+      try {
+        const { buffered, duration, currentTime } = video
+        const frames = deliveredFrames()
+        if (frames && Number.isFinite(duration) && duration > 0 && buffered.length === 1 &&
+            buffered.start(0) === 0 && buffered.end(0) >= duration) {
+          stall ??= { position: currentTime, frames, timer: window.setTimeout(() => fail(interrupted), 1000) }
+          return
+        }
+      } catch { /* No reliable buffer or frame count. */ }
+    }
+    fail(interrupted)
+  }
+
   function progress() {
     if (disposed || boundary() || videoCallback === undefined || video.paused || video.seeking || document.hidden) return
     // Some WebViews expose rVFC but never deliver it. Media time alone
@@ -285,8 +309,14 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     if (!video.seeking && position * 1000 >= startMs && performance.now() - updated >= 1000 / 24) {
       const quality = missedCallbacks ? video.getVideoPlaybackQuality?.() : undefined
       const current = quality && deliveredFrames(quality)
-      if ((current === undefined || current !== sampledFrame) && !show(position, quality)) return
-      sampledFrame = current
+      if (current === undefined || current !== sampledFrame) {
+        if (!show(position, quality)) return
+        if (stall && current && current !== stall.frames && position !== stall.position) {
+          window.clearTimeout(stall.timer)
+          stall = undefined
+        }
+        sampledFrame = current
+      }
     }
     if (!missedCallbacks && typeof video.requestVideoFrameCallback === 'function') {
       const id = video.requestVideoFrameCallback(() => {
@@ -314,7 +344,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     video.ontimeupdate = progress
     video.playsInline = true
     video.preload = 'auto'
-    video.onstalled = () => fail(interrupted)
+    video.onstalled = stalled
     video.onerror = () => fail(shown ? interrupted : unavailable, !shown)
     // Some WebViews fire loadeddata before the paused first frame is
     // available to drawImage. Give the compositor its next turn, keeping
