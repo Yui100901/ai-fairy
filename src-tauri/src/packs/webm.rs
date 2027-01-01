@@ -105,6 +105,7 @@ struct Track {
     content: Vec<u8>,
     blocks: usize,
     max_ticks: u64,
+    default_frame_ns: Option<u64>,
 }
 
 impl Track {
@@ -233,6 +234,17 @@ fn parse(data: &[u8]) -> Result<Container<'_>> {
             content,
             blocks: 0,
             max_ticks,
+            // Only the normal 1 ms timeline without a track time transform
+            // admits a sub-ms correction which cannot skip another block.
+            default_frame_ns: if scale == 1_000_000
+                && !track
+                    .iter()
+                    .any(|e| matches!(e.id, 0x23314f | 0x537f | 0x56aa))
+            {
+                field(&track, 0x23e383).and_then(unsigned).ok()
+            } else {
+                None
+            },
         };
         match unsigned(field(&track, 0x83)?)? {
             1 => {
@@ -303,7 +315,63 @@ pub(super) fn split(data: &[u8]) -> Result<Media> {
 struct Cluster<'a> {
     timestamp: u64,
     stamp: &'a [u8],
+    default_timing: bool,
     blocks: Vec<(i16, &'a [u8])>,
+}
+
+// GStreamer may preroll the *previous* block if its nanosecond default
+// duration extends past the next millisecond PTS. Only move inside the
+// requested block, never by a frame or across a millisecond boundary.
+fn preroll_offset(data: &[u8], start_ms: u32) -> Result<u16> {
+    let media = parse(data)?;
+    let track = media.video.as_ref().ok_or(INVALID)?;
+    let duration = track.default_frame_ns.ok_or(INVALID)?;
+    if media.track_count != 1 || !(1..120_000).contains(&start_ms) {
+        return Err(INVALID);
+    }
+    let mut previous = None;
+    let mut offset = 0;
+    for cluster in clusters(&media, track.number)? {
+        if !cluster.default_timing {
+            return Err(INVALID);
+        }
+        for (relative, _) in cluster.blocks {
+            let pts = cluster
+                .timestamp
+                .checked_add_signed(i64::from(relative))
+                .ok_or(INVALID)?;
+            if let Some(last) = previous {
+                if last >= pts {
+                    return Err(INVALID);
+                }
+                if pts == u64::from(start_ms) {
+                    let interval = (pts - last) * 1_000_000;
+                    let overlap = duration.saturating_sub(interval);
+                    if (1..999_000).contains(&overlap) {
+                        // Midpoint of the remaining safe microseconds, allowing
+                        // for rounding when WebKit converts seconds to ticks.
+                        offset = (500 + overlap / 2_000) as u16;
+                    }
+                }
+            }
+            previous = Some(pts);
+        }
+    }
+    Ok(offset)
+}
+
+// AFVT v1 is an opt-in trailer on an already authorized single video track.
+// Keep the original bytes in place. Audio, other engines and uncut videos
+// receive exactly the same raw media as before.
+pub(super) fn playback(mut data: Vec<u8>, start: Option<u32>) -> Vec<u8> {
+    if let Some(start) = start {
+        let offset = preroll_offset(&data, start).unwrap_or_default();
+        data.reserve_exact(8);
+        data.extend_from_slice(b"AFVT");
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&offset.to_le_bytes());
+    }
+    data
 }
 
 // Only consume the isolated form produced by Track::assemble. Preserve raw
@@ -321,18 +389,23 @@ fn clusters<'a>(media: &Container<'a>, number: u64) -> Result<Vec<Cluster<'a>>> 
         }
         previous = timestamp;
         let mut blocks = Vec::new();
+        let mut default_timing = true;
         for entry in entries {
-            let (block, _) = payload(entry)?.ok_or(INVALID)?;
+            let (block, duration) = payload(entry)?.ok_or(INVALID)?;
             let (track, bytes) = vint(block, false)?;
             count += 1;
             if track != number || count > 7200 {
                 return Err(INVALID);
             }
-            blocks.push((timecode(block, bytes)?, entry.raw));
+            let offset = timecode(block, bytes)?;
+            // Explicit duration, lacing or invisible frames need their own timeline.
+            default_timing &= duration == 0 && block[bytes + 2] & 0x0e == 0;
+            blocks.push((offset, entry.raw));
         }
         out.push(Cluster {
             timestamp,
             stamp: stamp.raw,
+            default_timing,
             blocks,
         });
     }

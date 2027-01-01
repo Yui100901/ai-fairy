@@ -605,6 +605,80 @@ function gtkEngine() {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) ' + webKit)
 }
 
+function gtkCut(id: string, offset: number, end = 1500) {
+  gtkEngine()
+  const f = fixture(id, false, false, false)
+  const original = invoke.getMockImplementation()!
+  const urls = vi.spyOn(URL, 'createObjectURL')
+  invoke.mockImplementation(async (name, args) => {
+    const result = await original(name, args)
+    if (name === 'resolve_pack_action') result.candidates[0].cut = { inMs: 500, outMs: end, mode: 'loop', markers: [] }
+    if (name === 'read_pack_media' && args.cutStartMs === 500) {
+      return Uint8Array.of(1, 2, 3, 4, 65, 70, 86, 84, 1, 0, offset & 255, offset >> 8).buffer
+    }
+    return result
+  })
+  f.change('new-' + id, 'picnic:bite')
+  return { ...f, blobs: urls }
+}
+
+it.each([0, 667, 999])('uses the verified WebM seek offset on GTK, including loop restarts (%i µs)', async offset => {
+  const f = gtkCut('precise-' + offset, offset)
+  await advance()
+  const video = f.videos.at(-1)!
+  const blob = f.blobs.mock.calls.find(([b]) => b instanceof Blob && b.type === 'video/webm')![0] as Blob
+  expect(blob.size).toBe(4)
+  Object.defineProperty(video, 'duration', { value: 2 })
+  f.load()
+  expect(video.currentTime).toBeCloseTo(.5 + offset / 1e6, 8)
+  expect(f.sample).not.toHaveBeenCalled()
+  video.dispatchEvent(new Event('seeked'))
+  await advance(100)
+  expect(f.sample).toHaveBeenCalled()
+  video.currentTime = 1.5
+  video.dispatchEvent(new Event('timeupdate'))
+  await advance(100)
+  expect(video.currentTime).toBeCloseTo(.5 + offset / 1e6, 8)
+  expect(f.requests).toEqual([false])
+  f.view.unmount()
+  expect(f.urls.size).toBe(0)
+})
+
+it('does not seek past the decoded tail even if a hint is available', async () => {
+  const f = gtkCut('precise-tail', 667, 501)
+  await advance()
+  const video = f.videos.at(-1)!
+  Object.defineProperty(video, 'duration', { value: .5005 })
+  f.load()
+  expect(video.currentTime).toBe(.5)
+  video.dispatchEvent(new Event('seeked'))
+  await advance(100)
+  expect(f.sample).toHaveBeenCalled()
+})
+
+it('checks the actual GTK cut frame for alpha before playing', async () => {
+  const f = gtkCut('opaque-precise', 666)
+  await advance()
+  const video = f.videos.at(-1)!
+  Object.defineProperty(video, 'duration', { value: 2 })
+  f.sample.mockReturnValue({ data: Uint8ClampedArray.of(44, 33, 20, 255) })
+  f.load()
+  expect(video.currentTime).toBeCloseTo(.500666, 8)
+  video.dispatchEvent(new Event('seeked'))
+  await advance(100)
+  expect(f.draw.mock.calls.every(([frame]) => frame === f.poster)).toBe(true)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('透明通道'))
+  expect(f.urls.size).toBe(0)
+})
+
+it('rejects a malformed GTK seek packet before decoding', async () => {
+  const f = gtkCut('bad-packet', 1000)
+  await advance()
+  expect(f.videos).toHaveLength(0)
+  expect(f.urls.size).toBe(0)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('读取视频'))
+})
+
 async function gtkPlayer(id: string) {
   gtkEngine()
   const f = fixture(id)

@@ -220,7 +220,7 @@ impl Info {
 
 // Combined limit for all windows of this host. Queue only ids, never media.
 // Move the permit into the worker so cancelling the future cannot bypass it.
-pub async fn png_slot() -> Result<tokio::sync::SemaphorePermit<'static>, String> {
+pub async fn asset_slot() -> Result<tokio::sync::SemaphorePermit<'static>, String> {
     use tokio::sync::Semaphore;
     static QUEUE: Semaphore = Semaphore::const_new(64);
     static READS: Semaphore = Semaphore::const_new(4);
@@ -271,7 +271,7 @@ impl Packs {
     }
     // A pack id names an immutable installation. Atomic plans also carry a
     // catalog revision. Never retain the shelf or pending lock across I/O.
-    pub(super) fn bound_png<T>(
+    pub(super) fn bound_asset<T>(
         &self,
         id: &str,
         main: bool,
@@ -354,6 +354,21 @@ impl Packs {
         Ok(bytes)
     }
 
+    pub(super) fn media_packet(
+        &self,
+        id: &str,
+        asset_id: u16,
+        audio: bool,
+        main: bool,
+        cut_start_ms: Option<u32>,
+    ) -> Result<Vec<u8>, String> {
+        if audio && cut_start_ms.is_some() {
+            return Err(BROKEN.into());
+        }
+        let data = self.media(id, asset_id, audio, main)?;
+        Ok(super::webm::playback(data, cut_start_ms))
+    }
+
     pub(super) fn media(
         &self,
         id: &str,
@@ -406,7 +421,7 @@ fn concurrent_preview_reads_are_independent_and_cancel_revokes_new_reads() {
         let (resume, paused) = channel();
         let packs = &store;
         let first = scope.spawn(move || {
-            packs.bound_png(id, true, None, || {
+            packs.bound_asset(id, true, None, || {
                 packs.read(id, true, |_, dir| {
                     started.send(dir.to_owned()).unwrap();
                     paused.recv().unwrap();

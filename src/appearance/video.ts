@@ -57,6 +57,21 @@ function transparency(pixels: Uint8ClampedArray, shown: boolean) {
   return shown ? '视频播放中出现不可见帧。' : '首帧没有可见内容。'
 }
 
+// Only GTK seeks into a cropped video request the AFVT v1 trailer. The
+// decoder gets a view of the original track, excluding all IPC metadata.
+async function readMedia(packId: string, assetId: number, audio: boolean, cutStartMs?: number) {
+  const payload = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio, cutStartMs })
+  if (cutStartMs === undefined) return { bytes: payload, offsetUs: 0 }
+  const size = payload.byteLength - 8
+  if (size < 1 || size > 16 * 1024 * 1024) throw Error('视频副本长度无效')
+  const trailer = new DataView(payload, size)
+  const offsetUs = trailer.getUint16(6, true)
+  if (trailer.getUint32(0) !== 0x41465654 || trailer.getUint16(4, true) !== 1 || offsetUs >= 1000) {
+    throw Error('视频剪入点响应无效')
+  }
+  return { bytes: new Uint8Array(payload, 0, size), offsetUs }
+}
+
 // Only the wardrobe opts in. Each audio track has its own lifetime, including
 // optional tracks on still images and sprite sheets.
 export function playSound({ packId, assetId, notice, audioReady }: Track, sync?: HTMLVideoElement) {
@@ -81,7 +96,7 @@ export function playSound({ packId, assetId, notice, audioReady }: Track, sync?:
     notice(muted)
   }
   async function start() {
-    const bytes = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio: true })
+    const { bytes } = await readMedia(packId, assetId, true)
     if (disposed) return
     sound = document.createElement('audio')
     sound.volume = 0.45
@@ -105,6 +120,7 @@ export function playSound({ packId, assetId, notice, audioReady }: Track, sync?:
 export function playVideo({ packId, assetId, ready, paint, fallback, cut, finished }: Options) {
   const startMs = cut?.inMs ?? 0
   const endMs = cut?.outMs ?? Infinity
+  let seekTime = startMs / 1000
   const wholeLoop = !cut || (cut.mode === 'loop' && !startMs && endMs === Infinity)
   // WebKitGTK can rewind native loops before the last second. Use the
   // existing cut loop from load time; switching midway can lose ended.
@@ -255,7 +271,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       return true
     }
     if (!video.seeking) {
-      try { video.currentTime = startMs / 1000 } catch { fail('视频循环定位失败。'); return true }
+      try { video.currentTime = seekTime } catch { fail('视频循环定位失败。'); return true }
       if (video.paused) void video.play().catch(() => fail('系统未允许视频播放。'))
     }
     return false
@@ -336,7 +352,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
 
   async function start() {
     watchdog = window.setTimeout(() => fail('视频解码或启动超时。'), 5000)
-    const bytes = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio: false })
+    const cutStart = webKitGtk && startMs > 0 && Number.isInteger(startMs) ? startMs : undefined
+    const { bytes, offsetUs } = await readMedia(packId, assetId, false, cutStart)
     if (disposed) return
     video.muted = true
     video.loop = nativeLoop
@@ -376,8 +393,11 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
         } else checkFirst()
       }
       if (startMs > 0) {
+        // Never change the logical interval or skip a frame at the tail.
+        const target = (startMs + offsetUs / 1000) / 1000
+        if (target < video.duration && target < endMs / 1000) seekTime = target
         video.onseeked = check
-        try { video.currentTime = startMs / 1000 } catch { fail('视频无法定位到剪入点。') }
+        try { video.currentTime = seekTime } catch { fail('视频无法定位到剪入点。') }
       } else check()
     }
     video.src = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }))

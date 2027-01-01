@@ -75,6 +75,16 @@ pub(super) fn fake_webm(sound: Option<&str>, width: u16) -> Vec<u8> {
 }
 
 fn container(sound: Option<&str>, width: u16, timing: &[u8], clusters: &[u8]) -> Vec<u8> {
+    container_with_fields(sound, width, timing, clusters, &[])
+}
+
+fn container_with_fields(
+    sound: Option<&str>,
+    width: u16,
+    timing: &[u8],
+    clusters: &[u8],
+    video_fields: &[u8],
+) -> Vec<u8> {
     let header = ebml(0x1a45dfa3, &ebml(0x4282, b"webm"));
     let dimensions = [ebml(0xb0, &width.to_be_bytes()), ebml(0xba, &[24])].concat();
     let picture = [
@@ -82,6 +92,7 @@ fn container(sound: Option<&str>, width: u16, timing: &[u8], clusters: &[u8]) ->
         ebml(0x83, &[1]),
         ebml(0x86, b"V_VP9"),
         ebml(0xe0, &dimensions),
+        video_fields.to_vec(),
     ]
     .concat();
     let mut tracks = ebml(0xae, &picture);
@@ -103,6 +114,69 @@ fn container(sound: Option<&str>, width: u16, timing: &[u8], clusters: &[u8]) ->
     ]
     .concat();
     [header, ebml(0x18538067, &segment)].concat()
+}
+
+// Boundary data are deliberately synthetic. The alpha additions and original
+// track must survive byte-for-byte, including when timing is ambiguous.
+#[test]
+fn cut_seek_only_enters_a_proven_overlapping_video_block() {
+    fn movie(ns: u64, flags: u8, duration: &[u8], timing: &[u8], next: i16) -> Vec<u8> {
+        let block = |offset: i16, extra: &[u8]| {
+            let [hi, lo] = offset.to_be_bytes();
+            let frame = ebml(0xa1, &[0x81, hi, lo, flags, 42]);
+            ebml(
+                0xa0,
+                &[frame, ebml(0x75a1, b"alpha"), extra.to_vec()].concat(),
+            )
+        };
+        let cluster = |at: u16, frames: Vec<u8>| {
+            ebml(
+                0x1f43b675,
+                &[ebml(0xe7, &at.to_be_bytes()), frames].concat(),
+            )
+        };
+        let data = container_with_fields(
+            None,
+            40,
+            timing,
+            &[
+                cluster(420, block(-3, duration)),
+                cluster(500, [block(0, &[]), block(next, &[])].concat()),
+            ]
+            .concat(),
+            &ebml(0x23e383, &ns.to_be_bytes()),
+        );
+        webm::split(&data).unwrap().video
+    }
+    fn hint(video: &[u8], ms: u32) -> u16 {
+        let packet = webm::playback(video.to_vec(), Some(ms));
+        let (bytes, tail) = packet.split_at(video.len());
+        assert_eq!(bytes, video);
+        assert_eq!(&tail[..6], b"AFVT\x01\0");
+        u16::from_le_bytes(tail[6..].try_into().unwrap())
+    }
+    let video = movie(83_333_333, 0, &[], &[], 83);
+    assert_eq!(webm::playback(video.clone(), None), video);
+    for ms in [500, 583] {
+        assert!((334..1000).contains(&hint(&video, ms)));
+    }
+    for ms in [0, 416, 417, 499, 501, 582, 584, u32::MAX] {
+        assert_eq!(hint(&video, ms), 0);
+    }
+    for other in [
+        movie(83_000_000, 0, &[], &[], 83),
+        movie(84_000_000, 0, &[], &[], 83),
+        movie(83_333_333, 0, &ebml(0x9b, &[83]), &[], 83),
+        movie(83_333_333, 2, &[], &[], 83),
+        movie(83_333_333, 8, &[], &[], 83),
+        movie(83_333_333, 0, &[], &ebml(0x2ad7b1, &[1]), 83),
+        movie(83_333_333, 0, &[], &[], 0),
+        movie(83_333_333, 0, &[], &[], -1),
+        fake_webm(None, 40),
+        b"not a WebM".to_vec(),
+    ] {
+        assert_eq!(hint(&other, 500), 0);
+    }
 }
 
 #[test]
@@ -247,6 +321,19 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
     assert!(plan.candidates[0].has_audio);
     assert!(store.media(id, index, false, false).is_err());
     let bytes = store.media(id, index, false, true).unwrap();
+    assert!(store
+        .media_packet(id, index, false, false, Some(500))
+        .is_err());
+    assert!(store
+        .media_packet(id, index, true, true, Some(500))
+        .is_err());
+    let packet = store
+        .media_packet(id, index, false, true, Some(500))
+        .unwrap();
+    assert_eq!(
+        packet.split_at(bytes.len()),
+        (bytes.as_slice(), &b"AFVT\x01\0\0\0"[..])
+    );
     store.finish(id, true).unwrap();
     fs::write(animation.join("停留.webm"), b"changed").unwrap();
     let reopened = Packs::new(home.path().into());
@@ -268,6 +355,9 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
     )
     .unwrap();
     assert!(reopened.media(id, index, false, true).is_err());
+    assert!(reopened
+        .media_packet(id, index, false, true, Some(500))
+        .is_err());
     reopened.remove(id).unwrap();
     assert!(reopened.list().unwrap().is_empty());
     assert_eq!(fs::read(animation.join("停留.webm")).unwrap(), b"changed");
