@@ -9,7 +9,7 @@ import './style.css'
 
 const root = createRoot(document.getElementById('root')!)
 function render(pet?: Pet) {
-  if (pet) document.documentElement.classList.add('floating')
+  document.documentElement.classList.toggle('floating', !!pet)
   root.render(<StrictMode>
     {pet ? <FloatingPet pet={pet} host={desktop} /> : <Workbench host={desktop} />}
   </StrictMode>)
@@ -20,7 +20,6 @@ function render(pet?: Pet) {
 if (!desktop) render(petFromSearch(location.search))
 else if (getCurrentWindow().label === 'main') render()
 else if (getCurrentWindow().label.startsWith('quota-fairy-view-')) {
-  document.documentElement.classList.add('floating')
   const params = new URLSearchParams(location.search)
   const id = params.get('quota')
   const revision = Number(params.get('revision'))
@@ -28,7 +27,6 @@ else if (getCurrentWindow().label.startsWith('quota-fairy-view-')) {
     root.render(<QuotaStrip id={id} revision={revision} />)
 }
 else {
-  document.documentElement.classList.add('floating')
   const requested = new URLSearchParams(location.search).getAll('pet')
   void desktop.profiles!.visual().then(visual => {
     if (!isPetId(visual.id) || requested.length !== 1 || requested[0] !== visual.id) throw new Error()

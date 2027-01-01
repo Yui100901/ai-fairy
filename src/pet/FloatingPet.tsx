@@ -91,7 +91,7 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
     void host?.status?.().then(value => { if (live) setStatus(value) }).catch(() => {})
     return () => { live = false; if (detach) detach() }
   }, [host])
-  const { value: current, failed, retry } = useVisual(pet, host?.profiles)
+  const { value: current, loading, failed, retry } = useVisual(pet, host?.profiles)
   const value = host?.solo?.visual ?? current
   const scales = [value.scale, ...(value.group?.copies ?? [])].join(',')
   const previousScale = useRef<string | undefined>(undefined)
@@ -116,6 +116,10 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
     <button onClick={() => void retry()}>重试</button>
     {host && <button onClick={() => void host.show(pet.id, false).catch(() => retry())}>收起</button>}
   </main>
+
+  // The preview default is not the native owner's look. Mounting it even
+  // briefly would publish the wrong silhouette before the first pack frame.
+  if (loading && !host?.solo?.visual) return null
 
   // Never transfer a captured pointer or pending action to a new owner or look.
   return <PetSurface key={[pet.id, value.appearance, value.packId, recording].join('/')}

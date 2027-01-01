@@ -269,6 +269,32 @@ it('keeps a still candidate through revision, maximum source and mode changes wh
   expectTimers(0)
 })
 
+it('never paints or publishes a built-in silhouette while the first native look is pending', async () => {
+  let finish!: (value: Visual) => void
+  const visual = vi.fn(() => new Promise<Visual>(resolve => { finish = resolve }))
+  const setMask = vi.fn(async () => {})
+  const off = vi.fn()
+  const host = {
+    list: async () => [], show: vi.fn(async () => {}), watch: async () => () => {},
+    drag: vi.fn(async () => {}), setMask, profiles: {
+      list: async () => defaults(), visual, update: async () => defaults(), recover: async () => defaults(),
+      watch: async () => off,
+    },
+  }
+  const view = render(<FloatingPet pet={pets[0]} host={host} />)
+  await act(async () => {})
+  advance(300)
+  expect(visual).toHaveBeenCalledOnce()
+  expect(view.container.querySelector('canvas')).toBeNull()
+  expect(drawFairy).not.toHaveBeenCalled()
+  expect(setMask).not.toHaveBeenCalled()
+  view.unmount()
+  await act(async () => finish({ ...defaults().pets[0]!, packId: 'custom' }))
+  expect(off).toHaveBeenCalledOnce()
+  expect(invoke).not.toHaveBeenCalled()
+  expect(setMask).not.toHaveBeenCalled()
+})
+
 it('retires a rejected owner and ignores late window and decoded frames after a look change', async () => {
   const initial = { ...defaults().pets[0]!, packId: 'first' }
   let changed!: () => void

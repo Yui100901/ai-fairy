@@ -25,6 +25,10 @@ type Rows = Vec<Vec<u16>>;
 #[derive(Default, Clone)]
 struct Mask {
     rows: Arc<Rows>,
+    // GTK distinguishes a pending frame from an explicit [] for error controls.
+    // Interaction changes can arrive before the first frame.
+    #[cfg(target_os = "linux")]
+    published: bool,
     interacting: bool,
     #[cfg(any(not(target_os = "linux"), test))]
     through: bool,
@@ -78,6 +82,16 @@ fn valid(rows: &Rows) -> bool {
         })
 }
 
+impl Mask {
+    fn publish(&mut self, rows: Rows) {
+        self.rows = Arc::new(rows);
+        #[cfg(target_os = "linux")]
+        {
+            self.published = true;
+        }
+    }
+}
+
 pub(super) fn set_rows(window: &WebviewWindow, rows: Rows) -> Result<(), String> {
     let valid = valid(&rows);
     // [] restores normal input for errors or explicit controls. A valid row
@@ -86,7 +100,7 @@ pub(super) fn set_rows(window: &WebviewWindow, rows: Rows) -> Result<(), String>
     let rows = if valid { rows } else { vec![] };
     window
         .state::<Masks>()
-        .update(window.label(), |m| m.rows = Arc::new(rows));
+        .update(window.label(), |m| m.publish(rows));
     apply(window)?;
     valid.then_some(()).ok_or_else(|| "精灵热区超出范围".into())
 }
@@ -101,43 +115,14 @@ pub(super) fn interact(window: &WebviewWindow, active: bool) -> Result<(), Strin
 }
 
 #[cfg(target_os = "linux")]
+#[path = "input/linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(super) use linux::shape;
+
+#[cfg(target_os = "linux")]
 fn apply(window: &WebviewWindow) -> Result<(), String> {
-    use gtk::{
-        cairo::{RectangleInt, Region},
-        prelude::WidgetExt,
-    };
-    if super::platform::compatible(window.app_handle(), window.label()) {
-        return Ok(());
-    }
-    let target = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let Ok(native) = target.gtk_window() else {
-                return;
-            };
-            let mask = target.state::<Masks>().read(target.label());
-            if mask.interacting || mask.rows.is_empty() {
-                native.input_shape_combine_region(None);
-                return;
-            }
-            let rectangles: Vec<_> = mask
-                .rows
-                .iter()
-                .enumerate()
-                .flat_map(|(y, row)| {
-                    row.as_chunks::<2>().0.iter().map(move |pair| {
-                        RectangleInt::new(
-                            i32::from(pair[0]),
-                            y as i32,
-                            i32::from(pair[1] - pair[0]),
-                            1,
-                        )
-                    })
-                })
-                .collect();
-            native.input_shape_combine_region(Some(&Region::create_rectangles(&rectangles)));
-        })
-        .map_err(|e| e.to_string())
+    shape(window, false)
 }
 
 #[cfg(any(not(target_os = "linux"), test))]
