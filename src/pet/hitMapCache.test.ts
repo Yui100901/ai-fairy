@@ -98,3 +98,33 @@ it('does not allow a slow failed write or queued old rows to shadow the final cl
   expect(setMask.mock.calls).toEqual([[[[0, 3]]], [[]]])
   expect(fail).not.toHaveBeenCalled()
 })
+
+it('keeps opaque and transparent X11 pixels distinct within each doubled CSS cell', () => {
+  const { root, data, mask, parts } = stage(2, 2, 2)
+  data.fill(0)
+  data[3] = 255
+  data[7] = 23
+  data[11] = 24
+  data[4 * 5 + 3] = 23
+  const meter = { hits: 0, projections: 0, scanned: 0 }
+  const logical = readMask(root)
+  expect(logical).toEqual([[], []])
+  const physical = readMask(root, meter, 2)
+  expect(physical).toEqual([[0, 1, 2, 3, 4, 5, 6, 7], [], [], []])
+  expect(readMask(root, meter, 2)).toBe(physical)
+  expect(meter).toEqual({ hits: 2, projections: 2, scanned: 32 })
+  parts[1]!.box.x = 1.5
+  expect(readMask(root, meter, 2)[0]).toEqual([0, 1, 2, 4, 5, 6])
+  expect(meter.projections).toBe(3)
+  parts[1]!.box.x = 2
+  expect(readMask(root)).toEqual(logical)
+  expect(mask).toHaveBeenCalledOnce()
+})
+
+it('retains logical sampling for fragmented doubled frames beyond one X Shape request', () => {
+  const { root, data, mask } = stage(128, 1, 2)
+  // 128 separate spans per input row would require 65,536 endpoints.
+  for (let i = 7; i < data.length; i += 8) data[i] = 0
+  expect(readMask(root, undefined, 2)).toEqual(Array.from({ length: 128 }, () => []))
+  expect(mask).toHaveBeenCalledOnce()
+})

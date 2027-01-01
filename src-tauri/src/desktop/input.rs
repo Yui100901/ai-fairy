@@ -29,6 +29,8 @@ struct Mask {
     // Interaction changes can arrive before the first frame.
     #[cfg(target_os = "linux")]
     published: bool,
+    #[cfg(target_os = "linux")]
+    physical: bool,
     interacting: bool,
     #[cfg(any(not(target_os = "linux"), test))]
     through: bool,
@@ -67,7 +69,7 @@ impl Masks {
     }
 }
 
-// Rows use half-open [start,end) spans in CSS pixels. Leave a small margin
+// Rows use half-open [start,end) spans in mask units. Leave a small margin
 // above the largest supported size for rounding under fractional scaling.
 fn valid(rows: &Rows) -> bool {
     // Bound the number of GTK rectangles independently of desktop size.
@@ -92,15 +94,33 @@ impl Mask {
     }
 }
 
-pub(super) fn set_rows(window: &WebviewWindow, rows: Rows) -> Result<(), String> {
-    let valid = valid(&rows);
+fn valid_scale(rows: &Rows, scale: Option<u8>) -> bool {
+    match scale {
+        None => true,
+        // A Shape request contains an eight-byte rectangle for each span.
+        // Leave room for its header below 65535 four-byte X11 request units.
+        Some(2) if cfg!(target_os = "linux") => rows.iter().map(Vec::len).sum::<usize>() <= 65_000,
+        _ => false,
+    }
+}
+
+pub(super) fn set_rows(
+    window: &WebviewWindow,
+    rows: Rows,
+    scale: Option<u8>,
+) -> Result<(), String> {
+    let valid = valid(&rows) && valid_scale(&rows, scale);
     // [] restores normal input for errors or explicit controls. A valid row
     // per CSS pixel with no spans is a transparent (e.g. loading) frame.
     // Keep its height so an invisible window cannot eat desktop clicks.
     let rows = if valid { rows } else { vec![] };
-    window
-        .state::<Masks>()
-        .update(window.label(), |m| m.publish(rows));
+    window.state::<Masks>().update(window.label(), |m| {
+        m.publish(rows);
+        #[cfg(target_os = "linux")]
+        {
+            m.physical = valid && scale.is_some();
+        }
+    });
     apply(window)?;
     valid.then_some(()).ok_or_else(|| "精灵热区超出范围".into())
 }
@@ -324,6 +344,21 @@ pub(super) fn clear(app: &AppHandle, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_rows_stay_within_one_native_request() {
+        let mut rows = vec![(0..130).collect::<Vec<u16>>(); 500];
+        assert!(valid(&rows));
+        assert!(valid_scale(&rows, None));
+        assert_eq!(valid_scale(&rows, Some(2)), cfg!(target_os = "linux"));
+        for scale in [0, 1, 3, u8::MAX] {
+            assert!(!valid_scale(&rows, Some(scale)));
+        }
+        rows.push(vec![0, 1]);
+        assert!(valid(&rows));
+        assert!(valid_scale(&rows, None));
+        assert!(!valid_scale(&rows, Some(2)));
+    }
 
     #[test]
     fn mixed_retina_scales_keep_transparent_hits_aligned() {

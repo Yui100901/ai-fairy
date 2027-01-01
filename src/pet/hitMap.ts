@@ -85,7 +85,7 @@ export function maskRows(width: number, height: number, image: ImageData, canvas
 }
 
 type Projection = { key: string; rows: Map<number, number[]> }
-type Group = { width: number; height: number; layers: Map<HTMLCanvasElement, Projection>; rows: number[][] }
+type Group = { width: number; height: number; scale: 1 | 2; layers: Map<HTMLCanvasElement, Projection>; rows: number[][] }
 const groups = new WeakMap<HTMLElement, Group>()
 const maxEndpoints = 1_048_576
 
@@ -99,16 +99,19 @@ function retire(element: HTMLElement) {
 
 // The optional meter is for synthetic measurements only. The cache holds
 // one projection per current canvas, never a history of positions.
-export function readMask(element: HTMLElement, meter?: { hits: number; projections: number; scanned: number }) {
-  const { clientWidth: width, clientHeight: height } = element
+export function readMask(element: HTMLElement, meter?: { hits: number; projections: number; scanned: number }, scale: 1 | 2 = 1) {
+  const width = element.clientWidth * scale, height = element.clientHeight * scale
   const cached = groups.get(element)
-  const old = cached?.width === width && cached.height === height ? cached : undefined
+  const old = cached?.width === width && cached.height === height && cached.scale === scale ? cached : undefined
   const layers = new Map<HTMLCanvasElement, Projection>()
   const dirty = new Set<number>()
   const mark = (projection?: Projection) => projection?.rows.forEach((_, y) => dirty.add(y))
   let endpoints = 0
   for (const canvas of element.querySelectorAll('canvas')) {
-    const box = canvas.getBoundingClientRect()
+    const css = canvas.getBoundingClientRect()
+    const box = scale === 1 ? css : {
+      left: css.left * scale, top: css.top * scale, width: css.width * scale, height: css.height * scale,
+    }
     if (!box.width || !box.height || !canvas.width || !canvas.height) continue
     const frame = getFrame(canvas)
     // Omit the whole layer so stale spans disappear and lower copies remain
@@ -151,27 +154,33 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
   if (dirty.size) {
     for (const row of rows) {
       endpoints += row.length
+      // Keep the X11 Shape update within one standard request. Unusually
+      // fragmented surfaces retain the original logical projection.
+      if (scale === 2 && endpoints > 65_000) return readMask(element, meter)
       if (endpoints > maxEndpoints) throw Error('透明命中行超出宿主上限')
     }
   }
-  groups.set(element, { width, height, layers, rows })
+  groups.set(element, { width, height, scale, layers, rows })
   return rows
 }
 
 // Keep one native write in flight per window. A slow update from a previous
 // layout must not finish after the current mask. Discard intermediate frames.
-interface Write { rows: number[][]; failed: () => void }
+interface Write { rows: number[][]; scale?: 2; failed: () => void }
 const writes = new WeakMap<NonNullable<Desktop['setMask']>, Write>()
 
-export async function publishMask(host: Desktop, rows: number[][], failed: () => void) {
+export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2) {
   const write = host.setMask
   if (!write) return
   const pending = writes.has(write)
-  let next: Write | undefined = { rows, failed }
+  let next: Write | undefined = { rows, failed, scale }
   writes.set(write, next)
   if (pending) return
   while (next) {
-    try { await write(next.rows) }
+    try {
+      if (next.scale) await write(next.rows, next.scale)
+      else await write(next.rows)
+    }
     catch { if (writes.get(write) === next) next.failed() }
     if (writes.get(write) === next) writes.delete(write)
     next = writes.get(write)
@@ -185,10 +194,18 @@ function sameMask(a: number[][], b: number[][]) {
   })
 }
 
-// Display-only consumers may observe the exact CSS silhouette already
-// sampled for native input. No second readback or extra native messages.
-const silhouettes = new WeakMap<HTMLElement, number[][]>()
-export function silhouette(root: HTMLElement) { return silhouettes.get(root) }
+// Display-only overlays need CSS bounds. Reserve every covered cell for
+// layout only. Native input always receives the unmodified per-pixel spans.
+const silhouettes = new WeakMap<HTMLElement, { rows: number[][]; scale?: 2 }>()
+export function silhouette(root: HTMLElement) {
+  const image = silhouettes.get(root)
+  if (!image?.scale) return image?.rows
+  const css = Array.from({ length: image.rows.length / 2 }, (): number[] => [])
+  image.rows.forEach((row, y) => {
+    for (let i = 0; i < row.length; i += 2) merge(css[y >> 1]!, row[i]! >> 1, (row[i + 1]! + 1) >> 1)
+  })
+  return css
+}
 export const silhouetteChange = 'fairy-silhouette'
 
 const rechecking = new WeakSet<Desktop>()
@@ -212,7 +229,7 @@ function observeCrossing(host: Desktop, root: HTMLElement) {
   const move = (e: PointerEvent) => {
     if (document.hidden || e.pointerType !== 'mouse' || !e.isPrimary || e.buttons !== 0
       || (e.type === 'pointerover' && e.relatedTarget)) return
-    const row = silhouettes.get(root)?.[Math.floor(e.clientY)]
+    const row = silhouettes.get(root)?.rows[Math.floor(e.clientY)]
     if (!row || !(e.clientX >= 0 && e.clientX < (groups.get(root)?.width ?? 0))) return reset()
     // At an opaque pixel the number of endpoints at or before x is odd.
     let low = 0, high = row.length
@@ -266,18 +283,18 @@ export function useHitMap(
     let frame = 0
     // An animation may change colours or move a sprite within its sheet
     // while leaving the projected desktop silhouette exactly the same.
-    let previous: number[][] | undefined
-    const send = (rows: number[][]) => {
-      if (!live || (previous && sameMask(previous, rows))) return
-      previous = rows
+    let previous: { rows: number[][]; scale?: 2 } | undefined
+    const send = (rows: number[][], scale?: 2) => {
+      if (!live || (previous && previous.scale === scale && sameMask(previous.rows, rows))) return
+      previous = { rows, scale }
       if (element) {
-        silhouettes.set(element, rows)
+        silhouettes.set(element, previous)
         element.dispatchEvent(new Event(silhouetteChange))
       }
       void publishMask(host, rows, () => {
-        if (previous === rows) previous = undefined
+        if (previous?.rows === rows) previous = undefined
         if (live) reportFailure()
-      })
+      }, scale)
     }
     const sample = () => {
       if (!live || frame || document.hidden) return
@@ -285,7 +302,13 @@ export function useHitMap(
         frame = 0
         if (!live || !root.current || document.hidden) return
         try {
-          send(readMask(root.current))
+          // GTK expands each logical cell to a whole 2 × 2 input square.
+          // Sample X11 pixels directly when they fit the existing IPC bounds.
+          const node = root.current
+          const physical = navigator.userAgent.includes('Linux') && window.devicePixelRatio === 2 &&
+            node.clientWidth <= 8192 && node.clientHeight <= 8192
+          const rows = readMask(node, undefined, physical ? 2 : 1)
+          send(rows, physical && rows.length === node.clientHeight * 2 ? 2 : undefined)
         } catch {
           retire(root.current)
           // Never keep a stale cut-out if the current frame can't be read.
@@ -300,7 +323,7 @@ export function useHitMap(
       if (element) retire(element)
       // [] enables error controls. Keep the hidden surface transparent until
       // the first frame after restore, even if it was hidden before sampling.
-      const height = previous?.length || element?.clientHeight || 1
+      const height = element?.clientHeight || previous?.rows.length || 1
       send(Array.from({ length: height }, () => []))
     }
     sample()

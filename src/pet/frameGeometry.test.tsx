@@ -8,7 +8,7 @@ import type { RenderFrame } from '../appearance/frame'
 import type { Desktop } from '../desktop'
 import { usePeekOffset } from './interactionPhase'
 import { usePerchAlignment } from './Perch'
-import { useHitMap } from './hitMap'
+import { silhouette, useHitMap } from './hitMap'
 import { zoneAt } from './gesture'
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
@@ -167,4 +167,31 @@ it('announces a first real video frame immediately after its temporary poster', 
   app.draw(sprite(30))
   expect(app.status).toHaveBeenCalledTimes(2)
   expect(app.offset()).toBe(-30)
+})
+
+it('publishes the device scale with its rows and retires a hidden X11 surface transparently', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('X11; Linux x86_64')
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.stubGlobal('devicePixelRatio', 2)
+  try {
+    const app = stage()
+    app.draw(sprite(30))
+    await tick(100)
+    expect(app.setMask).toHaveBeenLastCalledWith(expect.any(Array), 2)
+    expect(app.setMask.mock.calls.at(-1)![0]).toHaveLength(200)
+    expect(app.row(70)).toEqual([0, 40])
+    expect(silhouette(app.canvas.closest('main')!)?.[35]).toEqual([0, 20])
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    await tick(100)
+    expect(app.setMask).toHaveBeenLastCalledWith(Array.from({ length: 100 }, () => []))
+    vi.stubGlobal('devicePixelRatio', 1)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    app.draw(sprite(30))
+    await tick(100)
+    expect(app.setMask.mock.calls.at(-1)).toHaveLength(1)
+    expect(app.setMask.mock.calls.at(-1)![0]).toHaveLength(100)
+    expect(app.row(35)).toEqual([0, 20])
+  } finally { vi.unstubAllGlobals() }
 })

@@ -18,14 +18,14 @@ it('keeps the current silhouette when a delayed write outlives a solo service re
   const visible = [[], [1, 4]]
   const pending = publishMask(first, loading, failed)
   await publishMask(first, [], failed)
-  await publishMask(refreshed, visible, failed)
+  await publishMask(refreshed, visible, failed, 2)
   expect(invoke).toHaveBeenCalledTimes(1)
   finish()
   await pending
 
   expect(vi.mocked(invoke).mock.calls).toEqual([
     ['solo_hit_map', { rows: loading }],
-    ['solo_hit_map', { rows: visible }],
+    ['solo_hit_map', { rows: visible, scale: 2 }],
   ])
   expect(failed).not.toHaveBeenCalled()
 })
