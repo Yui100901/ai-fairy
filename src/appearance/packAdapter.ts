@@ -1,4 +1,5 @@
 import { readPng } from './png'
+import { prepareEdgeOpening } from './edgeOpening'
 import { singleFrameStrip } from './atomic'
 import { getFrame } from './frame'
 import { exactDuet } from './duetCatalog'
@@ -83,7 +84,14 @@ function painter(ctx: RenderContext, plan: Plan) {
           output.interaction.final = true
         else if (request.startsWith('interaction:sleep-') && original && selected?.kind === 'strip')
           output.interaction.final = false
-        if (!fallback && selected?.cut?.markers.length) output.interaction.markers = selected.cut.markers
+        if (!fallback && selected?.cut?.markers.length) {
+          output.interaction.markers = selected.cut.markers
+          if (exact && request.startsWith('interaction:edge-show-')) {
+            const first = selected.cut.firstFrame ?? 0
+            const last = selected.cut.lastFrame ?? selected.frameCount - 1
+            if (last > first) output.flat.revealProgress = (absolute - first) / (last - first)
+          }
+        }
       }
       const substitute = plan.reason || (ctx.duet && ctx.duet !== plan.resolvedAction.replace(':', '-'))
       return { ...output, placeholder: fallback?.placeholder, fallback: still || (substitute ? plan.resolvedAction : undefined) }
@@ -107,6 +115,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
   let ready = false
   let listening = false
   let sync: HTMLVideoElement | undefined
+  let edge: ReturnType<typeof prepareEdgeOpening>
 
   // A video's asset still is its own poster. Other candidates expose a
   // normalized picture or first sprite frame through the same command.
@@ -167,6 +176,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
   function beginAudio(video?: HTMLVideoElement) {
     if (ready || !current()) return
     ready = true
+    if (ctx.prepareEdge) edge = prepareEdgeOpening(ctx, plan, asset)
     if (video || (asset.kind === 'strip' && asset.frameCount > 1 && !ctx.reduced && !ctx.track)) {
       stopClock = animationClock(ctx.canvas)
     }
@@ -222,7 +232,20 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
         },
       })
     } else if (asset.kind === 'strip' && asset.frameCount > 1 && (!ctx.reduced || ctx.selection.time?.paused)) {
+      let probe: HTMLCanvasElement | undefined
       stopMotion = playStrips(packId, asset, (bitmap, frames, frame, absolute) => {
+        // Only a live, exact reveal can request a probe. A declined cell
+        // never overwrites the canvas, issues a receipt or resets the clock.
+        if (ready && plan.requestedAction?.startsWith('interaction:edge-show-')) {
+          const shown = getFrame(ctx.canvas)
+          if (shown?.interaction?.request === plan.requestedAction && shown.flat?.keepHand?.(() => {
+            probe ??= document.createElement('canvas')
+            const next = paintFrame(probe, ctx.canvas.width, bitmap, frames, frame, plan.regions)
+            next.flat = { catalogRevision: plan.catalogRevision }
+            next.interaction = shown.interaction
+            return next
+          })) return
+        }
         paint(bitmap, frames, frame, false, undefined, absolute)
         displayed = '2d'
         beginAudio()
@@ -236,7 +259,9 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
   void start().catch(() => ctx.fail('无法播放形象。'))
   return {
     listen: changeAudio,
+    claimEdge: action => edge?.claim(action),
     dispose() {
+      edge?.dispose()
       stopMotion?.()
       stopClock?.()
       stopAudio?.()
@@ -283,7 +308,7 @@ export const packAdapter: Adapter = {
       const { atomic } = ctx
       const source = atomic ? { petId: atomic.petId, sourceId: atomic.sourceId } : undefined
       const prepared = atomic && ctx.tossImage?.match(packId, atomic.action, atomic.petId)
-      const plan = ctx.plan ?? duet ?? prepared?.plan ?? await resolveAction(packId, atomic?.action ?? action,
+      const plan = ctx.plan ?? duet ?? prepared?.plan ?? ctx.edgeOpening?.plan ?? await resolveAction(packId, atomic?.action ?? action,
         ctx.localPose ? { ...source, localPose: ctx.localPose } : source)
       // A chat selector is a thumbnail, not a second animated preview of
       // every original. Never reserve a graphics context for these icons.
@@ -306,7 +331,7 @@ export const packAdapter: Adapter = {
         if (currentPlan.candidates.length) {
           if (reason) ctx.notice(reason)
           if (prepared?.asset) ctx.selection.selected = prepared.asset
-          player = play(visual, packId, currentPlan, choose(ctx, currentPlan), reason, prepared?.take)
+          player = play(visual, packId, currentPlan, choose(ctx, currentPlan), reason, prepared?.take ?? ctx.edgeOpening?.take)
           player.listen?.(listening)
         } else if (currentPlan.posterAvailable) {
           void poster(visual, packId, currentPlan, reason + (currentPlan.reason ?? ''))
@@ -330,6 +355,7 @@ export const packAdapter: Adapter = {
         latest = next
         return player?.update?.(next) ?? false
       },
+      claimEdge: action => player?.claimEdge?.(action),
       gazeChanged() { player?.gazeChanged?.() },
       listen(value) {
         listening = value

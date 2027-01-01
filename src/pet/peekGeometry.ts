@@ -17,17 +17,33 @@ function hands(frame: RenderFrame, bounds: RenderFrame['rect']) {
 
 // Only an actual, visible marker can anchor the transition. Never infer
 // one from a rectangle, a substituted pose or a transparent pixel.
-export function visibleHand(frame: RenderFrame, side: Side, id?: string, clip?: Clip) {
+export function visibleHand(frame: RenderFrame, side: Side, id?: string, clip?: Clip, pixels?: ReturnType<typeof frameAlpha>) {
   if (frame.placeholder || !frame.flat || frame.interaction?.reason || !frame.interaction?.markers?.length) return
-  let pixels: ReturnType<typeof frameAlpha>
-  try { pixels = frameAlpha(frame) } catch { return }
+  try { pixels ??= frameAlpha(frame) } catch { return }
   if (!pixels?.bounds) return
   const { width, height, alpha, bounds } = pixels
   const visible = hands(frame, bounds).filter(p => (!id || p.id === id) &&
     p.x < 1 && p.y < 1 && !(clip && belowShoulder(clip, p.x, p.y)) &&
     alpha[Math.floor(p.y * height) * width + Math.floor(p.x * width)]! >= hitThreshold)
   const nearest = visible.sort((a, b) => side === 'right' ? b.x - a.x : a.x - b.x)[0]
-  if (nearest) return { ...nearest, bounds }
+  if (nearest) return { ...nearest, bounds, pixels }
+}
+
+export type VisibleHand = NonNullable<ReturnType<typeof visibleHand>>
+
+// This selects a pose, never a hit target. A pointer on a nearby but
+// disconnected strand of hair must not lock the hand across the gap.
+export function overHand(hand: VisibleHand, x: number, y: number) {
+  const { width, height, alpha } = hand.pixels
+  const dx = x - hand.x, dy = y - hand.y
+  if (!(x >= 0 && x < 1 && y >= 0 && y < 1) || Math.hypot(dx, dy) > 1 / 16) return false
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx * width, dy * height)))
+  for (let i = 1; i <= steps; i++) {
+    const col = Math.floor((hand.x + dx * i / steps) * width)
+    const row = Math.floor((hand.y + dy * i / steps) * height)
+    if (!(alpha[row * width + col]! >= hitThreshold)) return false
+  }
+  return true
 }
 
 // Legacy packs may declare only the head. While a real hand is aligned,

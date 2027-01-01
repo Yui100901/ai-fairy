@@ -1,5 +1,6 @@
 import { ACTION_ID, type ActionId } from './actionProtocol'
 import type { DemoTime } from './demoTime'
+import type { EdgeOpening } from './edgeOpening'
 import type { TossImage } from './tossImages'
 import type { Track } from './duetClock'
 import { isDuet, mappedDuet, type DuetAction } from './duetCatalog'
@@ -74,6 +75,8 @@ export interface Selection {
 }
 
 export interface RenderContext extends Viewport {
+  prepareEdge?: boolean
+  edgeOpening?: EdgeOpening
   thumbnail?: boolean
   tossImage?: TossImage
   localPose?: string
@@ -110,6 +113,7 @@ export interface ModelUpdate extends Viewport {
 }
 
 export interface Player {
+  claimEdge?(action: string): EdgeOpening | undefined
   update?(next: ModelUpdate): boolean
   gazeChanged?(): void
   listen?(enabled: boolean): void
@@ -144,6 +148,12 @@ function playbackSettings({ packId, purpose, modelSettings }: VisualInput) {
   if (purpose === 'preview' || purpose === 'wardrobe' || !('previewClip' in modelSettings)) return modelSettings
   const { previewClip, ...settings } = modelSettings
   return settings
+}
+
+function directPlayer(input: VisualInput) {
+  return input.purpose === 'desktop' && !!input.instanceId && input.ownerRevision !== undefined &&
+    !input.demoTime && input.demoRoll === undefined && !input.localPose && !input.lift &&
+    !input.plan && !input.track && input.candidate === undefined && !input.modelSample
 }
 
 function canRetry(reason: string, before?: PlaybackSettings, after?: PlaybackSettings) {
@@ -189,7 +199,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     return key && Object.hasOwn(actionNames, key) ? key as Action : pose
   }
 
-  function start(kind: keyof Registry) {
+  function start(kind: keyof Registry, edgeOpening?: EdgeOpening) {
     if (!input || !view || paused || !visible || disposed) return
     const { appearance, pose, action, packId, purpose, plan, candidate } = input
     const adapter = registry[kind]
@@ -213,7 +223,9 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     try {
       const player = adapter.start({
         canvas, appearance, pose: action?.startsWith('core:') ? actionPose(action) : pose,
-        selection, current, fail, signal: abort.signal,
+        selection, current, fail, signal: abort.signal, edgeOpening,
+        prepareEdge: kind === 'pack' && !view.reduced && directPlayer(input) && input.round !== undefined &&
+          input.sourceId === 'builtin' && !!action?.startsWith('interaction:edge-'),
         size: view.size, dpr: view.dpr, reduced: view.reduced || !adapter.capabilities.motion,
         action: standard(action, pose),
         localPose: kind === 'pack' && purpose === 'desktop' && !view.reduced ? input.localPose : undefined,
@@ -264,11 +276,11 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     } catch { fail('无法启动形象。') }
   }
 
-  function refresh(keepRound = false, handoff?: Handoff) {
+  function refresh(keepRound = false, handoff?: Handoff, opening?: EdgeOpening) {
     stop(keepRound, handoff)
     if (input && visible && !paused && !disposed) {
       events.notice?.('')
-      start(input.packId ? 'pack' : 'builtin')
+      start(input.packId ? 'pack' : 'builtin', opening)
     }
   }
 
@@ -283,10 +295,14 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       // Profile edits (including a new copy) need not restart a compatible
       // live player. They do revoke any outstanding load or pixel handoff.
       const ownerChanged = input?.ownerRevision !== next.ownerRevision
+      // Edge poses carry an owner's prepared follow-up even after their
+      // first paint. Crossing the direct/group boundary also retires it.
+      const edge = /^interaction:edge-(peek|show)-(left|right)$/.test(next.action ?? '')
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
         || next.tossOwner !== input.tossOwner
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
-        || (ownerChanged && (!active?.ready || !!next.action?.startsWith('interaction:edge-peek-')))
+        || (ownerChanged && (!active?.ready || edge))
+        || (edge && directPlayer(input) !== directPlayer(next))
       const modeChanged = input?.modelSettings?.mode !== next.modelSettings?.mode
       const newRound = input?.round !== next.round || input?.demoRoll !== next.demoRoll || input?.sourceId !== next.sourceId
         || input?.localPose !== next.localPose
@@ -322,10 +338,15 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         && input.modelSettings === next.modelSettings && input.modelSample === next.modelSample
         && input.candidate === next.candidate && input.plan === next.plan && input.track === next.track
         && view?.size === viewport.size && view.dpr === viewport.dpr && view.reduced === viewport.reduced)
-      const peek = handoff && active?.ready && next.purpose === 'desktop' && !viewport.reduced
-        && input?.sourceId === 'builtin' && next.sourceId === 'builtin' && !input.lift && !next.lift
-        && /^interaction:edge-peek-(left|right)$/.test(input.action ?? '')
+      // A matching live peek bridges decoding, including a cold cache miss.
+      // Only transfer a decoded strip within the same binding and owner.
+      const direct = handoff && active?.ready && !viewport.reduced && input && directPlayer(input) && directPlayer(next)
+      const peek = direct && input?.sourceId === 'builtin' && next.sourceId === 'builtin'
+        && input.round === next.round && /^interaction:edge-peek-(left|right)$/.test(input.action ?? '')
         && next.action === input.action?.replace('edge-peek-', 'edge-show-') ? input.action : undefined
+      const ordinaryIdle = next.action === 'idle' && next.pose === 'idle' &&
+        next.round === undefined && next.sourceId === undefined
+      const opening = direct && next.action && (peek || ordinaryIdle) ? active?.player?.claimEdge?.(next.action) : undefined
       input = next
       view = viewport
       // Pointer updates cannot change the action, reset a clock or reload a pack.
@@ -344,7 +365,9 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           history: resourceChanged || next.demoRoll !== undefined ? new Map() : selection.history,
           modelFailure: selection.modelFailure }
       }
-      refresh(!resourceChanged && !modeChanged && !!lift(), peek ? { peek } : handoff ? 'pixels' : undefined)
+      const transition = peek ? { peek } : handoff ? 'pixels' : undefined
+      try { refresh(!resourceChanged && !modeChanged && !!lift(), transition, opening) }
+      finally { opening?.take()?.close() }
     },
     visible(value: boolean) {
       if (disposed || visible === value) return
