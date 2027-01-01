@@ -52,3 +52,16 @@ chmod u+x "./测试小白.AppImage"
 导出器按 [AppDir 规范](https://docs.appimage.org/reference/appdir.html) 用 [backhand](https://docs.rs/backhand/0.25.5) 写入压缩文件系统。根目录包含 `AppRun`、桌面条目、图标和 `.DirIcon`。宿主位于 `usr/bin/fairy-solo`，资源、署名、依赖和运行时许可位于 `usr/share/fairy-solo`。生成后逐个回读文件和权限，核对成功后再发布。
 
 完成构建后，在同一工作树运行 `node scripts/check-solo-linux.mjs`。检查机还需 `squashfs-tools`、`desktop-file-utils` 和 `patchelf`。脚本只在临时目录生成自制样例并在验证后清理。CI 会移动成品、删除生成目录、在隔离 XDG 和只读目录中自检，并注入损坏资源与缺失共享库。打包流程只发布原有小屋安装包。解包自检不能证明 FUSE 实际挂载、拖动、透明、穿透、音频或多屏表现。
+
+## WebKitGTK 无托盘回归
+
+在 Linux 开发机安装项目依赖、Xvfb、xauth 和 dbus-run-session，从仓库根目录执行以下命令。
+
+```sh
+pnpm build:solo
+bash scripts/check-solo-webkit.sh
+```
+
+脚本编译独立宿主测试程序，在新的 Xvfb 显示和会话总线上打开内嵌的离线样例。测试进程使用临时 HOME 和 XDG 目录，退出后清理。通过页面内的键盘和菜单事件打开本只设置，添加两个临时分身，从第三只收起整组，再关闭设置。检查原生窗口是否恢复，且只剩一扇精灵窗口。再次收起整组时，核对程序会自动创建可见的设置窗口、整窗穿透保持禁用，点击「唤出本只」后两只分身仍在。
+
+这条回归使用 WebKitGTK 和实际的单宠命令，未挂载 AppImage，未使用真实鼠标、桌面合成器或用户账户。原生 Wayland、透明穿透、音频设备及实际成品的测试继续由 [#283](https://github.com/Yui100901/ai-fairy/issues/283) 单独记录。

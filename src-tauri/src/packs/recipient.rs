@@ -2,7 +2,7 @@
 //! files into a fresh per-run directory. Reuse the normal importer, model
 //! validator and renderer, without opening an installation or user catalog.
 use super::catalog::shelf::solo::Program;
-#[cfg(feature = "solo-host")]
+#[cfg(all(feature = "solo-host", not(test)))]
 pub use super::playback::png_slot;
 use super::*;
 use ai_fairy::solo::content::Bundle;

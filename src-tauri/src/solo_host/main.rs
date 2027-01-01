@@ -22,7 +22,7 @@ mod placement;
 mod platform;
 mod scene;
 mod session;
-#[cfg(all(windows, test))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod smoke;
 #[path = "../desktop/surface.rs"]
 mod surface;
