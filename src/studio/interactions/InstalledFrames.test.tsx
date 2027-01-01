@@ -5,8 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { testPng } from '../../appearance/pngFixture'
 import { validHotspots, type Hotspot } from '../../appearance/hotspots'
 import type { Pack } from '../../wardrobe/Preview'
+import { defaults } from '../../profiles/model'
 import type { VisionFrame } from '../vision/client'
 import { InstalledFrames, type InstalledFramesProps } from './InstalledFrames'
+import { PartStudio, type PartStudioProps } from './PartStudio'
 import type { InstalledDraft } from './installedDraft'
 import { resolveMedia } from './installedMedia'
 
@@ -85,6 +87,39 @@ async function visible(action = 'core:idle', frame = 0) {
   await waitFor(() => expect(current()[0]).toMatchObject({ action, frame, view: 'flat' }))
   return screen.getByLabelText('当前帧段预览') as HTMLCanvasElement
 }
+
+it('undoes and saves a grip-only edit as one change, then reopens it without changing the author', async () => {
+  const belly: Hotspot = { ...ear, id: 'belly', base: 'body', accepts: ['touch', 'grip'] }
+  const source: Pack = { ...pack, hotspots: [belly], interactions: { zones: { belly: 'body' }, rules: [
+    { id: 'drop', partId: 'body', gesture: 'release', lineId: 'torso' },
+  ] } }
+  const pet = { ...defaults().pets[0]!, packId: source.packId }
+  const save = vi.fn<PartStudioProps['onSave']>().mockResolvedValue(undefined)
+  const props = { pack: source, chat: undefined, lines: [{ id: 'torso', name: '站稳了' }], onSave: save }
+  const view = render(<PartStudio pet={pet} {...props} />)
+  const checked = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).checked
+  await screen.findByText('改为抓取，关闭触摸')
+  click('改为抓取，关闭触摸')
+  expect(checked('触摸')).toBe(false)
+  expect(checked('抓取')).toBe(true)
+  click('撤销')
+  expect(checked('触摸')).toBe(true)
+  expect(screen.getByText('保存部位互动').matches(':disabled')).toBe(true)
+  click('重做')
+  expect(save).not.toHaveBeenCalled()
+  await act(async () => { click('保存部位互动') })
+  const saved = save.mock.lastCall![0]!
+  expect(saved.hotspots).toEqual([{ ...belly, accepts: ['grip'] }])
+  expect(saved.interactions.zones).toEqual({ belly: 'body' })
+  expect(source.hotspots![0]!.accepts).toEqual(['touch', 'grip'])
+  view.unmount()
+  render(<PartStudio pet={{ ...pet, partDesigns: { sample: saved } }} {...props} />)
+  await screen.findByLabelText('抓取')
+  expect(checked('触摸')).toBe(false)
+  expect(checked('抓取')).toBe(true)
+  change('响应手势', 'release')
+  expect(screen.getByText(/普通点击也可能选中这句台词和原音/)).toBeTruthy()
+})
 
 it('opens a single unmarked PNG, captures a separate clean image and only writes approved geometry', async () => {
   const view = render(<Editor />)

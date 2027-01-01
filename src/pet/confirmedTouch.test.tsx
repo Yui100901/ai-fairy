@@ -351,6 +351,31 @@ it('sends a mapped spatial tap to the hit copy, without using the original membe
   expect(host.openChat).not.toHaveBeenCalled()
 })
 
+it('reserves a grip-only belly hotspot for release while a plain double click still opens chat', async () => {
+  visual.interactionMap = { zones: { belly: 'body' }, gestures: { body: ['release'] } }
+  pick.mockReturnValue({ ...point({ ...ear, id: 'belly', base: 'body', accepts: ['grip'] }), partId: 'body' })
+  const { tap, button, host, down, up, click, pointer } = surface()
+  tap()
+  await advance(650)
+  tap()
+  tap(2)
+  fireEvent.doubleClick(button, { ...mouse, detail: 2 })
+  await advance(650)
+  expect(host.openChat).toHaveBeenCalledOnce()
+  expect(signals()).toEqual([])
+  expect(gesture.mock.calls.some(args => args[3] === 'belly')).toBe(false)
+  down()
+  pointer('pointermove', 41)
+  await advance(50)
+  up()
+  click()
+  await advance(650)
+  expect(signals()).toEqual(['release'])
+  expect(gesture.mock.calls.filter(args => args[3] === 'belly')).toEqual([
+    ['body', 0, false, 'belly', undefined, { partId: 'body', gesture: 'release' }],
+  ])
+})
+
 it.each([false, true])('preserves ordinary body chat without a double binding (repeat enabled %s)', async repeat => {
   visual.interactionMap = { gestures: { body: repeat ? ['tap', 'repeat'] : ['tap'] } }
   pick.mockReturnValue({ ...point(), partId: 'body' })

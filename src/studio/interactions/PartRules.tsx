@@ -58,6 +58,8 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
   const mode = draft?.mode ?? groupMode(local)
   const current = Math.max(0, Math.min(rows.length - 1, index))
   const row = rows[current]
+  const usesLibrary = mode === 'custom' ? row?.lineId && !row.disabled :
+    mode === 'author' && source.rows.some(r => r.lineId && !r.disabled)
   const offer = suggestions?.items.find(item => item === reviewing)
   const pending = !!draft || manager || !!offer
   const report = useRef(onPendingChange)
@@ -153,6 +155,9 @@ export function PartRules({ value, author = {}, onChange, actions = [], lines = 
       <option value="custom">当前精灵自定义</option>
       <option value="disabled">禁用</option>
     </select></label>
+    {usesLibrary && (gesture === 'grip' || gesture === 'release') && <small>
+      普通点击也可能选中这句台词和原音。要分开播放，可在「二维热区」关闭触摸、保留抓取，并给台词填入该热区编号。
+    </small>}
     {mode === 'disabled' && <p>此部位的该手势不会通过父级重新触发反馈。</p>}
     {mode === 'author' && draft && <p>应用后移除此组覆盖，恢复作者设置和默认回退。</p>}
     {mode === 'custom' && row && <>

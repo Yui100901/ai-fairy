@@ -1035,6 +1035,26 @@ it('saves display choices only on request and keeps temporary 3D previews out of
   for (const fn of [summon, sample, preview, api.generate, api.readAudio]) expect(fn).not.toHaveBeenCalled()
 })
 
+it('suggests grip and touch hotspots for a release line but skips prop-only targets', async () => {
+  const { api, reopen, books } = await mount(work, [original])
+  const [info] = await api.listPacks()
+  const area = { action: 'core:idle', shape: 'rect', base: 'body', priority: 1, x: 0, y: 0, width: 1, height: 1 }
+  Object.assign(api, { listPacks: async () => [{ ...info, hotspots: [
+    { ...area, id: 'belly', accepts: ['grip'] }, { ...area, id: 'ear', accepts: ['touch'] },
+    { ...area, id: 'bag', accepts: ['prop'] },
+  ] }] })
+  await reopen()
+  click('台词与语音')
+  set('筛选场景', 'play')
+  click('添加一句')
+  set('台词正文', '落地了')
+  set('互动阶段', 'body')
+  expect(Array.from(field('触摸热区编号').list!.options, item => item.value)).toEqual(['belly', 'ear'])
+  set('触摸热区编号', 'belly')
+  await submit('另存台词库')
+  expect(books.get('lib-1')?.lines.at(-1)).toMatchObject({ scene: 'play', stage: 'body', hotspot: 'belly' })
+})
+
 it('checks and previews local semantic conditions and persists them without playing speech', async () => {
   const { api, books, preview, sample, summon } = await mount(work, [original])
   click('台词与语音')
