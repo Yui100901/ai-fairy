@@ -11,7 +11,10 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 #[path = "input/recheck.rs"]
 mod recheck;
 #[cfg(windows)]
-pub(super) use recheck::request;
+#[allow(dead_code)] // The standalone host has no WebView recheck request.
+pub(super) fn request(window: &WebviewWindow) -> Result<(), String> {
+    recheck::request(window, "web")
+}
 
 #[cfg(any(all(windows, debug_assertions), test))]
 #[path = "input/trace.rs"]
@@ -38,7 +41,7 @@ impl Masks {
         self.0.lock().unwrap().remove(label);
     }
 
-    fn update(&self, label: &str, change: impl FnOnce(&mut Mask)) {
+    fn update(&self, label: &str, change: impl FnOnce(&mut Mask)) -> u64 {
         let mut entries = self.0.lock().unwrap();
         let mask = entries.entry(label.to_owned()).or_default();
         change(mask);
@@ -47,6 +50,7 @@ impl Masks {
             mask.route.applied = None;
         }
         mask.revision = mask.revision.wrapping_add(1);
+        mask.revision
     }
 
     fn read(&self, label: &str) -> Mask {
@@ -138,6 +142,15 @@ fn apply(window: &WebviewWindow) -> Result<(), String> {
 
 #[cfg(any(not(target_os = "linux"), test))]
 impl Mask {
+    // A missing row falls back to ordinary input. It is not evidence
+    // that the pointer has reached a solid pixel.
+    #[cfg(any(all(windows, debug_assertions), test))]
+    fn observed(&self, point: Option<(f64, f64)>, hole: bool) -> Option<bool> {
+        point
+            .filter(|(_, y)| *y < self.rows.len() as f64)
+            .map(|_| hole)
+    }
+
     // Prefer normal pointer handling outside this window. This also restores
     // ordinary input when the desktop changes scale or the hit map is cleared.
     fn transparent(&self, x: f64, y: f64) -> bool {
@@ -154,42 +167,41 @@ impl Mask {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn route_cursor(window: &WebviewWindow, enabled: bool) -> tauri::Result<()> {
-    let result = window.set_ignore_cursor_events(enabled);
-    #[cfg(all(windows, debug_assertions))]
-    trace::record(
-        window,
-        match (enabled, result.is_ok()) {
-            (_, false) => "pass-error",
-            (true, true) => "pass-on",
-            (false, true) => "pass-off",
-        },
-    );
-    result
-}
-
-#[cfg(not(target_os = "linux"))]
 pub(super) fn through(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
-    window.state::<Masks>().update(window.label(), |m| {
+    let _revision = window.state::<Masks>().update(window.label(), |m| {
         m.through = enabled;
         #[cfg(windows)]
         {
             m.route.applied = None;
         }
     });
-    route_cursor(window, enabled).map_err(|e| e.to_string())
+    let result = window.set_ignore_cursor_events(enabled);
+    #[cfg(all(windows, debug_assertions))]
+    trace::probe(window, "through").result(_revision, None, enabled, result.is_ok());
+    result.map_err(|e| e.to_string())
 }
 
 #[cfg(not(target_os = "linux"))]
 fn apply(window: &WebviewWindow) -> Result<(), String> {
     let mask = window.state::<Masks>().read(window.label());
     if !mask.through && (mask.interacting || mask.rows.is_empty()) {
-        route_cursor(window, false).map_err(|e| e.to_string())?;
+        let result = window.set_ignore_cursor_events(false);
+        #[cfg(all(windows, debug_assertions))]
+        trace::probe(
+            window,
+            if mask.interacting {
+                "interaction"
+            } else {
+                "empty"
+            },
+        )
+        .result(mask.revision, None, false, result.is_ok());
+        result.map_err(|e| e.to_string())?;
     }
     #[cfg(windows)]
     if !mask.through && !mask.interacting && !mask.rows.is_empty() && mask.route.applied.is_none() {
         // First frame and return from capture should not wait for the next tick.
-        request(window)?;
+        recheck::request(window, "apply")?;
     }
     Ok(())
 }
@@ -244,6 +256,8 @@ pub(super) fn watch(window: &WebviewWindow, live: fn(&WebviewWindow) -> bool) {
         | tauri::WindowEvent::ScaleFactorChanged { .. } => dirty.store(true, Ordering::Release),
         _ => {}
     });
+    #[cfg(all(windows, debug_assertions))]
+    let observer = trace::probe(window, "observer");
     let target = window.clone();
     tauri::async_runtime::spawn(async move {
         #[cfg(not(windows))]
@@ -287,18 +301,20 @@ pub(super) fn watch(window: &WebviewWindow, live: fn(&WebviewWindow) -> bool) {
                         (origin, size, scale, pointer_scale)
                     });
             }
-            let is_hole = match (target.cursor_position(), geometry) {
+            let point = match (target.cursor_position(), geometry) {
                 (Ok(p), Some((origin, size, scale, pointer_scale))) => {
                     local_pointer(p, origin, size, scale, pointer_scale)
-                        .is_some_and(|(x, y)| mask.transparent(x, y))
                 }
-                _ => false,
+                _ => None,
             };
+            let is_hole = point.is_some_and(|(x, y)| mask.transparent(x, y));
+            #[cfg(all(windows, debug_assertions))]
+            observer.note("route-sample", mask.revision, mask.observed(point, is_hole));
             #[cfg(windows)]
             if mask.route.applied != Some(is_hole) {
                 // The worker may be queued behind a new pose, drag or pointer
                 // event. Only a fresh sample on the owning thread may write.
-                let _ = request(&target);
+                let _ = recheck::request(&target, "poll");
             }
             #[cfg(not(windows))]
             {
