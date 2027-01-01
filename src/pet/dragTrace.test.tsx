@@ -234,3 +234,23 @@ it('keeps late drag replies in their original session and drops failure payloads
   await vi.advanceTimersByTimeAsync(0)
   expect(kinds(api.finish())).toEqual(['lock', 'drag', 'lock-error', 'drag-error', 'unlock'])
 })
+
+it('records one X11 route per drag without per-motion samples', async () => {
+  const api = await install()
+  const { beginDrag } = await import('./drag')
+  vi.useFakeTimers()
+  const host = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(),
+    interaction: vi.fn(async () => {}), trackDrag: vi.fn(async () => {}), confirmDrag: vi.fn(async () => false),
+  }
+  await api.start('x11')
+  beginDrag(host, vi.fn(), undefined, { pointerId: 17, revision: 3, captured: true, anchor: [1, 2], track: true })
+  await vi.advanceTimersByTimeAsync(0)
+  window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 17, isPrimary: true, buttons: 1 }))
+  window.dispatchEvent(pointer('pointerup'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.trackDrag).toHaveBeenCalledTimes(2)
+  expect(host.drag).not.toHaveBeenCalled()
+  expect(kinds(api.finish())).toEqual(['move-unavailable', 'x11', 'lock', 'lock-ok', 'pointerup',
+    'confirm', 'confirm-no', 'unlock'])
+})

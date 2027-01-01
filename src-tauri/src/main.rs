@@ -244,6 +244,7 @@ fn main() {
             desktop::life::runtime::evade,
             desktop::life::runtime::gravity::track_grip,
             desktop::life::runtime::gravity::placement::confirm_pet_drag,
+            desktop::life::runtime::gravity::placement::track_pet_drag,
             desktop::life::runtime::gravity::toss_pet,
             desktop::life::runtime::gravity::rehearse_toss,
             desktop::close_mode::house_close_mode,

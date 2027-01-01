@@ -43,6 +43,7 @@ export interface Desktop {
     mode: 'desktop' | 'wayland' | 'uncomposited' | 'compatibility'
     tray: boolean
     canPosition: boolean
+    trackDrag?: boolean
   }>
   edge?: (request: EdgeRequest) => Promise<EdgeReply>
   edgeNear?: (right: boolean, expanded: boolean) => Promise<boolean>
@@ -61,8 +62,9 @@ export interface Desktop {
   list: () => Promise<PetId[]>
   watch: (changed: () => void) => Promise<() => void>
   show: (petId: PetId, visible: boolean) => Promise<void>
-  // A standalone Windows host issues a one-shot proof for this particular drag.
+  // A standalone Windows or X11 host issues a one-shot proof for this particular drag.
   drag: () => Promise<void | number>
+  trackDrag?: (request: { schema: 1; anchor: Vector; revision: number; ticket?: number }) => Promise<void>
   confirmDrag?: (request: DragCheck) => Promise<boolean | null>
   grip?: (anchor: Vector, revision: number) => Promise<void>
   releaseGrip?: (velocity: Vector, revision: number) => Promise<ReleaseGrant | undefined>
@@ -160,6 +162,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   watch: changed => listen('pets-changed', changed),
   show: (petId, visible) => invoke('set_pet_visible', { petId, visible }),
   drag: () => getCurrentWindow().startDragging(),
+  trackDrag: ({ schema, anchor, revision }) => invoke('track_pet_drag', { request: { schema, anchor, revision } }),
   confirmDrag: async request => {
     const moved = await invoke<unknown>('confirm_pet_drag', { request })
     return moved === null ? null : moved === true

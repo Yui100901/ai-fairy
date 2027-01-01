@@ -268,6 +268,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   useLayoutEffect(() => { if (!canLift) lift.clear() }, [canLift])
   const capture = !!((gravity || life.perch || canLift) && attention.motion && !grouped && host?.grip && host.releaseGrip && host.interaction &&
     !menu && !hidden && !error && !failed && !recording)
+  const track = !!(status?.trackDrag && host?.trackDrag && host.interaction && host.confirmDrag)
   const authorized = gravity && capture
   useLayoutEffect(() => {
     if ((flying || flight.landing) && !authorized) flight.stop()
@@ -540,6 +541,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   function drag(fromMenu = false, member = selected, pointerId?: number, grip?: Grip, start?: Pointer) {
     if (!host || occupied || (menu && !fromMenu) || dragging.current) return
+    if (host.trackDrag && !status) return
     if (grouped && host.placeMembers && !placement.start && !fromMenu) return
     dock.detach()
     setHovered(false)
@@ -608,8 +610,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     }
     dragging.current = grip ? beginGrip(host, grip, visual.revision, finish, escape?.attempt, () => life.placement(false), started)
       : beginDrag(host, finish, pointerId === undefined ? undefined : { pointerId, attempt: escape?.attempt, started },
-        start && !fromMenu && !grouped && !compatible && host.interaction ? {
-          pointerId: start.pointerId, anchor: [start.clientX, start.clientY], captured: !!start.captured, revision: visual.revision,
+        start && (track || (!fromMenu && !grouped && !compatible && host.interaction)) ? {
+          pointerId: start.pointerId, anchor: [start.clientX, start.clientY], captured: !!start.captured, revision: visual.revision, track,
         } : undefined)
   }
 
@@ -730,7 +732,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
               const point = hit(event)
               if (point) toggle(point.member)
             }}
-            disabled={(occupied && !((capture || placement.start) && kind === 'drag')) || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
+            disabled={(occupied && !((capture || track || placement.start) && kind === 'drag')) || menu} aria-expanded={menu && selected === index} aria-keyshortcuts="Shift+F10"
             aria-description={grouped && placement.start
               ? '按住这只单独拖动，右键打开快捷菜单，按住菜单名牌拖动整组'
               : host?.solo && !host.openChat
@@ -900,11 +902,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
         heading={panel === 'play' ? (
           <div className="fairy-menu-title">
             <strong title={host ? placement.start ? '按住名牌拖动整组' : '按住名牌拖动' : undefined} onPointerDown={event => {
-              if (event.button !== 0 || !placement.start) return
+              if (event.button !== 0 || (!track && !placement.start) || (track && !event.isPrimary)) return
+              if (track && !placement.start) root.current?.setPointerCapture?.(event.pointerId)
               event.preventDefault()
               drag(true, selected, undefined, undefined, event)
             }} onMouseDown={event => {
-              if (event.button === 0 && !placement.start) { event.preventDefault(); drag(true) }
+              if (event.button === 0 && !track && !placement.start) { event.preventDefault(); drag(true) }
             }}>
               <span>{grouped && (free ? memberName(selected) : '整组') + ' · '}{name}{!host?.solo && ' · ' + appNames[visual.runtime ?? app]}</span>
               {visual.displayId && <bdi title={visual.id}>{visual.displayId}</bdi>}

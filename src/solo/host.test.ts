@@ -42,3 +42,10 @@ it('rejects absent tickets, grips and non-boolean movement confirmation', async 
     await expect(desktop.confirmDrag!({ ...check, ticket: 1 })).resolves.toBe(false)
   }
 })
+
+it('limits X11 motion to this standalone ticket and local anchor', async () => {
+  await desktop.trackDrag!({ schema: 1, ticket: 17, revision: 9, anchor: [90, 43] })
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ['solo_track_drag', { request: { schema: 1, ticket: 17, anchor: [90, 43] } }],
+  ])
+})

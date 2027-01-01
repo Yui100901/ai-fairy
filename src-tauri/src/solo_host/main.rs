@@ -325,6 +325,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             solo_edge,
             solo_edge_near,
             placement::solo_drag,
+            placement::solo_track_drag,
             placement::solo_confirm_drag,
             solo_hit_map,
             solo_members,

@@ -1,6 +1,6 @@
 import type { Desktop } from '../desktop'
 
-type Mark = 'drag' | 'grip' | 'confirm' | 'lock' | 'unlock' | 'edge-restore'
+type Mark = 'drag' | 'grip' | 'x11' | 'confirm' | 'lock' | 'unlock' | 'edge-restore'
   | 'lock-ok' | 'lock-error' | 'drag-ok' | 'drag-error' | 'confirm-yes' | 'confirm-no' | 'confirm-unknown'
 type Kind = Mark | 'pointerdown' | 'pointerup' | 'pointercancel' | 'capture' | 'lost'
   | 'down' | 'up' | 'click' | 'contextmenu' | 'move' | 'focus' | 'blur' | 'move-unavailable'

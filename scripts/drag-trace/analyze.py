@@ -10,11 +10,12 @@ PASS = {"pass-on", "pass-off", "pass-error"}
 ROUTE = {"route-sample", "route-held", "route-stale"}
 ORIGINS = {"observer", "poll", "web", "apply", "through", "interaction", "empty"}
 REPLIES = {"confirm-yes", "confirm-no", "confirm-unknown"}
+DRAG_ROUTES = {"drag": "system", "grip": "grip", "x11": "x11"}
 KINDS = {
     "pet": {"pointerdown", "pointerup", "pointercancel", "capture", "lost",
             "down", "up", "click", "contextmenu", "move", "focus", "blur",
-            "drag", "grip", "confirm", "lock", "unlock", "edge-restore", "move-unavailable",
-            "lock-ok", "lock-error", "drag-ok", "drag-error"} | REPLIES,
+            "confirm", "lock", "unlock", "edge-restore", "move-unavailable",
+            "lock-ok", "lock-error", "drag-ok", "drag-error"} | REPLIES | DRAG_ROUTES.keys(),
     "lower": {"down", "up", "click", "release-action", "move", "focus", "blur", "enter", "leave"},
     "native": {"lock", "unlock", "move", "drag"} | PASS | ROUTE,
 }
@@ -116,10 +117,10 @@ def capture_loss(events, counts):
 
 def confirmation(events, counts):
     replies = [e for e in events if e["kind"] in REPLIES]
-    if (len(replies) == 1 and counts["confirm"] == 1 and counts["drag"] + counts["grip"] == 1
+    if (len(replies) == 1 and counts["confirm"] == 1 and sum(counts[kind] for kind in DRAG_ROUTES) == 1
             and counts["lock"] <= 1 and counts["unlock"] <= 1):
         seq = {e["kind"]: e["seq"] for e in events}
-        request = seq["drag"] if "drag" in seq else seq["grip"]
+        request = next(seq[kind] for kind in DRAG_ROUTES if kind in seq)
         if (request < seq["confirm"] < replies[0]["seq"]
                 and replies[0]["seq"] < seq.get("unlock", len(events) + 1)):
             return replies[0]["kind"]

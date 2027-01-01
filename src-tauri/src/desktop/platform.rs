@@ -21,6 +21,7 @@ pub struct Status {
     mode: Mode,
     tray: bool,
     can_position: bool,
+    track_drag: bool,
 }
 
 // GTK objects must stay on the main thread. Cache only capability decisions.
@@ -115,11 +116,17 @@ impl Platform {
         }
     }
 
+    // Only the live GDK X11 backend can position windows on Linux.
+    pub fn track_drag(&self) -> bool {
+        cfg!(target_os = "linux") && self.can_position
+    }
+
     pub fn status(&self, label: &str, tray: bool) -> Status {
         Status {
             mode: self.mode_for(label),
             tray,
             can_position: self.can_position,
+            track_drag: self.track_drag(),
         }
     }
 }
@@ -137,6 +144,7 @@ mod tests {
         let x11 = Platform::linux("GdkX11Display", true, true, true);
         assert_eq!(x11.mode, Mode::Desktop);
         assert!(x11.can_position);
+        assert_eq!(x11.track_drag(), cfg!(target_os = "linux"));
         for (composited, rgba, input) in [
             (false, true, true),
             (true, false, true),
@@ -149,9 +157,11 @@ mod tests {
         let wayland = Platform::linux("GdkWaylandDisplay", true, true, true);
         assert_eq!(wayland.mode, Mode::Wayland);
         assert!(!wayland.can_position);
+        assert!(!wayland.track_drag());
         let unknown = Platform::linux("", true, true, true);
         assert_eq!(unknown.mode, Mode::Compatibility);
         assert!(!unknown.can_position);
+        assert!(!unknown.track_drag());
     }
 
     #[test]
@@ -183,7 +193,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(status).unwrap(),
             serde_json::json!({
-                "mode": "compatibility", "tray": false, "canPosition": true
+                "mode": "compatibility", "tray": false, "canPosition": true,
+                "trackDrag": cfg!(target_os = "linux")
             })
         );
         platform.remove("fairy-view-1");

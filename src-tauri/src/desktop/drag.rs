@@ -65,6 +65,65 @@ impl Geometry {
     }
 }
 
+// GTK's asynchronous WM handoff may start *after* the button was released.
+// Instead, while WebKit keeps capture, sample both the live primary button
+// and cursor together on the main thread. All units below are GTK logical.
+#[cfg(any(target_os = "linux", test))]
+fn follow(
+    anchor: [f64; 2],
+    size: (i32, i32),
+    origin: (i32, i32),
+    local: (i32, i32),
+    primary: bool,
+) -> Option<(i32, i32)> {
+    let [x, y] = anchor;
+    if !primary
+        || !(0. ..=f64::from(size.0)).contains(&x)
+        || !(0. ..=f64::from(size.1)).contains(&y)
+    {
+        return None;
+    }
+    Some((
+        origin
+            .0
+            .checked_add(local.0)?
+            .checked_sub(x.round() as i32)?,
+        origin
+            .1
+            .checked_add(local.1)?
+            .checked_sub(y.round() as i32)?,
+    ))
+}
+
+pub(crate) fn track(window: &WebviewWindow, anchor: [f64; 2]) -> Result<(), &'static str> {
+    #[cfg(target_os = "linux")]
+    if window.state::<platform::Platform>().track_drag() && gtk::is_initialized_main_thread() {
+        use gtk::{
+            gdk::{prelude::SeatExt, ModifierType},
+            prelude::{GtkWindowExt, WidgetExt},
+        };
+        let native = window.gtk_window().map_err(|_| "无法读取窗口")?;
+        let surface = native.window().ok_or("窗口已关闭")?;
+        let pointer = surface
+            .display()
+            .default_seat()
+            .and_then(|seat| seat.pointer())
+            .ok_or("无法确定指针位置")?;
+        let origin = native.position();
+        let (_, x, y, buttons) = surface.device_position(&pointer);
+        let primary = buttons.contains(ModifierType::BUTTON1_MASK);
+        if let Some((x, y)) =
+            follow(anchor, native.size(), origin, (x, y), primary).filter(|p| *p != origin)
+        {
+            native.move_(x, y);
+        }
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, anchor);
+    Err("当前窗口不支持跟随拖动")
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Release {
@@ -107,6 +166,16 @@ pub(crate) fn correction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x11_follows_only_a_held_pointer_with_a_local_anchor() {
+        let sample = |anchor, pressed| follow(anchor, (352, 364), (-800, 30), (272, 108), pressed);
+        assert_eq!(sample([176., 108.], true), Some((-704, 30)));
+        assert_eq!(sample([176., 108.], false), None);
+        for anchor in [[-1., 10.], [10., 365.], [f64::NAN, 2.], [f64::INFINITY, 1.]] {
+            assert_eq!(sample(anchor, true), None);
+        }
+    }
 
     fn sample(start: Point, scale: f64, local: [f64; 2]) -> (Geometry, Release) {
         let view = Geometry {

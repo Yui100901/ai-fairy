@@ -485,3 +485,56 @@ it('cancels a pending escape on revocation and when dragging by the menu', async
   expect(host.drag).toHaveBeenCalledTimes(2)
   expect(host.evade).not.toHaveBeenCalled()
 })
+
+it.each(['x11', 'wayland', 'windows'] as const)('keeps a primary drag on the selected %s host path', async platform => {
+  const x11 = platform === 'x11'
+  const host = {
+    ...bridge(),
+    status: async () => ({
+      mode: platform === 'wayland' ? 'wayland' as const : 'desktop' as const,
+      tray: true, canPosition: platform !== 'wayland', trackDrag: x11,
+    }),
+    trackDrag: vi.fn(async () => {}),
+    confirmDrag: vi.fn(async () => false),
+  } satisfies Desktop
+  await act(async () => { render(<FloatingPet pet={pets[0]} host={host} />) })
+  const touch = screen.getByLabelText('摸摸小白的头')
+  Object.assign(touch, { hasPointerCapture: () => true })
+  pixels(touch.querySelector('canvas')!)
+  const down = { ...head, pointerId: 1, button: 0, buttons: 1, isPrimary: true }
+  fireEvent.pointerDown(touch, down)
+  await act(async () => { fireEvent.pointerMove(touch, { ...down, clientX: 110 }) })
+  expect(host.drag).toHaveBeenCalledTimes(x11 ? 0 : 1)
+  expect(host.trackDrag).toHaveBeenCalledTimes(x11 ? 1 : 0)
+  await act(async () => { fireEvent.pointerUp(touch, { ...down, clientX: 110, buttons: 0 }) })
+  if (x11) expect(screen.queryByText('安全着陆！')).toBeNull()
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+})
+
+it('captures the X11 menu handle on the persistent surface and skips the mouse fallback', async () => {
+  const host = {
+    ...bridge(),
+    status: async () => ({ mode: 'desktop' as const, tray: false, canPosition: true, trackDrag: true }),
+    trackDrag: vi.fn(async () => {}),
+    confirmDrag: vi.fn(async () => false),
+  } satisfies Desktop
+  await act(async () => { render(<FloatingPet pet={pets[0]} host={host} />) })
+  const surface = screen.getByRole('main')
+  const capture = vi.fn()
+  Object.assign(surface, { setPointerCapture: capture })
+  fireEvent.contextMenu(screen.getByLabelText('摸摸小白的头'))
+  const tag = screen.getByTitle('按住名牌拖动')
+  const down = { pointerId: 9, isPrimary: true, button: 0, buttons: 1, clientX: 85, clientY: 24 }
+  fireEvent.pointerDown(tag, { ...down, isPrimary: false })
+  expect(capture).not.toHaveBeenCalled()
+  await act(async () => {
+    fireEvent.pointerDown(tag, down)
+    fireEvent.mouseDown(tag, down)
+  })
+  expect(capture).toHaveBeenCalledWith(9)
+  expect(host.drag).not.toHaveBeenCalled()
+  expect(host.trackDrag).toHaveBeenCalledOnce()
+  await act(async () => { fireEvent.pointerUp(surface, { ...down, buttons: 0 }) })
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+  expect(host.interaction).toHaveBeenLastCalledWith(false)
+})

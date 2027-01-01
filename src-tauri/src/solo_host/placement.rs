@@ -1,4 +1,4 @@
-//! The OS handles ordinary drags. A ticket lets the same interactive window
+//! A ticket lets the same interactive window, including X11 captured drags,
 //! verify one final placement, never nominate a screen position or a peer.
 use super::*;
 use drag::{correction, geometry, Geometry, Release};
@@ -51,6 +51,14 @@ impl Tracker {
         self.active && ticket != 0 && self.generation == ticket
     }
 
+    fn tracking(&self, ticket: u32) -> bool {
+        self.current(ticket)
+            && self
+                .start
+                .as_ref()
+                .is_some_and(|s| s.at.elapsed() <= Duration::from_secs(30))
+    }
+
     fn take(&mut self, ticket: u32) -> Option<Start> {
         if !self.current(ticket) {
             return None;
@@ -61,8 +69,15 @@ impl Tracker {
     }
 }
 
-fn available(session: &Session) -> bool {
-    session.shown && !session.compatible && session.copies.extra == 0 && !session.prefs().through
+fn available(session: &Session, tracking: bool) -> bool {
+    session.shown
+        && !session.prefs().through
+        && if session.compatible {
+            // In compatibility mode there is only one ordinary window to move.
+            tracking
+        } else {
+            session.copies.extra == 0
+        }
 }
 
 fn visible(window: &WebviewWindow) -> bool {
@@ -75,7 +90,8 @@ pub(super) fn solo_drag(window: WebviewWindow, schema: u8) -> Result<Option<u32>
     if schema != 1 {
         return Err(DENIED);
     }
-    if !cfg!(windows) || platform::compatible(window.app_handle(), MAIN) {
+    let tracking = window.state::<platform::Platform>().track_drag();
+    if !tracking && (!cfg!(windows) || platform::compatible(window.app_handle(), MAIN)) {
         window.start_dragging().map_err(|_| WINDOW_ERROR)?;
         return Ok(None);
     }
@@ -85,16 +101,23 @@ pub(super) fn solo_drag(window: WebviewWindow, schema: u8) -> Result<Option<u32>
     let host = window.state::<Host>();
     let start = Start {
         point: window.outer_position().map_err(|_| WINDOW_ERROR)?,
-        view: geometry(&window, false),
+        view: if tracking {
+            None
+        } else {
+            geometry(&window, false)
+        },
         at: Instant::now(),
     };
     let ticket = {
         let mut session = host.session();
-        if !available(&session) {
+        if !available(&session, tracking) {
             return Err(DENIED);
         }
         session.drag.begin(start)?
     };
+    if tracking {
+        return Ok(Some(ticket));
+    }
     // Do not hold the session mutex over a native modal move loop.
     #[cfg(all(windows, debug_assertions))]
     super::input::trace::record(&window, "drag");
@@ -103,6 +126,33 @@ pub(super) fn solo_drag(window: WebviewWindow, schema: u8) -> Result<Option<u32>
         return Err(WINDOW_ERROR);
     }
     Ok(Some(ticket))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DragMotion {
+    schema: u8,
+    ticket: u32,
+    anchor: [f64; 2],
+}
+
+#[tauri::command]
+pub(super) fn solo_track_drag(window: WebviewWindow, request: DragMotion) -> Result {
+    owner(&window)?.require(Role::Pet)?;
+    if request.schema != 1
+        || !window.state::<platform::Platform>().track_drag()
+        || !visible(&window)
+    {
+        return Err(DENIED);
+    }
+    let host = window.state::<Host>();
+    {
+        let session = host.session();
+        if !available(&session, true) || !session.drag.tracking(request.ticket) {
+            return Err(DENIED);
+        }
+    }
+    drag::track(&window, request.anchor)
 }
 
 impl Start {
@@ -149,7 +199,10 @@ pub(super) async fn solo_confirm_drag(window: WebviewWindow, request: Check) -> 
     let host = window.try_state::<Host>().ok_or(DENIED)?;
     let _guard = host.changes.lock().await;
     owner(&window)?.require(Role::Pet)?;
-    if request.schema != 1 || !cfg!(windows) || platform::compatible(window.app_handle(), MAIN) {
+    let tracking = window.state::<platform::Platform>().track_drag();
+    if request.schema != 1
+        || (!tracking && (!cfg!(windows) || platform::compatible(window.app_handle(), MAIN)))
+    {
         return Err(DENIED);
     }
     let Some(start) = host.session().drag.take(request.ticket) else {
@@ -160,13 +213,17 @@ pub(super) async fn solo_confirm_drag(window: WebviewWindow, request: Check) -> 
             return false;
         }
         let session = host.session();
-        available(&session) && session.drag.current(request.ticket)
+        available(&session, tracking) && session.drag.current(request.ticket)
     };
     if !valid() {
         return Ok(false);
     }
     let moved = start.settle(
-        request.sample.as_ref(),
+        if tracking {
+            None
+        } else {
+            request.sample.as_ref()
+        },
         || window.outer_position().map_err(|_| WINDOW_ERROR),
         || {
             let view = geometry(&window, true)?;
@@ -198,7 +255,7 @@ pub(super) async fn solo_confirm_drag(window: WebviewWindow, request: Check) -> 
     // Persist the measured physical point even if the user immediately
     // hides or exits before the ordinary 400 ms position sampler runs.
     let mut session = host.session();
-    if !available(&session) || !session.drag.current(request.ticket) {
+    if !available(&session, tracking) || !session.drag.current(request.ticket) {
         return Ok(false);
     }
     session.moved([point.x, point.y]);

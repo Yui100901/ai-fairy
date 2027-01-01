@@ -70,7 +70,7 @@ python -B scripts/drag-trace/analyze.py --input physical --case fast "$env:TEMP/
 ## 如何读记录
 
 - 每个来源以自己的 seq 和相对毫秒 ms 排序，startedAt 是启动时的 Unix 毫秒，供人工定位。原生记录覆盖窗口启动到应用退出，可能包含准备和退出操作。不要跨进程相减时间、合并时钟或据此推断系统消息数。
-- pet 的 capture / lost 是 DOM 指针捕获变化。drag、grip、confirm、lock、unlock、edge-restore 是前端路径或请求，grip 可能在首次跟手前结束。move 是本窗移动回调，move-unavailable 表示订阅不可用。dragAfterPointerUp 只在单次按下、松手和系统拖动请求顺序明确时给出布尔值。firstMoveAfterPointerUp 比较这次按下后的首个移动回调与松手的先后。仅表示页面收到回调的顺序，缺失或含糊为 null。
+- pet 的 capture / lost 是 DOM 指针捕获变化。drag、grip、x11、confirm、lock、unlock、edge-restore 是前端路径或请求，grip 可能在首次跟手前结束。move 是本窗移动回调，move-unavailable 表示订阅不可用。dragAfterPointerUp 只在单次按下、松手和系统拖动请求顺序明确时给出布尔值。firstMoveAfterPointerUp 比较这次按下后的首个移动回调与松手的先后。仅表示页面收到回调的顺序，缺失或含糊为 null。
 - native 的 lock / unlock 是本窗交互状态更新，drag 仅标记独立版调用系统拖动，move 是原生窗口移动通知。pass-on / pass-off 表示请求忽略或接收鼠标事件的 Tauri 调用返回成功，pass-error 表示失败。重复请求可能同值，不能证明系统已投递到哪一层。
 - 分析器按各窗的鼠标 down / up 独立配对，不把 pointerup 和 mouseup 相加。pairs 给出本窗按下和抬起序号与回调间隔，unpairedUp / unpairedDown 是没有配对的序号。单独抬起、按钮点击和仅抬起触发分别计数。空记录需结合校准、完成情况和原日志复核。
 - 每端最多 2,048 条。分析器拒绝有丢弃、错轮、字段不符、序号中断、时间倒退或超过 512 KiB 的文件。工具不记录坐标、窗口标题或事件载荷，不安装全局钩子，不拦截或转发输入。启动开发者工具会影响焦点和时序，不能据此给操作系统或应用定责。
@@ -135,7 +135,7 @@ python -B scripts/drag-trace/analyze.py --input physical --case fast "$env:TEMP/
 
 - 探头用 fast 或 held，side 填 left 或 right。自由位置的 side 填 free，case 按快慢填 fast 或 held，未区分快慢可填 free。movement 按实际观察填写 moved、stationary、unknown。移动通知、失捕、确认回执不能单独替代位移观察。每轮只做一次系统拖动或应用跟手。取消、多次手势、未发起拖动、菜单恢复和校准需另存，用单轮分析器复核，不纳入拖动分母。
 - 可选 delivery 沿用点击清单的填写规则。excluded 单列按下前被拒、两端均未见按下、仅见其他按下或与拒绝声明冲突的尝试。只有页面收到唯一一次 pointerdown 且确实申请拖动，才纳入 groups。
-- trials 中的 fromDownMs 按页面序号计算，从本轮 pointerdown 到 drag 或 grip 请求、pointerup、首个 move 回调和单次捕获后的失捕。缺失保留 null。beforeLastLock 是原生记录最后一次 lock 之前最近的穿透调用结果，含失败。若 nativeLocks 多于一次，应回看原始序列确认归属。不要用跨进程时差推断系统投递或拖动是否生效。
+- trials 中的 fromDownMs 按页面序号计算，从本轮 pointerdown 到 drag、grip 或 x11 请求、pointerup、首个 move 回调和单次捕获后的失捕。缺失保留 null。beforeLastLock 是原生记录最后一次 lock 之前最近的穿透调用结果，含失败。若 nativeLocks 多于一次，应回看原始序列确认归属。不要用跨进程时差推断系统投递或拖动是否生效。
 - groups 按输入、操作、侧别、缩放、位移、下层控件、实际请求路径和有无原生记录分开。lower 分列 empty、up-only、click、release、incomplete 各有几轮。releaseActions 是下层 release-action 的事件总数，upOnlyActions 仅统计孤立抬起轮中执行的动作，二者有重叠。普通按钮仅在依次收到 down、up、click 时才计完整点击。
 
 ## 首次点击的证据与分母
@@ -145,3 +145,12 @@ python -B scripts/drag-trace/analyze.py --input physical --case fast "$env:TEMP/
 - target 是预期位置。现场独立确认按下当帧的可见性、遮挡和窗口层级后，另填 `"verified": "visible"` 或 `"verified": "transparent"`。缺证据时省略或填 unknown。参考截图、原生 firstSolid、工具预判、下层点击本身都不足以证明按下当帧的命中。物理坐标和原始画面只留现场，按编号对照。
 - trials 保留原始分类 outcome，另报 evidence。review 在相同条件下合计各投递状态，分列按下前拒绝 refused、未见按下 no-down、透明处合法穿透 transparent、可见处上层完整点击 upper、可见处下层完整点击 lower、证据不足 inconclusive。两侧都有按键、记录冲突或目标不符时不计完整命中。
 - eligible 仅统计普通按钮对照中明确已发送、预期和实测均可见、非校准且只有一方完整接收的 upper 与 lower。lowerRate 为 lower / eligible，零分母返回 null。例如工具在按下前拒绝 8 次，实际投递 0 次，比例未知。旧清单仍可统计事件，缺少 verified 时不会按计划落点算漏点率。
+
+## Linux X11 对照（#788）
+
+X11 的窗口管理器可能在左键已松开后才收到系统拖动申请，也可能接管指针而使页面看不到抬起。小屋和独立版现在按 GTK 实际连接选择路径。在 X11 普通拖动中，页面保留指针捕获，移动时至多保留一个在途请求，静止时没有跟手轮询。Rust 核对当前调用窗、可见状态、交互锁、原件修订或独立版票据。GTK 在主线程同时读取本窗内的指针位置和左键状态，只在按住时按局部锚点移动本窗。页面不能指定桌面坐标、其他窗口或抛掷权限。松手后按宿主读取的起止窗位决定是否落地。Wayland 继续使用系统拖动和普通标题栏。分身定位、主动提起和抛掷另走原有路径。
+
+1. 在独立的 X11 桌面记录窗口管理器、是否合成、系统缩放、版本和素材。铺好非置顶下层控件，每轮用独立编号。先确认可见部位点击到达桌宠，透明空白点击完整到达下层。兼容普通窗另测标题栏，不检查透明穿透。
+2. 在头部按下左键，分段横移 96 像素并松手。分别覆盖 20–40 毫秒自动化快拖、约 540 毫秒慢拖、按住静止一秒后继续移动、Shift 精确放置。用 XQueryPointer 确认左键状态。用 `xdotool getwindowgeometry --shell 窗口编号` 分别在按下前及松手后约 80、460、1500 毫秒读取窗位，兼顾零位移和实际移动。
+3. 无键横移 34、纵移 32 像素，核对窗口没有继续跟随。零位移不应提示「安全着陆」。再做一次正常拖动，核对无需先补点一次即可移动。分别用普通按钮和仅松手控件核对下层是否出现孤立抬起或动作。
+4. 另测中途失焦、取消、找回、隐藏与再次召唤。旧动作不得在窗口恢复后继续移动。一次只操作同一只，分开记录实鼠和自动化、正式版和调试版。开发版开启页面记录后，x11 每次拖动只记一次，drags.py 按 x11 另组汇总。此处不产生 Windows 原生记录，Linux 结果不能替代 #780 的 Windows 复验。

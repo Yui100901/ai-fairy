@@ -83,6 +83,7 @@ export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = f
         throw Error('无法核对本次拖动。')
       return ticket
     },
+    trackDrag: ({ schema, anchor, ticket }) => invoke('solo_track_drag', { request: { schema, anchor, ticket } }),
     confirmDrag: async ({ schema, ticket, grip, sample }) => {
       if (!ticket || grip) return false
       return await invoke<unknown>('solo_confirm_drag', { request: { schema, ticket, sample } }) === true

@@ -1,6 +1,7 @@
 """Summarize local #762 and #783 click trials without merging clocks or inferring delivery."""
 from collections import Counter
 
+from analyze import DRAG_ROUTES
 from trials import observation, records, run_cli
 
 
@@ -52,7 +53,7 @@ def summarize(manifest):
     for index, row, pet, lower, report in records(manifest, DIMENSIONS, optional):
         if row["delivery"] == "refused" and row["input"] != "automation":
             raise ValueError(f"invalid click metadata in row {index}")
-        if {"drag", "grip", "edge-restore", "contextmenu"}.intersection(report["pet"]["counts"]):
+        if {*DRAG_ROUTES, "edge-restore", "contextmenu"}.intersection(report["pet"]["counts"]):
             raise ValueError(f"expected a click trial in row {index}")
 
         upper, bottom = observation(pet), observation(lower)

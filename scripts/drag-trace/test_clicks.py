@@ -111,7 +111,8 @@ class ClickTrials(unittest.TestCase):
                       dict(pet="../pet-case.json"), dict(lower="C:\\lower.json"), dict(coordinates=[])]:
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 self.report([dict(row, **patch)])
-        for invalid in [[], [row, row], [row] * 129, [self.trial("drag", ("down", "drag", "lost"))]]:
+        for invalid in [[], [row, row], [row] * 129, [self.trial("drag", ("down", "drag", "lost"))],
+                        [self.trial("x11", ("pointerdown", "x11", "pointerup"))]]:
             with self.assertRaises(ValueError):
                 self.report(invalid)
         self.manifest.write_bytes(b" " * 65536 + b"[]")
