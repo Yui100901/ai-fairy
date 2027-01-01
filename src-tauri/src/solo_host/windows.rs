@@ -16,15 +16,19 @@ fn show_panel(app: &AppHandle) -> Result {
         Some(w) => w,
         None => {
             let host = app.state::<Host>();
-            WebviewWindowBuilder::new(app, PANEL, WebviewUrl::default())
-                .data_directory(directory(&host)?)
+            let location = directory(&host)?;
+            let panel = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::default())
+                .data_directory(location.clone())
                 .on_navigation(session::local)
                 .title(format!("{} · 本只设置", host.manifest.pet.name))
                 .inner_size(488., 640.)
                 .min_inner_size(308., 320.)
                 .center()
                 .build()
-                .map_err(|_| WINDOW_ERROR)?
+                .map_err(|_| WINDOW_ERROR)?;
+            #[cfg(windows)]
+            browser::verify(&panel, location)?;
+            panel
         }
     };
     let _ = panel.unminimize();
@@ -227,6 +231,7 @@ fn perform(app: &AppHandle, action: Action, manual: bool) -> Result {
 pub(super) fn launch(app: &AppHandle) -> Result {
     let host = app.state::<Host>();
     let platform = app.state::<Platform>();
+    let location = directory(&host)?;
     let build = |compat: bool| {
         let size = grid_size(&host.session().scales(), None);
         let tray = host.session().tray;
@@ -240,7 +245,7 @@ pub(super) fn launch(app: &AppHandle) -> Result {
         )
         .skip_taskbar(tray && !compat)
         .focusable(true)
-        .data_directory(directory(&host)?)
+        .data_directory(location.clone())
         .on_navigation(session::local)
         .build()
         .map_err(|_| WINDOW_ERROR)
@@ -254,6 +259,8 @@ pub(super) fn launch(app: &AppHandle) -> Result {
         }
         Err(reason) => return Err(reason),
     };
+    #[cfg(windows)]
+    browser::verify(&view, location)?;
     host.session().compatible = platform::compatible(app, MAIN);
     #[cfg(not(target_os = "linux"))]
     if !host.session().compatible {
