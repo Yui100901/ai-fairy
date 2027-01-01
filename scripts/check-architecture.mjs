@@ -132,7 +132,8 @@ function hostProtocol(files) {
     for (const group of code.matchAll(/\bgenerate_handler!\s*\[([^\]]*)\]/g)) {
       for (const name of group[1].split(',')) if (name.trim()) registered.add(name.trim().split('::').at(-1))
     }
-    for (const fn of code.matchAll(/#\[tauri::command(?:\([^\]]*\))?\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*\(([^)]*)\)/g)) {
+    // A unit type inside State<'_, Mutex<()>> does not end the parameter list.
+    for (const fn of code.matchAll(/#\[tauri::command(?:\([^\]]*\))?\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*\(((?:[^()]|\(\s*\))*)\)/g)) {
       const args = []
       for (const param of fn[2].matchAll(/(?:^|,)\s*(?:mut\s+)?(\w+)\s*:\s*([^,]+)/g)) {
         if (/^(?:tauri::ipc::)?Request\b/.test(param[2].trim())) { args.push('@binary'); continue }
@@ -165,8 +166,11 @@ export function audit(files, baseline = {}, contracts = {}) {
       seen.set(id, count)
       const ipc = /^ipc (\w+)\((.*)\)$/.exec(key)
       if (ipc && !host.registered.has(ipc[1])) errors.push(name + ' 未注册的命令 ' + ipc[1])
-      if (count <= (baseline[id] ?? 0)) return
-      if (ipc && Object.hasOwn(contracts, ipc[1])) {
+      const declared = ipc && Object.hasOwn(contracts, ipc[1])
+      // Retire all legacy signatures for this client and command. Other
+      // frozen clients (e.g. Wardrobe's export_pack) keep their exact limits.
+      if (count <= (baseline[id] ?? 0) && (!declared || contracts[ipc[1]].client !== file)) return
+      if (declared) {
         const spec = contracts[ipc[1]]
         used.add(ipc[1])
         const fields = spec.transport === 'binary'
