@@ -20,6 +20,9 @@ pub(super) fn request(window: &WebviewWindow) -> Result<(), String> {
 #[path = "input/trace.rs"]
 pub(crate) mod trace;
 
+#[path = "input/columns.rs"]
+mod columns;
+
 type Rows = Vec<Vec<u16>>;
 const MAX_ENDPOINTS: usize = 1_048_576;
 const MAX_PHYSICAL_WORDS: usize = 65_000;
@@ -35,6 +38,8 @@ struct Mask {
     physical: bool,
     #[cfg(target_os = "linux")]
     row_counts: Option<Arc<Vec<u16>>>,
+    #[cfg(target_os = "linux")]
+    column_height: Option<u16>,
     interacting: bool,
     #[cfg(any(not(target_os = "linux"), test))]
     through: bool,
@@ -100,6 +105,7 @@ impl Mask {
         {
             self.published = true;
             self.row_counts = None;
+            self.column_height = None;
         }
     }
 }
@@ -111,14 +117,21 @@ fn valid_scale(
     scale: Option<u8>,
     supports_pixels: bool,
     counts: Option<&[u16]>,
+    column_height: Option<u16>,
 ) -> bool {
     if scale.is_none() {
-        return counts.is_none();
+        return counts.is_none() && column_height.is_none();
     }
     if scale != Some(2) || !supports_pixels {
         return false;
     }
     let endpoints: usize = rows.iter().map(Vec::len).sum();
+    if let Some(height) = column_height {
+        // Charge each column (even empty ones) and one height scalar.
+        return counts.is_none()
+            && endpoints + rows.len() < MAX_PHYSICAL_WORDS
+            && columns::valid(rows, height);
+    }
     let Some(counts) = counts else {
         return endpoints <= MAX_PHYSICAL_WORDS;
     };
@@ -145,6 +158,7 @@ pub(super) fn set_rows(
     rows: Rows,
     scale: Option<u8>,
     row_counts: Option<Vec<u16>>,
+    column_height: Option<u16>,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let supports_pixels = scale.is_some()
@@ -157,8 +171,15 @@ pub(super) fn set_rows(
     let supports_pixels = false;
     let valid = valid(&rows);
     // An unsupported density must not replace a valid shape with plain input.
-    if (scale.is_some() || row_counts.is_some())
-        && (!valid || !valid_scale(&rows, scale, supports_pixels, row_counts.as_deref()))
+    if (scale.is_some() || row_counts.is_some() || column_height.is_some())
+        && (!valid
+            || !valid_scale(
+                &rows,
+                scale,
+                supports_pixels,
+                row_counts.as_deref(),
+                column_height,
+            ))
     {
         return Err("精灵热区比例或范围不受支持".into());
     }
@@ -172,6 +193,7 @@ pub(super) fn set_rows(
         {
             m.physical = scale.is_some();
             m.row_counts = row_counts.map(Arc::new);
+            m.column_height = column_height;
         }
     });
     apply(window)?;
@@ -408,26 +430,26 @@ mod tests {
     fn physical_rows_require_server_support_and_a_bounded_payload() {
         let mut rows = vec![(0..130).collect::<Vec<u16>>(); 500];
         assert!(valid(&rows));
-        assert!(valid_scale(&rows, None, false, None));
-        assert!(!valid_scale(&rows, Some(2), false, None));
-        assert!(valid_scale(&rows, Some(2), true, None));
+        assert!(valid_scale(&rows, None, false, None, None));
+        assert!(!valid_scale(&rows, Some(2), false, None, None));
+        assert!(valid_scale(&rows, Some(2), true, None, None));
         for scale in [0, 1, 3, u8::MAX] {
-            assert!(!valid_scale(&rows, Some(scale), true, None));
+            assert!(!valid_scale(&rows, Some(scale), true, None, None));
         }
         rows.push(vec![0, 1]);
         assert!(valid(&rows));
-        assert!(valid_scale(&rows, None, true, None));
-        assert!(!valid_scale(&rows, Some(2), true, None));
+        assert!(valid_scale(&rows, None, true, None, None));
+        assert!(!valid_scale(&rows, Some(2), true, None, None));
     }
 
     #[test]
     fn repeated_rows_require_a_supported_dense_physical_frame() {
         let rows = vec![(0..256).collect::<Vec<u16>>(), vec![]];
         let counts = Some([255, 1].as_slice());
-        assert!(valid_scale(&rows, Some(2), true, counts));
-        assert!(!valid_scale(&rows, None, true, counts));
-        assert!(!valid_scale(&rows, Some(1), true, counts));
-        assert!(!valid_scale(&rows, Some(2), false, counts));
+        assert!(valid_scale(&rows, Some(2), true, counts, None));
+        assert!(!valid_scale(&rows, None, true, counts, None));
+        assert!(!valid_scale(&rows, Some(1), true, counts, None));
+        assert!(!valid_scale(&rows, Some(2), false, counts, None));
         for bad in [
             &[][..],
             &[256],
@@ -437,11 +459,11 @@ mod tests {
             &[253, 3],
             &[256, u16::MAX],
         ] {
-            assert!(!valid_scale(&rows, Some(2), true, Some(bad)));
+            assert!(!valid_scale(&rows, Some(2), true, Some(bad), None));
         }
-        assert!(!valid_scale(&vec![], Some(2), true, Some(&[])));
+        assert!(!valid_scale(&vec![], Some(2), true, Some(&[]), None));
         let too_far = vec![vec![0, MAX_SPAN + 1], rows[0].clone()];
-        assert!(!valid_scale(&too_far, Some(2), true, Some(&[1, 255])));
+        assert!(!valid_scale(&too_far, Some(2), true, Some(&[1, 255]), None));
     }
 
     #[test]
@@ -450,15 +472,15 @@ mod tests {
         let mut rows: Rows = (0..4).flat_map(|_| [row.clone(), vec![]]).collect();
         let counts = Some([1, 1, 1, 1, 1, 1, 2, 2].as_slice());
         // 64,992 coordinates plus eight lengths fit exactly.
-        assert!(valid(&rows) && valid_scale(&rows, Some(2), true, counts));
+        assert!(valid(&rows) && valid_scale(&rows, Some(2), true, counts, None));
         rows[0].extend([16248, 16249]);
-        assert!(valid(&rows) && !valid_scale(&rows, Some(2), true, counts));
+        assert!(valid(&rows) && !valid_scale(&rows, Some(2), true, counts, None));
 
         let limit = Some([MAX_SPAN].as_slice());
         let mut rows = vec![(0..64).collect::<Vec<u16>>()];
-        assert!(valid_scale(&rows, Some(2), true, limit));
+        assert!(valid_scale(&rows, Some(2), true, limit, None));
         rows[0].extend([64, 65]);
-        assert!(!valid_scale(&rows, Some(2), true, limit));
+        assert!(!valid_scale(&rows, Some(2), true, limit, None));
     }
 
     #[test]

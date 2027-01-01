@@ -271,9 +271,10 @@ pub fn set_pet_hit_map(
     rows: Vec<Vec<u16>>,
     scale: Option<u8>,
     row_counts: Option<Vec<u16>>,
+    column_height: Option<u16>,
 ) -> Result<(), String> {
     pet_window(&window)?;
-    input::set_rows(&window, rows, scale, row_counts)
+    input::set_rows(&window, rows, scale, row_counts, column_height)
 }
 
 // The webview may only request a fresh native sample of its own surface.

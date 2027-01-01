@@ -1,6 +1,7 @@
 // Count both the interval endpoints and any repetition metadata on the wire.
+export const maxEndpoints = 1_048_576
 export const maxPhysicalWords = 65_000
-export type RowRuns = { rows: number[][]; rowCounts: number[] }
+export type RowRuns = { rows: number[][]; rowCounts: number[]; columnHeight?: never }
 
 export function sameRow(a: number[], b: number[]) {
   return a === b || a.length === b.length && a.every((x, i) => x === b[i])
@@ -24,4 +25,37 @@ export function packRows(full: number[][]): RowRuns | undefined {
     }
   }
   return { rows, rowCounts }
+}
+
+export type ColumnMask = { rows: number[][]; columnHeight: number; rowCounts?: never }
+export type PackedMask = RowRuns | ColumnMask
+
+// Only after both physical rows and identical-row runs exceed the wire limit.
+// Along an edge between two rows, each x where coverage changes needs exactly
+// one y endpoint in that column. Scan sorted boundaries, never a pixel grid.
+export function packColumns(full: number[][], width: number): ColumnMask | undefined {
+  const height = full.length
+  if (!width || !height || width % 2 || height % 2 || width > 16_384 || height > 16_384 ||
+    width * height > maxEndpoints) return
+  const rows = Array.from({ length: width }, (): number[] => [])
+  let remaining = maxPhysicalWords - width - 1 // include empty columns and the height
+  let previous: number[] = []
+  for (let y = 0; y <= height; y++) {
+    const current = full[y] ?? [] // close any spans reaching the last row
+    let i = 0, j = 0, start = -1
+    while (i < previous.length || j < current.length) {
+      const a = previous[i] ?? Infinity, b = current[j] ?? Infinity
+      // Equal boundaries change both rows together. The remaining endpoints
+      // pair up as the spans where exactly one of the rows is covered.
+      if (a === b) { i++; j++; continue }
+      const edge = a < b ? previous[i++]! : current[j++]!
+      if (start < 0) { start = edge; continue }
+      remaining -= edge - start
+      if (remaining < 0) return
+      for (let x = start; x < edge; x++) rows[x]!.push(y)
+      start = -1
+    }
+    previous = current
+  }
+  return { rows, columnHeight: height }
 }

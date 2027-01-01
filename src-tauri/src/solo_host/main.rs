@@ -174,9 +174,10 @@ fn solo_hit_map(
     rows: Vec<Vec<u16>>,
     scale: Option<u8>,
     row_counts: Option<Vec<u16>>,
+    column_height: Option<u16>,
 ) -> std::result::Result<(), String> {
     owner(&window)?.require(Role::Pet)?;
-    input::set_rows(&window, rows, scale, row_counts)
+    input::set_rows(&window, rows, scale, row_counts, column_height)
 }
 
 #[tauri::command]

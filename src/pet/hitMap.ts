@@ -3,7 +3,7 @@ import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
 import { canvasInverse, inside } from './gesture'
-import { maxPhysicalWords, packRows, sameRow, type RowRuns } from './maskRuns'
+import { maxEndpoints, maxPhysicalWords, packColumns, packRows, sameRow, type PackedMask } from './maskRuns'
 import { frameAlpha, getFrame, hitThreshold, observeFrameGeometry, paintGeneration, releasePixels } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
@@ -88,10 +88,9 @@ export function maskRows(width: number, height: number, image: ImageData, canvas
 type Projection = { key: string; rows: Map<number, number[]>; deviceEndpoints: number }
 type Group = {
   width: number; height: number; scale: 1 | 2; layers: Map<HTMLCanvasElement, Projection>
-  rows: number[][]; logical?: number[][]; runs?: RowRuns
+  rows: number[][]; logical?: number[][]; runs?: PackedMask
 }
 const groups = new WeakMap<HTMLElement, Group>()
-const maxEndpoints = 1_048_576
 
 // The centre of a CSS cell in a 2x map is at (2x + 1, 2y + 1). Reduce
 // unusually fragmented spans without re-reading or reprojecting a canvas.
@@ -188,7 +187,7 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
       if (endpoints > maxEndpoints) throw Error('透明命中行超出宿主上限')
     }
     const dense = scale === 2 && endpoints > maxPhysicalWords
-    runs = dense ? packRows(rows) : undefined
+    runs = dense ? packRows(rows) ?? packColumns(rows, width) : undefined
     logical = dense && !runs ? logicalCentres(rows) : undefined
   }
   groups.set(element, { width, height, scale, layers, rows, logical, runs })
@@ -197,20 +196,21 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
 
 // Keep one native write in flight per window. A slow update from a previous
 // layout must not finish after the current mask. Discard intermediate frames.
-interface Write { rows: number[][]; scale?: 2; rowCounts?: number[]; failed: () => void }
+interface Write { rows: number[][]; scale?: 2; rowCounts?: number[]; columnHeight?: number; failed: () => void }
 const writes = new WeakMap<NonNullable<Desktop['setMask']>, Write>()
 const mountedSurfaces = new WeakMap<NonNullable<Desktop['setMask']>, HTMLElement>()
 
-export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2, rowCounts?: number[]) {
+export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2, rowCounts?: number[], columnHeight?: number) {
   const write = host.setMask
   if (!write) return
   const pending = writes.has(write)
-  let next: Write | undefined = { rows, failed, scale, rowCounts }
+  let next: Write | undefined = { rows, failed, scale, rowCounts, columnHeight }
   writes.set(write, next)
   if (pending) return
   while (next) {
     try {
-      if (next.rowCounts) await write(next.rows, next.scale, next.rowCounts)
+      if (next.columnHeight) await write(next.rows, next.scale, undefined, next.columnHeight)
+      else if (next.rowCounts) await write(next.rows, next.scale, next.rowCounts)
       else if (next.scale) await write(next.rows, next.scale)
       else await write(next.rows)
     }
@@ -331,7 +331,7 @@ export function useHitMap(
     // An animation may change colours or move a sprite within its sheet
     // while leaving the projected desktop silhouette exactly the same.
     let previous: { rows: number[][]; scale?: 2 } | undefined
-    const send = (rows: number[][], scale?: 2, runs?: RowRuns) => {
+    const send = (rows: number[][], scale?: 2, runs?: PackedMask) => {
       if (!live || (previous && previous.scale === scale && sameMask(previous.rows, rows))) return
       previous = { rows, scale }
       if (element) {
@@ -342,7 +342,7 @@ export function useHitMap(
       void publishMask(host, runs?.rows ?? rows, () => {
         if (previous?.rows === rows) previous = undefined
         if (live) reportFailure()
-      }, scale, runs?.rowCounts)
+      }, scale, runs?.rowCounts, runs?.columnHeight)
     }
     const sample = () => {
       if (!live || frame || document.hidden) return

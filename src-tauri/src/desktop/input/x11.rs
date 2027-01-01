@@ -159,7 +159,12 @@ fn combine<R>(
 fn rectangles(mask: &Mask, scale: i32, height: i32) -> impl Iterator<Item = XRectangle> + '_ {
     let counts = mask.row_counts.as_deref();
     let lines = |values: &[u16]| values.iter().map(|&n| usize::from(n)).sum::<usize>();
-    let full_height = || counts.map_or(mask.rows.len(), |values| lines(values));
+    let full_height = || {
+        mask.column_height.map_or_else(
+            || counts.map_or(mask.rows.len(), |values| lines(values)),
+            usize::from,
+        )
+    };
     let exact = mask.physical
         && (scale == 2 || (scale == 1 && usize::try_from(height).ok() == Some(full_height())));
     let step: u16 = if mask.physical && !exact { 2 } else { 1 };
@@ -190,9 +195,17 @@ fn rectangles(mask: &Mask, scale: i32, height: i32) -> impl Iterator<Item = XRec
                 if width == 0 || height == 0 {
                     return None;
                 }
+                let x = i16::try_from(left.checked_mul(unit)?).ok()?;
+                // Sampling the two axes commutes with transposition, including
+                // a pending 2x -> 1x switch and odd interval boundaries.
+                let (x, y, width, height) = if mask.column_height.is_some() {
+                    (y?, x, height, width)
+                } else {
+                    (x, y?, width, height)
+                };
                 Some(XRectangle {
-                    x: i16::try_from(left.checked_mul(unit)?).ok()?,
-                    y: y?,
+                    x,
+                    y,
                     width,
                     height,
                 })
@@ -221,6 +234,38 @@ mod tests {
     }
 
     #[test]
+    fn column_masks_use_physical_height_and_restore_both_axes_after_scale_changes() {
+        let mut columns = vec![vec![], vec![1, 257], vec![1, 257], vec![]];
+        for _ in 0..128 {
+            columns.extend([vec![], vec![0, 258]]);
+        }
+        assert!(super::super::valid_scale(
+            &columns,
+            Some(2),
+            true,
+            None,
+            Some(258)
+        ));
+        let mut mask = Mask::default();
+        mask.publish(columns);
+        mask.physical = true;
+        mask.column_height = Some(258);
+        let full = boxes(&mask, 2, 129);
+        assert_eq!(full.len(), 129);
+        assert_eq!(full[0], (1, 1, 2, 256));
+        assert_eq!(full[128], (259, 0, 1, 258));
+        let logical = boxes(&mask, 1, 129);
+        assert_eq!(logical[0], (0, 0, 1, 128));
+        assert_eq!(logical[128], (129, 0, 1, 129));
+        assert_eq!(boxes(&mask, 1, 260), logical);
+        assert_eq!(boxes(&mask, 1, 258), full);
+        assert_eq!(boxes(&mask, 2, 129), full);
+        mask.publish(vec![vec![2, 4]]);
+        assert!(mask.column_height.is_none());
+        assert_eq!(boxes(&mask, 2, 129), [(2, 0, 2, 1)]);
+    }
+
+    #[test]
     fn packed_runs_preserve_blank_rows_and_css_centres_on_scale_changes() {
         let rows = vec![vec![], (0..256).collect(), vec![], (1..=256).collect()];
         let counts = vec![1, 255, 1, 1];
@@ -228,7 +273,8 @@ mod tests {
             &rows,
             Some(2),
             true,
-            Some(&counts)
+            Some(&counts),
+            None
         ));
         let mut ordinary = Mask::default();
         ordinary.publish(
