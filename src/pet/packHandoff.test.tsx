@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { getFrame } from '../appearance/frame'
 import { testPng } from '../appearance/pngFixture'
 import { defaults, type Visual } from '../profiles/model'
-import { zoneAt } from './gesture'
+import { touchPoint, zoneAt } from './gesture'
 import { useGroupFrames } from './groupFrames'
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -107,4 +107,74 @@ it('keeps 150% desktop pixels during delayed touch and idle loads but revokes bo
   expect(paint).toHaveBeenCalledTimes(8)
   expect(touchPaint).toHaveBeenCalledTimes(2)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('replaces a live idle hotspot on the original and mirror without reloading for unrelated edits', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    clearRect: vi.fn(), drawImage: vi.fn(),
+    getImageData: () => ({ data: Uint8ClampedArray.of(0, 0, 0, 255) }),
+  } as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 20, height: 20, close() {} }))
+  const belly = { id: 'belly', action: 'core:idle', base: 'body', shape: 'rect', priority: 50,
+    x: .3, y: .57, width: .4, height: .23, accepts: ['grip'] }
+  let zones = [belly]
+  let loads = 0
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'read_pack_still') return testPng()
+    if (command !== 'resolve_pack_action') throw Error(command)
+    const hotspots = zones
+    loads++
+    await new Promise(resolve => window.setTimeout(resolve, 50))
+    return { resolvedAction: 'idle', regions: [], hotspots, posterAvailable: false,
+      candidates: [{ assetId: 1, kind: 'still', frameCount: 1, hasAudio: false, hasPoster: false }] }
+  })
+  const visual = { ...defaults().pets[0]!, packId: 'demo', group: { mode: 'sync' as const, copies: [.75] } }
+  function Group({ rev, stamp }: { rev: number; stamp?: string }) {
+    const images = useGroupFrames({ ...visual, revision: rev, interactionMap: { hotspotRevision: stamp } },
+      [164, 123].map(size => ({ size, pose: 'idle', action: 'idle' })))
+    return <>{images}</>
+  }
+  const view = render(<Group rev={1} />)
+  await advance(50)
+  const canvases = Array.from(view.container.querySelectorAll('canvas'))
+  expect(canvases).toHaveLength(2)
+  for (const canvas of canvases)
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
+  function check(accepts?: string[], x = 50) {
+    for (const canvas of canvases) {
+      const hit = touchPoint(canvas, x, 70)
+      expect(hit).not.toBeNull()
+      expect(hit?.hotspot?.accepts).toEqual(accepts)
+    }
+  }
+  check(['grip'])
+  const both = { ...belly, accepts: ['touch', 'grip'] }
+  zones = [both]
+  view.rerender(<Group rev={2} stamp="both" />)
+  for (const canvas of canvases) expect(getFrame(canvas)).toBeFalsy()
+  await advance(50)
+  check(['touch', 'grip'])
+  view.rerender(<Group rev={3} stamp="both" />)
+  check(['touch', 'grip'])
+  expect(loads).toBe(2)
+  zones = [{ ...both, x: .01 }]
+  view.rerender(<Group rev={4} stamp="moved" />)
+  await advance(50)
+  check()
+  check(['touch', 'grip'], 20)
+  zones = [both]
+  view.rerender(<Group rev={5} stamp="both" />)
+  await advance(20)
+  zones = []
+  view.rerender(<Group rev={6} stamp="empty" />)
+  await advance(30)
+  for (const canvas of canvases) expect(getFrame(canvas)).toBeFalsy()
+  await advance(20)
+  check()
+  zones = [belly]
+  view.rerender(<Group rev={7} />)
+  await advance(50)
+  check(['grip'])
 })

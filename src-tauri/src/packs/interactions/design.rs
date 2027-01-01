@@ -39,6 +39,8 @@ enum Source {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct InputMap {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hotspot_revision: Option<String>,
     zones: BTreeMap<String, String>,
     spatial: Vec<SpatialZone>,
     gestures: BTreeMap<String, BTreeSet<String>>,
@@ -142,6 +144,7 @@ impl Interactions {
             }
         }
         InputMap {
+            hotspot_revision: None,
             zones: self.zones.clone(),
             spatial: self.spatial.clone(),
             gestures,
@@ -169,10 +172,17 @@ impl Packs {
         self.with_design(&design.pack_id, Some(design)).map(|_| ())
     }
     pub(crate) fn input_map(&self, id: &str, design: Option<&Design>) -> Option<InputMap> {
-        self.with_design(id, design)
-            .ok()?
-            .interactions
-            .map(|v| v.input())
+        let info = self.with_design(id, design).ok()?;
+        let mut input = info.interactions?.input();
+        // Installed packs are immutable. A local replacement (even an
+        // explicitly empty list) can change the live frame without changing
+        // its pack, action, zone IDs or gesture list. Exclude private notes
+        // and dialogue so editing those never restarts an unchanged player.
+        if let Some(zones) = design.and_then(|d| d.hotspots.as_ref()) {
+            let bytes = serde_json::to_vec(zones).ok()?;
+            input.hotspot_revision = Some(crate::packs::catalog::digest(&bytes));
+        }
+        Some(input)
     }
     pub(crate) fn part_index(
         &self,
