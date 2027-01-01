@@ -1,6 +1,6 @@
 # A20 · 桌面驻留性能复测
 
-本页只定义复测步骤。Windows、macOS 和 Linux 真机结果均待填写。跨平台安装、升级、稳定性和阻塞项按[验收手册](acceptance.md)逐项判定。
+本页记录复测步骤、合成测试与构建产物。Windows、macOS 和 Linux 的驻留性能真机结果均待填写。跨平台安装、升级、稳定性和阻塞项按[验收手册](acceptance.md)逐项判定。
 
 二维素材的二进制协议、合成负载和在途请求上限见[播放传输对照](pack-png.md)。
 
@@ -132,6 +132,44 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked --bin ai-fair
 | 按行复制，未缩放时复用图集视图 | 205.722 | 240.229 | 241.748 |
 
 这一组的中位数缩短约 5.9%。同机另有后台编译，绝对耗时可能波动。未链接桌面宿主，也未测量 WebView 或 MSVC 安装版的整包导入耗时。
+
+### PNG 编译优化与图集复制的构建体积（#728、#725）
+
+标准安装包分四组。#730 只将 `png` 依赖的发布优化级别由 `"s"` 改为 `3`，其余依赖沿用原配置。#731 改用按行复制并复用单帧编码。下表链接到实际构建，版本均为 0.3.0-dev.0，Rust 1.101.0，Windows Server 2022 x64 MSVC 与 Ubuntu 24.04 amd64。单位均为字节。
+
+| 标准构建 | Windows 主程序 | 单宠模板 | 单宠样例 EXE | NSIS | Linux 主程序 | DEB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [基线 18eec21](https://github.com/Yui100901/ai-fairy/actions/runs/53036161879) | 41,810,432 | 16,815,104 | 16,817,922 | 11,241,631 | 40,127,736 | 16,246,948 |
+| [仅 #730 36b4774](https://github.com/Yui100901/ai-fairy/actions/runs/53036206214) | 41,907,200 | 16,825,856 | 16,828,674 | 11,236,599 | 40,134,392 | 16,256,194 |
+| [仅 #731 0b395db](https://github.com/Yui100901/ai-fairy/actions/runs/53036695945) | 41,889,792 | 16,823,808 | 16,826,626 | 11,253,624 | 40,096,248 | 16,242,212 |
+| [两项合入 48d3650](https://github.com/Yui100901/ai-fairy/actions/runs/53039353081) | 41,858,560 | 16,830,464 | 16,833,282 | 11,242,660 | 40,111,096 | 16,254,660 |
+
+中间两行是 PR 合并测试提交。仅 #730 的源码树与主线 `2b9fde6` 相同。仅 #731 的源码树可在单独的干净 `48d3650` 检出中用 `git restore --source=18eec21 --staged --worktree -- src-tauri/Cargo.toml` 还原，`git write-tree` 应为 `c37d5f19b7561e452b48d36929c3dc28b220f392`。复测时同时标注还原操作和树 ID，不能只报 HEAD。
+
+单独加入 #730 时，Windows 主程序增加 96,768 字节，模板增加 10,752 字节，NSIS 减少 5,032 字节。已有 #731 时再加 #730，三项差值分别为 −31,232、+6,656、−10,964 字节。每组仅构建一次，链接布局和打包压缩都会影响结果，不能将两项差值相加预测其他构建。
+
+以下三组为独立的 [Windows 验收包](acceptance.md#构建-windows-验收包)。产品名和应用标识随提交变化，与上表分开记录。
+
+| 验收构建 | Windows 主程序 | 单宠模板 | 单宠样例 EXE | NSIS |
+| --- | ---: | ---: | ---: | ---: |
+| [基线 18eec21](https://github.com/Yui100901/ai-fairy/actions/runs/53037228746) | 41,810,944 | 16,815,104 | 16,817,922 | 11,239,089 |
+| [仅 #730 2b9fde6](https://github.com/Yui100901/ai-fairy/actions/runs/53039211554) | 41,907,200 | 16,825,856 | 16,828,674 | 11,224,872 |
+| [两项合入 48d3650](https://github.com/Yui100901/ai-fairy/actions/runs/53068509266) | 41,858,560 | 16,830,464 | 16,833,282 | 11,243,767 |
+
+复测每组使用独立检出、默认输出目录和锁文件，在根目录执行 `pnpm install --frozen-lockfile`。按平台和包类型执行下列两步，核对[检查脚本](../scripts/check-installer.mjs)输出的提交、架构、安装包 SHA-256 和大小。
+
+| 类型 | 构建 | 核验 |
+| --- | --- | --- |
+| 标准 Windows | `pnpm run package:nsis` | `node scripts/check-installer.mjs nsis --solo` |
+| Windows 验收 | `pnpm run package:nsis:qa` | `node scripts/check-installer.mjs nsis --solo` |
+| 标准 Linux | `pnpm run package:deb` | `node scripts/check-installer.mjs deb` |
+
+在 Actions 中 `commit` 取自 `GITHUB_SHA`，本地另记 `git rev-parse HEAD`。主程序取 `appBytes`，安装包取 `bytes`。七次 NSIS 均低于 15 MiB（15,728,640 字节）。检查脚本解包核对主程序长度及 x64 架构，确认内置模板与单宠运行时逐字节一致，记录 `solo.template` 和未签名测试样例 `solo.sample`，并验证四种导出自检。上述体积无法说明安装占用、运行内存或导入速度。macOS 未做此组对照。
+
+**待实机验收。** 在同一台 Windows x64 设备用四组标准 MSVC 安装版，固定 WebView2、供电和初始档案，复用 [#124 现场记录](https://github.com/Yui100901/ai-fairy/issues/124#issuecomment-8264599318)中的两份自制包（72.7、76.0 MiB）。该记录来自提取运行的 `5048b6d`，需重测本次基线。
+
+- 分包交错复测，区分冷启动与预热。分列选择确认至预览面板可见、预览至首帧、确认安装至控件解锁的样本数、p50、p95、最大值及内存峰值。若能单独观测原生发布完成时间，另列该读数。
+- 核对生成 PNG 字节、透明边界、帧序与时序，原件仅留本机。固定复制路径分别比较基线与仅 #730、仅 #731 与两项合入，按实测决定是否保留 PNG 优化。评估复制改动时同样固定 PNG 编译配置。
 
 ### 桌面互动的三档反馈
 
