@@ -424,6 +424,9 @@ it.each([1500, undefined])('isolates a failed end at %s from a shorter cut of th
   f.change(id, 'idle')
   await advance()
   const count = f.requests.length
+  const request = invoke.mock.calls.find(([name]) => name === 'read_pack_media')![1]
+  expect(request.cutStartMs).toBeUndefined()
+  expect(request.cutEndMs).toBeUndefined()
   f.load()
   await advance(100)
   f.videos.at(-1)!.currentTime = 1.1
@@ -605,15 +608,15 @@ function gtkEngine() {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) ' + webKit)
 }
 
-function gtkCut(id: string, offset: number, end = 1500, mode = 'loop') {
+function gtkCut(id: string, offset: number, end = 1500, mode = 'loop', start = 500) {
   gtkEngine()
   const f = fixture(id, false, false, false)
   const original = invoke.getMockImplementation()!
   const urls = vi.spyOn(URL, 'createObjectURL')
   invoke.mockImplementation(async (name, args) => {
     const result = await original(name, args)
-    if (name === 'resolve_pack_action') result.candidates[0].cut = { inMs: 500, outMs: end, mode, markers: [] }
-    if (name === 'read_pack_media' && args.cutStartMs === 500) {
+    if (name === 'resolve_pack_action') result.candidates[0].cut = { inMs: start, outMs: end, mode, markers: [] }
+    if (name === 'read_pack_media' && args.cutStartMs === 500 && args.cutEndMs === end) {
       return Uint8Array.of(1, 2, 3, 4, 65, 70, 86, 84, 1, 0, offset & 255, offset >> 8).buffer
     }
     return result
@@ -677,6 +680,53 @@ it('rejects a malformed GTK seek packet before decoding', async () => {
   expect(f.videos).toHaveLength(0)
   expect(f.urls.size).toBe(0)
   expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('读取视频'))
+})
+
+it.each(['once', 'hold'])('ends a short GTK cut without waiting for missing frame callbacks (%s)', async mode => {
+  const f = gtkCut('short-' + mode, 666, 648, mode)
+  await advance()
+  const video = f.videos.at(-1)!
+  const callback = vi.fn(() => 5)
+  Object.defineProperties(video, {
+    duration: { value: 2 },
+    requestVideoFrameCallback: { value: callback },
+  })
+  f.load()
+  video.dispatchEvent(new Event('seeked'))
+  await advance(30)
+  expect(f.sample).toHaveBeenCalledTimes(1)
+  video.currentTime = .583
+  await advance(90)
+  expect(f.sample.mock.calls.length).toBeGreaterThan(1)
+  const before = f.sample.mock.calls.length
+  video.currentTime = .648
+  await advance(80)
+  expect(f.sample).toHaveBeenCalledTimes(before)
+  expect(callback).not.toHaveBeenCalled()
+  expect(video.hasAttribute('src')).toBe(false)
+  expect(f.requests).toEqual([false])
+  f.view.unmount()
+  expect(f.urls.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('requests a bounded GTK copy even at zero, without a seek trailer', async () => {
+  const f = gtkCut('zero-cut', 0, 80, 'loop', 0)
+  await advance()
+  const request = invoke.mock.calls.find(([name]) => name === 'read_pack_media')![1]
+  expect(request.cutStartMs).toBeUndefined()
+  expect(request.cutEndMs).toBe(80)
+  const video = f.videos.at(-1)!
+  Object.defineProperty(video, 'duration', { value: 2 })
+  f.load()
+  await advance(50)
+  video.currentTime = .08
+  await advance(50)
+  expect(video.currentTime).toBe(0)
+  expect(f.sample).toHaveBeenCalled()
+  expect(f.requests).toEqual([false])
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 async function gtkPlayer(id: string) {

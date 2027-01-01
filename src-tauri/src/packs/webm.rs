@@ -312,64 +312,110 @@ pub(super) fn split(data: &[u8]) -> Result<Media> {
     })
 }
 
+struct Block<'a> {
+    offset: i16,
+    raw: &'a [u8],
+    time: &'a [u8],
+}
+
 struct Cluster<'a> {
     timestamp: u64,
     stamp: &'a [u8],
     default_timing: bool,
-    blocks: Vec<(i16, &'a [u8])>,
+    blocks: Vec<Block<'a>>,
 }
 
-// GStreamer may preroll the *previous* block if its nanosecond default
-// duration extends past the next millisecond PTS. Only move inside the
-// requested block, never by a frame or across a millisecond boundary.
-fn preroll_offset(data: &[u8], start_ms: u32) -> Result<u16> {
+// WebKitGTK can paint a block past the exclusive end even though
+// currentTime is still inside the cut. Delay only the unused suffix in
+// the decoder copy. Keep preroll/lookahead (even a one-frame cut needs
+// it) and leave the entire visible timeline and the audio track alone.
+// One timeupdate interval plus a 24 Hz tick, rounded up.
+const GAP_MS: i16 = 300;
+
+#[derive(Default)]
+struct Timing {
+    offset_us: u16,
+    edits: Vec<(usize, i16)>,
+}
+
+fn timing(data: &[u8], start: u32, end: Option<u32>) -> Result<Timing> {
     let media = parse(data)?;
     let track = media.video.as_ref().ok_or(INVALID)?;
-    let duration = track.default_frame_ns.ok_or(INVALID)?;
-    if media.track_count != 1 || !(1..120_000).contains(&start_ms) {
+    let duration = track.default_frame_ns.filter(|&ns| ns > 0).ok_or(INVALID)?;
+    if media.track_count != 1
+        || start >= 120_000
+        || end.is_some_and(|ms| ms <= start || ms > 120_000)
+    {
         return Err(INVALID);
     }
     let mut previous = None;
-    let mut offset = 0;
+    let mut timing = Timing::default();
+    let mut can_delay = false;
     for cluster in clusters(&media, track.number)? {
         if !cluster.default_timing {
             return Err(INVALID);
         }
-        for (relative, _) in cluster.blocks {
+        for block in cluster.blocks {
             let pts = cluster
                 .timestamp
-                .checked_add_signed(i64::from(relative))
+                .checked_add_signed(i64::from(block.offset))
+                .filter(|&pts| pts <= track.max_ticks)
                 .ok_or(INVALID)?;
             if let Some(last) = previous {
                 if last >= pts {
                     return Err(INVALID);
                 }
-                if pts == u64::from(start_ms) {
+                // GStreamer may preroll the previous block if its default
+                // duration overlaps the next millisecond timestamp.
+                if pts == u64::from(start) {
                     let interval = (pts - last) * 1_000_000;
                     let overlap = duration.saturating_sub(interval);
                     if (1..999_000).contains(&overlap) {
-                        // Midpoint of the remaining safe microseconds, allowing
-                        // for rounding when WebKit converts seconds to ticks.
-                        offset = (500 + overlap / 2_000) as u16;
+                        timing.offset_us = (500 + overlap / 2_000) as u16;
                     }
                 }
+            }
+            if end.is_some_and(|ms| pts >= u64::from(ms)) {
+                // Only record locations returned by the checked block parser.
+                // Validate the entire timeline before mutating a single byte.
+                if let Some(shift) = block
+                    .offset
+                    .checked_add(GAP_MS)
+                    .filter(|_| pts + GAP_MS as u64 <= track.max_ticks)
+                {
+                    timing
+                        .edits
+                        .push((block.time.as_ptr().addr() - data.as_ptr().addr(), shift));
+                } else {
+                    can_delay = false;
+                }
+            } else {
+                can_delay = true;
             }
             previous = Some(pts);
         }
     }
-    Ok(offset)
+    if !can_delay {
+        timing.edits.clear();
+    }
+    Ok(timing)
 }
 
-// AFVT v1 is an opt-in trailer on an already authorized single video track.
-// Keep the original bytes in place. Audio, other engines and uncut videos
-// receive exactly the same raw media as before.
-pub(super) fn playback(mut data: Vec<u8>, start: Option<u32>) -> Vec<u8> {
-    if let Some(start) = start {
-        let offset = preroll_offset(&data, start).unwrap_or_default();
+// AFVT v1 remains opt-in for nonzero start requests. All changes are to
+// the authorized in-memory packet, never to an installed or exported file.
+pub(super) fn playback(mut data: Vec<u8>, start: Option<u32>, end: Option<u32>) -> Vec<u8> {
+    if start.is_none() && end.is_none() {
+        return data;
+    }
+    let timing = timing(&data, start.unwrap_or(0), end).unwrap_or_default();
+    for (pos, offset) in timing.edits {
+        data[pos..pos + 2].copy_from_slice(&offset.to_be_bytes());
+    }
+    if start.is_some() {
         data.reserve_exact(8);
         data.extend_from_slice(b"AFVT");
         data.extend_from_slice(&1u16.to_le_bytes());
-        data.extend_from_slice(&offset.to_le_bytes());
+        data.extend_from_slice(&timing.offset_us.to_le_bytes());
     }
     data
 }
@@ -400,7 +446,11 @@ fn clusters<'a>(media: &Container<'a>, number: u64) -> Result<Vec<Cluster<'a>>> 
             let offset = timecode(block, bytes)?;
             // Explicit duration, lacing or invisible frames need their own timeline.
             default_timing &= duration == 0 && block[bytes + 2] & 0x0e == 0;
-            blocks.push((offset, entry.raw));
+            blocks.push(Block {
+                offset,
+                raw: entry.raw,
+                time: &block[bytes..bytes + 2],
+            });
         }
         out.push(Cluster {
             timestamp,
@@ -454,14 +504,14 @@ pub(super) fn join(video: &[u8], audio: &[u8]) -> Result<Vec<u8>> {
             .stamp
             .to_owned();
         let mut audio_blocks = sample.into_iter().flat_map(|c| c.blocks).peekable();
-        for (offset, block) in frame.into_iter().flat_map(|c| c.blocks) {
-            while let Some((_, raw)) = audio_blocks.next_if(|(at, _)| *at < offset) {
-                data.extend_from_slice(raw);
+        for block in frame.into_iter().flat_map(|c| c.blocks) {
+            while let Some(audio) = audio_blocks.next_if(|a| a.offset < block.offset) {
+                data.extend_from_slice(audio.raw);
             }
-            data.extend_from_slice(block);
+            data.extend_from_slice(block.raw);
         }
-        for (_, raw) in audio_blocks {
-            data.extend_from_slice(raw);
+        for audio in audio_blocks {
+            data.extend_from_slice(audio.raw);
         }
         group(&mut segment, CLUSTER, &data);
         if (picture.header.len() + 8 + segment.len()) as u64 > MAX_MEDIA {

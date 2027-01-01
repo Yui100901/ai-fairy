@@ -218,17 +218,22 @@ fn solo_offline_receiver_reads_only_reviewed_frames_lines_and_clips_without_sour
         .find_map(|a| {
             let asset = a["assetId"].as_u64().unwrap() as u16;
             content
-                .media(&id, asset, false, None)
+                .media(&id, asset, false, None, None)
                 .ok()
                 .map(|data| (asset, data))
         })
         .unwrap();
-    let framed = content.media(&id, asset, false, Some(500)).unwrap();
+    let framed = content.media(&id, asset, false, Some(500), None).unwrap();
     assert_eq!(
         framed.split_at(video.len()),
         (video.as_slice(), &b"AFVT\x01\0\0\0"[..])
     );
-    assert!(content.media(&id, asset, true, None).is_err());
+    assert_eq!(
+        content.media(&id, asset, false, None, Some(900)).unwrap(),
+        video
+    );
+    assert!(content.media(&id, asset, true, None, None).is_err());
+    assert!(content.media(&id, asset, true, None, Some(900)).is_err());
     drop(content);
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
 }

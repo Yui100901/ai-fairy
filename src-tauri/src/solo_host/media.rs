@@ -122,12 +122,13 @@ pub async fn read_pack_media(
     asset_id: u16,
     audio: bool,
     cut_start_ms: Option<u32>,
+    cut_end_ms: Option<u32>,
 ) -> Read<Response> {
     owner(&window)?.require(Role::Pet)?;
     let permit = ai_fairy::recipient::asset_slot().await?;
     read(window, audio, move |c| {
         let _permit = permit;
-        c.media(&pack_id, asset_id, audio, cut_start_ms)
+        c.media(&pack_id, asset_id, audio, cut_start_ms, cut_end_ms)
             .map(Response::new)
     })
     .await

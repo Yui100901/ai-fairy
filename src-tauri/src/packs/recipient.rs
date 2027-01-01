@@ -256,10 +256,11 @@ impl Content {
         asset: u16,
         audio: bool,
         cut_start_ms: Option<u32>,
+        cut_end_ms: Option<u32>,
     ) -> Result<Vec<u8>, String> {
         let pack = self.pack(id)?;
         pack.bound_asset(id, false, None, || {
-            pack.media_packet(id, asset, audio, false, cut_start_ms)
+            pack.media_packet(id, asset, audio, false, cut_start_ms, cut_end_ms)
         })
     }
     pub fn model(&self, id: &str, asset: u16, revision: Option<&str>) -> Result<Vec<u8>, String> {

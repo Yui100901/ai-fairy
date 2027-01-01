@@ -361,12 +361,13 @@ impl Packs {
         audio: bool,
         main: bool,
         cut_start_ms: Option<u32>,
+        cut_end_ms: Option<u32>,
     ) -> Result<Vec<u8>, String> {
-        if audio && cut_start_ms.is_some() {
+        if audio && (cut_start_ms.is_some() || cut_end_ms.is_some()) {
             return Err(BROKEN.into());
         }
         let data = self.media(id, asset_id, audio, main)?;
-        Ok(super::webm::playback(data, cut_start_ms))
+        Ok(super::webm::playback(data, cut_start_ms, cut_end_ms))
     }
 
     pub(super) fn media(

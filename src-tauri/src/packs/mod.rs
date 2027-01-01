@@ -495,9 +495,10 @@ pub async fn read_pack_media(
     asset_id: u16,
     audio: bool,
     cut_start_ms: Option<u32>,
+    cut_end_ms: Option<u32>,
 ) -> Result<tauri::ipc::Response, String> {
     asset_response(window, pack_id, None, move |packs, id, main| {
-        packs.media_packet(id, asset_id, audio, main, cut_start_ms)
+        packs.media_packet(id, asset_id, audio, main, cut_start_ms, cut_end_ms)
     })
     .await
 }
