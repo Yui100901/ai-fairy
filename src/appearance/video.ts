@@ -148,6 +148,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   let tailPosition = -1
   let tailSince = 0
   let recoveringTail = false
+  let restarting = false
   let stall: { timer: number; position: number; frames: number } | undefined
 
   function cancelPending() {
@@ -261,8 +262,35 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     return true
   }
 
+  // Seeking synchronously from a GTK media callback can block WebKit's
+  // main thread. Leave the callback first and wait for seeked before
+  // resuming the frame clock. Reuse the startup watchdog through replay.
+  function restartGtk() {
+    restarting = true
+    cancelPending()
+    const resume = () => {
+      if (disposed) return
+      window.clearTimeout(watchdog)
+      restarting = false
+      tick()
+    }
+    const failed = () => fail('视频循环定位失败。')
+    watchdog = window.setTimeout(() => {
+      if (disposed) return
+      watchdog = window.setTimeout(failed, 5000)
+      video.onseeked = () => {
+        if (disposed) return
+        video.onseeked = null
+        if (video.paused) void video.play().then(resume, failed)
+        else resume()
+      }
+      try { video.currentTime = seekTime } catch { failed() }
+    }, 0)
+  }
+
   function boundary() {
     if (disposed || nativeLoop) return false
+    if (restarting) return true
     if (!video.ended && video.currentTime * 1000 < endMs && !stalledTail()) return false
     if (cut && cut.mode !== 'loop') {
       // Keep the last alpha-validated canvas. Never draw the next cut.
@@ -271,6 +299,10 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       return true
     }
     if (!video.seeking) {
+      if (webKitGtk) {
+        restartGtk()
+        return true
+      }
       try { video.currentTime = seekTime } catch { fail('视频循环定位失败。'); return true }
       if (video.paused) void video.play().catch(() => fail('系统未允许视频播放。'))
     }
