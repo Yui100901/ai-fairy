@@ -14,6 +14,10 @@ use std::{fs, io::Write, path::Path, sync::atomic::Ordering};
 
 mod solo;
 
+use super::{part_review::Approval, Profiles};
+type Review<'a> = (&'a Approval, &'a PartSource, &'a Profiles);
+use crate::core::studio::{PartSource, STALE_EXPORT};
+
 const WRITE: &str = "无法导出角色包，请检查目标目录权限和可用空间。";
 const LARGE: &str = "导出的精灵图超出原生包尺寸或容量限制，请使用原始素材制作角色包。";
 
@@ -296,6 +300,7 @@ impl Packs {
         self.export_with_design(id, destination, library_id, modules, None)
     }
 
+    #[cfg(test)]
     pub(super) fn export_with_design(
         &self,
         id: &str,
@@ -303,6 +308,18 @@ impl Packs {
         library_id: Option<&str>,
         modules: Option<PublicModules>,
         design: Option<&super::interactions::Design>,
+    ) -> Result<String, String> {
+        self.export_checked(id, destination, library_id, modules, design, None)
+    }
+
+    pub(super) fn export_checked(
+        &self,
+        id: &str,
+        destination: &Path,
+        library_id: Option<&str>,
+        modules: Option<PublicModules>,
+        design: Option<&super::interactions::Design>,
+        review: Option<Review<'_>>,
     ) -> Result<String, String> {
         // Never hold a lock while the user is choosing a directory. Pin the
         // installed files against removal or rename only during conversion.
@@ -316,7 +333,7 @@ impl Packs {
             d.apply(&mut info)?;
         }
         let dir = child(&self.dir, id)?;
-        self.publish(destination, &info.display_name, |root| {
+        self.publish_checked(destination, &info.display_name, review, |root| {
             let mut writer = Writer {
                 root,
                 used: 0,
@@ -339,6 +356,26 @@ impl Packs {
             } else {
                 None
             };
+            if let Some((approval, source, _)) = review {
+                let target = library.as_ref().map(|(id, _)| *id);
+                let expected = source
+                    .target
+                    .as_deref()
+                    .filter(|key| *key != id || info.lines.is_some());
+                if target != expected
+                    || modules.behavior != source.behavior
+                    || design != Some(&source.design)
+                {
+                    return Err(STALE_EXPORT.into());
+                }
+                let result = self.part_review(
+                    &approval.input,
+                    source,
+                    &info,
+                    library.as_ref().map(|(_, b)| b),
+                )?;
+                approval.check(&result)?;
+            }
             if let Some(persona) = &modules.persona {
                 persona.validate()?;
             }
@@ -386,6 +423,16 @@ impl Packs {
         label: &str,
         write: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<String, String> {
+        self.publish_checked(destination, label, None, write)
+    }
+
+    fn publish_checked(
+        &self,
+        destination: &Path,
+        label: &str,
+        review: Option<Review<'_>>,
+        write: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<String, String> {
         self.check_destination(destination)?;
         if self.exiting.load(Ordering::Acquire) {
             return Err(EXPIRED.into());
@@ -421,7 +468,19 @@ impl Packs {
         if target.try_exists().map_err(|_| WRITE)? {
             return Err(WRITE.into());
         }
-        fs::rename(folder.path(), target).map_err(|_| WRITE)?;
-        Ok(name)
+        let commit = || {
+            fs::rename(folder.path(), target).map_err(|_| WRITE)?;
+            Ok(name)
+        };
+        if let Some((approval, source, profiles)) = review {
+            profiles.with_part_export_source(&approval.input, |current| {
+                if &current != source {
+                    return Err(STALE_EXPORT.into());
+                }
+                commit()
+            })
+        } else {
+            commit()
+        }
     }
 }

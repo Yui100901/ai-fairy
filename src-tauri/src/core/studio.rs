@@ -610,6 +610,51 @@ impl Profiles {
         }))
     }
 
+    // Snapshot only the committed overlay and dialogue selections. Library
+    // reads and conversion happen after releasing the profile lock.
+    pub(crate) fn part_export_source(&self, input: &PartExportInput) -> Result<PartSource, String> {
+        self.with_part_export_source(input, Ok)
+    }
+
+    // The final guard spans just the version check and same-directory
+    // rename. Never hold this lock across a picker or media conversion.
+    pub(crate) fn with_part_export_source<T>(
+        &self,
+        input: &PartExportInput,
+        finish: impl FnOnce(PartSource) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let store = self.store()?;
+        let saved = &store.snapshot;
+        let studio = &saved.config.studio;
+        let pet = saved.config.require(input.pet_id)?;
+        let work = studio
+            .works
+            .iter()
+            .find(|w| w.id == input.work_id)
+            .ok_or(STALE_EXPORT)?;
+        let pack = work.pack_id.as_deref().ok_or(STALE_EXPORT)?;
+        if saved.status != Status::Ready
+            || !pet.enabled
+            || pet.pack_id.as_deref() != Some(pack)
+            || studio.revision != input.studio_revision
+            || pet.revision != input.revision
+        {
+            return Err(STALE_EXPORT.into());
+        }
+        let selected = |d: &Dialogue| {
+            d.selection(studio, pack)
+                .or(Some(pack))
+                .filter(|id| *id != "none")
+                .map(str::to_owned)
+        };
+        finish(PartSource {
+            design: pet.part_designs.get(pack).ok_or(STALE_EXPORT)?.clone(),
+            original: selected(&pet.dialogue),
+            target: selected(&work.dialogue),
+            behavior: work.behavior.clone(),
+        })
+    }
+
     pub(crate) fn current_design(
         &self,
         id: PetId,
@@ -695,3 +740,22 @@ pub(crate) mod snapshot;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) const STALE_EXPORT: &str = "精灵、作品或台词已变化，请取消合并后重新核对。";
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PartExportInput {
+    pub pet_id: PetId,
+    pub revision: u64,
+    pub work_id: String,
+    pub studio_revision: u64,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct PartSource {
+    pub design: PartDesign,
+    pub original: Option<String>,
+    pub target: Option<String>,
+    pub behavior: Option<crate::packs::Behavior>,
+}

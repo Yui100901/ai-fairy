@@ -97,6 +97,7 @@ async function mount(saved?: Work, initialBooks: Library[] = [], model?: ModelIn
     exportAudio: vi.fn(async () => true),
     discardAudio: vi.fn(async () => {}),
     generate: vi.fn<StudioApi['generate']>(async () => 'generated'),
+    reviewParts: vi.fn<NonNullable<StudioApi['reviewParts']>>(),
     exportPack: vi.fn(async () => 'pack'),
     exportBook: vi.fn(async () => 'book'),
   } satisfies StudioApi
@@ -560,6 +561,11 @@ it('only merges saved part bindings on explicit opt-in for the exact wearer and 
   ] } }
   Object.assign(first!, { packId: pack, partDesigns: { [pack]: design } })
   Object.assign(second!, { packId: 'other', partDesigns: { [pack]: design } })
+  api.reviewParts.mockResolvedValue({ fingerprint: 'a'.repeat(64), changed: false, targetId: pack,
+    target: '森林', interactions: design.interactions, hotspots: [],
+    references: { 'tap-body': { before: null, text: null, changed: false } } })
+  const input = { petId: first!.id, revision: first!.revision, studioRevision: 0, workId: work.id }
+  const approval = { input, fingerprint: 'a'.repeat(64), confirmed: false }
   refresh()
   click('应用与导出')
   set('目标精灵', second!.id)
@@ -570,20 +576,111 @@ it('only merges saved part bindings on explicit opt-in for the exact wearer and 
   expect(screen.queryByText(/额外附带本只台词库/)).toBeNull()
   await submit('导出作品形象包')
   expect(api.exportPack).toHaveBeenLastCalledWith(pack, pack, {})
-  fireEvent.click(field('合并当前精灵的部位互动'))
+  await submit('合并当前精灵的部位互动')
   expect(screen.getByText(/分享清单.*本只部位互动/)).toBeTruthy()
   expect(screen.getByText(/1 条规则引用了作品台词库中没有的台词/)).toBeTruthy()
   await submit('导出作品形象包')
-  expect(api.exportPack).toHaveBeenLastCalledWith(pack, pack, {}, design)
+  expect(api.exportPack).toHaveBeenLastCalledWith(pack, pack, {}, approval)
   first!.revision++
   refresh()
   expect(field('合并当前精灵的部位互动').checked).toBe(false)
-  fireEvent.click(field('合并当前精灵的部位互动'))
+  await submit('合并当前精灵的部位互动')
   set('目标精灵', second!.id)
   set('目标精灵', first!.id)
   expect(field('合并当前精灵的部位互动').checked).toBe(false)
-  await studioApi.exportPack(pack, pack, {}, design)
-  expect(invoke).toHaveBeenLastCalledWith('export_pack', { packId: pack, libraryId: pack, modules: {}, schemaVersion: 3, partDesign: design })
+  await studioApi.reviewParts!(input)
+  expect(invoke).toHaveBeenLastCalledWith('review_part_export', { input })
+  await studioApi.exportPack(pack, pack, {}, approval)
+  expect(invoke).toHaveBeenLastCalledWith('export_pack', { packId: pack, libraryId: pack, modules: {}, schemaVersion: 3, partReview: approval })
+})
+
+it('requires explicit consent for actual same-ID text changes and resets it between identical wearers', async () => {
+  const saved = { ...work, partDesign: { packId: pack, interactions: { rules: [
+    { id: 'ear', partId: 'head', gesture: 'tap' as const, line: '旧作品快照' },
+  ] } } }
+  const { api, state, refresh } = await mount(saved, [original])
+  const [first, second] = state().pets
+  const design = { packId: pack, interactions: { rules: [
+    { id: 'ear', partId: 'star', gesture: 'tap' as const, lineId: 'ear-clip', stage: 'head' as const,
+      whenEmotion: 'joy' as const, action: 'core:happy', emotion: 'curiosity' as const },
+    { id: 'disabled', partId: 'star', gesture: 'double' as const, disabled: true },
+    { id: 'other', partId: 'head', gesture: 'hold' as const, lineId: 'off' },
+  ], parts: [{ id: 'star', name: '星形左耳', base: 'head' as const }], zones: { 'red-ear': 'star' } } }
+  for (const pet of [first!, second!]) Object.assign(pet, {
+    packId: pack, dialogue: { ...defaultDialogue(), libraryId: 'lib-private' }, partDesigns: { [pack]: design },
+  })
+  api.reviewParts.mockResolvedValue({
+    fingerprint: 'b'.repeat(64), interactions: design.interactions, changed: true,
+    original: '本只私库', originalId: 'lib-private', target: '随包邮局', targetId: pack,
+    hotspots: [{ id: 'red-ear', action: 'core:idle', shape: 'rect', priority: 1, x: 0, y: 0,
+      width: 0.5, height: 0.5, base: 'head', accepts: ['touch'] }],
+    references: {
+      ear: { before: '耳朵上有花', text: '邮包送达', changed: true, scene: 'head' },
+      other: { before: null, text: '晚安', changed: false, scene: 'idle', problem: '台词场景不支持部位互动' },
+    },
+  })
+  refresh()
+  click('应用与导出')
+  set('目标精灵', first!.id)
+  const toggle = () => submit('合并当前精灵的部位互动')
+  const confirm = '我已核对并同意使用随包库的替换正文'
+  await toggle()
+  expect(screen.getByText(/实际随包库.*随包邮局/)).toBeTruthy()
+  expect(screen.getByText(/耳朵上有花.*邮包送达/)).toBeTruthy()
+  expect(screen.getByText(/red-ear → 星形左耳/)).toBeTruthy()
+  expect(screen.getByText(/星形左耳 · 单击/)).toBeTruthy()
+  expect(screen.getByText(/当前情绪为喜悦/)).toBeTruthy()
+  expect(screen.getByText(/动作 core:happy/)).toBeTruthy()
+  expect(screen.getByText(/显式禁用/)).toBeTruthy()
+  expect(screen.getByText(/本只库未找到.*off/)).toBeTruthy()
+  expect(screen.getByText(/引用失效.*场景/)).toBeTruthy()
+  expect(screen.queryByText(/旧作品快照/)).toBeNull()
+  await submit('导出作品形象包')
+  await submit('取消合并')
+  expect(api.exportPack).not.toHaveBeenCalled()
+  await toggle()
+  click(confirm)
+  set('目标精灵', second!.id)
+  expect(field('合并当前精灵的部位互动').checked).toBe(false)
+  await toggle()
+  expect(field(confirm).checked).toBe(false)
+  click(confirm)
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenCalledTimes(1)
+  expect(api.exportPack).toHaveBeenCalledWith(pack, pack, {}, {
+    input: { petId: second!.id, revision: second!.revision, studioRevision: 0, workId: work.id },
+    confirmed: true, fingerprint: 'b'.repeat(64),
+  })
+  expect(field(confirm).checked).toBe(false)
+  state().studio!.revision++
+  refresh()
+  expect(field('合并当前精灵的部位互动').checked).toBe(false)
+})
+
+it('keeps a zones-only design reviewable with no book and discards a late review after cancellation', async () => {
+  const { api, state, refresh } = await mount(work)
+  const first = state().pets[0]!
+  Object.assign(first, { packId: pack, partDesigns: { [pack]: { packId: pack, interactions: {} } } })
+  refresh()
+  click('应用与导出')
+  set('目标精灵', first.id)
+  const result = { fingerprint: 'a'.repeat(64), interactions: {}, changed: false, references: {},
+    hotspots: [{ id: 'red-ear', action: 'core:idle', shape: 'rect' as const, priority: 1, x: 0, y: 0,
+      width: 0.5, height: 0.5, base: 'head' as const, accepts: ['touch' as const] }] }
+  let done!: (value: typeof result) => void
+  api.reviewParts.mockImplementationOnce(() => new Promise(resolve => { done = resolve })).mockResolvedValue(result)
+  const toggle = () => submit('合并当前精灵的部位互动')
+  await toggle()
+  await submit('导出作品形象包')
+  expect(api.exportPack).not.toHaveBeenCalled()
+  await toggle()
+  await act(async () => done(result))
+  expect(screen.queryByText(/red-ear →/)).toBeNull()
+  await toggle()
+  expect(screen.getByText(/实际随包库 · 无台词库/)).toBeTruthy()
+  expect(screen.getByText(/red-ear → 头部/)).toBeTruthy()
+  await submit('导出作品形象包')
+  expect(api.exportPack).toHaveBeenCalledWith(pack, 'none', {}, expect.objectContaining({ confirmed: false }))
 })
 
 it('cancels a stale confirmation and pending synthesis, discards late audio and keeps errors recoverable', async () => {

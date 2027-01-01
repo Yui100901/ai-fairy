@@ -17,6 +17,7 @@ mod layers;
 pub mod lines;
 mod model;
 mod normalize;
+pub(crate) mod part_review;
 mod playback;
 mod public;
 mod receipt;
@@ -294,19 +295,13 @@ pub async fn export_pack(
     library_id: Option<String>,
     modules: Option<PublicModules>,
     schema_version: Option<u8>,
-    part_design: Option<interactions::Design>,
+    part_review: Option<part_review::Approval>,
 ) -> Result<Option<String>, String> {
     main_only(window.label())?;
     window
         .state::<Packs>()
         .installed(&pack_id)?
         .ensure_version(schema_version)?;
-    if let Some(local) = &part_design {
-        if local.pack_id != pack_id {
-            return Err("部位互动属于另一套形象".into());
-        }
-        window.state::<Packs>().check_design(local)?;
-    }
     tauri::async_runtime::spawn_blocking(move || {
         let Some(folder) = window
             .dialog()
@@ -318,15 +313,24 @@ pub async fn export_pack(
             return Ok(None);
         };
         let path = folder.into_path().map_err(|_| "仅支持本地目录")?;
-        let library_id = library_id.or_else(|| window.state::<Profiles>().default_book(&pack_id));
+        let profiles = window.state::<Profiles>();
+        let library_id = library_id.or_else(|| profiles.default_book(&pack_id));
+        let source = part_review
+            .as_ref()
+            .map(|r| r.source(&profiles))
+            .transpose()?;
         window
             .state::<Packs>()
-            .export_with_design(
+            .export_checked(
                 &pack_id,
                 &path,
                 library_id.as_deref(),
                 modules,
-                part_design.as_ref(),
+                source.as_ref().map(|s| &s.design),
+                part_review
+                    .as_ref()
+                    .zip(source.as_ref())
+                    .map(|(r, s)| (r, s, &*profiles)),
             )
             .map(Some)
     })
