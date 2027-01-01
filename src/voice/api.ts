@@ -3,6 +3,10 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { ChatRequest } from '../panels/chat/api'
 import worklet from './capture.js?url&no-inline'
 
+declare global {
+  interface Window { readonly __AI_FAIRY_VOICE_CONFIRM_HOLD__?: boolean }
+}
+
 export const limitSeconds = 60
 const rate = 16_000
 type Interrupt = 'capture' | 'lost' | 'denied' | 'limit' | 'cancelled'
@@ -13,8 +17,11 @@ export type Uncertainty = 'lowConfidence' | 'homophone'
 export type Transcript = string | { text: string; uncertain?: Uncertainty }
 
 export interface VoiceApi {
+  // Only Linux keeps the first gesture for the native permission dialog.
+  confirmHold?: boolean
   // Abort also releases an outstanding reservation or a late permission grant.
-  start(request: ChatRequest, signal: AbortSignal, interrupt: (why: Interrupt) => void):
+  start(request: ChatRequest, signal: AbortSignal, interrupt: (why: Interrupt) => void,
+    waitForHold?: () => Promise<void>):
     Promise<{ finish: () => Promise<Transcript> }>
 }
 
@@ -40,11 +47,13 @@ async function openMicrophone() {
 }
 
 export const voiceApi: VoiceApi | undefined = isTauri() ? {
-  async start(request, signal, interrupt) {
+  confirmHold: window.__AI_FAIRY_VOICE_CONFIRM_HOLD__ === true,
+  async start(request, signal, interrupt, waitForHold) {
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) {
       throw 'unsupported'
     }
     let reserved = false
+    let pending = false
     let finished = false
     let unsubscribe: UnlistenFn | undefined
     let stream: MediaStream | undefined
@@ -113,7 +122,7 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       samples?.fill(0)
       samples = undefined
       signal.removeEventListener('abort', dispose)
-      if (reserved) {
+      if (reserved || (pending && signal.aborted)) {
         reserved = false
         void invoke('cancel_voice', { request }).catch(() => {})
       }
@@ -189,9 +198,19 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
         if (payload === request.requestId && !signal.aborted) interrupt('cancelled')
       })
       check()
-      await invoke('begin_voice', { request })
+      const begin = (afterConsent: boolean) => invoke<boolean>('begin_voice', { request, afterConsent })
+      pending = true
+      const approved = await begin(false)
+      pending = false
       reserved = true
       check()
+      if (approved) {
+        if (!waitForHold) throw 'cancelled'
+        await waitForHold()
+        check()
+        if (await begin(true)) throw 'stale'
+        check()
+      }
       stream = await openMicrophone()
       check()
       const track = stream.getAudioTracks()[0]!

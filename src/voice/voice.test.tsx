@@ -416,3 +416,71 @@ it('keeps a draft when the sample cap arrives between release and the final ackn
   expect(api.send).not.toHaveBeenCalled()
   expect(draft().value).toBe('最后一块')
 })
+
+it('requires a fresh hold on the approved conversation after the native dialog', async () => {
+  const { start, finish, props, rerender } = mount()
+  const opened = vi.fn()
+  start.mockImplementation(async (_request, _signal, _interrupt, waitForHold) => {
+    await waitForHold!()
+    opened()
+    return { finish }
+  })
+  rerender(<ChatPanel {...props} voice={{ start, confirmHold: true }} />)
+  await down()
+  await up()
+  expect(screen.getByRole('status', { name: /请在 30 秒内再次按住说话/ })).toBeTruthy()
+  expect(opened).not.toHaveBeenCalled()
+  await down()
+  expect(opened).toHaveBeenCalledOnce()
+  await up()
+  expect(finish).toHaveBeenCalledOnce()
+  expect(draft().value).toBe('转写结果')
+  await down()
+  await up()
+  expect(opened).toHaveBeenCalledOnce()
+  click(/星星/)
+  expect(start.mock.calls[1]![1].aborted).toBe(true)
+  await down()
+  await up()
+  expect(opened).toHaveBeenCalledOnce()
+})
+
+it('expires or cancels unused microphone consent without delivering audio', async () => {
+  vi.useFakeTimers()
+  const { start, finish, props, rerender } = mount()
+  start.mockImplementation(async (_request, _signal, _interrupt, waitForHold) => {
+    await waitForHold!()
+    return { finish }
+  })
+  rerender(<ChatPanel {...props} voice={{ start, confirmHold: true }} />)
+  await down()
+  await up()
+  await act(async () => { vi.advanceTimersByTime(30_001) })
+  expect(start.mock.calls[0]![1].aborted).toBe(true)
+  expect(screen.getByText(/超时/)).toBeTruthy()
+  await down()
+  await up()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(start.mock.calls[1]![1].aborted).toBe(true)
+  expect(finish).not.toHaveBeenCalled()
+})
+
+it('keeps focus loss exclusive to the native prompt and cancels on a later blur', async () => {
+  const { start, finish, props, rerender } = mount()
+  let approve!: () => void
+  start.mockImplementation(async (_request, _signal, _interrupt, waitForHold) => {
+    await new Promise<void>(resolve => { approve = resolve })
+    await waitForHold!()
+    return { finish }
+  })
+  rerender(<ChatPanel {...props} voice={{ start, confirmHold: true }} />)
+  await down()
+  fireEvent.blur(window)
+  await up()
+  const signal = start.mock.calls[0]![1]
+  expect(signal.aborted).toBe(false)
+  await act(async () => approve())
+  fireEvent.blur(window)
+  expect(signal.aborted).toBe(true)
+  expect(finish).not.toHaveBeenCalled()
+})

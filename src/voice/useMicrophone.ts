@@ -5,6 +5,7 @@ import { limitSeconds, type Transcript, type Uncertainty, type VoiceApi } from '
 
 const errors = {
   capture: '录音数据不完整，已停止录音，请重试。',
+  declined: '本次麦克风使用已拒绝。再次按下可以重新选择。',
   denied: '麦克风权限被拒绝，请检查系统设置。',
   lost: '麦克风不可用或已断开。',
   empty: '没有听清，请再试一次。',
@@ -25,7 +26,7 @@ export interface Destination {
   deliver: (text: string, automatic: boolean, uncertain?: Uncertainty) => boolean
 }
 type Hold = number | ' ' | 'Enter'
-type Phase = 'requesting' | 'listening' | 'transcribing'
+type Phase = 'confirming' | 'ready' | 'requesting' | 'listening' | 'transcribing'
 interface Task extends Destination {
   phase: Phase
   hold: Hold
@@ -35,6 +36,7 @@ interface Task extends Destination {
   start: number
   wallStart: number
   timer: number
+  resume?: () => void
   finish?: () => Promise<Transcript>
   allowPlayback?: () => void
 }
@@ -48,7 +50,7 @@ function expiredSince(task: Task, limit: number) {
 
 export function useMicrophone(
   api: VoiceApi | undefined, open: boolean, stopPlayback: () => void | (() => void),
-  onRecording?: (id?: PetId) => void,
+  onRecording?: (id?: PetId) => void, selected?: PetId,
 ) {
   const current = useRef<Task | undefined>(undefined)
   const [view, update] = useState<{ phase: Phase; label: string; start: number; address?: boolean }>()
@@ -67,12 +69,17 @@ export function useMicrophone(
     notify(errors[key])
   }, [])
 
+  useLayoutEffect(() => {
+    const task = current.current
+    if (task && api?.confirmHold && !task.finish && task.request.petId !== selected) cancel()
+  }, [api, selected, cancel])
+
   const cancelAddress = useCallback(() => {
     if (current.current?.address) cancel()
   }, [cancel])
 
   const release = useCallback(async (task: Task, expired = false) => {
-    if (current.current !== task || task.phase === 'transcribing') return
+    if (current.current !== task || task.phase === 'transcribing' || task.phase === 'confirming' || task.phase === 'ready') return
     if (!task.finish || document.hidden) return cancel()
     const expiredAtRelease = expired || expiredSince(task, limitSeconds * 1000)
     task.phase = 'transcribing'
@@ -107,9 +114,24 @@ export function useMicrophone(
   }, [cancel])
 
   async function press(hold: Hold, destination: Destination, allowSend: boolean) {
-    if (!api || !open || current.current || document.hidden) return
+    if (!api || !open || document.hidden) return
+    const approved = current.current
+    if (approved) {
+      if (approved.phase !== 'ready' || !approved.resume) return
+      const { requestId: _old, ...previous } = approved.request
+      const { requestId: _fresh, ...next } = destination.request
+      if (approved.address !== destination.address || JSON.stringify(previous) !== JSON.stringify(next)) return cancel()
+      if (expiredSince(approved, 30_000)) return cancel(undefined, 'timeout')
+      approved.hold = hold
+      approved.automatic &&= allowSend && navigator.onLine !== false
+      approved.phase = 'requesting'
+      update({ phase: approved.phase, label: approved.label, start: 0, address: approved.address })
+      approved.resume()
+      approved.resume = undefined
+      return
+    }
     const task: Task = {
-      ...destination, hold, phase: 'requesting', start: performance.now(), wallStart: Date.now(),
+      ...destination, hold, phase: api.confirmHold ? 'confirming' : 'requesting', start: performance.now(), wallStart: Date.now(),
       controller: new AbortController(),
       automatic: allowSend && navigator.onLine !== false,
       timer: window.setTimeout(() => cancel(undefined, 'timeout'), 30_000),
@@ -121,13 +143,26 @@ export function useMicrophone(
     task.allowPlayback = stopPlayback() || undefined
     notify('')
     update({ label: task.label, phase: task.phase, start: 0, address: task.address })
+    function waitForHold() {
+      return new Promise<void>((resolve, reject) => {
+        if (current.current !== task || task.phase !== 'confirming' || document.hidden) return reject('cancelled')
+        task.phase = 'ready'
+        task.wallStart = Date.now()
+        task.start = performance.now()
+        window.clearTimeout(task.timer)
+        task.timer = window.setTimeout(() => cancel(undefined, 'timeout'), 30_000)
+        task.controller.signal.addEventListener('abort', () => reject('cancelled'), { once: true })
+        task.resume = resolve
+        update({ phase: task.phase, label: task.label, start: task.start, address: task.address })
+      })
+    }
     try {
       const recording = await api.start(task.request, task.controller.signal, reason => {
         if (current.current !== task) return
         if (reason !== 'limit') return cancel(undefined, reason)
         task.capped = true
         void release(task, true)
-      })
+      }, waitForHold)
       if (current.current !== task) return
       if (document.hidden) return cancel()
       if (expiredSince(task, 30_000)) return cancel(undefined, 'timeout')
@@ -158,7 +193,7 @@ export function useMicrophone(
     }
     const end = (event: PointerEvent) => {
       const task = current.current
-      if (!task || task.hold !== event.pointerId || task.phase === 'transcribing') return
+      if (!task || task.phase === 'confirming' || task.phase === 'ready' || task.hold !== event.pointerId || task.phase === 'transcribing') return
       if (event.type === 'pointerup') void release(task)
       else cancel()
     }
@@ -172,6 +207,8 @@ export function useMicrophone(
       cancel()
     }
     const leave = () => cancel()
+    // The GTK dialog takes focus. No device may open until another hold.
+    const blur = () => { if (current.current?.phase !== 'confirming') leave() }
     const visibility = () => { if (document.hidden) leave() }
     const offline = () => { if (current.current) current.current.automatic = false }
     window.addEventListener('pointerup', end, true)
@@ -179,7 +216,7 @@ export function useMicrophone(
     window.addEventListener('lostpointercapture', end, true)
     window.addEventListener('keydown', escape, true)
     window.addEventListener('keyup', keyUp, true)
-    window.addEventListener('blur', leave)
+    window.addEventListener('blur', blur)
     window.addEventListener('pagehide', leave)
     window.addEventListener('offline', offline)
     document.addEventListener('freeze', leave)
@@ -191,7 +228,7 @@ export function useMicrophone(
       window.removeEventListener('lostpointercapture', end, true)
       window.removeEventListener('keydown', escape, true)
       window.removeEventListener('keyup', keyUp, true)
-      window.removeEventListener('blur', leave)
+      window.removeEventListener('blur', blur)
       window.removeEventListener('pagehide', leave)
       window.removeEventListener('offline', offline)
       document.removeEventListener('freeze', leave)

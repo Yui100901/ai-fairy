@@ -82,7 +82,7 @@ function Dialog({
   const lost = useRef(false)
   lost.current = missing
   const open = !!active
-  const mic = useMicrophone(voice, open, speech.interrupt, onRecording)
+  const mic = useMicrophone(voice, open, speech.interrupt, onRecording, active?.id)
   const { stopChat } = speech
   const address = useAddressing(pets, mic, open, !!api, addressPrefs?.settings ?? { enabled: false, aliases: {} }, epochs, enabled)
   const review = address.review

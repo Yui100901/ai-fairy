@@ -2,6 +2,8 @@
 //! independently of the app and only loaded inside a disposable worker.
 mod engine;
 mod package;
+#[cfg(target_os = "linux")]
+mod permission;
 mod storage;
 mod visibility;
 pub(crate) use visibility::observe_window;
@@ -61,6 +63,8 @@ struct Recording {
     request: Request,
     reserved: Instant,
     armed: bool,
+    #[cfg(target_os = "linux")]
+    access: permission::Access,
 }
 
 struct Job {
@@ -111,6 +115,8 @@ impl Registry {
             request,
             reserved: Instant::now(),
             armed: false,
+            #[cfg(target_os = "linux")]
+            access: permission::Access::Pending,
         });
         Ok(())
     }
@@ -135,7 +141,13 @@ impl Registry {
         let owner = self
             .recording
             .as_ref()
-            .filter(|r| include_prompt || r.armed)
+            .filter(|r| {
+                #[cfg(target_os = "linux")]
+                if r.approved() {
+                    return true;
+                }
+                include_prompt || r.armed
+            })
             .map(|r| &r.request)
             .or_else(|| {
                 self.job
@@ -287,11 +299,12 @@ pub(crate) async fn remove_voice(window: WebviewWindow, voice: State<'_, Voice>)
 }
 
 #[tauri::command]
-pub(crate) fn begin_voice(
+pub(crate) async fn begin_voice(
     window: WebviewWindow,
     voice: State<'_, Voice>,
-    request: Request,
-) -> Result<()> {
+    request: ai_fairy::session::Request,
+    after_consent: bool,
+) -> Result<bool> {
     main_only(&window)?;
     if package::info().is_none() {
         return Err("unsupported");
@@ -299,12 +312,35 @@ pub(crate) fn begin_voice(
     if !matches_recording(&window, &request.target) {
         return Err("stale");
     }
-    let mut state = voice.lock();
-    state.idle()?;
-    if !storage::active(&voice.root).is_dir() {
-        return Err("notInstalled");
+    #[cfg(target_os = "linux")]
+    {
+        permission::check_window(&window)?;
+        if after_consent {
+            permission::hold(&mut voice.lock(), &request)?;
+            return Ok(false);
+        }
     }
-    state.reserve(request)
+    #[cfg(not(target_os = "linux"))]
+    if after_consent {
+        return Err("stale");
+    }
+    #[cfg(target_os = "linux")]
+    let prompt;
+    {
+        let mut state = voice.lock();
+        state.idle()?;
+        if !storage::active(&voice.root).is_dir() {
+            return Err("notInstalled");
+        }
+        state.reserve(request.clone())?;
+        #[cfg(target_os = "linux")]
+        {
+            prompt = permission::prepare(&mut state, &request)?;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    permission::confirm(&window, &voice, &request, prompt).await?;
+    Ok(cfg!(target_os = "linux"))
 }
 
 #[tauri::command]
@@ -318,8 +354,13 @@ pub(crate) fn arm_voice(
         voice.lock().stop(Some(&request));
         return Err("stale");
     }
+    #[cfg(target_os = "linux")]
+    permission::check_window(&window)?;
     let focused = window.is_focused().unwrap_or(false);
-    voice.lock().arm(&request, focused)
+    let mut state = voice.lock();
+    #[cfg(target_os = "linux")]
+    permission::check_hold(&state, &request)?;
+    state.arm(&request, focused)
 }
 
 #[tauri::command]

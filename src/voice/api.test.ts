@@ -73,7 +73,7 @@ it('checks installation before seeking permission and does not touch a device on
   const { getUserMedia, start } = hardware()
   invoke.mockRejectedValueOnce('notInstalled')
   await expect(start()).rejects.toBe('notInstalled')
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('begin_voice', { request })
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('begin_voice', { request, afterConsent: false })
   expect(getUserMedia).not.toHaveBeenCalled()
 })
 
@@ -153,7 +153,7 @@ it.each([
   await expect(start()).rejects.toBe('lost')
   expect(unlisten).toHaveBeenCalledOnce()
   expect(port.onmessage).toBeNull()
-  expect(invoke.mock.calls).toEqual([['begin_voice', { request }], ['cancel_voice', { request }]])
+  expect(invoke.mock.calls).toEqual([['begin_voice', { request, afterConsent: false }], ['cancel_voice', { request }]])
 })
 
 it('does not reclassify unrelated failures as missing input', async () => {
@@ -365,4 +365,69 @@ it('releases all resources if the worklet port fails', async () => {
   expect(track.stop).toHaveBeenCalledOnce()
   expect(close).toHaveBeenCalledOnce()
   expect(invoke.mock.calls.map(([name]) => name)).toEqual(['begin_voice', 'arm_voice', 'cancel_voice'])
+})
+
+it('waits for explicit one-time consent and a fresh hold before requesting a track', async () => {
+  const { controller, interrupt, getUserMedia, track } = hardware()
+  invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  let resume!: () => void
+  const hold = vi.fn(() => new Promise<void>(resolve => { resume = resolve }))
+  const pending = voiceApi!.start(request, controller.signal, interrupt, hold)
+  await vi.waitFor(() => expect(hold).toHaveBeenCalledOnce())
+  expect(getUserMedia).not.toHaveBeenCalled()
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('begin_voice', { request, afterConsent: false })
+  resume()
+  await pending
+  expect(invoke.mock.calls[1]).toEqual(['begin_voice', { request, afterConsent: true }])
+  expect(getUserMedia).toHaveBeenCalledOnce()
+  controller.abort()
+  expect(track.stop).toHaveBeenCalledOnce()
+})
+
+it('never opens a device when a stale second hold fails the native check', async () => {
+  const { controller, interrupt, getUserMedia } = hardware()
+  invoke.mockResolvedValueOnce(true).mockRejectedValueOnce('stale')
+  await expect(voiceApi!.start(request, controller.signal, interrupt, async () => {})).rejects.toBe('stale')
+  expect(getUserMedia).not.toHaveBeenCalled()
+  expect(invoke).toHaveBeenLastCalledWith('cancel_voice', { request })
+})
+
+it('closes an outstanding native prompt and ignores late approval on cancellation', async () => {
+  const { controller, interrupt, getUserMedia } = hardware()
+  let answer!: (value: boolean) => void
+  invoke.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+  const hold = vi.fn(async () => {})
+  const pending = voiceApi!.start(request, controller.signal, interrupt, hold)
+  await vi.waitFor(() => expect(answer).toBeDefined())
+  controller.abort()
+  expect(invoke).toHaveBeenLastCalledWith('cancel_voice', { request })
+  answer(true)
+  await expect(pending).rejects.toBe('cancelled')
+  expect(hold).not.toHaveBeenCalled()
+  expect(getUserMedia).not.toHaveBeenCalled()
+})
+
+it('keeps a refused dialog distinct from system denial after a fresh hold', async () => {
+  const { controller, interrupt, getUserMedia } = hardware()
+  const hold = vi.fn(async () => {})
+  invoke.mockRejectedValueOnce('declined')
+  await expect(voiceApi!.start(request, controller.signal, interrupt, hold)).rejects.toBe('declined')
+  expect(hold).not.toHaveBeenCalled()
+  expect(getUserMedia).not.toHaveBeenCalled()
+  invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  getUserMedia.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+  await expect(voiceApi!.start(request, controller.signal, interrupt, hold)).rejects.toBe('denied')
+  expect(hold).toHaveBeenCalledOnce()
+  expect(invoke).toHaveBeenLastCalledWith('cancel_voice', { request })
+})
+
+it('uses the host prompt mode even when WebKit reports an unrelated platform', async () => {
+  vi.resetModules()
+  vi.stubGlobal('navigator', { platform: 'MacIntel' })
+  vi.stubGlobal('__AI_FAIRY_VOICE_CONFIRM_HOLD__', true)
+  expect((await import('./api')).voiceApi?.confirmHold).toBe(true)
+  vi.unstubAllGlobals()
+  vi.resetModules()
+  vi.stubGlobal('navigator', { platform: 'Linux x86_64' })
+  expect((await import('./api')).voiceApi?.confirmHold).toBe(false)
 })

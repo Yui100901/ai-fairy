@@ -207,3 +207,25 @@ it('keeps disabled aliases but forgets deleted owners without changing the activ
   expect(result.current.settings.aliases).toEqual({ [second]: '乙' })
   expect(JSON.parse(localStorage.getItem(key)!).aliases).toEqual({ [second]: '乙' })
 })
+
+it('keeps a one-time approval exclusive to the selected voice action', async () => {
+  const { start, finish, rerender, props, api } = mount('小白，确认目标')
+  start.mockImplementation(async (_request, _signal, _interrupt, waitForHold) => {
+    await waitForHold!()
+    return { finish }
+  })
+  rerender(<WithSettings {...props} voice={{ start, confirmHold: true }} />)
+  toggle()
+  await press('按住说话')
+  await release()
+  await press('按住点名')
+  expect(finish).not.toHaveBeenCalled()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await record()
+  expect(screen.getByText(/请在 30 秒内再次按住点名/)).toBeTruthy()
+  expect(finish).not.toHaveBeenCalled()
+  await record()
+  expect(finish).toHaveBeenCalledOnce()
+  expect(input('点名正文').value).toBe('确认目标')
+  expect(api.send).not.toHaveBeenCalled()
+})
