@@ -133,6 +133,21 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked --bin ai-fair
 
 这一组的中位数缩短约 5.9%。同机另有后台编译，绝对耗时可能波动。未链接桌面宿主，也未测量 WebView 或 MSVC 安装版的整包导入耗时。
 
+### 合成角色包预检和安装（#725、#728）
+
+[整包回归](../src-tauri/src/packs/tests/import_bench.rs) 走 Rust 的 `Packs::stage` 和 `finish`，每轮使用新的空白档案。常规测试使用 13 px 帧，重开后检查两个动作的候选顺序、时序、重复帧、透明像素的底色、尾带和填充格。另在预检后等长修改第二张图集，检查来源复验拒绝发布、预览仍可读、取消后临时目录消失。
+
+以下命令在同一检出中固定按行拷贝、图像编码参数及其他编译设置。第一条使用当前发布配置，第二条只在本次构建覆盖 png 的优化级别。在 PowerShell 或 Bash 从仓库根目录运行。
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --release --locked --bin ai-fairy synthetic_pack_import_timing -- --ignored --nocapture --test-threads=1
+cargo test --config 'profile.release.package.png.opt-level="s"' --manifest-path src-tauri/Cargo.toml --release --locked --bin ai-fairy synthetic_pack_import_timing -- --ignored --nocapture --test-threads=1
+```
+
+- 手动计时使用 384 px 帧，v3 清单、形象描述和三张 RGBA 图集。4 × 2 取 7 帧、3 × 3 取 8 帧、单帧 1 张，共 16 帧。检查 3 张首帧和 5 条条带，逐个比对独立按帧序绘制并使用相同编码器生成的 PNG。比较两组的 input 和 output 总字节数与摘要，任何不一致先排查内容差异。摘要按文件顺序逐个加入 8 字节小端长度和文件内容，输入依次为两份 JSON 和 s0 至 s2，输出为每个候选的首帧与各条带。
+- 预热一次后分别输出 20 个原始微秒读数及升序第 10、第 19 和最大值。stage 含读取、来源收据、校验、归一化、缩略图和私有预览。finish 含来源复验、容量检查、复制、清单、发布和预览清理。生成测试包、创建档案、重开比对和删除档案在计时外。需要多批时可交替顺序测量。CI 不设耗时阈值。
+- 此处不含文件选择器、IPC、界面首帧、界面解锁或真实大包。每轮新建档案，系统文件缓存可能已经预热。整机内存与终端体验按下述实机步骤另测。
+
 ### PNG 编译优化与图集复制的构建体积（#728、#725）
 
 标准安装包分四组。#730 只将 `png` 依赖的发布优化级别由 `"s"` 改为 `3`，其余依赖沿用原配置。#731 改用按行复制并复用单帧编码。下表链接到实际构建，版本均为 0.3.0-dev.0，Rust 1.101.0，Windows Server 2022 x64 MSVC 与 Ubuntu 24.04 amd64。单位均为字节。

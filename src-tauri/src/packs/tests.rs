@@ -870,6 +870,7 @@ fn namesakes_have_independent_usage_times_and_frame_reads_do_not_touch_them() {
 mod compatibility;
 mod exchange;
 mod export;
+mod import_bench;
 
 impl Packs {
     pub(crate) fn remove_fixture(&self, profiles: &Profiles, id: &str) {
