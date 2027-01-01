@@ -4,7 +4,7 @@ import type { PartGesture } from '../appearance/partBindings'
 import type { SpatialZone } from '../appearance/spatial'
 import type { InteractionMap } from '../profiles/model'
 import { normalizeLegacyActionId } from '../appearance/actionProtocol'
-import { belowShoulder, peekMask } from './peekGeometry'
+import { belowShoulder, onOpeningGrip, peekMask } from './peekGeometry'
 import { getFrame, hitThreshold, pointAlpha } from '../appearance/frame'
 
 export type Zone = Region['id']
@@ -101,7 +101,8 @@ export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: 
     const match = matches.find(r => r.id === 'head') ?? matches[0]
     // In peek mode the exposed shoulder and hand are also grips, even
     // when the author only supplied a head hotspot.
-    return match ? point(match.id, match.width) : peek ? point('body') : null
+    if (match) return point(match.id, match.width)
+    return peek || onOpeningGrip(canvas, frame, u, v) ? point('body') : null
   } catch {
     return null
   }

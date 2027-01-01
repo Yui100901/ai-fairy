@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { applyPeek, peekGeometry, peekMask, visibleHand } from './peekGeometry'
+import { applyPeek, setOpeningGrip, peekGeometry, peekMask, visibleHand } from './peekGeometry'
 import { getFrame, observeFrameGeometry, type RenderFrame } from '../appearance/frame'
 import { interactionFor, interactionId, type InteractionId } from '../appearance/interactions'
 
@@ -40,19 +40,27 @@ export function peekOffset(side: Side, width: number, box: Box, frame?: RenderFr
 // Desktop viewports include margins outside the canvas, preview viewports
 // match the canvas and may be fluid. Both use the same projected crop.
 export function usePeekOffset(root: RefObject<HTMLElement | null>, side: Side | undefined,
-  width?: number, { size, left }: Box = { size: 1, left: 0 }) {
+  width?: number, { size, left }: Box = { size: 1, left: 0 }, opening?: Side) {
   useLayoutEffect(() => {
     const element = root.current
-    if (!element || !side) return
+    const edge = side ?? opening
+    if (!element || !edge) return
     let previous: HTMLCanvasElement | null = null
     const align = () => {
       const canvas = element.querySelector('canvas')
       if (previous && previous !== canvas) applyPeek(previous)
       previous = canvas
-      const layout = peekGeometry(side, canvas && getFrame(canvas))
+      const frame = canvas && getFrame(canvas)
+      // Keep the exact crop until the visible peek is replaced or cleared.
+      if (!side && frame?.interaction?.request !== interactionId('edge-peek', edge)) {
+        if (canvas) applyPeek(canvas)
+        element.style.removeProperty('--peek-offset')
+        return
+      }
+      const layout = peekGeometry(edge, frame)
       if (canvas) applyPeek(canvas, layout)
-      const x = width === undefined ? (side === 'right' ? 100 : -100) * layout.inset + '%' :
-        offset(side, width, { size, left }, layout.inset) + 'px'
+      const x = width === undefined ? (edge === 'right' ? 100 : -100) * layout.inset + '%' :
+        offset(edge, width, { size, left }, layout.inset) + 'px'
       element.style.setProperty('--peek-offset', x)
     }
     align()
@@ -62,7 +70,7 @@ export function usePeekOffset(root: RefObject<HTMLElement | null>, side: Side | 
       element.style.removeProperty('--peek-offset')
       if (previous) applyPeek(previous)
     }
-  }, [root, side, width, size, left])
+  }, [root, side, width, size, left, opening])
 }
 
 function fitShift(delta: number, before: number, after: number) {
@@ -79,6 +87,7 @@ export function useEdgeHand(root: RefObject<HTMLElement | null>, side: Side | un
     if (!element || !side) return
     let held: { canvas: HTMLCanvasElement; catalog?: number; id: string; x: number; y: number } | undefined
     const clear = () => {
+      if (held) setOpeningGrip(held.canvas)
       held = undefined
       element.style.removeProperty('--edge-hand')
     }
@@ -86,9 +95,8 @@ export function useEdgeHand(root: RefObject<HTMLElement | null>, side: Side | un
       const canvas = element.querySelector('canvas')
       if (!canvas || (held && canvas !== held.canvas)) return clear()
       const frame = getFrame(canvas)
-      // A pending handoff may retain pixels briefly. Their hit geometry
-      // remains invalid until the renderer commits the replacement.
-      if (!frame) return
+      // Expiry or invalidation ends the alignment even if a late load succeeds.
+      if (!frame) return clear()
       const cue = frame.interaction
       if (!cue || cue.selected !== cue.request) return clear()
       const catalog = frame.flat?.catalogRevision
@@ -106,6 +114,7 @@ export function useEdgeHand(root: RefObject<HTMLElement | null>, side: Side | un
       if (!hand) return clear()
       // Leave the whole new drawing visible, even when a larger frame
       // cannot reach the old contact without clipping another body part.
+      setOpeningGrip(canvas, frame, hand)
       const b = hand.bounds
       const dx = fitShift(held.x - size * hand.x, left + size * b.x, width - left - size * (b.x + b.width))
       const dy = fitShift(held.y - size * hand.y, size * b.y, size * (1 - b.y - b.height))

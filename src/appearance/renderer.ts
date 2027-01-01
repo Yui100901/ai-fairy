@@ -125,8 +125,12 @@ export interface Registry {
   pack?: Adapter
 }
 
+// Pixel-only waits have no hit geometry. A settled peek may instead
+// finish its presentation at the first paint of the same side opening.
+export type Handoff = 'pixels' | { peek: string }
+
 interface Events {
-  invalidate(holdPixels?: boolean): void
+  invalidate(handoff?: Handoff): void
   ready?(frame: RenderFrame): void
   frame(frame: RenderFrame, force: boolean): void
   notice?(message: string): void
@@ -163,13 +167,13 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
   const lifting = createLiftRenderer(canvas, frame => events.frame(frame, false))
   const lift = () => input?.purpose === 'desktop' && !view?.reduced ? input.lift : undefined
 
-  function stop(keepRound = false, holdPixels = false) {
+  function stop(keepRound = false, handoff?: Handoff) {
     lifting.invalidate(keepRound)
     const previous = active
     active = undefined
     previous?.abort.abort()
     previous?.player?.dispose()
-    events.invalidate(holdPixels)
+    events.invalidate(handoff)
   }
 
   // Ordinary playback notices (including fallback video) can change many
@@ -260,8 +264,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     } catch { fail('无法启动形象。') }
   }
 
-  function refresh(keepRound = false, holdPixels = false) {
-    stop(keepRound, holdPixels)
+  function refresh(keepRound = false, handoff?: Handoff) {
+    stop(keepRound, handoff)
     if (input && visible && !paused && !disposed) {
       events.notice?.('')
       start(input.packId ? 'pack' : 'builtin')
@@ -318,6 +322,10 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         && input.modelSettings === next.modelSettings && input.modelSample === next.modelSample
         && input.candidate === next.candidate && input.plan === next.plan && input.track === next.track
         && view?.size === viewport.size && view.dpr === viewport.dpr && view.reduced === viewport.reduced)
+      const peek = handoff && active?.ready && next.purpose === 'desktop' && !viewport.reduced
+        && input?.sourceId === 'builtin' && next.sourceId === 'builtin' && !input.lift && !next.lift
+        && /^interaction:edge-peek-(left|right)$/.test(input.action ?? '')
+        && next.action === input.action?.replace('edge-peek-', 'edge-show-') ? input.action : undefined
       input = next
       view = viewport
       // Pointer updates cannot change the action, reset a clock or reload a pack.
@@ -336,7 +344,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           history: resourceChanged || next.demoRoll !== undefined ? new Map() : selection.history,
           modelFailure: selection.modelFailure }
       }
-      refresh(!resourceChanged && !modeChanged && !!lift(), handoff)
+      refresh(!resourceChanged && !modeChanged && !!lift(), peek ? { peek } : handoff ? 'pixels' : undefined)
     },
     visible(value: boolean) {
       if (disposed || visible === value) return

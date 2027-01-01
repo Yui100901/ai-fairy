@@ -209,3 +209,77 @@ it.each(['wardrobe', 'preview', 'placeholder', 'anonymous'])('does not hold %s p
   expect(app.erase).toHaveBeenCalledOnce()
   expect(vi.getTimerCount()).toBe(0)
 })
+
+const peek = { action: 'interaction:edge-peek-left', sourceId: 'builtin', ownerRevision: 1 }
+const show = { ...peek, action: 'interaction:edge-show-left', pose: 'happy' as const }
+function peeking() {
+  const app = setup(peek)
+  const original = frame()
+  original.interaction = { request: peek.action, selected: peek.action, media: '精灵图' }
+  const old = app.current()
+  old.publish(() => original)
+  return { ...app, original, old }
+}
+
+it('presents one continuous peek until the same-side first paint without replay or a second clock', () => {
+  const app = peeking()
+  const generation = paintGeneration(app.original)
+  app.change(show)
+  expect(app.old.signal.aborted).toBe(true)
+  expect(app.dispose).toHaveBeenCalledOnce()
+  const stale = vi.fn(() => frame())
+  app.old.publish(stale)
+  app.old.invalidate()
+  vi.advanceTimersByTime(119)
+  expect(stale).not.toHaveBeenCalled()
+  expect(getFrame(app.canvas)).toBe(app.original)
+  expect(paintGeneration(app.original)).toBe(generation)
+  expect(app.paint).toHaveBeenCalledOnce()
+  expect(app.invalidate).not.toHaveBeenCalled()
+  const replacement = frame()
+  app.current().publish(() => replacement)
+  expect(paintGeneration(app.original)).toBeUndefined()
+  expect(getFrame(app.canvas)).toBe(replacement)
+  expect(app.paint).toHaveBeenCalledTimes(2)
+  expect(vi.getTimerCount()).toBe(0)
+  expect(app.erase).not.toHaveBeenCalled()
+})
+
+it.each(['timeout', 'hidden', 'replaced', 'removed', 'failed', 'binding edit', 'invalidate'])(
+  'clears the committed peek on %s while opening', reason => {
+    const app = peeking()
+    app.change(show)
+    const loading = app.current()
+    vi.advanceTimersByTime(119)
+    expect(getFrame(app.canvas)).toBe(app.original)
+    switch (reason) {
+      case 'timeout': vi.advanceTimersByTime(1); break
+      case 'hidden': app.hide(); break
+      case 'replaced': app.change({ ...show, packId: 'other' }); break
+      case 'removed': app.unmount(); break
+      case 'failed': loading.fail('unavailable'); break
+      case 'binding edit': app.change({ ...show, ownerRevision: 2 }); break
+      case 'invalidate': loading.invalidate(); break
+    }
+    expect(getFrame(app.canvas)).toBeNull()
+    expect(paintGeneration(app.original)).toBeUndefined()
+    expect(app.erase).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+    const late = frame()
+    loading.publish(() => late)
+    expect(getFrame(app.canvas)).toBe(reason === 'timeout' || reason === 'invalidate' ? late : null)
+  })
+
+it.each(['opposite', 'substitute', 'poster', 'failure', 'retired', 'another owner', 'group'])(
+  'never extends or revives a %s frame when opening', reason => {
+    const app = peeking()
+    if (reason === 'substitute') app.original.interaction!.selected = 'core:idle'
+    if (reason === 'failure') app.original.interaction!.reason = 'fallback'
+    if (reason === 'poster') app.original.placeholder = true
+    if (reason === 'retired') app.old.invalidate()
+    app.change({ ...show, action: reason === 'opposite' ? 'interaction:edge-show-right' : show.action,
+      instanceId: reason === 'another owner' ? 'antigravity' : idle.instanceId,
+      purpose: reason === 'group' ? 'group' : 'desktop' })
+    expect(getFrame(app.canvas)).toBeNull()
+    expect(paintGeneration(app.original)).toBeUndefined()
+  })

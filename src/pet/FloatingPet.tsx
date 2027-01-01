@@ -236,7 +236,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const edgeSide = mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
     !live && kind === 'idle' && !failed && !error ? dock.peek : undefined
   const edge = useEdgeStage(edgeSide, !!collapsed)
-  usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
+  usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!, edge && edgeSide)
   useEdgeHand(root, edge && edgeSide, width, members[0]!, interaction)
   const wave = !mapped && motionAllowed && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
   const plays = activity.plays
@@ -374,7 +374,10 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
     if (seated && mapped) return { size, pose: 'idle' as const, action: seat, sourceId: 'builtin',
       localPose: onStrip ? 'bar-seat' : undefined }
     if (leavingStrip && canLeave) return { size, pose: 'idle' as const, action: 'idle', localPose: 'bar-leave' }
-    if (edge) return { size, pose: collapsed ? 'idle' as const : 'happy' as const, ...edge, sourceId: 'builtin',
+    if (edge) return { size, ...edge, sourceId: 'builtin',
+      // Proximity changes before the layout effect advances the action.
+      // Avoid restarting the current pose in that intermediate render.
+      pose: edge.action.startsWith('interaction:edge-show-') ? 'happy' as const : 'idle' as const,
       // A binding edit can change the held picture without a profile edit.
       round: inputMap && edge.action.startsWith('interaction:edge-peek-') ? mind?.catalogRevision : edge.round }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }

@@ -2,7 +2,7 @@ import { CoveredPreviews } from './previewVisibility'
 import { useContext, useLayoutEffect, useRef } from 'react'
 import { getFrame, setFrame } from './frame'
 import { painted } from './frameMeter'
-import { createRenderer, type Registry, type VisualInput } from './renderer'
+import { createRenderer, type Handoff, type Registry, type VisualInput } from './renderer'
 
 export interface SurfaceProps extends VisualInput {
   registry: Registry
@@ -34,19 +34,24 @@ export function RenderSurface(props: SurfaceProps) {
       if (expiry !== undefined) window.clearTimeout(expiry)
       expiry = undefined
     }
-    function invalidate(holdPixels = false) {
+    function invalidate(handoff?: Handoff) {
       const frame = getFrame(canvas)
       const waiting = expiry !== undefined
-      // Retire all hit geometry immediately. Only the canvas backing pixels
-      // can survive one short wait. A burst of requests cannot extend it.
-      const keep = holdPixels && (waiting || !!frame && !frame.placeholder)
+      // The surface, not the playback clock, owns the committed canvas.
+      // Only a live exact peek may finish on the next paint. Never restore
+      // an invalidated frame or re-announce the pose as a new paint.
+      const cue = frame?.interaction
+      const opening = typeof handoff === 'object' && !waiting && frame?.flat && !frame.placeholder
+        && cue?.request === handoff.peek && cue.selected === cue.request && !cue.reason
+      const keep = !!handoff && (waiting || !!frame && !frame.placeholder)
       if (keep) {
         if (!waiting) {
           const timer = window.setTimeout(() => {
             if (expiry === timer) invalidate()
-          }, 400)
+          }, opening ? 120 : 400)
           expiry = timer
         }
+        if (opening) return
       } else if (frame || waiting) {
         cancelExpiry()
         canvas.width = canvas.width

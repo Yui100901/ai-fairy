@@ -70,7 +70,7 @@ function surface(side: Side) {
   const view = renderHook((near: boolean) => {
     const collapsed = usePeek(undefined, side, false, false, false, undefined, near)
     const edge = useEdgeStage(side, !!collapsed)
-    usePeekOffset(root, collapsed ? side : undefined, width, { size, left })
+    usePeekOffset(root, collapsed ? side : undefined, width, { size, left }, edge && side)
     useEdgeHand(root, edge && side, width, { size, left }, 'owner/1')
     return edge?.action
   }, { initialProps: false })
@@ -93,9 +93,8 @@ it.each(['left', 'right'] as const)('keeps the marked %s hand in place during ap
   expect(point(20.5)).toBeNull()
   wait(1)
   expect(view.result.current).toBe('interaction:edge-show-' + side)
-  setFrame(canvas, null)
-  expect(row()).toEqual([])
-  expect(point(7.5)).toBeNull()
+  expect(row()).toEqual(before)
+  expect(point(7.5)).toBe('body')
   for (const [elapsed, dx, dy] of [[0, 0, 0], [167, 4, 6], [332, 8, -4]] as const) {
     wait(elapsed)
     const frame = pose(side, view.result.current!, dx, dy)
@@ -114,6 +113,32 @@ it.each(['left', 'right'] as const)('keeps the marked %s hand in place during ap
   view.rerender(false)
   wait(650)
   expect(view.result.current).toBe('interaction:edge-hide-' + side)
+})
+
+it.each(['left', 'right'] as const)('keeps a head-only %s pack grabbable only at the aligned hand', side => {
+  const { canvas, view, point } = surface(side)
+  wait(120)
+  const show = pose(side, view.result.current!, 4, 6)
+  show.regions = show.regions.slice(0, 1)
+  setFrame(canvas, show)
+  expect(point(7.5)).toBe('body')
+  expect(point(20.5)).toBeNull()
+  expect(point(42)).toBeNull()
+  expect(show.mask).toHaveBeenCalledOnce()
+  setFrame(canvas, { ...show, interaction: { ...show.interaction!, markers: [] } })
+  expect(point(46)).toBeNull()
+})
+
+it('forgets the old crop and contact if opening expires before a late paint', () => {
+  const { canvas, view, row, point } = surface('left')
+  wait(120)
+  setFrame(canvas, null)
+  expect(row()).toEqual([])
+  expect(canvas.style.clipPath).toBe('')
+  expect(canvas.getBoundingClientRect().left).toBe(left)
+  setFrame(canvas, pose('left', view.result.current!))
+  expect(point(7.5)).toBeNull()
+  expect(point(42)).toBe('body')
 })
 
 it('limits the correction to avoid losing a wider drawing beyond the screen edge', () => {
@@ -148,7 +173,7 @@ it.each(['missing', 'transparent', 'other-hand', 'other-pack-revision', 'fallbac
     expect(point(7.5)).toBeNull()
   })
 
-const grabs = (['left', 'right'] as const).flatMap(side => [0, 180, 650].map(at => ({ side, at })))
+const grabs = (['left', 'right'] as const).flatMap(side => [0, 120, 150, 199, 200, 245, 300, 650].map(at => ({ side, at })))
 it.each(grabs)('starts a $side drag only from a painted hand $at ms after approaching', async ({ side, at }) => {
   vi.useFakeTimers()
   vi.stubGlobal('BroadcastChannel', undefined)
@@ -156,7 +181,20 @@ it.each(grabs)('starts a $side drag only from a painted hand $at ms after approa
   docked = side
   vi.spyOn(packAdapter, 'start').mockImplementation(ctx => {
     const action = ctx.atomic?.action ?? ctx.action
-    void Promise.resolve().then(() => ctx.publish(() => pose(side, action)))
+    // Upper bound of the observed Windows load gap. On the second
+    // show frame the old contact is transparent and must pass through.
+    if (action.startsWith('interaction:edge-show-')) {
+      window.setTimeout(() => ctx.publish(() => {
+        const frame = pose(side, action, 4, 6)
+        if (at === 245) frame.regions = frame.regions.slice(0, 1)
+        return frame
+      }), 80)
+      window.setTimeout(() => ctx.publish(() => {
+        const frame = pose(side, action, 12)
+        frame.interaction!.markers = []
+        return frame
+      }), 150)
+    } else void Promise.resolve().then(() => ctx.publish(() => pose(side, action)))
     return { dispose() {} }
   })
   const drag = vi.fn(async () => {})
@@ -171,8 +209,9 @@ it.each(grabs)('starts a $side drag only from a painted hand $at ms after approa
   fireEvent.mouseEnter(button)
   if (at >= 120) await act(async () => { await vi.advanceTimersByTimeAsync(120) })
   if (at > 120) await act(async () => { await vi.advanceTimersByTimeAsync(at - 120) })
-  const expected = at < 120 ? 'interaction:edge-peek-' + side : at < 620 ? 'interaction:edge-show-' + side : 'idle'
+  const expected = at < 200 ? 'interaction:edge-peek-' + side : at < 620 ? 'interaction:edge-show-' + side : 'idle'
   expect(getFrame(canvas)?.interaction?.request).toBe(expected)
+  expect(!!canvas.style.clipPath).toBe(at < 200)
   const attempt = async (x: number) => {
     const pointer = { clientX: side === 'right' ? width - x : x, clientY: 108.5,
       button: 0, pointerType: 'mouse', pointerId: 7, isPrimary: true }
@@ -183,9 +222,10 @@ it.each(grabs)('starts a $side drag only from a painted hand $at ms after approa
     })
   }
   await attempt(20.5)
-  if (expected === 'idle') await attempt(7.5)
+  if (at >= 270) await attempt(7.5)
+  if (at === 245) await attempt(42) // Opaque torso outside the author’s head-only region.
   expect(drag).not.toHaveBeenCalled()
-  await attempt(expected === 'idle' ? 42 : 7.5)
+  await attempt(at < 270 ? 7.5 : expected === 'idle' ? 42 : 54)
   expect(drag).toHaveBeenCalledOnce()
   expect(root.style.getPropertyValue('--edge-hand')).toBe('')
 })
