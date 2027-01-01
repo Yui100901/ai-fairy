@@ -23,15 +23,17 @@ use tauri::Manager;
 fn main() {
     adapters::quota::run_statusline_if_requested();
     voice::run_if_requested();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
             follow::activate(app)
-        }))
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .args(["--autostart"])
-                .build(),
-        )
+        }));
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .args(["--autostart"])
+            .build(),
+    );
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(tauri::async_runtime::Mutex::new(()))
         .manage(ai_fairy::session::Sessions::default())

@@ -1,5 +1,8 @@
 //! One OS registration per release, never the shared house switch. Keep
 //! only a fingerprint of the last explicitly registered program path.
+#[cfg(target_os = "linux")]
+use crate::follow::xdg::Entry as AutoLaunch;
+#[cfg(not(target_os = "linux"))]
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 use serde::Serialize;
 use std::{
@@ -26,6 +29,9 @@ pub(super) enum Status {
 pub(super) trait Registration {
     fn set(&self, enabled: bool) -> Result<(), String>;
     fn enabled(&self) -> Result<bool, String>;
+    fn registered(&self) -> Result<bool, String> {
+        self.enabled()
+    }
 }
 impl Registration for AutoLaunch {
     fn set(&self, enabled: bool) -> Result<(), String> {
@@ -38,6 +44,10 @@ impl Registration for AutoLaunch {
     }
     fn enabled(&self) -> Result<bool, String> {
         self.is_enabled().map_err(|_| REGISTRATION.into())
+    }
+    #[cfg(target_os = "linux")]
+    fn registered(&self) -> Result<bool, String> {
+        self.is_registered().map_err(|_| REGISTRATION.into())
     }
 }
 fn executable(_app: &AppHandle) -> Option<PathBuf> {
@@ -56,16 +66,24 @@ impl Login {
     pub(super) fn new(app: &AppHandle, home: &Path, identifier: &str) -> Option<Self> {
         let file = executable(app)?;
         let path = file.to_str()?;
-        let mut builder = AutoLaunchBuilder::new();
-        builder.set_app_name(identifier).set_app_path(path);
-        // A manually extracted AppDir has no APPIMAGE and is excluded above.
-        // Use the official extraction mode at login even without a FUSE mount.
+        // The verified AppImage path survives a temporary extraction.
         #[cfg(target_os = "linux")]
-        builder.set_args(&["--appimage-extract-and-run"]);
-        #[cfg(windows)]
-        builder.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
+        let registration = AutoLaunch::new(
+            app.path().config_dir().ok()?,
+            identifier,
+            &file,
+            "--appimage-extract-and-run",
+        )?;
+        #[cfg(not(target_os = "linux"))]
+        let registration = {
+            let mut builder = AutoLaunchBuilder::new();
+            builder.set_app_name(identifier).set_app_path(path);
+            #[cfg(windows)]
+            builder.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
+            builder.build().ok()?
+        };
         Some(Self {
-            registration: builder.build().ok()?,
+            registration,
             mark: home.join("login-location"),
             current: ai_fairy::solo::digest(path.as_bytes()),
         })
@@ -73,9 +91,9 @@ impl Login {
 }
 impl<T: Registration> Login<T> {
     pub(super) fn unregister(&self) -> Result<(), String> {
-        if self.registration.enabled()? {
+        if self.registration.registered()? {
             self.registration.set(false)?;
-            if self.registration.enabled()? {
+            if self.registration.registered()? {
                 return Err(REGISTRATION.into());
             }
         }
@@ -154,6 +172,34 @@ mod tests {
         slot.unregister().unwrap();
         assert_eq!(slot.status(), Status::Off);
         assert_eq!(slot.registration.changes.get(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cleanup_also_unregisters_a_desktop_disabled_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Login {
+            registration: AutoLaunch::new(
+                dir.path().into(),
+                "solo",
+                &dir.path().join("solo"),
+                "--appimage-extract-and-run",
+            )
+            .unwrap(),
+            mark: dir.path().join("login-location"),
+            current: "a".repeat(64),
+        };
+        slot.set(true, false).unwrap();
+        let file = dir.path().join("autostart/solo.desktop");
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .write_all(b"Hidden=true\n")
+            .unwrap();
+        assert_eq!(slot.status(), Status::Off);
+        slot.unregister().unwrap();
+        assert!(!file.exists());
     }
 
     #[test]
