@@ -30,7 +30,7 @@ import { beginDrag } from './drag'
 import { useMemberPlacement } from './memberPlacement'
 import { beginGrip, useFlight, type Grip, type ReleaseGrant } from './gravity'
 import { useDock, usePeek } from './dock'
-import { useEdgeStage, usePeekOffset } from './interactionPhase'
+import { useEdgeHand, useEdgeStage, usePeekOffset } from './interactionPhase'
 import { useInteractionReceipt } from './interactionReceipt'
 import { interactionId } from '../appearance/interactions'
 import { useLift, liftMessages } from './lift'
@@ -233,9 +233,11 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   const seated = resting && !hanging && (onStrip || (life.support?.pose === 'sit' && life.support.anchor < 1))
   const strideHint = usePerchAlignment(root, resting || life.ledge ? life.baseline : undefined,
     members[0]!.size, seated, life.stride, mapped, hanging ? hang : life.stride ? undefined : life.ledge)
-  const edge = useEdgeStage(mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
-    !live && kind === 'idle' && !failed && !error ? dock.peek : undefined, !!collapsed)
+  const edgeSide = mapped && !hidden && !menu && !story.active && !custom && !cue && !line &&
+    !live && kind === 'idle' && !failed && !error ? dock.peek : undefined
+  const edge = useEdgeStage(edgeSide, !!collapsed)
   usePeekOffset(root, !grouped && motionAllowed && collapsed ? dock.peek : undefined, width, members[0]!)
+  useEdgeHand(root, edge && edgeSide, width, members[0]!, interaction)
   const wave = !mapped && motionAllowed && !story.active && !!dock.peek && !collapsed && hovered && !menu && !live && kind === 'idle'
   const plays = activity.plays
   const selectedKind = plays[selected]!.kind
