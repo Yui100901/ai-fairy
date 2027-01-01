@@ -27,6 +27,18 @@ function fault(error: unknown) {
   return typeof error === 'string' ? error : 'failed'
 }
 
+async function openMicrophone() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true }, video: false,
+    })
+  } catch (error) {
+    // WebKitGTK can report zero inputs as a non-DOMException with no constraint.
+    if (error && typeof error === 'object' && 'name' in error && error.name === 'OverconstrainedError') throw 'lost'
+    throw error
+  }
+}
+
 export const voiceApi: VoiceApi | undefined = isTauri() ? {
   async start(request, signal, interrupt) {
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) {
@@ -180,9 +192,7 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       await invoke('begin_voice', { request })
       reserved = true
       check()
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true }, video: false,
-      })
+      stream = await openMicrophone()
       check()
       const track = stream.getAudioTracks()[0]!
       track.addEventListener('ended', lost)

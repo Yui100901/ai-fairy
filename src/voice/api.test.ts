@@ -144,6 +144,28 @@ it('retires the native reservation on denial and exposes only a fixed error code
   expect(invoke).toHaveBeenLastCalledWith('cancel_voice', { request })
 })
 
+it.each([
+  new DOMException('device-name', 'OverconstrainedError'),
+  { name: 'OverconstrainedError', message: 'device-name', constraint: '' },
+])('reports an unavailable input even when WebKit does not return a DOMException (%#)', async error => {
+  const { start, getUserMedia, unlisten, port } = hardware()
+  getUserMedia.mockRejectedValueOnce(error)
+  await expect(start()).rejects.toBe('lost')
+  expect(unlisten).toHaveBeenCalledOnce()
+  expect(port.onmessage).toBeNull()
+  expect(invoke.mock.calls).toEqual([['begin_voice', { request }], ['cancel_voice', { request }]])
+})
+
+it('does not reclassify unrelated failures as missing input', async () => {
+  const { start, getUserMedia } = hardware()
+  invoke.mockRejectedValueOnce({ name: 'OverconstrainedError' })
+  await expect(start()).rejects.toBe('failed')
+  expect(getUserMedia).not.toHaveBeenCalled()
+  getUserMedia.mockRejectedValueOnce({ name: 'UnknownError', message: 'device-name' })
+  await expect(start()).rejects.toBe('failed')
+  expect(invoke).toHaveBeenLastCalledWith('cancel_voice', { request })
+})
+
 it('can still cancel an active local transcription and rejects late results', async () => {
   const { start, samples, controller } = hardware()
   const recording = await start()
