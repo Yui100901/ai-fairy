@@ -186,7 +186,8 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   const [action, setAction] = useState<'remove' | 'rename'>()
   const confirm = action === 'remove'
   const [notice, setNotice] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ message: string; location: 'picker' | 'details' }>()
+  const pickerAlert = useRef<HTMLParagraphElement>(null)
   const [status, setStatus] = useState('')
   const busy = !!status
   const alive = useRef(false)
@@ -206,7 +207,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
   function select(id: string | null, action?: 'remove' | 'rename') {
     setSelected(id)
     setAction(action)
-    setError('')
+    setError(undefined)
     setNotice('')
   }
 
@@ -231,7 +232,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
         onListed?.(items.map(item => item.packId))
       }
     } catch {
-      if (request === revision.current) setError('无法读取本地形象，请重新打开设置。')
+      if (request === revision.current) setError({ message: '无法读取本地形象，请重新打开设置。', location: 'details' })
     }
   }
 
@@ -245,17 +246,21 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
     }
   }, [])
 
-  async function run(message: string, job: () => Promise<void>) {
+  useEffect(() => {
+    if (error?.location === 'picker') pickerAlert.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
+
+  async function run(message: string, job: () => Promise<void>, location: 'picker' | 'details' = 'details') {
     if (locked.current) return
     locked.current = true
-    setError('')
+    setError(undefined)
     setNotice('')
     report(message)
     if (confirm) setAction(undefined)
     try {
       await job()
     } catch (reason) {
-      if (alive.current) setError(typeof reason === 'string' ? reason : '操作未完成，请重试。')
+      if (alive.current) setError({ message: typeof reason === 'string' ? reason : '操作未完成，请重试。', location })
     } finally {
       locked.current = false
       if (alive.current) report('')
@@ -271,7 +276,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
       pending.current = next.packId
       setAction(undefined)
       setDraft(next)
-    })
+    }, 'picker')
   }
 
   function finish(item: Draft, choice: 'keep' | 'wear' | 'cancel') {
@@ -351,6 +356,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
             </div>
           )}
         </div>
+        {error?.location === 'picker' && <p role="alert" ref={pickerAlert}>{error.message}</p>}
         {loaded && packs.length > 0 && <p>{packs.length} 个本地副本 · 已用 {displaySize(used)}</p>}
         {!draft && <>
           <p>简单 2D 图片通常更省资源，3D 模型可能增加 GPU 和电量消耗。</p>
@@ -406,7 +412,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
       </fieldset>
       {!onStatus && busy && <p role="status">{status}</p>}
       {!busy && notice && <p role="status" className="wardrobe-note">{notice}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error?.location === 'details' && <p role="alert">{error.message}</p>}
     </section>
   )
 }

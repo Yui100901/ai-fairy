@@ -94,6 +94,48 @@ it('previews one local copy, handles a name collision, and only changes the draf
   expect(submit).not.toHaveBeenCalled()
 })
 
+it.each([null, item.packId])('reveals each picker error next to retry without replacing %s', async packId => {
+  const scroll = vi.fn()
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+  try {
+    const invoke = native.invoke.getMockImplementation()!
+    let attempt = 0
+    native.invoke.mockImplementation(async (command, args) => {
+      if (command === 'list_packs' && !packId) return []
+      if (command !== 'preview_pack') return invoke(command, args)
+      if (++attempt <= 2) throw '缺少图片'
+      return attempt === 3 ? null : selected
+    })
+    render(<Wardrobe packId={packId} choose={choose} />)
+    const pick = screen.getByText('选择 manifest.json')
+    const retry = pick.closest('.wardrobe-import')!
+    pick.focus()
+    for (const n of [1, 2]) {
+      fireEvent.click(pick)
+      const message = await screen.findByRole('alert')
+      expect(message.textContent).toBe('缺少图片')
+      expect(retry.parentElement?.nextElementSibling).toBe(message)
+      expect(scroll).toHaveBeenCalledTimes(n)
+      expect(scroll.mock.contexts.at(-1)).toBe(message)
+      expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: 'nearest' }))
+      expect(document.activeElement).toBe(pick)
+    }
+    await act(async () => { fireEvent.click(pick) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('取消导入')).toBeNull()
+    fireEvent.click(pick)
+    await screen.findByText('取消导入')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(scroll).toHaveBeenCalledTimes(2)
+    expect(attempt).toBe(4)
+    expect(choose).not.toHaveBeenCalled()
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  }
+})
+
 it('surfaces native import failure, keeps the current binding and releases the staged copy', async () => {
   const { unmount } = render(<Wardrobe packId="one" choose={choose} />)
   await screen.findByLabelText('已导入')
