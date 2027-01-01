@@ -1,6 +1,6 @@
 import { CoveredPreviews } from './previewVisibility'
 import { useContext, useLayoutEffect, useRef } from 'react'
-import { getFrame, setFrame } from './frame'
+import { getFrame, invalidateFrame, setFrame } from './frame'
 import { painted } from './frameMeter'
 import { createRenderer, type Handoff, type Registry, type RenderNotice, type VisualInput } from './renderer'
 
@@ -56,7 +56,7 @@ export function RenderSurface(props: SurfaceProps) {
         cancelExpiry()
         canvas.width = canvas.width
       }
-      setFrame(canvas, null, !!frame)
+      invalidateFrame(canvas, keep)
       if (frame || waiting && !keep) latest.current.onInvalidate?.(keep)
     }
     const controller = createRenderer(canvas, registry, {

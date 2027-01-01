@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { contentBounds } from '../appearance/atomic'
-import { paintGeneration, pointAlpha, setFrame, type RenderFrame } from '../appearance/frame'
+import { getFrame, invalidateFrame, paintGeneration, pointAlpha, setFrame, type RenderFrame } from '../appearance/frame'
 import type { Desktop } from '../desktop'
 import { maskRows, publishMask, readMask, silhouette, useHitMap } from './hitMap'
 
@@ -31,6 +31,26 @@ function stage(size: number, count: number, scale = 1) {
   })
   return { root, parts, frame, mask, alphaAt, data, edge }
 }
+
+it('keeps each flat copy only at its sampled position without reviving the source or rereading pixels', () => {
+  const { root, frame, mask, parts } = stage(8, 3)
+  frame.flat = {}
+  parts.forEach(({ canvas }, i) => setFrame(canvas, frame, true, i > 0))
+  const first = readMask(root)
+  expect(first[0]).toEqual([0, 24])
+  parts.forEach(({ canvas }, i) => invalidateFrame(canvas, true, i > 0))
+  expect(parts.every(({ canvas }) => getFrame(canvas) === null)).toBe(true)
+  expect(paintGeneration(frame)).toBeUndefined()
+  expect(readMask(root)).toBe(first)
+  parts[1]!.box.x = 5
+  expect(readMask(root)[0]).toEqual([0, 8, 16, 24])
+  parts[1]!.box.x = 8
+  invalidateFrame(parts[0]!.canvas, false)
+  expect(readMask(root)[0]).toEqual([16, 24])
+  invalidateFrame(parts[2]!.canvas, false, true)
+  expect(readMask(root)[0]).toEqual([])
+  expect(mask).toHaveBeenCalledOnce()
+})
 
 it('shares one source generation for a full group and only reprojects the moved member', () => {
   const { root, frame, mask, parts, alphaAt } = stage(128, 3)
