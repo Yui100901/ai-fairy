@@ -35,7 +35,7 @@ function remember(key: string, failure = '') {
 
 function release(element?: HTMLMediaElement) {
   if (!element) return
-  element.onloadeddata = element.onerror = element.onplaying = element.onstalled = null
+  element.onloadeddata = element.onerror = element.onplaying = element.onpause = element.onstalled = null
   element.onended = element.onseeked = element.ontimeupdate = null
   element.muted = true
   element.pause()
@@ -117,17 +117,28 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   let firstFrame: number | undefined
   let timer: number | undefined
   let videoCallback: number | undefined
+  let checkpoint: number | undefined
+  let missedCallbacks = false
+  let sampledFrame: number | undefined
   let watchdog: number | undefined
   let disposed = false
   let shown = false
   let updated = -Infinity
 
+  function cancelPending() {
+    window.clearTimeout(timer)
+    timer = undefined
+    checkpoint = undefined
+    const pending = videoCallback
+    videoCallback = undefined
+    if (pending !== undefined) video.cancelVideoFrameCallback?.(pending)
+  }
+
   function stop() {
     if (disposed) return
     disposed = true
     window.clearTimeout(watchdog)
-    window.clearTimeout(timer)
-    if (videoCallback !== undefined) video.cancelVideoFrameCallback?.(videoCallback)
+    cancelPending()
     if (firstFrame !== undefined) window.cancelAnimationFrame(firstFrame)
     release(video)
     frame.width = frame.height = 0
@@ -191,14 +202,47 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     return false
   }
 
+  function deliveredFrames() {
+    const quality = video.getVideoPlaybackQuality?.()
+    if (!quality) return
+    const frames = quality.totalVideoFrames - quality.droppedVideoFrames
+    return Number.isSafeInteger(frames) && frames >= 0 ? frames : undefined
+  }
+
+  function progress() {
+    if (disposed || boundary() || videoCallback === undefined || video.paused || video.seeking || document.hidden) return
+    // Some WebViews expose rVFC but never deliver it. Media time alone
+    // advances between low-FPS frames. Require two more non-dropped frames
+    // under one outstanding callback, and restart the count on loop resets.
+    const frames = deliveredFrames()
+    if (frames === undefined) return
+    if (checkpoint === undefined || frames < checkpoint) checkpoint = frames
+    if (frames - checkpoint < 2) return
+    cancelPending()
+    missedCallbacks = true
+    tick()
+  }
+
   function tick() {
-    if (disposed || boundary()) return
-    if (!video.seeking && video.currentTime * 1000 >= startMs
-      && performance.now() - updated >= 1000 / 24 && !show()) return
-    if (typeof video.requestVideoFrameCallback === 'function') {
-      videoCallback = video.requestVideoFrameCallback(tick)
+    if (disposed || timer !== undefined || videoCallback !== undefined || document.hidden || boundary() || video.paused) return
+    if (!video.seeking && video.currentTime * 1000 >= startMs && performance.now() - updated >= 1000 / 24) {
+      const current = missedCallbacks ? deliveredFrames() : undefined
+      if ((current === undefined || current !== sampledFrame) && !show()) return
+      sampledFrame = current
+    }
+    if (!missedCallbacks && typeof video.requestVideoFrameCallback === 'function') {
+      const id = video.requestVideoFrameCallback(() => {
+        if (videoCallback !== id) return
+        videoCallback = undefined
+        checkpoint = undefined
+        tick()
+      })
+      videoCallback = id
     } else {
-      timer = window.setTimeout(tick, 1000 / 24)
+      timer = window.setTimeout(() => {
+        timer = undefined
+        tick()
+      }, 1000 / 24)
     }
   }
 
@@ -208,7 +252,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     if (disposed) return
     video.muted = true
     video.loop = wholeLoop
-    if (!wholeLoop) video.onended = video.ontimeupdate = boundary
+    if (!wholeLoop) video.onended = boundary
+    video.ontimeupdate = progress
     video.playsInline = true
     video.preload = 'auto'
     video.onstalled = () => fail(interrupted)
@@ -221,6 +266,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       void video.play().then(() => {
         if (disposed) return
         window.clearTimeout(watchdog)
+        video.onpause = cancelPending
+        video.onplaying = tick
         ready(video)
         tick()
       }).catch(() => fail('系统未允许视频播放。'))
