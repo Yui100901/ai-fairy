@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Desktop } from '../desktop'
 import { dragTrace } from './dragTrace'
 
@@ -312,9 +312,10 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
 }
 
 export function usePeek(host: Desktop | undefined, side: string | undefined, hovered: boolean,
-  interacting: boolean, muted: boolean, work?: string, nativeNear?: boolean) {
+  interacting: boolean, muted: boolean, work?: string, nativeNear?: boolean, leave?: () => void) {
   const [near, approach] = useState(false)
   const [open, expand] = useState(false)
+  const leaveWindow = useEffectEvent(() => { if (hovered) leave?.() })
   useEffect(() => {
     approach(false)
     if (nativeNear !== undefined || !side || !host?.edgeNear || muted || interacting) return
@@ -323,7 +324,12 @@ export function usePeek(host: Desktop | undefined, side: string | undefined, hov
     const sample = async () => {
       try {
         const value = await host.edgeNear!(side === 'right', open)
-        if (active) approach(value)
+        if (active) {
+          approach(value)
+          // X11 can lose mouseleave as the expanding silhouette moves
+          // away. Only expanded samples cover the whole window.
+          if (open && value === false) leaveWindow()
+        }
       } catch { if (active) approach(false) }
       if (active) timer = window.setTimeout(sample, 140)
     }

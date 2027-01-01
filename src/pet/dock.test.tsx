@@ -189,6 +189,69 @@ it('expands on native proximity, cancels during drag and only exposes the visibl
   expect(maskRows(4, 1, image, { left: 3, top: 0, width: 4, height: 1 })).toEqual([[3, 4]])
 })
 
+it.each([true, false])('recovers a lost mouseleave only on X11 (trackDrag=%s)', async trackDrag => {
+  vi.useFakeTimers()
+  let inside = true
+  const host = {
+    ...makeHost(), status: async () => ({ ...desktop, trackDrag }),
+    edgeNear: vi.fn(async (_right: boolean, expanded: boolean) => expanded && inside),
+  }
+  await act(async () => { render(<FloatingPet host={host} pet={pets[0]} />) })
+  const touch = screen.getByLabelText('摸摸小白的头')
+  const stage = () => screen.getByRole('main').dataset.peek
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  fireEvent.keyDown(touch, { key: 'ContextMenu' })
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '边缘探头' })))
+  expect(stage()).toBe('left')
+  fireEvent.mouseEnter(touch)
+  await wait(130)
+  expect(stage()).toBeUndefined()
+  await wait(1400)
+  expect(host.edgeNear).toHaveBeenCalledWith(false, true)
+  expect(stage()).toBeUndefined()
+
+  // Expansion moved the hit region away from the pointer, so there is
+  // deliberately no browser leave event. Only the native sample changes.
+  inside = false
+  await wait(160)
+  await wait(450)
+  expect(stage()).toBeUndefined()
+  await wait(300)
+  expect(stage()).toBe(trackDrag ? 'left' : undefined)
+  fireEvent.mouseLeave(touch)
+  await wait(700)
+  expect(stage()).toBe('left')
+})
+
+it('ignores a delayed outside sample during interaction, after detach and after unmount', async () => {
+  vi.useFakeTimers()
+  const leave = vi.fn()
+  const host = { ...makeHost(), edgeNear: vi.fn(async () => true) }
+  const idle = { side: 'right', busy: false, quiet: false }
+  const view = renderHook(({ side, busy, quiet }) =>
+    usePeek(host, side, true, busy, quiet, undefined, undefined, leave), { initialProps: idle })
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  await wait(130)
+  expect(view.result.current).toBeUndefined()
+  for (const state of [{ ...idle, busy: true }, { ...idle, quiet: true }, { ...idle, side: '' }, null]) {
+    let finish!: (near: boolean) => void
+    host.edgeNear.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await wait(150)
+    expect(finish).toBeDefined()
+    if (state) view.rerender(state)
+    else view.unmount()
+    host.edgeNear.mockClear()
+    await act(async () => finish(false))
+    await wait(1000)
+    expect(leave).not.toHaveBeenCalled()
+    expect(host.edgeNear).not.toHaveBeenCalled()
+    if (state) {
+      view.rerender(idle)
+      await wait(130)
+    }
+  }
+})
+
 it('offers entry and exit via the keyboard menu without a tray', async () => {
   const host = makeHost()
   await act(async () => { render(<FloatingPet host={host} pet={pets[0]} />) })
