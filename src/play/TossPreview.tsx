@@ -1,7 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { actionPose } from '../appearance/actions'
 import { interactionFor, interactionId } from '../appearance/interactions'
 import { useInteractionReceipt } from '../pet/interactionReceipt'
+import { CoveredPreviews } from '../appearance/previewVisibility'
+import { tossWaitMs } from '../appearance/tossImages'
+import { phaseAt, TossReport, useTossReport } from './tossReport'
 import { Fairy } from '../appearance/Fairy'
 import type { Profile } from '../profiles/model'
 import type { Work } from '../studio/model'
@@ -27,8 +30,13 @@ export function TossPreview({ pet, still, preferences }: {
   const [held, hold] = useState(false)
   const [speed, setSpeed] = useState(950)
   const [height, setHeight] = useState(340)
-  const [request, run] = useState<TossInput>()
-  const response = useTossPlan(request)
+  const covered = useContext(CoveredPreviews)
+  const revision = 'generation' in pet ? pet.generation : undefined
+  const ownerRevision = 'revision' in pet ? pet.revision : undefined
+  const session = useMemo(() => ({}), [pet.id, pet.packId, pet.appearance, revision, ownerRevision,
+    preferences?.physics, preferences?.sideImpact, pet.modelSettings?.mode, reduced])
+  const [request, run] = useState<{ session: object; input: TossInput }>()
+  const response = useTossPlan(request?.session === session && !covered ? request.input : undefined)
   const plan = response?.plan
   const lift = useMemo(() => plan && held && !reduced ? rehearseLift(height) : [], [plan, held, reduced, height])
   const frames = useMemo(() => plan ? [...lift, ...interpolate(plan)] : [], [plan, lift])
@@ -38,34 +46,40 @@ export function TossPreview({ pet, still, preferences }: {
   const end = frames.length - 1
   const hard = frames[end]?.phase === 'land-hard'
   const last = hard && !reduced ? end + Math.ceil(interactionFor('land-hard')!.durationMs / stepMs) : end
-  const frame = frames[reduced ? end : Math.min(index, end)]
-  const phase = last > end && index >= last ? 'dizzy' : frame?.edge === 'peek' ? 'edge-peek' : frame?.phase
+  const { report, previous, archive, image, painted } = useTossReport(pet, frames, last, index, reduced, round, !!request)
+  const ready = reduced || !!report
+  const frame = ready ? frames[reduced ? end : Math.min(index, end)] : undefined
+  const phase = phaseAt(frame, index, end, last)
   const wall = latestWall(frames, reduced ? end : index)
   const action = phase && interactionFor(phase)
   const actionId = action && interactionId(action.key, wall?.right ? 'right' : 'left')
   const receipt = useInteractionReceipt(root, String(round), actionId)
-  const revision = 'generation' in pet ? pet.generation : undefined
-  const ownerRevision = 'revision' in pet ? pet.revision : undefined
   useLayoutEffect(() => {
     choose(preferences?.physics ?? 'normal')
     setSide(preferences?.sideImpact ?? 'bounce')
     run(undefined)
-  }, [pet.id, pet.packId, pet.appearance, revision, ownerRevision, preferences?.physics, preferences?.sideImpact])
+  }, [session])
   useEffect(() => {
     if (!request) return
     // The studio folds its preview with <details> instead of unmounting it.
     const section = root.current?.closest('details')
-    const stop = () => { if (document.hidden || (section && !section.open)) run(undefined) }
+    const cancel = () => run(undefined)
+    const stop = () => { if (covered || document.hidden || (section && !section.open)) cancel() }
+    stop()
+    window.addEventListener('pagehide', cancel)
+    document.addEventListener('freeze', cancel)
     document.addEventListener('visibilitychange', stop)
     section?.addEventListener('toggle', stop)
     return () => {
+      window.removeEventListener('pagehide', cancel)
+      document.removeEventListener('freeze', cancel)
       document.removeEventListener('visibilitychange', stop)
       section?.removeEventListener('toggle', stop)
     }
-  }, [request])
+  }, [request, covered])
   useEffect(() => {
-    if (!frames.length || reduced) return
-    const start = performance.now()
+    if (!report || !frames.length || reduced) return
+    const start = report.started
     let id = requestAnimationFrame(tick)
     function tick() {
       const i = Math.floor((performance.now() - start) / stepMs)
@@ -73,7 +87,7 @@ export function TossPreview({ pet, still, preferences }: {
       if (i < last) id = requestAnimationFrame(tick)
     }
     return () => cancelAnimationFrame(id)
-  }, [frames, reduced, last])
+  }, [frames, reduced, last, report?.started])
   const turn = reduced ? 0 : plan?.spin ?? 0
   if (!canRehearse()) return <p role="status">{unavailable}</p>
   return <div className="toss-preview" ref={root}>
@@ -91,18 +105,22 @@ export function TossPreview({ pet, still, preferences }: {
       onChange={e => { setHeight(e.target.valueAsNumber); run(undefined) }} /></label>
     <label><input type="checkbox" checked={held} onChange={e => { hold(e.target.checked); run(undefined) }} />先提起、急晃、久提再松手</label>
     {held && <small>缺图时按目录回退。停止或换装会取消本轮，减动时只显示终点。</small>}
-    <button type="button" onClick={() => { seek(0); restart(n => n + 1)
-      run({ preset, speed, height, side })
+    <button type="button" onClick={() => {
+      archive()
+      seek(0)
+      restart(n => n + 1)
+      run({ session, input: { preset, speed, height, side } })
     }}>开始试抛</button>
     {request && <button type="button" onClick={() => run(undefined)}>停止试抛</button>}
     {response?.error && <p role="status">{response.error}</p>}
     {request && !response && <small>正在试算…</small>}
+    {plan && !ready && <small role="status">正在准备试抛动作，最多等待 {tossWaitMs} 毫秒…</small>}
     {frame && <>
       <div className="toss-stage">
         <div style={{ left: 50 + frame.x / 14 + '%', bottom: frame.y / 9 + '%',
           rotate: (turn * Math.max(0, Math.min(index, end) - lift.length) /
             Math.max(1, end - lift.length)) + 'deg' }}>
-          <Fairy tossOwner={pet.id} ownerRevision={ownerRevision}
+          <Fairy tossImage={image} onPaint={painted} tossOwner={pet.id} ownerRevision={ownerRevision}
             {...('generation' in pet ? { target: 'home', instanceId: pet.id, revision: pet.generation }
               : { target: 'work/' + pet.id })} packId={pet.packId} modelSettings={pet.modelSettings ?? undefined}
             appearance={pet.appearance} pose={actionPose(action?.fallback ?? (frame.edge ? 'idle' : 'dragging'))}
@@ -117,6 +135,8 @@ export function TossPreview({ pet, still, preferences }: {
         {plan?.reference && '（固定 32% 对照 ' + Math.round(plan.reference.outgoing) +
           '，首次反弹后于 ' + plan.reference.ms + ' 毫秒落地，水平偏移 ' + plan.reference.x + ' 像素）'}</small>}
       {action && receipt && <small>{receipt}</small>}
+      {report && <TossReport report={report} />}
+      {previous && <TossReport report={previous} past />}
     </>}
   </div>
 }

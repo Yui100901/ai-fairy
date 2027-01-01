@@ -1,5 +1,6 @@
 import { ACTION_ID, type ActionId } from './actionProtocol'
 import type { DemoTime } from './demoTime'
+import type { TossImage } from './tossImages'
 import type { Track } from './duetClock'
 import { isDuet, mappedDuet, type DuetAction } from './duetCatalog'
 import { framingFailure, invisibleModelFrame, type ModelSample, type ModelTake, type PlaybackSettings } from './model3d'
@@ -33,6 +34,7 @@ export interface VisualInput {
   ownerRevision?: number
   /** Opt in only for a local throw. A work ID must never be used as the pet's asset authorization. */
   tossOwner?: string
+  tossImage?: TossImage
   sourceId?: string
   localPose?: string
   onPoseEnd?: () => void
@@ -73,6 +75,7 @@ export interface Selection {
 
 export interface RenderContext extends Viewport {
   thumbnail?: boolean
+  tossImage?: TossImage
   localPose?: string
   onPoseEnd?: () => void
   canvas: HTMLCanvasElement
@@ -223,6 +226,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           events.invalidate()
         },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
+        tossImage: kind === 'pack' && purpose === 'preview' && input.tossOwner && input.sourceId === 'builtin'
+          && !view.reduced ? input.tossImage : undefined,
         thumbnail: purpose === 'preview' && input.target === 'chat',
         track: kind === 'pack' && purpose === 'wardrobe' ? input.track : undefined,
         plan: kind === 'pack' && purpose === 'wardrobe' ? plan : undefined,
@@ -285,7 +290,10 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const atomicChange = bound(input?.action) || bound(next.action)
       const mappingChanged = atomicChange && (input?.modelSettings?.clips !== next.modelSettings?.clips
         || input?.modelSettings?.previewClip !== next.modelSettings?.previewClip)
-      const actionChanged = !input || mappingChanged || newRound || modeChanged || (next.action ?? next.pose) !== (input.action ?? input.pose)
+      // A slow frame can skip an entire bounce between two descents.
+      // The second occurrence still needs its own draw and receipt.
+      const actionChanged = !input || mappingChanged || newRound || modeChanged || input.tossImage !== next.tossImage
+        || (next.action ?? next.pose) !== (input.action ?? input.pose)
         || next.candidate !== input.candidate || next.plan !== input.plan || next.track !== input.track
       // A different budget or a corrected view can rescue a failed model. Healthy
       // scenes still switch quality in place without losing their clock.

@@ -23,7 +23,8 @@ export async function readStrip(packId: string, asset: Candidate, index: number,
 // bitmap until it can hand it over to the current player or close it.
 export function playStrips(packId: string, asset: Candidate,
   paint: (bitmap: ImageBitmap, frames: number, frame: number, absolute: number) => void,
-  fallback: () => void, track?: Track, finished?: () => void, demo?: DemoTime, catalogRevision?: number) {
+  fallback: () => void, track?: Track, finished?: () => void, demo?: DemoTime, catalogRevision?: number,
+  opening?: () => ImageBitmap | undefined) {
   const { frameCount, fps, perStrip } = asset
   const count = Math.ceil(frameCount / perStrip)
   const interval = 1000 / fps
@@ -37,6 +38,8 @@ export function playStrips(packId: string, asset: Candidate,
 
   async function load(index: number): Promise<Strip | undefined> {
     try {
+      const bitmap = opening?.()
+      if (bitmap) return { bitmap, frames: Math.min(perStrip, frameCount - index * perStrip) }
       return await readStrip(packId, asset, index, () => !disposed, catalogRevision)
     } catch { /* The caller will render this asset's approved first frame. */ }
   }
