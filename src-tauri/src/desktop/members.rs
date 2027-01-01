@@ -23,6 +23,8 @@ struct Slot {
 pub struct Drag {
     member: Option<usize>, // None = explicit group handle
     anchor: [f64; 2],
+    #[serde(default)]
+    mouse: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -364,11 +366,42 @@ fn move_to(
 
 pub(super) const MAX_SPAN: u16 = 16384;
 
-pub(super) fn update(
+// Both hosts serialize this request with changes to the group. On X11
+// the GTK sample itself must also be taken while the mouse is down.
+pub(super) async fn place(
     view: &WebviewWindow,
     id: &str,
     scales: &[f64],
     drag: Option<Drag>,
+) -> Result<Option<Projection>, String> {
+    let sample = if let Some(request) = drag {
+        let point = if request.mouse && view.state::<super::platform::Platform>().track_drag() {
+            let Some(point) = super::drag::held_cursor(view).await? else {
+                return Ok(None);
+            };
+            point
+        } else {
+            let error = || "无法更新分身位置";
+            let cursor = view.cursor_position().map_err(|_| error())?;
+            let mut point = [cursor.x, cursor.y];
+            if cfg!(target_os = "macos") {
+                let primary = view.primary_monitor().ok().flatten().ok_or_else(error)?;
+                point = point.map(|n| n / primary.scale_factor());
+            }
+            point
+        };
+        Some((request, point))
+    } else {
+        None
+    };
+    update(view, id, scales, sample).map(Some)
+}
+
+pub(super) fn update(
+    view: &WebviewWindow,
+    id: &str,
+    scales: &[f64],
+    drag: Option<(Drag, [f64; 2])>,
 ) -> Result<Projection, String> {
     let error = || "无法更新分身位置".to_owned();
     if !(1..=64).contains(&scales.len())
@@ -392,13 +425,7 @@ pub(super) fn update(
     let origin = view.outer_position().map_err(|_| error())?;
     let start = [f64::from(origin.x), f64::from(origin.y)].map(|n| n * unit(scale) / scale);
     arrange(&mut slots, &areas, scales, start);
-    if let Some(request) = drag {
-        let cursor = view.cursor_position().map_err(|_| error())?;
-        let mut point = [cursor.x, cursor.y];
-        if cfg!(target_os = "macos") {
-            let primary = view.primary_monitor().ok().flatten().ok_or_else(error)?;
-            point = point.map(|n| n / primary.scale_factor());
-        }
+    if let Some((request, point)) = drag {
         move_to(&mut slots, &areas, scales, &request, point)?;
     }
     let [left, top, w, h] = bounds(&slots, scales);
@@ -496,6 +523,21 @@ mod tests {
         Drag {
             member,
             anchor: [0.5, 0.5],
+            mouse: false,
+        }
+    }
+
+    #[test]
+    fn group_mouse_requests_keep_coordinates_native_and_accept_existing_inputs() {
+        use serde_json::{from_value, json};
+        let mut request = json!({"member":1,"anchor":[0.5,0.5]});
+        assert!(!from_value::<Drag>(request.clone()).unwrap().mouse);
+        request["mouse"] = json!(true);
+        assert!(from_value::<Drag>(request.clone()).unwrap().mouse);
+        for key in ["point", "cursor", "target", "window", "pressed"] {
+            let mut extra = request.clone();
+            extra[key] = json!(1);
+            assert!(from_value::<Drag>(extra).is_err());
         }
     }
 

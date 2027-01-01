@@ -495,7 +495,7 @@ it('retries a failed source once when effective lightweight mode changes and upd
   expect(openScene).toHaveBeenCalledTimes(2)
 })
 
-async function spread(mode: Group['mode']) {
+async function spread(mode: Group['mode'], trackDrag = false) {
   const members = [
     { left: 6, top: 0, size: 164 },
     { left: 240, top: 0, size: 120 },
@@ -507,7 +507,7 @@ async function spread(mode: Group['mode']) {
     return { width: 500, height: 460, members: members.map(item => ({ ...item })) }
   })
   const group = await setup(mode, [0.75, 1.25], null, undefined, {
-    status: async () => ({ mode: 'desktop', tray: true, canPosition: true }),
+    status: async () => ({ mode: 'desktop', tray: true, canPosition: true, trackDrag }),
     placeMembers, interaction,
   })
   const paint = (index: number, alpha = 255, placeholder = false) => {
@@ -521,6 +521,23 @@ async function spread(mode: Group['mode']) {
 }
 
 const press = { pointerId: 3, button: 0, buttons: 1, isPrimary: true, clientX: 300, clientY: 60 }
+
+it.each(['mouse', 'touch', 'pen'])('checks the native mouse button only for X11 mouse input (%s)', async pointerType => {
+  const { paint, placeMembers } = await spread('sync', true)
+  paint(1)
+  paint(2, 0)
+  const down = { ...press, pointerType }
+  fireEvent.pointerDown(member(2), down)
+  await act(async () => { fireEvent.pointerMove(member(2), { ...down, clientX: 315 }) })
+  expect(placeMembers.mock.calls.at(-1)![0]?.mouse).toBe(pointerType === 'mouse' ? true : undefined)
+  const count = placeMembers.mock.calls.length
+  await act(async () => { fireEvent.pointerUp(window, { ...down, buttons: 0 }) })
+  expect(placeMembers).toHaveBeenCalledTimes(count + (pointerType === 'mouse' ? 0 : 1))
+  fireEvent.contextMenu(member(1))
+  fireEvent.pointerDown(screen.getByTitle('按住名牌拖动整组'), { ...down, clientX: 250, clientY: 230 })
+  expect(placeMembers.mock.calls.at(-1)![0]?.mouse).toBe(pointerType === 'mouse' ? true : undefined)
+  await act(async () => { fireEvent.pointerCancel(window, down) })
+})
 
 it.each(['sync', 'free'] as const)('ignores the front copy’s poster only while loading in %s mode', async mode => {
   const { paint, placeMembers } = await spread(mode)

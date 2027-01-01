@@ -157,7 +157,7 @@ async fn solo_edge(
 async fn solo_members(
     window: WebviewWindow,
     drag: Option<members::Drag>,
-) -> std::result::Result<members::Projection, String> {
+) -> std::result::Result<Option<members::Projection>, String> {
     let host = window.try_state::<Host>().ok_or(DENIED)?;
     let _guard = host.changes.lock().await;
     owner(&window)?.require(Role::Pet)?;
@@ -165,7 +165,7 @@ async fn solo_members(
     if scales.len() < 2 || platform::compatible(window.app_handle(), MAIN) {
         return Err(DENIED.into());
     }
-    members::update(&window, MAIN, &scales, drag)
+    members::place(&window, MAIN, &scales, drag).await
 }
 
 #[tauri::command]

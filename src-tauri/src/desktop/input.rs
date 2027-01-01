@@ -115,6 +115,11 @@ pub(super) fn interact(window: &WebviewWindow, active: bool) -> Result<(), Strin
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn interacting(window: &WebviewWindow) -> bool {
+    window.state::<Masks>().read(window.label()).interacting
+}
+
+#[cfg(target_os = "linux")]
 #[path = "input/linux.rs"]
 mod linux;
 #[cfg(target_os = "linux")]

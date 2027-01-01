@@ -69,6 +69,17 @@ impl Geometry {
 // Instead, while WebKit keeps capture, sample both the live primary button
 // and cursor together on the main thread. All units below are GTK logical.
 #[cfg(any(target_os = "linux", test))]
+fn cursor(origin: (i32, i32), local: (i32, i32), primary: bool) -> Option<(i32, i32)> {
+    if !primary {
+        return None;
+    }
+    Some((
+        origin.0.checked_add(local.0)?,
+        origin.1.checked_add(local.1)?,
+    ))
+}
+
+#[cfg(any(target_os = "linux", test))]
 fn follow(
     anchor: [f64; 2],
     size: (i32, i32),
@@ -77,22 +88,79 @@ fn follow(
     primary: bool,
 ) -> Option<(i32, i32)> {
     let [x, y] = anchor;
-    if !primary
-        || !(0. ..=f64::from(size.0)).contains(&x)
-        || !(0. ..=f64::from(size.1)).contains(&y)
-    {
+    if !(0. ..=f64::from(size.0)).contains(&x) || !(0. ..=f64::from(size.1)).contains(&y) {
         return None;
     }
+    let (px, py) = cursor(origin, local, primary)?;
     Some((
-        origin
-            .0
-            .checked_add(local.0)?
-            .checked_sub(x.round() as i32)?,
-        origin
-            .1
-            .checked_add(local.1)?
-            .checked_sub(y.round() as i32)?,
+        px.checked_sub(x.round() as i32)?,
+        py.checked_sub(y.round() as i32)?,
     ))
+}
+
+#[cfg(target_os = "linux")]
+struct Sample {
+    native: gtk::ApplicationWindow,
+    origin: (i32, i32),
+    local: (i32, i32),
+    primary: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn sample(window: &WebviewWindow) -> Result<Sample, &'static str> {
+    use gtk::{
+        gdk::{prelude::SeatExt, ModifierType},
+        prelude::{GtkWindowExt, WidgetExt},
+    };
+    if !window.state::<platform::Platform>().track_drag() || !gtk::is_initialized_main_thread() {
+        return Err("当前窗口不支持跟随拖动");
+    }
+    let native = window.gtk_window().map_err(|_| "无法读取窗口")?;
+    let surface = native.window().ok_or("窗口已关闭")?;
+    let pointer = surface
+        .display()
+        .default_seat()
+        .and_then(|seat| seat.pointer())
+        .ok_or("无法确定指针位置")?;
+    let origin = native.position();
+    let (_, x, y, buttons) = surface.device_position(&pointer);
+    Ok(Sample {
+        native,
+        origin,
+        local: (x, y),
+        primary: buttons.contains(ModifierType::BUTTON1_MASK),
+    })
+}
+
+// Group placement runs on an async worker. Only the held physical point
+// returns to Rust's layout code. No GTK object or coordinates go to JS.
+pub(super) async fn held_cursor(window: &WebviewWindow) -> Result<Option<[f64; 2]>, &'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        let target = window.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window
+            .run_on_main_thread(move || {
+                let point = if super::input::interacting(&target) {
+                    sample(&target).map(|s| {
+                        let scale = f64::from(s.native.scale_factor());
+                        cursor(s.origin, s.local, s.primary)
+                            .map(|(x, y)| [f64::from(x) * scale, f64::from(y) * scale])
+                    })
+                } else {
+                    Ok(None)
+                };
+                let _ = tx.send(point);
+            })
+            .map_err(|_| "无法读取窗口")?;
+        rx.await.map_err(|_| "窗口已关闭")?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Err("当前窗口不支持跟随拖动")
+    }
 }
 
 pub(crate) fn track(window: &WebviewWindow, anchor: [f64; 2]) -> Result<(), &'static str> {
@@ -103,32 +171,27 @@ pub(crate) fn track(window: &WebviewWindow, anchor: [f64; 2]) -> Result<(), &'st
 // from a held sample that already matches the current window position.
 pub(crate) fn track_held(window: &WebviewWindow, anchor: [f64; 2]) -> Result<bool, &'static str> {
     #[cfg(target_os = "linux")]
-    if window.state::<platform::Platform>().track_drag() && gtk::is_initialized_main_thread() {
-        use gtk::{
-            gdk::{prelude::SeatExt, ModifierType},
-            prelude::{GtkWindowExt, WidgetExt},
-        };
-        let native = window.gtk_window().map_err(|_| "无法读取窗口")?;
-        let surface = native.window().ok_or("窗口已关闭")?;
-        let pointer = surface
-            .display()
-            .default_seat()
-            .and_then(|seat| seat.pointer())
-            .ok_or("无法确定指针位置")?;
-        let origin = native.position();
-        let (_, x, y, buttons) = surface.device_position(&pointer);
-        let primary = buttons.contains(ModifierType::BUTTON1_MASK);
-        let Some((x, y)) = follow(anchor, native.size(), origin, (x, y), primary) else {
+    {
+        use gtk::prelude::GtkWindowExt;
+        let Sample {
+            native,
+            origin,
+            local,
+            primary,
+        } = sample(window)?;
+        let Some((x, y)) = follow(anchor, native.size(), origin, local, primary) else {
             return Ok(false);
         };
         if (x, y) != origin {
             native.move_(x, y);
         }
-        return Ok(true);
+        Ok(true)
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = (window, anchor);
-    Err("当前窗口不支持跟随拖动")
+    {
+        let _ = (window, anchor);
+        Err("当前窗口不支持跟随拖动")
+    }
 }
 
 #[derive(Deserialize)]
@@ -173,6 +236,13 @@ pub(crate) fn correction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_drag_needs_a_held_sample_and_a_valid_root_point() {
+        assert_eq!(cursor((-63, 71), (44, -5), true), Some((-19, 66)));
+        assert_eq!(cursor((-63, 71), (44, -5), false), None);
+        assert_eq!(cursor((0, i32::MAX), (0, 1), true), None);
+    }
 
     #[test]
     fn x11_follows_only_a_held_pointer_with_a_local_anchor() {

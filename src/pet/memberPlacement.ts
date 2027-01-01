@@ -3,8 +3,8 @@ import type { Desktop } from '../desktop'
 import type { groupLayout } from './groupLayout'
 
 type Layout = ReturnType<typeof groupLayout>
-export interface MemberDrag { member?: number; anchor: [number, number] }
-export type PlaceMembers = (drag?: MemberDrag) => Promise<Layout>
+export interface MemberDrag { member?: number; anchor: [number, number]; mouse?: true }
+export type PlaceMembers = (drag?: MemberDrag) => Promise<Layout | null>
 
 export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, revision: string) {
   const [layout, setLayout] = useState<Layout>()
@@ -22,7 +22,7 @@ export function useMemberPlacement(host: Desktop | undefined, enabled: boolean, 
       if (!live || abortActive.current || document.hidden) return
       const request = ++generation.current
       void place().then(next => {
-        if (generation.current === request) setLayout(next)
+        if (next && generation.current === request) setLayout(next)
       }).catch(() => {}) // Keep the last geometry while the OS is changing displays.
     }
     refresh()
@@ -78,6 +78,8 @@ function trackMember(pointerId: number, surface: HTMLElement | null, drag: Membe
   let pending = false
   let requested = false
   let released = false
+  let placed = false
+  let sampledUp = false
   const timeout = window.setTimeout(() => end(false), 30000)
   function cancel() {
     if (!active) return
@@ -104,6 +106,11 @@ function trackMember(pointerId: number, surface: HTMLElement | null, drag: Membe
       do {
         requested = false
         const next = await place(drag)
+        if (!next) {
+          sampledUp = true
+          return
+        }
+        placed = true
         if (active && started) {
           started()
           started = undefined
@@ -118,14 +125,17 @@ function trackMember(pointerId: number, surface: HTMLElement | null, drag: Membe
   function move(event: PointerEvent) {
     if (!active || event.pointerId !== pointerId) return
     if (!(event.buttons & 1)) return end(false)
+    if (sampledUp) return
     requested = true
     void flush()
   }
   function release(event: PointerEvent) {
     if (!active || event.pointerId !== pointerId || event.button !== 0) return
     released = true
-    if (!pending) void flush()
-    end(true)
+    // X11 samples the actual mouse button on the GTK thread. Once it is
+    // up, another cursor read could only describe an unrelated movement.
+    if (!drag.mouse && !pending) void flush()
+    end(!drag.mouse || placed)
   }
   function abort(event: PointerEvent) {
     if (event.type === 'lostpointercapture' && event.target !== surface) return
