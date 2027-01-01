@@ -49,6 +49,25 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('displays the shared poster on both canvases but enables hits only for the final still', () => {
+  const { container } = render(<Group sizes={[100, 75]} />)
+  const emit = players.get(canvas(0))!
+  Object.defineProperties(container, { clientWidth: { value: 12 }, clientHeight: { value: 4 } })
+  vi.spyOn(canvas(0), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 8, 4))
+  vi.spyOn(canvas(1), 'getBoundingClientRect').mockReturnValue(new DOMRect(4, 0, 8, 4))
+  const poster = { ...frame(), placeholder: true }
+  emit(poster)
+  expect(poster.copyTo).toHaveBeenCalledWith(canvas(1))
+  expect(getFrame(canvas(1))).toBe(poster)
+  expect(zoneAt(canvas(0), 2, 1.25)).toBeNull()
+  expect(zoneAt(canvas(1), 6, 1.25)).toBeNull()
+  expect(readMask(container)).toEqual([[], [], [], []])
+  emit({ ...poster, placeholder: false, fallback: '静态图' })
+  expect(zoneAt(canvas(0), 2, 1.25)).toBe('head')
+  expect(zoneAt(canvas(1), 6, 1.25)).toBe('head')
+  expect(readMask(container)[1]).toEqual([1, 4, 5, 8])
+})
+
 it('uses a non-2D frame for hits, copies, refresh and the visible union, never reading the canvas', () => {
   const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => {
     throw new Error('no 2D context')

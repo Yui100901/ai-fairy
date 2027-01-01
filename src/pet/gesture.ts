@@ -63,26 +63,28 @@ export function touchPoint(canvas: HTMLCanvasElement, clientX: number, clientY: 
     const u = inv ? .5 + inv.a * (hx - .5) + inv.c * (hy - .5) : hx
     const v = inv ? .5 + inv.b * (hx - .5) + inv.d * (hy - .5) : hy
     const frame = getFrame(canvas)
+    // A pending video poster is display-only, even over an older native mask.
+    if (!frame || frame.placeholder) return null
     const peek = peekMask(canvas)
     if (peek?.clip && belowShoulder(peek.clip, u, v)) return null
     // The native mask is sampled less frequently than animation frames.
     // Recheck the actual point before committing to a gesture.
-    if (!frame || !inside(frame.rect, u, v) || !(pointAlpha(frame, u, v) >= hitThreshold)) return null
+    if (!inside(frame.rect, u, v) || !(pointAlpha(frame, u, v) >= hitThreshold)) return null
     const { x, y } = frame.localAt?.(u, v) ?? {
       x: (u - frame.rect.x) / frame.rect.width, y: (v - frame.rect.y) / frame.rect.height,
     }
     const areas = frame.regions.filter(region)
     // The model probe owns camera transforms and occlusion. Never pick a
     // flat region behind a nearer surface, or raycast for the native mask.
-    const proof = peek && !frame.placeholder && !frame.spatial && action && frame.interaction?.request === action &&
+    const proof = peek && !frame.spatial && action && frame.interaction?.request === action &&
       owner?.catalogRevision !== undefined && owner.catalogRevision === frame.flat?.catalogRevision
       ? frame.flat?.peekTouchAt?.(x, y) : undefined
     const marked = proof && owner?.petId === proof.petId && owner.revision === proof.revision &&
       map?.zones && Object.hasOwn(map.zones, proof.hotspot.id) && map.zones[proof.hotspot.id] === proof.partId
       ? proof.hotspot : undefined
-    const mapped = !frame.placeholder && (!frame.fallback || frame.flat?.stillAction || marked) ? map : undefined
+    const mapped = !frame.fallback || frame.flat?.stillAction || marked ? map : undefined
     const spatial = mapped?.spatial?.length ? frame.spatial?.pick(u, v, mapped.spatial)?.zone : undefined
-    const hotspot = marked ?? (!frame.placeholder && !frame.spatial ? frame.hotspotAt?.(u, v) : undefined)
+    const hotspot = marked ?? (!frame.spatial ? frame.hotspotAt?.(u, v) : undefined)
     const selected = mapped && (marked ? action : frame.flat?.stillAction ?? frame.interaction?.selected ?? action ?? hotspot?.action)
     const pose = selected && (normalizeLegacyActionId(selected) ?? selected)
     const binding = hotspot && mapped?.zones && Object.hasOwn(mapped.zones, hotspot.id) ? mapped.zones[hotspot.id] : undefined

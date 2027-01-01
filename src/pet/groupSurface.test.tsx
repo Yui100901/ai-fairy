@@ -484,17 +484,33 @@ async function spread(mode: Group['mode']) {
     status: async () => ({ mode: 'desktop', tray: true, canPosition: true }),
     placeMembers, interaction,
   })
-  const paint = (index: number, alpha = 255) => {
+  const paint = (index: number, alpha = 255, placeholder = false) => {
     const canvas = member(index).querySelector('canvas')!
     const { left, top, size } = members[index]!
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, top, size, size))
     setFrame(canvas, { aspect: 1, regions: [], rect: { x: 0, y: 0, width: 1, height: 1 },
-      alphaAt: () => alpha, copyTo: () => {} }, false)
+      placeholder, alphaAt: () => alpha, copyTo: () => {} }, false)
   }
   return { ...group, interaction, placeMembers, paint }
 }
 
 const press = { pointerId: 3, button: 0, buttons: 1, isPrimary: true, clientX: 300, clientY: 60 }
+
+it.each(['sync', 'free'] as const)('ignores the front copy’s poster only while loading in %s mode', async mode => {
+  const { paint, placeMembers } = await spread(mode)
+  paint(1)
+  paint(2, 255, true)
+  fireEvent.contextMenu(member(2), { ...press, button: 2 })
+  expect(member(1).getAttribute('aria-expanded')).toBe('true')
+  fireEvent.keyDown(window, { key: 'Escape' })
+  fireEvent.pointerDown(member(2), press)
+  fireEvent.pointerMove(member(2), { ...press, clientX: 315 })
+  expect(placeMembers).toHaveBeenLastCalledWith({ member: 1, anchor: [.5, .5] })
+  await act(async () => { fireEvent.pointerUp(window, press) })
+  paint(2)
+  fireEvent.contextMenu(member(2), { ...press, button: 2 })
+  expect(member(2).getAttribute('aria-expanded')).toBe('true')
+})
 
 it.each(['sync', 'free'] as const)('moves the painted member under transparent overlap in %s mode', async mode => {
   const { placeMembers, paint, host, ui, interaction, change } = await spread(mode)
