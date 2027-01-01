@@ -3,7 +3,7 @@ import { hotspotAt, type Hotspot } from '../../appearance/hotspots'
 import { hitThreshold } from '../../appearance/frame'
 import type { Bounds } from './silhouette'
 import { partById, type Part } from './parts'
-import { adopt, capacity, checkZone, duplicate, freeId, inFrame, noteFor, sources, uses, type ZoneNote } from './zoneDraft'
+import { adopt, capacity, checkZone, duplicate, freeId, inFrame, rowNotes, sources, uses, type ZoneNote } from './zoneDraft'
 import { useRecognition } from './useRecognition'
 import { ZoneFields, type CopyTargets } from './ZoneFields'
 import './kit.css'
@@ -63,7 +63,7 @@ export function FrameEditor({ canvasRef, ready, action, frame, first, last, fram
   const [draft, draw] = useState<Bounds>()
   const start = useRef<{ point: Point; pointer: number }>(undefined)
   const local = useRef(new WeakMap<Hotspot, ZoneNote>())
-  const notes = zones.map((z, i) => noteFor(z, saved?.[i] ?? local.current.get(z), parts))
+  const notes = rowNotes(zones, zones.map((z, i) => saved?.[i] ?? local.current.get(z)), parts)
   const index = Math.min(selection, Math.max(zones.length - 1, 0))
   const zone = zones[index], note = notes[index]
   const taken = [...reserved, ...reservedIds, ...zones.flatMap((z, i) => i === index ? [] : [z.id])]

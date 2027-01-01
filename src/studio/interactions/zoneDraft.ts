@@ -17,6 +17,23 @@ export function noteFor(zone: Hotspot, note?: ZoneNote, parts?: Readonly<Record<
   return { source: note?.source ?? 'author', locked: !!note?.locked, partId }
 }
 
+// A partially typed id can belong to several rows. Only a unique id can
+// hydrate a row from the map. Until then each row retains its own note.
+export function rowNotes(zones: readonly Hotspot[], notes: readonly (ZoneNote | undefined)[],
+  parts?: Readonly<Record<string, string>>) {
+  const bindings = { ...parts }
+  const seen = new Set<string>()
+  for (const { id } of zones) {
+    if (seen.has(id)) delete bindings[id]
+    seen.add(id)
+  }
+  return zones.map((zone, i) => {
+    const note = notes[i]
+    if (note && (!Object.hasOwn(bindings, zone.id) || note.partId === bindings[zone.id])) return note
+    return noteFor(zone, note, bindings)
+  })
+}
+
 export function inFrame(zone: Hotspot, action: string, frame: number) {
   return zone.action === action &&
     (zone.firstFrame === undefined || frame >= zone.firstFrame && frame <= zone.lastFrame!)
