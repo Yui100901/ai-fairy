@@ -36,7 +36,10 @@ function fixture(id: string, audio = true, reduced = false, listen = true) {
   const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
     if (this instanceof HTMLVideoElement && this.hasAttribute('src')) {
-      Object.defineProperties(this, { videoWidth: { value: 80 }, videoHeight: { value: 40 } })
+      Object.defineProperties(this, {
+        videoWidth: { value: 80 }, videoHeight: { value: 40 },
+        paused: { value: false, configurable: true },
+      })
       videos.push(this)
     }
   })
@@ -430,4 +433,154 @@ it.each([1500, undefined])('isolates a failed end at %s from a shorter cut of th
   await advance()
   expect(f.requests).toHaveLength(count + 1)
   expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频播放中出现不可见帧'))
+})
+
+// WebKitGTK can report decoded frames and time updates without ever
+// delivering the advertised video frame callback. Keep both clocks separate.
+async function callbackPlayer(id: string) {
+  const f = fixture(id, false, false, false)
+  await advance()
+  const video = f.videos[0]!
+  const callbacks: (() => void)[] = []
+  const cancel = vi.fn()
+  let decoded = 1
+  let dropped = 0
+  let paused = false
+  Object.defineProperties(video, {
+    requestVideoFrameCallback: { value: (callback: () => void) => callbacks.push(callback) },
+    cancelVideoFrameCallback: { value: cancel },
+    getVideoPlaybackQuality: { value: () => ({ totalVideoFrames: decoded, droppedVideoFrames: dropped }) },
+    paused: { get: () => paused },
+  })
+  f.load()
+  await advance(60)
+  expect(f.sample).toHaveBeenCalledOnce()
+  expect(callbacks).toHaveLength(1)
+  return {
+    ...f, callbacks, cancel, video,
+    frame(count: number) { decoded = count },
+    progress(count: number, missing = 0) {
+      decoded = count
+      dropped = missing
+      video.currentTime += .25
+      video.dispatchEvent(new Event('timeupdate'))
+    },
+    pausePlayback(value: boolean) {
+      paused = value
+      video.dispatchEvent(new Event(value ? 'pause' : 'playing'))
+    },
+  }
+}
+
+it('uses the existing rate limit only after frames advance without callback delivery', async () => {
+  const f = await callbackPlayer('silent-callback')
+  f.progress(4)
+  await advance(250)
+  f.progress(7)
+  expect(f.cancel).toHaveBeenCalledWith(1)
+  expect(f.sample).toHaveBeenCalledTimes(2)
+  f.callbacks[0]!() // already queued before cancellation
+  await advance(200)
+  expect(f.sample).toHaveBeenCalledTimes(2)
+  f.frame(8)
+  await advance(100)
+  expect(f.sample).toHaveBeenCalledTimes(3)
+  expect(f.callbacks).toHaveLength(1)
+  f.pausePlayback(true)
+  f.progress(11)
+  await advance(300)
+  expect(f.sample).toHaveBeenCalledTimes(3)
+  f.pausePlayback(false)
+  await advance(100)
+  expect(f.sample).toHaveBeenCalledTimes(4)
+  f.hide(true)
+  await advance()
+  expect(f.video.ontimeupdate).toBeNull()
+  f.frame(14)
+  f.callbacks[0]!()
+  await advance(1000)
+  expect(f.sample).toHaveBeenCalledTimes(4)
+  expect(f.requests).toEqual([false])
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('leaves healthy and low frame rates on callbacks and ignores dropped frames and counter resets', async () => {
+  const f = await callbackPlayer('slow-callback')
+  f.progress(Number.NaN)
+  f.progress(12)
+  for (const [frames, dropped] of [[13, 1], [18, 6], [1, 0], [2, 0]] as const) {
+    await advance(700)
+    f.progress(frames, dropped)
+  }
+  expect(f.sample).toHaveBeenCalledOnce()
+  f.callbacks[0]!()
+  await advance(60)
+  f.progress(5)
+  f.callbacks[1]!()
+  await advance(150)
+  f.progress(8)
+  expect(f.sample).toHaveBeenCalledTimes(3)
+  expect(f.cancel).not.toHaveBeenCalled()
+  f.change('new-callback')
+  await advance()
+  expect(f.cancel).toHaveBeenCalledWith(3)
+  f.callbacks[2]!()
+  f.progress(16)
+  await advance(250)
+  expect(f.sample).toHaveBeenCalledTimes(3)
+  expect(f.requests).toEqual([false, false])
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('checks alpha again when a silent callback is replaced and preserves the final poster', async () => {
+  const f = await callbackPlayer('silent-empty')
+  f.progress(3)
+  await advance(250)
+  f.sample.mockReturnValueOnce({ data: Uint8ClampedArray.of(0, 0, 0, 0) })
+  f.progress(6)
+  await advance()
+  expect(f.notice).toHaveBeenLastCalledWith('视频播放中出现不可见帧。已显示静态图。')
+  expect(f.draw.mock.calls.at(-1)![0]).toBe(f.poster)
+  const canvas = f.view.container.querySelector('canvas')!
+  expect(getFrame(canvas)).toMatchObject({ placeholder: false, fallback: '静态图' })
+  f.callbacks[0]!()
+  await advance(100)
+  expect(f.sample).toHaveBeenCalledTimes(2)
+  expect(f.urls.size).toBe(0)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('abandons a pending callback on pause and never runs a second clock after resume', async () => {
+  const f = await callbackPlayer('paused-callback')
+  f.progress(1)
+  f.pausePlayback(true)
+  f.progress(8)
+  f.callbacks[0]!()
+  await advance(200)
+  expect(f.cancel).toHaveBeenCalledWith(1)
+  expect(f.sample).toHaveBeenCalledOnce()
+  f.pausePlayback(false)
+  f.pausePlayback(false)
+  expect(f.callbacks).toHaveLength(2)
+  f.progress(9)
+  await advance(250)
+  f.progress(14)
+  const base = f.sample.mock.calls.length
+  for (let frame = 15; frame < 75; frame++) {
+    f.progress(frame)
+    f.callbacks[1]!()
+    await advance(16)
+  }
+  const samples = f.sample.mock.calls.length - base
+  expect(samples).toBeGreaterThan(1)
+  expect(samples).toBeLessThanOrEqual(24)
+  expect(f.callbacks).toHaveLength(2)
+  f.view.unmount()
+  f.callbacks[1]!()
+  await advance(250)
+  expect(f.sample).toHaveBeenCalledTimes(base + samples)
+  expect(vi.getTimerCount()).toBe(0)
 })
