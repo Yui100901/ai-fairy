@@ -709,6 +709,9 @@ it('plays the second half on WebKitGTK and realigns the same sound when the whol
   sound.currentTime = 1.96
   f.video.currentTime = 2
   f.video.dispatchEvent(new Event('timeupdate'))
+  expect(f.video.currentTime).toBe(2)
+  f.video.dispatchEvent(new Event('ended'))
+  await advance(1)
   expect(f.video.currentTime).toBe(0)
   f.video.dispatchEvent(new Event('seeked'))
   expect(sound.currentTime).toBe(0)
@@ -731,8 +734,13 @@ it('restarts a paused WebKitGTK loop only at ended and ignores late events after
   const ended = f.video.onended!
   f.video.currentTime = 2
   f.video.dispatchEvent(new Event('ended'))
+  expect(f.video.currentTime).toBe(2)
+  await advance(1)
   expect(f.video.currentTime).toBe(0)
   f.video.dispatchEvent(new Event('timeupdate'))
+  expect(f.replay).not.toHaveBeenCalled()
+  f.video.dispatchEvent(new Event('seeked'))
+  await advance()
   expect(f.replay).toHaveBeenCalledOnce()
   f.hide(true)
   await advance()
@@ -741,6 +749,81 @@ it('restarts a paused WebKitGTK loop only at ended and ignores late events after
   ended.call(f.video, new Event('ended'))
   expect(f.replay).toHaveBeenCalledOnce()
   expect(f.urls.size).toBe(0)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('cancels a queued GTK rewind when the view is hidden before the next task', async () => {
+  const f = await gtkPlayer('gtk-pending-hide')
+  f.video.currentTime = 2
+  f.video.dispatchEvent(new Event('ended'))
+  f.hide(true)
+  await advance(6000)
+  expect(f.video.currentTime).toBe(2)
+  expect(f.replay).not.toHaveBeenCalled()
+  expect(f.urls.size).toBe(0)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('never paints a GTK cut while rewind is pending or repeats a queued seek', async () => {
+  const f = gtkCut('pending-gtk-cut', 667)
+  await advance()
+  const video = f.videos.at(-1)!
+  Object.defineProperty(video, 'duration', { value: 2 })
+  f.load()
+  video.dispatchEvent(new Event('seeked'))
+  await advance(150)
+  const samples = f.sample.mock.calls.length
+  let time = 1.5
+  const seek = vi.fn((value: number) => { time = value })
+  Object.defineProperty(video, 'currentTime', { get: () => time, set: seek })
+  for (const event of ['timeupdate', 'ended', 'playing', 'timeupdate']) video.dispatchEvent(new Event(event))
+  expect(seek).not.toHaveBeenCalled()
+  await advance(250)
+  expect(seek).toHaveBeenCalledOnce()
+  expect(time).toBeCloseTo(.500667)
+  expect(f.sample).toHaveBeenCalledTimes(samples)
+  video.dispatchEvent(new Event('seeked'))
+  await advance()
+  expect(f.sample.mock.calls.length).toBeGreaterThan(samples)
+  expect(f.requests).toEqual([false])
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not revive a GTK loop if its delayed play promise resolves after unmount', async () => {
+  const f = await gtkPlayer('gtk-late-play')
+  let resume!: () => void
+  Object.defineProperty(f.video, 'paused', { value: true })
+  f.replay.mockImplementation(() => new Promise<void>(resolve => { resume = resolve }))
+  f.video.currentTime = 2
+  f.video.dispatchEvent(new Event('ended'))
+  await advance(1)
+  f.video.dispatchEvent(new Event('seeked'))
+  expect(f.replay).toHaveBeenCalledOnce()
+  f.view.unmount()
+  const count = f.sample.mock.calls.length
+  resume()
+  await advance(5500)
+  expect(f.sample).toHaveBeenCalledTimes(count)
+  expect(f.urls.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('bounds a missing GTK seek completion and ignores a late callback after fallback', async () => {
+  const f = await gtkPlayer('gtk-missing-seek')
+  f.video.currentTime = 2
+  f.video.dispatchEvent(new Event('ended'))
+  await advance(1)
+  const late = f.video.onseeked!
+  expect(late).toBeTypeOf('function')
+  await advance(5000)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频循环定位失败'))
+  expect(f.urls.size).toBe(0)
+  late.call(f.video, new Event('seeked'))
+  await advance()
+  expect(f.replay).not.toHaveBeenCalled()
   f.view.unmount()
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -859,6 +942,7 @@ it('recovers a fully loaded final frame without ended, never rewinding still or 
   expect(f.video.currentTime).toBe(0)
   expect(f.requests).toEqual([false])
   f.frame(1)
+  f.video.dispatchEvent(new Event('seeked'))
   await advance(100)
   f.video.currentTime = 1.916
   f.frame(22)
