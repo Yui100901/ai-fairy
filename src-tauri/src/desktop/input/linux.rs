@@ -1,4 +1,5 @@
 //! Input regions for the composited X11 backend.
+use super::super::platform::Platform;
 use super::{Mask, Masks};
 use gtk::{
     prelude::{WidgetExt, WidgetExtManual},
@@ -9,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 impl Mask {
     fn region(&self) -> Option<gtk::cairo::Region> {
         use gtk::cairo::{RectangleInt, Region};
-        if self.interacting || (self.published && self.rows.is_empty()) {
+        if self.unrestricted() {
             return None;
         }
         let rectangles: Vec<_> = self
@@ -33,7 +34,13 @@ impl Mask {
 
 fn refresh(widget: &ApplicationWindow, app: &AppHandle, label: &str) {
     let mask = app.state::<Masks>().read(label);
-    widget.input_shape_combine_region(mask.region().as_ref());
+    if let Some(regions) = &app.state::<Platform>().regions {
+        if let Some(surface) = widget.window() {
+            regions.apply(&surface, &mask, widget.scale_factor());
+        }
+    } else {
+        widget.input_shape_combine_region(mask.region().as_ref());
+    }
 }
 
 pub(crate) fn shape(window: &WebviewWindow, watch: bool) -> Result<(), String> {
@@ -46,6 +53,10 @@ pub(crate) fn shape(window: &WebviewWindow, watch: bool) -> Result<(), String> {
             let Ok(native) = target.gtk_window() else {
                 return;
             };
+            // Set the empty shape on the real X11 surface before it is mapped.
+            if watch && target.state::<Platform>().regions.is_some() && !native.is_realized() {
+                native.realize();
+            }
             refresh(&native, target.app_handle(), target.label());
             if watch {
                 // Some X11 window managers create a full input frame around a

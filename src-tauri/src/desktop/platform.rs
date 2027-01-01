@@ -20,6 +20,9 @@ pub struct Status {
     tray: bool,
     can_position: bool,
     track_drag: bool,
+    #[cfg(target_os = "linux")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_mask_scale: Option<u8>,
 }
 
 // GTK objects must stay on the main thread. Cache only capability decisions.
@@ -28,6 +31,8 @@ pub(super) struct Platform {
     pub(super) mode: Mode,
     pub can_position: bool,
     fallback: Mutex<HashSet<String>>,
+    #[cfg(target_os = "linux")]
+    pub(super) regions: Option<super::input::Regions>,
 }
 
 impl Platform {
@@ -36,6 +41,8 @@ impl Platform {
             mode,
             can_position,
             fallback: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            regions: None,
         }
     }
 
@@ -79,12 +86,16 @@ impl Platform {
         }
         // The actual GTK connection wins over WAYLAND_DISPLAY. XWayland can
         // expose both display variables and GDK_BACKEND may select either.
-        Self::linux(
+        let mut platform = Self::linux(
             display.type_().name(),
             screen.is_composited(),
             screen.rgba_visual().is_some(),
             display.supports_input_shapes(),
-        )
+        );
+        if platform.mode == Mode::Desktop {
+            platform.regions = super::input::Regions::open(&display);
+        }
+        platform
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -123,11 +134,14 @@ impl Platform {
     }
 
     pub fn status(&self, label: &str, tray: bool) -> Status {
+        let mode = self.mode_for(label);
         Status {
-            mode: self.mode_for(label),
+            mode,
             tray,
             can_position: self.can_position,
             track_drag: self.track_drag(),
+            #[cfg(target_os = "linux")]
+            max_mask_scale: (mode == Mode::Desktop && self.regions.is_some()).then_some(2),
         }
     }
 }

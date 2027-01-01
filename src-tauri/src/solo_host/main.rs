@@ -169,9 +169,13 @@ async fn solo_members(
 }
 
 #[tauri::command]
-fn solo_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> std::result::Result<(), String> {
+fn solo_hit_map(
+    window: WebviewWindow,
+    rows: Vec<Vec<u16>>,
+    scale: Option<u8>,
+) -> std::result::Result<(), String> {
     owner(&window)?.require(Role::Pet)?;
-    input::set_rows(&window, rows)
+    input::set_rows(&window, rows, scale)
 }
 
 #[tauri::command]

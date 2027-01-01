@@ -29,6 +29,8 @@ struct Mask {
     // Interaction changes can arrive before the first frame.
     #[cfg(target_os = "linux")]
     published: bool,
+    #[cfg(target_os = "linux")]
+    physical: bool,
     interacting: bool,
     #[cfg(any(not(target_os = "linux"), test))]
     through: bool,
@@ -67,7 +69,7 @@ impl Masks {
     }
 }
 
-// Rows use half-open [start,end) spans in CSS pixels. Leave a small margin
+// Rows use half-open [start,end) spans in mask units. Leave a small margin
 // above the largest supported size for rounding under fractional scaling.
 fn valid(rows: &Rows) -> bool {
     // Bound the number of GTK rectangles independently of desktop size.
@@ -83,6 +85,11 @@ fn valid(rows: &Rows) -> bool {
 }
 
 impl Mask {
+    #[cfg(target_os = "linux")]
+    fn unrestricted(&self) -> bool {
+        self.interacting || (self.published && self.rows.is_empty())
+    }
+
     fn publish(&mut self, rows: Rows) {
         self.rows = Arc::new(rows);
         #[cfg(target_os = "linux")]
@@ -92,15 +99,45 @@ impl Mask {
     }
 }
 
-pub(super) fn set_rows(window: &WebviewWindow, rows: Rows) -> Result<(), String> {
+fn valid_scale(rows: &Rows, scale: Option<u8>, supports_pixels: bool) -> bool {
+    match scale {
+        None => true,
+        // Bound IPC even if the X11 server can accept much larger requests.
+        Some(2) if supports_pixels => rows.iter().map(Vec::len).sum::<usize>() <= 65_000,
+        _ => false,
+    }
+}
+
+pub(super) fn set_rows(
+    window: &WebviewWindow,
+    rows: Rows,
+    scale: Option<u8>,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let supports_pixels = scale.is_some()
+        && !super::platform::compatible(window.app_handle(), window.label())
+        && window
+            .state::<super::platform::Platform>()
+            .regions
+            .is_some();
+    #[cfg(not(target_os = "linux"))]
+    let supports_pixels = false;
     let valid = valid(&rows);
+    // An unsupported density must not replace a valid shape with plain input.
+    if scale.is_some() && (!valid || !valid_scale(&rows, scale, supports_pixels)) {
+        return Err("精灵热区比例或范围不受支持".into());
+    }
     // [] restores normal input for errors or explicit controls. A valid row
     // per CSS pixel with no spans is a transparent (e.g. loading) frame.
     // Keep its height so an invisible window cannot eat desktop clicks.
     let rows = if valid { rows } else { vec![] };
-    window
-        .state::<Masks>()
-        .update(window.label(), |m| m.publish(rows));
+    window.state::<Masks>().update(window.label(), |m| {
+        m.publish(rows);
+        #[cfg(target_os = "linux")]
+        {
+            m.physical = scale.is_some();
+        }
+    });
     apply(window)?;
     valid.then_some(()).ok_or_else(|| "精灵热区超出范围".into())
 }
@@ -118,6 +155,12 @@ pub(super) fn interact(window: &WebviewWindow, active: bool) -> Result<(), Strin
 pub(super) fn interacting(window: &WebviewWindow) -> bool {
     window.state::<Masks>().read(window.label()).interacting
 }
+
+#[cfg(target_os = "linux")]
+#[path = "input/x11.rs"]
+mod x11;
+#[cfg(target_os = "linux")]
+pub(super) use x11::Regions;
 
 #[cfg(target_os = "linux")]
 #[path = "input/linux.rs"]
@@ -324,6 +367,22 @@ pub(super) fn clear(app: &AppHandle, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_rows_require_server_support_and_a_bounded_payload() {
+        let mut rows = vec![(0..130).collect::<Vec<u16>>(); 500];
+        assert!(valid(&rows));
+        assert!(valid_scale(&rows, None, false));
+        assert!(!valid_scale(&rows, Some(2), false));
+        assert!(valid_scale(&rows, Some(2), true));
+        for scale in [0, 1, 3, u8::MAX] {
+            assert!(!valid_scale(&rows, Some(scale), true));
+        }
+        rows.push(vec![0, 1]);
+        assert!(valid(&rows));
+        assert!(valid_scale(&rows, None, true));
+        assert!(!valid_scale(&rows, Some(2), true));
+    }
 
     #[test]
     fn mixed_retina_scales_keep_transparent_hits_aligned() {

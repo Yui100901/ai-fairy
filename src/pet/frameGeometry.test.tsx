@@ -8,7 +8,7 @@ import type { RenderFrame } from '../appearance/frame'
 import type { Desktop } from '../desktop'
 import { usePeekOffset } from './interactionPhase'
 import { usePerchAlignment } from './Perch'
-import { useHitMap } from './hitMap'
+import { silhouette, useHitMap } from './hitMap'
 import { zoneAt } from './gesture'
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
@@ -27,7 +27,7 @@ function sprite(left: number, bottom = 90, width = 20): RenderFrame {
 
 // Only the decoder is replaced. Exercise the real renderer lifecycle,
 // including its 250 ms status throttle and the desktop mask scheduler.
-function stage(walk = false) {
+function stage(walk = false, maxScale?: 2) {
   vi.useFakeTimers()
   let player!: RenderContext
   const registry: Registry = { pack: {
@@ -42,7 +42,7 @@ function stage(walk = false) {
     const root = useRef<HTMLElement>(null)
     usePeekOffset(root, walk ? undefined : 'left', 100, { size: 100, left: 0 })
     usePerchAlignment(root, walk ? .9 : undefined, 100, false, walk ? 'left' : undefined, true)
-    useHitMap(host, root, packId, false, failed)
+    useHitMap(host, root, packId, false, failed, maxScale)
     return <main ref={root}><button data-member="0"><RenderSurface registry={registry} target="test"
       packId={packId} size={100} appearance="codex" pose="idle" action={action} purpose="desktop" /></button></main>
   }
@@ -167,4 +167,42 @@ it('announces a first real video frame immediately after its temporary poster', 
   app.draw(sprite(30))
   expect(app.status).toHaveBeenCalledTimes(2)
   expect(app.offset()).toBe(-30)
+})
+
+it('keeps logical rows if the desktop does not advertise doubled input', async () => {
+  vi.stubGlobal('devicePixelRatio', 2)
+  try {
+    const app = stage()
+    app.draw(sprite(30))
+    await tick(100)
+    expect(app.setMask.mock.calls.at(-1)).toHaveLength(1)
+    expect(app.setMask.mock.calls.at(-1)![0]).toHaveLength(100)
+    expect(app.row(35)).toEqual([0, 20])
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('publishes the device scale with its rows and retires a hidden X11 surface transparently', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.stubGlobal('devicePixelRatio', 2)
+  try {
+    const app = stage(false, 2)
+    app.draw(sprite(30))
+    await tick(100)
+    expect(app.setMask).toHaveBeenLastCalledWith(expect.any(Array), 2)
+    expect(app.setMask.mock.calls.at(-1)![0]).toHaveLength(200)
+    expect(app.row(70)).toEqual([0, 40])
+    expect(silhouette(app.canvas.closest('main')!)?.[35]).toEqual([0, 20])
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    await tick(100)
+    expect(app.setMask).toHaveBeenLastCalledWith(Array.from({ length: 100 }, () => []))
+    vi.stubGlobal('devicePixelRatio', 1)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    app.draw(sprite(30))
+    await tick(100)
+    expect(app.setMask.mock.calls.at(-1)).toHaveLength(1)
+    expect(app.setMask.mock.calls.at(-1)![0]).toHaveLength(100)
+    expect(app.row(35)).toEqual([0, 20])
+  } finally { vi.unstubAllGlobals() }
 })

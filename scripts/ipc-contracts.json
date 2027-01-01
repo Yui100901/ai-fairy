@@ -596,6 +596,17 @@
     ],
     "output": "写入后授权与新修订"
   },
+  "set_pet_hit_map": {
+    "bounds": "有序半开区间，行数和端点坐标至多 16385，总端点至多 1048576。仅宿主声明 maxMaskScale 为 2 的 X11 窗口可指定 scale 为 2，此时至多 65000 个端点",
+    "caller": "当前已登记的精灵窗口",
+    "cancel": "单次写入只保留最新待发送遮罩，隐藏时发布全透明，交互期间暂停穿透，关闭清除",
+    "client": "src/desktop.ts",
+    "input": [
+      "rows",
+      "scale"
+    ],
+    "output": "本窗口的原生输入区域更新结果"
+  },
   "set_pet_interaction": {
     "bounds": "每窗一张票，宿主核验原件修订和抓取阶段",
     "caller": "活动精灵窗口",
@@ -638,6 +649,17 @@
       "schema"
     ],
     "output": "X11 捕获拖动与 Windows 单宠的一次性拖动编号，系统后备路径返回空"
+  },
+  "solo_hit_map": {
+    "bounds": "有序半开区间，行数和端点坐标至多 16385，总端点至多 1048576。仅宿主声明 maxMaskScale 为 2 的 X11 窗口可指定 scale 为 2，此时至多 65000 个端点",
+    "caller": "独立包的精灵窗口",
+    "cancel": "单次写入只保留最新待发送遮罩，隐藏时发布全透明，交互期间暂停穿透，关闭清除",
+    "client": "src/solo/host.ts",
+    "input": [
+      "rows",
+      "scale"
+    ],
+    "output": "本窗口的原生输入区域更新结果"
   },
   "solo_members": {
     "bounds": "非兼容窗口，当前会话 2 至 64 名成员。drag 为空时重排，拖动可见窗口时仅传组内索引或整组、归一化锚点和可选的 mouse 标记，宿主读取指针",

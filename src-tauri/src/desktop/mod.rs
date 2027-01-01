@@ -266,9 +266,13 @@ pub async fn pet_edge(
 }
 
 #[tauri::command]
-pub fn set_pet_hit_map(window: WebviewWindow, rows: Vec<Vec<u16>>) -> Result<(), String> {
+pub fn set_pet_hit_map(
+    window: WebviewWindow,
+    rows: Vec<Vec<u16>>,
+    scale: Option<u8>,
+) -> Result<(), String> {
     pet_window(&window)?;
-    input::set_rows(&window, rows)
+    input::set_rows(&window, rows, scale)
 }
 
 // The webview may only request a fresh native sample of its own surface.
