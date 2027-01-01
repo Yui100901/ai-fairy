@@ -28,6 +28,25 @@ pub(super) fn ending_session() -> bool {
     false
 }
 
+pub(crate) fn activate_main(main: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::Manager;
+        // Only remap on an explicit request to retrieve the dismissed
+        // house. Keep the same WebView, drafts and floating windows.
+        if main
+            .try_state::<super::Platform>()
+            .is_some_and(|p| p.take_house_remap())
+        {
+            let _ = main.hide();
+        }
+    }
+    let _ = main.unminimize();
+    let _ = main.show();
+    super::layout::restore_main(main);
+    let _ = main.set_focus();
+}
+
 pub(super) fn intercept(label: &str, mode: Mode, exiting: bool) -> bool {
     label == MAIN && matches!(mode, Mode::Tray) && !exiting
 }

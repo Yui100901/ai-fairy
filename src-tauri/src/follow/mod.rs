@@ -252,10 +252,7 @@ pub fn tray_all(app: &AppHandle, visible: bool, failed: &[PetId]) {
 
 pub fn activate(app: &AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
-        let _ = main.unminimize();
-        let _ = main.show();
-        desktop::restore_main(&main);
-        let _ = main.set_focus();
+        desktop::activate_main(&main);
     }
     refresh(app);
 }
