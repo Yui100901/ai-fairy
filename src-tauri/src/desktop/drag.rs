@@ -96,6 +96,12 @@ fn follow(
 }
 
 pub(crate) fn track(window: &WebviewWindow, anchor: [f64; 2]) -> Result<(), &'static str> {
+    track_held(window, anchor).map(drop)
+}
+
+// A queued request may reach GTK after button-up. Keep that distinct
+// from a held sample that already matches the current window position.
+pub(crate) fn track_held(window: &WebviewWindow, anchor: [f64; 2]) -> Result<bool, &'static str> {
     #[cfg(target_os = "linux")]
     if window.state::<platform::Platform>().track_drag() && gtk::is_initialized_main_thread() {
         use gtk::{
@@ -112,12 +118,13 @@ pub(crate) fn track(window: &WebviewWindow, anchor: [f64; 2]) -> Result<(), &'st
         let origin = native.position();
         let (_, x, y, buttons) = surface.device_position(&pointer);
         let primary = buttons.contains(ModifierType::BUTTON1_MASK);
-        if let Some((x, y)) =
-            follow(anchor, native.size(), origin, (x, y), primary).filter(|p| *p != origin)
-        {
+        let Some((x, y)) = follow(anchor, native.size(), origin, (x, y), primary) else {
+            return Ok(false);
+        };
+        if (x, y) != origin {
             native.move_(x, y);
         }
-        return Ok(());
+        return Ok(true);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (window, anchor);
@@ -175,6 +182,15 @@ mod tests {
         for anchor in [[-1., 10.], [10., 365.], [f64::NAN, 2.], [f64::INFINITY, 1.]] {
             assert_eq!(sample(anchor, true), None);
         }
+    }
+
+    #[test]
+    fn x11_grip_keeps_a_stationary_hold_but_ignores_the_next_unpressed_point() {
+        let origin = (620, 230);
+        let sample = |local, held| follow([174., 70.], (352, 364), origin, local, held);
+        assert_eq!(sample((174, 70), true), Some(origin));
+        assert_eq!(sample((270, 70), true), Some((716, 230)));
+        assert_eq!(sample((-276, 230), false), None);
     }
 
     fn sample(start: Point, scale: f64, local: [f64; 2]) -> (Geometry, Release) {

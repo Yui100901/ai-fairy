@@ -69,7 +69,7 @@ function pointer(type: string, timeStamp: number, changes: Partial<PointerEventI
 const grant = (revision: number, fast = true) => ({ schema: 1 as const, requestId: 7, revision, fast })
 async function start(first = pointer('pointermove', 10)) {
   const host = {
-    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => null),
     releaseGrip: vi.fn(async (_speed, revision) => grant(revision)),
     drag: vi.fn(), watch: vi.fn(), show: vi.fn(), list: vi.fn(),
   } satisfies Desktop
@@ -171,6 +171,44 @@ it.each(['placed', 'unchanged', 'shift', 'blur', 'cancel', 'stale'])(
   },
 )
 
+it.each(['first', 'after placement', 'back to start'])(
+  'ignores a grip sample taken after button-up (%s)', async mode => {
+    let reply!: (held: boolean) => void
+    const host = {
+      interaction: vi.fn(async (_active: boolean) => {}),
+      grip: vi.fn(async () => true), releaseGrip: vi.fn(async () => grant(2)),
+      confirmDrag: vi.fn(async () => mode === 'after placement'),
+      drag: vi.fn(), watch: vi.fn(), show: vi.fn(), list: vi.fn(),
+    } satisfies Desktop
+    if (mode !== 'first') host.grip.mockResolvedValueOnce(true)
+    host.grip.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+    const done = vi.fn(), started = vi.fn()
+    beginGrip(host, { anchor: [10, 10], first: pointer('pointermove', 10) }, 2, done, undefined, undefined, started)
+    await vi.advanceTimersByTimeAsync(0)
+    window.dispatchEvent(pointer('pointermove', 24, { screenX: 20 }))
+    if (mode === 'after placement') {
+      reply(false)
+      await vi.advanceTimersByTimeAsync(0)
+      window.dispatchEvent(pointer('pointermove', 29, { screenX: 30 }))
+    }
+    window.dispatchEvent(pointer('pointerup', 36, { screenX: 45, buttons: 0 }))
+    if (mode !== 'after placement') reply(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(started).toHaveBeenCalledTimes(mode === 'first' ? 0 : 1)
+    expect(host.grip).toHaveBeenCalledTimes(mode === 'first' ? 1 : 2)
+    expect(host.confirmDrag).toHaveBeenCalledOnce()
+    if (mode === 'after placement') {
+      expect(host.releaseGrip).toHaveBeenCalledOnce()
+      expect(done).toHaveBeenCalledWith(true, true, grant(2))
+    } else {
+      expect(host.releaseGrip).not.toHaveBeenCalled()
+      expect(host.interaction).toHaveBeenLastCalledWith(false)
+      expect(done).toHaveBeenCalledWith(false, false, undefined)
+    }
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
 it('keeps an established primary grip past the watchdog until a real release', async () => {
   const button = document.createElement('button')
   Object.assign(button, { hasPointerCapture: (id: number) => id === 3 })
@@ -204,7 +242,7 @@ it.each(['silent loss', 'lostpointercapture', 'stalled move'])('unlocks a renewe
   if (cause === 'lostpointercapture') window.dispatchEvent(pointer(cause, 30_020))
   else if (cause === 'silent loss') captured.mockReturnValue(false)
   else {
-    host.grip.mockImplementationOnce(() => new Promise<void>(() => {}))
+    host.grip.mockImplementationOnce(() => new Promise<null>(() => {}))
     window.dispatchEvent(pointer('pointermove', 30_020))
   }
   if (cause !== 'lostpointercapture') await vi.advanceTimersByTimeAsync(30_010)
@@ -261,7 +299,7 @@ it.each(['quick', 'long', 'reduced', 'shift', 'solo', 'group', 'gentle', 'edge',
   if (mode === 'group') visual.group = { mode: 'free', copies: [1] }
   const host: Desktop = {
     list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
-    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => null),
     releaseGrip: async (_speed, revision) => grant(revision, !['gentle', 'edge'].includes(mode)),
     toss: vi.fn(async (_v, _revision, started) => { started(flight); return { status: 'landed' as const } }),
   }
@@ -319,7 +357,7 @@ it.each([false, true].flatMap(regrab => [230, 1800].flatMap(ms =>
   const watchMove = vi.fn(async (_moved: () => void) => stop)
   const host: Desktop = {
     list: vi.fn(), watch: vi.fn(), show: vi.fn(), watchMove, drag: vi.fn(async () => {}),
-    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => null),
     releaseGrip: vi.fn(async (_speed, revision) => grant(revision, false)),
     toss: vi.fn<NonNullable<Desktop['toss']>>(async (_grant, _revision, started) => {
       started({ ...flight, progress: { falling: true, hits: 0, step: 1 } })
@@ -445,7 +483,7 @@ it.each(['soft', 'hard', 'grab', 'seat'] as const)('renders the selected pack on
   const host: Desktop = {
     list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(),
     profiles: { visual: async () => visual, list: vi.fn(), watch: async () => () => {}, update: vi.fn(), recover: vi.fn() },
-    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}),
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => null),
     releaseGrip: async (_speed, revision) => grant(revision),
     toss: async (_v, _revision, started) => {
       started({ ...flight, hard: mode === 'hard', progress: { falling: true, hits: 0, step: 1 } })

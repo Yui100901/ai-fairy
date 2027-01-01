@@ -59,13 +59,15 @@ pub(crate) fn confirm_pet_drag(
     request: DragCheck,
 ) -> Result<Option<bool>, String> {
     let owner = pet_id(&window)?;
-    let tracking = !request.grip && window.state::<platform::Platform>().track_drag();
+    let tracking = window.state::<platform::Platform>().track_drag();
     if !tracking && (!cfg!(windows) || platform::compatible(window.app_handle(), window.label())) {
         return Ok(None);
     }
     let valid = || {
         available(&window, owner, request.revision)
-            && (!request.grip || allows_grip(&window, owner.as_str()))
+            && (!request.grip
+                || (!platform::compatible(window.app_handle(), window.label())
+                    && allows_grip(&window, owner.as_str())))
     };
     let start = motion::drag_origin(&window).ok_or("拖动已结束")?;
     if request.schema != 1 || !valid() {
@@ -75,10 +77,7 @@ pub(crate) fn confirm_pet_drag(
     let mut actual = read()?;
     // X11 sampling ends on button-up. Only Windows can apply a fresh
     // corroborated correction here. A queued move alone proves nothing.
-    if tracking {
-        return Ok(Some(actual != start));
-    }
-    if actual == start {
+    if !tracking && actual == start {
         let Some(sample) = request.sample else {
             return Ok(Some(false));
         };

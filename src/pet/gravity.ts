@@ -76,6 +76,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
   let released = false
   let forced = false
   let tracking = false
+  let sampledUp = false
   let moved = true
   let placed = false
   let unlocked = false
@@ -128,7 +129,12 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
       while (active && !released && moved) {
         moved = false
         requested = performance.now()
-        await host.grip!(anchor, revision)
+        // X11 checks the button and pointer in one native sample. Ignore
+        // late moves without undoing an earlier hold. Older hosts return null.
+        if (await host.grip!(anchor, revision) === false) {
+          sampledUp = true
+          return
+        }
         if (active && !placed && !forced) started?.()
         placed = true
       }
@@ -150,7 +156,7 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     samples.push(e)
     if (samples.length > 32) samples.shift()
     moved = true
-    if (placed && !tracking) pending = follow().catch(abort)
+    if (placed && !tracking && !sampledUp) pending = follow().catch(abort)
   }
   function release(e: PointerEvent) {
     if (e.pointerId !== first.pointerId || e.button !== 0 || !e.isPrimary) return

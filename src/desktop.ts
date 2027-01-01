@@ -66,7 +66,7 @@ export interface Desktop {
   drag: () => Promise<void | number>
   trackDrag?: (request: { schema: 1; anchor: Vector; revision: number; ticket?: number }) => Promise<void>
   confirmDrag?: (request: DragCheck) => Promise<boolean | null>
-  grip?: (anchor: Vector, revision: number) => Promise<void>
+  grip?: (anchor: Vector, revision: number) => Promise<boolean | null>
   releaseGrip?: (velocity: Vector, revision: number) => Promise<ReleaseGrant | undefined>
   toss?: (grant: ReleaseGrant, revision: number, started: (flight: Flight) => void) => Promise<TossFinish>
   watchMove?: (moved: () => void) => Promise<() => void>
