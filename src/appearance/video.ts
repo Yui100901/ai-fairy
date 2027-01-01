@@ -121,7 +121,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   const startMs = cut?.inMs ?? 0
   const endMs = cut?.outMs ?? Infinity
   let seekTime = startMs / 1000
-  const wholeLoop = !cut || (cut.mode === 'loop' && !startMs && endMs === Infinity)
+  const looping = !cut || cut.mode === 'loop'
+  const wholeLoop = looping && !startMs && endMs === Infinity
   // WebKitGTK can rewind native loops before the last second. Use the
   // existing cut loop from load time; switching midway can lose ended.
   const webKitGtk = navigator.platform.startsWith('Linux') &&
@@ -283,12 +284,12 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     return Number.isSafeInteger(frames) && frames >= 0 ? frames : undefined
   }
 
-  // WebKitGTK may send stalled for a fully buffered local loop while it
-  // is still drawing. Give the existing clock one second to prove progress
+  // WebKitGTK may send stalled for a fully buffered local loop (including
+  // a cut) while still drawing. Give the existing clock one second to prove progress
   // with a different, alpha-checked frame. Repeated events cannot renew it.
   function stalled() {
     if (disposed) return
-    if (webKitGtk && wholeLoop && missedCallbacks && shown && !document.hidden &&
+    if (webKitGtk && looping && missedCallbacks && shown && !document.hidden &&
         !video.paused && !video.seeking && !video.ended && !video.error &&
         video.networkState === video.NETWORK_LOADING && video.readyState >= video.HAVE_FUTURE_DATA &&
         performance.now() - updated < 1000) {
