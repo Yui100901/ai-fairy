@@ -211,13 +211,24 @@ fn solo_offline_receiver_reads_only_reviewed_frames_lines_and_clips_without_sour
         .any(|a| content
             .strip(&id, a["assetId"].as_u64().unwrap() as u16, 0, None)
             .is_ok_and(|b| b.starts_with(b"AFSP\x01\x00") && b[12..].starts_with(b"\x89PNG"))));
-    assert!(plan["candidates"]
+    let (asset, video) = plan["candidates"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|a| content
-            .media(&id, a["assetId"].as_u64().unwrap() as u16, false)
-            .is_ok()));
+        .find_map(|a| {
+            let asset = a["assetId"].as_u64().unwrap() as u16;
+            content
+                .media(&id, asset, false, None)
+                .ok()
+                .map(|data| (asset, data))
+        })
+        .unwrap();
+    let framed = content.media(&id, asset, false, Some(500)).unwrap();
+    assert_eq!(
+        framed.split_at(video.len()),
+        (video.as_slice(), &b"AFVT\x01\0\0\0"[..])
+    );
+    assert!(content.media(&id, asset, true, None).is_err());
     drop(content);
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
 }

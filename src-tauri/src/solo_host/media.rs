@@ -88,7 +88,7 @@ pub async fn read_pack_still(
     catalog_revision: Option<u64>,
 ) -> Read<Response> {
     owner(&window)?.require(Role::Pet)?;
-    let permit = ai_fairy::recipient::png_slot().await?;
+    let permit = ai_fairy::recipient::asset_slot().await?;
     read(window, false, move |c| {
         let _permit = permit;
         c.still(&pack_id, asset_id, catalog_revision)
@@ -106,7 +106,7 @@ pub async fn read_pack_strip(
     catalog_revision: Option<u64>,
 ) -> Read<Response> {
     owner(&window)?.require(Role::Pet)?;
-    let permit = ai_fairy::recipient::png_slot().await?;
+    let permit = ai_fairy::recipient::asset_slot().await?;
     read(window, false, move |c| {
         let _permit = permit;
         c.strip(&pack_id, asset_id, index, catalog_revision)
@@ -121,9 +121,14 @@ pub async fn read_pack_media(
     pack_id: String,
     asset_id: u16,
     audio: bool,
+    cut_start_ms: Option<u32>,
 ) -> Read<Response> {
+    owner(&window)?.require(Role::Pet)?;
+    let permit = ai_fairy::recipient::asset_slot().await?;
     read(window, audio, move |c| {
-        c.media(&pack_id, asset_id, audio).map(Response::new)
+        let _permit = permit;
+        c.media(&pack_id, asset_id, audio, cut_start_ms)
+            .map(Response::new)
     })
     .await
 }

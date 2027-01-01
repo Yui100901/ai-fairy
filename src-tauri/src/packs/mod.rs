@@ -438,20 +438,20 @@ pub async fn resolve_pack_action(
     .map_err(|_| BROKEN)?
 }
 
-async fn png_response(
+async fn asset_response(
     window: WebviewWindow,
     pack_id: String,
     catalog_revision: Option<u64>,
     read: impl FnOnce(&Packs, &str, bool) -> Result<Vec<u8>, String> + Send + 'static,
 ) -> Result<tauri::ipc::Response, String> {
     let main = access(&window, &pack_id)?;
-    let permit = playback::png_slot().await?;
+    let permit = playback::asset_slot().await?;
     let worker = window.clone();
     let id = pack_id.clone();
     let data = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         let packs = worker.state::<Packs>();
-        packs.bound_png(&id, main, catalog_revision, || read(&packs, &id, main))
+        packs.bound_asset(&id, main, catalog_revision, || read(&packs, &id, main))
     })
     .await
     .map_err(|_| BROKEN)??;
@@ -468,7 +468,7 @@ pub async fn read_pack_still(
     asset_id: Option<u16>,
     catalog_revision: Option<u64>,
 ) -> Result<tauri::ipc::Response, String> {
-    png_response(window, pack_id, catalog_revision, move |packs, id, main| {
+    asset_response(window, pack_id, catalog_revision, move |packs, id, main| {
         packs.still(id, asset_id, main)
     })
     .await
@@ -482,7 +482,7 @@ pub async fn read_pack_strip(
     index: u32,
     catalog_revision: Option<u64>,
 ) -> Result<tauri::ipc::Response, String> {
-    png_response(window, pack_id, catalog_revision, move |packs, id, main| {
+    asset_response(window, pack_id, catalog_revision, move |packs, id, main| {
         Ok(packs.strip(id, asset_id, index, main)?.packet())
     })
     .await
@@ -494,16 +494,12 @@ pub async fn read_pack_media(
     pack_id: String,
     asset_id: u16,
     audio: bool,
+    cut_start_ms: Option<u32>,
 ) -> Result<tauri::ipc::Response, String> {
-    let main = access(&window, &pack_id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        window
-            .state::<Packs>()
-            .media(&pack_id, asset_id, audio, main)
-            .map(tauri::ipc::Response::new)
+    asset_response(window, pack_id, None, move |packs, id, main| {
+        packs.media_packet(id, asset_id, audio, main, cut_start_ms)
     })
     .await
-    .map_err(|_| BROKEN)?
 }
 
 #[tauri::command]

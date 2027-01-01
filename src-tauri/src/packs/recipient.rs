@@ -3,7 +3,7 @@
 //! validator and renderer, without opening an installation or user catalog.
 use super::catalog::shelf::solo::Program;
 #[cfg(all(feature = "solo-host", not(test)))]
-pub use super::playback::png_slot;
+pub use super::playback::asset_slot;
 use super::*;
 use ai_fairy::solo::content::Bundle;
 use serde_json::Value;
@@ -236,7 +236,7 @@ impl Content {
         revision: Option<u64>,
     ) -> Result<Vec<u8>, String> {
         let pack = self.pack(id)?;
-        pack.bound_png(id, false, revision, || pack.still(id, asset, false))
+        pack.bound_asset(id, false, revision, || pack.still(id, asset, false))
     }
     pub fn strip(
         &self,
@@ -246,12 +246,21 @@ impl Content {
         revision: Option<u64>,
     ) -> Result<Vec<u8>, String> {
         let pack = self.pack(id)?;
-        pack.bound_png(id, false, revision, || {
+        pack.bound_asset(id, false, revision, || {
             Ok(pack.strip(id, asset, index, false)?.packet())
         })
     }
-    pub fn media(&self, id: &str, asset: u16, audio: bool) -> Result<Vec<u8>, String> {
-        self.pack(id)?.media(id, asset, audio, false)
+    pub fn media(
+        &self,
+        id: &str,
+        asset: u16,
+        audio: bool,
+        cut_start_ms: Option<u32>,
+    ) -> Result<Vec<u8>, String> {
+        let pack = self.pack(id)?;
+        pack.bound_asset(id, false, None, || {
+            pack.media_packet(id, asset, audio, false, cut_start_ms)
+        })
     }
     pub fn model(&self, id: &str, asset: u16, revision: Option<&str>) -> Result<Vec<u8>, String> {
         self.pack(id)?.bound_model(id, asset, false, revision)
