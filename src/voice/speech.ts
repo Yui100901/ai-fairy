@@ -259,7 +259,11 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     const mode = override && override !== 'line' ? override : item.voice
     const resolved = resolveSpeech(context.config, saved)
     const {service,error,capabilities} = resolved
-    if (mode === 'silent' || (inline && item.voice === 'silent') || saved.tts?.disabled || resolved.params.volume === 0)
+    // A recipient can play bundled recordings while synthesis is off.
+    // The house uses the pet preference to mute the entire line.
+    const audioOnly = context.synthesis === false && !inline && !!item.audio && !!readAudio
+    if (mode === 'silent' || (inline && item.voice === 'silent') ||
+        (saved.tts?.disabled && !audioOnly) || resolved.params.volume === 0)
       return report?.('voice-muted')
     const {params,changed,inRange,metrics} = adaptVoice(resolved,expression)
     const base = {
