@@ -221,7 +221,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
   }, [life.gravity, life.wall, dock.wall?.requestId])
   const collapsed = usePeek(host, hidden ? undefined : dock.peek, hovered,
     story.active || menu || !!custom || !!cue || !!line || kind !== 'idle', host?.solo?.quiet ?? life.quiet, live?.level, dock.wall?.near,
-    () => { if (status?.trackDrag && !origin.current && !dragging.current) setHovered(false) })
+    status?.trackDrag ? () => { if (!origin.current && !dragging.current) setHovered(false) } : undefined)
   useActivity(visual,mind,hidden || life.paused || life.quiet || muted,
     activity.sleepEvent?.stage === 'sleep-deep')
   const motionAllowed = !life.paused && !life.reduced && !life.prefs?.fixed

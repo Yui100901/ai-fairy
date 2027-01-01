@@ -315,6 +315,11 @@ export function usePeek(host: Desktop | undefined, side: string | undefined, hov
   interacting: boolean, muted: boolean, work?: string, nativeNear?: boolean, leave?: () => void) {
   const [near, approach] = useState(false)
   const [open, expand] = useState(false)
+  // Restoring a small silhouette can also replay mouseenter at its old
+  // local point. Use the existing sampler to confirm the pointer is still
+  // in the window before trusting a collapsed X11 hover.
+  const checkHover = !open && hovered && !!leave && !!host?.edgeNear && nativeNear === undefined && !muted
+  const wholeWindow = open || checkHover
   const leaveWindow = useEffectEvent(() => { if (hovered) leave?.() })
   useEffect(() => {
     approach(false)
@@ -323,21 +328,21 @@ export function usePeek(host: Desktop | undefined, side: string | undefined, hov
     let timer: number | undefined
     const sample = async () => {
       try {
-        const value = await host.edgeNear!(side === 'right', open)
+        const value = await host.edgeNear!(side === 'right', wholeWindow)
         if (active) {
           approach(value)
           // X11 can lose mouseleave as the expanding silhouette moves
-          // away. Only expanded samples cover the whole window.
-          if (open && value === false) leaveWindow()
+          // away. The narrow approach strip cannot prove a window exit.
+          if (wholeWindow && value === false) leaveWindow()
         }
       } catch { if (active) approach(false) }
       if (active) timer = window.setTimeout(sample, 140)
     }
     void sample()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [host, side, open, muted, interacting, nativeNear])
+  }, [host, side, wholeWindow, muted, interacting, nativeNear])
   const reminder = work === 'work-waiting' || work === 'work-done'
-  const show = hovered || (!muted && ((nativeNear ?? near) || reminder))
+  const show = (hovered && !checkHover) || (!muted && ((nativeNear ?? near) || reminder))
   useLayoutEffect(() => {
     if (!side) { expand(false); return }
     if (interacting) return

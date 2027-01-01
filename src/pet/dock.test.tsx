@@ -203,7 +203,7 @@ it.each([true, false])('recovers a lost mouseleave only on X11 (trackDrag=%s)', 
   fireEvent.keyDown(touch, { key: 'ContextMenu' })
   await act(async () => fireEvent.click(screen.getByRole('button', { name: '边缘探头' })))
   expect(stage()).toBe('left')
-  fireEvent.mouseEnter(touch)
+  await act(async () => { fireEvent.mouseEnter(touch) })
   await wait(130)
   expect(stage()).toBeUndefined()
   await wait(1400)
@@ -221,6 +221,20 @@ it.each([true, false])('recovers a lost mouseleave only on X11 (trackDrag=%s)', 
   fireEvent.mouseLeave(touch)
   await wait(700)
   expect(stage()).toBe('left')
+  if (!trackDrag) return
+
+  // Returning to the collapsed pose can send a second mouseenter at
+  // the old local point even though the physical pointer is far away.
+  fireEvent.mouseEnter(touch)
+  await wait(350)
+  expect(stage()).toBe('left')
+  await wait(1100)
+  expect(stage()).toBe('left')
+  inside = true
+  fireEvent.mouseEnter(touch)
+  await wait(150)
+  await wait(130)
+  expect(stage()).toBeUndefined()
 })
 
 it('ignores a delayed outside sample during interaction, after detach and after unmount', async () => {
@@ -231,6 +245,7 @@ it('ignores a delayed outside sample during interaction, after detach and after 
   const view = renderHook(({ side, busy, quiet }) =>
     usePeek(host, side, true, busy, quiet, undefined, undefined, leave), { initialProps: idle })
   const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  await act(async () => {})
   await wait(130)
   expect(view.result.current).toBeUndefined()
   for (const state of [{ ...idle, busy: true }, { ...idle, quiet: true }, { ...idle, side: '' }, null]) {
@@ -246,7 +261,7 @@ it('ignores a delayed outside sample during interaction, after detach and after 
     expect(leave).not.toHaveBeenCalled()
     expect(host.edgeNear).not.toHaveBeenCalled()
     if (state) {
-      view.rerender(idle)
+      await act(async () => { view.rerender(idle) })
       await wait(130)
     }
   }
