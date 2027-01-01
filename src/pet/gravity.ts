@@ -20,11 +20,21 @@ export type Flight = {
 }
 export type Grip = { anchor: Vector; first: PointerEvent }
 type Sample = Pick<PointerEvent, 'timeStamp' | 'screenX' | 'screenY'>
+const minVelocityMs = 8
+
+// Below the velocity threshold only an unchanged screen point is usable.
+// A reversal, jitter or a missing sample must not manufacture a gentle drop.
+function isShortStationaryRelease(samples: Sample[], end: Sample) {
+  const elapsed = end.timeStamp - samples[0]!.timeStamp
+  return elapsed >= 0 && elapsed < minVelocityMs && Number.isFinite(end.screenX) && Number.isFinite(end.screenY) &&
+    samples.every((s, i) => s.screenX === end.screenX && s.screenY === end.screenY &&
+      s.timeStamp <= end.timeStamp && (!i || s.timeStamp >= samples[i - 1]!.timeStamp))
+}
 
 // The window itself moves. clientX/Y would subtract that movement twice.
 export function velocity(samples: Sample[], end: Sample): Vector | undefined {
   const last = samples.at(-1)
-  if (!last || end.timeStamp < last.timeStamp) return
+  if (!last || !Number.isFinite(end.timeStamp) || !Number.isFinite(last.timeStamp) || end.timeStamp < last.timeStamp) return
   const recent = samples.filter(s => end.timeStamp - s.timeStamp <= 110)
   let start = recent[0]
   if (!start) {
@@ -47,7 +57,7 @@ export function velocity(samples: Sample[], end: Sample): Vector | undefined {
     }
   }
   const dt = (end.timeStamp - start.timeStamp) / 1000
-  if (dt < .008) return
+  if (dt < minVelocityMs / 1000) return
   const x = (end.screenX - start.screenX) / dt
   const y = (end.screenY - start.screenY) / dt
   if (!Number.isFinite(x) || !Number.isFinite(y)) return
@@ -146,10 +156,13 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
     released = true
     listeners.abort()
     window.clearTimeout(long)
-    const speed = forced || e.shiftKey || scale !== window.devicePixelRatio ? undefined : velocity(samples, e)
+    const preciseDrop = forced || e.shiftKey || scale !== window.devicePixelRatio
+    const speed = preciseDrop ? undefined : velocity(samples, e)
     // A complete press/move/release may precede the native lock. Never
     // issue a delayed track_grip against a cursor that has since moved.
     const sample = releaseSample(anchor, scale, e)
+    const still = !preciseDrop && !speed && sample && e.buttons === 0 &&
+      samples[0] === first && isShortStationaryRelease(samples, e)
     void pending.then(async () => {
       if (!active) return
       if (host.confirmDrag) {
@@ -158,6 +171,9 @@ export function beginGrip(host: Desktop, { anchor, first }: Grip, revision: numb
         if (!active) return
         if (moved && !placed && !forced && !e.shiftKey) started?.()
         placed = moved ?? placed
+        // Ask for the ordinary placement grant only after explicit native
+        // confirmation. A successful track alone does not prove movement.
+        if (moved === true && still && !document.hidden && scale === window.devicePixelRatio) return unlock([0, 0])
       }
       return unlock(speed)
     }).then(grant => {

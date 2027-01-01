@@ -56,6 +56,8 @@ it('reports raw pointer velocity, forgets old samples and distinguishes stale mo
   expect(velocity(samples, sample(500, 100))).toEqual([0, 0])
   expect(velocity(samples, sample(500, 150))).toBeUndefined()
   expect(velocity(samples, sample(250, NaN))).toBeUndefined()
+  expect(velocity(samples, sample(NaN, 100))).toBeUndefined()
+  expect(velocity([sample(NaN, 100)], sample(250, 100))).toBeUndefined()
 })
 
 function pointer(type: string, timeStamp: number, changes: Partial<PointerEventInit> = {}) {
@@ -78,6 +80,38 @@ async function start(first = pointer('pointermove', 10)) {
   await vi.advanceTimersByTimeAsync(0)
   return { host, done, attempt, cancel, precise }
 }
+
+it.each(['same tick', 'short', 'boundary', 'moved again', 'moving', 'backward', 'out of order', 'nonfinite',
+  'missing', 'unsupported', 'unchanged', 'shift', 'dpi', 'hidden', 'pressed', 'truncated'])(
+  'keeps short placements conditional on a stable sample and native confirmation (%s)', async mode => {
+    vi.stubGlobal('devicePixelRatio', 1.5)
+    const { done, host } = await start()
+    const confirmDrag = vi.fn(async () => mode === 'unsupported' ? null : mode !== 'unchanged')
+    if (mode !== 'missing') Object.assign(host, { confirmDrag })
+    host.releaseGrip.mockResolvedValue(grant(42, false))
+    if (mode === 'dpi') vi.stubGlobal('devicePixelRatio', 1)
+    if (mode === 'hidden') vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    if (mode === 'moved again') window.dispatchEvent(pointer('pointermove', 13, { screenY: 2 }))
+    if (mode === 'out of order') window.dispatchEvent(pointer('pointermove', 9))
+    if (mode === 'truncated') for (let i = 0; i < 32; i++) window.dispatchEvent(pointer('pointermove', 13))
+    const elapsed = mode === 'same tick' ? 0 : mode === 'backward' ? -1 : mode === 'boundary' ? 8 : 7
+    const up = pointer('pointerup', 10 + elapsed, {
+      buttons: mode === 'pressed' ? 1 : 0, shiftKey: mode === 'shift', screenX: mode === 'moving' ? 6 : 5,
+    })
+    if (mode === 'nonfinite') Object.defineProperty(up, 'screenY', { value: NaN })
+    window.dispatchEvent(up)
+    await vi.advanceTimersByTimeAsync(0)
+    if (['same tick', 'short', 'boundary'].includes(mode)) {
+      expect(host.releaseGrip).toHaveBeenCalledExactlyOnceWith([0, 0], 42)
+      expect(done).toHaveBeenCalledExactlyOnceWith(true, true, grant(42, false))
+    } else {
+      expect(host.releaseGrip).not.toHaveBeenCalled()
+      expect(host.interaction).toHaveBeenLastCalledWith(false)
+      expect(done.mock.calls[0]?.[1]).toBe(false)
+    }
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
 
 it('waits for the captured primary pointer, drops the native lock, then emits just one release', async () => {
   const { done, host } = await start()

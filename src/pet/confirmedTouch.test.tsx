@@ -257,6 +257,29 @@ it.each(['released', 'cancelled', 'rejected'])('sends grip and release only for 
   expect(signals()).toEqual(status === 'released' ? ['grip', 'release'] : status === 'cancelled' ? ['grip'] : [])
 })
 
+it.each(['following', 'early', 'denied'])('requires the native grant even on a short, stationary release (%s)', async mode => {
+  configure('grip', 'release', 'tap')
+  const { host, down, pointer, click } = surface()
+  let lock!: () => void
+  if (mode === 'early') host.interaction.mockImplementationOnce(() => new Promise<void>(resolve => { lock = resolve }))
+  const confirmDrag = vi.fn(async () => true)
+  const releaseGrip = vi.fn(async () => mode === 'denied' ? undefined :
+    { schema: 1 as const, requestId: 1, revision: visual.revision, fast: false })
+  Object.assign(host, { confirmDrag, releaseGrip })
+  down()
+  await advance(12)
+  pointer('pointermove', 72)
+  await advance(7)
+  pointer('pointerup', mode === 'early' ? 72 : 32)
+  click()
+  if (mode === 'early') lock()
+  await advance(650)
+  expect(host.grip).toHaveBeenCalledTimes(mode === 'early' ? 0 : 1)
+  expect(confirmDrag).toHaveBeenCalledOnce()
+  expect(releaseGrip).toHaveBeenCalledExactlyOnceWith([0, 0], visual.revision)
+  expect(signals()).toEqual(mode === 'denied' ? ['grip'] : ['grip', 'release'])
+})
+
 it.each([
   ['land', 0, 'head', 50], ['land', 1, 'head', 50], ['idle', 0, 'head', 50], ['idle', 1, 'head', 50],
   ['land', 0, 'body', 800], ['land', 1, 'body', 800], ['idle', 0, 'body', 800], ['idle', 1, 'body', 800],
