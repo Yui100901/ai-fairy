@@ -46,3 +46,14 @@ it('shows account-confirmed history only as stale display data and never starts 
   expect(ui.result.current.prefs.failed).toBe(true)
   expect(JSON.stringify(localStorage)).not.toContain('opaque')
 })
+
+it('keeps account changes separate from expired wallet samples', async () => {
+  const { reminders, emit } = fixture()
+  const state = { busy: false, pets: [], blocked: [], open: [], account: vi.fn(), show: vi.fn(), clear: vi.fn() }
+  const ui = renderHook(() => useQuotaReminders(reminders, state))
+  await act(async () => {
+    emit(config())
+    emit({ kind: 'view', source: 'codex', snapshot: null, reading: 1, busy: false, error: 'stale', status: null, limits: [] })
+  })
+  expect(ui.result.current.balances.codex?.error).toBe('登录状态已变化')
+})

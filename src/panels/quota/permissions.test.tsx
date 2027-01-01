@@ -213,3 +213,22 @@ it.each([false, true])('clears a coalesced revoke and restore before the next re
   expect(reminders.edit).not.toHaveBeenCalled()
   expect(host.quota.read).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['pluginMissing', '未找到余额插件'],
+  ['stale', '余额数据已过期'],
+  ['signedOut', '请先在官方程序中登录'],
+])('explains a DSH %s failure without exposing the previous wallet or retrying', async (error, reason) => {
+  const { emit, reminders, host } = await start()
+  packets.length = 0
+  act(() => emit({ kind: 'view', source: 'dsh', reading: 124, busy: false, snapshot: null, error, status: null, limits: [] }))
+  expect(screen.queryByText('30 CNY')).toBeNull()
+  expect(packets.some(packet => JSON.stringify(packet.data).includes('30 CNY'))).toBe(false)
+  fireEvent.click(screen.getByRole('tab', { name: '提醒设置' }))
+  const panel = within(screen.getByRole('region', { name: 'DSH 额度' }))
+  expect(panel.getByRole('status').textContent).toContain(reason)
+  expect(panel.queryByText('30 CNY')).toBeNull()
+  expect(host.quota.read).not.toHaveBeenCalled()
+  expect(reminders.edit).not.toHaveBeenCalled()
+  expect(voice.remind).not.toHaveBeenCalled()
+})

@@ -87,7 +87,7 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
           case 'view':
             if (!access.view(e)) return
             setBalances(old => ({ ...old, [e.source]: { busy: e.busy, snapshot: e.snapshot ?? undefined,
-              error: message(e.error), reading: e.reading, limits: e.limits } }))
+              error: message(e.source, e.error), reading: e.reading, limits: e.limits } }))
             setReceipts(old => ({ ...old, [e.source]: e.status ?? undefined }))
             break
           case 'account':
