@@ -8,7 +8,6 @@ use tauri::{
     ipc::{InvokeBody, Request},
     Manager, WebviewWindow,
 };
-use tauri_plugin_dialog::DialogExt;
 use zip::{Archive, Packet, Plan};
 
 pub(super) fn public_recipe(module: &serde_json::Value) -> Result<Vec<u8>, String> {
@@ -28,10 +27,7 @@ pub(crate) async fn export_psychology_recipe(
     main_only(window.label())?;
     let bytes = public_recipe(&module)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = window
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let Some(file) = crate::desktop::picker(&window)?
             .set_title("保存公开心理配方，请使用新文件名")
             .set_file_name("psychology.json")
             .add_filter("JSON", &["json"])
@@ -229,10 +225,7 @@ pub(crate) async fn begin_interaction_kit(
     let id = job.id.clone();
     let owner = window.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = owner
-            .dialog()
-            .file()
-            .set_parent(&owner)
+        let Some(file) = crate::desktop::picker(&owner)?
             .set_title("保存互动创作包，请使用新文件名")
             .set_file_name("ai-fairy-kit.zip")
             .add_filter("ZIP", &["zip"])

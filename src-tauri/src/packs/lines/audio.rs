@@ -135,10 +135,7 @@ pub(super) fn save_dialog(
     audio: &str,
 ) -> Result<bool, String> {
     let clip = packs.clip(audio)?;
-    let Some(file) = window
-        .dialog()
-        .file()
-        .set_parent(window)
+    let Some(file) = crate::desktop::picker(window)?
         .set_title("另存语音，请选择未使用的文件名")
         .set_file_name(format!("AI-Fairy.{}", clip.format))
         .add_filter(clip.format.to_ascii_uppercase(), &[&clip.format])

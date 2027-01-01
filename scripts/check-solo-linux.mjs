@@ -60,6 +60,15 @@ function checkRestart(root, launcher, image, env) {
 }
 
 function check(root) {
+  // Cargo features are additive. Either package can pull Tao's global
+  // XInput listener back in even when the app doesn't request it (#804, #805).
+  for (const features of ['solo-host', 'embed-solo,tauri/custom-protocol']) {
+    const tao = execFileSync('cargo', [
+      'tree', '--locked', '--offline', '--color', 'never', '--manifest-path', 'src-tauri/Cargo.toml',
+      '--features', features, '--edges', 'normal', '--invert', 'tao', '--depth', '0', '--format', '{f}',
+    ], { encoding: 'utf8' }).trim()
+    assert.ok(tao && !tao.split(',').includes('x11'), 'unexpected Tao features for ' + features + ': ' + tao)
+  }
   const dir = name => {
     const path = join(root, name)
     mkdirSync(path)

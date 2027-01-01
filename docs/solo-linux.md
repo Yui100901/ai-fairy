@@ -55,6 +55,8 @@ chmod u+x "./测试小白.AppImage"
 
 模板生成器先把宿主副本的 Tauri 包类型设为 AppImage，再计算模板摘要。打包小屋时，Tauri 会把第一个未指定的包类型改为 deb。构建完成后运行 `node scripts/check-installer.mjs deb`，从安装包解出实际的 `usr/bin/ai-fairy`，确认 deb 标记在模板之外，且恰好包含一份逐字节一致的模板。构建目录中的小屋程序在打包后会恢复原状，单独检查该文件无法发现安装包里的改写。
 
+Linux 小屋和单宠都由 GTK 处理 X11 与 Wayland 窗口。Tao 的可选 `x11` 特性会启动额外的全局 XInput 监听线程，退出时仍可能读取已开始释放的 Xlib 状态（#804、#805）。Linux 构建关闭该特性，`check-solo-linux.mjs` 检查两个发布目标解析后的 Cargo 特性，防止依赖重新启用监听。小屋选择文件时在 GTK 主线程检查窗口可见性，X11 使用实际窗口 ID 绑定父窗，Wayland 保留原生句柄。
+
 完成构建后，在同一工作树运行 `node scripts/check-solo-linux.mjs`。检查机还需 `squashfs-tools`、`desktop-file-utils` 和 `patchelf`。脚本只在临时目录生成自制样例并在验证后清理。CI 会移动成品、删除生成目录、在隔离 XDG 和只读目录中自检，并注入损坏资源与缺失共享库。打包流程只发布原有小屋安装包。解包自检不能证明 FUSE 实际挂载、拖动、透明、穿透、音频或多屏表现。
 
 ## WebKitGTK 无托盘回归
