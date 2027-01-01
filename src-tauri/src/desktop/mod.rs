@@ -394,9 +394,16 @@ fn open_pet(app: &AppHandle, id: PetId, name: &str, compat: bool) -> Result<(), 
     };
     let saved = app.state::<Profiles>().position(pet.id.as_str());
     layout::place(&window, &pet, saved.as_ref());
+    let show = || {
+        // Queue GTK's input region before mapping the transparent window.
+        // Read the latest frame on the UI thread in case it arrived during setup.
+        #[cfg(target_os = "linux")]
+        input::shape(&window, true)?;
+        window.show().map_err(|e| e.to_string())
+    };
     if !app.state::<Profiles>().active_instance(id)
         || app.state::<Registry>().owner(&pet.label) != Some(id)
-        || window.show().is_err()
+        || show().is_err()
     {
         unregister(app, &pet.label);
         let _ = window.destroy();

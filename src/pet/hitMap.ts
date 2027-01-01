@@ -297,7 +297,10 @@ export function useHitMap(
       cancelAnimationFrame(frame)
       frame = 0
       if (element) retire(element)
-      send([])
+      // [] enables error controls. Keep the hidden surface transparent until
+      // the first frame after restore, even if it was hidden before sampling.
+      const height = previous?.length || element?.clientHeight || 1
+      send(Array.from({ length: height }, () => []))
     }
     sample()
     const element = root.current

@@ -105,10 +105,12 @@ it('holds the second 10 fps frame at the edge and sends only changed desktop pix
   app.draw(sprite(50))
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   fireEvent(document, new Event('visibilitychange'))
-  expect(app.setMask).toHaveBeenLastCalledWith([])
+  // A restored window must still pass through until its next usable frame.
+  expect(app.setMask).toHaveBeenLastCalledWith(Array.from({ length: 100 }, () => []))
   expect(app.offset()).toBe(0)
   hidden.mockReturnValue(false)
   fireEvent(document, new Event('visibilitychange'))
+  expect(app.row(35)).toEqual([])
   app.draw(sprite(30))
   await tick(20)
   expect(app.offset()).toBe(-30)
