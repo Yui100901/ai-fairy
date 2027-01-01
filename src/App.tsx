@@ -94,7 +94,7 @@ function PetCard({ pet, label, remind, children, showAlerts, onWallet, cue, coun
   const playing = state.sleeping || state.reaction || listening
   useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
   useEffect(() => {
-    if (!effect?.alert?.voiceUntil) return
+    if (!effect?.alert?.voiceUntil || effect.alert.revision !== pet.revision) return
     const phrase = effect.alert.resource ? (effect.action === 'restored' ? '电脑资源读数已回落。' : '电脑资源读数持续超限。')
       : describe({ action: effect.action }).message
     return remind(pet, phrase, effect.alert.voiceUntil)

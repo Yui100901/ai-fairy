@@ -476,6 +476,7 @@ it('receives native plan identities and sends an edit without asking for extra r
   expect(calls('send_chat')).toEqual([])
   expect(calls('probe_runtime')).toEqual([])
   const plans = config({ candidates: ['codex', 'claude', 'qwen'], active: ['codex', 'claude'],
+    rules: { ...config().rules, selected: { antigravity: 'claude' } },
     assigned: { codex: 'codex', antigravity: 'claude' } })
   act(() => {
     publish(plans)
@@ -494,7 +495,8 @@ it('receives native plan identities and sends an edit without asking for extra r
   expect(calls('quota_preferences')).toContainEqual({ key: 1, revision: 1,
     edit: { kind: 'select', id: 'antigravity', value: 'qwen' } })
   act(() => {
-    publish({ ...plans, assigned: { codex: 'codex', antigravity: 'qwen' }, active: ['codex', 'qwen'] })
+    publish({ ...plans, assigned: { codex: 'codex', antigravity: 'qwen' }, active: ['codex', 'qwen'],
+      rules: { ...plans.rules, revision: 2, selected: { antigravity: 'qwen' } } })
     publish(view({ ...snapshot('codex'), runtime: 'qwen', accountRef: null }))
   })
   expect(screen.getByRole('article', { name: '星星' }).textContent).toContain('千问 · 百炼')
