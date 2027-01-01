@@ -178,25 +178,25 @@ it('delivers alternating thin stripes as one repeated physical row without shrin
   }
 })
 
-it('reduces fragmented rows once and restores individual pixels on the next sparse frame', () => {
-  const { root, data, mask, parts, frame } = stage(128, 1, 2)
+it('reduces over-budget fragmented rows once and restores individual pixels on the next sparse frame', () => {
+  const { root, data, mask, parts, frame } = stage(256, 1, 2)
   const meter = { hits: 0, projections: 0, scanned: 0 }
-  // Alternate the starting column every row. No adjacent rows can coalesce.
-  for (let i = 0; i < data.length / 4; i++) data[4 * i + 3] = (i + (i >> 8)) % 2 ? 255 : 0
+  // Alternate the starting column every row. The 262,144 endpoints also exceed the bitmap expansion cap.
+  for (let i = 0; i < data.length / 4; i++) data[4 * i + 3] = (i + (i >> 9)) % 2 ? 255 : 0
   const blank = readMask(root, meter, 2)
-  expect(blank).toEqual(Array.from({ length: 128 }, () => []))
+  expect(blank).toEqual(Array.from({ length: 256 }, () => []))
   expect(readMask(root, meter, 2)).toBe(blank)
-  expect(meter).toEqual({ hits: 1, projections: 1, scanned: 65536 })
+  expect(meter).toEqual({ hits: 1, projections: 1, scanned: 262144 })
   expect(mask).toHaveBeenCalledOnce()
   const { canvas } = parts[0]!
   for (let i = 3; i < data.length; i += 4) data[i] = 255 - data[i]!
   setFrame(canvas, frame, false)
-  expect(readMask(root, meter, 2)).toEqual(Array.from({ length: 128 }, () => [0, 128]))
+  expect(readMask(root, meter, 2)).toEqual(Array.from({ length: 256 }, () => [0, 256]))
   data.fill(0)
   data[3] = 255
   setFrame(canvas, frame, false)
   const precise = readMask(root, meter, 2)
-  expect(precise).toHaveLength(256)
+  expect(precise).toHaveLength(512)
   expect(precise[0]).toEqual([0, 1])
   expect(precise[1]).toEqual([])
   expect(mask).toHaveBeenCalledTimes(3)
@@ -257,6 +257,47 @@ it('switches between columns, row runs and CSS without publishing a rotated silh
     await resize()
     expect(setMask.mock.calls.at(-1)!.slice(1)).toEqual([2, [256]])
     expect(first[0][0]).toHaveLength(256)
+    expect(failed).not.toHaveBeenCalled()
+  } finally {
+    hook.unmount()
+    hidden.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps 2x checkerboard pixels, updates the silhouette and releases bitmap metadata on resize', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('devicePixelRatio', 2)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const { root, data, mask, frame, parts } = stage(128, 1, 2)
+  for (let i = 0; i < data.length / 4; i++) data[4 * i + 3] = (i + (i >> 8)) % 2 ? 255 : 0
+  const setMask = vi.fn(async (..._args: Parameters<NonNullable<Desktop['setMask']>>) => {})
+  const host = { setMask } as unknown as Desktop
+  const ref = { current: root }, failed = vi.fn()
+  const hook = renderHook(() => useHitMap(host, ref, 'check', false, failed, 2))
+  const resize = () => act(async () => {
+    window.dispatchEvent(new Event('resize'))
+    await vi.advanceTimersByTimeAsync(48)
+  })
+  try {
+    await resize()
+    const words = Array.from({ length: 256 }, (_, y) => Array(16).fill(y % 2 ? 0x5555 : 0xaaaa))
+    expect(setMask.mock.calls[0]).toEqual([words, 2, undefined, undefined, 256])
+    expect(silhouette(root)).toEqual(Array.from({ length: 128 }, () => [0, 128]))
+    await resize()
+    expect(setMask).toHaveBeenCalledOnce()
+    expect(mask).toHaveBeenCalledOnce()
+    vi.stubGlobal('devicePixelRatio', 1)
+    await resize()
+    expect(setMask.mock.calls.at(-1)).toEqual([Array.from({ length: 128 }, () => [])])
+    vi.stubGlobal('devicePixelRatio', 2)
+    await resize()
+    expect(setMask.mock.calls.at(-1)).toEqual([words, 2, undefined, undefined, 256])
+    data.fill(0)
+    setFrame(parts[0]!.canvas, frame, false)
+    await resize()
+    expect(setMask.mock.calls.at(-1)).toEqual([Array.from({ length: 256 }, () => []), 2])
+    expect(silhouette(root)?.[0]).toEqual([])
     expect(failed).not.toHaveBeenCalled()
   } finally {
     hook.unmount()

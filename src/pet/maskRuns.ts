@@ -1,7 +1,7 @@
-// Count both the interval endpoints and any repetition metadata on the wire.
+// Charge encoded values and the metadata required for their representation.
 export const maxEndpoints = 1_048_576
 export const maxPhysicalWords = 65_000
-export type RowRuns = { rows: number[][]; rowCounts: number[]; columnHeight?: never }
+export type RowRuns = { rows: number[][]; rowCounts: number[]; columnHeight?: never; bitmapWidth?: never }
 
 export function sameRow(a: number[], b: number[]) {
   return a === b || a.length === b.length && a.every((x, i) => x === b[i])
@@ -27,8 +27,9 @@ export function packRows(full: number[][]): RowRuns | undefined {
   return { rows, rowCounts }
 }
 
-export type ColumnMask = { rows: number[][]; columnHeight: number; rowCounts?: never }
-export type PackedMask = RowRuns | ColumnMask
+export type ColumnMask = { rows: number[][]; columnHeight: number; rowCounts?: never; bitmapWidth?: never }
+export type BitmapMask = { rows: number[][]; bitmapWidth: number; rowCounts?: never; columnHeight?: never }
+export type PackedMask = RowRuns | ColumnMask | BitmapMask
 
 // Only after both physical rows and identical-row runs exceed the wire limit.
 // Along an edge between two rows, each x where coverage changes needs exactly
@@ -58,4 +59,28 @@ export function packColumns(full: number[][], width: number): ColumnMask | undef
     previous = current
   }
   return { rows, columnHeight: height }
+}
+
+// Last lossless option for dense 2x masks. Charge all row vectors, the width
+// and even the final partial word. Cap the decoded mask at 65,000 rectangles.
+export function packBitmap(full: number[][], width: number, endpoints: number): BitmapMask | undefined {
+  const height = full.length, stride = Math.ceil(width / 16)
+  if (width <= 0 || !height || width % 2 || height % 2 || width > 16_384 || height > 16_384 ||
+    endpoints <= maxPhysicalWords || endpoints > maxPhysicalWords * 2 ||
+    (stride + 1) * height + 1 > maxPhysicalWords) return
+  // The leftmost pixel is the low bit. Work directly from each interval,
+  // setting up to 16 adjacent pixels at a time. All padding stays transparent.
+  const rows = full.map(spans => {
+    const words = new Array<number>(stride).fill(0)
+    for (let i = 0; i < spans.length; i += 2) {
+      const end = spans[i + 1]!
+      for (let x = spans[i]!; x < end;) {
+        const index = x >> 4, next = Math.min(end, (index + 1) * 16)
+        words[index] = words[index]! | (((1 << (next - x)) - 1) << (x % 16))
+        x = next
+      }
+    }
+    return words
+  })
+  return { rows, bitmapWidth: width }
 }

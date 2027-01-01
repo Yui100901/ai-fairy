@@ -3,7 +3,7 @@ import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
 import { canvasInverse, inside } from './gesture'
-import { maxEndpoints, maxPhysicalWords, packColumns, packRows, sameRow, type PackedMask } from './maskRuns'
+import { maxEndpoints, maxPhysicalWords, packBitmap, packColumns, packRows, sameRow, type PackedMask } from './maskRuns'
 import { frameAlpha, getFrame, hitThreshold, observeFrameGeometry, paintGeneration, releasePixels } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
@@ -187,7 +187,7 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
       if (endpoints > maxEndpoints) throw Error('透明命中行超出宿主上限')
     }
     const dense = scale === 2 && endpoints > maxPhysicalWords
-    runs = dense ? packRows(rows) ?? packColumns(rows, width) : undefined
+    runs = dense ? packRows(rows) ?? packColumns(rows, width) ?? packBitmap(rows, width, endpoints) : undefined
     logical = dense && !runs ? logicalCentres(rows) : undefined
   }
   groups.set(element, { width, height, scale, layers, rows, logical, runs })
@@ -196,20 +196,21 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
 
 // Keep one native write in flight per window. A slow update from a previous
 // layout must not finish after the current mask. Discard intermediate frames.
-interface Write { rows: number[][]; scale?: 2; rowCounts?: number[]; columnHeight?: number; failed: () => void }
+interface Write { rows: number[][]; scale?: 2; rowCounts?: number[]; columnHeight?: number; bitmapWidth?: number; failed: () => void }
 const writes = new WeakMap<NonNullable<Desktop['setMask']>, Write>()
 const mountedSurfaces = new WeakMap<NonNullable<Desktop['setMask']>, HTMLElement>()
 
-export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2, rowCounts?: number[], columnHeight?: number) {
+export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2, rowCounts?: number[], columnHeight?: number, bitmapWidth?: number) {
   const write = host.setMask
   if (!write) return
   const pending = writes.has(write)
-  let next: Write | undefined = { rows, failed, scale, rowCounts, columnHeight }
+  let next: Write | undefined = { rows, failed, scale, rowCounts, columnHeight, bitmapWidth }
   writes.set(write, next)
   if (pending) return
   while (next) {
     try {
-      if (next.columnHeight) await write(next.rows, next.scale, undefined, next.columnHeight)
+      if (next.bitmapWidth) await write(next.rows, next.scale, undefined, undefined, next.bitmapWidth)
+      else if (next.columnHeight) await write(next.rows, next.scale, undefined, next.columnHeight)
       else if (next.rowCounts) await write(next.rows, next.scale, next.rowCounts)
       else if (next.scale) await write(next.rows, next.scale)
       else await write(next.rows)
@@ -342,7 +343,7 @@ export function useHitMap(
       void publishMask(host, runs?.rows ?? rows, () => {
         if (previous?.rows === rows) previous = undefined
         if (live) reportFailure()
-      }, scale, runs?.rowCounts, runs?.columnHeight)
+      }, scale, runs?.rowCounts, runs?.columnHeight, runs?.bitmapWidth)
     }
     const sample = () => {
       if (!live || frame || document.hidden) return
