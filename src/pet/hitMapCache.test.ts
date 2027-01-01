@@ -216,3 +216,51 @@ it('bounds device projections before merging overlapping fragmented copies', () 
   expect(meter.hits).toBe(30)
   expect(mask).toHaveBeenCalledOnce()
 })
+
+it('switches between columns, row runs and CSS without publishing a rotated silhouette', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('devicePixelRatio', 2)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const { root, data, mask, frame, parts } = stage(128, 1, 2)
+  // Alternating a single pixel at x=0 defeats whole-row runs. A logical
+  // centre sample would erase every stripe and all the overlay bounds.
+  for (let i = 7; i < data.length; i += 8) data[i] = 0
+  for (let y = 0; y < 256; y += 2) data[y * 256 * 4 + 3] = 0
+  const setMask = vi.fn(async (..._args: Parameters<NonNullable<Desktop['setMask']>>) => {})
+  const host = { setMask } as unknown as Desktop
+  const ref = { current: root }, failed = vi.fn()
+  const hook = renderHook(() => useHitMap(host, ref, 'mark', false, failed, 2))
+  const resize = () => act(async () => {
+    window.dispatchEvent(new Event('resize'))
+    await vi.advanceTimersByTimeAsync(48)
+  })
+  try {
+    await resize()
+    const first = setMask.mock.calls[0]!
+    expect(first.slice(1)).toEqual([2, undefined, 256])
+    expect(first[0]).toHaveLength(256)
+    expect(first[0][0]).toEqual(Array.from({ length: 256 }, (_, n) => n + 1))
+    expect(first[0][1]).toEqual([])
+    expect(first[0][2]).toEqual([0, 256])
+    expect(silhouette(root)).toEqual(Array.from({ length: 128 }, () => [0, 128]))
+    await resize()
+    expect(setMask).toHaveBeenCalledOnce()
+    vi.stubGlobal('devicePixelRatio', 1)
+    await resize()
+    expect(setMask.mock.calls.at(-1)).toEqual([Array.from({ length: 128 }, () => [])])
+    vi.stubGlobal('devicePixelRatio', 2)
+    await resize()
+    expect(setMask.mock.calls.at(-1)).toEqual(first)
+    expect(mask).toHaveBeenCalledOnce()
+    for (let y = 0; y < 256; y += 2) data[y * 256 * 4 + 3] = 255
+    setFrame(parts[0]!.canvas, frame, false)
+    await resize()
+    expect(setMask.mock.calls.at(-1)!.slice(1)).toEqual([2, [256]])
+    expect(first[0][0]).toHaveLength(256)
+    expect(failed).not.toHaveBeenCalled()
+  } finally {
+    hook.unmount()
+    hidden.mockRestore()
+    vi.useRealTimers()
+  }
+})

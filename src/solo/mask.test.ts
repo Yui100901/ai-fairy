@@ -45,3 +45,23 @@ it('sends repeated 2x rows through the existing solo command and clears counts o
   expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['solo_hit_map', { rows: [[]] }])
   expect(failed).not.toHaveBeenCalled()
 })
+
+it('keeps the latest column height paired with its own frame through a delayed solo refresh', async () => {
+  const pet = defaults().pets[0]!
+  const first = soloHost(pet), next = soloHost({ ...pet, revision: pet.revision + 1 })
+  const failed = vi.fn(), stop = vi.fn()
+  let finish!: () => void
+  vi.mocked(invoke).mockClear().mockImplementationOnce(() => new Promise<void>(done => { finish = done }))
+  const pending = publishMask(first, [[]], stop)
+  await publishMask(first, [[0, 1]], failed, 2, [256])
+  const columns = Array.from({ length: 256 }, (_, x) => x % 2 ? [0, 258] : [])
+  await publishMask(next, columns, failed, 2, undefined, 258)
+  expect(invoke).toHaveBeenCalledOnce()
+  finish()
+  await pending
+  expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['solo_hit_map', { rows: columns, scale: 2, columnHeight: 258 }])
+  await publishMask(next, [], failed)
+  expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['solo_hit_map', { rows: [] }])
+  expect(failed).not.toHaveBeenCalled()
+  expect(stop).not.toHaveBeenCalled()
+})
