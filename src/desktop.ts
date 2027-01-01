@@ -1,3 +1,4 @@
+import { watchWindowScale } from './adapters/windowScale'
 import { setInteraction } from './pet/interaction'
 import type { DragCheck } from './pet/drag'
 import type { PlaceMembers } from './pet/memberPlacement'
@@ -70,6 +71,7 @@ export interface Desktop {
   grip?: (anchor: Vector, revision: number) => Promise<boolean | null>
   releaseGrip?: (velocity: Vector, revision: number) => Promise<ReleaseGrant | undefined>
   toss?: (grant: ReleaseGrant, revision: number, started: (flight: Flight) => void) => Promise<TossFinish>
+  watchScale?: typeof watchWindowScale
   watchMove?: (moved: () => void) => Promise<() => void>
   profiles?: ProfileApi
   hideAll?: () => Promise<void>
@@ -170,6 +172,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   },
   grip: (anchor, revision) => invoke('track_grip', { anchor, revision }),
   releaseGrip, toss,
+  watchScale: watchWindowScale,
   watchMove: moved => getCurrentWindow().onMoved(moved),
   hideAll: () => invoke('hide_all_pets'),
   showAll: () => invoke('show_all_pets'),

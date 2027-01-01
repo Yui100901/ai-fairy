@@ -22,6 +22,7 @@ import { napFrame } from './nap'
 import { Nest } from './Nest'
 import { useGroupActivity } from './groupActivity'
 import { useGroupFrames } from './groupFrames'
+import { usePetViewport } from './viewport'
 import { groupLayout } from './groupLayout'
 import { useAttention, type AttentionHost } from './attention'
 import { useAffection } from './affection'
@@ -131,12 +132,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 }) {
   const { name, appearance, packId, app, group } = visual
   const displayName = visual.displayId ? name + ' · ' + visual.displayId : name
-  const [viewport, setViewport] = useState(() => [window.innerWidth, window.innerHeight])
-  useLayoutEffect(() => {
-    const resize = () => setViewport([window.innerWidth, window.innerHeight])
-    window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
-  }, [])
+  const viewport = usePetViewport(host?.watchScale)
   const grid = groupLayout(visual, ...viewport)
   const grouped = grid.members.length > 1
   const placement = useMemberPlacement(host, grouped && status?.mode === 'desktop' && status.canPosition,
