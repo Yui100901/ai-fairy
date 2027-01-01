@@ -75,7 +75,8 @@ function Shoot({ actors, ready, fail }: {
   return <div className="portrait-surface">
     <Fairy key={actor.id} instanceId={actor.id} appearance={actor.appearance} target="portrait" size={cell}
       revision={actor.revision} packId={actor.packId} modelSettings={actor.modelSettings ?? undefined}
-      pose="idle" onPaint={sample} onModelFailure={reject} onNotice={reject} />
+      pose="idle" onPaint={sample} onModelFailure={reject}
+      onNotice={(message, phase) => { if (phase !== 'loading') reject(message) }} />
     <p>正在拍摄 <bdi>{actor.name}</bdi> · {index + 1}/{actors.length}</p>
   </div>
 }

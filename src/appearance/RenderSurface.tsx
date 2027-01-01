@@ -2,14 +2,14 @@ import { CoveredPreviews } from './previewVisibility'
 import { useContext, useLayoutEffect, useRef } from 'react'
 import { getFrame, setFrame } from './frame'
 import { painted } from './frameMeter'
-import { createRenderer, type Handoff, type Registry, type VisualInput } from './renderer'
+import { createRenderer, type Handoff, type Registry, type RenderNotice, type VisualInput } from './renderer'
 
 export interface SurfaceProps extends VisualInput {
   registry: Registry
   size: number
   listen?: boolean
   still?: boolean
-  onNotice?: (message: string) => void
+  onNotice?: RenderNotice
   onModelFailure?: (reason: string) => void
   onPaint?: (canvas: HTMLCanvasElement) => void
   onInvalidate?: (holdPixels?: boolean) => void
@@ -72,9 +72,9 @@ export function RenderSurface(props: SurfaceProps) {
         painted()
         latest.current.onPaint?.(canvas)
       },
-      notice(message) {
+      notice(message, ...phase) {
         canvas.title = message
-        latest.current.onNotice?.(message)
+        latest.current.onNotice?.(message, ...phase)
       },
       modelFailure(reason) { latest.current.onModelFailure?.(reason) },
       terminal(reason) {

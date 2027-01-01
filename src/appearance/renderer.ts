@@ -75,6 +75,10 @@ export interface Selection {
   take?: ModelTake
 }
 
+// A progress message is not a failure or a substitution. In particular,
+// consumers that need the original actor must still wait for its frame.
+export type RenderNotice = (message: string, phase?: 'loading') => void
+
 export interface RenderContext extends Viewport {
   takeModel?: ModelOpening['take']
   dropModel?(): void
@@ -103,7 +107,7 @@ export interface RenderContext extends Viewport {
   current(): boolean
   gaze?(): Gaze | undefined
   publish(draw: () => RenderFrame, force?: boolean): void
-  notice(message: string): void
+  notice: RenderNotice
   rejectModel(reason: string): void
   audioReady(): void
   fail(message: string): void
@@ -141,7 +145,7 @@ interface Events {
   invalidate(handoff?: Handoff): void
   ready?(frame: RenderFrame): void
   frame(frame: RenderFrame, force: boolean): void
-  notice?(message: string): void
+  notice?: RenderNotice
   modelFailure?(reason: string): void
   audioReady?(): void
   terminal?(reason: string): void
@@ -268,7 +272,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         modelSettings: kind === 'pack' ? playbackSettings(input) : undefined,
         modelSample: kind === 'pack' && purpose === 'wardrobe' ? input.modelSample : undefined,
         candidate: kind === 'pack' && purpose === 'wardrobe' ? candidate : undefined,
-        notice(message) { if (current()) events.notice?.(message) },
+        notice(...args) { if (current()) events.notice?.(...args) },
         rejectModel(reason) { if (current()) modelFailure(reason) },
         audioReady() { if (current() && audition && listening) events.audioReady?.() },
         publish(draw, force = false) {

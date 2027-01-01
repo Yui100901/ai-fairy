@@ -88,6 +88,16 @@ it.each(['both', 'p'])('never publishes a transparent texture before the actual 
   expect(invoke.mock.calls.some(([cmd]) => cmd === 'read_pack_still')).toBe(packId === 'both')
 })
 
+it('identifies the model loading notice before publishing a portrait', async () => {
+  openScene.mockResolvedValue(scene())
+  const notice = vi.fn()
+  const paint = vi.fn()
+  render(<Fairy {...input} target="portrait" onNotice={notice} onPaint={paint} />)
+  await run()
+  expect(notice).toHaveBeenCalledWith(expect.any(String), 'loading')
+  expect(notice.mock.invocationCallOrder[0]).toBeLessThan(paint.mock.invocationCallOrder[0]!)
+})
+
 it('allows a transparent lead-in and shares the first nonzero alpha sample without polling later frames', async () => {
   const { instance, read } = alphaScene(true)
   const view = render(<Fairy {...input} />)

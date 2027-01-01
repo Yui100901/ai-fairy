@@ -13,12 +13,15 @@ vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: preview,
 }))
 vi.mock('../../appearance/Fairy', () => ({
-  Fairy({ target, instanceId, onPaint, packId, onModelFailure }: {
+  Fairy({ target, instanceId, onPaint, packId, onModelFailure, onNotice }: {
+    onNotice?(message: string, phase?: 'loading'): void
     target: string; instanceId: string; packId?: string; onPaint?(canvas: HTMLCanvasElement): void; onModelFailure?(s: string): void
   }) {
     if (target !== 'portrait') return null
     return <div><b>私密工作提示</b><canvas ref={canvas => {
       if (!canvas) return
+      if (packId === 'sample-glb') onNotice?.('模型准备中', 'loading')
+      if (packId === 'warning') onNotice?.('已切换至替代形象')
       if (packId === 'broken') onModelFailure?.('模型失效')
       canvas.dataset.owner = instanceId
       setFrame(canvas, canvasFrame(canvas, canvas.getContext('2d')!))
@@ -102,6 +105,25 @@ it('previews only the chosen originals, allows removal and sends the normalized 
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '继续' } })
   await act(async () => { click('发送') })
   expect(send.mock.calls[1]![0].photo).toBeUndefined()
+})
+
+it('waits for a model frame during loading and refuses an unapproved fallback', async () => {
+  const { props, send, rerender } = setup()
+  props.pets[0]!.packId = 'sample-glb'
+  rerender(<ChatPanel {...props} />)
+  click('看看我')
+  grant(0)
+  await shot()
+  expect(screen.getByRole('img')).toBeTruthy()
+  expect(preview).toHaveBeenCalledOnce()
+  props.pets[0]!.packId = 'warning'
+  rerender(<ChatPanel {...props} />)
+  grant(0)
+  await shot()
+  expect(screen.getByRole('alert').textContent).toContain('已切换至替代形象')
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(preview).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
 })
 
 it('cannot capture an uncommitted source, an invalid model or an empty actor', async () => {

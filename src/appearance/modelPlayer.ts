@@ -194,7 +194,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
       await Promise.resolve()
       if (!current()) return
     }
-    ctx.notice('正在加载本地三维形象…')
+    ctx.notice('正在加载本地三维形象…', 'loading')
     if (plan.modelBinding) {
       take = ctx.selection.take ?? selectModelTake(plan, packId, settings.modelSettings, ctx.selection.history, ctx.candidate ?? ctx.selection.time?.clip,
         ctx.selection.roll === undefined ? undefined : () => ctx.selection.roll!)
