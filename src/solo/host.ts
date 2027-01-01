@@ -60,6 +60,10 @@ export function profile({ manifest, preferences, copies, content }: Info): Profi
   }
 }
 
+// Service and preference refreshes replace the host object. Keep one mask
+// writer per WebView so a delayed cleanup cannot clear the new silhouette.
+const setMask: NonNullable<Desktop['setMask']> = rows => invoke('solo_hit_map', { rows })
+
 export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = false, quiet = false): Desktop {
   return {
     shortcut,
@@ -85,7 +89,7 @@ export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = f
     },
     placeMembers: drag => invoke('solo_members', { drag }),
     watchMove: moved => getCurrentWindow().onMoved(moved),
-    setMask: rows => invoke('solo_hit_map', { rows }),
+    setMask,
     interaction: (active, choice) => invoke('solo_interaction', { active, choice }),
   }
 }

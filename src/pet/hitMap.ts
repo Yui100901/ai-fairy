@@ -161,19 +161,20 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
 // Keep one native write in flight per window. A slow update from a previous
 // layout must not finish after the current mask. Discard intermediate frames.
 interface Write { rows: number[][]; failed: () => void }
-const writes = new WeakMap<Desktop, Write>()
+const writes = new WeakMap<NonNullable<Desktop['setMask']>, Write>()
 
 export async function publishMask(host: Desktop, rows: number[][], failed: () => void) {
-  if (!host.setMask) return
-  const pending = writes.has(host)
+  const write = host.setMask
+  if (!write) return
+  const pending = writes.has(write)
   let next: Write | undefined = { rows, failed }
-  writes.set(host, next)
+  writes.set(write, next)
   if (pending) return
   while (next) {
-    try { await host.setMask(next.rows) }
-    catch { if (writes.get(host) === next) next.failed() }
-    if (writes.get(host) === next) writes.delete(host)
-    next = writes.get(host)
+    try { await write(next.rows) }
+    catch { if (writes.get(write) === next) next.failed() }
+    if (writes.get(write) === next) writes.delete(write)
+    next = writes.get(write)
   }
 }
 
