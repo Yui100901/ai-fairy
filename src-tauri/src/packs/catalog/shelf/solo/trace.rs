@@ -9,6 +9,7 @@ struct Trace<'a> {
     after: String,
     pet: String,
     remove: bool,
+    lines: bool,
     excluded: &'a mut Vec<String>,
     result: Program,
 }
@@ -175,6 +176,10 @@ impl Trace<'_> {
                     .cloned()
                     .collect();
                 segment.steps.retain(|step| {
+                    // Keep the segment duration and other tracks unchanged.
+                    if !self.lines && step.kind == "dialogue" {
+                        return false;
+                    }
                     if step.optional && step.slot.is_none_or(|s| s == 0) && !supported(step) {
                         omitted.push(format!(
                             "已移除 {} 中可选的 {} 舞台步骤 {}",
@@ -346,6 +351,7 @@ impl Shelf {
             after: appearance(manifest, info.is_some()),
             pet: format!("pet-{}", manifest.release),
             remove: selected.remove_unavailable,
+            lines: selected.lines,
             excluded,
             result: Program::default(),
         };

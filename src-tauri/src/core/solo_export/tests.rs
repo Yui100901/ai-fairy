@@ -1,3 +1,4 @@
+mod lines;
 #[cfg(all(target_os = "macos", feature = "embed-solo"))]
 mod macos;
 use super::*;

@@ -351,3 +351,62 @@ it('preflights a full edition only with all receiver-side capabilities and no lo
   expect(JSON.stringify(input)).not.toMatch(/workCode|programPath|accountRef|autostart|grants/i)
   expect(base.save).not.toHaveBeenCalled()
 })
+
+it.each(['pet', 'work'] as const)('reviews actual public lines from the %s source through final confirmation', async kind => {
+  const solo = api()
+  const base = solo.review.getMockImplementation()!
+  solo.review.mockImplementation(async (input, choice) => {
+    const preview = await base(input, choice)
+    const rules = input.lines ? [
+      { id: 'ear', partId: 'ear-left', gesture: 'tap', line: '耳尖收到一封信。' },
+      { id: 'hold', partId: 'body', gesture: 'hold', lineId: 'hello' },
+    ] : []
+    preview.modules['appearance.json'] = { interactions: { rules } }
+    if (input.lines && kind === 'work') {
+      preview.modules['lines.json'] = { name: '晨间', lines: [{ id: 'hello', text: '早上好！', audio: 'clip.wav' }] }
+      preview.modules['behavior.json'] = { events: { summon: { lineIds: ['hello'] } } }
+      preview.modules['actions.json'] = { sources: { pack: { library: { composites: [
+        { name: '点心', segments: [{ steps: [{ kind: 'dialogue', text: '好甜！' }] }] },
+      ] } } } }
+    }
+    return preview
+  })
+  render(<ExportProgram api={solo} item={work} kind={kind} />)
+  await click('导出独立程序')
+  await review()
+  await next()
+  expect(solo.review.mock.calls.at(-1)?.[0].source).toEqual({ kind, id: work.id })
+  const published = () => screen.getByRole('region', { name: '公开台词核对' }).textContent
+  const first = published()
+  expect(first).toContain('公开部位短句 1 句 · 部位台词引用 1 条')
+  expect(first).toContain('ear-left · tap · 耳尖收到一封信。')
+  expect(first).toContain('随形象素材分发')
+  expect(first).toContain('单宠程序暂不支持这些部位手势')
+  if (kind === 'work') {
+    expect(first).toContain('台词库 1 句 · 1 句带原音')
+    expect(first).toContain('body · hold · hello → 早上好！')
+    expect(first).toContain('summon · hello → 早上好！')
+    expect(first).toContain('点心 · 好甜！')
+  } else {
+    expect(first).toContain('台词库 0 句')
+    expect(first).toContain('hello → 成品台词库没有此编号')
+  }
+  await next()
+  expect(published()).toBe(first)
+  fireEvent.click(screen.getByLabelText(/我已核对/))
+  await click('上一步')
+  fireEvent.click(screen.getByLabelText('台词'))
+  expect(screen.queryByRole('region', { name: '公开台词核对' })).toBeNull()
+  await review()
+  expect(solo.review.mock.calls.at(-1)?.[0]).toMatchObject({ lines: false, audio: true })
+  const stripped = published()
+  expect(stripped).toContain('台词库 0 句 · 0 句带原音')
+  expect(stripped).toContain('公开部位短句 0 句 · 部位台词引用 0 条')
+  expect(modal().textContent).not.toMatch(/耳尖收到|hello|早上好|好甜|clip.wav/)
+  await next()
+  expect(published()).toBe(stripped)
+  expect(screen.getByRole('button', { name: '选择保存位置' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByLabelText(/我已核对/))
+  await click('选择保存位置')
+  expect(solo.save).toHaveBeenCalledOnce()
+})

@@ -179,6 +179,13 @@ impl Rule {
         })
     }
 
+    pub(super) fn has_response(&self) -> bool {
+        self.action.is_some()
+            || self.line.is_some()
+            || self.line_id.is_some()
+            || self.emotion.is_some()
+    }
+
     fn check(&self, info: &Info) -> Result<(), &'static str> {
         if !valid_id(&self.part_id) || !valid_gesture(&self.gesture) {
             return Err("partId 或 gesture 无效");
@@ -222,11 +229,7 @@ impl Rule {
         {
             return Err("line 和 lineId 只能选一个，短句限 140 字");
         }
-        let response = self.action.is_some()
-            || self.line.is_some()
-            || self.line_id.is_some()
-            || self.emotion.is_some();
-        if self.disabled.unwrap_or(false) == response {
+        if self.disabled.unwrap_or(false) == self.has_response() {
             return Err("启用时至少设置一种反馈，禁用时请清空反馈");
         }
         Ok(())
