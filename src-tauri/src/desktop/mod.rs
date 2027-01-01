@@ -16,7 +16,8 @@ mod surface;
 mod tray;
 
 use crate::core::{PetId, Profiles};
-pub(crate) use layout::{restore_main, DisplayWatch};
+pub(crate) use house::activate_main;
+pub(crate) use layout::DisplayWatch;
 use platform::Platform;
 use registry::{Pet, Registry};
 use tauri::{
@@ -649,13 +650,25 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let Some(registry) = app.try_state::<Registry>() else {
         return;
     };
+    #[cfg(target_os = "linux")]
+    if window.label() == MAIN && matches!(event, WindowEvent::Focused(true)) {
+        // The compositor may have restored it via the task switcher already.
+        app.state::<Platform>().take_house_remap();
+    }
     if let WindowEvent::CloseRequested { api, .. } = event {
         if house::intercept(window.label(), close_mode::current(app), exiting(app)) {
             api.prevent_close();
             let notice = house::dismiss(
                 has_tray(app),
                 || window.hide().is_ok(),
-                || window.minimize().is_ok(),
+                || {
+                    let minimized = window.minimize().is_ok();
+                    #[cfg(target_os = "linux")]
+                    if minimized {
+                        app.state::<Platform>().house_minimized();
+                    }
+                    minimized
+                },
                 || crate::follow::activate(app),
             );
             if let Some(reason) = notice {

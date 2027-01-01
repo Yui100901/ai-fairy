@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(any(target_os = "linux", test))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashSet, sync::Mutex};
 use tauri::{AppHandle, Manager};
 
@@ -27,6 +29,8 @@ pub(super) struct Platform {
     mode: Mode,
     pub can_position: bool,
     fallback: Mutex<HashSet<String>>,
+    #[cfg(any(target_os = "linux", test))]
+    remap_house: AtomicBool,
 }
 
 impl Platform {
@@ -35,6 +39,8 @@ impl Platform {
             mode,
             can_position,
             fallback: Mutex::default(),
+            #[cfg(any(target_os = "linux", test))]
+            remap_house: AtomicBool::default(),
         }
     }
 
@@ -76,6 +82,20 @@ impl Platform {
             platform.mode = Mode::Compatibility;
         }
         platform
+    }
+
+    // xdg_toplevel.set_minimized is a request only. Wayland has no
+    // unminimize request or reliable minimized state to query afterwards.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn house_minimized(&self) {
+        if self.mode == Mode::Wayland {
+            self.remap_house.store(true, Ordering::Release);
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub fn take_house_remap(&self) -> bool {
+        self.remap_house.swap(false, Ordering::AcqRel)
     }
 
     pub fn fallback(&self, label: &str) {
@@ -132,6 +152,25 @@ mod tests {
         let unknown = Platform::linux("", true, true, true);
         assert_eq!(unknown.mode, Mode::Compatibility);
         assert!(!unknown.can_position);
+    }
+
+    #[test]
+    fn only_wayland_needs_one_remap_after_minimizing_the_house() {
+        for (backend, composited, remap) in [
+            ("GdkWaylandDisplay", true, true),
+            ("GdkX11Display", true, false),
+            ("GdkX11Display", false, false),
+            ("", false, false),
+        ] {
+            let platform = Platform::linux(backend, composited, true, true);
+            assert!(!platform.take_house_remap());
+            for _ in 0..3 {
+                platform.house_minimized();
+                platform.house_minimized();
+                assert_eq!(platform.take_house_remap(), remap);
+                assert!(!platform.take_house_remap());
+            }
+        }
     }
 
     #[test]
