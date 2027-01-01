@@ -1,4 +1,4 @@
-"""Compare one #754 trial. Never interleave events from separate clocks."""
+"""Compare one #754, #759 or #762 trial. Never interleave events from separate clocks."""
 import argparse
 from collections import Counter
 import json
@@ -6,17 +6,38 @@ from pathlib import Path
 import re
 
 
+PASS = {"pass-on", "pass-off", "pass-error"}
+ROUTE = {"route-sample", "route-held", "route-stale"}
+ORIGINS = {"observer", "poll", "web", "apply", "through", "interaction", "empty"}
+REPLIES = {"confirm-yes", "confirm-no", "confirm-unknown"}
 KINDS = {
     "pet": {"pointerdown", "pointerup", "pointercancel", "capture", "lost",
             "down", "up", "click", "contextmenu", "move", "focus", "blur",
-            "drag", "grip", "confirm", "lock", "unlock", "edge-restore", "move-unavailable"},
+            "drag", "grip", "confirm", "lock", "unlock", "edge-restore", "move-unavailable",
+            "lock-ok", "lock-error", "drag-ok", "drag-error"} | REPLIES,
     "lower": {"down", "up", "click", "release-action", "move", "focus", "blur", "enter", "leave"},
-    "native": {"pass-on", "pass-off", "pass-error", "lock", "unlock", "move", "drag"},
+    "native": {"lock", "unlock", "move", "drag"} | PASS | ROUTE,
 }
 
 
 def number(value):
     return type(value) is int and 0 <= value < 2**53
+
+
+def valid_event(event, source, allowed):
+    if not isinstance(event, dict):
+        return False
+    kind = event.get("kind")
+    if not isinstance(kind, str) or kind not in allowed:
+        return False
+    base = {"seq", "kind", "ms"}
+    if event.keys() == base:
+        return kind not in ROUTE  # Legacy pass events have no routing details.
+    return (source == "native" and kind in PASS | ROUTE
+            and event.keys() == base | {"origin", "revision", "hit"}
+            and type(event["revision"]) is int and 0 <= event["revision"] < 2**64
+            and isinstance(event["origin"], str) and event["origin"] in ORIGINS
+            and event["hit"] in ("solid", "hole", "unknown"))
 
 
 def read(path, source):
@@ -44,10 +65,9 @@ def read(path, source):
         allowed = allowed - {"click" if log["mode"] == "release" else "release-action"}
     previous = 0
     for seq, event in enumerate(log["events"], 1):
-        if (not isinstance(event, dict) or event.keys() != {"seq", "kind", "ms"}
+        if (not valid_event(event, source, allowed)
                 or not number(event["seq"]) or event["seq"] != seq
-                or not number(event["ms"]) or event["ms"] < previous
-                or not isinstance(event["kind"], str) or event["kind"] not in allowed):
+                or not number(event["ms"]) or event["ms"] < previous):
             raise ValueError(f"invalid {source} event at sequence {seq}")
         previous = event["ms"]
     return log
@@ -73,6 +93,52 @@ def mouse(events):
     return dict(pairs=pairs, unpairedDown=unpaired_down, unpairedUp=unpaired_up)
 
 
+def capture_loss(events, counts):
+    # Loss normally follows pointerup. Missing up is an observation, not proof
+    # of a release or a failed drag. Do not join separate gestures.
+    if (counts["pointerdown"] == counts["capture"] == counts["lost"] == 1
+            and counts["pointerup"] <= 1 and not counts["pointercancel"]):
+        seq = {e["kind"]: e["seq"] for e in events}
+        if seq["pointerdown"] < seq["capture"] < seq["lost"]:
+            if not counts["pointerup"]:
+                return "without-up"
+            if seq["pointerup"] > seq["capture"]:
+                return "before-up" if seq["lost"] < seq["pointerup"] else "after-up"
+    return None
+
+
+def confirmation(events, counts):
+    replies = [e for e in events if e["kind"] in REPLIES]
+    if (len(replies) == 1 and counts["confirm"] == 1 and counts["drag"] + counts["grip"] == 1
+            and counts["lock"] <= 1 and counts["unlock"] <= 1):
+        seq = {e["kind"]: e["seq"] for e in events}
+        request = seq["drag"] if "drag" in seq else seq["grip"]
+        if (request < seq["confirm"] < replies[0]["seq"]
+                and replies[0]["seq"] < seq.get("unlock", len(events) + 1)):
+            return replies[0]["kind"]
+    return None
+
+
+def routing(events):
+    # The native stream covers the whole window lifetime. Keep every lock
+    # separate, in callback order even when timestamps tie. No cross-clock join.
+    locks = []
+    previous = pending = first_solid = None
+    for event in events:
+        kind = event["kind"]
+        if kind == "lock":
+            pending = dict(seq=event["seq"], ms=event["ms"], before=previous, after=None)
+            locks.append(pending)
+        elif kind in PASS:
+            if pending is not None:
+                pending["after"] = event
+                pending = None
+            previous = event
+        elif kind == "route-sample" and event["hit"] == "solid" and first_solid is None:
+            first_solid = event
+    return dict(locks=locks, firstSolid=first_solid)
+
+
 def compare(pet, lower, native=None):
     reports = {"run": pet["run"], "mode": lower["mode"]}
     for log in (pet, lower, native):
@@ -86,7 +152,14 @@ def compare(pet, lower, native=None):
         report = {"counts": counts}
         if source != "native":
             report["mouse"] = mouse(events)
+        if source == "native":
+            report.update(routing(events))
+        if source == "lower":
+            buttons = [e["kind"] for e in events if e["kind"] in {"down", "up", "click", "release-action"}]
+            report["onlyUp"] = buttons in (["up"], ["up", "release-action"])
         if source == "pet":
+            report["captureLoss"] = capture_loss(events, counts)
+            report["confirmation"] = confirmation(events, counts)
             # Use only the WebView's own callbacks for an unambiguous gesture.
             report["dragAfterPointerUp"] = report["firstMoveAfterPointerUp"] = None
             if counts["pointerup"] == counts["pointerdown"] == 1 and not counts["pointercancel"]:
@@ -105,7 +178,7 @@ def compare(pet, lower, native=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, choices=("physical", "automation"))
-    parser.add_argument("--case", required=True, choices=("fast", "held", "free", "restore", "transparent"))
+    parser.add_argument("--case", required=True, choices=("fast", "held", "free", "restore", "transparent", "direct", "hover", "calibration"))
     parser.add_argument("pet", type=Path)
     parser.add_argument("lower", type=Path)
     parser.add_argument("native", type=Path, nargs="?")
