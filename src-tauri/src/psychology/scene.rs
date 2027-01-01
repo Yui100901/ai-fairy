@@ -543,6 +543,22 @@ impl Scenes {
         if let Some(l) = line {
             single["line"] = l.clone();
             single["libraryId"] = self.index.profile["library"].clone();
+            // A summon without an authored action still selects the default
+            // pose. Only its own caption and an exact drawing can stand in
+            // for motion. A recording can be selected by the saved per-pet
+            // override even when the line has a different default voice.
+            if kind == "pet.summon"
+                && explicit.is_none()
+                && plan["chosen"].is_null()
+                && !specific
+                && detail["mapped"] != true
+                && list(&self.index.profile["group"]["copies"]).is_empty()
+                && self.index.field(scene, "lineIds").is_null()
+                && tag.is_none()
+                && l["audio"].as_str().is_some_and(|token| !token.is_empty())
+            {
+                single["stillCaption"] = json!(true);
+            }
         }
         let selected = line.map(|l| {
             (
@@ -739,6 +755,63 @@ mod tests {
         assert!(!s.receipt(id, "playing", at));
         assert!(s.receipt(id, "completed", at + 1));
         assert!(!s.receipt(id, "completed", at + 1));
+    }
+
+    #[test]
+    fn only_an_unbound_original_summon_recording_can_use_its_exact_still() {
+        let mut s = Scenes::default();
+        let mut i = index();
+        i.lines = json!([{
+            "scene":"summon","id":"hello","voice":"audio","audio":"hello.wav",
+            "priority":1,"weight":1,"cooldown":0,"text":"早安"
+        }]);
+        let check = |s: &mut Scenes, at: u64, expected: bool| {
+            let result = select(s, "pet.summon", at, &json!({}), 0.);
+            assert_eq!(result["single"]["action"], "happy");
+            assert_eq!(result["single"]["stillCaption"] == true, expected);
+            confirm(s, &result, at);
+        };
+        s.install(i, &Value::Null, 0);
+        check(&mut s, 1, true);
+        s.group("sync", 1, 3);
+        check(&mut s, 4, false);
+        s.group("sync", 0, 6);
+        check(&mut s, 7, true);
+        s.index.lines[0]["action"] = json!("happy");
+        check(&mut s, 9, false);
+        s.index.lines[0]["action"] = Value::Null;
+        s.index.preset = json!({"events":{"summon":{"action":"happy"}}});
+        check(&mut s, 11, false);
+        s.index.preset = Value::Null;
+        check(&mut s, 13, true);
+        s.index.profile["local"] = json!({"events":{"summon":{"action":"happy"}}});
+        check(&mut s, 15, false);
+        s.index.profile["local"]["events"]["summon"] = json!({"enabled":false});
+        assert!(select(&mut s, "pet.summon", 17, &json!({}), 0.).is_null());
+        s.index.profile["local"] = Value::Null;
+        s.index.lines[0]["audio"] = Value::Null;
+        check(&mut s, 19, false);
+        s.index.lines[0]["audio"] = json!("hello.wav");
+        check(&mut s, 21, true);
+        s.index.lines[0]["voice"] = json!("silent");
+        check(&mut s, 23, true);
+        s.index.lines[0]["voice"] = json!("preferTts");
+        check(&mut s, 25, true);
+        s.index.preset = json!({"events":{"summon":{"lineIds":["hello"]}}});
+        check(&mut s, 27, false);
+        s.index.preset = Value::Null;
+        let mut selected = json!({"chosen":{"intentId":"greeting"}});
+        s.scene("pet.summon", 29, &json!({}), &mut selected, || 0.);
+        assert_eq!(selected["single"]["line"]["id"], "hello");
+        assert!(selected["single"]["stillCaption"].is_null());
+        let mut directed = json!({"voice":{"lineTag":"hello"}});
+        s.scene("pet.summon", 31, &json!({}), &mut directed, || 0.);
+        assert_eq!(directed["single"]["line"]["id"], "hello");
+        assert!(directed["single"]["stillCaption"].is_null());
+        s.index.lines[0]["scene"] = json!("head");
+        let other = select(&mut s, "pet.head", 33, &json!({}), 0.);
+        assert_eq!(other["single"]["line"]["id"], "hello");
+        assert!(other["single"]["stillCaption"].is_null());
     }
 
     #[test]

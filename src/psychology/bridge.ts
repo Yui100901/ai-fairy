@@ -51,6 +51,7 @@ export interface Plan {
   voice?:FrozenVoice
   single?:{
     textOnly?: boolean
+    stillCaption?: boolean
     part?: PartResponse
     touch?:{round:number;count:number;quick:number;mood?:string;remainingMs:number;announce:boolean}
     avoid?:boolean; watch?:{requestMs:number;sulkMs:number}; line?:Line; libraryId?:string

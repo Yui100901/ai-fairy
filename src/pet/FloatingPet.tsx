@@ -709,8 +709,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   // Attach the receipt only to this line's branch. Another speaker can
   // occupy the same bubble, even with an identical caption.
-  const caption = line?.partReceipt && line.textOnly && line.message.trim()
-    ? <span ref={bubble}>{line.message}</span> : line?.message
+  const caption = (line?.stillCaption || (line?.partReceipt && line.textOnly)) && line.message.trim()
+    ? <span ref={bubble} data-line-round={line.round}>{line.message}</span> : line?.message
 
   return (
     <main className={'companion ' + appearance + (compatible ? ' compatible' : '') + (grouped ? ' grouped' : '')}

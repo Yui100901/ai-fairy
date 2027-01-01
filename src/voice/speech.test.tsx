@@ -893,6 +893,55 @@ it('expires an unstarted local fallback but lets a voice that started on time fi
   expect(api.synthesize).not.toHaveBeenCalled()
 })
 
+it('limits an exact still to the original source selected by saved preferences and current grants', async () => {
+  const { api, speak } = audio()
+  const load = vi.fn(async () => new ArrayBuffer(24))
+  const { result, rerender } = renderHook(({ pet, synthesis }: { pet: Profile; synthesis: boolean }) =>
+    useSpeech(true, config, [pet], api, synthesis), { initialProps: { pet: remotePet, synthesis: true } })
+  const authorized = { ...remotePet, grant }
+  const play = async (voice: Line['voice'] = 'preferTts') => {
+    await act(async () => result.current.line(remotePet, libraryId, { ...sentence, voice }, load,
+      Infinity, undefined, 'recording-only'))
+    act(() => result.current.stopLine())
+  }
+  await play()
+  expect(load).toHaveBeenCalledExactlyOnceWith(sentence.audio)
+  rerender({ pet: authorized, synthesis: true })
+  await play()
+  await play('tts')
+  expect(load).toHaveBeenCalledOnce()
+  rerender({ pet: authorized, synthesis: false })
+  await play()
+  expect(load).toHaveBeenCalledTimes(2)
+  rerender({ pet: { ...authorized, dialogue: { libraryId, voice: 'silent', idleSeconds: 0 } }, synthesis: false })
+  await play('audio')
+  expect(load).toHaveBeenCalledTimes(2)
+  rerender({ pet: { ...authorized, dialogue: { libraryId, voice: 'audio', idleSeconds: 0 } }, synthesis: true })
+  await play('tts')
+  await play('silent')
+  expect(load).toHaveBeenCalledTimes(4)
+  rerender({ pet: remotePet, synthesis: true })
+  await play('silent')
+  await play()
+  expect(load).toHaveBeenCalledTimes(5)
+  expect(api.synthesize).not.toHaveBeenCalled()
+  expect(speak).not.toHaveBeenCalled()
+})
+
+it('does not synthesize a still with an available system voice or a missing recording', async () => {
+  const { api, speak } = audio()
+  const load = vi.fn(async () => new ArrayBuffer(24))
+  const { result } = renderHook(() => useSpeech(true, config, [localPet], api))
+  for (const item of [sentence, { ...sentence, voice: 'preferAudio' as const, audio: undefined }]) {
+    await act(async () => result.current.line(localPet, libraryId, item, load, Infinity, undefined, 'recording-only'))
+  }
+  expect(load).not.toHaveBeenCalled()
+  expect(speak).not.toHaveBeenCalled()
+  expect(api.synthesize).not.toHaveBeenCalled()
+  act(() => result.current.line(localPet, libraryId, sentence, load))
+  expect(speak).toHaveBeenCalledOnce()
+})
+
 it.each(['audio', 'preferAudio', 'preferTts'] as const)(
   'plays a bundled %s line with recipient synthesis off and stops on mute', async voice => {
     const { api, contexts, speak } = audio()

@@ -77,7 +77,7 @@ interface Slot {
   pending?: {
     round: number
     playing: boolean
-    start: () => void
+    start: (stillCaption: boolean) => void
     plan: PlannedScene
     touchDeadline?: number
     trace?: TouchTrace
@@ -266,10 +266,11 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     // A native proposal is tentative until the floating surface reports a
     // paint. Missing media, a takeover, or a stale receipt never start voice.
     const shown=env.now()
-    const proposal={plan,trace,touchDeadline:received === undefined ? undefined : event.expires,start(){
+    const proposal={plan,trace,touchDeadline:received === undefined ? undefined : event.expires,start(stillCaption: boolean){
       if (inline && line) context.speech.line(pet,undefined,line,undefined,shown+lineDuration(message),ticket.voice)
       else if (line && api && libraryId) context.speech.line(pet,libraryId,line,
-        token=>api.readAudio(token),shown+lineDuration(message),ticket.voice)
+        token=>api.readAudio(token),shown+lineDuration(message),ticket.voice,
+        ...(stillCaption ? ['recording-only'] as const : []))
       else ticket.voice?.report?.(sequence?.beats.some(b=>b.message) ? 'voice-script':'voice-no-line')
     }}
     if (touch) {
@@ -290,6 +291,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     const round=++serial
     slot.pending={...proposal,round,playing:false}
     slot.cue={message,action:part?.action ?? action!,member,round,confirm:true,expires:shown+duration,
+      ...(ticket.single?.stillCaption === true && {stillCaption:true}),
       ...(shortcut && {shortcut:shortcut.id}),
       ...(specific && {interactionId:event.eventId}),
       ...(part && {partReceipt:event.eventId}),
@@ -358,7 +360,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     }, Math.max(0, at - env.now()))
   }
 
-  function painted(slot:Slot,round:number,action:string) {
+  function painted(slot:Slot,round:number,action:string,stillCaption=false) {
     const pending = slot.pending
     if (!pending || !slot.cue || pending.playing || pending.round !== round || action !== slot.cue.action ||
         slot.cue.round !== pending.round || slot.cue.expires <= env.now() || !env.visible() ||
@@ -374,7 +376,7 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     void pending.plan.receipt('playing').then(ok => {
       if (slot.pending !== pending) return
       if (!ok) { stop(slot); schedule(slot); return }
-      pending.start()
+      pending.start(stillCaption)
     })
   }
 
@@ -385,7 +387,10 @@ export function scheduler(env: SceneEnvironment, report: (cues: Cues) => void) {
     bus.onmessage = ({ data }) => {
       if (slots.get(slot.pet.id) !== slot) return
       if (data?.type === 'painted') {
-        painted(slot,data.round,data.action)
+        // The window reports what was drawn. Only the original native
+        // plan can make a caption eligible in place of a motion frame.
+        if (data.stillCaption !== undefined && (data.stillCaption !== true || !slot.cue?.stillCaption)) return
+        painted(slot,data.round,data.action,data.stillCaption === true)
       } else if (data?.type === 'state' && typeof data.blocked === 'boolean') {
         const hardBlocked = data.hardBlocked === true
         const group = slot.pet.group

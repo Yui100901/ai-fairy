@@ -38,14 +38,14 @@ afterEach(() => {
 })
 
 type Source = 'png' | 'atomic' | 'cell' | 'cut' | 'wrong pose' | 'missing still' | 'poster' |
-  'broken strip' | 'reduced' | 'substitute'
+  'broken strip' | 'reduced' | 'substitute' | 'animation'
 
 async function show(source: Source, action = 'idle') {
-  const cells = ['cut', 'broken strip', 'reduced'].includes(source) ? 3 : 1
+  const cells = ['animation', 'cut', 'broken strip', 'reduced'].includes(source) ? 3 : 1
   const frame = source === 'cut' ? 1 : 0
   const pose = action === 'idle' ? 'core:idle' : action
   vi.stubGlobal('createImageBitmap', async () => ({
-    width: source === 'cut' ? 720 : 240, height: 240, close() {},
+    width: source === 'cut' || source === 'animation' ? 720 : 240, height: 240, close() {},
   }))
   invoke.mockImplementation(async (command: string, args: { assetId?: number }) => {
     if (command === 'resolve_pack_action') return {
@@ -62,7 +62,7 @@ async function show(source: Source, action = 'idle') {
       posterAvailable: source === 'poster', idleStillId: 1,
     }
     if (command === 'read_pack_still' && (args.assetId !== 0 || !['missing still', 'poster'].includes(source))) return testPng()
-    if (command === 'read_pack_strip' && source === 'cut') return testPng('sheet', cells)
+    if (command === 'read_pack_strip' && (source === 'cut' || source === 'animation')) return testPng('sheet', cells)
     throw Error('missing')
   })
   const ui = render(<Fairy target="desktop/0" purpose="desktop" appearance={owner.appearance} instanceId={owner.id}
@@ -81,7 +81,7 @@ function lines(override?: string) {
   function Surface() {
     const state = useWindowLines(owner, true, false)
     useLayoutEffect(() => { result.current = state })
-    return <div role="status">{override ?? <span ref={state.bubble}>{state.cue?.message}</span>}</div>
+    return <div role="status">{override ?? <span ref={state.bubble} data-line-round={state.cue?.round}>{state.cue?.message}</span>}</div>
   }
   const ui = render(<RuntimeEnvironment.Provider value={env}><Surface /></RuntimeEnvironment.Provider>)
   return { result, bus, env, bubble: ui.container.firstElementChild! }
@@ -185,4 +185,132 @@ it('confirms only the matching bound single-frame drawing for a pending part', a
   const actual = await show('cell', action)
   result.current.paint(actual.canvas)
   expect(bus.postMessage).toHaveBeenLastCalledWith(paint)
+})
+
+async function summon(override?: string, eligible = true) {
+  const { result, bus, env } = lines(override)
+  const channel = { close: vi.fn(), postMessage: (data: unknown) => bus.onmessage({ data }) } as unknown as BroadcastChannel
+  bus.postMessage.mockImplementation(data => channel.onmessage?.({ data } as MessageEvent))
+  const host = scheduler({ ...env, channel: () => channel }, vi.fn())
+  const close = host.connect()
+  const speech = { phase: 'idle' as const, line: vi.fn(), stopLine: vi.fn() }
+  const line = { id: 'hello', scene: 'summon', text: '早安', voice: 'audio', audio: 'welcome.wav',
+    weight: 1, priority: 1, cooldown: 0 } as const
+  const single = { member: 0, action: 'happy', line, libraryId: 'book', stillCaption: eligible }
+  const receipt = vi.fn(async (_stage: string) => true)
+  const mind = { revision: 3, catalogRevision: 1, idleMs: 0, plan: async () => ({ ticket: { single }, receipt }) }
+  const api = { readAudio: vi.fn() }
+  const configure = (muted: boolean) => host.configure({ speech, api, voiceRevision: 0, muted, busy: false },
+    [{ pet: owner, open: true, blocked: false, mind, libraryId: 'book' }])
+  await act(async () => {
+    configure(false)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(result.current.cue?.message).toBe('早安')
+  expect(receipt).not.toHaveBeenCalled()
+  return { result, receipt, speech, configure, close, bus }
+}
+
+it.each([
+  ['original', undefined, 'png', 1],
+  ['replaced', '另一条消息', 'png', 0],
+  ['same words from another speaker', '早安', 'png', 0],
+  ['poster', undefined, 'poster', 0],
+  ['failed image', undefined, 'missing still', 0],
+  ['substituted idle', undefined, 'substitute', 0],
+] as const)('acknowledges a summon recording only with its own caption and exact still (%s)', async (_, override, source, count) => {
+  const { canvas } = await show(source, 'happy')
+  const { result, receipt, speech, close } = await summon(override)
+  await act(async () => {
+    result.current.paint(canvas)
+    result.current.paint(canvas)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(receipt.mock.calls).toEqual(count ? [['playing']] : [])
+  expect(speech.line).toHaveBeenCalledTimes(count)
+  if (count) expect(speech.line.mock.lastCall?.[6]).toBe('recording-only')
+  close()
+})
+
+it('rejects a window claim without a native caption plan and still allows a real animation receipt', async () => {
+  const { result, receipt, speech, close, bus } = await summon(undefined, false)
+  const painted = { type: 'painted', round: result.current.cue?.round, action: 'happy' }
+  bus.postMessage({ ...painted, stillCaption: true })
+  expect(receipt).not.toHaveBeenCalled()
+  await act(async () => { bus.postMessage(painted) })
+  expect(receipt.mock.calls).toEqual([['playing']])
+  expect(speech.line).toHaveBeenCalledOnce()
+  expect(speech.line.mock.lastCall?.[6]).toBeUndefined()
+  close()
+})
+
+it('keeps the original voice policy when the same summon actually draws an animation', async () => {
+  const { canvas } = await show('animation', 'happy')
+  expect(getFrame(canvas)).toBeDefined()
+  expect(getFrame(canvas)?.fallback).toBeUndefined()
+  const { result, receipt, speech, close } = await summon()
+  await act(async () => result.current.paint(canvas))
+  expect(receipt.mock.calls).toEqual([['playing']])
+  expect(speech.line).toHaveBeenCalledOnce()
+  expect(speech.line.mock.lastCall?.[6]).toBeUndefined()
+  close()
+})
+
+it('respects a rejected native receipt and never retries the still on repaint', async () => {
+  const { canvas } = await show('png', 'happy')
+  const { result, receipt, speech, close } = await summon()
+  receipt.mockResolvedValueOnce(false)
+  const paint = result.current.paint
+  await act(async () => paint(canvas))
+  await act(async () => paint(canvas))
+  expect(receipt.mock.calls.filter(([stage]) => stage === 'playing')).toHaveLength(1)
+  expect(speech.line).not.toHaveBeenCalled()
+  close()
+})
+
+it('does not start a delayed recording after muting and unmuting the same original', async () => {
+  const { canvas } = await show('png', 'happy')
+  const { result, receipt, speech, configure, close } = await summon()
+  let approve!: (ok: boolean) => void
+  receipt.mockImplementationOnce(() => new Promise<boolean>(resolve => { approve = resolve }))
+  act(() => result.current.paint(canvas))
+  expect(receipt.mock.calls).toEqual([['playing']])
+  await act(async () => {
+    configure(true)
+    configure(false)
+    approve(true)
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(speech.line).not.toHaveBeenCalled()
+  close()
+})
+
+it('rechecks the visible caption round across replacement, expiry, hiding and reuse', async () => {
+  const { canvas } = await show('png', 'happy')
+  const idle = await show('png')
+  const { result, bus, env } = lines()
+  let now = 100
+  env.now = () => now
+  function next(round: number, stillCaption = true) {
+    act(() => bus.onmessage({ data: { type: 'show', action: 'happy', member: 0, message: '早安',
+      stillCaption, round, confirm: true, expires: now + 1000 } }))
+    return result.current.paint
+  }
+  const obsolete = next(1)
+  const explicit = next(2, false)
+  obsolete(canvas)
+  explicit(canvas)
+  const expired = next(3)
+  now += 1001
+  expired(canvas)
+  const hidden = next(4)
+  env.visible = () => false
+  hidden(canvas)
+  env.visible = () => true
+  next(5)(idle.canvas)
+  next(6)(canvas)
+  next(7, false)(canvas)
+  next(8)(canvas)
+  const receipts = bus.postMessage.mock.calls.map(([msg]) => msg).filter(msg => msg.type === 'painted')
+  expect(receipts).toEqual([6, 8].map(round => ({ type: 'painted', round, action: 'happy', stillCaption: true })))
 })
