@@ -296,6 +296,8 @@ fn main() {
                 desktop::begin_exit(app);
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(all(windows, debug_assertions))]
+                desktop::finish_drag_trace(app);
                 app.state::<packs::interaction_kit::Jobs>().shutdown();
                 calendar::shutdown(app);
                 app.state::<metrics::Hub>().shutdown();

@@ -3,6 +3,8 @@ mod drag;
 mod edge;
 mod house;
 mod input;
+#[cfg(all(windows, debug_assertions))]
+pub(crate) use input::trace::finish as finish_drag_trace;
 mod layout;
 pub(crate) mod life;
 mod members;

@@ -13,6 +13,10 @@ mod recheck;
 #[cfg(windows)]
 pub(super) use recheck::request;
 
+#[cfg(any(all(windows, debug_assertions), test))]
+#[path = "input/trace.rs"]
+pub(crate) mod trace;
+
 type Rows = Vec<Vec<u16>>;
 
 #[derive(Default, Clone)]
@@ -87,6 +91,8 @@ pub(super) fn interact(window: &WebviewWindow, active: bool) -> Result<(), Strin
     window
         .state::<Masks>()
         .update(window.label(), |m| m.interacting = active);
+    #[cfg(all(windows, debug_assertions))]
+    trace::record(window, if active { "lock" } else { "unlock" });
     apply(window)
 }
 
@@ -148,6 +154,21 @@ impl Mask {
 }
 
 #[cfg(not(target_os = "linux"))]
+fn route_cursor(window: &WebviewWindow, enabled: bool) -> tauri::Result<()> {
+    let result = window.set_ignore_cursor_events(enabled);
+    #[cfg(all(windows, debug_assertions))]
+    trace::record(
+        window,
+        match (enabled, result.is_ok()) {
+            (_, false) => "pass-error",
+            (true, true) => "pass-on",
+            (false, true) => "pass-off",
+        },
+    );
+    result
+}
+
+#[cfg(not(target_os = "linux"))]
 pub(super) fn through(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
     window.state::<Masks>().update(window.label(), |m| {
         m.through = enabled;
@@ -156,18 +177,14 @@ pub(super) fn through(window: &WebviewWindow, enabled: bool) -> Result<(), Strin
             m.route.applied = None;
         }
     });
-    window
-        .set_ignore_cursor_events(enabled)
-        .map_err(|e| e.to_string())
+    route_cursor(window, enabled).map_err(|e| e.to_string())
 }
 
 #[cfg(not(target_os = "linux"))]
 fn apply(window: &WebviewWindow) -> Result<(), String> {
     let mask = window.state::<Masks>().read(window.label());
     if !mask.through && (mask.interacting || mask.rows.is_empty()) {
-        window
-            .set_ignore_cursor_events(false)
-            .map_err(|e| e.to_string())?;
+        route_cursor(window, false).map_err(|e| e.to_string())?;
     }
     #[cfg(windows)]
     if !mask.through && !mask.interacting && !mask.rows.is_empty() && mask.route.applied.is_none() {
@@ -213,6 +230,8 @@ pub(super) fn watch(window: &WebviewWindow, live: fn(&WebviewWindow) -> bool) {
         sync::atomic::{AtomicBool, Ordering},
         time::Duration,
     };
+    #[cfg(all(windows, debug_assertions))]
+    trace::watch(window);
     let _ = through(window, false);
     let running = Arc::new(AtomicBool::new(true));
     let geometry_changed = Arc::new(AtomicBool::new(true));

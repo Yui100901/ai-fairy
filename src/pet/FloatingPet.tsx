@@ -27,6 +27,7 @@ import { useAttention, type AttentionHost } from './attention'
 import { useAffection } from './affection'
 import { useCaress } from './caress'
 import { beginDrag } from './drag'
+import { dragTrace } from './dragTrace'
 import { useMemberPlacement } from './memberPlacement'
 import { beginGrip, useFlight, type Grip, type ReleaseGrant } from './gravity'
 import { useDock, usePeek } from './dock'
@@ -86,8 +87,9 @@ export function FloatingPet({ pet, host, recording: local = false }: Props) {
   const [status, setStatus] = useState<Status>()
   useEffect(() => {
     let live = true
+    const detach = dragTrace && host && dragTrace.attach(host)
     void host?.status?.().then(value => { if (live) setStatus(value) }).catch(() => {})
-    return () => { live = false }
+    return () => { live = false; if (detach) detach() }
   }, [host])
   const { value: current, failed, retry } = useVisual(pet, host?.profiles)
   const value = host?.solo?.visual ?? current

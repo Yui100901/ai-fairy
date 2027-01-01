@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Desktop } from '../desktop'
+import { dragTrace } from './dragTrace'
 
 export type WallWatch = { requestId: number; near: boolean }
 export type WallUpdate = { requestId: number; near: boolean | null }
@@ -214,6 +215,7 @@ export function useDock(id: string, host: Desktop | undefined, status: Status | 
       const first = active && !free ? { restore: false } : undefined
       entering.current = first
       try {
+        if (import.meta.env.DEV && !active) dragTrace?.mark('edge-restore')
         const result = await edge(active ? { op: 'dock', right, preferred: point ?? null, snap: pending.current }
           : { op: 'restore', point: free! })
         if (token !== generation.current) return

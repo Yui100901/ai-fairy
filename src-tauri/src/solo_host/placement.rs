@@ -96,6 +96,8 @@ pub(super) fn solo_drag(window: WebviewWindow, schema: u8) -> Result<Option<u32>
         session.drag.begin(start)?
     };
     // Do not hold the session mutex over a native modal move loop.
+    #[cfg(all(windows, debug_assertions))]
+    super::input::trace::record(&window, "drag");
     if window.start_dragging().is_err() {
         let _ = host.session().drag.take(ticket);
         return Err(WINDOW_ERROR);

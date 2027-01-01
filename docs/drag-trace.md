@@ -1,0 +1,65 @@
+# Windows 双窗口输入记录
+
+用于 [#754](https://github.com/Yui100901/ai-fairy/issues/754)。目标是区分正常点击、单独抬起和只响应抬起的控件动作，并对照桌宠发起系统拖动、应用跟手和菜单恢复位置的时机。一次启动只做一个动作，各端使用相同的匿名轮次编号。所有日志留在本机。
+
+## 准备独立版调试样例
+
+使用单独的开发检出和测试账号，准备 Windows MSVC、WebView2、项目锁定依赖和带 Tk 的 Python 3。先关闭同一实例的旧进程。以下 PowerShell 命令均从仓库根目录执行。每轮更换编号，限 1–48 个英文字母、数字、下划线或短横线。
+
+在第一个终端打开下层对照窗，让控件铺满预期落点。调整窗口后再开始。关闭时才写文件，已有同名文件会被拒绝。
+
+```powershell
+python -B scripts/drag-trace/lower.py --run W01 --mode button --geometry 640x480+0+200 --output "$env:TEMP/lower-W01.json"
+```
+
+在第二个终端构建并启动。使用内置样例验证工具，实际角色、安装包与原速回归另外记录。已发布的 EXE 不能通过环境变量开启此工具。
+
+```powershell
+$env:NODE_ENV = 'development'
+$env:VITE_FAIRY_DRAG_TRACE = '1'
+pnpm build:solo
+Remove-Item Env:NODE_ENV, Env:VITE_FAIRY_DRAG_TRACE
+
+$env:FAIRY_DRAG_TRACE = 'W01'
+$env:FAIRY_DRAG_WINDOW = 'solo-view'
+$env:FAIRY_DRAG_DEVTOOLS = '1'
+cargo run --manifest-path src-tauri/Cargo.toml --locked --features solo-example --bin fairy-solo
+```
+
+- 前端要求 Vite 开发态和显式开关。只改 `--mode` 不够。Rust 记录限 Windows debug、非兼容浮窗，按启动时的窗口标签精确匹配。最后一个开关只在满足这些条件时打开该窗口的本地开发者工具，不修改焦点策略。
+- 小屋对照可在启动前设置同样的三个原生变量，将窗口标签换成该次运行的目标浮窗，例如首个 `fairy-view-1`。设置 `$env:VITE_FAIRY_DRAG_TRACE = '1'` 后用 `pnpm tauri dev`。重建浮窗会更换标签。一次只显示一只，先确认控制台属于目标桌宠。
+- 在目标控制台执行 `await window.fairyDragTrace.start('W01')` 并等待完成。将开发者工具移出落点。不要在记录期间隐藏、重载、换装或替换桌宠。重新挂载会丢弃未导出的页面记录。
+
+## 一轮采样
+
+1. 保持同一显示器、DPI、体型、起点和落点。只做一次操作，等窗口停稳。不要点下层控件来结束记录。
+2. 在上述控制台执行 `copy(window.fairyDragTrace.finish())`。在另一个 PowerShell 窗口保存到新的 UTF-8 文件，例如 `Get-Clipboard -Raw | Out-File -Encoding utf8 -NoClobber "$env:TEMP/pet-W01.json"`。记录结束后页面监听即撤销。
+3. 用标题栏关闭下层窗。正常退出桌宠，让原生宿主在临时目录独占创建 `fairy-drag-W01.json`。强行结束可能没有文件。不要复用编号。用以下命令核对三份记录。
+
+```powershell
+python -B scripts/drag-trace/analyze.py --input physical --case fast "$env:TEMP/pet-W01.json" "$env:TEMP/lower-W01.json" "$env:TEMP/fairy-drag-W01.json"
+```
+
+原生文件缺失时可省略最后一个文件，报告中将没有 native，穿透状态记为未知。测试完成后清除终端中的测试变量，用普通环境重新运行 `pnpm build:solo`。仅在本机保留必要记录，勿分发调试产物。
+
+## 对照矩阵
+
+物理鼠标 `physical` 与既有自动化 `automation` 分组，每格分别使用 `--mode button` 和 `--mode release`。两种控件旁观自身收到的按下和抬起，普通按钮按 Tk 默认语义产生 click，另一种只在抬起时触发 release-action。先在无遮挡区域做完整点击校准。轮次记录带上构建、环境、方式、实际完成次数、未完成原因和是否启用调试。保留关闭探针的对照。
+
+| --case | 现场动作 |
+| --- | --- |
+| fast | 探头拖回，自动化复测原先按住约 20–40 ms 的场景 |
+| held | 相同落点，按住慢拖，停稳后松手 |
+| free | 从自由位置拖动，保留真实拖动路径 |
+| restore | 通过菜单恢复自由位置，检查菜单松手和窗口移动 |
+| transparent | 点击透明缝、裁剪区或旧手位，检查下层完整按下、抬起和动作 |
+
+## 如何读记录
+
+- 每个来源以自己的 seq 和相对毫秒 ms 排序，startedAt 是启动时的 Unix 毫秒，供人工定位。原生记录覆盖窗口启动到应用退出，可能包含准备和退出操作。不要跨进程相减时间、合并时钟或据此推断系统消息数。
+- pet 的 capture / lost 是 DOM 指针捕获变化。drag、grip、confirm、lock、unlock、edge-restore 是前端路径或请求，grip 可能在首次跟手前结束。move 是本窗移动回调，move-unavailable 表示订阅不可用。dragAfterPointerUp 只在单次按下、松手和系统拖动请求顺序明确时给出布尔值。firstMoveAfterPointerUp 比较这次按下后的首个移动回调与松手的先后。仅表示页面收到回调的顺序，缺失或含糊为 null。
+- native 的 lock / unlock 是本窗交互状态更新，drag 仅标记独立版调用系统拖动，move 是原生窗口移动通知。pass-on / pass-off 表示请求忽略或接收鼠标事件的 Tauri 调用返回成功，pass-error 表示失败。重复请求可能同值，不能证明系统已投递到哪一层。
+- 分析器按各窗的鼠标 down / up 独立配对，不把 pointerup 和 mouseup 相加。pairs 给出本窗按下和抬起序号与回调间隔，unpairedUp / unpairedDown 是没有配对的序号。单独抬起、按钮点击和仅抬起触发分别计数。空记录需结合校准、完成情况和原日志复核。
+- 每端最多 2,048 条。分析器拒绝有丢弃、错轮、字段不符、序号中断、时间倒退或超过 512 KiB 的文件。工具不记录坐标、窗口标题或事件载荷，不安装全局钩子，不拦截或转发输入。启动开发者工具会影响焦点和时序，不能据此给操作系统或应用定责。
+
+本地回归可运行 `python -B -m unittest discover -s scripts/drag-trace`。Tk 控件测试需要图形环境。另有 `src/pet/dragTrace.test.tsx` 和 Rust `desktop::input::trace` 测试。
