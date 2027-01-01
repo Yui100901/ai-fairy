@@ -567,10 +567,21 @@ pub(crate) struct Fact {
     root_id: Option<String>,
 }
 impl Fact {
-    // Only the two signatures admitted by windowTouch. Workbench previews,
-    // house shortcuts, physical actions and mood events carry no credit.
+    // windowTouch sends both head and body part drags as specific replies.
+    // A physical phase alone is not a contact. Mapping validation still runs
+    // in scene preparation and credit waits for the first playing receipt.
     fn window_touch(&self, kind: &str) -> bool {
-        self.member.is_some_and(|member| member < 64)
+        let contact = match (kind, self.scene.as_deref(), self.stage.as_deref()) {
+            ("pet.head", Some("head"), Some("head")) => {
+                self.specific != Some(true)
+                    || (self.part_id.is_some()
+                        && matches!(self.gesture.as_deref(), Some("grip" | "release")))
+            }
+            ("pet.interaction", Some("play"), Some("body")) => self.specific == Some(true),
+            _ => false,
+        };
+        contact
+            && self.member.is_some_and(|member| member < 64)
             && self.mapped != Some(true)
             && self.body_occupied.is_none()
             && self.awake.is_none()
@@ -578,16 +589,6 @@ impl Fact {
             && self.watch_id.is_none()
             && self.root_id.is_none()
             && self.phase.is_none()
-            && matches!(
-                (
-                    kind,
-                    self.scene.as_deref(),
-                    self.stage.as_deref(),
-                    self.specific
-                ),
-                ("pet.head", Some("head"), Some("head"), None | Some(false))
-                    | ("pet.interaction", Some("play"), Some("body"), Some(true))
-            )
     }
 
     fn valid(&self) -> bool {
@@ -1380,6 +1381,61 @@ mod boundary_tests {
         }
         assert!(opening.admit("full", 4).is_err());
         assert!(opening.admit("new", 60004).is_ok());
+    }
+
+    #[test]
+    fn affinity_accepts_confirmed_part_drags_on_head_and_body_but_not_flight_phases() {
+        for gesture in ["grip", "release"] {
+            let mut contact = Fact {
+                scene: Some("head".into()),
+                stage: Some("head".into()),
+                member: Some(0),
+                specific: Some(true),
+                part_id: Some("crown".into()),
+                gesture: Some(gesture.into()),
+                hotspot: Some("forehead".into()),
+                ..Fact::default()
+            };
+            assert!(contact.window_touch("pet.head"), "{gesture}");
+            assert!(!contact.window_touch("pet.interaction"));
+            contact.mapped = Some(true);
+            assert!(!contact.window_touch("pet.head"));
+            contact.mapped = None;
+            contact.session_id = Some("lift-1".into());
+            assert!(!contact.window_touch("pet.head"));
+            contact.session_id = None;
+            contact.part_id = None;
+            assert!(!contact.window_touch("pet.head"));
+            contact.part_id = Some("body".into());
+            contact.hotspot = Some("belly".into());
+            contact.stage = Some("body".into());
+            contact.scene = Some("play".into());
+            assert!(contact.window_touch("pet.interaction"), "{gesture}");
+            for phase in [
+                "lift",
+                "release",
+                "airborne",
+                "falling",
+                "collision",
+                "land",
+            ] {
+                contact.stage = Some(phase.into());
+                assert!(!contact.window_touch("pet.interaction"), "{phase}");
+            }
+        }
+        let mut head = Fact {
+            scene: Some("head".into()),
+            stage: Some("head".into()),
+            member: Some(0),
+            specific: Some(true),
+            ..Fact::default()
+        };
+        assert!(!head.window_touch("pet.head"));
+        head.part_id = Some("ear-left".into());
+        for gesture in ["tap", "bogus"] {
+            head.gesture = Some(gesture.into());
+            assert!(!head.window_touch("pet.head"));
+        }
     }
 
     #[test]
