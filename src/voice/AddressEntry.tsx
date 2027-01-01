@@ -116,7 +116,7 @@ export function AddressEntry({ active, mic, address }: {
   if (!settings.enabled) return null
   return <>
     <div className="address-entry">
-      <VoiceButton mic={mic} label="按住点名" locked={!!review} allowSend={false}
+      <VoiceButton mic={mic} address label="按住点名" locked={!!review} allowSend={false}
         destination={() => lease(active)} />
     </div>
     {duplicates.length > 0 && <p className="chat-notice" role="status">

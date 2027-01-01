@@ -27,6 +27,11 @@ fn main() {
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
             follow::activate(app)
         }));
+    // A display hint only. The voice registry still decides each access.
+    #[cfg(target_os = "linux")]
+    let builder = builder.append_invoke_initialization_script(
+        "\n;Object.defineProperty(window, '__AI_FAIRY_VOICE_CONFIRM_HOLD__', { value: true });\n",
+    );
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(
         tauri_plugin_autostart::Builder::new()

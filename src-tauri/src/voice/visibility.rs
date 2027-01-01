@@ -20,7 +20,10 @@ pub(crate) fn observe_window(app: &AppHandle) {
     #[cfg(windows)]
     windows::observe(&window);
     #[cfg(target_os = "linux")]
-    observe_session(app.clone());
+    {
+        super::permission::observe(&window);
+        observe_session(app.clone());
+    }
     let app = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => interrupt(&app, false),
