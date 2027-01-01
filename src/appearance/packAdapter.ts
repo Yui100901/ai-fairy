@@ -91,7 +91,7 @@ function painter(ctx: RenderContext, plan: Plan) {
   }
 }
 
-function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, modelFailure: string): Player {
+function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, modelFailure: string, opening?: () => ImageBitmap | undefined): Player {
   const { current, audioReady } = ctx
   let displayed: 'poster' | '2d' | undefined
   const notice = (message: string) => {
@@ -123,7 +123,8 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
     for (const id of ids) {
       if (!current()) break
       try {
-        const bitmap = await readPng(packId, id, plan.catalogRevision, current)
+        const bitmap = (!returning && id === assetId ? opening?.() : undefined)
+          ?? await readPng(packId, id, plan.catalogRevision, current)
         if (!bitmap) break
         try {
           if (current()) {
@@ -225,7 +226,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
         paint(bitmap, frames, frame, false, undefined, absolute)
         displayed = '2d'
         beginAudio()
-      }, () => void fallback('精灵图分片不可用。'), ctx.track, finished, ctx.selection.time, plan.catalogRevision)
+      }, () => void fallback('精灵图分片不可用。'), ctx.track, finished, ctx.selection.time, plan.catalogRevision, opening)
     } else if (await still()) {
       beginAudio()
     } else {
@@ -281,7 +282,8 @@ export const packAdapter: Adapter = {
       }
       const { atomic } = ctx
       const source = atomic ? { petId: atomic.petId, sourceId: atomic.sourceId } : undefined
-      const plan = ctx.plan ?? duet ?? await resolveAction(packId, atomic?.action ?? action,
+      const prepared = atomic && ctx.tossImage?.match(packId, atomic.action, atomic.petId)
+      const plan = ctx.plan ?? duet ?? prepared?.plan ?? await resolveAction(packId, atomic?.action ?? action,
         ctx.localPose ? { ...source, localPose: ctx.localPose } : source)
       // A chat selector is a thumbnail, not a second animated preview of
       // every original. Never reserve a graphics context for these icons.
@@ -303,7 +305,8 @@ export const packAdapter: Adapter = {
         const visual = { ...ctx, ...latest }
         if (currentPlan.candidates.length) {
           if (reason) ctx.notice(reason)
-          player = play(visual, packId, currentPlan, choose(ctx, currentPlan), reason)
+          if (prepared?.asset) ctx.selection.selected = prepared.asset
+          player = play(visual, packId, currentPlan, choose(ctx, currentPlan), reason, prepared?.take)
           player.listen?.(listening)
         } else if (currentPlan.posterAvailable) {
           void poster(visual, packId, currentPlan, reason + (currentPlan.reason ?? ''))

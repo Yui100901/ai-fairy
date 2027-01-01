@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { tossWaitMs } from '../appearance/tossImages'
 import { testPng } from '../appearance/pngFixture'
+import drops from '../../tests/fixtures/toss-first-paint.json'
 import type { ComponentProps, ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -83,7 +85,7 @@ function watchPicture() {
     expect(getFrame(canvas)).toBeNull()
     expect(paintGeneration(first)).toBeUndefined()
     expect(canvas.dataset.aspect).toBeUndefined()
-    expect(screen.queryByText(/静态图|精灵图/)).toBeNull()
+    expect(screen.queryByText(/静态图|精灵图/, { selector: '.toss-preview > small' })).toBeNull()
   }
   return { canvas, held, erase, draw }
 }
@@ -98,11 +100,15 @@ it.each([pet, work])('keeps the last picture while $id waits 126 ms for a soft l
       ...snapshot(kwargs.request.requestId, 'bounce', 0), ms: 130,
       points: [[0, 0, 20], [130, 0, 0]], stages: [[0, 'falling'], [130, 'land-soft']],
     }
-    if (kwargs.action === 'interaction:land-soft') await new Promise(resolve => setTimeout(resolve, 126))
+    if (kwargs.action === 'interaction:land-soft') {
+      await new Promise(resolve => setTimeout(resolve, performance.now() < tossWaitMs ? tossWaitMs + 200 : 126))
+    }
     return native(cmd, kwargs)
   })
   render(<TossPreview pet={owner} />)
   await start()
+  await tick(tossWaitMs)
+  expect(screen.getByText(/轻落地 · 准备超时/)).toBeTruthy()
   await tick(110)
   const sample = watchPicture()
   expect(current()?.request).toBe('interaction:falling')
@@ -116,7 +122,7 @@ it.each([pet, work])('keeps the last picture while $id waits 126 ms for a soft l
   expect(screen.getByText('轻落地 · 静态图')).toBeTruthy()
   expect(sample.draw).toHaveBeenCalledOnce()
   expect(invoke.mock.calls.filter(([cmd]) => cmd === 'resolve_pack_action')
-    .map(([, args]) => args.petId)).toEqual('generation' in owner ? [owner.id, owner.id] : [undefined, undefined])
+    .map(([, args]) => args.petId)).toEqual('generation' in owner ? [owner.id, owner.id, owner.id] : [undefined, undefined, undefined])
 })
 
 it.each([false, true])('ignores superseded loads with a delayed collision = %s', async lateCollision => {
@@ -128,6 +134,13 @@ it.each([false, true])('ignores superseded loads with a delayed collision = %s',
       points: [[0, 0, 340], [720, 550, 200], [1150, 400, 0]],
       stages: [[0, 'falling'], [720, 'collision'], [820, 'airborne'], [940, 'falling'], [1150, 'land-hard']],
     }
+    // Exceed the preparation budget for the affected stages, preserving
+    // the original #695 handoff timings once playback has actually started.
+    if (cmd === 'resolve_pack_action' && performance.now() < tossWaitMs &&
+      (kwargs.action === 'interaction:airborne' || (lateCollision && kwargs.action === 'interaction:collision')
+        || (kwargs.action === 'interaction:falling' && requests().filter(a => a === kwargs.action).length > 1))) {
+      await new Promise(resolve => setTimeout(resolve, tossWaitMs + 900))
+    }
     if (delayed && cmd === 'resolve_pack_action') {
       const fallingDelay = lateCollision ? 130 : 100
       await new Promise(resolve => setTimeout(resolve, kwargs.action === 'interaction:falling' ? fallingDelay : 260))
@@ -136,6 +149,7 @@ it.each([false, true])('ignores superseded loads with a delayed collision = %s',
   })
   render(<TossPreview pet={pet} />)
   await start()
+  await tick(tossWaitMs)
   // The two captures had a 217 ms gap after collision, and a 350 ms
   // gap when even the collision asset arrived after the next action.
   await tick(lateCollision ? 680 : 740)
@@ -155,7 +169,7 @@ it.each([false, true])('ignores superseded loads with a delayed collision = %s',
   await tick(55)
   expect(sample.draw).toHaveBeenCalledOnce()
   expect(current()?.request).toBe('interaction:falling')
-  expect(screen.queryByText(/腾空/)).toBeNull()
+  expect(screen.queryByText(/腾空/, { selector: '.toss-preview > small:not([role])' })).toBeNull()
 })
 
 it.each(['stop', 'hide', 'collapse', 'outfit', 'profile', 'restart'])(
@@ -163,7 +177,11 @@ it.each(['stop', 'hide', 'collapse', 'outfit', 'profile', 'restart'])(
     const native = invoke.getMockImplementation()!
     let finish!: () => void
     invoke.mockImplementation(async (cmd, kwargs) => {
-      if (kwargs.action === 'interaction:falling') await new Promise<void>(resolve => { finish = resolve })
+      if (kwargs.action === 'interaction:falling' && performance.now() < tossWaitMs) {
+        await new Promise(resolve => setTimeout(resolve, tossWaitMs + 180))
+      } else if (kwargs.action === 'interaction:falling' && !finish) {
+        await new Promise<void>(resolve => { finish = resolve })
+      }
       return native(cmd, kwargs)
     })
     const display = (owner: typeof pet) => <details open><summary>重力与抛掷预设</summary>
@@ -171,6 +189,7 @@ it.each(['stop', 'hide', 'collapse', 'outfit', 'profile', 'restart'])(
     </details>
     const view = render(display(pet))
     await start()
+    await tick(tossWaitMs)
     await tick(80)
     const sample = watchPicture()
     await tick(110)
@@ -327,4 +346,171 @@ it('uses the selected original’s saved physics without writing draft overrides
   rerender(<TossPreview pet={defaults().pets[1]!} />)
   expect([preset().value, side().value]).toEqual(['normal', 'bounce'])
   expect(invoke).not.toHaveBeenCalled()
+})
+
+const rows = (round: number) => Array.from(document.querySelectorAll<HTMLElement>(
+  '[data-toss-round="' + round + '"] [data-toss-phase]'))
+
+// These are the native 600px and 20px trajectories, not recalculations of
+// their impacts. Both actors use synthetic assets with different IDs.
+it.each([0, 1])('prepares and actually paints cold and repeated high/low drops for actor %i', async slot => {
+  const owner = { ...defaults().pets[slot]!, packId: 'synthetic-' + slot }
+  const actions = ['falling', 'collision', 'airborne', 'land-hard', 'land-soft', 'dizzy']
+  const draw = vi.fn()
+  const close = vi.fn()
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 200, height: 100, close }))
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    clearRect() {}, drawImage: draw,
+  } as unknown as CanvasRenderingContext2D)
+  let cold = true
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'rehearse_toss') {
+      expect(args.request).toMatchObject({ speed: 0, side: 'bounce', preset: 'normal' })
+      const drop = drops.find(x => x.height === args.request.height)!
+      return { ...drop.plan, requestId: args.request.requestId }
+    }
+    expect(args.packId).toBe(owner.packId)
+    if (cmd === 'resolve_pack_action') {
+      const key = args.action.slice('interaction:'.length)
+      expect(args).toMatchObject({ petId: owner.id, sourceId: 'builtin' })
+      expect(actions).toContain(key)
+      return { requestedAction: args.action, resolvedAction: args.action, regions: [], catalogRevision: 17,
+        candidates: [{ assetId: 100 * slot + actions.indexOf(key), kind: 'strip', frameCount: 4, perStrip: 2,
+          fps: 10, cut: { firstFrame: 2, lastFrame: 3, mode: 'loop', markers: [] } }] }
+    }
+    expect(cmd).toBe('read_pack_strip')
+    expect(args).toMatchObject({ catalogRevision: 17, index: 1 })
+    if (cold && [1, 2].includes(args.assetId % 100)) await new Promise(resolve => setTimeout(resolve, 260))
+    return testPng('strip', 2)
+  })
+  render(<TossPreview pet={owner} />)
+  fireEvent.change(screen.getByLabelText(/水平初速/), { target: { value: '0' } })
+  let round = 0
+  let total = 0
+  for (const { height, plan } of drops) {
+    fireEvent.change(screen.getByLabelText(/起始高度/), { target: { value: String(height) } })
+    const timeline = [...plan.stages]
+    if (height === 600) timeline.push([plan.ms + 300, 'dizzy'])
+    for (const repeated of [false, true]) {
+      round++
+      cold = !repeated
+      await start()
+      if (cold && height === 600) {
+        expect(screen.getByText(/正在准备试抛动作/)).toBeTruthy()
+        await tick(259)
+        expect(document.querySelector('canvas')).toBeNull()
+        expect(draw).not.toHaveBeenCalled()
+        await tick(1)
+      }
+      const startMs = performance.now()
+      for (const [i, [at, phase]] of timeline.entries()) {
+        await tick(startMs + Number(at) + 20 - performance.now())
+        const action = 'interaction:' + phase
+        expect(current()).toMatchObject({ request: action, selected: action, media: '精灵图' })
+        const row = rows(round)[i]!
+        expect(row.dataset.tossPhase).toBe(action)
+        const delayed = cold && height === 600 && i > 0
+        expect(row.dataset.readyMs).toBe(delayed ? '260' : '0')
+        expect(Number(row.dataset.paintMs)).toBeGreaterThanOrEqual(Number(at))
+        expect(Number(row.dataset.paintMs)).toBeLessThanOrEqual(Number(at) + 20)
+        expect(row.dataset.receipt).toBe(action + ' · 精灵图')
+        expect(row.textContent).toContain(at + '–' + (timeline[i + 1]?.[0] ?? '停留'))
+      }
+      if (repeated) {
+        expect(rows(round - 1)).toHaveLength(timeline.length)
+        expect(rows(round - 1).every(row => !!row.dataset.receipt)).toBe(true)
+      }
+      total += timeline.length
+      expect(requests()).toHaveLength(total)
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_pack_strip')).toHaveLength(total)
+    }
+  }
+  fireEvent.click(screen.getByText('停止试抛'))
+  expect(close).toHaveBeenCalledTimes(total)
+  expect(document.querySelector('canvas')).toBeNull()
+  expect(document.querySelector('[data-toss-round]')).toBeNull()
+})
+
+it.each(['stop', 'switch', 'hide', 'restart', 'unmount'])('disposes unclaimed and late decodes during preparation on %s', async mode => {
+  const old = vi.fn()
+  let pending = true
+  let count = 0
+  const finish: (() => void)[] = []
+  vi.stubGlobal('createImageBitmap', async () => {
+    const close = pending ? old : vi.fn()
+    if (pending && count++ > 0) await new Promise<void>(resolve => finish.push(resolve))
+    return { width: 200, height: 100, close }
+  })
+  const view = render(<TossPreview pet={pet} />)
+  await start()
+  expect(screen.getByText(/正在准备试抛动作/)).toBeTruthy()
+  expect(document.querySelector('canvas')).toBeNull()
+  expect(finish).toHaveLength(2)
+  const calls = requests().length
+  pending = false
+  switch (mode) {
+    case 'stop': fireEvent.click(screen.getByText('停止试抛')); break
+    case 'switch': view.rerender(<TossPreview pet={{ ...defaults().pets[1]!, packId: pet.packId }} />); break
+    case 'hide':
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+      break
+    case 'restart': await start(); break
+    case 'unmount': view.unmount(); break
+  }
+  expect(old).toHaveBeenCalledOnce()
+  await act(async () => finish.forEach(done => done()))
+  await tick(tossWaitMs + 50)
+  expect(old).toHaveBeenCalledTimes(3)
+  expect(rows(1)).toHaveLength(0)
+  if (mode === 'restart') expect(current()?.request).toBe('interaction:collision')
+  else {
+    expect(requests()).toHaveLength(calls)
+    expect(document.querySelector('canvas')).toBeNull()
+  }
+})
+
+it('distinguishes a decoded fallback from a late strip and never signs the held image', async () => {
+  const native = invoke.getMockImplementation()!
+  let reads = 0
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'read_pack_strip') {
+      reads++
+      if (reads === 1) await new Promise(resolve => setTimeout(resolve, tossWaitMs + 1150))
+      else await new Promise(resolve => setTimeout(resolve, 350))
+    }
+    return native(cmd, args)
+  })
+  render(<TossPreview pet={pet} />)
+  await start()
+  await tick(tossWaitMs)
+  expect(screen.getByText(/重落地 · 准备超时/).textContent).toContain('碰撞 · 缺少专用图，回退图就绪')
+  expect(screen.getByText(/重落地 · 准备超时/).textContent).toContain('重落地 · 准备超时')
+  await tick(600)
+  expect(rows(1)[2]?.dataset.receipt).toContain('core:idle')
+  const sample = watchPicture()
+  await tick(500)
+  sample.held()
+  await tick(100)
+  sample.held()
+  expect(rows(1)[4]?.dataset.paintMs).toBeUndefined()
+  expect(rows(1)[4]?.dataset.receipt).toBeUndefined()
+  await tick(200)
+  expect(current()?.request).toBe('interaction:dizzy')
+  await tick(100)
+  expect(rows(1)[4]?.dataset.receipt).toBeUndefined()
+  expect(sample.draw).toHaveBeenCalledOnce()
+})
+
+it('repaints the second descent even when one long frame skips the entire bounce', async () => {
+  const native = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (cmd, args) => cmd === 'rehearse_toss'
+    ? { ...drops[0]!.plan, requestId: args.request.requestId } : native(cmd, args))
+  render(<TossPreview pet={pet} />)
+  await start()
+  const sample = watchPicture()
+  await tick(1000)
+  expect(sample.draw).toHaveBeenCalledOnce()
+  expect(rows(1).slice(0, 4).map(r => !!r.dataset.receipt)).toEqual([true, false, false, true])
+  expect(current()?.request).toBe('interaction:falling')
 })

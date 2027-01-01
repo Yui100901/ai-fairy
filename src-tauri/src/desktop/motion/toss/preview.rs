@@ -218,6 +218,27 @@ mod tests {
     }
 
     #[test]
+    fn first_paint_rehearsals_follow_native_high_and_low_drops() {
+        let drops = [600, 20].map(|height| {
+            let plan = run(
+                "main",
+                Request {
+                    speed: 0,
+                    height,
+                    ..request()
+                },
+            )
+            .unwrap();
+            serde_json::json!({ "height": height, "plan": plan })
+        });
+        let fixture = include_str!("../../../../../tests/fixtures/toss-first-paint.json");
+        assert_eq!(
+            serde_json::to_value(drops).unwrap(),
+            serde_json::from_str::<serde_json::Value>(fixture).unwrap()
+        );
+    }
+
+    #[test]
     fn preview_uses_the_same_gentle_release_gate() {
         assert_eq!(
             super::super::super::release::throw_velocity([650., 0.]),
