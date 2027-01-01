@@ -157,24 +157,57 @@ fn only_visible_interactive_singles_are_eligible_and_measured_position_reopens()
         Session::new(owner)
     };
     let mut session = launch();
-    assert!(available(&session));
+    assert!(available(&session, false));
+    assert!(available(&session, true));
     session.copies.extra = 1;
-    assert!(!available(&session));
+    assert!(!available(&session, false));
+    assert!(!available(&session, true));
     session.copies.extra = 0;
     session.shown = false;
-    assert!(!available(&session));
+    assert!(!available(&session, false));
+    assert!(!available(&session, true));
     session.shown = true;
     session.compatible = true;
-    assert!(!available(&session));
+    assert!(!available(&session, false));
+    assert!(available(&session, true));
     session.compatible = false;
     if !cfg!(target_os = "linux") {
         session.tray = true;
         session.change(Change::Through(true)).unwrap();
-        assert!(!available(&session));
+        assert!(!available(&session, false));
         session.change(Change::Through(false)).unwrap();
     }
-    assert!(available(&session));
+    assert!(available(&session, false));
     session.moved([1061, 652]);
     drop(session);
     assert_eq!(launch().prefs().position, Some([1061, 652]));
+}
+
+#[test]
+fn x11_samples_only_the_live_unsettled_ticket() {
+    let mut drag = Tracker::default();
+    drag.interact(true);
+    let first = drag.begin(start()).unwrap();
+    assert!(drag.tracking(first));
+    let next = drag.begin(start()).unwrap();
+    assert!(!drag.tracking(first));
+    assert!(drag.tracking(next));
+    assert!(drag.take(next).is_some());
+    assert!(!drag.tracking(next));
+    let mut old = start();
+    old.at -= Duration::from_secs(31);
+    let expired = drag.begin(old).unwrap();
+    assert!(!drag.tracking(expired));
+    let hidden = drag.begin(start()).unwrap();
+    drag.interact(false);
+    assert!(!drag.tracking(hidden));
+    let request = json!({"schema":1,"ticket":hidden,"anchor":[90,93]});
+    assert!(serde_json::from_value::<DragMotion>(request.clone()).is_ok());
+    for key in [
+        "revision", "id", "role", "position", "window", "target", "grip",
+    ] {
+        let mut extra = request.clone();
+        extra[key] = json!(1);
+        assert!(serde_json::from_value::<DragMotion>(extra).is_err());
+    }
 }

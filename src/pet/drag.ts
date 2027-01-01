@@ -1,3 +1,4 @@
+import { beginCapturedDrag } from './capturedDrag'
 import type { Desktop } from '../desktop'
 import type { Vector } from './gravity'
 import { dragTrace } from './dragTrace'
@@ -9,7 +10,7 @@ export type DragCheck = {
   ticket?: number
   sample?: { anchor: Vector; local: Vector; scale: number; at: number }
 }
-type Origin = { pointerId: number; anchor: Vector; revision: number; captured: boolean }
+export type Origin = { pointerId: number; anchor: Vector; revision: number; captured: boolean; track?: boolean }
 
 export function releaseSample(anchor: Vector, scale: number, e: PointerEvent): DragCheck['sample'] {
   if (e.isPrimary && !document.hidden && scale === window.devicePixelRatio) {
@@ -22,6 +23,7 @@ export function releaseSample(anchor: Vector, scale: number, e: PointerEvent): D
 // movement to settle. Even a stalled IPC must release the interaction lock.
 export function beginDrag(host: Desktop, done: (ok: boolean | 'stationary', confirmed: boolean) => void,
   tug?: { pointerId: number; attempt?: () => void; started?: () => void }, origin?: Origin) {
+  if (origin?.track) return beginCapturedDrag(host, origin, done, tug)
   const mark = dragTrace?.current()
   let active = true
   let stop: (() => void) | undefined

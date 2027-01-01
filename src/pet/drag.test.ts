@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Desktop } from '../desktop'
+import { defaults } from '../profiles/model'
 import { beginDrag, type DragCheck } from './drag'
 
 beforeEach(() => {
@@ -129,5 +130,149 @@ it.each(['before', 'after'] as const)('releases the drag lock once when cancelle
   expect(off).toHaveBeenCalledOnce()
   expect(host.confirmDrag).toHaveBeenCalledTimes(when === 'before' ? 0 : 1)
   expect(done).toHaveBeenCalledTimes(when === 'before' ? 0 : 1)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+function captured(solo = false) {
+  let lock!: () => void
+  const host = {
+    list: vi.fn(), watch: vi.fn(), show: vi.fn(),
+    ...(solo && { solo: { visual: defaults().pets[0]!, exit: vi.fn() } }),
+    interaction: vi.fn((active: boolean) => active
+      ? new Promise<void>(resolve => { lock = resolve })
+      : Promise.resolve()),
+    drag: vi.fn(async () => solo ? 23 : undefined),
+    trackDrag: vi.fn(async (_request: unknown) => {}),
+    watchRecall: vi.fn(async (_abort: () => void) => vi.fn()),
+    watchMove: vi.fn(async (_onMove: () => void) => vi.fn()),
+    confirmDrag: vi.fn(async (_request: DragCheck): Promise<boolean | null> => false),
+  } satisfies Desktop
+  const done = vi.fn(), started = vi.fn()
+  const cancel = beginDrag(host, done, { pointerId: 1, started },
+    { pointerId: 1, captured: true, anchor: [90, 90], revision: 2, track: true })
+  return { host, done, started, lock, cancel }
+}
+
+const move = (buttons = 1, pointerId = 1) => window.dispatchEvent(new PointerEvent('pointermove', {
+  pointerId, isPrimary: true, buttons, clientX: 123, clientY: 90,
+}))
+
+it.each([false, true])('does not start a delayed system move or land on zero displacement (solo=%s)', async solo => {
+  const { host, lock, done, started } = captured(solo)
+  fire('pointerup')
+  lock()
+  await vi.advanceTimersByTimeAsync(1500)
+  move(0)
+  expect(host.drag).toHaveBeenCalledTimes(solo ? 1 : 0)
+  expect(host.trackDrag).not.toHaveBeenCalled()
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+  expect(host.confirmDrag.mock.calls[0]![0].ticket).toBe(solo ? 23 : undefined)
+  expect(done).toHaveBeenCalledWith('stationary', false)
+  expect(started).not.toHaveBeenCalled()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each([false, true])('keeps a held X11 drag through a quiet pause, coalesces motion and verifies once (solo=%s)', async solo => {
+  const { host, done, lock, started } = captured(solo)
+  host.confirmDrag.mockResolvedValue(true)
+  let settle!: () => void
+  host.trackDrag.mockImplementationOnce(() => new Promise<void>(resolve => { settle = resolve }))
+  lock()
+  await vi.advanceTimersByTimeAsync(800)
+  move()
+  move()
+  move(1, 2)
+  expect(host.trackDrag).toHaveBeenCalledOnce()
+  expect(host.confirmDrag).not.toHaveBeenCalled()
+  settle()
+  await vi.advanceTimersByTimeAsync(800)
+  expect(host.trackDrag).toHaveBeenCalledTimes(2)
+  const observed = host.watchMove.mock.calls[0]![0]
+  observed()
+  observed()
+  expect(started).toHaveBeenCalledOnce()
+  fire('pointerup', 2)
+  expect(done).not.toHaveBeenCalled()
+  fire('pointerup')
+  await vi.advanceTimersByTimeAsync(0)
+  move(0)
+  expect(host.trackDrag).toHaveBeenCalledTimes(2)
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+  expect(done).toHaveBeenCalledWith(true, true)
+  expect(started).toHaveBeenCalledOnce()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['blur', 'pointercancel', 'lostpointercapture', 'buttons', 'hidden', 'scale', 'recall', 'escape'])('stops tracking on %s, even with an outstanding sample', async reason => {
+  const { host, done, lock, started } = captured()
+  let settle!: () => void
+  host.trackDrag.mockImplementationOnce(() => new Promise<void>(resolve => { settle = resolve }))
+  lock()
+  await vi.advanceTimersByTimeAsync(0)
+  move()
+  if (reason === 'buttons') move(0)
+  else if (reason === 'recall') host.watchRecall.mock.calls[0]![0]()
+  else if (reason === 'escape') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  else if (reason === 'hidden') {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+  } else if (reason === 'scale') {
+    vi.stubGlobal('devicePixelRatio', 2)
+    move()
+  } else fire(reason)
+  settle()
+  move()
+  fire('pointerup')
+  await vi.advanceTimersByTimeAsync(800)
+  expect(host.trackDrag).toHaveBeenCalledOnce()
+  expect(host.confirmDrag).not.toHaveBeenCalled()
+  expect(await host.watchRecall.mock.results[0]!.value).toHaveBeenCalledOnce()
+  expect(await host.watchMove.mock.results[0]!.value).toHaveBeenCalledOnce()
+  expect(done).toHaveBeenCalledWith('stationary', false)
+  expect(started).not.toHaveBeenCalled()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps Shift for precise placement and never grants an escape or throw', async () => {
+  const { host, done, lock, started } = captured()
+  host.confirmDrag.mockResolvedValue(true)
+  lock()
+  await vi.advanceTimersByTimeAsync(10)
+  window.dispatchEvent(new PointerEvent('pointerup', {
+    pointerId: 1, isPrimary: true, button: 0, buttons: 0, shiftKey: true,
+  }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.confirmDrag).toHaveBeenCalledWith({ schema: 1, revision: 2, grip: false })
+  expect(done).toHaveBeenCalledWith(true, false)
+  expect(started).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('cancels a removed owner and ignores completion of an expired interaction', async () => {
+  const { host, done, cancel, lock } = captured()
+  cancel()
+  lock()
+  move()
+  fire('pointerup')
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(host.trackDrag).not.toHaveBeenCalled()
+  expect(host.confirmDrag).not.toHaveBeenCalled()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(done).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('releases a stalled interaction exactly once without accepting an unknown placement', async () => {
+  const { host, done, lock } = captured(true)
+  await vi.advanceTimersByTimeAsync(30_000)
+  lock()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(host.drag).not.toHaveBeenCalled()
+  expect(host.trackDrag).not.toHaveBeenCalled()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(done).toHaveBeenCalledWith('stationary', false)
   expect(vi.getTimerCount()).toBe(0)
 })

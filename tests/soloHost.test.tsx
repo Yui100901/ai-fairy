@@ -9,6 +9,7 @@ import { profile, soloHost, type Info } from '../src/solo/host'
 import { readSolo } from '../src/solo/manifest'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(async (cmd: string, _args?: unknown) => {
+  if (cmd === 'solo_status') return { mode: 'desktop', tray: false, canPosition: true, trackDrag: false }
   if (cmd === 'solo_drag') return 17
   if (cmd === 'solo_confirm_drag') return true
   return undefined
