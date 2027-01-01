@@ -64,6 +64,7 @@ export function beginCapturedDrag(host: Desktop, origin: Origin,
     }
   }
   void host.watchRecall?.(abort).then(keep).catch(() => {})
+  mark?.('x11')
   mark?.('lock')
   let pending = host.interaction!(true).then(async () => {
     if (!active) return

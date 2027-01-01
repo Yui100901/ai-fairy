@@ -1,6 +1,7 @@
 """Compare #780 and #759 drag trials using independently observed displacement."""
 from collections import Counter
 
+from analyze import DRAG_ROUTES
 from trials import observation, records, run_cli
 
 
@@ -22,7 +23,7 @@ def intervals(events, page):
     def elapsed(*kinds):
         return next((e["ms"] - down["ms"] for e in later if e["kind"] in kinds), None)
 
-    return dict(request=elapsed("drag", "grip"), pointerUp=elapsed("pointerup"),
+    return dict(request=elapsed(*DRAG_ROUTES), pointerUp=elapsed("pointerup"),
                 firstMove=None if page["counts"]["move-unavailable"] else elapsed("move"),
                 lost=elapsed("lost") if page["captureLoss"] is not None else None)
 
@@ -46,7 +47,7 @@ def summarize(manifest):
                                  delivery=row.get("delivery", "unknown"), lower=observation(lower)))
             continue
         if (counts["pointerdown"] != 1 or counts["pointerup"] > 1
-                or counts["drag"] + counts["grip"] != 1 or counts["pointercancel"]
+                or sum(counts[kind] for kind in DRAG_ROUTES) != 1 or counts["pointercancel"]
                 or counts["edge-restore"] or counts["contextmenu"]):
             raise ValueError(f"expected one uncancelled drag in row {index}")
         timing = intervals(pet["events"], page)
@@ -54,7 +55,8 @@ def summarize(manifest):
             raise ValueError(f"invalid drag order in row {index}")
 
         dimensions = {key: row[key] for key in DIMENSIONS}
-        dimensions.update(mode=report["mode"], route="system" if counts["drag"] else "grip",
+        route = next(value for kind, value in DRAG_ROUTES.items() if counts[kind])
+        dimensions.update(mode=report["mode"], route=route,
                           native="native" in report)
         locks = report.get("native", {}).get("locks", [])
         actions = report["lower"]["counts"]["release-action"]

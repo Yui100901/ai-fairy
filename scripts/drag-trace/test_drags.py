@@ -123,3 +123,15 @@ class DragTrials(unittest.TestCase):
                       SYSTEM + ("grip",), SYSTEM + ("contextmenu",), SYSTEM + ("edge-restore",)]:
             with self.subTest(kinds=kinds), self.assertRaises(ValueError):
                 self.batch(self.trial("bad", kinds))
+
+    def test_x11_capture_is_neither_a_system_drag_nor_a_grip(self):
+        request = ("pointerdown", "capture", "x11", "lock", "lock-ok", "pointerup", "lost",
+                   "confirm", "confirm-no", "unlock")
+        result = self.batch(self.trial("x", request, movement="stationary", scale=100))
+        trial = result["trials"][0]
+        self.assertEqual(trial["confirmation"], "confirm-no")
+        self.assertEqual(trial["route"], "x11")
+        self.assertEqual(trial["fromDownMs"]["request"], 10)
+        for duplicate in ("grip", "drag", "x11"):
+            with self.assertRaises(ValueError):
+                self.batch(self.trial("bad", request + (duplicate,)))
