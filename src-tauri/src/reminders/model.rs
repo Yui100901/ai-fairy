@@ -271,6 +271,8 @@ pub(crate) enum Event {
         reading: u64,
         busy: bool,
         snapshot: Option<Snapshot>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        wallet_revisions: Option<BTreeMap<PetId, u64>>,
         error: Option<ai_fairy::session::Fault>,
         limits: Vec<Option<f64>>,
         status: Option<Status>,
@@ -280,6 +282,7 @@ pub(crate) enum Event {
         account_ref: Option<String>,
     },
     Offer {
+        monitor: bool,
         ticket: u64,
         id: PetId,
         revision: u64,

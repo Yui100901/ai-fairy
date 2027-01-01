@@ -548,6 +548,7 @@ fn cross_525_work_occupancy_blocks_idle_and_encounter_but_another_original_can_a
         .filter(|m| m["kind"] == "offer" || m["kind"] == "show")
         .collect();
     assert_eq!(offers.len(), 2);
+    assert_eq!(offers[0]["monitor"], true);
     assert!(offers.iter().all(|m| m["id"] == B.as_str()));
 }
 

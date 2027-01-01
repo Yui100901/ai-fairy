@@ -94,7 +94,7 @@ function PetCard({ pet, label, remind, children, showAlerts, onWallet, cue, coun
   const playing = state.sleeping || state.reaction || listening
   useReactionDisplay(pet, playing && effect?.action.startsWith('work-') ? undefined : effect, visible, clear)
   useEffect(() => {
-    if (!effect?.alert?.voiceUntil) return
+    if (!effect?.alert?.voiceUntil || effect.alert.revision !== pet.revision) return
     const phrase = effect.alert.resource ? (effect.action === 'restored' ? '电脑资源读数已回落。' : '电脑资源读数持续超限。')
       : describe({ action: effect.action }).message
     return remind(pet, phrase, effect.alert.voiceUntil)
@@ -349,14 +349,14 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       (work.effects[id] && !work.demo.targets[id]) || lifeConfig?.pets[id]?.paused
   }).map(p => p.id)
   const alertsMuted = muted || paused || busy || !!paper.ball || !!playPanel || duetOpen
-  const { routing, prefs, balances, receipts } = useQuotaReminders(canEdit ? host?.quota?.reminders : undefined, {
+  const { routing, prefs, balances, receipts, cardView } = useQuotaReminders(canEdit ? host?.quota?.reminders : undefined, {
     pets, open: windows.open, busy: alertsMuted || !remindersReady, blocked: alertBlocked,
     account: access.account, show: quota, clear: clearQuota,
   })
   function balance(pet: Profile): CardBalance | undefined {
     if (!host) return
     const source = routing?.source(pet)
-    return { automatic: !!host.quota?.reminders || !host.quota, available: !!source, source, view: source && balances[source] }
+    return { automatic: !!host.quota?.reminders || !host.quota, available: !!source, source, view: source && cardView(pet, source) }
   }
   const center = { roster, prefs, views: balances, receipts, quiet, open: windows.open, settings: life.value,
     blocked: alertBlocked, diary, routing }

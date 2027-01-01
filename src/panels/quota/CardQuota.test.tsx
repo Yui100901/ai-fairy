@@ -19,7 +19,8 @@ it('shares native projections across cards and removes old windows when an accou
   const { host, emit } = fixture()
   render(<Workbench host={host} />)
   await act(async () => {
-    emit(config({ assigned: { codex: 'codex', antigravity: 'codex' } }))
+    emit(config({ assigned: { codex: 'codex', antigravity: 'codex' },
+      rules: { ...config().rules, selected: { antigravity: 'codex' } } }))
     emit(view(sample([row(64), row(11, { id: 'codex/secondary', window: '7 天' }),
       row(17, { id: 'codex/model', group: 'private' })])))
   })

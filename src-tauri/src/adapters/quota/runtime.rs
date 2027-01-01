@@ -10,8 +10,8 @@ use tauri::{Manager, WebviewWindow};
 use tokio::time::timeout;
 
 // Only the workbench polls shared sources. A manual wallet request must
-// belong to its exact instance. Recheck the same recipients after I/O so
-// another instance's opt-in cannot keep a revoked request alive.
+// belong to its exact instance. The native shared slot separately restricts
+// delivery to revisions that stayed authorized throughout the request.
 fn wallet_owners(
     mut owners: Vec<(PetId, u64)>,
     pet_id: Option<&str>,
@@ -24,6 +24,12 @@ fn wallet_owners(
     }
     owners.sort_unstable();
     Ok(owners)
+}
+
+// Both lists have already been restricted to the one requested recipient
+// for a manual read. A shared poll may still complete for an unchanged peer.
+fn still_authorized(before: &[(PetId, u64)], after: &[(PetId, u64)]) -> bool {
+    before.iter().any(|entry| after.contains(entry))
 }
 
 pub(super) async fn read(
@@ -66,10 +72,8 @@ pub(super) async fn read(
     .unwrap_or(Err(Fault::Timeout));
     if let Some((owner, recipients)) = pool {
         // A disabled or re-registered plugin cannot publish its late snapshot.
-        if wallet_owners(profiles.dsh_balance_owners(), pet_id)
-            .as_ref()
-            .ok()
-            != Some(&recipients)
+        if !wallet_owners(profiles.dsh_balance_owners(), pet_id)
+            .is_ok_and(|current| still_authorized(&recipients, &current))
             || !std::sync::Arc::ptr_eq(&owner, &processes.dsh_pool(true)?)
         {
             return Err(Fault::Cancelled.into());
@@ -131,5 +135,8 @@ mod tests {
         assert_eq!(wallet_owners(vec![(b, 8), (a, 3)], None).unwrap(), both);
         assert_ne!(wallet_owners(vec![(a, 4), (b, 8)], None).unwrap(), both);
         assert_ne!(wallet_owners(vec![(b, 8)], None).unwrap(), both);
+        assert!(still_authorized(&both, &[(b, 8)]));
+        assert!(!still_authorized(&both, &[(a, 5), (b, 9)]));
+        assert!(!still_authorized(&one, &[(a, 4), (b, 8)]));
     }
 }

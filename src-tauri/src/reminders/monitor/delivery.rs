@@ -302,6 +302,7 @@ impl Engine {
                     w,
                     label,
                     Event::Offer {
+                        monitor: true,
                         ticket: t.number,
                         id: t.id,
                         revision,
