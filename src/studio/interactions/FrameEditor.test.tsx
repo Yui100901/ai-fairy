@@ -128,6 +128,29 @@ it('edits a single PNG from scratch, clamps movement, resizes, mirrors and edits
   expect(mapped).toHaveBeenLastCalledWith({})
 })
 
+it('changes only the selected hotspot to grip without dropping prop, frames or bindings', () => {
+  const belly: Hotspot = { ...old, id: 'belly', base: 'body', accepts: ['touch', 'prop'], firstFrame: 1, lastFrame: 2 }
+  render(<Editor initial={[old, belly]} metadata={[{ source: 'author', locked: false },
+    { source: 'author', partId: 'body', locked: true }]} frame={1} last={3} />)
+  const shortcut = () => screen.getByRole('button', { name: '改为抓取，关闭触摸' })
+  click(/^belly ·/)
+  expect(shortcut().matches(':disabled')).toBe(true)
+  expect(changed).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText('锁定热区'))
+  change('宽', '0')
+  expect(shortcut().matches(':disabled')).toBe(true)
+  change('宽', '0.6')
+  changed.mockClear()
+  fireEvent.click(shortcut())
+  expect(changed).toHaveBeenCalledOnce()
+  const [zones, notes] = changed.mock.lastCall!
+  expect(zones).toEqual([old, { ...belly, accepts: ['prop', 'grip'] }])
+  expect(notes[1]).toMatchObject({ source: 'manual', partId: 'body', locked: false })
+  expect(mapped).toHaveBeenLastCalledWith({ belly: 'body' })
+  expect(screen.getByText(/普通点击不会带上热区编号/).textContent).toContain('belly')
+  expect(validHotspots(zones)).toBe(true)
+})
+
 it('does not implicitly bind a part when editing an id or locking an existing trigger', () => {
   render(<Editor initial={[{ ...old, id: 'head' }]} />)
   fireEvent.click(screen.getByLabelText('锁定热区'))

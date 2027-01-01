@@ -29,6 +29,14 @@ export function ZoneFields({ zone, note, frame, first, last, problem, partOption
   const [collision, block] = useState<{ zone: Hotspot; id: string }>()
   const pendingId = collision?.zone === zone ? collision.id : undefined
   const current = note.partId && partById(note.partId, partOptions)
+  const invalidPart = !!note.partId && !semanticId.test(note.partId)
+  const canTouch = zone.accepts.includes('touch')
+  const canGrip = zone.accepts.includes('grip')
+  function switchToGrip() {
+    const accepts = zone.accepts.filter(kind => kind !== 'touch')
+    if (!canGrip) accepts.push('grip')
+    update({ accepts })
+  }
   // Let the user finish typing a longer name without ever publishing a
   // spatial id into the 2D draft or displacing its original part mapping.
   function rename(id: string) {
@@ -70,7 +78,7 @@ export function ZoneFields({ zone, note, frame, first, last, problem, partOption
           <input type="number" step={i === 4 ? 1 : 'any'} min={0} max={i === 4 ? 255 : 1}
             value={zone[k]} onChange={e => update({ [k]: +e.target.value })} /></label>)}
       </div>
-      {note.partId && !semanticId.test(note.partId) &&
+      {invalidPart &&
         <small className="fs-warning">部位编号只可包含字母、数字、下划线或短横线。</small>}
       <small>左右按角色自身判断。部位编号可跨动作复用，热区编号须全包唯一。</small>
       <div className="fs-row">
@@ -82,6 +90,13 @@ export function ZoneFields({ zone, note, frame, first, last, problem, partOption
           firstFrame: e.target.checked ? frame : undefined, lastFrame: e.target.checked ? frame : undefined,
         })} />限制播放帧段</label>
       </div>
+      {canTouch ? <div className="fs-row">
+        <button type="button" disabled={!!problem || !!pendingId || invalidPart}
+          onClick={switchToGrip}>改为抓取，关闭触摸</button>
+        <small>只改当前热区，保留道具设置。{zone.base === 'body' && '关闭触摸后可双击身体聊天。'}</small>
+      </div> : canGrip && !problem && !pendingId && <small>
+        普通点击不会带上热区编号「{zone.id}」。给松手台词填入这个编号，再到「释放」规则中选用这句。
+      </small>}
       {zone.firstFrame !== undefined && <div className="kit-fields">
         <label>热区首帧<input type="number" min={first} max={last} value={zone.firstFrame} onChange={e => update({ firstFrame: +e.target.value })} /></label>
         <label>热区末帧<input type="number" min={first} max={last} value={zone.lastFrame} onChange={e => update({ lastFrame: +e.target.value })} /></label>

@@ -268,7 +268,7 @@ export function LibraryEditor({ shelf, confirm, ...audio }: AudioProps & { shelf
           {validCondition(line.scene, { stage: line.stage, hotspot: 'id' }) && <label>触摸热区编号（可选）
             <input aria-label="触摸热区编号" maxLength={64} list="line-hotspots" placeholder="例如 ear-left" value={line.hotspot ?? ''}
               onChange={e => update({ hotspot: e.target.value || undefined })} />
-            <datalist id="line-hotspots">{shelf.hotspots?.filter(h => h.accepts.includes('touch')).map(h =>
+            <datalist id="line-hotspots">{shelf.hotspots?.filter(h => h.accepts.includes('touch') || h.accepts.includes('grip')).map(h =>
               <option key={h.id} value={h.id}>{h.action}</option>)}</datalist>
           </label>}
         </div>}
