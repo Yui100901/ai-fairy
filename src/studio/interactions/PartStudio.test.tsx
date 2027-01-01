@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { autoView } from '../../appearance/model3d'
 import type { PartDesign } from '../../appearance/partBindings'
+import { studioApi } from '../api'
+import { defaultStudio } from '../model'
+import { PartWorkbench, type PartChange } from '../PartWorkbench'
 import { defaults } from '../../profiles/model'
 import type { Pack } from '../../wardrobe/Preview'
 import type { SpatialEditorProps } from '../spatial/SpatialEditor'
@@ -163,4 +166,46 @@ it('reads the native model handle independently of owner edits and refuses an un
   ui.rerender(<PartStudio {...props} pack={{ ...modelOnly, modelRevision: undefined }} />)
   expect(screen.queryByText('点节点')).toBeNull()
   expect(screen.getByRole('alert').textContent).toContain('重新选择')
+})
+
+it('keeps the actual editor draft and undo history across cleanup, then saves against the new revision', async () => {
+  const old: PartDesign = { packId: 'old', hotspots: pack.hotspots, interactions: {} }
+  const kept: PartDesign = { ...old, packId: 'kept' }
+  const owner = { ...pet, partDesigns: { old, kept } }
+  const shelf = { packs: [pack, { ...pack, packId: kept.packId }], packsReady: true, loading: false,
+    library: { id: pack.packId, name: pack.displayName, lines: [] }, reload: vi.fn() }
+  const commit = vi.fn(async (_revision: number, _change: PartChange) => {})
+  const page = (revision = 0, writable = true) => <PartWorkbench api={studioApi} shelf={shelf} studio={defaultStudio()}
+    pets={[owner]} pet={{ ...owner, revision, partDesigns: revision ? { kept } : { old, kept } }}
+    busy={false} onDirty={dirty} onSelect={vi.fn()} onSave={writable ? change => commit(revision, change) : undefined}
+    onAffinityBusy={vi.fn()} onAffinityDirty={vi.fn()} chat={undefined} />
+  const ui = render(page())
+  tap('切换锁')
+  fireEvent.click(screen.getByText(/管理部位设计 · 已用 2\/16/))
+  expect(screen.getByText('在库 · 立绘')).toBeTruthy()
+  expect(screen.queryByLabelText('清理设计 kept')).toBeNull()
+  tap('清理设计 old')
+  commit.mockRejectedValueOnce('写入失败')
+  await act(async () => tap('确认清理这套设计'))
+  expect(screen.getByText('写入失败')).toBeTruthy()
+  ui.rerender(page(0, false))
+  expect(screen.getByText('已锁')).toBeTruthy()
+  expect(button('保存部位互动').disabled).toBe(true)
+  ui.rerender(page())
+  fireEvent.click(screen.getByText(/管理部位设计 · 已用 2\/16/))
+  tap('清理设计 old')
+  await act(async () => tap('确认清理这套设计'))
+  expect(commit).toHaveBeenLastCalledWith(0, { forgetPartDesign: 'old' })
+  ui.rerender(page(1))
+  expect(screen.getByText(/管理部位设计 · 已用 1\/16/)).toBeTruthy()
+  expect(screen.getByText('已锁')).toBeTruthy()
+  expect(dirty).toHaveBeenLastCalledWith(true)
+  tap('撤销')
+  expect(screen.getByText('未锁')).toBeTruthy()
+  tap('重做')
+  expect(screen.getByText('已锁')).toBeTruthy()
+  await act(async () => tap('保存部位互动'))
+  expect(commit).toHaveBeenLastCalledWith(1, { partDesign: expect.objectContaining({ packId: pack.packId }) })
+  ui.rerender(page(2))
+  expect(screen.getByText('未锁')).toBeTruthy()
 })

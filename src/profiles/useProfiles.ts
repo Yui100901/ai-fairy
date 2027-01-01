@@ -116,6 +116,7 @@ export function useProfiles(api?: ProfileApi) {
     if (api) {
       await write(() => api.update(original.id, original.revision, patch))
     } else {
+      if (patch.forgetPartDesign !== undefined) throw new Error('请在桌面版中管理部位设计。')
       // Browser preview keeps edits local to this page and never stores account data.
       const { groupScale, ...fields } = patch
       const next = groupScale ? previewGroup(value, original, { type: 'scale', ...groupScale }) : value

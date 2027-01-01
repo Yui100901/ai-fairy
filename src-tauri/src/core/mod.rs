@@ -189,6 +189,18 @@ struct Profile {
     position: Option<Position>,
 }
 
+// Removing an old installation is a standalone edit. It cannot be combined
+// with a change of outfit, a clear of the current design or other settings.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ProfileUpdate {
+    ForgetDesign {
+        #[serde(rename = "forgetPartDesign")]
+        pack_id: String,
+    },
+    Edit(Box<ProfilePatch>),
+}
+
 // Whitelist user-editable fields. Position and account changes have native owners.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -276,12 +288,15 @@ impl Profile {
             s == s.trim() && s.chars().count() <= limit && !s.chars().any(char::is_control)
         }
         validate_look(self.pack_id.as_deref(), self.model_settings.as_ref())?;
-        if self.part_designs.len() > 16
-            || self.part_designs.iter().any(|(key, design)| {
-                !valid_pack(key) || *key != design.pack_id || !design.bounded()
-            })
+        if self.part_designs.len() > 16 {
+            return Err("本只已存满 16 套部位标定。请在「部位互动 → 管理部位设计」核对缺失的来源，或在原形象上恢复作者设置并保存。".into());
+        }
+        if self
+            .part_designs
+            .iter()
+            .any(|(key, design)| !valid_pack(key) || *key != design.pack_id || !design.bounded())
         {
-            return Err("本只最多保存 16 套部位标定，请先恢复不再使用的形象或检查标定内容".into());
+            return Err("部位标定的形象不匹配或内容超限，请检查标定内容".into());
         }
         if let Some(look) = &self.previous_look {
             validate_look(look.pack_id.as_deref(), look.model_settings.as_ref())?;
@@ -882,19 +897,51 @@ pub async fn update_group(
     Ok(snapshot)
 }
 
+impl Profiles {
+    fn forget_part_design(
+        &self,
+        packs: &crate::packs::Packs,
+        id: PetId,
+        revision: u64,
+        pack_id: &str,
+    ) -> Result<Snapshot, String> {
+        let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
+        packs.with_missing_installation(pack_id, || {
+            self.store()?.edit(id, Some(revision), |pet| {
+                if !pet.enabled || pet.pack_id.as_deref() == Some(pack_id) {
+                    return Err("请核对精灵状态。当前穿戴的形象只能使用「恢复作者设置」。".into());
+                }
+                pet.part_designs
+                    .remove(pack_id)
+                    .ok_or("未找到本只的这套标定，请刷新后重试")?;
+                Ok(())
+            })
+        })
+    }
+}
+
 #[tauri::command]
 pub async fn update_profile(
     window: WebviewWindow,
     profiles: State<'_, Profiles>,
     pet_id: String,
     revision: u64,
-    patch: ProfilePatch,
+    patch: ProfileUpdate,
     packs: State<'_, crate::packs::Packs>,
 ) -> Result<Snapshot, String> {
     main_only(window.label())?;
     let id = PetId::parse(&pet_id)?;
     let desktop_gate = window.state::<tauri::async_runtime::Mutex<()>>();
     let _gate = desktop_gate.lock().await;
+    let patch = match patch {
+        ProfileUpdate::Edit(patch) => *patch,
+        ProfileUpdate::ForgetDesign { pack_id } => {
+            let snapshot = profiles.forget_part_design(&packs, id, revision, &pack_id)?;
+            crate::desktop::notify_profile(window.app_handle(), id);
+            let _ = window.emit_to("main", "profiles-changed", ());
+            return Ok(snapshot);
+        }
+    };
     let _guard = PACK_WRITES.lock().map_err(|_| "角色包暂不可用")?;
     let selection = patch.pack_id.clone().flatten();
     if let Some(Some(design)) = &patch.part_design {

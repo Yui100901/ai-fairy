@@ -24,7 +24,7 @@ export function workFromParts(pet: Profile, name = pet.name): Work | undefined {
   }
 }
 
-function summary(design: PartDesign) {
+export function partDesignSummary(design: PartDesign) {
   const { hotspots, replaceSpatial, interactions } = design
   const flat = hotspots === undefined ? '二维沿用原包' : '二维区域 ' + hotspots.length
   const spatial = replaceSpatial ? '三维区域 ' + (interactions.spatial?.length ?? 0) : '三维沿用原包'
@@ -32,6 +32,7 @@ function summary(design: PartDesign) {
 }
 
 interface SaveProps {
+  editorRevision?: number
   pet: Profile
   edit: (change: StudioEdit) => Promise<Snapshot>
   disabled?: boolean
@@ -40,7 +41,7 @@ interface SaveProps {
 export function SavePartWork(props: SaveProps) {
   const { pet } = props
   if (!savedParts(pet, pet.packId)) return null
-  return <SaveForm key={[pet.id, pet.packId, pet.revision].join('/')} {...props} />
+  return <SaveForm key={[pet.id, pet.packId, props.editorRevision ?? pet.revision].join('/')} {...props} />
 }
 
 function SaveForm({ pet, edit, disabled }: SaveProps) {
@@ -85,7 +86,7 @@ export function PartWorkEditor({ work, pet, patch }: {
   return <div className="fs-module">
     <strong>作品部位设计</strong>
     {attached && (attached.packId === work.packId
-      ? <p>{summary(attached)}</p>
+      ? <p>{partDesignSummary(attached)}</p>
       : <p role="alert">作品已更换形象，请移除原部位设计或重新加入当前形象的设计。</p>)}
     {source && pet ? <>
       <p>复制 {pet.name} · {shortId(pet.id)} 已保存的部位设计。修改作品不会更改这只精灵。</p>
@@ -106,7 +107,7 @@ export function usePartWorkApply(work: Work, pet?: Profile) {
   const existing = pet.partDesigns?.[design.packId]
   const option = <label className="fs-check">
     <input type="checkbox" checked={checked} onChange={e => confirm(e.target.checked ? approval : undefined)} />
-    同时应用作品的部位互动 · {existing ? '替换本只在此形象已保存的部位设计' : '为本只保存此形象的部位设计'}（{summary(design)}）
+    同时应用作品的部位互动 · {existing ? '替换本只在此形象已保存的部位设计' : '为本只保存此形象的部位设计'}（{partDesignSummary(design)}）
   </label>
   return { option, parts: checked ? true : undefined }
 }

@@ -955,3 +955,55 @@ it('checks and previews local semantic conditions and persists them without play
   })
   for (const fn of [summon, sample, preview, api.generate]) expect(fn).not.toHaveBeenCalled()
 })
+
+it('lists all 16 overlays by original and installation and invalidates stale cleanup consent', async () => {
+  const { state, refresh, saveProfile } = await mount(work, [original], undefined, 'codex')
+  const [owner, twin] = state().pets
+  const designs = Object.fromEntries(Array.from({ length: 16 }, (_, i) => {
+    const packId = i ? 'old-' + i : pack
+    return [packId, { packId, interactions: {}, hotspots: [{ id: 'ear', action: 'core:idle', base: 'head',
+      priority: 1, accepts: ['touch'], x: .1, y: .1, width: .2, height: .2, shape: 'rect' }] }]
+  }))
+  Object.assign(owner!, { name: '同名', packId: pack, partDesigns: designs })
+  Object.assign(twin!, { name: '同名', packId: null, partDesigns: designs })
+  refresh()
+  fireEvent.click(await screen.findByText(/管理部位设计 · 已用 16\/16 · 剩余 0 套（已满）/))
+  expect(screen.getByText('当前穿戴 · 在库 · 小狐狸')).toBeTruthy()
+  expect(screen.getAllByText(/二维区域 1 .*自定义规则 0/)).toHaveLength(16)
+  expect(screen.queryByLabelText('清理设计 ' + pack)).toBeNull()
+  click('清理设计 old-1')
+  expect(screen.getByText(/同名 · codex.*old-1/)).toBeTruthy()
+  click('取消清理')
+  expect(saveProfile).not.toHaveBeenCalled()
+  click('清理设计 old-1')
+  owner!.revision++
+  refresh()
+  expect(screen.queryByText('确认清理这套设计')).toBeNull()
+  click('清理设计 old-1')
+  set('部位互动精灵', twin!.id)
+  expect(screen.queryByText('确认清理这套设计')).toBeNull()
+  expect(screen.getByText(/内置形象使用默认互动/)).toBeTruthy()
+  fireEvent.click(screen.getByText(/管理部位设计 · 已用 16\/16/))
+  click('清理设计 old-2')
+  expect(screen.getByText(/同名 · antigravity.*old-2/)).toBeTruthy()
+  await submit('确认清理这套设计')
+  expect(saveProfile).toHaveBeenCalledExactlyOnceWith(twin, { forgetPartDesign: 'old-2' })
+})
+
+it('never offers cleanup during an inventory failure or for a missing current installation', async () => {
+  const { state, api, reopen, saveProfile } = await mount(work, [original], undefined, 'codex')
+  Object.assign(state().pets[0]!, { packId: 'gone', partDesigns: {
+    gone: { packId: 'gone', interactions: {} },
+    old: { packId: 'old', interactions: {} },
+  } })
+  vi.spyOn(api, 'listPacks').mockRejectedValueOnce('读取失败')
+  await reopen()
+  fireEvent.click(await screen.findByText(/管理部位设计 · 已用 2\/16/))
+  expect(screen.getByText(/无法核对形象库/)).toBeTruthy()
+  expect(screen.queryByLabelText(/清理设计 /)).toBeNull()
+  await submit('重新核对形象库')
+  expect(screen.getByText('当前穿戴 · 库中未找到')).toBeTruthy()
+  expect(screen.queryByLabelText('清理设计 gone')).toBeNull()
+  expect(screen.getByLabelText('清理设计 old')).toBeTruthy()
+  expect(saveProfile).not.toHaveBeenCalled()
+})

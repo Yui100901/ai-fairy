@@ -46,6 +46,8 @@ function shortId(item: Installed, items: Installed[]) {
   return items.some(p => p.packId !== item.packId && p.packId.endsWith(suffix)) ? item.packId : suffix
 }
 
+const keepDesigns = '每只精灵的部位标定和规则会保留。可在「部位互动 → 管理部位设计」单独清理。'
+
 function Cleanup({ items, bytes, full, remove }: {
   items: Installed[]
   bytes: number
@@ -75,7 +77,7 @@ function Cleanup({ items, bytes, full, remove }: {
         </ul>
         {candidate && <>
           <p className="warning">移除“{candidate.displayName} · {shortId(candidate, items)}”的本地副本？
-            原文件会保留。即使取消本次导入，移除也不会撤销。</p>
+            原文件会保留。即使取消本次导入，移除也不会撤销。{keepDesigns}</p>
           <div className="wardrobe-actions">
             <button type="button" className="remove" onClick={() => {
               setPendingId(null)
@@ -382,7 +384,7 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
             : '导入会创建本地副本。保存设置后精灵才会换装。'}</p>
         </> : current && (action === 'rename' ? <Rename key={current.packId} original={current.displayName}
           save={name => rename(current, name)} cancel={() => select(current.packId)} /> : <>
-          {confirm && <p className="warning">移除“{label(current)}”的本地副本？原文件会保留，之后如需使用请重新导入。</p>}
+          {confirm && <p className="warning">移除“{label(current)}”的本地副本？原文件会保留，之后如需使用请重新导入。{keepDesigns}</p>}
           <div className="wardrobe-actions">
             {confirm ? <>
               <button type="button" className="remove" onClick={() => remove(current)}>确认移除</button>

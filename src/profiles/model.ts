@@ -83,6 +83,7 @@ export interface Snapshot {
 export type Patch = Partial<Pick<Profile,
   'aliases' | 'behavior' | 'tts' | 'dshEnabled' | 'dshBalance' | 'name' | 'appearance' | 'packId' | 'modelSettings' | 'scale' | 'app' | 'runtime' | 'voice' | 'networkStrip' | 'alerts' | 'mode' | 'shortcuts'>> & {
     groupScale?: GroupScale
+    forgetPartDesign?: string
     partDesign?: import('../appearance/partBindings').PartDesign | null
   }
 export type Recovery = 'defaults' | 'backup'
