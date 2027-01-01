@@ -173,9 +173,10 @@ fn solo_hit_map(
     window: WebviewWindow,
     rows: Vec<Vec<u16>>,
     scale: Option<u8>,
+    row_counts: Option<Vec<u16>>,
 ) -> std::result::Result<(), String> {
     owner(&window)?.require(Role::Pet)?;
-    input::set_rows(&window, rows, scale)
+    input::set_rows(&window, rows, scale, row_counts)
 }
 
 #[tauri::command]

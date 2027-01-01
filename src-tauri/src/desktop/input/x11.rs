@@ -157,8 +157,11 @@ fn combine<R>(
 // display can also match the full physical height. Otherwise sample the
 // centres of the reported CSS cells until the new density is available.
 fn rectangles(mask: &Mask, scale: i32, height: i32) -> impl Iterator<Item = XRectangle> + '_ {
+    let counts = mask.row_counts.as_deref();
+    let lines = |values: &[u16]| values.iter().map(|&n| usize::from(n)).sum::<usize>();
+    let full_height = || counts.map_or(mask.rows.len(), |values| lines(values));
     let exact = mask.physical
-        && (scale == 2 || (scale == 1 && usize::try_from(height).ok() == Some(mask.rows.len())));
+        && (scale == 2 || (scale == 1 && usize::try_from(height).ok() == Some(full_height())));
     let step: u16 = if mask.physical && !exact { 2 } else { 1 };
     let unit = if exact {
         1
@@ -167,10 +170,14 @@ fn rectangles(mask: &Mask, scale: i32, height: i32) -> impl Iterator<Item = XRec
     };
     // Keep a solid block a single rectangle instead of uploading one copy
     // per scanline. Coalescing never bridges a transparent row.
-    let mut bottom = 0;
+    let (mut index, mut bottom) = (0, 0);
     mask.rows.chunk_by(|a, b| a == b).flat_map(move |band| {
         let top = bottom / usize::from(step);
-        bottom += band.len();
+        // Round cumulative boundaries, not each run. Odd heights can move
+        // the next CSS centre across a run boundary on a 2x -> 1x change.
+        let end = index + band.len();
+        bottom += counts.map_or(band.len(), |values| lines(&values[index..end]));
+        index = end;
         let height = ((bottom / usize::from(step) - top) as u16).saturating_mul(unit);
         let y = i16::try_from(top * usize::from(unit)).ok();
         band[0]
@@ -211,6 +218,42 @@ mod tests {
         rectangles(mask, scale, height)
             .map(|r| (r.x, r.y, r.width, r.height))
             .collect()
+    }
+
+    #[test]
+    fn packed_runs_preserve_blank_rows_and_css_centres_on_scale_changes() {
+        let rows = vec![vec![], (0..256).collect(), vec![], (1..=256).collect()];
+        let counts = vec![1, 255, 1, 1];
+        assert!(super::super::valid_scale(
+            &rows,
+            Some(2),
+            true,
+            Some(&counts)
+        ));
+        let mut ordinary = Mask::default();
+        ordinary.publish(
+            rows.iter()
+                .zip(&counts)
+                .flat_map(|(row, n)| std::iter::repeat_n(row.clone(), usize::from(*n)))
+                .collect(),
+        );
+        ordinary.physical = true;
+        let mut packed = Mask::default();
+        packed.publish(rows);
+        packed.physical = true;
+        packed.row_counts = Some(std::sync::Arc::new(counts));
+        for (scale, height) in [(2, 129), (1, 129), (1, 258), (2, 129)] {
+            assert_eq!(
+                boxes(&packed, scale, height),
+                boxes(&ordinary, scale, height)
+            );
+        }
+        assert_eq!(boxes(&packed, 2, 129).len(), 256);
+        assert_eq!(boxes(&packed, 1, 129)[0], (0, 128, 1, 1));
+        packed.publish(vec![vec![]; 258]);
+        assert!(packed.row_counts.is_none());
+        assert!(!packed.unrestricted());
+        assert!(boxes(&packed, 2, 129).is_empty());
     }
 
     #[test]

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { contentBounds } from '../appearance/atomic'
 import { paintGeneration, pointAlpha, setFrame, type RenderFrame } from '../appearance/frame'
 import type { Desktop } from '../desktop'
-import { maskRows, publishMask, readMask } from './hitMap'
+import { maskRows, publishMask, readMask, silhouette, useHitMap } from './hitMap'
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren() })
 
@@ -121,19 +122,74 @@ it('keeps opaque and transparent X11 pixels distinct within each doubled CSS cel
   expect(mask).toHaveBeenCalledOnce()
 })
 
+it('delivers alternating thin stripes as one repeated physical row without shrinking the CSS silhouette', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('devicePixelRatio', 2)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const { root, data, mask, parts, frame } = stage(128, 1, 2)
+  // 65,536 endpoints. A CSS-centre fallback loses every visible column.
+  for (let i = 7; i < data.length; i += 8) data[i] = 0
+  const setMask = vi.fn(async (..._args: Parameters<NonNullable<Desktop['setMask']>>) => {})
+  const host = { setMask } as unknown as Desktop
+  const failed = vi.fn()
+  const ref = { current: root }
+  const hook = renderHook(() => useHitMap(host, ref, 'stripes', false, failed, 2))
+  const repaint = () => act(async () => { await vi.advanceTimersByTimeAsync(48) })
+  try {
+    await repaint()
+    const edge = Array.from({ length: 256 }, (_, i) => i)
+    expect(setMask.mock.calls.at(-1)).toEqual([[edge], 2, [256]])
+    expect(silhouette(root)).toEqual(Array.from({ length: 128 }, () => [0, 128]))
+    window.dispatchEvent(new Event('resize'))
+    await repaint()
+    expect(setMask).toHaveBeenCalledOnce()
+    expect(mask).toHaveBeenCalledOnce()
+    // Identical retained rows with different counts must still refresh input.
+    for (const blank of [1, 2]) {
+      data.fill(0, 0, blank * 256 * 4)
+      setFrame(parts[0]!.canvas, frame, false)
+      window.dispatchEvent(new Event('resize'))
+      await repaint()
+      expect(setMask.mock.calls.at(-1)).toEqual([[[], edge], 2, [blank, 256 - blank]])
+      expect(silhouette(root)?.[0]).toEqual(blank === 1 ? [0, 128] : [])
+    }
+    vi.stubGlobal('devicePixelRatio', 1)
+    window.dispatchEvent(new Event('resize'))
+    await repaint()
+    expect(setMask.mock.calls.at(-1)).toEqual([Array.from({ length: 128 }, () => [])])
+    vi.stubGlobal('devicePixelRatio', 2)
+    window.dispatchEvent(new Event('resize'))
+    await repaint()
+    expect(setMask.mock.calls.at(-1)).toEqual([[[], edge], 2, [2, 254]])
+    expect(mask).toHaveBeenCalledTimes(3)
+    data.fill(0)
+    data[3] = 24
+    setFrame(parts[0]!.canvas, frame, false)
+    window.dispatchEvent(new Event('resize'))
+    await repaint()
+    expect(setMask.mock.calls.at(-1)).toEqual([expect.any(Array), 2])
+    expect(setMask.mock.calls.at(-1)![0][0]).toEqual([0, 1])
+    expect(silhouette(root)?.[1]).toEqual([])
+    expect(failed).not.toHaveBeenCalled()
+  } finally {
+    hook.unmount()
+    hidden.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
 it('reduces fragmented rows once and restores individual pixels on the next sparse frame', () => {
   const { root, data, mask, parts, frame } = stage(128, 1, 2)
   const meter = { hits: 0, projections: 0, scanned: 0 }
-  // 128 separate spans per input row would require 65,536 endpoints.
-  for (let i = 7; i < data.length; i += 8) data[i] = 0
+  // Alternate the starting column every row. No adjacent rows can coalesce.
+  for (let i = 0; i < data.length / 4; i++) data[4 * i + 3] = (i + (i >> 8)) % 2 ? 255 : 0
   const blank = readMask(root, meter, 2)
   expect(blank).toEqual(Array.from({ length: 128 }, () => []))
   expect(readMask(root, meter, 2)).toBe(blank)
   expect(meter).toEqual({ hits: 1, projections: 1, scanned: 65536 })
   expect(mask).toHaveBeenCalledOnce()
   const { canvas } = parts[0]!
-  data.fill(255)
-  for (let i = 3; i < data.length; i += 8) data[i] = 0
+  for (let i = 3; i < data.length; i += 4) data[i] = 255 - data[i]!
   setFrame(canvas, frame, false)
   expect(readMask(root, meter, 2)).toEqual(Array.from({ length: 128 }, () => [0, 128]))
   data.fill(0)
