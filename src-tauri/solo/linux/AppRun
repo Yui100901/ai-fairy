@@ -25,8 +25,21 @@ command -v ldd >/dev/null 2>&1 || fail "无法检查共享库，Ubuntu 24.04 需
 check=$(LC_ALL=C ldd "$host" 2>&1) || fail "宿主或系统库与 Ubuntu 24.04 x86_64 不兼容。
 $check"
 case "$check" in
-    *"not found"*) fail "缺少系统共享库。请核对 libwebkit2gtk-4.1-0、libgtk-3-0t64 及以下依赖。
+    *"not found"*)
+        # With a successful ldd, glibc may still warn about weak versions
+        # used by the host (e.g. GLIBC_2.39 on Ubuntu 22.04). Keep the
+        # warning visible and check every other line for real failures.
+        while IFS= read -r line; do
+            case "$line" in
+                "$host: "*/libc.so.6": weak version \`GLIBC_"[0-9]*"' not found (required by $host)")
+                    printf '%s\n' "$line" >&2 ;;
+                *"not found"*) fail "缺少系统共享库或必要版本。请核对以下依赖。
 $(printf '%s\n' "$check" | grep 'not found')" ;;
+            esac
+        done <<REPORT
+$check
+REPORT
+        ;;
 esac
 if [ "$option" = "--solo-diagnose" ]; then
     if command -v gst-inspect-1.0 >/dev/null 2>&1; then
