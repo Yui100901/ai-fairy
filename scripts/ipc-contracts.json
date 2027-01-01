@@ -445,17 +445,18 @@
     "output": "无"
   },
   "read_pack_media": {
-    "bounds": "单条 WebM ≤ 16 MiB，每宿主 4 个并发读、64 个排队标识。剪入点仅使用已分轨画面的至多 7200 个块",
+    "bounds": "单条 WebM ≤ 16 MiB，每宿主 4 个并发读、64 个排队标识。剪入与剪出仅使用已分轨画面的至多 7200 个块",
     "caller": "小屋含已批准预览、绑定角色包的精灵窗或独立版精灵窗。仅小屋可试听音轨",
     "cancel": "读取后复核包、窗口或独立内容。换装、隐藏和销毁丢弃迟到结果并释放媒体",
     "client": "src/appearance/video.ts",
     "input": [
       "assetId",
       "audio",
+      "cutEndMs",
       "cutStartMs",
       "packId"
     ],
-    "output": "原始 WebM。仅请求画面剪入点时附 8 字节 AFVT 尾标，小端 u16 版本 1 和 u16 定位偏移 0–999 微秒"
+    "output": "默认原始 WebM。仅在画面剪出时间线确定且有余量时将临时副本中区间后的整块时间戳延后 300 ms，长度不变。请求画面剪入点时附 8 字节 AFVT 尾标，小端 u16 版本 1 和 u16 定位偏移 0–999 微秒"
   },
   "read_pack_still": {
     "bounds": "PNG ≤ 1 MiB，单帧尺寸 ≤ 384 × 384",

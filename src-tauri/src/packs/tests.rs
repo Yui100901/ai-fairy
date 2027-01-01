@@ -118,45 +118,46 @@ fn container_with_fields(
 
 // Boundary data are deliberately synthetic. The alpha additions and original
 // track must survive byte-for-byte, including when timing is ambiguous.
+fn clip_movie(ns: u64, flags: u8, duration: &[u8], timing: &[u8], next: i16) -> Vec<u8> {
+    let block = |offset: i16, extra: &[u8]| {
+        let [hi, lo] = offset.to_be_bytes();
+        let frame = ebml(0xa1, &[0x81, hi, lo, flags, 42]);
+        ebml(
+            0xa0,
+            &[frame, ebml(0x75a1, b"alpha"), extra.to_vec()].concat(),
+        )
+    };
+    let cluster = |at: u16, frames: Vec<u8>| {
+        ebml(
+            0x1f43b675,
+            &[ebml(0xe7, &at.to_be_bytes()), frames].concat(),
+        )
+    };
+    let data = container_with_fields(
+        None,
+        40,
+        timing,
+        &[
+            cluster(420, block(-3, duration)),
+            cluster(500, [block(0, &[]), block(next, &[])].concat()),
+        ]
+        .concat(),
+        &ebml(0x23e383, &ns.to_be_bytes()),
+    );
+    webm::split(&data).unwrap().video
+}
+
 #[test]
 fn cut_seek_only_enters_a_proven_overlapping_video_block() {
-    fn movie(ns: u64, flags: u8, duration: &[u8], timing: &[u8], next: i16) -> Vec<u8> {
-        let block = |offset: i16, extra: &[u8]| {
-            let [hi, lo] = offset.to_be_bytes();
-            let frame = ebml(0xa1, &[0x81, hi, lo, flags, 42]);
-            ebml(
-                0xa0,
-                &[frame, ebml(0x75a1, b"alpha"), extra.to_vec()].concat(),
-            )
-        };
-        let cluster = |at: u16, frames: Vec<u8>| {
-            ebml(
-                0x1f43b675,
-                &[ebml(0xe7, &at.to_be_bytes()), frames].concat(),
-            )
-        };
-        let data = container_with_fields(
-            None,
-            40,
-            timing,
-            &[
-                cluster(420, block(-3, duration)),
-                cluster(500, [block(0, &[]), block(next, &[])].concat()),
-            ]
-            .concat(),
-            &ebml(0x23e383, &ns.to_be_bytes()),
-        );
-        webm::split(&data).unwrap().video
-    }
     fn hint(video: &[u8], ms: u32) -> u16 {
-        let packet = webm::playback(video.to_vec(), Some(ms));
+        let packet = webm::playback(video.to_vec(), Some(ms), None);
         let (bytes, tail) = packet.split_at(video.len());
         assert_eq!(bytes, video);
         assert_eq!(&tail[..6], b"AFVT\x01\0");
         u16::from_le_bytes(tail[6..].try_into().unwrap())
     }
-    let video = movie(83_333_333, 0, &[], &[], 83);
-    assert_eq!(webm::playback(video.clone(), None), video);
+    let video = clip_movie(83_333_333, 0, &[], &[], 83);
+    assert_eq!(webm::playback(video.clone(), None, None), video);
     for ms in [500, 583] {
         assert!((334..1000).contains(&hint(&video, ms)));
     }
@@ -164,18 +165,80 @@ fn cut_seek_only_enters_a_proven_overlapping_video_block() {
         assert_eq!(hint(&video, ms), 0);
     }
     for other in [
-        movie(83_000_000, 0, &[], &[], 83),
-        movie(84_000_000, 0, &[], &[], 83),
-        movie(83_333_333, 0, &ebml(0x9b, &[83]), &[], 83),
-        movie(83_333_333, 2, &[], &[], 83),
-        movie(83_333_333, 8, &[], &[], 83),
-        movie(83_333_333, 0, &[], &ebml(0x2ad7b1, &[1]), 83),
-        movie(83_333_333, 0, &[], &[], 0),
-        movie(83_333_333, 0, &[], &[], -1),
+        clip_movie(83_000_000, 0, &[], &[], 83),
+        clip_movie(84_000_000, 0, &[], &[], 83),
+        clip_movie(83_333_333, 0, &ebml(0x9b, &[83]), &[], 83),
+        clip_movie(83_333_333, 2, &[], &[], 83),
+        clip_movie(83_333_333, 8, &[], &[], 83),
+        clip_movie(83_333_333, 0, &[], &ebml(0x2ad7b1, &[1]), 83),
+        clip_movie(83_333_333, 0, &[], &[], 0),
+        clip_movie(83_333_333, 0, &[], &[], -1),
         fake_webm(None, 40),
         b"not a WebM".to_vec(),
     ] {
         assert_eq!(hint(&other, 500), 0);
+    }
+}
+
+#[test]
+fn cut_end_only_delays_the_excluded_suffix_in_the_decoder_copy() {
+    let movie = |offset| clip_movie(83_333_333, 0, &[], &[], offset);
+    let source = movie(83);
+    let packet = webm::playback(source.clone(), Some(500), Some(583));
+    let (copy, tail) = packet.split_at(source.len());
+    assert_eq!(copy, movie(383));
+    assert_eq!(&tail[..6], b"AFVT\x01\0");
+    assert_eq!(u16::from_le_bytes(tail[6..].try_into().unwrap()), 666);
+    assert_eq!(webm::split(copy).unwrap().video, copy);
+
+    let bound = |end| webm::playback(source.clone(), None, Some(end));
+    assert_eq!(bound(582), movie(383));
+    assert_eq!(bound(583), movie(383));
+    for end in [0, 416, 417, 584, u32::MAX] {
+        assert_eq!(bound(end), source);
+    }
+    // The second cluster contains two blocks and keeps both alpha groups.
+    let mut expected = movie(383);
+    let at = expected
+        .windows(5)
+        .position(|b| b == [0x81, 0, 0, 0, 42])
+        .unwrap();
+    expected[at + 1..at + 3].copy_from_slice(&300i16.to_be_bytes());
+    assert_eq!(bound(500), expected);
+    assert_eq!(webm::playback(source.clone(), None, None), source);
+}
+
+#[test]
+fn cut_end_handles_simple_blocks_and_rejects_ambiguous_timelines_atomically() {
+    let simple = |delay: i16| {
+        let mut blocks = ebml(0xe7, &[0]);
+        for t in [0, 40 + delay, 80 + delay] {
+            let [hi, lo] = t.to_be_bytes();
+            blocks.extend(ebml(0xa3, &[0x81, hi, lo, 0x80, 17]));
+        }
+        let data = container_with_fields(
+            None,
+            24,
+            &[],
+            &ebml(0x1f43b675, &blocks),
+            &ebml(0x23e383, &40_000_000u32.to_be_bytes()),
+        );
+        webm::split(&data).unwrap().video
+    };
+    assert_eq!(webm::playback(simple(0), None, Some(39)), simple(300));
+
+    for invalid in [
+        clip_movie(0, 0, &[], &[], 83),
+        clip_movie(83_333_333, 0, &ebml(0x9b, &[83]), &[], 83),
+        clip_movie(83_333_333, 2, &[], &[], 83),
+        clip_movie(83_333_333, 8, &[], &[], 83),
+        clip_movie(83_333_333, 0, &[], &ebml(0x2ad7b1, &[1]), 83),
+        clip_movie(83_333_333, 0, &[], &[], 0),
+        clip_movie(83_333_333, 0, &[], &[], -1),
+        clip_movie(83_333_333, 0, &[], &[], 32_760),
+        b"truncated".to_vec(),
+    ] {
+        assert_eq!(webm::playback(invalid.clone(), None, Some(490)), invalid);
     }
 }
 
@@ -322,13 +385,19 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
     assert!(store.media(id, index, false, false).is_err());
     let bytes = store.media(id, index, false, true).unwrap();
     assert!(store
-        .media_packet(id, index, false, false, Some(500))
+        .media_packet(id, index, false, false, Some(500), None)
         .is_err());
     assert!(store
-        .media_packet(id, index, true, true, Some(500))
+        .media_packet(id, index, true, true, Some(500), None)
+        .is_err());
+    assert!(store
+        .media_packet(id, index, true, true, None, Some(1500))
+        .is_err());
+    assert!(store
+        .media_packet(id, index, false, false, None, Some(1500))
         .is_err());
     let packet = store
-        .media_packet(id, index, false, true, Some(500))
+        .media_packet(id, index, false, true, Some(500), None)
         .unwrap();
     assert_eq!(
         packet.split_at(bytes.len()),
@@ -356,7 +425,7 @@ fn a23_imports_only_the_selected_species_and_releases_owned_tracks() {
     .unwrap();
     assert!(reopened.media(id, index, false, true).is_err());
     assert!(reopened
-        .media_packet(id, index, false, true, Some(500))
+        .media_packet(id, index, false, true, Some(500), None)
         .is_err());
     reopened.remove(id).unwrap();
     assert!(reopened.list().unwrap().is_empty());

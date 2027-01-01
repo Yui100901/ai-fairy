@@ -58,9 +58,9 @@ function transparency(pixels: Uint8ClampedArray, shown: boolean) {
 }
 
 // Only GTK seeks into a cropped video request the AFVT v1 trailer. The
-// decoder gets a view of the original track, excluding all IPC metadata.
-async function readMedia(packId: string, assetId: number, audio: boolean, cutStartMs?: number) {
-  const payload = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio, cutStartMs })
+// decoder gets only the playback copy, excluding all IPC metadata.
+async function readMedia(packId: string, assetId: number, audio: boolean, cutStartMs?: number, cutEndMs?: number) {
+  const payload = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio, cutStartMs, cutEndMs })
   if (cutStartMs === undefined) return { bytes: payload, offsetUs: 0 }
   const size = payload.byteLength - 8
   if (size < 1 || size > 16 * 1024 * 1024) throw Error('视频副本长度无效')
@@ -128,6 +128,9 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   const webKitGtk = navigator.platform.startsWith('Linux') &&
     /AppleWebKit\/.* Version\/[\d.]+ Safari\//.test(navigator.userAgent)
   const nativeLoop = wholeLoop && !webKitGtk
+  // A short GTK clip can end before two timeupdates can establish
+  // missing frame callbacks. Start directly on the same 24 Hz timer.
+  const shortCut = webKitGtk && endMs - startMs <= 350
   const key = [navigator.platform, navigator.userAgent, packId, assetId, startMs, endMs].join('/')
   const rejection = probes.get(key)
   if (rejection) {
@@ -335,7 +338,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
         sampledFrame = current
       }
     }
-    if (!missedCallbacks && typeof video.requestVideoFrameCallback === 'function') {
+    if (!missedCallbacks && !shortCut && typeof video.requestVideoFrameCallback === 'function') {
       const id = video.requestVideoFrameCallback(() => {
         if (videoCallback !== id) return
         videoCallback = undefined
@@ -354,7 +357,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   async function start() {
     watchdog = window.setTimeout(() => fail('视频解码或启动超时。'), 5000)
     const cutStart = webKitGtk && startMs > 0 && Number.isInteger(startMs) ? startMs : undefined
-    const { bytes, offsetUs } = await readMedia(packId, assetId, false, cutStart)
+    const cutEnd = webKitGtk && Number.isInteger(endMs) ? endMs : undefined
+    const { bytes, offsetUs } = await readMedia(packId, assetId, false, cutStart, cutEnd)
     if (disposed) return
     video.muted = true
     video.loop = nativeLoop
