@@ -107,7 +107,7 @@ impl Packs {
     pub(crate) fn scene_lines(&self, id: &str) -> Result<serde_json::Value, String> {
         Ok(self
             .book(id)?
-            .map(|book| serde_json::json!(book.lines))
+            .map(|book| serde_json::json!(book.library(id).book.lines))
             .unwrap_or_else(|| serde_json::json!([])))
     }
 

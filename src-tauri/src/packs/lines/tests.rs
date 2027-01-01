@@ -76,7 +76,9 @@ fn assert_book(packs: &Packs, id: &str) -> Book {
     assert_eq!(first["priority"], 100);
     assert_eq!(first["audio"], value["lines"][1]["audio"]);
     assert!(!value.to_string().contains(".wav"));
-    let token = first["audio"].as_str().unwrap();
+    let scene = packs.scene_lines(id).unwrap();
+    assert_eq!(scene, value["lines"]);
+    let token = scene[1]["audio"].as_str().unwrap();
     assert_eq!(packs.clip(token).unwrap().data, silence());
     assert!(packs.line_matches(id, "hello", "你好", false));
     assert!(!packs.line_matches(id, "pet", "哇！", false));
@@ -223,6 +225,7 @@ fn standalone_export_studio_selection_and_default_references_survive_restart() {
     assert!(receiver.line_matches(&new_id, "hello", "你好", false));
     assert_eq!(receiver.book(&new_id).unwrap().unwrap().name, "测试台词");
     assert!(receiver.book(&bare_id).unwrap().is_none());
+    assert_eq!(receiver.scene_lines(&bare_id).unwrap(), json!([]));
     assert!(receiver.media(&bare_id, 0, true, true).is_ok());
     assert_book(&receiver, &restored.id);
     assert_book(&packs, &pack);
@@ -255,12 +258,14 @@ fn drafts_export_noclobber_save_new_library_reuse_and_release() {
     let book: Book = serde_json::from_value(json!({"name":"语音","lines":lines})).unwrap();
     let saved = packs.save_library(book, None).unwrap();
     let response = json!(&saved);
+    let scene = packs.scene_lines(&saved.id).unwrap();
+    assert_eq!(scene, response["lines"]);
     assert_eq!(response["lines"][0]["audio"], response["lines"][1]["audio"]);
     assert!(!response.to_string().contains("draft-"));
     assert!(!response.to_string().contains("private-name"));
     packs.discard_clip(&first).unwrap();
     assert!(packs.clip(&first).is_err());
-    let token = response["lines"][2]["audio"].as_str().unwrap();
+    let token = scene[2]["audio"].as_str().unwrap();
     packs.discard_clip(token).unwrap();
     assert_eq!(packs.clip(token).unwrap().data, mp3);
     assert!(clip.export(&packs, packs.dir.join("clip.mp3")).is_err());
