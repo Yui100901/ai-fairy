@@ -580,3 +580,26 @@ it('rejects a late identity response even when the event loop delays the timeout
   expect(h.track.stop).toHaveBeenCalledOnce()
   expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('arm_voice')
 })
+
+it.each(['initial', 'change', 'release'])('drops ambiguous Linux input IDs at %s', async phase => {
+  const h = routedMicrophone()
+  const duplicates = [h.input, { ...h.input }]
+  if (phase === 'initial') {
+    h.enumerate.mockResolvedValue(duplicates)
+    await expect(h.start()).rejects.toBe('lost')
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('arm_voice')
+  } else {
+    const recording = await h.start()
+    h.samples(0.25)
+    h.enumerate.mockResolvedValue(duplicates)
+    if (phase === 'change') {
+      h.changed()
+      await vi.waitFor(() => expect(h.interrupt).toHaveBeenCalledExactlyOnceWith('lost'))
+      await expect(recording.finish()).rejects.toBe('cancelled')
+    } else {
+      await expect(recording.finish()).rejects.toBe('lost')
+    }
+  }
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('transcribe_voice')
+})

@@ -44,7 +44,9 @@ export function watchInput(track: MediaStreamTrack, lost: () => void) {
         dirty = false
         if (track.getSettings().deviceId !== original) return false
         const entries = await media.enumerateDevices()
-        return entries.some(d => d.kind === 'audioinput' && d.deviceId === original)
+        // WebKitGTK may assign the same ID to two different PulseAudio
+        // sources with identical descriptions. Neither is safe to assume.
+        return entries.filter(d => d.kind === 'audioinput' && d.deviceId === original).length === 1
       }
       void inspect().then(complete, () => complete(false))
     })
