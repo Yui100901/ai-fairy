@@ -1,6 +1,6 @@
 import { semanticId, type Hotspot } from '../../appearance/hotspots'
 import { partById, type Part } from './parts'
-import { capacity, duplicate, noteFor, type ZoneNote } from './zoneDraft'
+import { capacity, duplicate, rowNotes, type ZoneNote } from './zoneDraft'
 
 export interface InstalledDraft {
   zones: Hotspot[]
@@ -15,8 +15,9 @@ export function reusableParts(draft: InstalledDraft, declared: readonly Part[] =
   for (const part of declared) {
     if (semanticId.test(part.id) && !partById(part.id)) options.set(part.id, part)
   }
+  const notes = rowNotes(draft.zones, draft.notes, draft.parts)
   draft.zones.forEach((zone, i) => {
-    const id = noteFor(zone, draft.notes[i], draft.parts).partId
+    const id = notes[i]!.partId
     if (id && semanticId.test(id) && !partById(id) && !options.has(id))
       options.set(id, { id, name: id, base: zone.base })
   })
@@ -26,23 +27,23 @@ export function reusableParts(draft: InstalledDraft, declared: readonly Part[] =
 export function poseDraft(draft: InstalledDraft, action: string) {
   const { zones, notes, parts } = draft
   const reserved = zones.filter(z => z.action !== action).map(z => z.id)
+  const rows = rowNotes(zones, notes, parts)
   const selected: Hotspot[] = [], metadata: ZoneNote[] = []
   zones.forEach((z, i) => {
     if (z.action !== action) return
     selected.push(z)
-    // An unfinished rename can temporarily collide with another pose's id.
-    // It must not adopt that other pose's part or overwrite its mapping.
-    metadata.push(noteFor(z, notes[i], reserved.includes(z.id) ? undefined : parts))
+    metadata.push(rows[i]!)
   })
   return { zones: selected, notes: metadata, reserved }
 }
 
 export function replacePose(draft: InstalledDraft, action: string, next: Hotspot[], updated: ZoneNote[]): InstalledDraft {
   const { zones, notes, parts } = draft
+  const rows = rowNotes(zones, notes, parts)
   const entries = Object.entries(parts)
   const owned = new Set(zones.filter(z => z.action === action).map(z => z.id))
   const reserved = new Set(zones.filter(z => z.action !== action).map(z => z.id))
-  const pairs = entries.filter(([id]) => !owned.has(id) || reserved.has(id))
+  const pairs = entries.filter(([id]) => !owned.has(id))
   const result: Hotspot[] = [], metadata: ZoneNote[] = []
   const removing = zones.filter(z => z.action === action).length > next.length
   let index = 0
@@ -55,7 +56,11 @@ export function replacePose(draft: InstalledDraft, action: string, next: Hotspot
   zones.forEach((zone, i) => {
     if (zone.action !== action) {
       result.push(zone)
-      metadata.push(notes[i] ?? noteFor(zone, undefined, parts))
+      // Switching poses can make the unedited row the sole owner of an
+      // old duplicate. Recover its own binding instead of the stale key.
+      const note = rows[i]!
+      metadata.push(note)
+      if (owned.has(zone.id) && note.partId) pairs.push([zone.id, note.partId])
     } else if (!removing || next.includes(zone)) take()
   })
   while (index < next.length) take()
@@ -67,7 +72,7 @@ export function copyInto(draft: InstalledDraft, zone: Hotspot, note: ZoneNote, t
   const { zones, notes, parts } = draft
   if (zones.length >= capacity) throw Error('全包最多 64 个热区，请合并或删减。')
   const copy = duplicate(zone, note, target, [...zones.map(z => z.id), ...reservedIds], frame)
-  const metadata = zones.map((z, i) => notes[i] ?? noteFor(z, undefined, parts))
+  const metadata = rowNotes(zones, notes, parts)
   return {
     zones: [...zones, copy.zone], notes: [...metadata, copy.note],
     parts: note.partId ? { ...parts, [copy.zone.id]: note.partId } : parts,
