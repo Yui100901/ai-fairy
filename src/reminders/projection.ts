@@ -17,13 +17,24 @@ type Ticket = { id: string; revision: number; ticket: number }
 
 // Guard the presentation side of a single native subscription. An empty
 // terminal view withdraws data even if a newer projection arrived first.
-export function projection(pets: () => Profile[], clear: (id: string, ticket: number) => void) {
+export function projection(pets: () => Profile[], clear: (id: string, ticket: number) => void,
+  publishWallet: (owners: ReadonlyMap<string, number>) => void) {
   let config: RulesView | undefined
   const accounts = new Map<SourceId, string | null>()
   const readings = new Map<SourceId, number>()
   const retired = new Map<SourceId, number>()
   const pending = new Map<string, Ticket & { source: SourceId; shown: boolean }>()
   let lastOffer = 0
+  // A shared reading can lose recipients, never gain them. A busy view may
+  // already carry the next request number but still contain the old snapshot.
+  let wallet = new Map<string, number>()
+  let request: { reading: number; owners: Map<string, number> } | undefined
+  let lastWallet = 0
+
+  function walletOwners() {
+    return new Map(pets().filter(p => config && confirmedSource(config, p) === 'dsh')
+      .map(p => [p.id, p.generation]))
+  }
 
   function recipient({ id, revision }: Ticket) {
     const pet = pets().find(p => p.id === id && p.revision === revision)
@@ -33,6 +44,14 @@ export function projection(pets: () => Profile[], clear: (id: string, ticket: nu
   }
 
   function invalidate(source?: SourceId) {
+    if (wallet.size || request) {
+      const allowed = source === 'dsh' ? undefined : walletOwners()
+      const retained = (owners: Map<string, number>) =>
+        new Map([...owners].filter(([id, generation]) => allowed?.get(id) === generation))
+      if (request) request.owners = retained(request.owners)
+      const keep = retained(wallet)
+      if (keep.size !== wallet.size) publishWallet(wallet = keep)
+    }
     for (const [id, item] of pending) {
       if (item.source !== source && item.source === recipient(item)) continue
       pending.delete(id)
@@ -52,7 +71,7 @@ export function projection(pets: () => Profile[], clear: (id: string, ticket: nu
       if (config && next.rules.revision < config.rules.revision) return false
       for (const source of config?.active ?? []) {
         if (!next.active.includes(source) || next.rules.disabled.includes(source)) retire(source)
-        else if (next.rules.revision !== config?.rules.revision) invalidate(source)
+        else if (source !== 'dsh' && next.rules.revision !== config?.rules.revision) invalidate(source)
       }
       config = next
       invalidate()
@@ -74,7 +93,16 @@ export function projection(pets: () => Profile[], clear: (id: string, ticket: nu
         reading <= (retired.get(source) ?? 0) || reading < (readings.get(source) ?? 0)) return false
       if (snapshot && (snapshot.runtime !== source ||
         (accounts.has(source) && accounts.get(source) !== snapshot.accountRef))) return false
-      if (event.busy || event.error || readings.get(source) !== reading) invalidate(source)
+      if (source !== 'dsh' && (event.busy || event.error || readings.get(source) !== reading)) invalidate(source)
+      if (source === 'dsh' && reading > lastWallet) {
+        if (event.busy && request?.reading !== reading) request = { reading, owners: walletOwners() }
+        if (!event.busy && snapshot && !event.error) {
+          lastWallet = reading
+          wallet = request?.reading === reading ? request.owners : walletOwners()
+          request = undefined
+          publishWallet(wallet)
+        }
+      }
       readings.set(source, reading)
       return true
     },

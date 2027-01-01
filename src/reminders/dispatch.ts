@@ -53,19 +53,21 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
   const live = useRef<ReturnType<typeof projection> | undefined>(undefined)
   const [key, setKey] = useState<number>()
   const [config, setConfig] = useState<RulesView>()
+  const [wallet, setWallet] = useState<ReadonlyMap<string, number>>(new Map())
   const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
   const [receipts, setReceipts] = useState<Partial<Record<SourceId, Status>>>({})
   const [monitors, setMonitors] = useState<MonitorView[]>([])
   const [error, report] = useState('')
   useLayoutEffect(() => {
     setKey(undefined)
+    setWallet(new Map())
     setConfig(undefined)
     setMonitors([])
     setBalances({})
     setReceipts({})
     report('')
     if (!api) return
-    const access = projection(() => current.current.pets, (id, ticket) => current.current.clear(id, ticket))
+    const access = projection(() => current.current.pets, (id, ticket) => current.current.clear(id, ticket), setWallet)
     live.current = access
     let active = true
     let session: number | undefined
@@ -165,5 +167,10 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
     select: (id, value) => edit({ kind: 'select', id, value }),
     retry: () => edit({ kind: 'refresh', source: null }),
   }
-  return { prefs, routing, balances, receipts }
+  const hasWallet = (pet: Profile) => wallet.get(pet.id) === pet.generation && routing?.source(pet) === 'dsh'
+  const visible = balances.dsh?.snapshot && !input.pets.some(hasWallet) ? { ...balances, dsh: undefined } : balances
+  function cardView(pet: Profile, source: SourceId) {
+    return source === 'dsh' && !hasWallet(pet) ? undefined : balances[source]
+  }
+  return { prefs, routing, balances: visible, receipts, cardView }
 }
