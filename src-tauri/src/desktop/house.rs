@@ -4,15 +4,33 @@ use super::{close_mode::Mode, MAIN};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]
-pub(super) struct Exit(AtomicBool);
+pub(super) struct Lifecycle {
+    exiting: AtomicBool,
+    #[cfg(any(target_os = "linux", test))]
+    remap: AtomicBool,
+}
 
-impl Exit {
-    pub(super) fn start(&self) {
-        self.0.store(true, Ordering::Release);
+impl Lifecycle {
+    pub(super) fn begin_exit(&self) {
+        self.exiting.store(true, Ordering::Release);
     }
 
-    pub(super) fn started(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+    pub(super) fn exiting(&self) -> bool {
+        self.exiting.load(Ordering::Acquire)
+    }
+
+    // xdg_toplevel.set_minimized is a request only. Wayland has no
+    // unminimize request or reliable minimized state to query afterwards.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn minimized(&self, mode: super::platform::Mode) {
+        if mode == super::platform::Mode::Wayland {
+            self.remap.store(true, Ordering::Release);
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn take_remap(&self) -> bool {
+        self.remap.swap(false, Ordering::AcqRel)
     }
 }
 
@@ -35,8 +53,8 @@ pub(crate) fn activate_main(main: &tauri::WebviewWindow) {
         // Only remap on an explicit request to retrieve the dismissed
         // house. Keep the same WebView, drafts and floating windows.
         if main
-            .try_state::<super::Platform>()
-            .is_some_and(|p| p.take_house_remap())
+            .try_state::<Lifecycle>()
+            .is_some_and(|house| house.take_remap())
         {
             let _ = main.hide();
         }
@@ -75,14 +93,38 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn only_wayland_needs_one_remap_after_minimizing_the_house() {
+        use super::super::platform::Mode as Backend;
+        for mode in [
+            Backend::Wayland,
+            Backend::Desktop,
+            Backend::Uncomposited,
+            Backend::Compatibility,
+        ] {
+            let house = Lifecycle::default();
+            assert!(!house.take_remap());
+            for _ in 0..3 {
+                house.minimized(mode);
+                house.minimized(mode);
+                assert_eq!(house.take_remap(), mode == Backend::Wayland);
+                assert!(!house.take_remap());
+                assert!(!house.exiting());
+            }
+            house.begin_exit();
+            assert!(!house.take_remap());
+            assert!(house.exiting());
+        }
+    }
+
+    #[test]
     fn title_bar_close_never_catches_pets_explicit_quit_or_session_exit() {
-        let exit = Exit::default();
-        assert!(intercept(MAIN, Mode::Tray, exit.started()));
-        assert!(!intercept(MAIN, Mode::Quit, exit.started()));
+        let house = Lifecycle::default();
+        assert!(intercept(MAIN, Mode::Tray, house.exiting()));
+        assert!(!intercept(MAIN, Mode::Quit, house.exiting()));
         assert!(!intercept("pet-1", Mode::Tray, false));
         assert!(!intercept("child", Mode::Tray, false));
-        exit.start();
-        assert!(!intercept(MAIN, Mode::Tray, exit.started()));
+        house.begin_exit();
+        assert!(!intercept(MAIN, Mode::Tray, house.exiting()));
     }
 
     #[test]

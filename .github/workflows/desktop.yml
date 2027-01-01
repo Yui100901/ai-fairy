@@ -118,6 +118,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml --locked --features solo-host --bin fairy-solo
+          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --features solo-host --bin fairy-solo -- -D warnings
           cargo clippy --manifest-path src-tauri/Cargo.toml --locked --features embed-solo --lib --example solo_linux -- -D warnings
           cargo test --manifest-path src-tauri/Cargo.toml --locked --features embed-solo --lib solo
           node scripts/check-solo-linux.mjs
