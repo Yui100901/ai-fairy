@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   renameSync, rmSync, rmdirSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,6 +35,28 @@ function verifyPack(file, receipt) {
     assert.equal(sha(payload.subarray(f.offset, f.offset + f.length)), f.sha256)
   }
   return json
+}
+
+// Tauri restarts the AppImage with the host's arguments. Probe the packaged
+// launcher without a desktop by substituting an argv printer for this copy only.
+function checkRestart(root, launcher, image, env) {
+  const extracted = 'appimage_extracted_' + 'a'.repeat(32)
+  const args = (name, flags, appImage = image) => {
+    const app = join(root, name)
+    const script = join(app, 'AppRun')
+    mkdirSync(join(app, 'usr/bin'), { recursive: true })
+    copyFileSync(launcher, script)
+    copyFileSync('/bin/echo', join(app, 'usr/bin/fairy-solo'))
+    return execFileSync(script, flags, {
+      env: { ...env, APPIMAGE: appImage, DISPLAY: ':invalid' }, encoding: 'utf8', timeout: 10000,
+    }).trim()
+  }
+  assert.equal(args(extracted, []), '--appimage-extract-and-run')
+  assert.equal(args(extracted, ['--compat']), '--appimage-extract-and-run --compat')
+  assert.equal(args(extracted, ['--solo-self-check']), '--solo-self-check')
+  assert.equal(args(extracted, ['--compat'], ''), '--compat')
+  assert.equal(args('.mount_fairy123456', ['--compat']), '--compat')
+  assert.equal(args('manual', []), '')
 }
 
 function check(root) {
@@ -98,6 +120,7 @@ function check(root) {
   assert.match(text(desktop), /^Icon=fairy-solo$/m)
   assert.equal(text(desktop).split('\n').find(s => s.startsWith('Name=')), 'Name=' + manifest.program)
   assert.ok(text(desktop).includes('X-AppImage-Version=' + manifest.edition + '\n'))
+  checkRestart(root, launcher, image, env)
   const deps = run(launcher, ['--solo-dependencies'])
   for (const item of ['libgtk-3.so.0', 'libwebkit2gtk-4.1.so.0', 'GStreamer', '/dev/fuse', 'WebGL']) {
     assert.ok(deps.includes(item), item)

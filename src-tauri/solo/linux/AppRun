@@ -45,4 +45,13 @@ if [ "$option" = "--solo-diagnose" ]; then
     printf '已检测到图形会话变量，实际显示、WebGL 和音频设备需在桌面确认。\n'
     exit 0
 fi
+# The pinned type 2 runtime consumes the switch before starting AppRun.
+# Give it back to Tauri for a cleanup restart, ahead of e.g. --compat.
+# The self-check reads its own switch first and never restarts.
+case "${here##*/}" in
+    appimage_extracted_*)
+        if [ -n "${APPIMAGE:-}" ] && [ "$option" != "--solo-self-check" ]; then
+            set -- --appimage-extract-and-run "$@"
+        fi ;;
+esac
 exec "$host" "$@"
