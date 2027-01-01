@@ -182,6 +182,43 @@ it.each([
   expect(host.toss).not.toHaveBeenCalled()
 })
 
+it.each(['absent', 'late'])('recovers a stationary house drag after capture loss (release %s)', async release => {
+  vi.useFakeTimers()
+  vi.stubGlobal('devicePixelRatio', 1.5)
+  const host = { ...bridge(), confirmDrag: vi.fn(async () => false), watchMove: vi.fn(async (_move: () => void) => vi.fn()) }
+  render(<FloatingPet pet={pets[0]} host={host} />)
+  const touch = screen.getByLabelText('摸摸小白的头')
+  Object.assign(touch, { hasPointerCapture: () => true })
+  pixels(touch.querySelector('canvas')!)
+  const down = { pointerId: 7, button: 0, buttons: 1, isPrimary: true, clientX: 96, clientY: 92 }
+  const end = { ...down, clientX: 159, clientY: 101 }
+  fireEvent.pointerDown(touch, down)
+  fireEvent.pointerMove(touch, end)
+  await act(async () => { await vi.advanceTimersByTimeAsync(40) })
+  expect(host.drag).toHaveBeenCalledOnce()
+  fireEvent.lostPointerCapture(touch, end)
+  await act(async () => { await vi.advanceTimersByTimeAsync(310) })
+  expect(host.confirmDrag).toHaveBeenCalledWith({ schema: 1, revision: expect.any(Number), grip: false, sample: undefined })
+  expect(screen.getByRole('status').textContent).toBe('')
+  if (release === 'late') fireEvent.pointerUp(touch, { ...end, buttons: 0 })
+  await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+  expect(host.interaction.mock.calls).toEqual([[true], [false]])
+  expect(screen.getByRole('status').textContent).toBe('')
+
+  // The same pet must accept a new drag and land on a confirmed move.
+  pixels(touch.querySelector('canvas')!)
+  host.confirmDrag.mockResolvedValueOnce(true)
+  fireEvent.pointerDown(touch, down)
+  fireEvent.pointerMove(touch, end)
+  act(() => host.watchMove.mock.calls.at(-1)![0]())
+  fireEvent.pointerUp(touch, { ...end, buttons: 0 })
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(host.drag).toHaveBeenCalledTimes(2)
+  expect(host.interaction.mock.calls).toEqual([[true], [false], [true], [false]])
+  expect(screen.getByText('安全着陆！')).toBeTruthy()
+})
+
 it.each(['corrected', 'stationary', 'native', 'blur', 'cancel', 'hidden'] as const)(
   'checks the standalone Windows drag before reporting a landing (%s)', async mode => {
     vi.stubGlobal('devicePixelRatio', 1.5)
