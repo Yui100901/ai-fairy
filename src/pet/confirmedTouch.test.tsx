@@ -85,7 +85,7 @@ function surface(member = 0, toss?: import('../desktop').Desktop['toss']) {
   const host = {
     releaseGrip: async () => ({ schema: 1 as const, requestId: 1, revision: visual.revision, fast: !!toss }),
     toss, list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
-    openChat: vi.fn(async () => {}), grip: vi.fn(async () => {}), interaction: vi.fn(async () => {}),
+    openChat: vi.fn(async () => {}), grip: vi.fn(async () => null), interaction: vi.fn(async () => {}),
   }
   const view = render(<FloatingPet pet={pets[0]} host={host} />)
   const button = view.container.querySelector<HTMLButtonElement>('[data-member="' + member + '"]')!

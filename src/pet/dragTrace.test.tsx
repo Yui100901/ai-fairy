@@ -172,7 +172,7 @@ it('distinguishes system drag, grip, final confirmation and restoring the free p
   const free = { monitor: 'local', x: .5, y: .5 }
   const host = {
     list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag: vi.fn(async () => {}),
-    interaction: vi.fn(async () => {}), grip: vi.fn(async () => {}), confirmDrag: vi.fn(async () => true),
+    interaction: vi.fn(async () => {}), grip: vi.fn(async () => null), confirmDrag: vi.fn(async () => true),
     edge: vi.fn(async () => ({ before: free, point: free, right: false, gap: 10 })),
   } satisfies Desktop
   vi.useFakeTimers()

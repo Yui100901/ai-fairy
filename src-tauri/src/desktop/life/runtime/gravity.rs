@@ -4,7 +4,7 @@ use super::{
     fresh, geometry, motion, pet_id, unix, Kind, Life, Manager, Outcome, Profiles, Travel,
     WebviewWindow,
 };
-use crate::desktop::edge;
+use crate::desktop::{drag, edge, platform};
 pub(crate) mod placement;
 use motion::toss::{preview, Flight, Launch, Progress, SideImpact};
 use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ pub(crate) fn track_grip(
     window: WebviewWindow,
     anchor: [f64; 2],
     revision: u64,
-) -> Result<(), String> {
+) -> Result<Option<bool>, String> {
     let owner = pet_id(&window)?;
     let actual = window.state::<Profiles>().social_identity(owner);
     if !allows_grip(&window, owner.as_str())
@@ -47,9 +47,32 @@ pub(crate) fn track_grip(
     {
         return Err("拖动已结束".into());
     }
-    let g = geometry(&window, true)
+    let tracking = window.state::<platform::Platform>().track_drag();
+    let g = geometry(&window, !tracking)
         .filter(|g| g.valid(anchor))
         .ok_or("无法验证窗口位置")?;
+    if tracking {
+        if motion::drag_origin(&window).is_none() {
+            return Err("拖动已结束".into());
+        }
+        if !drag::track_held(&window, anchor)? {
+            return Ok(Some(false));
+        }
+    } else {
+        follow_cursor(&window, &g, anchor)?;
+    }
+    if !motion::release::confirmed(&window, revision) {
+        return Err("拖动已结束".into());
+    }
+    // Other hosts retain their existing null acknowledgement.
+    Ok(tracking.then_some(true))
+}
+
+fn follow_cursor(
+    window: &WebviewWindow,
+    g: &drag::Geometry,
+    anchor: [f64; 2],
+) -> Result<(), String> {
     let pointer = g.pointer.ok_or("无法确定指针位置")?;
     let point = PhysicalPosition::<i32>::new(
         (g.origin[0] + (pointer[0] - anchor[0]) * g.scale).round() as i32,
@@ -60,10 +83,7 @@ pub(crate) fn track_grip(
     } else {
         window.set_position(point)
     };
-    moved.map_err(|_| "无法跟随拖动".to_owned())?;
-    motion::release::confirmed(&window, revision)
-        .then_some(())
-        .ok_or_else(|| "拖动已结束".to_owned())
+    moved.map_err(|_| "无法跟随拖动".to_owned())
 }
 
 #[derive(serde::Serialize)]
