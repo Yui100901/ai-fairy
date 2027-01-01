@@ -21,6 +21,8 @@ pub(super) fn request(window: &WebviewWindow) -> Result<(), String> {
 pub(crate) mod trace;
 
 type Rows = Vec<Vec<u16>>;
+const MAX_ENDPOINTS: usize = 1_048_576;
+const MAX_PHYSICAL_WORDS: usize = 65_000;
 
 #[derive(Default, Clone)]
 struct Mask {
@@ -31,6 +33,8 @@ struct Mask {
     published: bool,
     #[cfg(target_os = "linux")]
     physical: bool,
+    #[cfg(target_os = "linux")]
+    row_counts: Option<Arc<Vec<u16>>>,
     interacting: bool,
     #[cfg(any(not(target_os = "linux"), test))]
     through: bool,
@@ -74,7 +78,7 @@ impl Masks {
 fn valid(rows: &Rows) -> bool {
     // Bound the number of GTK rectangles independently of desktop size.
     rows.len() <= usize::from(MAX_SPAN) + 1
-        && rows.iter().map(Vec::len).sum::<usize>() <= 1_048_576
+        && rows.iter().map(Vec::len).sum::<usize>() <= MAX_ENDPOINTS
         && rows.iter().all(|row| {
             row.len() <= usize::from(MAX_SPAN) + 2
                 && row.len().is_multiple_of(2)
@@ -95,23 +99,52 @@ impl Mask {
         #[cfg(target_os = "linux")]
         {
             self.published = true;
+            self.row_counts = None;
         }
     }
 }
 
-fn valid_scale(rows: &Rows, scale: Option<u8>, supports_pixels: bool) -> bool {
-    match scale {
-        None => true,
-        // Bound IPC even if the X11 server can accept much larger requests.
-        Some(2) if supports_pixels => rows.iter().map(Vec::len).sum::<usize>() <= 65_000,
-        _ => false,
+// The encoded table is bounded before native delivery. Check expanded bounds
+// separately, without allocating repeated rows or multiplying unchecked counts.
+fn valid_scale(
+    rows: &Rows,
+    scale: Option<u8>,
+    supports_pixels: bool,
+    counts: Option<&[u16]>,
+) -> bool {
+    if scale.is_none() {
+        return counts.is_none();
     }
+    if scale != Some(2) || !supports_pixels {
+        return false;
+    }
+    let endpoints: usize = rows.iter().map(Vec::len).sum();
+    let Some(counts) = counts else {
+        return endpoints <= MAX_PHYSICAL_WORDS;
+    };
+    if counts.len() != rows.len() || endpoints + counts.len() > MAX_PHYSICAL_WORDS {
+        return false;
+    }
+    let (mut height, mut expanded) = (0usize, 0usize);
+    for (row, &count) in rows.iter().zip(counts) {
+        height += usize::from(count);
+        if count == 0 || height > usize::from(MAX_SPAN) || row.last().is_some_and(|&x| x > MAX_SPAN)
+        {
+            return false;
+        }
+        expanded += row.len() * usize::from(count);
+        if expanded > MAX_ENDPOINTS {
+            return false;
+        }
+    }
+    height.is_multiple_of(2) && expanded > MAX_PHYSICAL_WORDS
 }
 
 pub(super) fn set_rows(
     window: &WebviewWindow,
     rows: Rows,
     scale: Option<u8>,
+    row_counts: Option<Vec<u16>>,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let supports_pixels = scale.is_some()
@@ -124,7 +157,9 @@ pub(super) fn set_rows(
     let supports_pixels = false;
     let valid = valid(&rows);
     // An unsupported density must not replace a valid shape with plain input.
-    if scale.is_some() && (!valid || !valid_scale(&rows, scale, supports_pixels)) {
+    if (scale.is_some() || row_counts.is_some())
+        && (!valid || !valid_scale(&rows, scale, supports_pixels, row_counts.as_deref()))
+    {
         return Err("精灵热区比例或范围不受支持".into());
     }
     // [] restores normal input for errors or explicit controls. A valid row
@@ -136,6 +171,7 @@ pub(super) fn set_rows(
         #[cfg(target_os = "linux")]
         {
             m.physical = scale.is_some();
+            m.row_counts = row_counts.map(Arc::new);
         }
     });
     apply(window)?;
@@ -372,16 +408,57 @@ mod tests {
     fn physical_rows_require_server_support_and_a_bounded_payload() {
         let mut rows = vec![(0..130).collect::<Vec<u16>>(); 500];
         assert!(valid(&rows));
-        assert!(valid_scale(&rows, None, false));
-        assert!(!valid_scale(&rows, Some(2), false));
-        assert!(valid_scale(&rows, Some(2), true));
+        assert!(valid_scale(&rows, None, false, None));
+        assert!(!valid_scale(&rows, Some(2), false, None));
+        assert!(valid_scale(&rows, Some(2), true, None));
         for scale in [0, 1, 3, u8::MAX] {
-            assert!(!valid_scale(&rows, Some(scale), true));
+            assert!(!valid_scale(&rows, Some(scale), true, None));
         }
         rows.push(vec![0, 1]);
         assert!(valid(&rows));
-        assert!(valid_scale(&rows, None, true));
-        assert!(!valid_scale(&rows, Some(2), true));
+        assert!(valid_scale(&rows, None, true, None));
+        assert!(!valid_scale(&rows, Some(2), true, None));
+    }
+
+    #[test]
+    fn repeated_rows_require_a_supported_dense_physical_frame() {
+        let rows = vec![(0..256).collect::<Vec<u16>>(), vec![]];
+        let counts = Some([255, 1].as_slice());
+        assert!(valid_scale(&rows, Some(2), true, counts));
+        assert!(!valid_scale(&rows, None, true, counts));
+        assert!(!valid_scale(&rows, Some(1), true, counts));
+        assert!(!valid_scale(&rows, Some(2), false, counts));
+        for bad in [
+            &[][..],
+            &[256],
+            &[255, 1, 2],
+            &[256, 0],
+            &[255, 2],
+            &[253, 3],
+            &[256, u16::MAX],
+        ] {
+            assert!(!valid_scale(&rows, Some(2), true, Some(bad)));
+        }
+        assert!(!valid_scale(&vec![], Some(2), true, Some(&[])));
+        let too_far = vec![vec![0, MAX_SPAN + 1], rows[0].clone()];
+        assert!(!valid_scale(&too_far, Some(2), true, Some(&[1, 255])));
+    }
+
+    #[test]
+    fn repeated_rows_bound_the_wire_and_the_expanded_projection_separately() {
+        let row = (0..16248).collect::<Vec<u16>>();
+        let mut rows: Rows = (0..4).flat_map(|_| [row.clone(), vec![]]).collect();
+        let counts = Some([1, 1, 1, 1, 1, 1, 2, 2].as_slice());
+        // 64,992 coordinates plus eight lengths fit exactly.
+        assert!(valid(&rows) && valid_scale(&rows, Some(2), true, counts));
+        rows[0].extend([16248, 16249]);
+        assert!(valid(&rows) && !valid_scale(&rows, Some(2), true, counts));
+
+        let limit = Some([MAX_SPAN].as_slice());
+        let mut rows = vec![(0..64).collect::<Vec<u16>>()];
+        assert!(valid_scale(&rows, Some(2), true, limit));
+        rows[0].extend([64, 65]);
+        assert!(!valid_scale(&rows, Some(2), true, limit));
     }
 
     #[test]

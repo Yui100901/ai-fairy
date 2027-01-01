@@ -3,6 +3,7 @@ import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
 import { canvasInverse, inside } from './gesture'
+import { maxPhysicalWords, packRows, sameRow, type RowRuns } from './maskRuns'
 import { frameAlpha, getFrame, hitThreshold, observeFrameGeometry, paintGeneration, releasePixels } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
@@ -87,7 +88,7 @@ export function maskRows(width: number, height: number, image: ImageData, canvas
 type Projection = { key: string; rows: Map<number, number[]>; deviceEndpoints: number }
 type Group = {
   width: number; height: number; scale: 1 | 2; layers: Map<HTMLCanvasElement, Projection>
-  rows: number[][]; logical?: number[][]
+  rows: number[][]; logical?: number[][]; runs?: RowRuns
 }
 const groups = new WeakMap<HTMLElement, Group>()
 const maxEndpoints = 1_048_576
@@ -179,35 +180,38 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
     }
     rows[y] = row
   }
-  let logical = old?.logical
+  let logical = old?.logical, runs = old?.runs
   if (dirty.size) {
     let endpoints = 0
     for (const row of rows) {
       endpoints += row.length
       if (endpoints > maxEndpoints) throw Error('透明命中行超出宿主上限')
     }
-    logical = scale === 2 && endpoints > 65_000 ? logicalCentres(rows) : undefined
+    const dense = scale === 2 && endpoints > maxPhysicalWords
+    runs = dense ? packRows(rows) : undefined
+    logical = dense && !runs ? logicalCentres(rows) : undefined
   }
-  groups.set(element, { width, height, scale, layers, rows, logical })
+  groups.set(element, { width, height, scale, layers, rows, logical, runs })
   return logical ?? rows
 }
 
 // Keep one native write in flight per window. A slow update from a previous
 // layout must not finish after the current mask. Discard intermediate frames.
-interface Write { rows: number[][]; scale?: 2; failed: () => void }
+interface Write { rows: number[][]; scale?: 2; rowCounts?: number[]; failed: () => void }
 const writes = new WeakMap<NonNullable<Desktop['setMask']>, Write>()
 const mountedSurfaces = new WeakMap<NonNullable<Desktop['setMask']>, HTMLElement>()
 
-export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2) {
+export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2, rowCounts?: number[]) {
   const write = host.setMask
   if (!write) return
   const pending = writes.has(write)
-  let next: Write | undefined = { rows, failed, scale }
+  let next: Write | undefined = { rows, failed, scale, rowCounts }
   writes.set(write, next)
   if (pending) return
   while (next) {
     try {
-      if (next.scale) await write(next.rows, next.scale)
+      if (next.rowCounts) await write(next.rows, next.scale, next.rowCounts)
+      else if (next.scale) await write(next.rows, next.scale)
       else await write(next.rows)
     }
     catch { if (writes.get(write) === next) next.failed() }
@@ -217,10 +221,7 @@ export async function publishMask(host: Desktop, rows: number[][], failed: () =>
 }
 
 function sameMask(a: number[][], b: number[][]) {
-  return a === b || a.length === b.length && a.every((row, y) => {
-    const other = b[y]!
-    return row === other || row.length === other.length && row.every((x, i) => x === other[i])
-  })
+  return a === b || a.length === b.length && a.every((row, y) => sameRow(row, b[y]!))
 }
 
 // Display-only overlays need CSS bounds. Reserve every covered cell for
@@ -330,17 +331,18 @@ export function useHitMap(
     // An animation may change colours or move a sprite within its sheet
     // while leaving the projected desktop silhouette exactly the same.
     let previous: { rows: number[][]; scale?: 2 } | undefined
-    const send = (rows: number[][], scale?: 2) => {
+    const send = (rows: number[][], scale?: 2, runs?: RowRuns) => {
       if (!live || (previous && previous.scale === scale && sameMask(previous.rows, rows))) return
       previous = { rows, scale }
       if (element) {
         silhouettes.set(element, previous)
         element.dispatchEvent(new Event(silhouetteChange))
       }
-      void publishMask(host, rows, () => {
+      // Only the native payload is packed. Layout and equality use the full rows.
+      void publishMask(host, runs?.rows ?? rows, () => {
         if (previous?.rows === rows) previous = undefined
         if (live) reportFailure()
-      }, scale)
+      }, scale, runs?.rowCounts)
     }
     const sample = () => {
       if (!live || frame || document.hidden) return
@@ -354,7 +356,8 @@ export function useHitMap(
           const physical = maxScale === 2 && window.devicePixelRatio === 2 &&
             node.clientWidth <= 8192 && node.clientHeight <= 8192
           const rows = readMask(node, undefined, physical ? 2 : 1)
-          send(rows, physical && rows.length === node.clientHeight * 2 ? 2 : undefined)
+          if (physical && rows.length === node.clientHeight * 2) send(rows, 2, groups.get(node)?.runs)
+          else send(rows)
         } catch {
           retire(root.current)
           // Never keep a stale cut-out if the current frame can't be read.

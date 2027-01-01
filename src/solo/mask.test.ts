@@ -29,3 +29,19 @@ it('keeps the current silhouette when a delayed write outlives a solo service re
   ])
   expect(failed).not.toHaveBeenCalled()
 })
+
+it('sends repeated 2x rows through the existing solo command and clears counts on a plain update', async () => {
+  const solo = soloHost(defaults().pets[0]!)
+  const rows = [Array.from({ length: 256 }, (_, i) => i)]
+  const failed = vi.fn()
+  let finish!: () => void
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise<void>(done => { finish = done }))
+  const pending = publishMask(solo, rows, failed, 2, [256])
+  expect(invoke).toHaveBeenLastCalledWith('solo_hit_map', { rows, scale: 2, rowCounts: [256] })
+  await publishMask(solo, [[], ...rows], failed, 2, [1, 255])
+  await publishMask(solo, [[]], failed)
+  finish()
+  await pending
+  expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['solo_hit_map', { rows: [[]] }])
+  expect(failed).not.toHaveBeenCalled()
+})
