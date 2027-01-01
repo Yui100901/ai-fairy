@@ -3,6 +3,7 @@ import { Fairy } from '../appearance/Fairy'
 import { drawFairy } from '../appearance/drawFairy'
 import type { Work } from '../studio/model'
 import { ActionPicker } from './ActionPicker'
+import { PublishedLines } from './PublishedLines'
 import { ModelConsent, modelReady, type ModelTerms } from './ModelConsent'
 import type { IconChoice, Phase, Preview, Saved, Selection, SoloApi, Template } from './export'
 import { destination, signatureLabel } from './platform'
@@ -80,11 +81,11 @@ function Inspect({ preview, template }: { preview: Preview; template: Template }
   const { pet, files, credits } = manifest
   const media = files.filter(f => f.kind !== 'json' && f.key !== manifest.icon)
   const actions = (modules['appearance.json'] as { actions?: Record<string, string[]> } | undefined)?.actions
-  const lines = (modules['lines.json'] as { lines?: { audio?: string }[] } | undefined)?.lines ?? []
   return <section className="solo-review" aria-label="成品清单">
     <header><strong>{preview.fileName}</strong><span>约 {bytes(template.bytes + report.payloadBytes)}</span></header>
     <p>{{ full: '完整独立版', ai: 'AI 桌宠', offline: '纯桌宠' }[manifest.preset]} · {pet.name} · v{manifest.edition} · {pet.model ? '含三维模型' : pet.pack ? '二维形象' : '内置形象'} · {media.length} 个媒体文件</p>
-    <p>{lines.length} 句台词 · {lines.filter(line => line.audio).length} 句带原音 · {pet.persona ? '附公开人设' : '无人设'} · {pet.behavior ? '附行为规则' : '默认行为'}</p>
+    <PublishedLines modules={modules} />
+    <p>{pet.persona ? '附公开人设' : '无人设'} · {pet.behavior ? '附行为规则' : '默认行为'}</p>
     <p>动作 · {actions ? Object.keys(actions).join('、') || '模型动画' : '内置动作'}<br />
       快捷入口 · {pet.shortcuts.join('、') || '无'}</p>
     <p>署名与许可 · {credits.join(' / ') || '无附加署名声明'}</p>
@@ -247,12 +248,14 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
           </fieldset>
           <div className="solo-choices">{(Object.keys(options) as (keyof typeof options)[]).map(key =>
             <label key={key}><input type="checkbox" checked={input[key]} onChange={e => patch({ [key]: e.target.checked })} />{options[key]}</label>)}</div>
+          <small>取消「台词」会移除台词库、关联语音、部位短句、台词引用和组合动作对白。独立动作音效由「原音」控制。</small>
           {api.actions && <ActionPicker read={api.actions} saved={item.shortcuts ?? []} input={input} patch={patch} />}
           {preview && template && <Inspect preview={preview} template={template} />}
         </>}
         {step === 3 && preview && <>
           <h3>保存 {preview.fileName}</h3>
           <p>接收方看到的昵称为「{preview.manifest.pet.name}」。现有精灵和会话继续运行。</p>
+          <PublishedLines modules={preview.modules} />
           <p>选择输出目录，已有同名文件会保留。可另选目录或返回修改程序名。</p>
           <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />
             我已核对公开内容、分发许可、签名提示和功能降级。</label>

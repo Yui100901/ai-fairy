@@ -154,6 +154,13 @@ fn charge(total: &mut u64, size: u64) -> Result<(), String> {
 }
 
 impl Book {
+    pub(in crate::packs) fn line_text(&self, id: &str) -> Option<&str> {
+        self.lines
+            .iter()
+            .find(|line| line.id == id)
+            .map(|line| line.text.as_str())
+    }
+
     pub(in crate::packs) fn has_line(&self, scene: &str, id: &str) -> bool {
         self.lines
             .iter()

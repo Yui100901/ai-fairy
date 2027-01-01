@@ -69,11 +69,14 @@ impl Packs {
         if look.library.is_some() && look.library != look.pack_id && selected.is_none() {
             return Err("所选台词库不存在".into());
         }
+        if !options.lines {
+            excluded.push("已排除台词库、关联语音、部位短句、台词引用和组合动作对白。".into());
+        }
         if !options.audio {
             if let Some((_, book)) = &mut selected {
                 book.remove_audio()
             }
-            excluded.push("已排除原音，保留文本和语音策略".into());
+            excluded.push("已排除台词原音和独立动作音效。".into());
         }
         let from_pack = info.as_ref().and_then(|i| i.persona.clone());
         let persona = if options.persona {
@@ -84,7 +87,7 @@ impl Packs {
         if let Some(persona) = &persona {
             persona.validate()?
         }
-        let behavior = if options.behavior {
+        let mut behavior = if options.behavior {
             merge_rules(
                 info.as_ref().and_then(|i| i.behavior.clone()),
                 look.behavior.clone(),
@@ -92,6 +95,19 @@ impl Packs {
         } else {
             None
         };
+        if !options.lines {
+            // Filter after merging so a removed override cannot re-expose an
+            // inherited line. Keep explicit disables, actions and timing.
+            if let Some(b) = &mut behavior {
+                b.events.retain(|_, rule| {
+                    rule.line_ids = None;
+                    *rule != Default::default()
+                });
+                if *b == Behavior::default() {
+                    behavior = None;
+                }
+            }
+        }
         if let Some(b) = &behavior {
             b.check_lines(selected.as_ref().map(|(_, book)| book))?
         }
@@ -174,7 +190,31 @@ impl Packs {
                 if model.is_none() {
                     map.spatial.clear();
                 }
-                map.rules.retain(|rule| rule.available(i));
+                // Resolve each response independently against the frozen
+                // appearance and the actual outgoing library.
+                map.rules.retain_mut(|rule| {
+                    if !rule.available(i) {
+                        excluded.push(format!("部位规则 {} 已移除单宠不可用的动作。", rule.id));
+                        rule.action = None;
+                    }
+                    if !options.lines {
+                        rule.line = None;
+                        rule.line_id = None;
+                    } else if let Some(id) = rule.line_id.as_deref() {
+                        if selected
+                            .as_ref()
+                            .and_then(|(_, book)| book.line_text(id))
+                            .is_none()
+                        {
+                            excluded.push(format!(
+                                "部位规则 {} 已移除台词库中不存在的引用 {id}。",
+                                rule.id
+                            ));
+                            rule.line_id = None;
+                        }
+                    }
+                    rule.disabled == Some(true) || rule.has_response()
+                });
                 i.interactions = Some(map);
             }
             if let Some(rig) = &mut i.layers {

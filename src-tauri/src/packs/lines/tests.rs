@@ -304,4 +304,49 @@ impl Packs {
         .unwrap();
         install(self, dir)
     }
+
+    pub(crate) fn solo_parts_fixture(&self, with_book: bool) -> String {
+        let source = fixture();
+        let dir = source.path();
+        let mut manifest = json!({
+            "format":"ai-fairy","schemaVersion":3,"name":"朋友","appearance":"appearance.json",
+            "actionBindings":"bindings.json"
+        });
+        if with_book {
+            manifest["lines"] = json!(SIDECAR);
+            manifest["behavior"] = json!("behavior.json");
+            fs::write(
+                dir.join("behavior.json"),
+                json!({"events":{
+                    "summon":{"lineIds":["hello"]},
+                    "head":{"lineIds":["pet"],"action":"happy","cooldown":0},
+                    "idle":{"enabled":false}
+                }})
+                .to_string(),
+            )
+            .unwrap();
+        }
+        fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        fs::write(
+            dir.join("bindings.json"),
+            json!({"local:ear":[{"asset":"a"}]}).to_string(),
+        )
+        .unwrap();
+        fs::write(dir.join("appearance.json"), json!({
+            "assets":{"a":{"type":"image","src":"image.png","audio":"action.webm"}},
+            "actions":{"idle":["a"]},
+            "hotspots":[{"id":"ear","action":"core:idle","base":"head","shape":"ellipse",
+                "x":0.5,"y":0.1,"width":0.2,"height":0.2,"priority":1,"accepts":["touch"]}],
+            "interactions":{"zones":{"ear":"ear-left"},"rules":[
+                {"id":"inline","partId":"ear-left","gesture":"tap","line":"耳尖收到一封信。"},
+                {"id":"ref","partId":"ear-left","gesture":"hold","lineId":"pet"},
+                {"id":"mix","partId":"body","gesture":"tap","line":"靠近点。","action":"core:happy","emotion":"joy"},
+                {"id":"missing-action","partId":"head","gesture":"stroke","action":"local:ear","line":"摸摸。"},
+                {"id":"missing-line","partId":"head","gesture":"tap","lineId":"lost","emotion":"curiosity"},
+                {"id":"keep-action","partId":"head","gesture":"double","lineId":"pet","action":"core:idle"},
+                {"id":"stop","partId":"body","gesture":"hold","disabled":true}
+            ]}
+        }).to_string()).unwrap();
+        install(self, dir)
+    }
 }
