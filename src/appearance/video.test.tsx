@@ -461,11 +461,14 @@ async function callbackPlayer(id: string) {
   const cancel = vi.fn()
   let decoded = 1
   let dropped = 0
+  let corrupted = 0
   let paused = false
   Object.defineProperties(video, {
     requestVideoFrameCallback: { value: (callback: () => void) => callbacks.push(callback) },
     cancelVideoFrameCallback: { value: cancel },
-    getVideoPlaybackQuality: { value: () => ({ totalVideoFrames: decoded, droppedVideoFrames: dropped }) },
+    getVideoPlaybackQuality: { value: () => ({
+      totalVideoFrames: decoded, droppedVideoFrames: dropped, corruptedVideoFrames: corrupted,
+    }) },
     paused: { get: () => paused },
   })
   f.load()
@@ -474,7 +477,11 @@ async function callbackPlayer(id: string) {
   expect(callbacks).toHaveLength(1)
   return {
     ...f, callbacks, cancel, video,
-    frame(count: number, missing = dropped) { decoded = count; dropped = missing },
+    frame(count: number, missing = dropped, broken = 0) {
+      decoded = count
+      dropped = missing
+      corrupted = broken
+    },
     progress(count: number, missing = 0) {
       decoded = count
       dropped = missing
@@ -813,7 +820,7 @@ async function gtkTail(id: string) {
   gtkEngine()
   const f = await callbackPlayer(id)
   Object.defineProperties(f.video, {
-    duration: { value: 2 },
+    duration: { value: 2, configurable: true },
     networkState: { value: HTMLMediaElement.NETWORK_IDLE, configurable: true },
     readyState: { value: HTMLMediaElement.HAVE_ENOUGH_DATA, configurable: true },
   })
@@ -1091,3 +1098,98 @@ it('retains immediate fallback on a blank GTK first frame', async () => {
   expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('首帧没有可见内容'))
   expect(f.urls.size).toBe(0)
 })
+
+it('recovers an all-zero GTK read on a fully buffered local video still reporting loading', async () => {
+  const f = await gtkLocalLoop('gtk-buffered-read')
+  const reads = f.sample.mock.calls.length
+  const paints = f.draw.mock.calls.length
+  f.video.currentTime = .753190319
+  f.frame(10, 1)
+  f.sample.mockReturnValueOnce(emptyRead)
+  await advance(200)
+  expect(f.sample).toHaveBeenCalledTimes(reads + 2)
+  expect(f.draw).toHaveBeenCalledTimes(paints + 1)
+  expect(f.draw.mock.calls.at(-1)![0]).not.toBe(f.poster)
+  expect(f.requests).toEqual([false])
+  expect(f.video.currentTime).toBe(.753190319)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['partial', 'split', 'offset', 'unknown', 'damaged', 'current', 'enough', 'error', 'faint', 'opaque'])(
+  'does not retry an ineligible loading GTK sample (%s)', async kind => {
+    const f = await gtkLocalLoop('gtk-buffer-ineligible-' + kind)
+    const reads = f.sample.mock.calls.length
+    f.frame(23, 0, kind === 'damaged' ? 1 : 0)
+    if (kind === 'unknown') Object.defineProperty(f.video, 'duration', { value: NaN })
+    if (kind === 'current') Object.defineProperty(f.video, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA })
+    if (kind === 'enough') Object.defineProperty(f.video, 'readyState', { value: HTMLMediaElement.HAVE_ENOUGH_DATA })
+    if (kind === 'error') Object.defineProperty(f.video, 'error', { value: { code: 3 } })
+    Object.defineProperty(f.video, 'buffered', { value: {
+      length: kind === 'split' ? 2 : 1,
+      start: () => kind === 'offset' ? .001 : 0,
+      end: () => kind === 'partial' ? 1.99 : 2,
+    } })
+    const alpha = kind === 'opaque' ? 255 : kind === 'faint' ? 1 : 0
+    f.sample.mockReturnValueOnce({ data: Uint8ClampedArray.of(0, 0, 0, alpha) })
+    await advance(200)
+    expect(f.sample).toHaveBeenCalledTimes(reads + 1)
+    expect(f.draw.mock.calls.at(-1)![0]).toBe(f.poster)
+    expect(f.urls.size).toBe(0)
+  },
+)
+
+it.each(['idle', 'range', 'duration', 'corrupt', 'dropped', 'position', 'paused', 'rate', 'empty', 'opaque'])(
+  'refuses an invalid second read while GTK reports loading (%s)', async kind => {
+    const f = await gtkLocalLoop('gtk-buffer-changed-' + kind)
+    const reads = f.sample.mock.calls.length
+    const paints = f.draw.mock.calls.length
+    f.frame(23)
+    f.sample.mockReturnValueOnce(emptyRead).mockImplementationOnce(() => {
+      if (kind === 'idle') Object.defineProperties(f.video, {
+        readyState: { value: HTMLMediaElement.HAVE_ENOUGH_DATA },
+        networkState: { value: HTMLMediaElement.NETWORK_IDLE },
+      })
+      if (kind === 'range') Object.defineProperty(f.video, 'buffered', {
+        value: { length: 1, start: () => 0, end: () => 2.1 },
+      })
+      if (kind === 'duration') Object.defineProperty(f.video, 'duration', { value: 1.9 })
+      if (kind === 'corrupt') f.frame(23, 0, 1)
+      if (kind === 'dropped') f.frame(24, 1)
+      if (kind === 'position') f.video.currentTime += .001
+      if (kind === 'paused') f.pausePlayback(true)
+      if (kind === 'rate') f.video.playbackRate = 2
+      if (kind === 'empty') return emptyRead
+      if (kind === 'opaque') return { data: Uint8ClampedArray.of(0, 0, 0, 255) }
+      return validRead
+    })
+    await advance(200)
+    expect(f.sample).toHaveBeenCalledTimes(reads + 2)
+    expect(f.draw).toHaveBeenCalledTimes(paints + 1)
+    expect(f.draw.mock.calls.at(-1)![0]).toBe(f.poster)
+    expect(f.urls.size).toBe(0)
+  },
+)
+
+it.each(['seeking', 'clock', 'state', 'counter', 'range', 'unavailable'])(
+  'validates the loading GTK sample before a second read (%s)', async kind => {
+    const f = await gtkLocalLoop('gtk-loading-' + kind)
+    const reads = f.sample.mock.calls.length
+    f.frame(23)
+    f.sample.mockImplementationOnce(() => {
+      if (kind === 'seeking') Object.defineProperty(f.video, 'seeking', { value: true })
+      if (kind === 'clock') f.video.currentTime += .001
+      if (kind === 'state') Object.defineProperty(f.video, 'networkState', { value: HTMLMediaElement.NETWORK_IDLE })
+      if (kind === 'counter') f.frame(24)
+      if (kind === 'range') Object.defineProperty(f.video, 'buffered', {
+        value: { length: 1, start: () => 0, end: () => 2.2 },
+      })
+      if (kind === 'unavailable') Object.defineProperty(f.video, 'buffered', { get: () => { throw Error() } })
+      return emptyRead
+    })
+    await advance(200)
+    expect(f.sample).toHaveBeenCalledTimes(reads + 1)
+    expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频播放中出现不可见帧'))
+    expect(f.urls.size).toBe(0)
+  },
+)
