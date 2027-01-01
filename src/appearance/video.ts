@@ -129,11 +129,15 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   let disposed = false
   let shown = false
   let updated = -Infinity
+  let tailPosition = -1
+  let tailSince = 0
+  let recoveringTail = false
 
   function cancelPending() {
     window.clearTimeout(timer)
     timer = undefined
     checkpoint = undefined
+    tailPosition = -1
     const pending = videoCallback
     videoCallback = undefined
     if (pending !== undefined) video.cancelVideoFrameCallback?.(pending)
@@ -183,6 +187,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       if (disposed) return false
       if (!shown) remember(key)
       shown = true
+      if (recoveringTail && video.currentTime < video.duration / 2) recoveringTail = false
       updated = performance.now()
       return true
     } catch {
@@ -191,9 +196,32 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     }
   }
 
+  // WebKitGTK can stop at the last frame without an ended event. Only the
+  // existing fallback clock may recover this, once per proven restart.
+  function stalledTail() {
+    if (!wholeLoop || !missedCallbacks || recoveringTail) return false
+    const position = video.currentTime
+    const remaining = video.duration - position
+    if (!(position > 0 && remaining >= 0 && remaining <= .25) || video.paused ||
+        video.seeking || document.hidden || video.readyState !== video.HAVE_ENOUGH_DATA ||
+        video.networkState !== video.NETWORK_IDLE) {
+      tailPosition = -1
+      return false
+    }
+    if (position !== tailPosition) {
+      tailPosition = position
+      tailSince = performance.now()
+      return false
+    }
+    if (performance.now() - Math.max(tailSince, updated) < 1000 ||
+        sampledFrame === undefined || sampledFrame !== deliveredFrames()) return false
+    recoveringTail = true
+    return true
+  }
+
   function boundary() {
     if (disposed || nativeLoop) return false
-    if (!video.ended && video.currentTime * 1000 < endMs) return false
+    if (!video.ended && video.currentTime * 1000 < endMs && !stalledTail()) return false
     if (cut && cut.mode !== 'loop') {
       // Keep the last alpha-validated canvas. Never draw the next cut.
       stop()
