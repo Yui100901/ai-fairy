@@ -605,14 +605,14 @@ function gtkEngine() {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) ' + webKit)
 }
 
-function gtkCut(id: string, offset: number, end = 1500) {
+function gtkCut(id: string, offset: number, end = 1500, mode = 'loop') {
   gtkEngine()
   const f = fixture(id, false, false, false)
   const original = invoke.getMockImplementation()!
   const urls = vi.spyOn(URL, 'createObjectURL')
   invoke.mockImplementation(async (name, args) => {
     const result = await original(name, args)
-    if (name === 'resolve_pack_action') result.candidates[0].cut = { inMs: 500, outMs: end, mode: 'loop', markers: [] }
+    if (name === 'resolve_pack_action') result.candidates[0].cut = { inMs: 500, outMs: end, mode, markers: [] }
     if (name === 'read_pack_media' && args.cutStartMs === 500) {
       return Uint8Array.of(1, 2, 3, 4, 65, 70, 86, 84, 1, 0, offset & 255, offset >> 8).buffer
     }
@@ -786,6 +786,74 @@ async function gtkLocalLoop(id: string) {
   await advance(80)
   return { ...f, stall() { f.video.dispatchEvent(new Event('stalled')) } }
 }
+
+async function gtkBufferedCut(id: string, mode = 'loop') {
+  const f = gtkCut('buffered-cut-' + id, 667, 1500, mode)
+  await advance()
+  const video = f.videos.at(-1)!
+  let frames = 1
+  Object.defineProperties(video, {
+    duration: { value: 2 },
+    requestVideoFrameCallback: { value: () => 4 },
+    getVideoPlaybackQuality: { value: () => ({ totalVideoFrames: frames, droppedVideoFrames: 0 }) },
+    buffered: { value: { length: 1, start: () => 0, end: () => 2 }, configurable: true },
+    networkState: { value: video.NETWORK_LOADING },
+    readyState: { value: video.HAVE_FUTURE_DATA },
+  })
+  f.load()
+  video.dispatchEvent(new Event('seeked'))
+  await advance(100)
+  function progress(position: number, delivered: number) {
+    video.currentTime = position
+    frames = delivered
+    video.dispatchEvent(new Event('timeupdate'))
+  }
+  progress(.75, 4)
+  progress(1, 7)
+  return { ...f, video, progress, stall() { video.dispatchEvent(new Event('stalled')) } }
+}
+
+it.each(['within', 'rewind'])('requires a verified frame after stalled across a GTK cut (%s)', async where => {
+  const f = await gtkBufferedCut(where)
+  const samples = f.sample.mock.calls.length
+  f.stall()
+  expect(f.video.hasAttribute('src')).toBe(true)
+  if (where === 'rewind') {
+    f.progress(1.5, 7)
+    await advance(100)
+    expect(f.sample.mock.calls.length).toBe(samples)
+    expect(f.video.currentTime).toBeCloseTo(.500667, 8)
+    f.video.dispatchEvent(new Event('seeked'))
+  }
+  f.progress(where === 'within' ? 1.25 : .75, 10)
+  await advance(1100)
+  expect(f.sample.mock.calls.length).toBeGreaterThan(samples)
+  expect(f.requests).toEqual([false])
+  expect(f.video.hasAttribute('src')).toBe(true)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['once', 'hold', 'partial', 'seeking', 'frozen', 'hidden'])('preserves GTK cut fallback and cleanup (%s)', async kind => {
+  const f = await gtkBufferedCut(kind, kind === 'once' || kind === 'hold' ? kind : 'loop')
+  if (kind === 'partial') Object.defineProperty(f.video, 'buffered', {
+    value: { length: 1, start: () => .5, end: () => 1.5 },
+  })
+  if (kind === 'seeking') Object.defineProperty(f.video, 'seeking', { value: true })
+  f.stall()
+  if (kind === 'hidden') f.hide(true)
+  if (kind === 'frozen') {
+    await advance(800)
+    expect(f.video.hasAttribute('src')).toBe(true)
+    f.stall()
+    await advance(201)
+  }
+  await advance()
+  expect(f.urls.size).toBe(0)
+  if (kind !== 'hidden') expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('视频播放中断'))
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
 
 it('keeps a buffered GTK loop through a spurious stall only after another verified frame', async () => {
   const f = await gtkLocalLoop('gtk-local')
