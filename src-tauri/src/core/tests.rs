@@ -890,3 +890,158 @@ fn toggling_the_dsh_provider_keeps_an_independent_instance_and_its_copies() {
 }
 
 mod model_view;
+
+#[test]
+fn part_design_cleanup_is_an_exclusive_main_window_request() {
+    let key = "pack-123456789012345678901234";
+    let parse = serde_json::from_value::<ProfileUpdate>;
+    assert!(main_only("pet-codex").is_err());
+    assert!(matches!(parse(json!({"forgetPartDesign":key})),
+        Ok(ProfileUpdate::ForgetDesign { pack_id }) if pack_id == key));
+    assert!(parse(json!({"forgetPartDesign":key,"partDesign":null})).is_err());
+    assert!(parse(json!({"forgetPartDesign":key,"packId":null})).is_err());
+    assert!(parse(json!({"forgetPartDesign":null})).is_err());
+    assert!(matches!(parse(json!({"partDesign":null})),
+        Ok(ProfileUpdate::Edit(patch)) if patch.part_design == Some(None)));
+}
+
+#[test]
+fn part_design_cleanup_releases_exactly_one_missing_installation_and_survives_reopen() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let packs = crate::packs::Packs::new(dir.path().into());
+    let old = packs.fixture_id();
+    let kept = packs.fixture_id();
+    let owner = PetId::Codex;
+    let twin = PetId::Antigravity;
+    let design = |key: &str| -> PartDesign {
+        serde_json::from_value(json!({"packId":key,"hotspots":[{
+            "id":"ear","action":"core:idle","shape":"ellipse","priority":1,
+            "base":"head","x":0.2,"y":0.2,"width":0.2,"height":0.2,"accepts":["touch"]
+        }],"interactions":{}}))
+        .unwrap()
+    };
+    packs.check_design(&design(&old)).unwrap();
+    for id in [owner, twin] {
+        profiles
+            .store()
+            .unwrap()
+            .edit(id, Some(0), |pet| {
+                pet.name = "同名".into();
+                pet.pack_id = Some(kept.clone());
+                for key in [&old, &kept] {
+                    pet.part_designs.insert(key.clone(), design(key));
+                }
+                if id == owner {
+                    for i in 0..14 {
+                        let key = format!("pack-{i:024}");
+                        pet.part_designs.insert(key.clone(), design(&key));
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let work = json!({"id":"saved","name":"同名","appearance":"codex","packId":kept,
+        "scale":1.0,"shortcuts":[],"dialogue":{"voice":"line","idleSeconds":30},
+        "partDesign":design(&kept)});
+    let edit = serde_json::from_value(json!({"type":"save","work":work})).unwrap();
+    profiles.edit_studio(&packs, 0, edit).unwrap();
+    let forget = |rev, key: &str| profiles.forget_part_design(&packs, owner, rev, key);
+    assert!(forget(1, &old).is_err());
+    packs.remove_fixture(&profiles, &old);
+    let new = packs.fixture_id(); // Same image and name, distinct installation.
+    assert_ne!(old, new);
+    let full = change(
+        &mut profiles.store().unwrap(),
+        owner,
+        1,
+        json!({"packId":new}),
+    )
+    .unwrap();
+    assert_eq!(full.config.pet(owner).part_designs.len(), 16);
+    assert_eq!(full.config.pet(owner).part_designs[&old], design(&old));
+    let save = |rev| {
+        change(
+            &mut profiles.store().unwrap(),
+            owner,
+            rev,
+            json!({"partDesign":design(&new)}),
+        )
+    };
+    packs.check_design(&design(&new)).unwrap();
+    assert!(save(2).unwrap_err().contains("管理部位设计"));
+    assert!(forget(1, &old).is_err());
+    assert!(forget(2, &kept).is_err());
+    assert!(forget(2, "同名").is_err());
+    assert_eq!(profiles.store().unwrap().snapshot, full);
+
+    let stale = Profiles::open(dir.path().into());
+    let released = forget(2, &old).unwrap();
+    let mut expected = full.config.pet(owner).clone();
+    expected.part_designs.remove(&old);
+    expected.revision += 1;
+    assert_eq!(expected.part_designs.len(), 15);
+    assert_eq!(released.config.pet(owner), &expected);
+    assert!(forget(3, &old).is_err());
+    assert!(stale.forget_part_design(&packs, owner, 2, &old).is_err());
+    assert_eq!(Store::open(dir.path().into()).snapshot, released);
+    let saved = save(3).unwrap();
+    let reopened = Store::open(dir.path().into()).snapshot;
+    assert_eq!(saved, reopened);
+    assert_eq!(reopened.config.pet(owner).part_designs.len(), 16);
+    assert_eq!(reopened.config.pet(owner).part_designs[&new], design(&new));
+    assert!(!reopened.config.pet(owner).part_designs.contains_key(&old));
+    assert_eq!(reopened.config.pet(twin), full.config.pet(twin));
+    assert_eq!(reopened.config.studio, full.config.studio);
+}
+
+#[test]
+fn part_design_cleanup_rejects_unreadable_current_disabled_and_failed_writes() {
+    let dir = tempdir().unwrap();
+    let profiles = Profiles::open(dir.path().into());
+    let packs = crate::packs::Packs::new(dir.path().into());
+    let id = PetId::Codex;
+    let current = "pack-123456789012345678901234";
+    let old = "pack-123456789012345678901235";
+    let initial = profiles
+        .store()
+        .unwrap()
+        .edit(id, Some(0), |pet| {
+            pet.pack_id = Some(current.into());
+            for key in [current, old] {
+                let design =
+                    serde_json::from_value(json!({"packId":key,"interactions":{}})).unwrap();
+                pet.part_designs.insert(key.into(), design);
+            }
+            Ok(())
+        })
+        .unwrap();
+    let forget = |rev, key: &str| profiles.forget_part_design(&packs, id, rev, key);
+    assert!(forget(1, current).is_err());
+    let broken = dir.path().join("packs-v2").join(old);
+    fs::create_dir_all(&broken).unwrap();
+    assert!(!packs.contains(old));
+    assert!(forget(1, old).is_err());
+    fs::remove_dir(&broken).unwrap();
+    let backup = dir.path().join("profiles.backup.json");
+    fs::create_dir(&backup).unwrap();
+    assert!(forget(1, old).is_err());
+    fs::remove_dir(&backup).unwrap();
+    assert_eq!(profiles.store().unwrap().snapshot, initial);
+    assert_eq!(Store::open(dir.path().into()).snapshot, initial);
+    let mut store = profiles.store().unwrap();
+    store.snapshot.status = Status::Future;
+    drop(store);
+    assert!(forget(1, old).is_err());
+    let mut store = profiles.store().unwrap();
+    store.snapshot.status = Status::Ready;
+    store
+        .edit(id, Some(1), |pet| {
+            pet.enabled = false;
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    assert!(forget(2, old).is_err());
+}

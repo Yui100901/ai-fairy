@@ -8,7 +8,7 @@ import { ModelViewControls } from '../appearance/ModelViewControls'
 import { useModelRetry } from '../appearance/useModelRetry'
 import { TossPreview } from '../play/TossPreview'
 import { Fairy } from '../appearance/Fairy'
-import type { PartDesign } from '../appearance/partBindings'
+import type { PartChange } from './PartWorkbench'
 import { ExportProgram } from '../solo/ExportDialog'
 import { defaultShortcuts } from '../pet/Play'
 import { Shortcuts } from '../pet/Shortcuts'
@@ -360,8 +360,9 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
     }
   }
 
-  async function saveParts(design: PartDesign | null) {
-    if (!selectedPet?.packId || !saveProfile || (design && selectedPet.packId !== design.packId)) {
+  async function saveParts(change: PartChange) {
+    if (!selectedPet || !saveProfile || ('partDesign' in change &&
+      (!selectedPet.packId || (change.partDesign && selectedPet.packId !== change.partDesign.packId)))) {
       throw Error('当前精灵或形象已变化，请重新选择。')
     }
     if (lock.current) throw Error('正在保存，请稍后重试。')
@@ -369,9 +370,11 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
     setBusy(true)
     setStatus(undefined)
     try {
-      await saveProfile(selectedPet, { partDesign: design })
-      setPartDirty(false)
-      setStatus({ text: design ? '已保存本只精灵的部位互动。' : '已恢复形象自带的部位互动。' })
+      await saveProfile(selectedPet, change)
+      if ('partDesign' in change) {
+        setPartDirty(false)
+        setStatus({ text: change.partDesign ? '已保存本只精灵的部位互动。' : '已恢复形象自带的部位互动。' })
+      }
     } finally {
       lock.current = false
       setBusy(false)

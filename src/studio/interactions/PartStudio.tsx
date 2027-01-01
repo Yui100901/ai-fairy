@@ -22,6 +22,8 @@ export interface PartStudioProps {
   edit?: (change: import('../model').StudioEdit) => Promise<Snapshot>
   packNames?: ReadonlyMap<string, string>
   disabled?: boolean
+  editorRevision?: number
+  onReusing?: (pending: boolean) => void
   onDirty?: (dirty: boolean) => void
   onSave: (design: PartDesign | null) => Promise<void>
 }
@@ -29,10 +31,11 @@ export interface PartStudioProps {
 export function PartStudio(props: PartStudioProps) {
   const { pet, pack } = props
   if (pet.packId !== pack.packId || !pet.enabled) return <p role="alert">当前精灵或形象已更换，请重新选择。</p>
-  return <Editor key={JSON.stringify([pet.id, pet.revision, pack.packId, pack.modelRevision])} {...props} />
+  return <Editor key={JSON.stringify([pet.id, props.editorRevision ?? pet.revision, pack.packId, pack.modelRevision])} {...props} />
 }
 
-function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packNames }: PartStudioProps) {
+function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packNames,
+  editorRevision = pet.revision, onReusing }: PartStudioProps) {
   const { packId, model } = pack
   const [saved, remember] = useState(() => sheet(pack, pet.partDesigns?.[packId] ?? null))
   const [history, change] = useReducer(changeSheet, { past: [], present: saved, future: [], version: 0 })
@@ -64,6 +67,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
   const actions = (pack.interactionActions ?? []).map(id => ({ id, name: id }))
 
   useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
+  useEffect(() => { warn('') }, [pet.revision])
 
   function apply(next: Sheet | 'undo' | 'redo', message = '') {
     if (active.current || disabled) return
@@ -140,7 +144,7 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
     <fieldset className="part-board" disabled={locked || pendingRule || pendingReuse}>
       <legend>{dimension === '2d' ? '二维热区' : '三维骨骼与网格'}</legend>
       {dimension === '2d' ?
-        <InstalledFrames {...flat} pack={pack} petId={pet.id} revision={pet.revision}
+        <InstalledFrames {...flat} pack={pack} petId={pet.id} revision={editorRevision}
           reservedIds={spatialIds} partOptions={options} onFrames={capture} onHit={z => select(z?.id)}
           onChange={(zones, parts, notes) => apply(updateFlat(present, packId, { zones, parts, notes }))} />
         : model && pack.modelRevision ? <SpatialEditor model={model} packId={packId} revision={pack.modelRevision}
@@ -171,9 +175,9 @@ function Editor({ pet, pack, chat, lines, disabled, onSave, onDirty, edit, packN
       onChange={table => apply(updateTable(present, packId, table))}
       actions={actions} lines={lines} partIds={marked} />
     <ReusePartRules pet={pet} pack={pack} value={design?.interactions ?? {}} packNames={packNames}
-      actions={actions} lines={lines} partIds={marked} onPendingChange={setReuse}
+      actions={actions} lines={lines} partIds={marked} onPendingChange={value => { setReuse(value); onReusing?.(value) }}
       disabled={locked || pendingRule || pendingZone || !!problemDraft}
       onChange={table => apply(updateTable(present, packId, table), '已把本组规则加入草稿，确认后请保存。')} />
-    {edit && <SavePartWork pet={pet} edit={edit} disabled={dirty || locked} />}
+    {edit && <SavePartWork pet={pet} editorRevision={editorRevision} edit={edit} disabled={dirty || locked} />}
   </section>
 }

@@ -28,6 +28,30 @@ impl Packs {
         self.installed(pack_id).is_ok()
     }
 
+    // A corrupt manifest or a broken link is absent from the inventory but
+    // is not a missing installation. Serialize with finish() until commit.
+    pub(crate) fn with_missing_installation<T>(
+        &self,
+        id: &str,
+        commit: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !valid_id(id) {
+            return Err("形象安装编号无效".into());
+        }
+        let pending = self.pending.try_lock().map_err(|_| BUSY)?;
+        if pending.as_ref().is_some_and(|p| p.info.pack_id == id) {
+            return Err(BUSY.into());
+        }
+        match self.dir.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return commit(),
+            _ => not_link(&self.dir)?,
+        };
+        match self.dir.join(id).symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => commit(),
+            _ => Err("安装副本仍在或无法确认已移除，已保留部位设计。".into()),
+        }
+    }
+
     pub(super) fn list(&self) -> Result<Vec<Info>, String> {
         match self.dir.symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),

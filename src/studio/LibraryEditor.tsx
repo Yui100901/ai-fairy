@@ -126,6 +126,7 @@ export function useLibrary(api: StudioApi | undefined, work: Work, studio: Studi
   }
 
   return {
+    packsReady: !!catalog && !issue,
     hotspots: packs.find(p => p.packId === work.packId)?.hotspots,
     packs, books, loading, error, book, draft, library, lines, line, atoms, filter, setFilter, setSelected, update, add,
     reset, switchTo, invalid: draft && check(draft),
