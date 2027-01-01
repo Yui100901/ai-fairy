@@ -34,8 +34,9 @@ def observation(log):
     return "incomplete"
 
 
-def records(manifest, dimensions):
+def records(manifest, dimensions, optional=None):
     required = set(dimensions) | {"run", "pet", "lower"}
+    optional = optional or {}
     with manifest.open("rb") as stream:
         data = stream.read(65537)
     if len(data) > 65536:
@@ -47,9 +48,10 @@ def records(manifest, dimensions):
     directory = manifest.parent.resolve()
     seen = set()
     for index, row in enumerate(rows, 1):
-        if (not isinstance(row, dict) or row.keys() not in (required, required | {"native"})
+        if (not isinstance(row, dict) or not required <= row.keys() <= required | {"native"} | optional.keys()
                 or not isinstance(row["run"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", row["run"])
-                or type(row["scale"]) is not int or any(row[k] not in v for k, v in dimensions.items())):
+                or type(row["scale"]) is not int or any(row[k] not in v for k, v in dimensions.items())
+                or any(k in row and row[k] not in v for k, v in optional.items())):
             raise ValueError(f"invalid metadata in row {index}")
         run = row["run"]
         if run in seen:

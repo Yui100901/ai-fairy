@@ -185,7 +185,7 @@ def compare(pet, lower, native=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, choices=("physical", "automation"))
-    parser.add_argument("--case", required=True, choices=("fast", "held", "free", "restore", "transparent", "direct", "hover", "calibration"))
+    parser.add_argument("--case", required=True, choices=("fast", "held", "free", "restore", "transparent", "direct", "hover", "switch", "calibration"))
     parser.add_argument("pet", type=Path)
     parser.add_argument("lower", type=Path)
     parser.add_argument("native", type=Path, nargs="?")

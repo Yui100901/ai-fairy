@@ -49,7 +49,7 @@ class DragTrials(unittest.TestCase):
         self.save(row, "pet", log)
         result = self.batch(row)
         trial = result["trials"][0]
-        self.assertEqual(trial["fromDownMs"], dict(request=11, pointerUp=24, firstMove=45))
+        self.assertEqual(trial["fromDownMs"], dict(request=11, pointerUp=24, firstMove=45, lost=None))
         self.assertTrue(trial["firstMoveAfterPointerUp"])
         self.assertIsNone(trial["confirmation"])
         self.assertEqual(trial["nativeLocks"], 2)
@@ -60,16 +60,17 @@ class DragTrials(unittest.TestCase):
     def test_movement_is_independent_of_confirmation_and_missing_pointerup(self):
         rows = [self.trial("base"), self.trial("other", lower=("up",))]
         for i, changes in enumerate([dict(movement="unknown"), dict(movement="stationary"),
-                                     dict(input="physical"), dict(side="right"), dict(case="held"),
+                                     dict(input="physical"), dict(side="right"), dict(case="held"), dict(side="free"),
                                      dict(case="free", side="free"), dict(scale=100), dict(mode="release"),
                                      dict(native=("lock",)), dict(pet=("pointerdown", "grip", "move"))]):
             rows.append(self.trial(f"D{i}", **changes))
         result = self.batch(*rows)
-        self.assertEqual(len(result["groups"]), 11)
+        self.assertEqual(len(result["groups"]), 12)
         self.assertEqual(result["groups"][0]["lower"], {"empty": 1, "up-only": 1})
         self.assertEqual(result["groups"][0]["releaseActions"], 0)
         trial = result["trials"][0]
         self.assertEqual(trial["captureLoss"], "without-up")
+        self.assertEqual(trial["fromDownMs"]["lost"], 25)
         self.assertEqual(trial["confirmation"], "confirm-no")
         self.assertEqual(trial["movement"], "moved")
         self.assertIsNone(trial["fromDownMs"]["pointerUp"])
@@ -98,14 +99,26 @@ class DragTrials(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.batch(row)
 
+    def test_attempts_without_a_verified_pet_press_are_listed_separately(self):
+        result = self.batch(self.trial("refused", (), delivery="refused"),
+                            self.trial("missing", (), delivery="sent"),
+                            self.trial("wrong", (), ("down", "up", "click")),
+                            self.trial("conflict", delivery="refused"), self.trial("ok"))
+        self.assertEqual([r["reason"] for r in result["excluded"]],
+                         ["refused", "no-down", "unmatched-down", "conflict"])
+        self.assertEqual([t["run"] for t in result["trials"]], ["ok"])
+        self.assertEqual(result["groups"][0]["total"], 1)
+        with self.assertRaises(ValueError):
+            self.batch(self.trial("bad", (), input="physical", delivery="refused"))
+
     def test_rejects_unrelated_or_ambiguous_actions_and_wrong_logs(self):
         row = self.trial("a")
         other = self.trial("b", native=("lock",))
-        for invalid in [dict(row, movement=False), dict(row, side="free"), dict(row, case="held", extra={}),
+        for invalid in [dict(row, movement=False), dict(row, case="free"), dict(row, case="held", extra={}),
                         dict(row, native=other["native"]), dict(row, lower="../lower-a.json")]:
             with self.assertRaises(ValueError):
                 self.batch(invalid)
-        for kinds in [(), ("pointerdown", "pointerup"), ("drag", "pointerdown"),
+        for kinds in [("pointerdown", "pointerup"), ("drag", "pointerdown"),
                       ("pointerup", "pointerdown", "drag"), SYSTEM * 2, SYSTEM + ("pointercancel",),
                       SYSTEM + ("grip",), SYSTEM + ("contextmenu",), SYSTEM + ("edge-restore",)]:
             with self.subTest(kinds=kinds), self.assertRaises(ValueError):

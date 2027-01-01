@@ -13,7 +13,7 @@ DIMENSIONS = {
 }
 
 
-def intervals(events, counts):
+def intervals(events, page):
     # Only the page clock is relevant. In particular do not substitute a
     # lower-window up or a native movement when a page callback is missing.
     down = next(e for e in events if e["kind"] == "pointerdown")
@@ -23,20 +23,33 @@ def intervals(events, counts):
         return next((e["ms"] - down["ms"] for e in later if e["kind"] in kinds), None)
 
     return dict(request=elapsed("drag", "grip"), pointerUp=elapsed("pointerup"),
-                firstMove=None if counts["move-unavailable"] else elapsed("move"))
+                firstMove=None if page["counts"]["move-unavailable"] else elapsed("move"),
+                lost=elapsed("lost") if page["captureLoss"] is not None else None)
 
 
 def summarize(manifest):
-    trials, groups = [], {}
-    for index, row, pet, lower, report in records(manifest, DIMENSIONS):
+    trials, groups, excluded = [], {}, []
+    optional = {"delivery": ("sent", "refused", "unknown")}
+    for index, row, pet, lower, report in records(manifest, DIMENSIONS, optional):
         page = report["pet"]
         counts = page["counts"]
-        if ((row["case"] == "free") != (row["side"] == "free")
-                or counts["pointerdown"] != 1 or counts["pointerup"] > 1
+        refused = row.get("delivery") == "refused"
+        if ((row["case"] == "free" and row["side"] != "free")
+                or (refused and row["input"] != "automation")):
+            raise ValueError(f"invalid drag metadata in row {index}")
+        if refused or not counts["pointerdown"]:
+            if refused:
+                reason = "refused" if observation(pet) == observation(lower) == "empty" else "conflict"
+            else:
+                reason = "unmatched-down" if counts["down"] or report["lower"]["counts"]["down"] else "no-down"
+            excluded.append(dict(run=row["run"], input=row["input"], reason=reason,
+                                 delivery=row.get("delivery", "unknown"), lower=observation(lower)))
+            continue
+        if (counts["pointerdown"] != 1 or counts["pointerup"] > 1
                 or counts["drag"] + counts["grip"] != 1 or counts["pointercancel"]
                 or counts["edge-restore"] or counts["contextmenu"]):
             raise ValueError(f"expected one uncancelled drag in row {index}")
-        timing = intervals(pet["events"], counts)
+        timing = intervals(pet["events"], page)
         if timing["request"] is None or (counts["pointerup"] and timing["pointerUp"] is None):
             raise ValueError(f"invalid drag order in row {index}")
 
@@ -60,7 +73,7 @@ def summarize(manifest):
         group["releaseActions"] += actions
         if outcome == "up-only":
             group["upOnlyActions"] += actions
-    return dict(trials=trials, groups=list(groups.values()))
+    return dict(trials=trials, groups=list(groups.values()), excluded=excluded)
 
 
 if __name__ == "__main__":
