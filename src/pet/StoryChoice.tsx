@@ -23,7 +23,7 @@ export function StoryChoice({ question }: { question: Question }) {
     answer(id)
   }
   useLayoutEffect(() => { group.current?.querySelector('button')?.focus() }, [])
-  return <div className="fairy-choice" role="group" aria-label={choice.question} ref={group}
+  return <div className="fairy-choice" role="group" tabIndex={-1} aria-label={choice.question} ref={group}
     onKeyDown={event => {
       if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return
       const option = choice.options[Number(event.key) - 1]

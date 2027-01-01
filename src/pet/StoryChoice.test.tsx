@@ -51,6 +51,29 @@ it.each([['1', 'offer'], ['2', 'hide'], ['Escape', null]] as const)('accepts key
   expect(answer.mock.calls).toEqual([[id]])
 })
 
+it.each([['2', 'hide'], ['Escape', null]] as const)('keeps %s local to a focused question even outside the buttons', (key, id) => {
+  const choice = single().composite.segments[0]!.choice!
+  const answer = vi.fn()
+  render(<><button>Elsewhere</button><StoryChoice question={{ key: '1', choice, answer }} /></>)
+  const group = screen.getByRole('group', { name: choice.question })
+  const outside = screen.getByRole('button', { name: 'Elsewhere' })
+  outside.focus()
+  fireEvent.keyDown(outside, { key })
+  expect(answer).not.toHaveBeenCalled()
+
+  // A click on text or padding focuses the nearest focusable ancestor.
+  // The group must accept that focus without becoming an extra Tab stop.
+  group.focus()
+  expect(document.activeElement).toBe(group)
+  expect(group.tabIndex).toBe(-1)
+  fireEvent.keyDown(group, { key, ctrlKey: true })
+  fireEvent.keyDown(group, { key, repeat: true })
+  expect(answer).not.toHaveBeenCalled()
+  fireEvent.keyDown(group, { key })
+  fireEvent.click(screen.getByRole('button', { name: '1 · 分享' }))
+  expect(answer.mock.calls).toEqual([[id]])
+})
+
 it('makes the scheduler claim once after successful preflight and never plays on refusal', async () => {
   const claim = vi.fn(() => false)
   invoke.mockRejectedValueOnce('伙伴缺席')
