@@ -190,13 +190,13 @@ it('drops late permission after quick release and late transcription after sessi
   expect(api.send).not.toHaveBeenCalled()
 })
 
-it.each(['escape', 'lost', 'denied', 'blur', 'pagehide', 'hidden', 'pointercancel', 'close', 'epoch', 'rebind'])(
+it.each(['escape', 'lost', 'denied', 'deviceChanged', 'blur', 'pagehide', 'hidden', 'pointercancel', 'close', 'epoch', 'rebind'])(
   'cancels %s without delivery and releases the same signal', async reason => {
     const { api, start, finish, rerender, props } = mount()
     automatic()
     await down()
     if (reason === 'escape') fireEvent.keyDown(window, { key: 'Escape' })
-    else if (reason === 'lost' || reason === 'denied') act(() => start.mock.calls[0]![2](reason))
+    else if (reason === 'lost' || reason === 'denied' || reason === 'deviceChanged') act(() => start.mock.calls[0]![2](reason))
     else if (reason === 'epoch') rerender(<ChatPanel {...props} epochs={{ codex: 2 }} />)
     else if (reason === 'rebind') rerender(<ChatPanel {...props}
       pets={props.pets.map(pet => ({ ...pet, generation: 2, accountRef: 'changed' }))} />)
@@ -212,6 +212,21 @@ it.each(['escape', 'lost', 'denied', 'blur', 'pagehide', 'hidden', 'pointercance
     expect(finish).not.toHaveBeenCalled()
   },
 )
+
+it('asks to record again after a queued device change and ignores a late result', async () => {
+  const { api, start, finish } = mount()
+  automatic()
+  let resolve!: (text: string) => void
+  finish.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+  await down()
+  await up()
+  act(() => start.mock.calls[0]![2]('deviceChanged'))
+  await act(async () => resolve('迟到的结果'))
+  expect(screen.getByText('音频设备发生变化，本次录音已取消，请重新录制。')).toBeTruthy()
+  expect(start.mock.calls[0]![1].aborted).toBe(true)
+  expect(api.send).not.toHaveBeenCalled()
+  expect(draft().value).toBe('')
+})
 
 it('keeps typing after an unknown device error and never renders the raw reason', async () => {
   const { api, start } = mount()

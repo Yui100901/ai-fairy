@@ -10,7 +10,7 @@ declare global {
 
 export const limitSeconds = 60
 const rate = 16_000
-type Interrupt = 'capture' | 'lost' | 'denied' | 'limit' | 'cancelled'
+type Interrupt = 'capture' | 'deviceChanged' | 'lost' | 'denied' | 'limit' | 'cancelled'
 
 // The current native engine returns plain text. A source that actually
 // reports uncertainty can require manual selection without invented scores.
@@ -223,7 +223,7 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       // Only the Linux one-shot path requires an identifiable input. Other
       // engines may hide the device list as soon as a single-use grant ends.
       if (approved) {
-        input = watchInput(track, lost)
+        input = watchInput(track, () => interrupt('deviceChanged'))
         const present = await input.verify()
         check()
         if (!present) throw 'lost'
@@ -266,11 +266,11 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
           const present = input?.finish()
           stopDevice()
           if (!complete) await drain()
-          if (present && !await present) {
-            check()
-            throw 'lost'
-          }
+          const confirmed = present ? await present : true
           check()
+          if (!confirmed) throw 'lost'
+          input?.dispose()
+          input = undefined
           if (!complete || !samples) throw 'cancelled'
           closeProcessor()
           if (!length) throw 'empty'
