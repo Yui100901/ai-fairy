@@ -13,16 +13,33 @@ vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: preview,
 }))
 vi.mock('../../appearance/Fairy', () => ({
-  Fairy({ target, instanceId, onPaint, packId, onModelFailure }: {
+  Fairy({ target, instanceId, onPaint, packId, onModelFailure, onNotice }: {
+    onNotice?(message: string, phase?: 'loading' | 'ready'): void
     target: string; instanceId: string; packId?: string; onPaint?(canvas: HTMLCanvasElement): void; onModelFailure?(s: string): void
   }) {
     if (target !== 'portrait') return null
     return <div><b>私密工作提示</b><canvas ref={canvas => {
       if (!canvas) return
+      if (packId === 'sample-glb') onNotice?.('模型准备中', 'loading')
+      if (packId === 'warning') onNotice?.('已切换至替代形象')
       if (packId === 'broken') onModelFailure?.('模型失效')
+      const frame = canvasFrame(canvas, canvas.getContext('2d')!)
+      if (packId === 'video' || packId === 'bad-video') {
+        canvas.dataset.owner = 'poster'
+        setFrame(canvas, { ...frame, fallback: '静态图', placeholder: true })
+        onPaint?.(canvas)
+        onNotice?.('首帧检查', 'loading')
+        if (packId === 'bad-video') {
+          setFrame(canvas, { ...frame, fallback: '静态图', placeholder: false })
+          onPaint?.(canvas)
+          onNotice?.('已显示静态图')
+          return
+        }
+      }
       canvas.dataset.owner = instanceId
-      setFrame(canvas, canvasFrame(canvas, canvas.getContext('2d')!))
+      setFrame(canvas, packId === 'still' ? { ...frame, fallback: '静态图', flat: { stillAction: 'core:idle' } } : frame)
       onPaint?.(canvas)
+      if (packId === 'video') onNotice?.('默认静音', 'ready')
     }} /></div>
   },
 }))
@@ -104,6 +121,53 @@ it('previews only the chosen originals, allows removal and sends the normalized 
   expect(send.mock.calls[1]![0].photo).toBeUndefined()
 })
 
+it('waits for a model frame during loading and refuses an unapproved fallback', async () => {
+  const { props, send, rerender } = setup()
+  props.pets[0]!.packId = 'sample-glb'
+  rerender(<ChatPanel {...props} />)
+  click('看看我')
+  grant(0)
+  await shot()
+  expect(screen.getByRole('img')).toBeTruthy()
+  expect(preview).toHaveBeenCalledOnce()
+  props.pets[0]!.packId = 'warning'
+  rerender(<ChatPanel {...props} />)
+  grant(0)
+  await shot()
+  expect(screen.getByRole('alert').textContent).toContain('已切换至替代形象')
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(preview).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('takes a verified video frame once, skips its poster, and keeps a selected static original', async () => {
+  const { props, send, rerender } = setup()
+  props.pets[0]!.packId = 'video'
+  props.pets[1]!.packId = 'still'
+  rerender(<ChatPanel {...props} />)
+  click('和伙伴合影')
+  grant(0)
+  grant(1)
+  await shot()
+  expect(draw.mock.calls.map(([node]) => node.dataset.owner)).toEqual(['codex', 'antigravity'])
+  expect(screen.getByRole('img')).toBeTruthy()
+  expect(preview).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('cannot normalize a temporary or rejected video poster as a portrait', async () => {
+  const { props, send, rerender } = setup()
+  props.pets[0]!.packId = 'bad-video'
+  rerender(<ChatPanel {...props} />)
+  click('看看我')
+  grant(0)
+  await shot()
+  expect(screen.getByRole('alert')).toBeTruthy()
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(preview).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+})
+
 it('cannot capture an uncommitted source, an invalid model or an empty actor', async () => {
   const canvas = document.createElement('canvas')
   expect(() => drawActorFrame(canvas.getContext('2d')!, canvas, 0, 0, 10, 10)).toThrow('失效')
@@ -122,6 +186,25 @@ it('cannot capture an uncommitted source, an invalid model or an empty actor', a
   expect(screen.getByRole('alert').textContent).toContain('模型失效')
   expect(preview).not.toHaveBeenCalled()
   expect(send).not.toHaveBeenCalled()
+})
+
+it('releases covered house previews only while the portrait panel is open', async () => {
+  const { props, rerender, unmount } = setup()
+  const onPortraitOpen = vi.fn()
+  rerender(<ChatPanel {...props} onPortraitOpen={onPortraitOpen} />)
+  expect(onPortraitOpen).not.toHaveBeenCalled()
+  click('看看我')
+  grant(0)
+  await shot()
+  expect(onPortraitOpen.mock.calls).toEqual([[true]])
+  click('取消')
+  expect(onPortraitOpen.mock.calls).toEqual([[true], [false]])
+  click('和伙伴合影')
+  rerender(<ChatPanel {...props} onPortraitOpen={onPortraitOpen} focus={{ petId: props.pets[1]!.id, serial: 2 }} />)
+  expect(onPortraitOpen.mock.calls.slice(2)).toEqual([[true], [false]])
+  click('看看我')
+  unmount()
+  expect(onPortraitOpen.mock.calls.slice(4)).toEqual([[true], [false]])
 })
 
 it.each(['look', 'service', 'revoke', 'switch', 'cancel'])('retires the old picture on %s', async change => {

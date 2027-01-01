@@ -7,7 +7,7 @@ import { animationClock, loading, released } from './diagnostics'
 import { displayOrder } from './model3d'
 import { playModel } from './modelPlayer'
 import { hotspotAt, validHotspots, validLayers, resolveAction, selectAsset, type Candidate, type Plan } from './pack'
-import { paintFrame, type Adapter, type ModelUpdate, type Player, type RenderContext } from './renderer'
+import { paintFrame, type Adapter, type ModelUpdate, type Player, type RenderContext, type RenderNotice } from './renderer'
 import { playStrips } from './strips'
 import { playSound, playVideo } from './video'
 
@@ -102,10 +102,12 @@ function painter(ctx: RenderContext, plan: Plan) {
 function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, modelFailure: string, opening?: () => ImageBitmap | undefined): Player {
   const { current, audioReady } = ctx
   let displayed: 'poster' | '2d' | undefined
-  const notice = (message: string) => {
+  const notice: RenderNotice = (message, phase) => {
     const source = displayed === 'poster' ? '已使用静态封面。' : displayed === '2d' ? '已使用二维形象。' : ''
     const detail = [plan.reason, message].filter(Boolean).join(' ')
-    ctx.notice(modelFailure ? modelFailure + source + detail : detail)
+    // A progress update must not turn an existing fallback into success.
+    if (phase && !modelFailure && !plan.reason) ctx.notice(message, phase)
+    else ctx.notice(modelFailure ? modelFailure + source + detail : detail)
   }
   const { assetId, hasAudio } = asset
   const paint = painter(ctx, plan)
@@ -167,7 +169,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
       notice('正在加载音轨…')
       stopAudio = playSound({ packId, assetId, notice, audioReady }, sync)
     } else if (sync) {
-      notice(hasAudio ? '透明视频正常，默认静音。' : '透明视频正常，此动作无音轨。')
+      notice(hasAudio ? '透明视频正常，默认静音。' : '透明视频正常，此动作无音轨。', 'ready')
     } else {
       notice('')
     }
@@ -220,7 +222,7 @@ function play(ctx: RenderContext, packId: string, plan: Plan, asset: Candidate, 
       if (!current()) return
       if (ctx.reduced) return fallback('已开启减少动态效果。', poster)
       let started = false
-      notice('正在检查视频首帧和透明背景…')
+      notice('正在检查视频首帧和透明背景…', 'loading')
       stopMotion = playVideo({
         packId, assetId, cut: asset.cut, ready: beginAudio, finished,
         fallback: reason => void fallback(reason, started ? undefined : poster),

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { drawActorFrame } from '../../appearance/actorFrame'
+import { getFrame } from '../../appearance/frame'
 import { Fairy } from '../../appearance/Fairy'
 import { petLabel, type Profile } from '../../profiles/model'
 import type { ChatTarget, PhotoConfirm } from './api'
@@ -57,6 +58,9 @@ function Shoot({ actors, ready, fail }: {
 
   function sample(canvas: HTMLCanvasElement) {
     if (error.current || taken.current >= index) return
+    const frame = getFrame(canvas)
+    if (frame?.placeholder) return
+    if (frame?.fallback && !frame.flat?.stillAction) return reject('当前为替代画面，请检查角色素材后重拍。')
     taken.current = index
     try {
       const ctx = sheet.getContext('2d')
@@ -75,7 +79,8 @@ function Shoot({ actors, ready, fail }: {
   return <div className="portrait-surface">
     <Fairy key={actor.id} instanceId={actor.id} appearance={actor.appearance} target="portrait" size={cell}
       revision={actor.revision} packId={actor.packId} modelSettings={actor.modelSettings ?? undefined}
-      pose="idle" onPaint={sample} onModelFailure={reject} onNotice={reject} />
+      pose="idle" onPaint={sample} onModelFailure={reject}
+      onNotice={(message, phase) => { if (!phase) reject(message) }} />
     <p>正在拍摄 <bdi>{actor.name}</bdi> · {index + 1}/{actors.length}</p>
   </div>
 }
