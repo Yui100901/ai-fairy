@@ -368,7 +368,7 @@ it('releases all resources if the worklet port fails', async () => {
 })
 
 it('waits for explicit one-time consent and a fresh hold before requesting a track', async () => {
-  const { controller, interrupt, getUserMedia, track } = hardware()
+  const { controller, interrupt, getUserMedia, track } = routedMicrophone()
   invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
   let resume!: () => void
   const hold = vi.fn(() => new Promise<void>(resolve => { resume = resolve }))
@@ -430,4 +430,153 @@ it('uses the host prompt mode even when WebKit reports an unrelated platform', a
   vi.resetModules()
   vi.stubGlobal('navigator', { platform: 'Linux x86_64' })
   expect((await import('./api')).voiceApi?.confirmHold).toBe(false)
+})
+
+function routedMicrophone() {
+  const h = hardware()
+  const input = { kind: 'audioinput', deviceId: 'original' }
+  const alternative = { kind: 'audioinput', deviceId: 'alternative' }
+  const output = { kind: 'audiooutput', deviceId: 'original' }
+  const enumerate = vi.fn(async () => [input])
+  const devices = Object.assign(new EventTarget(), {
+    getUserMedia: h.getUserMedia, enumerateDevices: enumerate,
+  })
+  const settings = vi.fn(() => ({ deviceId: input.deviceId }))
+  Object.assign(h.track, { getSettings: settings })
+  Object.assign(navigator, { mediaDevices: devices })
+  const changed = () => devices.dispatchEvent(new Event('devicechange'))
+  function start() {
+    invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    return voiceApi!.start(request, h.controller.signal, h.interrupt, async () => {})
+  }
+  return { ...h, start, changed, input, alternative, output, enumerate, settings }
+}
+
+it('drops a live microphone when only a monitor or replacement input remains', async () => {
+  const h = routedMicrophone()
+  const recording = await h.start()
+  h.samples(0.25)
+  h.enumerate.mockResolvedValue([h.output, h.alternative])
+  h.changed()
+  await vi.waitFor(() => expect(h.interrupt).toHaveBeenCalledExactlyOnceWith('lost'))
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  expect(h.close).toHaveBeenCalledOnce()
+  await expect(recording.finish()).rejects.toBe('cancelled')
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['begin_voice', 'begin_voice', 'arm_voice', 'cancel_voice'])
+})
+
+it('rechecks the original input before transcription even when devicechange is late', async () => {
+  const h = routedMicrophone()
+  const recording = await h.start()
+  h.samples(0.25)
+  h.enumerate.mockResolvedValue([])
+  const done = recording.finish()
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  await expect(done).rejects.toBe('lost')
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['begin_voice', 'begin_voice', 'arm_voice', 'cancel_voice'])
+})
+
+it('does not start recording with an already missing input', async () => {
+  const h = routedMicrophone()
+  h.enumerate.mockResolvedValue([h.alternative])
+  await expect(h.start()).rejects.toBe('lost')
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(['begin_voice', 'begin_voice', 'cancel_voice'])
+})
+
+it('continues after unrelated device changes and removes the watcher on release', async () => {
+  const h = routedMicrophone()
+  const recording = await h.start()
+  h.enumerate.mockResolvedValue([h.input, h.alternative, h.output])
+  h.changed()
+  await vi.waitFor(() => expect(h.enumerate).toHaveBeenCalledTimes(2))
+  h.samples(0.25)
+  invoke.mockResolvedValueOnce('草稿')
+  await expect(recording.finish()).resolves.toBe('草稿')
+  h.changed()
+  expect(h.interrupt).not.toHaveBeenCalled()
+  expect(h.enumerate).toHaveBeenCalledTimes(3)
+})
+
+it('does not let an in-flight route change finish on a replacement microphone', async () => {
+  const h = routedMicrophone()
+  const recording = await h.start()
+  h.samples(0.25)
+  let reply!: (devices: typeof h.input[]) => void
+  h.enumerate.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+  h.changed()
+  for (let i = 0; i < 30; i++) h.changed()
+  expect(h.enumerate).toHaveBeenCalledTimes(2)
+  const pending = recording.finish()
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  h.enumerate.mockResolvedValue([h.alternative])
+  reply([h.input])
+  await expect(pending).rejects.toBe('lost')
+  expect(h.enumerate).toHaveBeenCalledTimes(3)
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('transcribe_voice')
+})
+
+it('closes the input on stalled route checks and ignores late replies after abort', async () => {
+  vi.useFakeTimers()
+  const h = routedMicrophone()
+  await h.start()
+  let reply!: (devices: typeof h.input[]) => void
+  h.enumerate.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+  h.changed()
+  await vi.advanceTimersByTimeAsync(1001)
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  expect(h.interrupt).toHaveBeenCalledExactlyOnceWith('lost')
+  reply([h.input])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(h.interrupt).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not acquire a Linux recording when WebKit provides no stable input identity', async () => {
+  const h = routedMicrophone()
+  h.settings.mockReturnValue({ deviceId: '' })
+  await expect(h.start()).rejects.toBe('unsupported')
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  expect(h.enumerate).not.toHaveBeenCalled()
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('arm_voice')
+})
+
+it.each(['denied', 'track switched'])('discards PCM when the final route check fails: %s', async change => {
+  const h = routedMicrophone()
+  const recording = await h.start()
+  h.samples(0.75)
+  if (change === 'denied') h.enumerate.mockRejectedValueOnce(new Error('device metadata'))
+  else h.settings.mockReturnValue({ deviceId: h.alternative.deviceId })
+  await expect(recording.finish()).rejects.toBe('lost')
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('transcribe_voice')
+})
+
+it('does not let a cancelled enumeration interrupt a later recording', async () => {
+  const first = routedMicrophone()
+  await first.start()
+  let reply!: (entries: typeof first.input[]) => void
+  first.enumerate.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+  first.changed()
+  first.controller.abort()
+  const next = routedMicrophone()
+  const recording = await next.start()
+  reply([])
+  first.changed()
+  next.samples(0.5)
+  invoke.mockResolvedValueOnce('下一次')
+  await expect(recording.finish()).resolves.toBe('下一次')
+  expect(first.enumerate).toHaveBeenCalledTimes(2)
+  expect(first.interrupt).not.toHaveBeenCalled()
+  expect(next.interrupt).not.toHaveBeenCalled()
+})
+
+it('rejects a late identity response even when the event loop delays the timeout callback', async () => {
+  const h = routedMicrophone()
+  let elapsed = 0
+  vi.stubGlobal('performance', { now: () => elapsed })
+  h.enumerate.mockImplementationOnce(async () => { elapsed = 1001; return [h.input] })
+  await expect(h.start()).rejects.toBe('lost')
+  expect(h.track.stop).toHaveBeenCalledOnce()
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('arm_voice')
 })

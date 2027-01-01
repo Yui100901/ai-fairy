@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { ChatRequest } from '../panels/chat/api'
+import { watchInput } from './inputSource'
 import worklet from './capture.js?url&no-inline'
 
 declare global {
@@ -57,6 +58,7 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
     let finished = false
     let unsubscribe: UnlistenFn | undefined
     let stream: MediaStream | undefined
+    let input: ReturnType<typeof watchInput> | undefined
     let permission: PermissionStatus | undefined
     let context: AudioContext | undefined
     let processor: AudioWorkletNode | undefined
@@ -117,6 +119,8 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       unsubscribe = undefined
       permission?.removeEventListener('change', changed)
       permission = undefined
+      input?.dispose()
+      input = undefined
       stopDevice()
       closeProcessor()
       samples?.fill(0)
@@ -216,6 +220,14 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
       const track = stream.getAudioTracks()[0]!
       track.addEventListener('ended', lost)
       track.addEventListener('mute', lost)
+      // Only the Linux one-shot path requires an identifiable input. Other
+      // engines may hide the device list as soon as a single-use grant ends.
+      if (approved) {
+        input = watchInput(track, lost)
+        const present = await input.verify()
+        check()
+        if (!present) throw 'lost'
+      }
       // Some WebViews only report track events. A permission change, where
       // supported, can arrive earlier than the end of the audio track.
       void navigator.permissions?.query({ name: 'microphone' }).then(status => {
@@ -249,8 +261,15 @@ export const voiceApi: VoiceApi | undefined = isTauri() ? {
         finished = true
         try {
           check()
+          // A devicechange can arrive later than pointerup. Start the final
+          // check while the grant is live but never wait before stopping it.
+          const present = input?.finish()
           stopDevice()
           if (!complete) await drain()
+          if (present && !await present) {
+            check()
+            throw 'lost'
+          }
           check()
           if (!complete || !samples) throw 'cancelled'
           closeProcessor()
