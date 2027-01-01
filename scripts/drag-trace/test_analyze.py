@@ -103,6 +103,14 @@ class CompareTests(unittest.TestCase):
                                 (("pointerdown", "pointerup"), None)]:
             self.assertEqual(compare(self.load(trace("pet", *start, *extra)), lower)["pet"]["captureLoss"], expected)
 
+    def test_capture_transfer_and_cancellation_are_not_a_single_capture_loss(self):
+        lower = self.load(trace("lower", mode="button"))
+        for tail in [("lost", "capture", "pointerup", "up", "lost"),
+                     ("lost", "pointercancel"), ("pointercancel", "lost")]:
+            with self.subTest(tail=tail):
+                pet = self.load(trace("pet", "pointerdown", "down", "capture", *tail))
+                self.assertIsNone(compare(pet, lower)["pet"]["captureLoss"])
+
     def test_mismatch_truncation_and_bad_data_are_not_clean_trials(self):
         lower = trace("lower", "up", mode="button")
         with self.assertRaises(ValueError):
