@@ -1,4 +1,4 @@
-import type { Snapshot } from './api'
+import type { Snapshot, SourceId } from './api'
 
 const interval = 5 * 60_000
 const errors = {
@@ -12,8 +12,12 @@ const errors = {
   quota: '当前额度受限', network: '网络暂不可用', failed: '暂时无法查询',
 }
 
-export function message(code: string | null) {
+export function message(source: SourceId, code: string | null) {
   if (!code) return
+  if (source === 'dsh') {
+    if (code === 'pluginMissing') return '未找到余额插件，请在 DSH 的 sdk-preset 中安装并启用 AI Fairy 余额插件'
+    if (code === 'stale') return '余额数据已过期，请重新查询'
+  }
   return Object.hasOwn(errors, code) ? errors[code as keyof typeof errors] : errors.failed
 }
 
