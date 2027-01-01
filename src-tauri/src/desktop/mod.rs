@@ -326,14 +326,14 @@ pub async fn place_members(
     window: WebviewWindow,
     changes: State<'_, Mutex<()>>,
     drag: Option<members::Drag>,
-) -> Result<members::Projection, String> {
+) -> Result<Option<members::Projection>, String> {
     let _guard = changes.lock().await;
     let id = pet_id(&window)?;
     let scales = window.state::<Profiles>().group_scales(id.as_str());
     if scales.len() < 2 || platform::compatible(window.app_handle(), window.label()) {
         return Err("当前窗口不支持分身定位".into());
     }
-    members::update(&window, id.as_str(), &scales, drag)
+    members::place(&window, id.as_str(), &scales, drag).await
 }
 
 fn resize(window: &WebviewWindow, id: PetId) -> Result<(), String> {

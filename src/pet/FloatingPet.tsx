@@ -53,7 +53,7 @@ interface Props { pet: Pet; host?: Desktop; recording?: boolean }
 type Status = Awaited<ReturnType<NonNullable<Desktop['status']>>>
 type Panel = 'play' | 'desktop'
 type Pointer = { candidate?: MemberHit; at?: number; member?: number; pointerId: number; clientX: number; clientY: number;
-  shiftKey?: boolean; prop?: boolean; drifted?: boolean; captured?: boolean }
+  pointerType?: string; shiftKey?: boolean; prop?: boolean; drifted?: boolean; captured?: boolean }
 
 // No audio, transcripts or account data cross window boundaries. A crashed
 // recorder must never leave this pet permanently locked in listening mode.
@@ -565,6 +565,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       play('drag', target)
       dragging.current = placement.start(start.pointerId, root.current, {
         member: target,
+        ...(status?.trackDrag && start.pointerType === 'mouse' && { mouse: true as const }),
         anchor: fromMenu ? [fraction(start.clientX / width), fraction(start.clientY / height)]
           : [fraction((start.clientX - space.left) / space.size), fraction((start.clientY - space.top) / space.size)],
       }, ok => {
@@ -758,8 +759,8 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
                 flight.stop()
                 if (flying) void life.control({ regrab: { revision: visual.revision } }).catch(() => {})
               }
-              const { clientX, clientY, pointerId } = event
-              origin.current = { member: point.member, at: performance.now(), candidate: point, clientX, clientY, pointerId, shiftKey: event.shiftKey, prop }
+              const { clientX, clientY, pointerId, pointerType } = event
+              origin.current = { member: point.member, at: performance.now(), candidate: point, clientX, clientY, pointerId, pointerType, shiftKey: event.shiftKey, prop }
               event.currentTarget.setPointerCapture?.(pointerId)
             }}
             onPointerMove={event => {
