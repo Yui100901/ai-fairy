@@ -189,13 +189,37 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     return video.readyState === video.HAVE_ENOUGH_DATA && video.networkState === video.NETWORK_IDLE
   }
 
-  function sameFrame(position: number, before: VideoPlaybackQuality) {
+  type Coverage = { duration: number; end: number }
+  function completeBuffer(): Coverage | undefined {
+    try {
+      const { buffered, duration } = video
+      if (Number.isFinite(duration) && duration > 0 && buffered.length === 1 && buffered.start(0) === 0) {
+        const end = buffered.end(0)
+        if (Number.isFinite(end) && end >= duration) return { duration, end }
+      }
+    } catch { /* Unavailable or changing ranges cannot prove full coverage. */ }
+  }
+
+  // WebKitGTK can leave a completely buffered local video in LOADING.
+  // Pin that range before canvas readback, then verify it after each read.
+  function readState(quality: VideoPlaybackQuality): Coverage | 'idle' | undefined {
+    if (readyToRead()) return 'idle'
+    if (!stall && !video.error && video.playbackRate === 1 && quality.corruptedVideoFrames === 0 &&
+        video.readyState === video.HAVE_FUTURE_DATA && video.networkState === video.NETWORK_LOADING) {
+      return completeBuffer()
+    }
+  }
+
+  function sameFrame(position: number, before: VideoPlaybackQuality, state: Coverage | 'idle') {
     if (disposed || document.hidden || video.paused || video.seeking || video.ended ||
-        video.currentTime !== position || !readyToRead() || !deliveredFrames(before)) return false
+        video.currentTime !== position || !deliveredFrames(before)) return false
     const after = video.getVideoPlaybackQuality?.()
-    return after && after.totalVideoFrames === before.totalVideoFrames &&
-      after.droppedVideoFrames === before.droppedVideoFrames &&
-      after.corruptedVideoFrames === before.corruptedVideoFrames
+    if (!after || after.totalVideoFrames !== before.totalVideoFrames ||
+        after.droppedVideoFrames !== before.droppedVideoFrames ||
+        after.corruptedVideoFrames !== before.corruptedVideoFrames) return false
+    const next = readState(after)
+    if (state === 'idle' || next === 'idle') return next === state
+    return next?.duration === state.duration && next.end === state.end
   }
 
   // Decode off-screen, inspect the *unletterboxed* image, then copy only
@@ -214,14 +238,14 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
       }
       const context = frame.getContext('2d', { willReadFrequently: true })
       if (!context) throw new Error()
-      const retryable = webKitGtk && shown && missedCallbacks && quality !== undefined && readyToRead()
+      const state = webKitGtk && shown && missedCallbacks && quality && readState(quality)
       const pixels = readPixels(context, width, height)
       let reason = transparency(pixels, shown)
       // Under load WebKitGTK may leave the cleared canvas untouched. Try
       // exactly one synchronous read of the same frame, never the next one.
-      if (reason && retryable && !pixels.some(Boolean) && sameFrame(position, quality)) {
+      if (reason && state && quality && !pixels.some(Boolean) && sameFrame(position, quality, state)) {
         const second = readPixels(context, width, height)
-        if (sameFrame(position, quality) && !transparency(second, true)) reason = ''
+        if (sameFrame(position, quality, state) && !transparency(second, true)) reason = ''
       }
       if (reason) {
         fail(reason, true)
@@ -294,10 +318,9 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
         video.networkState === video.NETWORK_LOADING && video.readyState >= video.HAVE_FUTURE_DATA &&
         performance.now() - updated < 1000) {
       try {
-        const { buffered, duration, currentTime } = video
+        const { currentTime } = video
         const frames = deliveredFrames()
-        if (frames && Number.isFinite(duration) && duration > 0 && buffered.length === 1 &&
-            buffered.start(0) === 0 && buffered.end(0) >= duration) {
+        if (frames && completeBuffer()) {
           stall ??= { position: currentTime, frames, timer: window.setTimeout(() => fail(interrupted), 1000) }
           return
         }
