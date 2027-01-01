@@ -93,6 +93,36 @@ it('keeps only ordered local mouse and window markers without swallowing input o
   } finally { button.remove() }
 })
 
+it('follows a left press through capture transfer and its final loss after release', async () => {
+  const api = await install(async () => vi.fn<() => void>())
+  await api.start('transfer')
+  window.dispatchEvent(pointer('pointerdown'))
+  window.dispatchEvent(pointer('gotpointercapture', { button: -1 }))
+  window.dispatchEvent(pointer('lostpointercapture', { button: -1 }))
+  window.dispatchEvent(pointer('pointercancel', { pointerId: 93 }))
+  window.dispatchEvent(pointer('gotpointercapture', { button: -1 }))
+  window.dispatchEvent(pointer('pointerup'))
+  window.dispatchEvent(pointer('lostpointercapture', { pointerId: 93 }))
+  window.dispatchEvent(pointer('lostpointercapture', { button: -1 }))
+  window.dispatchEvent(pointer('gotpointercapture'))
+  window.dispatchEvent(pointer('lostpointercapture'))
+  expect(kinds(api.finish())).toEqual(['pointerdown', 'capture', 'lost', 'capture', 'pointerup', 'lost'])
+})
+
+it.each([true, false])('records cancellation when capture was already lost: %s', async lostFirst => {
+  const api = await install(async () => vi.fn<() => void>())
+  await api.start('cancel')
+  window.dispatchEvent(pointer('pointerdown'))
+  window.dispatchEvent(pointer('gotpointercapture'))
+  if (lostFirst) window.dispatchEvent(pointer('lostpointercapture'))
+  window.dispatchEvent(pointer('pointercancel', { button: -1 }))
+  if (!lostFirst) window.dispatchEvent(pointer('lostpointercapture'))
+  window.dispatchEvent(pointer('gotpointercapture'))
+  window.dispatchEvent(pointer('pointercancel'))
+  expect(kinds(api.finish())).toEqual(['pointerdown', 'capture',
+    ...(lostFirst ? ['lost', 'pointercancel'] : ['pointercancel', 'lost'])])
+})
+
 it('seals a pending registration before another run and counts overflow without recycling events', async () => {
   const off = vi.fn()
   let resolve!: (off: () => void) => void

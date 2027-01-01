@@ -27,14 +27,26 @@ let record: ((kind: Mark) => void) | undefined
 function observe(signal: AbortSignal, add: (kind: Kind) => void) {
   const options = { signal, capture: true, passive: true }
   let left: number | undefined
+  let captured: number | undefined
   const pointer = (kind: 'pointerdown' | 'pointerup' | 'pointercancel' | 'capture' | 'lost') =>
     (e: PointerEvent) => {
       if (e.pointerType !== 'mouse' || !e.isPrimary) return
-      if (kind === 'pointerdown') left = e.button === 0 ? e.pointerId : undefined
-      // Preserve isolated left releases. Capture changes can have button -1
-      // and lostpointercapture normally arrives after the button is up.
-      if (kind === 'pointerup' ? e.button !== 0 : e.pointerId !== left) return
-      if (kind === 'lost') left = undefined
+      // Capture can transfer while pressed. Its final loss may also follow up or cancel.
+      if (kind === 'pointerdown') {
+        captured = undefined
+        left = e.button === 0 ? e.pointerId : undefined
+        if (left === undefined) return
+      } else if (kind === 'pointerup') {
+        if (e.button !== 0) return
+        if (e.pointerId === left) left = undefined // Also record isolated left releases.
+      } else if (kind === 'lost') {
+        if (e.pointerId !== captured) return
+        captured = undefined
+      } else {
+        if (e.pointerId !== left) return
+        if (kind === 'capture') captured = left
+        else left = undefined // pointercancel
+      }
       add(kind)
     }
   window.addEventListener('pointerdown', pointer('pointerdown'), options)
