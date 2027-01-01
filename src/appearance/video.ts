@@ -106,6 +106,11 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   const startMs = cut?.inMs ?? 0
   const endMs = cut?.outMs ?? Infinity
   const wholeLoop = !cut || (cut.mode === 'loop' && !startMs && endMs === Infinity)
+  // WebKitGTK can rewind native loops before the last second. Use the
+  // existing cut loop from load time; switching midway can lose ended.
+  const webKitGtk = navigator.platform.startsWith('Linux') &&
+    /AppleWebKit\/.* Version\/[\d.]+ Safari\//.test(navigator.userAgent)
+  const nativeLoop = wholeLoop && !webKitGtk
   const key = [navigator.platform, navigator.userAgent, packId, assetId, startMs, endMs].join('/')
   const rejection = probes.get(key)
   if (rejection) {
@@ -187,9 +192,9 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   }
 
   function boundary() {
-    if (disposed || !cut || wholeLoop) return false
+    if (disposed || nativeLoop) return false
     if (!video.ended && video.currentTime * 1000 < endMs) return false
-    if (cut.mode !== 'loop') {
+    if (cut && cut.mode !== 'loop') {
       // Keep the last alpha-validated canvas. Never draw the next cut.
       stop()
       finished?.()
@@ -251,8 +256,8 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
     const bytes = await invoke<ArrayBuffer>('read_pack_media', { packId, assetId, audio: false })
     if (disposed) return
     video.muted = true
-    video.loop = wholeLoop
-    if (!wholeLoop) video.onended = boundary
+    video.loop = nativeLoop
+    if (!nativeLoop) video.onended = boundary
     video.ontimeupdate = progress
     video.playsInline = true
     video.preload = 'auto'
