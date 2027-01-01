@@ -6,6 +6,9 @@ import type { Hotspot, LiftInput } from '../appearance/pack'
 import type { PartGesture } from '../appearance/partBindings'
 import { pets } from '../preview/model'
 import { defaults, type Visual } from '../profiles/model'
+import { pageEnvironment } from '../runtime/environment'
+import type { NativeScene } from '../runtime/nativeScene'
+import { scheduler } from '../runtime/presenter'
 import type { MemberHit } from './gesture'
 import { FloatingPet } from './FloatingPet'
 
@@ -13,6 +16,8 @@ const { pick, head, detail, gesture, blocked } = vi.hoisted(() => ({
   pick: vi.fn<typeof import('./gesture').memberHit>(), head: vi.fn(), detail: vi.fn(), gesture: vi.fn(), blocked: vi.fn(),
 }))
 let visual: Visual
+type Lines = typeof import('./lines').useWindowLines
+let liveLines: Lines | undefined
 let gravity = false
 let line: import('../studio/scenes').WindowCue | undefined
 let life: { quota?: 'fixed' | 'seat'; quotaSide?: 'left' | 'right'; goodnight?: number; goodnightSide?: 'left' | 'right' }
@@ -21,9 +26,9 @@ vi.mock('../psychology/bridge',()=>({stimulate:report}))
 vi.mock('../psychology/useMind',()=>({useWindowMind:()=>({status:'ready',mind:{revision:1}}),useActivity:vi.fn()}))
 vi.mock('../profiles/useProfiles', () => ({ useVisual: () => ({ value: visual }) }))
 vi.mock('./gesture', async original => ({ ...await original<typeof import('./gesture')>(), memberHit: pick }))
-vi.mock('./lines', () => ({ useWindowLines: (_visual: Visual, _enabled: boolean, paused: boolean) => {
-  blocked(paused)
-  return { detail, gesture, cue: line }
+vi.mock('./lines', () => ({ useWindowLines: (...args: Parameters<Lines>) => {
+  blocked(args[2])
+  return liveLines?.(...args) ?? { detail, gesture, cue: line }
 } }))
 vi.mock('../social/useLife', () => ({
   useMyLife: () => undefined,
@@ -49,6 +54,7 @@ beforeEach(() => {
   vi.stubGlobal('BroadcastChannel', undefined)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   gravity = false
+  liveLines = undefined
   line = undefined
   life = {}
   // Frozen native responses. Exact thresholds and distributions are
@@ -250,6 +256,67 @@ it.each(['released', 'cancelled', 'rejected'])('sends grip and release only for 
   await advance(650)
   expect(signals()).toEqual(status === 'released' ? ['grip', 'release'] : status === 'cancelled' ? ['grip'] : [])
 })
+
+it.each([
+  ['land', 0, 'head', 50], ['land', 1, 'head', 50], ['idle', 0, 'head', 50], ['idle', 1, 'head', 50],
+  ['land', 0, 'body', 800], ['land', 1, 'body', 800], ['idle', 0, 'body', 800], ['idle', 1, 'body', 800],
+] as const)(
+  'paints the confirmed release once before %s can preempt it (%ims delay, %s, held %ims)', async (next, lag, zone, held) => {
+    const hit = configure('grip', 'release')
+    if (zone === 'body') pick.mockReturnValue({ ...hit, zone, hotspot: { ...ear, base: zone } })
+    gravity = next === 'idle'
+    liveLines = (await vi.importActual<typeof import('./lines')>('./lines')).useWindowLines
+    const pet = { ...defaults().pets[0]!, ...visual }
+    const receipt = vi.fn(async (_stage: string) => true)
+    const part = { ruleId: 'drop', partId: 'ear-left', gesture: 'release' as const, inline: true }
+    const line = { id: 'drop', scene: 'head' as const, text: '耳朵松开啦。', weight: 1, priority: 0, cooldown: 0, voice: 'tts' as const }
+    const plan = vi.fn<NativeScene['plan']>(async (_event, facts) => {
+      if (facts.gesture === 'release') return { ticket: { single: { part, line, textOnly: true, action: 'idle', member: 0 } }, receipt }
+    })
+    const windowBus = { close: vi.fn() } as unknown as BroadcastChannel
+    const houseBus = { close: vi.fn() } as unknown as BroadcastChannel
+    const publish = vi.fn(data => windowBus.onmessage?.({ data } as MessageEvent))
+    houseBus.postMessage = publish
+    // Preserve FIFO. A slow return trip lets the house answer before it receives
+    // the next physical event, isolating the window's own receipt handling.
+    let released = false
+    windowBus.postMessage = data => {
+      const send = () => houseBus.onmessage?.({ data } as MessageEvent)
+      if (released && lag) window.setTimeout(send, lag)
+      else send()
+      if (data.gesture === 'release') released = true
+    }
+    vi.spyOn(pageEnvironment, 'channel').mockReturnValue(windowBus)
+    const host = scheduler({ ...pageEnvironment, channel: () => houseBus }, vi.fn())
+    const close = host.connect()
+    const speech = { phase: 'idle' as const, line: vi.fn(), stopLine: vi.fn() }
+    host.configure({ speech, voiceRevision: 0, busy: false, muted: false }, [
+      { pet, open: true, blocked: false, mind: { revision: 1, catalogRevision: 1, idleMs: 0, plan } },
+    ])
+    const { down, up, pointer } = surface(0, gravity ? async (_velocity, _revision, started) => {
+      started({ ms: 200, spin: 0, hard: false, glide: false, impacts: [] })
+      return new Promise(resolve => window.setTimeout(() => resolve({ status: 'landed' }), 200))
+    } : undefined)
+    down()
+    pointer('pointermove', 40)
+    await advance(held)
+    pick.mockReturnValue({ ...point(), partId:'tail' })
+    up()
+    await advance(0)
+    const requests = plan.mock.calls.filter(([, facts]) => facts.gesture === 'release')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]![1]).toMatchObject({stage:zone,hotspot:'ear',partId:'ear-left'})
+    const id = requests[0]![0].eventId
+    const shown = publish.mock.calls.some(([v]) => v.type === 'show' && v.partReceipt === id && v.interactionId === id)
+    const caption = screen.getByRole('status').textContent
+    await advance(lag)
+    const result = { shown, caption, receipts: [...receipt.mock.calls], voices: speech.line.mock.calls.length }
+    await advance(250)
+    expect(plan.mock.calls.filter(([event]) => event.name === 'pet.land')).toHaveLength(1)
+    expect(speech.line).toHaveBeenCalledOnce()
+    close()
+    expect(result).toEqual({ shown: true, caption: line.text, receipts: [['playing']], voices: 1 })
+  })
 
 it('distinguishes fast tickles from slow strokes on the same member and ignores cross-part movement', async () => {
   const candidate = configure('stroke', 'tickle')

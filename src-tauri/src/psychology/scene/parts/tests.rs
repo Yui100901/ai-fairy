@@ -188,6 +188,139 @@ fn native_zone_identity_is_authoritative_and_legacy_touches_do_not_change() {
     }
 }
 
+fn drag(mut hit: Value, gesture: &str) -> Value {
+    hit["specific"] = json!(true);
+    hit["gesture"] = json!(gesture);
+    hit
+}
+
+#[test]
+fn one_hotspot_accepts_a_quick_release_even_before_the_grip_is_painted() {
+    let mut hand = body();
+    hand["hotspot"] = json!("hand");
+    hand["partId"] = json!("hand-left");
+    for hit in [ear(), hand] {
+        for receipt in [None, Some("cancelled"), Some("playing")] {
+            let mut s = scenes(json!([
+                {"id":"up","partId":hit["partId"],"gesture":"grip","line":"抓起"},
+                {"id":"down","partId":hit["partId"],"gesture":"release","line":"松手"}
+            ]));
+            let start = drag(hit.clone(), "grip");
+            let end = drag(hit.clone(), "release");
+            let kind = if hit["stage"] == "head" {
+                "pet.head"
+            } else {
+                "pet.interaction"
+            };
+            let grip = select(&mut s, 100, start.clone(), 0.);
+            assert_eq!(grip["single"]["line"]["text"], "抓起");
+            if let Some(stage) = receipt {
+                assert!(s.receipt(grip["decisionId"].as_str().unwrap(), stage, 101));
+            }
+            for duplicate in [&start, &hit] {
+                assert!(s.prepare(kind, 102, duplicate, &mut Value::Null).is_err());
+            }
+            let release = select(&mut s, 150, end.clone(), 0.);
+            assert_eq!(release["single"]["line"]["text"], "松手");
+            assert_ne!(release["decisionId"], grip["decisionId"]);
+            for duplicate in [&end, &start, &hit] {
+                assert!(s.prepare(kind, 799, duplicate, &mut Value::Null).is_err());
+            }
+            // The release starts its own ordinary 650 ms contact guard.
+            assert_eq!(
+                select(&mut s, 800, end, 0.)["single"]["part"]["ruleId"],
+                "down"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_validated_grip_can_advance_its_own_contact_once_at_capacity() {
+    let mut s = scenes(json!([]));
+    let prepare = |s: &mut Scenes, at, d: &Value| s.prepare("pet.head", at, d, &mut Value::Null);
+    let start = drag(ear(), "grip");
+    let end = drag(ear(), "release");
+    prepare(&mut s, 0, &start).unwrap();
+    let mut other = ear();
+    other["member"] = json!(1);
+    prepare(&mut s, 1, &other).unwrap();
+    for n in 0..30 {
+        prepare(
+            &mut s,
+            2,
+            &json!({"stage":"head","hotspot":format!("legacy-{n}")}),
+        )
+        .unwrap();
+    }
+    assert_eq!(s.hotspots.len(), 32);
+    for (field, value) in [
+        ("gesture", json!("unknown")),
+        ("partId", json!("head")),
+        ("member", json!(1)),
+        ("member", json!(2)),
+        ("specific", json!(false)),
+        ("mapped", json!(true)),
+        ("hotspot", json!("ear3d")),
+    ] {
+        let mut bad = end.clone();
+        bad[field] = value;
+        assert!(prepare(&mut s, 3, &bad).is_err());
+    }
+    let mut wrong_scene = end.clone();
+    wrong_scene["stage"] = json!("body");
+    wrong_scene["scene"] = json!("play");
+    assert!(s
+        .prepare("pet.interaction", 4, &wrong_scene, &mut Value::Null)
+        .is_err());
+    prepare(&mut s, 649, &end).unwrap();
+    assert_eq!(s.hotspots.len(), 32);
+    assert!(prepare(&mut s, 650, &end).is_err());
+}
+
+#[test]
+fn quick_release_never_bypasses_scene_or_rule_gates_or_arms_a_base_fallback() {
+    let mut s = scenes(json!([
+        {"id":"up","partId":"ear-left","gesture":"grip","line":"抓起"},
+        {"id":"down","partId":"ear-left","gesture":"release","disabled":true}
+    ]));
+    s.index.preset = json!({"events":{"head":{"cooldown":2}}});
+    let start = drag(ear(), "grip");
+    let end = drag(ear(), "release");
+    let grip = select(&mut s, 0, start.clone(), 0.);
+    assert!(s.receipt(grip["decisionId"].as_str().unwrap(), "playing", 1));
+    for at in [50, 2000] {
+        assert_eq!(
+            s.prepare("pet.head", at, &end, &mut Value::Null)
+                .unwrap_err(),
+            "场景已关闭或正在冷却"
+        );
+    }
+    select(&mut s, 2001, start.clone(), 0.);
+    assert_eq!(
+        select(&mut s, 2002, end.clone(), 0.)["reason"],
+        "part-disabled"
+    );
+
+    let mut unknown = start.clone();
+    unknown["hotspot"] = json!("unmapped");
+    unknown["partId"] = json!("head");
+    s.prepare("pet.head", 2003, &unknown, &mut Value::Null)
+        .unwrap();
+    unknown["gesture"] = json!("release");
+    assert!(s
+        .prepare("pet.head", 2004, &unknown, &mut Value::Null)
+        .is_err());
+
+    // Rejecting an unavailable opener keeps the ordinary guard but cannot arm a release.
+    s.index.rules = json!([{"event":"pet.head","enabled":true,"sourceId":"absent","actionId":"x"}]);
+    assert!(s
+        .prepare("pet.head", 3000, &start, &mut Value::Null)
+        .is_err());
+    s.index.rules = Value::Null;
+    assert!(s.prepare("pet.head", 3001, &end, &mut Value::Null).is_err());
+}
+
 #[test]
 fn a_disabled_child_never_leaks_into_a_parent_or_an_ordinary_caption() {
     let mut s = scenes(json!([
