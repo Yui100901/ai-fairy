@@ -55,13 +55,34 @@ impl Platform {
         }
     }
 
+    // The Weston XWM can advertise ARGB + input shapes yet ignore both
+    // application placement and keep-above. Other X11 window managers may
+    // position via ConfigureWindow even without these optional EWMH hints.
+    #[cfg(any(target_os = "linux", test))]
+    fn limited_xwm(manager: Option<&str>, place: bool, above: bool) -> bool {
+        manager == Some("Weston WM") && !place && !above
+    }
+
     #[cfg(target_os = "linux")]
     fn detect() -> Self {
-        use gtk::{gdk::Display, prelude::ObjectExt};
+        use gdkx11::X11Screen;
+        use gtk::{
+            gdk::{Atom, Display},
+            prelude::{Cast, ObjectExt},
+        };
         let Some(display) = Display::default() else {
             return Self::new(Mode::Compatibility, false);
         };
         let screen = display.default_screen();
+        if let Some(x11) = screen.downcast_ref::<X11Screen>() {
+            if Self::limited_xwm(
+                x11.window_manager_name().as_deref(),
+                x11.supports_net_wm_hint(&Atom::intern("_NET_MOVERESIZE_WINDOW")),
+                x11.supports_net_wm_hint(&Atom::intern("_NET_WM_STATE_ABOVE")),
+            ) {
+                return Self::new(Mode::Compatibility, false);
+            }
+        }
         // The actual GTK connection wins over WAYLAND_DISPLAY. XWayland can
         // expose both display variables and GDK_BACKEND may select either.
         Self::linux(
@@ -138,6 +159,23 @@ pub(super) fn compatible(app: &AppHandle, label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_known_limited_weston_xwm_loses_application_positioning() {
+        let weston = Some("Weston WM");
+        assert!(Platform::limited_xwm(weston, false, false));
+        for (place, above) in [(true, false), (false, true), (true, true)] {
+            assert!(!Platform::limited_xwm(weston, place, above));
+        }
+        for manager in [
+            None,
+            Some(""),
+            Some("Xfwm4"),
+            Some("Weston WM compatibility"),
+        ] {
+            assert!(!Platform::limited_xwm(manager, false, false));
+        }
+    }
 
     #[test]
     fn a18_linux_uses_the_live_backend_and_checks_every_transparency_requirement() {
