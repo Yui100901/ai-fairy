@@ -584,3 +584,172 @@ it('abandons a pending callback on pause and never runs a second clock after res
   expect(f.sample).toHaveBeenCalledTimes(base + samples)
   expect(vi.getTimerCount()).toBe(0)
 })
+
+const webKit = 'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15'
+
+function gtkEngine() {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) ' + webKit)
+}
+
+async function gtkPlayer(id: string) {
+  gtkEngine()
+  const f = fixture(id)
+  await advance()
+  const video = f.videos[0]!
+  expect(video.loop).toBe(false) // must be set before loading the first frame
+  f.load()
+  await advance()
+  const replay = vi.fn(async () => {})
+  Object.defineProperties(video, {
+    duration: { value: 2 },
+    ended: { get: () => video.currentTime === 2 },
+    play: { value: replay },
+  })
+  return { ...f, video, replay }
+}
+
+it('plays the second half on WebKitGTK and realigns the same sound when the whole video repeats', async () => {
+  const f = await gtkPlayer('gtk-loop')
+  const sound = f.sounds[0]!
+  Object.defineProperty(sound, 'duration', { value: 2 })
+  for (const time of [1, 1.25, 1.96]) {
+    f.video.currentTime = time
+    f.video.dispatchEvent(new Event('timeupdate'))
+    await advance(100)
+    expect(f.video.currentTime).toBe(time)
+  }
+  sound.currentTime = 1.96
+  f.video.currentTime = 2
+  f.video.dispatchEvent(new Event('timeupdate'))
+  expect(f.video.currentTime).toBe(0)
+  f.video.dispatchEvent(new Event('seeked'))
+  expect(sound.currentTime).toBe(0)
+  expect(f.replay).not.toHaveBeenCalled()
+  expect(f.requests).toEqual([false, true])
+  expect(f.sounds).toHaveLength(1)
+  f.view.unmount()
+  expect(f.urls.size).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('restarts a paused WebKitGTK loop only at ended and ignores late events after hiding', async () => {
+  const f = await gtkPlayer('gtk-paused')
+  Object.defineProperty(f.video, 'paused', { value: true })
+  f.video.dispatchEvent(new Event('pause'))
+  f.video.currentTime = 1.6
+  f.video.dispatchEvent(new Event('timeupdate'))
+  await advance(500)
+  expect(f.replay).not.toHaveBeenCalled()
+  const ended = f.video.onended!
+  f.video.currentTime = 2
+  f.video.dispatchEvent(new Event('ended'))
+  expect(f.video.currentTime).toBe(0)
+  f.video.dispatchEvent(new Event('timeupdate'))
+  expect(f.replay).toHaveBeenCalledOnce()
+  f.hide(true)
+  await advance()
+  expect(f.video.onended).toBeNull()
+  f.video.currentTime = 2
+  ended.call(f.video, new Event('ended'))
+  expect(f.replay).toHaveBeenCalledOnce()
+  expect(f.urls.size).toBe(0)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each([
+  ['MacIntel', webKit],
+  ['Linux x86_64', 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'],
+  ['Win32', 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0'],
+])('keeps the native whole video loop on %s with %s', async (platform, agent) => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent)
+  const f = fixture('native-' + platform, false)
+  await advance()
+  expect(f.videos[0]!.loop).toBe(true)
+  expect(f.videos[0]!.onended).toBeNull()
+  f.view.unmount()
+})
+
+async function gtkTail(id: string) {
+  gtkEngine()
+  const f = await callbackPlayer(id)
+  Object.defineProperties(f.video, {
+    duration: { value: 2 },
+    networkState: { value: HTMLMediaElement.NETWORK_IDLE, configurable: true },
+    readyState: { value: HTMLMediaElement.HAVE_ENOUGH_DATA, configurable: true },
+  })
+  f.progress(4)
+  await advance(250)
+  f.progress(7)
+  f.frame(22)
+  f.video.currentTime = 1.916
+  return f
+}
+
+it('recovers a fully loaded final frame without ended, never rewinding still or slowly advancing frames early', async () => {
+  const f = await gtkTail('gtk-tail')
+  f.video.currentTime = 1.1
+  await advance(1800)
+  expect(f.video.currentTime).toBe(1.1)
+  for (const time of [1.76, 1.8, 1.9, 1.916]) {
+    f.video.currentTime = time
+    await advance(850)
+    expect(f.video.currentTime).toBe(time)
+  }
+  f.frame(23)
+  await advance(400)
+  expect(f.video.currentTime).toBe(1.916)
+  f.pausePlayback(true)
+  await advance(1500)
+  f.pausePlayback(false)
+  await advance(700)
+  expect(f.video.currentTime).toBe(1.916)
+  await advance(500)
+  expect(f.video.currentTime).toBe(0)
+  expect(f.requests).toEqual([false])
+  f.frame(1)
+  await advance(100)
+  f.video.currentTime = 1.916
+  f.frame(22)
+  await advance(1200)
+  expect(f.video.currentTime).toBe(0)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('never loops an ignored recovery seek or restarts an old GTK video after replacement', async () => {
+  const f = await gtkTail('gtk-stuck')
+  const rewind = vi.fn()
+  Object.defineProperty(f.video, 'currentTime', { get: () => 1.916, set: rewind })
+  await advance(4500)
+  expect(rewind).toHaveBeenCalledExactlyOnceWith(0)
+  f.change('gtk-new-pack')
+  await advance(1800)
+  expect(rewind).toHaveBeenCalledOnce()
+  expect(f.video.onended).toBeNull()
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not classify buffering or a hidden GTK player as a stalled loop', async () => {
+  const f = await gtkTail('gtk-buffering')
+  Object.defineProperty(f.video, 'networkState', { value: HTMLMediaElement.NETWORK_LOADING })
+  await advance(1500)
+  Object.defineProperty(f.video, 'networkState', { value: HTMLMediaElement.NETWORK_IDLE })
+  Object.defineProperty(f.video, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA })
+  await advance(1500)
+  Object.defineProperty(f.video, 'readyState', { value: HTMLMediaElement.HAVE_ENOUGH_DATA })
+  await advance(650)
+  expect(f.video.currentTime).toBe(1.916)
+  f.hide(true)
+  await advance(1500)
+  expect(f.video.currentTime).toBe(1.916)
+  expect(f.video.onended).toBeNull()
+  f.hide(false)
+  await advance()
+  expect(f.videos.at(-1)).not.toBe(f.video)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
