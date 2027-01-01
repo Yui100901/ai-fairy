@@ -66,6 +66,7 @@ afterEach(() => {
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const switchPage = (name: string) => fireEvent.click(screen.getByRole('button', { name, pressed: false }))
 const select = (id: string) => fireEvent.change(screen.getByLabelText('调试对象'), { target: { value: id } })
 
 async function setup() {
@@ -143,11 +144,11 @@ async function setup() {
       click('查看心理状态')
     } else {
       click('精灵工作台')
-      click('心理与行为')
+      switchPage('心理与行为')
       await advance()
-      click('发布与应用')
+      switchPage('发布与应用')
       fireEvent.change(screen.getByLabelText('配方名称'), { target: { value: '未保存草稿' } })
-      click('心理状态调试器')
+      switchPage('心理状态调试器')
       select(a.id)
     }
     await advance()
@@ -206,13 +207,13 @@ it('keeps both same-look originals independent and suppresses input during editi
   await tap()
   expect(facts[1]).toMatchObject({ id: a.id, revision: 7 })
   const debuggerPage = within(screen.getByRole('region', { name: '心理状态调试器' }))
-  fireEvent.click(debuggerPage.getByRole('button', { name: '隔离试算' }))
+  fireEvent.click(debuggerPage.getByRole('button', { name: '隔离试算', pressed: false }))
   await tap(1)
-  fireEvent.click(debuggerPage.getByRole('button', { name: '时间轴与对照' }))
+  fireEvent.click(debuggerPage.getByRole('button', { name: '时间轴与对照', pressed: false }))
   await tap(1)
-  click('表单')
+  switchPage('表单')
   await tap(1)
-  click('心理状态调试器')
+  switchPage('心理状态调试器')
   await advance()
   ui.rerender(<Workbench host={host} recording />)
   await tap(1)
