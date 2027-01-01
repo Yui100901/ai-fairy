@@ -52,6 +52,31 @@ it.each(['cancel', 'lost', 'blur', 'dpi', 'uncaptured', 'observed'])(
   },
 )
 
+it.each(['before', 'after'] as const)(
+  'waits for the quiet check when capture is lost %s drag acceptance without a move or release', async when => {
+    const { host, done, started, accept, move } = drag()
+    if (when === 'before') fire('lostpointercapture')
+    accept()
+    await vi.advanceTimersByTimeAsync(40)
+    if (when === 'after') fire('lostpointercapture')
+    await vi.advanceTimersByTimeAsync(309)
+    expect(host.confirmDrag).not.toHaveBeenCalled()
+    expect(host.interaction.mock.calls).toEqual([[true]])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.confirmDrag).toHaveBeenCalledWith({ schema: 1, revision: 2, grip: false, sample: undefined })
+    expect(done).toHaveBeenCalledWith('stationary', false)
+    // Queued callbacks after the quiet check cannot revive this drag.
+    move()
+    fire('pointerup')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(host.confirmDrag).toHaveBeenCalledOnce()
+    expect(done).toHaveBeenCalledOnce()
+    expect(started).not.toHaveBeenCalled()
+    expect(host.interaction.mock.calls).toEqual([[true], [false]])
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
 it('uses one final check for a burst of OS moves without inferring a pointer release', async () => {
   const { host, done, started, move, accept } = drag()
   host.confirmDrag.mockResolvedValue(true)
@@ -68,7 +93,7 @@ it('uses one final check for a burst of OS moves without inferring a pointer rel
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it('ignores stale verification replies and pointer releases for another contact', async () => {
+it.each(['pointerup', 'lostpointercapture'])('ignores other contacts and stale replies after %s', async event => {
   const { host, done, started, accept, cancel } = drag()
   let finish!: (value: boolean) => void
   host.confirmDrag.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
@@ -76,8 +101,10 @@ it('ignores stale verification replies and pointer releases for another contact'
   fire('pointerup', 3)
   await vi.advanceTimersByTimeAsync(50)
   expect(host.confirmDrag).not.toHaveBeenCalled()
-  fire('pointerup')
-  await vi.advanceTimersByTimeAsync(0)
+  fire(event)
+  await vi.advanceTimersByTimeAsync(event === 'pointerup' ? 0 : 300)
+  expect(host.confirmDrag).toHaveBeenCalledOnce()
+  expect(host.interaction.mock.calls).toEqual([[true]])
   cancel()
   finish(true)
   await vi.advanceTimersByTimeAsync(0)
