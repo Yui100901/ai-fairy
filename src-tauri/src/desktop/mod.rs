@@ -317,7 +317,7 @@ fn reset_group(view: &WebviewWindow, pet: &Pet) {
     let state = view.state::<members::Positions>();
     if state.original(pet.id.as_str()).is_some() {
         state.truncate(pet.id.as_str(), 0);
-        let _ = view.set_size(layout::size(view.app_handle(), pet));
+        let _ = surface::resize(view, layout::size(view.app_handle(), pet));
     }
 }
 
@@ -352,9 +352,7 @@ fn resize(window: &WebviewWindow, id: PetId) -> Result<(), String> {
     {
         return members::update(window, id.as_str(), &scales, None).map(|_| ());
     }
-    window
-        .set_size(layout::size(window.app_handle(), &pet))
-        .map_err(|e| e.to_string())
+    surface::resize(window, layout::size(window.app_handle(), &pet)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

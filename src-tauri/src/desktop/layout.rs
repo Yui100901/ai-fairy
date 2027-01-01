@@ -512,7 +512,7 @@ pub(super) fn watch(window: &WebviewWindow, owner: Pet) {
                             actual.width.abs_diff(expected.width) > 1
                                 || actual.height.abs_diff(expected.height) > 1
                         }) {
-                            let _ = target.set_size(desired);
+                            let _ = super::surface::resize(&target, desired);
                         }
                     }
                     let dimensions =
