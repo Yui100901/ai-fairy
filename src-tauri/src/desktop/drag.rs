@@ -132,6 +132,21 @@ fn sample(window: &WebviewWindow) -> Result<Sample, &'static str> {
     })
 }
 
+#[cfg(any(target_os = "linux", test))]
+type HeldCursor = Result<Option<[f64; 2]>, &'static str>;
+
+#[cfg(any(target_os = "linux", test))]
+async fn wait_held(rx: tokio::sync::oneshot::Receiver<HeldCursor>) -> HeldCursor {
+    use tokio::time::{timeout_at, Duration, Instant};
+    // Both callers hold the group change lock. A stalled event loop must
+    // not block recall or accept a sample from a much later gesture.
+    let deadline = Instant::now() + Duration::from_millis(150);
+    match timeout_at(deadline, rx).await {
+        Ok(reply) if Instant::now() < deadline => reply.map_err(|_| "窗口已关闭")?,
+        _ => Ok(None),
+    }
+}
+
 // Group placement runs on an async worker. Only the held physical point
 // returns to Rust's layout code. No GTK object or coordinates go to JS.
 pub(super) async fn held_cursor(window: &WebviewWindow) -> Result<Option<[f64; 2]>, &'static str> {
@@ -142,6 +157,9 @@ pub(super) async fn held_cursor(window: &WebviewWindow) -> Result<Option<[f64; 2
         let (tx, rx) = tokio::sync::oneshot::channel();
         window
             .run_on_main_thread(move || {
+                if tx.is_closed() {
+                    return;
+                }
                 let point = if super::input::interacting(&target) {
                     sample(&target).map(|s| {
                         let scale = f64::from(s.native.scale_factor());
@@ -154,7 +172,7 @@ pub(super) async fn held_cursor(window: &WebviewWindow) -> Result<Option<[f64; 2
                 let _ = tx.send(point);
             })
             .map_err(|_| "无法读取窗口")?;
-        rx.await.map_err(|_| "窗口已关闭")?
+        wait_held(rx).await
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -236,6 +254,20 @@ pub(crate) fn correction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn member_drag_never_waits_indefinitely_for_gtk_or_accepts_a_late_sample() {
+        use tokio::time::{timeout, Duration};
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let result = timeout(Duration::from_millis(200), wait_held(rx)).await;
+        assert_eq!(result, Ok(Ok(None)));
+        assert!(tx.is_closed());
+        assert!(tx.send(Ok(Some([23., 12.]))).is_err());
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(Ok(Some([32., 43.]))).unwrap();
+        assert_eq!(wait_held(rx).await, Ok(Some([32., 43.])));
+    }
 
     #[test]
     fn member_drag_needs_a_held_sample_and_a_valid_root_point() {
