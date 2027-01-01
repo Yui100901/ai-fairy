@@ -91,7 +91,10 @@ function check(root) {
   assert.ok(!text(launcher).includes(root))
   assert.equal(lstatSync(launcher).mode & 0o111, 0o111)
   assert.equal(lstatSync(host).mode & 0o111, 0o111)
-  checkElf(readFileSync(host))
+  const hostBytes = readFileSync(host)
+  checkElf(hostBytes)
+  assert.ok(hostBytes.includes('__TAURI_BUNDLE_TYPE_VAR_APP') && !hostBytes.includes('__TAURI_BUNDLE_TYPE_VAR_UNK'),
+    'expected the AppImage bundle type in the exported host')
   const desktop = join(app, 'fairy-solo.desktop')
   run('desktop-file-validate', [desktop])
   assert.match(text(desktop), /^Exec=fairy-solo$/m)

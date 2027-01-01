@@ -51,6 +51,8 @@ chmod u+x "./测试小白.AppImage"
 
 导出器按 [AppDir 规范](https://docs.appimage.org/reference/appdir.html) 用 [backhand](https://docs.rs/backhand/0.25.5) 写入压缩文件系统。根目录包含 `AppRun`、桌面条目、图标和 `.DirIcon`。宿主位于 `usr/bin/fairy-solo`，资源、署名、依赖和运行时许可位于 `usr/share/fairy-solo`。生成后逐个回读文件和权限，核对成功后再发布。
 
+模板生成器先把宿主副本的 Tauri 包类型设为 AppImage，再计算模板摘要。打包小屋时，Tauri 会把第一个未指定的包类型改为 deb。构建完成后运行 `node scripts/check-installer.mjs deb`，从安装包解出实际的 `usr/bin/ai-fairy`，确认 deb 标记在模板之外，且恰好包含一份逐字节一致的模板。构建目录中的小屋程序在打包后会恢复原状，单独检查该文件无法发现安装包里的改写。
+
 完成构建后，在同一工作树运行 `node scripts/check-solo-linux.mjs`。检查机还需 `squashfs-tools`、`desktop-file-utils` 和 `patchelf`。脚本只在临时目录生成自制样例并在验证后清理。CI 会移动成品、删除生成目录、在隔离 XDG 和只读目录中自检，并注入损坏资源与缺失共享库。打包流程只发布原有小屋安装包。解包自检不能证明 FUSE 实际挂载、拖动、透明、穿透、音频或多屏表现。
 
 ## WebKitGTK 无托盘回归

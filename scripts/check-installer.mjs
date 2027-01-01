@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkSolo } from './check-solo.mjs'
@@ -15,6 +16,30 @@ export function checkDeb({ architecture, version, dependencies, files }, expecte
   assert.match(files, /(?:^|[ \t])(?:\.\/)?usr\/bin\/ai-fairy\s*$/m)
   assert.match(files, /(?:^|[ \t])(?:\.\/)?usr\/share\/applications\/[^\n]*\.desktop\s*$/m)
   assert.doesNotMatch(files, /\.(?:onnx|wav|whl|webm|tflite)\s*$/mi)
+}
+
+export function checkDebTemplate(house, template) {
+  const start = house.indexOf(template)
+  assert.ok(start > 0 && template.length > 0, 'missing or altered offline template in the deb payload')
+  assert.equal(house.indexOf(template, start + 1), -1, 'duplicate offline template in the deb payload')
+  const deb = '__TAURI_BUNDLE_TYPE_VAR_DEB'
+  assert.ok(house.subarray(0, start).includes(deb) || house.subarray(start + template.length).includes(deb),
+    'missing Tauri deb marker outside the embedded host')
+}
+
+// Tauri restores the build-tree binary after bundling. Only the copy in
+// the actual deb reveals whether the embedded AppImage host was changed.
+function checkDebPayload(path) {
+  const dir = mkdtempSync(join(tmpdir(), 'fairy-deb-'))
+  try {
+    execFileSync('dpkg-deb', ['--extract', path, dir])
+    const app = join(dir, 'usr/bin/ai-fairy')
+    assert.ok(lstatSync(app).isFile(), 'expected a regular Linux application')
+    const template = readFileSync('src-tauri/gen/solo-template/linux-x64.bin')
+    checkDebTemplate(readFileSync(app), template)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 export function checkNsis(buffer) {
@@ -91,6 +116,7 @@ function main(format) {
     arch = dpkg('--field', 'Architecture')
     checkDeb({ architecture: arch, version: dpkg('--field', 'Version'),
       dependencies, files: dpkg('--contents') }, version)
+    checkDebPayload(path)
   } else {
     execFileSync('hdiutil', ['verify', path], { stdio: 'inherit' })
     const targets = execFileSync('lipo', ['-archs', binary], { encoding: 'utf8' }).trim().split(/\s+/)
