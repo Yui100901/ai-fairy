@@ -1,4 +1,4 @@
-import { frameAlpha, hitThreshold, type RenderFrame } from '../appearance/frame'
+import { frameAlpha, hitThreshold, paintGeneration, type RenderFrame } from '../appearance/frame'
 
 type Side = 'left' | 'right'
 type Clip = { left: number; right: number }
@@ -28,6 +28,37 @@ export function visibleHand(frame: RenderFrame, side: Side, id?: string, clip?: 
     alpha[Math.floor(p.y * height) * width + Math.floor(p.x * width)]! >= hitThreshold)
   const nearest = visible.sort((a, b) => side === 'right' ? b.x - a.x : a.x - b.x)[0]
   if (nearest) return { ...nearest, bounds }
+}
+
+// Legacy packs may declare only the head. While a real hand is aligned,
+// confine its grip to the opaque runs through that marker, without giving
+// the rest of the drawing a body region. The pointer still checks alpha.
+const grips = new WeakMap<HTMLCanvasElement, {
+  generation: number; left: number; right: number; top: number; bottom: number
+}>()
+
+export function setOpeningGrip(canvas: HTMLCanvasElement, frame?: RenderFrame, hand?: { x: number; y: number }) {
+  grips.delete(canvas)
+  if (!frame || !hand || !frame.regions.length || frame.regions.some(r => r.id !== 'head')) return
+  const generation = paintGeneration(frame)
+  const pixels = frameAlpha(frame)
+  if (!pixels || generation === undefined) return
+  const { width, height, alpha } = pixels
+  const x = Math.floor(hand.x * width), y = Math.floor(hand.y * height)
+  const opaque = (u: number, v: number) => alpha[v * width + u]! >= hitThreshold
+  if (!(x >= 0 && x < width && y >= 0 && y < height && opaque(x, y))) return
+  let left = x, right = x + 1, top = y, bottom = y + 1
+  while (left > 0 && opaque(left - 1, y)) left--
+  while (right < width && opaque(right, y)) right++
+  while (top > 0 && opaque(x, top - 1)) top--
+  while (bottom < height && opaque(x, bottom)) bottom++
+  grips.set(canvas, { generation, left: left / width, right: right / width, top: top / height, bottom: bottom / height })
+}
+
+export function onOpeningGrip(canvas: HTMLCanvasElement, frame: RenderFrame, x: number, y: number) {
+  const grip = grips.get(canvas)
+  return grip && grip.generation === paintGeneration(frame) &&
+    x >= grip.left && x < grip.right && y >= grip.top && y < grip.bottom
 }
 
 // All projections are in the unit square of the *painted canvas*, including
