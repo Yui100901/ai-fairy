@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { invoke } from '@tauri-apps/api/core'
 import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
 import { packAdapter } from '../appearance/packAdapter'
+import { testPng } from '../appearance/pngFixture'
 import { pets } from '../preview/model'
 import { defaults } from '../profiles/model'
 import { FloatingPet } from './FloatingPet'
@@ -20,7 +22,7 @@ vi.mock('./dock', async original => ({
   ...await original<typeof import('./dock')>(),
   useDock: () => ({ active: true, peek: docked, detach: vi.fn(), tryDock: async () => false }),
 }))
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.mocked(invoke).mockReset() })
 
 type Side = 'left' | 'right'
 const size = 164, width = 176, left = 6
@@ -228,4 +230,180 @@ it.each(grabs)('starts a $side drag only from a painted hand $at ms after approa
   await attempt(at < 270 ? 7.5 : expected === 'idle' ? 42 : 54)
   expect(drag).toHaveBeenCalledOnce()
   expect(root.style.getPropertyValue('--edge-hand')).toBe('')
+})
+
+// One held cell, then six 12 fps cells. The same marker is still printed
+// in the cut, but the artist has moved the hand off it after the first cell.
+// The test uses the real renderer, clock, strip reader and floating button.
+async function reveal(side: Side, aim: 'hand' | 'head') {
+  vi.useFakeTimers()
+  vi.stubGlobal('devicePixelRatio', 1.5)
+  vi.stubGlobal('BroadcastChannel', undefined)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  docked = side
+  const hold = 'interaction:edge-peek-' + side, show = 'interaction:edge-show-' + side
+  const held = pose(side, hold)
+  const moved = pose(side, show)
+  const raster = moved.mask!()
+  for (let y = 153; y < 171; y++) for (let x = 45; x < 63; x++) {
+    const col = side === 'left' ? x : 245 - x
+    raster.data[(246 * y + col) * 4 + 3] = 0
+  }
+  const pending: number[] = []
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    const { action, assetId } = args as { action: string; assetId: number }
+    if (cmd === 'resolve_pack_action') {
+      const id = action === hold ? 1 : action === show ? 2 : 3
+      const count = id === 1 ? 1 : 6
+      return { requestedAction: id < 3 ? action : undefined, resolvedAction: action,
+        catalogRevision: id < 3 ? 4 : undefined, regions: held.regions, posterAvailable: false,
+        candidates: [{ assetId: id, kind: 'strip', frameCount: count, perStrip: 6, fps: 12,
+          cut: id < 3 ? { mode: id === 1 ? 'hold' : 'once', firstFrame: 0, lastFrame: count - 1,
+            markers: held.interaction!.markers } : undefined }] }
+    }
+    if (cmd === 'read_pack_still' || cmd === 'read_pack_strip') {
+      pending.push(assetId)
+      return testPng('sprite', assetId === 1 ? undefined : 6)
+    }
+    throw Error(cmd)
+  })
+  vi.stubGlobal('createImageBitmap', async () => {
+    const id = pending.shift()
+    if (id !== 1) await new Promise(resolve => setTimeout(resolve, 60))
+    return { id, height: 368, width: id === 1 ? 368 : 6 * 368, close() {} }
+  })
+  const shown: number[] = [], probed: number[] = []
+  const contexts = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    const stored = contexts.get(this)
+    if (stored) return stored
+    let pixels = held
+    const context = {
+      clearRect() {},
+      drawImage: (bitmap: { id: number }, x: number) => {
+        const cell = x / 368
+        if (bitmap.id === 2) (this.isConnected ? shown : probed).push(cell)
+        pixels = bitmap.id === 1 || bitmap.id === 2 && !cell ? held : moved
+      },
+      getImageData: () => pixels.mask!(),
+    } as unknown as CanvasRenderingContext2D
+    contexts.set(this, context)
+    return context
+  })
+  const drag = vi.fn(async () => {})
+  const ui = render(<FloatingPet host={{ list: vi.fn(), watch: vi.fn(), show: vi.fn(), drag }} pet={pets[0]} />)
+  const canvas = ui.container.querySelector('canvas')!
+  const root = canvas.closest('main')!
+  Object.defineProperties(root, { clientWidth: { value: width }, clientHeight: { value: 200 } })
+  project(canvas, root)
+  const button = canvas.closest('button')!
+  const pointer = { pointerType: 'mouse', isPrimary: true, pointerId: 1, buttons: 0,
+    clientX: side === 'right' ? 168 : 8, clientY: 108.5 }
+  const head = { ...pointer, clientX: side === 'right' ? 135 : 41, clientY: 54 }
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(220)
+  await advance(250)
+  expect(getFrame(canvas)?.interaction?.request).toBe(hold)
+  fireEvent.pointerOver(canvas, aim === 'hand' ? pointer : head)
+  fireEvent.mouseEnter(button)
+  await advance(120)
+  expect(getFrame(canvas)?.interaction?.request).toBe(show)
+  return { canvas, root, button, pointer, head, shown, probed, advance, drag }
+}
+
+it.each(['left', 'right'] as const)('protects the visible %s contact without interrupting the strip clock', async side => {
+  const { canvas, root, pointer, shown, probed, advance } = await reveal(side, 'hand')
+  const first = getFrame(canvas)
+  for (const ms of [25, 60, 140, 274]) {
+    await advance(ms)
+    expect(getFrame(canvas)).toBe(first)
+    expect(zoneAt(canvas, pointer.clientX, pointer.clientY)).toBe('body')
+    expect(readMask(root)[108]).toEqual(side === 'right' ? [99, 147, 161, 173] : [2, 14, 28, 76])
+    expect(zoneAt(canvas, side === 'right' ? 155 : 21, 108.5)).toBeNull()
+  }
+  expect(shown).toEqual([0])
+  expect(probed).toEqual([1, 2, 3, 4, 5])
+  await advance(1)
+  expect(getFrame(canvas)).toBeTruthy()
+  expect(getFrame(canvas)?.interaction).toBeUndefined()
+  expect(first?.flat?.keepHand).toBeUndefined()
+  expect(zoneAt(canvas, pointer.clientX, pointer.clientY)).toBeNull()
+})
+
+it.each(['head', 'leave', 'blur', 'cancel', 'move'] as const)('runs the normal reveal timeline on %s', async reason => {
+  const { canvas, pointer, head, shown, probed, advance } = await reveal('left', reason === 'head' ? 'head' : 'hand')
+  await advance(190)
+  if (reason === 'leave') fireEvent.pointerOut(canvas, pointer)
+  if (reason === 'blur') fireEvent.blur(window)
+  if (reason === 'cancel') fireEvent.pointerCancel(canvas, pointer)
+  if (reason === 'move') fireEvent.pointerMove(canvas, head)
+  await advance(110)
+  expect(canvas.getBoundingClientRect().left).toBe(left + Math.round(-34 * 2 / 5))
+  expect(zoneAt(canvas, pointer.clientX, pointer.clientY)).toBeNull()
+  await advance(180)
+  expect(probed).toEqual(reason === 'head' ? [] : [1, 2])
+  expect(shown).toEqual(reason === 'head' ? [0, 1, 2, 3, 4, 5] : [0, 3, 4, 5])
+  expect(canvas.getBoundingClientRect().left).toBe(left)
+})
+
+it.each((['left', 'right'] as const).flatMap(side => [145, 345, 550].map(at => ({ side, at }))))(
+  'accepts a real button gesture only on the $side grip at $at ms', async ({ side, at }) => {
+    const { button, pointer, advance, drag } = await reveal(side, 'hand')
+    await advance(at - 120)
+    const attempt = async (clientX: number) => {
+      await act(async () => {
+        fireEvent.pointerDown(button, { ...pointer, button: 0, buttons: 1, clientX })
+        fireEvent.pointerMove(button, { ...pointer, buttons: 1, clientX: 90 })
+        fireEvent.pointerUp(button, { ...pointer, button: 0, clientX: 90 })
+      })
+    }
+    await attempt(side === 'left' ? 155 : 21)
+    expect(drag).not.toHaveBeenCalled()
+    await attempt(pointer.clientX)
+    expect(drag).toHaveBeenCalledOnce()
+  })
+
+it('does not block a compatible pose, an empty image or a pointer across a transparent gap', () => {
+  const { canvas, view } = surface('left')
+  wait(120)
+  const current = pose('left', view.result.current!)
+  current.flat!.revealProgress = 0
+  const data = current.mask!().data
+  for (let y = 153; y < 171; y++) data[(246 * y + 57) * 4 + 3] = 0
+  setFrame(canvas, current)
+  const pointer = { clientX: 8, clientY: 108.5, pointerType: 'mouse', isPrimary: true }
+  fireEvent.pointerMove(canvas, pointer)
+  const keep = current.flat!.keepHand!
+  expect(keep(() => pose('left', view.result.current!, 3, 2))).toBe(false)
+  const empty = pose('left', view.result.current!)
+  empty.mask!().data.fill(0)
+  expect(keep(() => empty)).toBe(false)
+  const sample = vi.fn(() => empty)
+  // x=12 is opaque but the 1 px transparent crack separates it from the marker.
+  fireEvent.pointerMove(canvas, { ...pointer, clientX: 12 })
+  expect(keep(sample)).toBe(false)
+  expect(sample).not.toHaveBeenCalled()
+  fireEvent.pointerMove(canvas, pointer)
+  setFrame(canvas, null)
+  expect(keep(sample)).toBe(false)
+  expect(sample).not.toHaveBeenCalled()
+})
+
+it('does not snap back onto unrelated ink after releasing a lost opening contact', () => {
+  const { canvas, view } = surface('left')
+  wait(120)
+  const cell = (progress: number) => {
+    const frame = pose('left', view.result.current!)
+    frame.flat!.revealProgress = progress
+    return frame
+  }
+  setFrame(canvas, cell(0))
+  const missing = cell(.2)
+  missing.interaction!.markers = [{ id: 'hand', x: .19, y: .65, atMs: 0 }]
+  setFrame(canvas, missing)
+  expect(canvas.getBoundingClientRect().left).toBe(left + Math.round(-34 * .8))
+  const unrelated = cell(.8)
+  setFrame(canvas, unrelated)
+  expect(canvas.getBoundingClientRect().left).toBe(left + Math.round(-34 * .2))
+  expect(unrelated.flat?.keepHand).toBeUndefined()
 })

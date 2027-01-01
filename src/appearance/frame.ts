@@ -17,6 +17,10 @@ export interface RenderFrame {
     // An authored static pose still reports its media as a motion fallback.
     // Posters, substitutions and failed animation decodes have no such ID.
     stillAction?: string
+    // A desktop reveal may keep its current, still-live pose if the next
+    // cell would pull the marked grip out from under the pointer.
+    keepHand?(sample: () => RenderFrame): boolean
+    revealProgress?: number
     // Separate from the pose, prop and grip surfaces. Image-local coordinates.
     peekTouchAt?(x: number, y: number): { petId: string; revision: number; partId: string; hotspot: Hotspot } | undefined
     // Coordinates in the rig's unrotated reference image. Only the source

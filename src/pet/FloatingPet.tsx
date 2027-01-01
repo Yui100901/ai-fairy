@@ -379,7 +379,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
       // Avoid restarting the current pose in that intermediate render.
       pose: edge.action.startsWith('interaction:edge-show-') ? 'happy' as const : 'idle' as const,
       // A binding edit can change the held picture without a profile edit.
-      round: inputMap && edge.action.startsWith('interaction:edge-peek-') ? mind?.catalogRevision : edge.round }
+      round: mind?.catalogRevision ?? edge.round }
     if (scene && (!free || index === 0)) return { size, pose: actionPose(scene.action), action: ('duet' in scene && typeof scene.duet === 'string' && scene.duet) || scene.action }
     if (wave) return { size, pose: 'happy' as const, action: 'duet-wave' }
     const play = plays[index]!
