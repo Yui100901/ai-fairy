@@ -49,7 +49,7 @@ jobs:
       - run: node --test scripts/installer-tests.mjs scripts/performance-tests.mjs integrations/deepseek-harness/balance-plugin/tests.mjs
       - name: Check offline input diagnostics
         working-directory: scripts/drag-trace
-        run: python3 -B -m unittest test_analyze test_clicks
+        run: python3 -B -m unittest test_analyze test_clicks test_drags
       - run: pnpm test
       - run: pnpm build
 

@@ -114,3 +114,34 @@ python -B scripts/drag-trace/analyze.py --input physical --case fast "$env:TEMP/
 - trials 显示每轮观察，groups 按上述条件、下层控件和有无原生记录分别汇总。仅当目标为 visible 才把 lower-click 列为疑似整次漏点。点击透明处的 lower-click 是对照。
 - pet-click、lower-click 都要求同一侧依次有 down、up、click。lower-release 是只响应抬起的控件收到完整按下、抬起并触发动作，lower-up-only 是只有抬起、可伴随该动作。both 表示两侧都有按键相关事件，不一定都发生了完整点击。
 - refused 只计明确拒绝且两边无按键的轮次。若声明拒绝却出现按键，记 conflict。empty 表示没观察到按键，incomplete 表示单边序列不完整或重复。保留这些记录，不计为上层成功。
+
+## 多轮拖动复核
+
+[#754 实鼠验收](https://github.com/Yui100901/ai-fairy/issues/754#issuecomment-8282804611) 已关闭。[#759 实鼠验收](https://github.com/Yui100901/ai-fairy/issues/759#issuecomment-8284406855) 也已关闭。极短自动化拖动后下层孤立抬起、失捕后未移动分别由 [#780](https://github.com/Yui100901/ai-fairy/issues/780) 的 A、B 两组继续观察。只在有新的复现或对照记录时汇总，不用时长判断是否属于故障。
+
+同一构建、角色、体型和显示环境使用一份清单。先核对窗口前后位置，在日志目录写入 UTF-8 的 `drags.json`。以下示例没有预设是否移动。
+
+```json
+[
+  {
+    "run": "D01", "input": "automation", "case": "fast", "side": "left",
+    "scale": 150, "movement": "unknown",
+    "pet": "pet-D01.json", "lower": "lower-D01.json", "native": "fairy-drag-D01.json"
+  }
+]
+```
+
+从仓库根目录运行 `python -B scripts/drag-trace/drags.py "$env:TEMP/drags.json"`。沿用点击清单的 input、scale、编号、同目录文件与大小限制。缺少原生记录时省去 native。各端文件都要完整，不能把一次操作拆成多轮。
+
+- 探头用 fast 或 held，side 填 left 或 right。自由位置的 side 填 free，case 按快慢填 fast 或 held，未区分快慢可填 free。movement 按实际观察填写 moved、stationary、unknown。移动通知、失捕、确认回执不能单独替代位移观察。每轮只做一次系统拖动或应用跟手。取消、多次手势、未发起拖动、菜单恢复和校准需另存，用单轮分析器复核，不纳入拖动分母。
+- 可选 delivery 沿用点击清单的填写规则。excluded 单列按下前被拒、两端均未见按下、仅见其他按下或与拒绝声明冲突的尝试。只有页面收到唯一一次 pointerdown 且确实申请拖动，才纳入 groups。
+- trials 中的 fromDownMs 按页面序号计算，从本轮 pointerdown 到 drag 或 grip 请求、pointerup、首个 move 回调和单次捕获后的失捕。缺失保留 null。beforeLastLock 是原生记录最后一次 lock 之前最近的穿透调用结果，含失败。若 nativeLocks 多于一次，应回看原始序列确认归属。不要用跨进程时差推断系统投递或拖动是否生效。
+- groups 按输入、操作、侧别、缩放、位移、下层控件、实际请求路径和有无原生记录分开。lower 分列 empty、up-only、click、release、incomplete 各有几轮。releaseActions 是下层 release-action 的事件总数，upOnlyActions 仅统计孤立抬起轮中执行的动作，二者有重叠。普通按钮仅在依次收到 down、up、click 时才计完整点击。
+
+## 首次点击的证据与分母
+
+[#762 常规实鼠验收](https://github.com/Yui100901/ai-fairy/issues/762#issuecomment-8284407667) 已完成。极短输入的首次投递归 [#783](https://github.com/Yui100901/ai-fairy/issues/783)。仍用 clicks.py 和上面的点击清单，path 可另填 switch，表示同一窗口从另一侧耳朵直接移入，side 填本次目标侧。一次按下单独记录，别将前一次定位点击写进同一轮。
+
+- target 是预期位置。现场独立确认按下当帧的可见性、遮挡和窗口层级后，另填 `"verified": "visible"` 或 `"verified": "transparent"`。缺证据时省略或填 unknown。参考截图、原生 firstSolid、工具预判、下层点击本身都不足以证明按下当帧的命中。物理坐标和原始画面只留现场，按编号对照。
+- trials 保留原始分类 outcome，另报 evidence。review 在相同条件下合计各投递状态，分列按下前拒绝 refused、未见按下 no-down、透明处合法穿透 transparent、可见处上层完整点击 upper、可见处下层完整点击 lower、证据不足 inconclusive。两侧都有按键、记录冲突或目标不符时不计完整命中。
+- eligible 仅统计普通按钮对照中明确已发送、预期和实测均可见、非校准且只有一方完整接收的 upper 与 lower。lowerRate 为 lower / eligible，零分母返回 null。例如工具在按下前拒绝 8 次，实际投递 0 次，比例未知。旧清单仍可统计事件，缺少 verified 时不会按计划落点算漏点率。

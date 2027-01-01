@@ -72,6 +72,37 @@ class ClickTrials(unittest.TestCase):
         self.assertEqual(result["groups"][-1]["outcomes"], {"lower-release": 1, "lower-up-only": 1})
         self.assertEqual(sum(group["total"] for group in result["groups"]), len(rows))
 
+    def test_refusal_and_missing_presses_never_give_a_zero_miss_rate(self):
+        rows = [self.trial(f"r{i}", delivery="refused") for i in range(8)]
+        rows.extend([self.trial("empty"), self.trial("onlyUp", lower=("up",))])
+        review, = self.report(rows)["review"]
+        self.assertEqual(review["counts"], {"refused": 8, "no-down": 2})
+        self.assertEqual(review["eligible"], 0)
+        self.assertIsNone(review["lowerRate"])
+
+    def test_only_verified_complete_visible_clicks_enter_the_denominator(self):
+        rows = [self.trial("hit", PET, verified="visible"),
+                self.trial("miss", lower=CLICK, verified="visible"),
+                self.trial("legacy", lower=CLICK),
+                self.trial("unknown", PET, verified="visible", delivery="unknown"),
+                self.trial("changed", lower=CLICK, verified="transparent"),
+                self.trial("both", PET, CLICK, verified="visible"),
+                self.trial("partial", ("pointerdown",), verified="visible"),
+                self.trial("conflict", PET, delivery="refused", verified="visible"),
+                self.trial("control", lower=CLICK, verified="transparent", target="transparent",
+                           path="calibration"),
+                self.trial("switch", PET, verified="visible", path="switch"),
+                self.trial("release", PET, mode="release", verified="visible")]
+        direct, control, switch, release = self.report(rows)["review"]
+        self.assertEqual(direct["counts"], {"upper": 1, "lower": 1, "inconclusive": 6})
+        self.assertEqual((direct["eligible"], direct["lowerRate"]), (2, .5))
+        self.assertEqual(control["counts"], {"transparent": 1})
+        self.assertIsNone(control["lowerRate"])
+        self.assertEqual(switch["lowerRate"], 0)
+        self.assertIsNone(release["lowerRate"])
+        with self.assertRaises(ValueError):
+            self.report([self.trial("bad", verified=True)])
+
     def test_invalid_metadata_and_mismatched_traces(self):
         row = self.trial("case", PET)
         other = self.trial("other", native=True)

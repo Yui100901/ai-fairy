@@ -1,4 +1,4 @@
-"""Compare one #754, #759 or #762 trial. Never interleave events from separate clocks."""
+"""Compare one #754, #759, #762 or #780 trial. Never interleave events from separate clocks."""
 import argparse
 from collections import Counter
 import json
@@ -40,13 +40,20 @@ def valid_event(event, source, allowed):
             and event["hit"] in ("solid", "hole", "unknown"))
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return fields
+
+
 def read(path, source):
     # Bound the read even if the file changes size. Accept Windows UTF-8 BOM.
     with path.open("rb") as stream:
         data = stream.read(512 * 1024 + 1)
     if len(data) > 512 * 1024:
         raise ValueError("trace too large")
-    log = json.loads(data.decode("utf-8-sig"))
+    log = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_fields)
     fields = {"schema", "source", "run", "startedAt", "events", "dropped"}
     if source == "lower":
         fields.add("mode")
@@ -178,7 +185,7 @@ def compare(pet, lower, native=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, choices=("physical", "automation"))
-    parser.add_argument("--case", required=True, choices=("fast", "held", "free", "restore", "transparent", "direct", "hover", "calibration"))
+    parser.add_argument("--case", required=True, choices=("fast", "held", "free", "restore", "transparent", "direct", "hover", "switch", "calibration"))
     parser.add_argument("pet", type=Path)
     parser.add_argument("lower", type=Path)
     parser.add_argument("native", type=Path, nargs="?")
