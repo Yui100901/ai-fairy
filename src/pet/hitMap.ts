@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, type RefObject } from 'react'
 import type { Desktop } from '../desktop'
 import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
@@ -196,6 +196,7 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
 // layout must not finish after the current mask. Discard intermediate frames.
 interface Write { rows: number[][]; scale?: 2; failed: () => void }
 const writes = new WeakMap<NonNullable<Desktop['setMask']>, Write>()
+const mountedSurfaces = new WeakMap<NonNullable<Desktop['setMask']>, HTMLElement>()
 
 export async function publishMask(host: Desktop, rows: number[][], failed: () => void, scale?: 2) {
   const write = host.setMask
@@ -296,14 +297,30 @@ export function useHitMap(
   reportFailure: () => void,
   maxScale?: 2,
 ) {
+  // React mounts the replacement's layout effects before retiring the old
+  // passive effects. A solo service refresh can also replace the host object
+  // while keeping the same window and mask writer.
+  useLayoutEffect(() => {
+    const write = host?.setMask, element = root.current
+    if (!write || !element || compatible) return
+    mountedSurfaces.set(write, element)
+    return () => {
+      if (mountedSurfaces.get(write) === element) mountedSurfaces.delete(write)
+    }
+  }, [host, compatible, root])
   useEffect(() => {
     if (!host?.setMask || compatible) return
+    const write = host.setMask
     const element = root.current
     const stop = element && observeCrossing(host, element)
     return () => {
       stop?.()
       if (element) retire(element)
-      void publishMask(host, [], () => {})
+      // [] enables ordinary input for a real exit or error controls. During a
+      // handoff, keep the window transparent until its successor paints.
+      const next = mountedSurfaces.get(write)
+      const blank = next ? Array.from({ length: next.clientHeight || 1 }, () => []) : []
+      void publishMask(host, blank, () => {})
     }
   }, [host, compatible, root])
   useEffect(() => {

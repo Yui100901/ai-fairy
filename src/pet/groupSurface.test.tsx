@@ -328,6 +328,10 @@ it('retires a rejected owner and ignores late window and decoded frames after a 
   visual.mockImplementationOnce(() => new Promise(resolve => { stale = resolve }))
     .mockResolvedValueOnce({ ...initial, packId: 'second', revision: 2 })
   await act(async () => { changed(); changed() })
+  // The next surface owns this window before its first decoded frame.
+  // A zero-height layout still needs a real, entirely transparent row.
+  expect(setMask).toHaveBeenLastCalledWith([[]])
+  expect(setMask).not.toHaveBeenCalledWith([])
   const canvas = member(0).querySelector('canvas')!
   expect(getFrame(canvas)?.aspect).toBe(2)
   await act(async () => {

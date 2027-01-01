@@ -206,3 +206,31 @@ it('publishes the device scale with its rows and retires a hidden X11 surface tr
     expect(app.row(35)).toEqual([0, 20])
   } finally { vi.unstubAllGlobals() }
 })
+
+it('keeps a refreshed writer transparent and releases compatibility and retired windows', async () => {
+  vi.useFakeTimers()
+  const write = vi.fn(async (_rows: number[][]) => {})
+  const host = { setMask: write } as unknown as Desktop
+  function Surface({ api, compatible = false }: { api: Desktop; compatible?: boolean }) {
+    const root = useRef<HTMLElement>(null)
+    useHitMap(api, root, 'same window', compatible, vi.fn())
+    return <main ref={root} />
+  }
+  const view = render(<Surface api={host} />)
+  Object.defineProperty(view.container.querySelector('main')!, 'clientHeight', { value: 3 })
+  const refreshed = { ...host }
+  view.rerender(<Surface api={refreshed} />)
+  await tick(20)
+  expect(write).toHaveBeenCalledWith([[], [], []])
+  expect(write).not.toHaveBeenCalledWith([])
+
+  view.rerender(<Surface api={refreshed} compatible />)
+  await tick(20)
+  expect(write).toHaveBeenLastCalledWith([])
+  view.rerender(<Surface api={refreshed} />)
+  await tick(20)
+  expect(write).toHaveBeenLastCalledWith([[], [], []])
+  view.unmount()
+  await tick(20)
+  expect(write).toHaveBeenLastCalledWith([])
+})
