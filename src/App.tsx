@@ -223,6 +223,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const [partTarget, setPartTarget] = useState<PetId>()
   const [rosterOpen, setRosterOpen] = useState<'list' | 'import'>()
   const [rosterWizard, setRosterWizard] = useState(false)
+  const [portraitOpen, setPortraitOpen] = useState(false)
   const [playPanel, setPlayPanel] = useState<'gather' | 'sling'>()
   const busy = windows.busy || profiles.saving
   const canEdit = !profiles.failed && !profiles.loading && profiles.snapshot.status === 'ready'
@@ -406,12 +407,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           {windows.hideAll && <button className="group-control" disabled={busy || !windows.open.length}
             title="收回桌面上的所有精灵，保留本次复制设置" onClick={windows.hideAll}>收回所有</button>}
         </div>
-        <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing}>
+        <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || portraitOpen || !!editing}>
           {canEdit && rosterOpen && profiles.editRoster && <Roster pets={roster} busy={busy}
             edit={profiles.editRoster} settings={pet => setEditor({ pet })} studio={host?.studio} preview={!host}
             startImport={rosterOpen === 'import'} onWizard={setRosterWizard} />}
         </CoveredPreviews.Provider>
-        <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
+        <CoveredPreviews.Provider value={away || duetOpen || !!playPanel || studioOpen || portraitOpen || !!editing || rosterWizard}>
           <section className="room" aria-label="我的精灵">
             {pets.map(pet => (
               <PetCard remind={speech.remind} showAlerts={target => { selectAlertPet(pet.id); tabs.showAlerts(target) }} label={petLabel(pet, pets)} key={pet.id + '/' + pet.generation} pet={pet}
@@ -529,7 +530,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       {host?.welcome && canEdit && !profiles.snapshot.rosterRevision && !!pets.length && <Welcome pets={pets}
         follow={follow} save={profiles.save} />}
       <CoveredPreviews.Provider value={duetOpen || !!playPanel || studioOpen || !!editing || rosterWizard}>
-        <ChatPanel reportPhase={hostPhase} addressPrefs={addressPrefs} configure={canEdit ? id => {
+        <ChatPanel onPortraitOpen={setPortraitOpen} reportPhase={hostPhase} addressPrefs={addressPrefs} configure={canEdit ? id => {
           const pet = pets.find(p => p.id === id)
           if (pet) { access.close(); setEditor({ pet, initialPage: 'model' }) }
         } : undefined} modelSettings={modelSettings} speech={speech} revoked={access.revoked} notices={access.notices} onRecording={setReceiving}

@@ -188,6 +188,25 @@ it('cannot capture an uncommitted source, an invalid model or an empty actor', a
   expect(send).not.toHaveBeenCalled()
 })
 
+it('releases covered house previews only while the portrait panel is open', async () => {
+  const { props, rerender, unmount } = setup()
+  const onPortraitOpen = vi.fn()
+  rerender(<ChatPanel {...props} onPortraitOpen={onPortraitOpen} />)
+  expect(onPortraitOpen).not.toHaveBeenCalled()
+  click('看看我')
+  grant(0)
+  await shot()
+  expect(onPortraitOpen.mock.calls).toEqual([[true]])
+  click('取消')
+  expect(onPortraitOpen.mock.calls).toEqual([[true], [false]])
+  click('和伙伴合影')
+  rerender(<ChatPanel {...props} onPortraitOpen={onPortraitOpen} focus={{ petId: props.pets[1]!.id, serial: 2 }} />)
+  expect(onPortraitOpen.mock.calls.slice(2)).toEqual([[true], [false]])
+  click('看看我')
+  unmount()
+  expect(onPortraitOpen.mock.calls.slice(4)).toEqual([[true], [false]])
+})
+
 it.each(['look', 'service', 'revoke', 'switch', 'cancel'])('retires the old picture on %s', async change => {
   const { props, rerender, send } = setup()
   click('看看我')

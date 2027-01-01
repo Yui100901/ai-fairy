@@ -34,6 +34,7 @@ interface Controls {
   diagnose?: (runtime: Builtin) => void
   openOfficial?: (runtime: Builtin) => Promise<void>
   onActivity?: (pet: PetId, action: ChatActivity) => void
+  onPortraitOpen?: (open: boolean) => void
 }
 
 interface AudioControls {
@@ -226,7 +227,7 @@ function Conversation({
 }
 
 function Thread({
-  pet, thread, stage, demo, route, modelSettings, configure, toggle, diagnose, openOfficial, notices, mic, speech,
+  pet, thread, stage, demo, route, modelSettings, configure, toggle, diagnose, openOfficial, notices, mic, speech, onPortraitOpen,
 }: Controls & AudioControls & {
   pet: Profile
   stage: ReplyStage
@@ -278,7 +279,13 @@ function Thread({
     reviewFor(undefined)
   },[service?.revision,thread.target.sessionId,thread.pending])
   const canShoot = direct && canSend && !mic.view && modelSettings && !modelSettings.preview
-  if (portrait && canShoot && modelSettings) {
+  const portraitOpen = !!portrait && !!canShoot
+  useLayoutEffect(() => {
+    if (!portraitOpen || !onPortraitOpen) return
+    onPortraitOpen(true)
+    return () => onPortraitOpen(false)
+  }, [portraitOpen, onPortraitOpen])
+  if (portraitOpen && modelSettings) {
     const { pets, chat } = modelSettings.snapshot
     const version = JSON.stringify([thread.target, chat?.revision, chat?.services.find(s => s.serviceId === direct.serviceId),
       pets.map(p => [p.id, p.enabled, p.revision, p.appearance, p.packId, p.modelSettings])])
