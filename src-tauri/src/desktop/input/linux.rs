@@ -5,7 +5,7 @@ use gtk::{
     prelude::{WidgetExt, WidgetExtManual},
     ApplicationWindow,
 };
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 impl Mask {
     fn region(&self) -> Option<gtk::cairo::Region> {
@@ -64,12 +64,18 @@ pub(crate) fn shape(window: &WebviewWindow, watch: bool) -> Result<(), String> {
                 // mask after each map, without retaining the webview itself.
                 let app = target.app_handle().clone();
                 let label = target.label().to_owned();
-                let reapply = move |widget: &ApplicationWindow| refresh(widget, &app, &label);
-                // WebKit can keep the same CSS geometry and skip repainting a
-                // still frame on a scale change. The server region is in pixels.
-                native.connect_scale_factor_notify(reapply.clone());
+                let reapply = move |widget: &ApplicationWindow, scaled: bool| {
+                    refresh(widget, &app, &label);
+                    // WebKit may skip media queries until the next gesture
+                    // when only GTK's scale changes. Wake this window only.
+                    if scaled {
+                        let _ = app.emit_to(label.as_str(), "pet-scale-changed", ());
+                    }
+                };
+                let scaled = reapply.clone();
+                native.connect_scale_factor_notify(move |widget| scaled(widget, true));
                 native.connect_map_event(move |widget, _| {
-                    reapply(widget);
+                    reapply(widget, false);
                     gtk::glib::Propagation::Proceed
                 });
             }

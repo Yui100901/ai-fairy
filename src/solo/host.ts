@@ -1,3 +1,4 @@
+import { watchWindowScale } from '../adapters/windowScale'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -89,6 +90,7 @@ export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = f
       return await invoke<unknown>('solo_confirm_drag', { request: { schema, ticket, sample } }) === true
     },
     placeMembers: drag => invoke('solo_members', { drag }),
+    watchScale: watchWindowScale,
     watchMove: moved => getCurrentWindow().onMoved(moved),
     setMask,
     interaction: (active, choice) => invoke('solo_interaction', { active, choice }),

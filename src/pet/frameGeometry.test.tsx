@@ -9,6 +9,7 @@ import type { Desktop } from '../desktop'
 import { usePeekOffset } from './interactionPhase'
 import { usePerchAlignment } from './Perch'
 import { silhouette, useHitMap } from './hitMap'
+import { usePetViewport } from './viewport'
 import { zoneAt } from './gesture'
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
@@ -27,7 +28,7 @@ function sprite(left: number, bottom = 90, width = 20): RenderFrame {
 
 // Only the decoder is replaced. Exercise the real renderer lifecycle,
 // including its 250 ms status throttle and the desktop mask scheduler.
-function stage(walk = false, maxScale?: 2) {
+function stage(walk = false, maxScale?: 2, watchScale?: Desktop['watchScale']) {
   vi.useFakeTimers()
   let player!: RenderContext
   const registry: Registry = { pack: {
@@ -39,6 +40,7 @@ function stage(walk = false, maxScale?: 2) {
   const failed = vi.fn()
   const action = walk ? 'interaction:ledge-walk-left' : 'interaction:edge-peek-left'
   function View({ packId }: { packId: string }) {
+    usePetViewport(watchScale)
     const root = useRef<HTMLElement>(null)
     usePeekOffset(root, walk ? undefined : 'left', 100, { size: 100, left: 0 })
     usePerchAlignment(root, walk ? .9 : undefined, 100, false, walk ? 'left' : undefined, true)
@@ -56,7 +58,7 @@ function stage(walk = false, maxScale?: 2) {
   const status = vi.fn()
   root.addEventListener('fairy-frame-ready', status)
   return {
-    canvas, offset, baseline, setMask, status,
+    canvas, offset, baseline, setMask, status, current: () => player,
     row: (y: number) => setMask.mock.calls.at(-1)![0][y],
     draw: (f: RenderFrame) => act(() => player.publish(() => f)),
     clear: () => act(() => player.invalidate()),
@@ -233,4 +235,32 @@ it('keeps a refreshed writer transparent and releases compatibility and retired 
   view.unmount()
   await tick(20)
   expect(write).toHaveBeenLastCalledWith([])
+})
+
+it('rebuilds the still frame and mask before a gesture when only the native scale changes', async () => {
+  vi.stubGlobal('devicePixelRatio', 2)
+  try {
+    let changed!: () => void
+    const app = stage(true, 2, async handler => {
+      changed = handler
+      return () => {}
+    })
+    app.draw(sprite(70))
+    await tick(40)
+    expect(app.current().dpr).toBe(2)
+    expect(app.row(70)).toEqual([140, 180])
+    for (const ratio of [1, 2]) {
+      const prior = app.current()
+      vi.stubGlobal('devicePixelRatio', ratio)
+      changed()
+      await tick(32)
+      expect(prior.signal.aborted).toBe(true)
+      expect(app.current().dpr).toBe(ratio)
+      expect(zoneAt(app.canvas, 75, 35)).toBeNull()
+      app.draw(sprite(70))
+      await tick(32)
+      expect(app.row(35 * ratio)).toEqual([70 * ratio, 90 * ratio])
+      expect(zoneAt(app.canvas, 75, 35)).toBe('head')
+    }
+  } finally { vi.unstubAllGlobals() }
 })
