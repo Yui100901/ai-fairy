@@ -10,28 +10,28 @@ pub(in crate::packs) const SIDECAR: &str = "lines.json";
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Book {
-    pub(super) name: String,
-    pub(super) lines: Vec<Line>,
+    pub(in crate::packs) name: String,
+    pub(in crate::packs) lines: Vec<Line>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Line {
-    pub(super) id: String,
-    scene: String,
+pub(in crate::packs) struct Line {
+    pub(in crate::packs) id: String,
+    pub(in crate::packs) scene: String,
     #[serde(
         default,
         deserialize_with = "optional",
         skip_serializing_if = "Option::is_none"
     )]
-    stage: Option<String>,
+    pub(in crate::packs) stage: Option<String>,
     #[serde(
         default,
         deserialize_with = "optional",
         skip_serializing_if = "Option::is_none"
     )]
-    hotspot: Option<String>,
-    pub(super) text: String,
+    pub(in crate::packs) hotspot: Option<String>,
+    pub(in crate::packs) text: String,
     #[serde(
         default,
         deserialize_with = "optional",

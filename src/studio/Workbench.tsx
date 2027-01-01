@@ -1,3 +1,4 @@
+import { PartExportReview, usePartReview } from './interactions/PartExportReview'
 import { readShelf, type Preset } from '../psychology/repository'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -80,7 +81,8 @@ function Ask({ question, yes, proceed, cancel }: Question & { cancel: () => void
 }
 
 type Choices = { grant?: Grant; dialogue?: boolean; details?: boolean; behavior?: boolean; parts?: boolean }
-function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, saved, dirty }: {
+function Deploy({ studioRevision, work, pet, shelf, api, tts, disabled, apply, run, create, saved, dirty }: {
+  studioRevision: number
   saved?: Work
   dirty: boolean
   create?: () => void
@@ -96,11 +98,9 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   const [companions,setCompanions]=useState<Preset[]>([])
   const [companion,setCompanion]=useState<Preset>()
   const [share,include]=useState(false)
-  const [shareParts, setShareParts] = useState(false)
   const [loadError,warn]=useState('')
   useEffect(()=>{
     setCompanion(undefined);include(false);warn('')
-    setShareParts(false)
   },[work.id,work.packId])
   useEffect(()=>{
     if(!share)return
@@ -130,10 +130,12 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
   const selected = shelf.packs.find(p => p.packId === pack)
   const local = pack && selected && !selected.model && pet?.packId === pack ? pet.partDesigns?.[pack] : undefined
   const design = local && local.packId === pack ? local : undefined
-  const merge = shareParts && design
+  const review = usePartReview(api, design && pet ? {
+    studioRevision, workId: work.id, petId: pet.id, revision: pet.revision,
+  } : undefined, library?.id)
+  const merge = review.enabled && design
   const rules = design?.interactions.rules ?? []
   const phrases = rules.flatMap(rule => rule.line ? [rule.line] : [])
-  const unresolved = rules.filter(rule => rule.lineId && !library?.lines.some(line => line.id === rule.lineId))
   const files = ['manifest.json', 'appearance.json', '动作素材', ...(library ? ['lines.json', ...(library.lines.some(l => l.audio) ? ['台词原音'] : [])] : []),
     ...(merge ? ['本只部位互动'] : []),
     ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : []), ...(share&&companion?['psychology.json']:[])]
@@ -188,17 +190,11 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
     <strong>导出素材</strong>
     {api&&pack&&!selected?.model&&<div className="fs-module">
       {design && <>
-        <label className="fs-check"><input type="checkbox" checked={shareParts}
-          onChange={event => setShareParts(event.target.checked)} />合并当前精灵的部位互动</label>
-        <p>默认只保留形象包原有的部位互动。勾选后会合并本只已保存的设置，替换同部位、同手势的规则。</p>
-        <details>
-          <summary>核对将公开的部位设置 · {rules.length} 条规则 · {phrases.length} 句自定义短句</summary>
-          <p>包含部位名称、热区、手势、条件、动作、情绪和台词引用。标注来源、锁定状态及本只好感度留在本机。</p>
-          {phrases.length > 0 && <ul>{phrases.map((line, index) => <li key={index}>{line}</li>)}</ul>}
-        </details>
-        {merge && unresolved.length > 0 && <p className="fs-warning">
-          有 {unresolved.length} 条规则引用了作品台词库中没有的台词。导出会保留引用，不会额外附带本只台词库或原音。
-        </p>}
+        <label className="fs-check"><input type="checkbox" checked={review.enabled}
+          onChange={event => review.toggle(event.target.checked)} />合并当前精灵的部位互动</label>
+        <p>默认沿用形象包的作者设置。勾选后以本只已保存的同部位、同手势规则覆盖作者设置。</p>
+        <p>核对将公开的部位设置 · 本只 {rules.length} 条规则 · {phrases.length} 句自定义短句</p>
+        {merge && pet && <PartExportReview state={review} owner={pet.name + ' · ' + shortId(pet.id)} />}
       </>}
       <label><input type="checkbox" checked={share} onChange={e=>{include(e.target.checked);setCompanion(undefined)}}/>随形象包附带公开心理配方</label>
       {share&&<>
@@ -218,13 +214,18 @@ function Deploy({ work, pet, shelf, api, tts, disabled, apply, run, create, save
       {api && library && <button disabled={!!shelf.draft} onClick={() => run(async () => {
         if (await api.exportBook(library.id)) return '已导出台词库和原音。'
       })}>导出台词库</button>}
-      {api && pack && !selected?.model && <button disabled={disabled||(share&&!companion)} onClick={() => run(async () => {
+      {api && pack && !selected?.model && <button disabled={disabled || (share && !companion) || (review.enabled && !review.approval)} onClick={() => run(async () => {
         if(share&&companion) {
           const current=(await readShelf()).presets.find(p=>p.module.id===companion.module.id)
           if(JSON.stringify(current?.module)!==JSON.stringify(companion.module))throw Error('配方已变化，请重新选择。')
         }
         const modules = { persona: work.persona, behavior: work.behavior, ...(share && companion ? { psychology: companion.module } : {}) }
-        if (await api.exportPack(pack, library?.id ?? 'none', modules, ...(merge ? [merge] : []))) return '已导出形象包。'
+        if (review.enabled && !review.approval) return
+        try {
+          if (await api.exportPack(pack, library?.id ?? 'none', modules, ...(review.approval ? [review.approval] : []))) return '已导出形象包。'
+        } finally {
+          review.confirm(false)
+        }
       })}>导出作品形象包</button>}
     </div>
   </>
@@ -595,12 +596,12 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
               <LibraryEditor shelf={shelf} confirm={confirm} api={api} pet={pet} speech={speech}
                 tts={tts} ttsApi={ttsApi} run={run} generating={setGenerating} />
             </> : page === 3 ? <PublicEditor work={work} patch={patch} book={shelf.book} /> :
-              <Deploy create={create && (() => run(async () => {
+              <Deploy studioRevision={studio.revision} create={create && (() => run(async () => {
                 const created = await create({ name: work.name, appearance: work.appearance, packId: work.packId,
                   workId: work.id, studioRevision: studio.revision })
                 setTarget(created.id)
                 return '已新建 ' + created.name + ' · ' + shortId(created.id) + '。'
-              }))} key={JSON.stringify([work.id, pet?.id, pet?.revision, library?.id, tts.revision])}
+              }))} key={JSON.stringify([studio.revision, work.id, work.packId, work.dialogue.libraryId, pet?.id, pet?.revision, pet?.dialogue?.libraryId, library?.id, tts.revision])}
               work={work} shelf={shelf} pet={pet} api={api} tts={tts} disabled={!canDeploy}
               saved={saved} dirty={dirty || conflict || actionDirty || mindDirty}
               apply={(show, choices) => show && (actionDirty || mindDirty) ? leave(() => apply(true, choices)) : apply(show, choices)} run={run} />}

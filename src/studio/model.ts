@@ -1,3 +1,4 @@
+import type { PartApproval, PartExportInput, PartReview } from './interactions/PartExportReview'
 import { semanticId } from '../appearance/hotspots'
 import type { AuthorApi } from './actions/api'
 import type { ModelSettings } from '../appearance/model3d'
@@ -106,7 +107,8 @@ export interface StudioApi {
   discardAudio(audio: string): Promise<void>
   generate(request: Request): Promise<string>
   exportBook(id: string): Promise<string | null>
-  exportPack(packId: string, libraryId?: string, modules?: PublicModules, partDesign?: PartDesign): Promise<string | null>
+  reviewParts?(input: PartExportInput): Promise<PartReview>
+  exportPack(packId: string, libraryId?: string, modules?: PublicModules, partReview?: PartApproval): Promise<string | null>
 }
 
 export const scenes: Record<Scene, string> = {

@@ -165,6 +165,25 @@ pub(crate) fn valid_gesture(value: &str) -> bool {
     )
 }
 
+pub(super) fn valid_stage(v: &str) -> bool {
+    matches!(
+        v,
+        "head"
+            | "clingy"
+            | "soothed"
+            | "body"
+            | "curious"
+            | "weary"
+            | "upset"
+            | "angry"
+            | "lift"
+            | "long"
+            | "swing"
+            | "shake"
+            | "release"
+    )
+}
+
 impl Rule {
     pub(super) fn available(&self, info: &Info) -> bool {
         self.action.as_ref().is_none_or(|action| {
@@ -190,24 +209,7 @@ impl Rule {
         if !valid_id(&self.part_id) || !valid_gesture(&self.gesture) {
             return Err("partId 或 gesture 无效");
         }
-        if self.stage.as_deref().is_some_and(|v| {
-            !matches!(
-                v,
-                "head"
-                    | "clingy"
-                    | "soothed"
-                    | "body"
-                    | "curious"
-                    | "weary"
-                    | "upset"
-                    | "angry"
-                    | "lift"
-                    | "long"
-                    | "swing"
-                    | "shake"
-                    | "release"
-            )
-        }) {
+        if self.stage.as_deref().is_some_and(|v| !valid_stage(v)) {
             return Err("stage 不是触摸或抓取阶段");
         }
         if self.when_emotion.as_deref().is_some_and(|e| !emotion(e))

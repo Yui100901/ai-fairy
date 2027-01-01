@@ -99,7 +99,7 @@ impl Design {
 }
 
 impl Interactions {
-    fn parents(&self) -> BTreeMap<String, String> {
+    pub(in crate::packs) fn parents(&self) -> BTreeMap<String, String> {
         let mut result = BTreeMap::new();
         for p in &self.parts {
             result.insert(p.id.clone(), p.parent.as_ref().unwrap_or(&p.base).clone());

@@ -165,6 +165,7 @@ fn main() {
             packs::read_pack_model,
             packs::rename_pack,
             packs::export_pack,
+            packs::part_review::review_part_export,
             packs::delete_pack,
             packs::lines::list_books,
             packs::lines::load_book,
