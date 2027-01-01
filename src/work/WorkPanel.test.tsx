@@ -70,9 +70,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const card = (name = '小白') => within(screen.getByRole('article', { name }))
 const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }))
 const edit = (name = '小白') => {
-  fireEvent.click(screen.getByRole('button', { name: '设置' + name }))
+  fireEvent.click(card(name).getByRole('button', { name: '设置' + name }))
   tab('互动')
   expect(screen.getByRole('tab', { name: '用户互动', selected: true })).toBeTruthy()
   expect(screen.queryByText('工作状态联动')).toBeNull()
@@ -91,9 +92,8 @@ function Controls({ pets, api, change, epochs = {}, id = 'codex' }: {
   </>
 }
 
-const toggle = () => fireEvent.click(screen.getByLabelText('小白 工作状态联动'))
-const card = () => within(screen.getByRole('article', { name: '小白' }))
-const row = () => within(screen.getByLabelText('小白 工作状态'))
+const row = () => within(screen.getByRole('region', { name: '小白 工作状态' }))
+const toggle = () => fireEvent.click(row().getByRole('checkbox', { name: '小白 工作状态联动' }))
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
 it('creates only empty markers from static event names and never recreates a closed inbox', () => {
@@ -156,7 +156,7 @@ it('distinguishes opt-in, waiting for source and receipt, with no approval or in
   close()
   expect(screen.queryByText('lease')).toBeNull()
   expect(card().getByRole('status').textContent).toContain('请到原应用查看')
-  expect(within(screen.getByRole('article', { name: '星星' })).getByRole('status').textContent).toBe('')
+  expect(card('星星').getByRole('status').textContent).toBe('')
   expect(document.body.textContent).not.toContain('RAW_CONTENT')
   edit('星星')
   expect(screen.queryByLabelText('小白 工作状态')).toBeNull()
