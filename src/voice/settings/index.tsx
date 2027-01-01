@@ -10,6 +10,7 @@ import './settings.css'
 
 interface Props {
   solo?: boolean
+  visible?: boolean
   config: TtsConfig
   pets: Profile[]
   api?: TtsApi
@@ -43,11 +44,12 @@ function serviceHost(service: Service) {
   catch { return '地址不可用' }
 }
 
-function GlobalEditor({ config, previewService, pets, speech, network, save, cancel }: {
+function GlobalEditor({ config, previewService, pets, speech, visible, network, save, cancel }: {
   config: TtsConfig
   previewService?: Service
   pets: Profile[]
   speech: Speech
+  visible: boolean
   network: boolean
   save: Save
   cancel: () => void
@@ -73,7 +75,7 @@ function GlobalEditor({ config, previewService, pets, speech, network, save, can
     </>}
     <button type="button" onClick={() => change({ serviceId: global.serviceId })}>恢复服务默认参数</button>
     <Parameters level="global" value={global} resolved={resolved} change={prefs => change({ ...prefs, serviceId: global.serviceId })} />
-    <Audition config={next} speech={speech} network={network} />
+    <Audition visible={visible} config={next} speech={speech} network={network} />
     <div className="tts-row">
       <button type="button" className="tts-primary" disabled={!resolved.service?.enabled}
         onClick={() => save(next)}>{switching ? '确认切换默认服务' : '保存全局设置'}</button>
@@ -113,7 +115,7 @@ function DeleteService({ service, config, users, save, cancel }: {
   </>
 }
 
-function Manager({ config, pets, api, speech, save, readOnly, solo }: Props) {
+function Manager({ config, pets, api, speech, save, readOnly, solo, visible = true }: Props) {
   const [editing, setEditing] = useState<(Edit & { base: TtsConfig })>()
   const [ready, setReady] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
@@ -157,7 +159,7 @@ function Manager({ config, pets, api, speech, save, readOnly, solo }: Props) {
   return <section className="tts" aria-label="语音服务管理">
     {!solo && !api && <p>浏览器预览仅本页生效，可试用系统语音。网络服务和凭据管理仅在桌面版提供。</p>}
     {readOnly && <p className="tts-warning">{api ? '语音配置只读，请先恢复设置或使用支持当前配置的版本。' : '当前为只读预览。'}</p>}
-    {!api && readOnly && <Audition config={config} speech={speech} network={false} />}
+    {!api && readOnly && <Audition visible={visible} config={config} speech={speech} network={false} />}
     {stale && !busy && <p role="alert">语音配置已更新，请取消编辑后重试。
       <button type="button" onClick={cancel}>重新加载</button></p>}
     <fieldset disabled={busy || readOnly || !!stale}>
@@ -205,11 +207,11 @@ function Manager({ config, pets, api, speech, save, readOnly, solo }: Props) {
         })}</div>
       </> : editing.page === 'global'
         ? <GlobalEditor config={editing.base} previewService={editing.service} pets={pets}
-            speech={speech} network={!!api} save={commit} cancel={cancel} />
+            speech={speech} visible={visible} network={!!api} save={commit} cancel={cancel} />
         : editing.page === 'delete'
           ? <DeleteService config={editing.base} service={editing.service}
               users={usage(editing.base, pets, editing.service.serviceId).impact} save={commit} cancel={cancel} />
-          : <ServiceEditor config={editing.base} initial={editing.service} credentialReady={ready[editing.service.serviceId]}
+          : <ServiceEditor visible={visible} config={editing.base} initial={editing.service} credentialReady={ready[editing.service.serviceId]}
               impact={usage(editing.base, pets, editing.service.serviceId).impact} speech={speech} save={commit} cancel={cancel} />}
     </fieldset>
     {busy && <p role="status">正在保存语音设置…</p>}

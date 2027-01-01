@@ -7,7 +7,7 @@ import type { Desktop } from '../src/desktop'
 import { maskRows } from '../src/pet/hitMap'
 import { pets } from '../src/preview/model'
 import { defaults, type ProfileApi, type Snapshot } from '../src/profiles/model'
-import { defaultTts } from '../src/voice/tts'
+import { defaultTts, initialService, type TtsApi } from '../src/voice/tts'
 
 beforeEach(() => {
   Object.assign(HTMLDialogElement.prototype, {
@@ -15,7 +15,7 @@ beforeEach(() => {
     close(this: HTMLDialogElement) { this.open = false },
   })
 })
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 function editorPage(name: string) {
   const dialog = within(screen.getByRole('dialog', { name: '精灵设置' }))
@@ -128,6 +128,50 @@ it('keeps browser speech preferences on this page and omits network and credenti
   await screen.findByLabelText('朗读服务')
   expect(screen.queryByText('0.9×')).toBeNull()
 })
+
+it.each([['全局朗读', '本只模型设置'], ['编辑与试听', '本只朗读设置']])(
+  'drops %s confirmation and cancels its pending request when %s covers the draft', async (entry, modal) => {
+    const decode = vi.fn()
+    vi.stubGlobal('AudioContext', class { decodeAudioData = decode; async close() {} })
+    const snapshot = defaults()
+    const config = snapshot.tts = defaultTts()
+    config.services.push({ ...initialService('openai'), serviceId: 'voice-a', enabled: true,
+      url: 'https://tts.example.test/v1', model: 'sample', defaults: { voice: 'demo' } })
+    config.global.serviceId = 'voice-a'
+    const { host, profiles } = mock(snapshot)
+    let late!: (bytes: ArrayBuffer) => void
+    const tts = {
+      status: vi.fn(async () => ({})), cancel: vi.fn(async () => {}),
+      synthesize: vi.fn<TtsApi['synthesize']>(() => new Promise(resolve => { late = resolve })),
+    }
+    render(<Workbench host={{ ...host, tts, profiles: { ...profiles, saveTts: vi.fn() } }} />)
+    const click = (name: string) => fireEvent.click(screen.getByText(name))
+    fireEvent.click(await screen.findByLabelText('小白的对话与朗读'))
+    click('语音模型与朗读')
+    await screen.findByText('全局朗读')
+    fireEvent.click(screen.getAllByText(entry).at(-1)!)
+    const sample = screen.getByLabelText('试听短句') as HTMLTextAreaElement
+    fireEvent.change(sample, { target: { value: '保留这句' } })
+    click('试听')
+    expect(screen.getByText('确认发送试听')).toBeTruthy()
+    click('语音输入与点名')
+    click('语音模型与朗读')
+    expect(screen.queryByText('确认发送试听')).toBeNull()
+    expect(tts.synthesize).not.toHaveBeenCalled()
+    click('试听')
+    click('确认发送试听')
+    await waitFor(() => expect(tts.synthesize).toHaveBeenCalledOnce())
+    click(modal)
+    expect(tts.cancel).toHaveBeenCalledOnce()
+    await act(async () => late(new ArrayBuffer(32)))
+    expect(decode).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByLabelText('关闭设置'))
+    expect(screen.getByLabelText('试听短句')).toBe(sample)
+    expect(sample.value).toBe('保留这句')
+    expect(screen.queryByText('停止试听')).toBeNull()
+    expect(tts.synthesize).toHaveBeenCalledOnce()
+  },
+)
 
 it('leaves the draft editable if the native update fails', async () => {
   const { host, profiles } = mock()

@@ -111,3 +111,37 @@ it('does not request private service state on a fresh full release or after chat
   expect(screen.queryByText('模型服务')).toBeNull()
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it.each(['confirming', 'synthesizing'])('cancels a %s solo audition when chat covers it', async phase => {
+  const { state, snapshot, pet } = fixture('ai')
+  const custom = { ...initialService('openai'), enabled: true, serviceId: 'reader',
+    url: 'https://example.test/v1', model: 'test', defaults: { voice: 'sample' } }
+  pet.tts.disabled = false
+  snapshot.tts!.services.push(custom)
+  snapshot.tts!.global.serviceId = custom.serviceId
+  const decode = vi.fn()
+  vi.stubGlobal('AudioContext', class { decodeAudioData = decode; async close() {} })
+  await act(async () => { render(<Settings state={state} />) })
+  fireEvent.click(screen.getByText('语音服务'))
+  fireEvent.click(await screen.findByText('全局朗读'))
+  const sample = screen.getByLabelText('试听短句')
+  fireEvent.change(sample, { target: { value: '保留草稿' } })
+  fireEvent.click(screen.getByText('试听'))
+  const confirm = screen.getByText('确认发送试听')
+  let finish!: (data: ArrayBuffer) => void
+  if (phase === 'synthesizing') {
+    invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await act(async () => { fireEvent.click(confirm) })
+  }
+  fireEvent.click(screen.getByText('与小白聊天'))
+  expect(screen.getByRole('dialog', { name: '精灵对话' })).toBeTruthy()
+  const calls = invoke.mock.calls.map(([command]) => command)
+  expect(calls.filter(c => c === 'synthesize_tts' || c === 'cancel_tts')).toEqual(
+    phase === 'synthesizing' ? ['synthesize_tts', 'cancel_tts'] : [])
+  if (phase === 'synthesizing') await act(async () => finish(new ArrayBuffer(32)))
+  fireEvent.click(screen.getByLabelText('关闭对话'))
+  expect(screen.getByDisplayValue('保留草稿')).toBe(sample)
+  expect(screen.queryByText('确认发送试听')).toBeNull()
+  expect(screen.queryByText('停止试听')).toBeNull()
+  expect(decode).not.toHaveBeenCalled()
+})

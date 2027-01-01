@@ -390,15 +390,17 @@ it.each(['queued', 'synthesizing', 'playing'])('interrupts %s speech before perm
   expect(contexts.at(-1)!.source.stop).not.toHaveBeenCalled()
 })
 
-it.each(['queued', 'playing'])('closing speech settings cancels only the %s audition', async phase => {
+it.each([
+  ['queued', 'closing'], ['playing', 'closing'], ['queued', 'covering'], ['playing', 'covering'],
+])('cancels only the %s audition when %s speech settings', async (phase, action) => {
   const { api, contexts, speak, cancel } = audio()
   let speech!: Speech
-  function Cabin() {
+  function Cabin({ visible = true }) {
     speech = useSpeech(true, config, pets, api)
     return <TtsSettings config={config} pets={pets} api={api} speech={speech} readOnly={false}
-      save={async () => {}} />
+      visible={visible} save={async () => {}} />
   }
-  render(<Cabin />)
+  const { rerender } = render(<Cabin />)
   fireEvent.click(screen.getByText('语音服务'))
   fireEvent.click(await screen.findByText('全局朗读'))
   const read = async () => act(async () => speech.read(remotePet, turn))
@@ -406,10 +408,14 @@ it.each(['queued', 'playing'])('closing speech settings cancels only the %s audi
   fireEvent.click(screen.getByRole('button', { name: '试听' }))
   expect(speech.previewPhase).toBe(phase)
   if (phase === 'playing') await read()
-  fireEvent.click(screen.getByText('语音服务'))
-  await waitFor(() => expect(speech.previewPhase).toBe('idle'))
+  if (action === 'closing') fireEvent.click(screen.getByText('语音服务'))
+  else rerender(<Cabin visible={false} />)
+  await waitFor(() => {
+    expect(speech.previewPhase).toBe('idle')
+    expect(speech.phase).toBe('playing')
+  })
   expect(cancel).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
-  expect(speech.phase).toBe('playing')
+  if (action === 'covering') rerender(<Cabin />)
   expect(speech.name).toBe(remotePet.name)
   expect(api.synthesize).toHaveBeenCalledOnce()
   expect(contexts[0]!.source.stop).not.toHaveBeenCalled()

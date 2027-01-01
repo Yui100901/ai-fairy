@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEnvironment } from '../../runtime/environment'
 import type { Profile } from '../../profiles/model'
 import { useLocalVoices, voiceProblem, type Speech } from '../speech'
 import { endpoint, previewBody, resolveSpeech, validateService,
@@ -34,6 +35,7 @@ export function Audition({ config, speech, pet, change, network, blocked, visibl
   const [started, setStarted] = useState(false)
   const [failure, setFailure] = useState('')
   const pending = useRef(false)
+  const env = useEnvironment()
   const { service, params, error } = resolveSpeech(config, pet)
   const local = service?.kind === 'system'
   const voices = useLocalVoices(local)
@@ -52,6 +54,11 @@ export function Audition({ config, speech, pet, change, network, blocked, visibl
       }
     }
   }, [target, change?.secret, change?.clear, stopPreview, visible])
+  useLayoutEffect(() => {
+    if (!confirm) return
+    // Unsent confirmations have no queue entry for useSpeech to cancel.
+    return env.watch(() => { if (!env.visible()) setConfirm(false) })
+  }, [confirm, env])
   useEffect(() => {
     if (started && !active) {
       pending.current = false
@@ -65,9 +72,9 @@ export function Audition({ config, speech, pet, change, network, blocked, visibl
   const issue = invalidService || error ||
     (local ? voiceProblem(voices, params.voice, params.language) : !network ? '网络试听需要桌面版。' : '')
   const invalidText = !text.trim() || text.length > 400 || [...text].length > 200
-  const disabled = !!issue || invalidText || speech.previewing
+  const disabled = !visible || !!issue || invalidText || speech.previewing
   function play() {
-    if (disabled || !service) return
+    if (disabled || !service || !env.visible()) return
     if (!local && !confirm) { setConfirm(true); return }
     setConfirm(false)
     setFailure('')
