@@ -106,7 +106,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
   const startMs = cut?.inMs ?? 0
   const endMs = cut?.outMs ?? Infinity
   const wholeLoop = !cut || (cut.mode === 'loop' && !startMs && endMs === Infinity)
-  const key = [navigator.platform, navigator.userAgent, packId, assetId, startMs].join('/')
+  const key = [navigator.platform, navigator.userAgent, packId, assetId, startMs, endMs].join('/')
   const rejection = probes.get(key)
   if (rejection) {
     fallback(rejection)
