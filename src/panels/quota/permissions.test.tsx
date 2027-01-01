@@ -63,8 +63,8 @@ async function start() {
   expect(card('甲').getByText('30 CNY')).toBeTruthy()
   expect(card('乙').getByText('30 CNY')).toBeTruthy()
   expect(packets.some(p => p.name.endsWith('codex/0') && JSON.stringify(p.data).includes('30 CNY'))).toBe(true)
-  async function update(patch: Partial<Profile>) {
-    profiles = { ...profiles, pets: profiles.pets.map((p, i) => i ? p : { ...p, ...patch, revision: p.revision + 1 }) }
+  async function update(patch: Partial<Profile>, revisions = 1) {
+    profiles = { ...profiles, pets: profiles.pets.map((p, i) => i ? p : { ...p, ...patch, revision: p.revision + revisions }) }
     await act(async () => { notify(); await vi.advanceTimersByTimeAsync(0) })
   }
   return { emit, update, reminders, host }
@@ -141,6 +141,8 @@ it('preserves the grant across renames and excludes hidden recipients without an
   const { emit, update, host, reminders } = await start()
   await update({ name: '小甲' })
   expect(card('小甲').getByText('30 CNY')).toBeTruthy()
+  await update({ name: '小甲' })
+  expect(card('小甲').getByText('30 CNY')).toBeTruthy()
   act(() => { emit({ ...onlyB, rules: { ...onlyB.rules, selected: { codex: 'off' } } }); emit(wallet()) })
   expect(card('小甲').queryByText('30 CNY')).toBeNull()
   expect(card('乙').getByText('30 CNY')).toBeTruthy()
@@ -187,4 +189,27 @@ it('stops an active spoken reminder without re-reading it for a newly bound prof
   expect(voice.stop).toHaveBeenCalledOnce()
   expect(voice.remind).toHaveBeenCalledOnce()
   expect(card('甲').queryByText(/额度还剩/)).toBeNull()
+})
+
+it.each([false, true])('clears a coalesced revoke and restore before the next result (already reading: %s)', async busy => {
+  const { emit, update, reminders, host } = await start()
+  const read = wallet()
+  if (read.kind !== 'view' || !read.snapshot) throw new Error('invalid test view')
+  const next = { ...read, reading: read.reading + 1 }
+  if (busy) act(() => emit({ ...next, busy: true }))
+  await update({ dshBalance: true }, 2)
+  expect(card('甲').queryByText(/CNY/)).toBeNull()
+  // Normal polling hides every card's snapshot while a request is busy.
+  if (!busy) expect(card('乙').getByText('30 CNY')).toBeTruthy()
+  expect(packets.some(p => p.name.endsWith('codex/2'))).toBe(true)
+  expect(packets.filter(p => p.name.endsWith('codex/2')).every(p => JSON.stringify(p.data) === '[]')).toBe(true)
+  act(() => emit({ ...next, walletRevisions: { antigravity: 0 },
+    snapshot: { ...read.snapshot!, items: [{ ...read.snapshot!.items[0]!, remaining: 72 }] } }))
+  expect(card('甲').queryByText(/CNY/)).toBeNull()
+  expect(card('乙').getByText('72 CNY')).toBeTruthy()
+  expect(packets.filter(p => p.name.endsWith('codex/2')).every(p => !JSON.stringify(p.data).includes('72 CNY'))).toBe(true)
+  act(() => emit({ ...next, reading: next.reading + 1, walletRevisions: { codex: 2, antigravity: 0 } }))
+  expect(card('甲').getByText('30 CNY')).toBeTruthy()
+  expect(reminders.edit).not.toHaveBeenCalled()
+  expect(host.quota.read).not.toHaveBeenCalled()
 })

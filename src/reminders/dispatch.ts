@@ -6,7 +6,7 @@ import { isRuntime, sourceNames, type SourceId } from '../quota/api'
 import { message, type View } from '../quota/monitor'
 import type { Edit, ReminderApi, RulesView, Show, Status } from './client'
 import type { MonitorView, Preferences, Rules } from './rules'
-import { confirmedSource, projection } from './projection'
+import { confirmedSource, continuous, projection, type Wallet } from './projection'
 
 // Upgrade only. An old WebView can withhold access, never grant it.
 // Explicit legacy bindings stay hidden until reconfirmed in the native editor.
@@ -53,7 +53,7 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
   const live = useRef<ReturnType<typeof projection> | undefined>(undefined)
   const [key, setKey] = useState<number>()
   const [config, setConfig] = useState<RulesView>()
-  const [wallet, setWallet] = useState<ReadonlyMap<string, number>>(new Map())
+  const [wallet, setWallet] = useState<Wallet>(new Map())
   const [balances, setBalances] = useState<Partial<Record<SourceId, View>>>({})
   const [receipts, setReceipts] = useState<Partial<Record<SourceId, Status>>>({})
   const [monitors, setMonitors] = useState<MonitorView[]>([])
@@ -100,7 +100,8 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
           case 'offer': {
             const ready = !document.hidden && !state.busy && !state.blocked.includes(e.id) &&
               !document.querySelector('dialog[open]') && state.pets.some(p => p.id === e.id && p.revision === e.revision)
-            if (access.offer(e, ready)) void api.respond(e.ticket, ready).catch(() => {})
+            const accept = access.offer(e, ready)
+            if (accept !== undefined) void api.respond(e.ticket, accept).catch(() => {})
             break
           }
           case 'show':
@@ -167,7 +168,7 @@ export function useQuotaReminders(api: ReminderApi | undefined, input: Input) {
     select: (id, value) => edit({ kind: 'select', id, value }),
     retry: () => edit({ kind: 'refresh', source: null }),
   }
-  const hasWallet = (pet: Profile) => wallet.get(pet.id) === pet.generation && routing?.source(pet) === 'dsh'
+  const hasWallet = (pet: Profile) => continuous(wallet.get(pet.id), pet) && routing?.source(pet) === 'dsh'
   const visible = balances.dsh?.snapshot && !input.pets.some(hasWallet) ? { ...balances, dsh: undefined } : balances
   function cardView(pet: Profile, source: SourceId) {
     return source === 'dsh' && !hasWallet(pet) ? undefined : balances[source]

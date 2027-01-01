@@ -32,13 +32,13 @@ export interface Show {
   voiceUntil: number | null
   resource?: string
 }
-type PetEvent = Show | { kind: 'offer'; ticket: number; id: PetId; revision: number }
+type PetEvent = Show | { kind: 'offer'; ticket: number; id: PetId; revision: number; monitor?: boolean }
   | { kind: 'clear'; ticket: number; id: PetId }
 export type Event = PetEvent | RulesView | { kind: 'error' }
   | { kind: 'monitors'; rows: MonitorView[] }
   | { kind: 'account'; source: SourceId; accountRef: string | null }
   | { kind: 'view'; source: SourceId; reading: number; busy: boolean; error: string | null;
-      snapshot: Snapshot | null; status: Status | null; limits: (number | null)[] }
+      walletRevisions?: Partial<Record<PetId, number>>; snapshot: Snapshot | null; status: Status | null; limits: (number | null)[] }
 
 export type Edit =
   | { kind: 'monitor'; id: PetId; metric: MonitorMetric; value: MonitorRule | null }

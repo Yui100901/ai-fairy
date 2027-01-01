@@ -385,7 +385,7 @@
       "events",
       "legacy"
     ],
-    "output": "订阅编号及额度、资源阈值规则和派发状态，资源原始计数器不经页面"
+    "output": "订阅编号、额度和资源阈值规则及派发状态。offer.monitor 区分监控派发，钱包成功视图的 walletRevisions 仅列持续授权的原件修订。资源原始计数器不经页面"
   },
   "quota_preferences": {
     "bounds": "单条规则或查询请求，资源规则上限 128，信箱 64 条",

@@ -177,3 +177,52 @@ fn a_login_probe_cannot_interrupt_itself_but_an_independent_switch_still_revokes
         .iter()
         .any(|e| e.contains("\"kind\":\"account\"")));
 }
+
+#[test]
+fn shared_wallet_keeps_its_deadline_and_never_reassigns_an_inflight_read() {
+    let rules = Rules::default();
+    let mut both = [owner(PetId::Codex), owner(PetId::Antigravity)];
+    for pet in &mut both {
+        pet.runtime = crate::core::Provider::Dsh;
+        pet.wallet = true;
+    }
+    let mut slot = Slot {
+        busy: true,
+        reading: 41,
+        due: 80_000,
+        ..Slot::default()
+    };
+    slot.begin_wallet(&both, &rules);
+    let mut one = both.clone();
+    one[0].wallet = false;
+    one[0].revision += 1;
+    assert!(slot.retain_wallet(&both, &one, &rules));
+    both[0].revision += 2;
+    assert!(slot.retain_wallet(&one, &both, &rules));
+    assert_eq!((slot.reading, slot.due, slot.busy), (41, 80_000, true));
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = service(dir.path().join("state"));
+    o.slots.insert("dsh".into(), slot);
+    let main = Arc::new(Mutex::new(Vec::new()));
+    let windows = Windows::from([(HOUSE.into(), channel(&main))]);
+    let mut view = sample(30., None);
+    view.runtime = source("dsh").unwrap();
+    view.account_ref = None;
+    o.update(&windows, "dsh", 41, Ok(view), &Facts::default(), 10_000);
+    let messages = main.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    let packet: serde_json::Value = serde_json::from_str(&messages[0]).unwrap();
+    assert_eq!(
+        packet["walletRevisions"],
+        serde_json::json!({"antigravity": 17})
+    );
+    assert!(packet["snapshot"].is_object());
+    let slot = o.slots.get_mut("dsh").unwrap();
+    slot.begin_wallet(&both, &rules);
+    assert_eq!(slot.wallet_revisions.len(), 2);
+    let mut replacement = both.clone();
+    replacement[0].generation += 1;
+    assert!(slot.retain_wallet(&both, &replacement, &rules));
+    assert_eq!(slot.wallet_revisions.len(), 1);
+    assert!(!slot.retain_wallet(&both, &[], &rules));
+}

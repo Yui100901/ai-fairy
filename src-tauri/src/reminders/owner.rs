@@ -1,7 +1,7 @@
 use super::{
     dispatch::{Delivery, Facts, Ticket, HOUSE},
     ledger::{self, Ledger, Status},
-    model::{name, source, Edit, Event, FRESH},
+    model::{name, source, Edit, Event, Rules, FRESH},
     store::{Store, DAY},
     Hint, Message, Sender, Signal, ERROR,
 };
@@ -11,7 +11,7 @@ use crate::{
         watch::Watches,
         Processes,
     },
-    core::{Profiles, QuotaOwner},
+    core::{PetId, Profiles, QuotaOwner},
     desktop, follow,
     voice::Voice,
 };
@@ -43,6 +43,8 @@ struct Slot {
     throttle: u64,
     queued: Option<u64>,
     snapshot: Option<Snapshot>,
+    // A read can lose recipients, but cannot add a newly authorized original.
+    wallet_revisions: BTreeMap<PetId, u64>,
     error: Option<Fault>,
     account: Option<String>,
     ephemeral: Ledger,
@@ -53,6 +55,40 @@ struct Slot {
     watch: Option<u32>,
 }
 impl Slot {
+    fn begin_wallet(&mut self, roster: &[QuotaOwner], rules: &Rules) {
+        self.wallet_revisions = roster
+            .iter()
+            .filter(|p| rules.assigned(p, "dsh"))
+            .map(|p| (p.id, p.revision))
+            .collect();
+    }
+
+    fn retain_wallet(
+        &mut self,
+        previous: &[QuotaOwner],
+        roster: &[QuotaOwner],
+        rules: &Rules,
+    ) -> bool {
+        self.wallet_revisions.retain(|id, revision| {
+            roster.iter().any(|p| {
+                p.id == *id
+                    && p.revision == *revision
+                    && rules.assigned(p, "dsh")
+                    && previous
+                        .iter()
+                        .any(|old| old.id == *id && old.generation == p.generation)
+            })
+        });
+        // Losing one owner must not clear the shared picture or reset its
+        // refresh timer for another original with an uninterrupted grant.
+        previous.iter().any(|old| {
+            rules.assigned(old, "dsh")
+                && roster.iter().any(|p| {
+                    p.id == old.id && p.generation == old.generation && rules.assigned(p, "dsh")
+                })
+        })
+    }
+
     fn ledger<'a>(&'a self, store: &'a Store, s: &Snapshot) -> &'a Ledger {
         if ledger::durable(s) {
             &store.ledger
@@ -84,6 +120,8 @@ impl Slot {
             reading: self.reading,
             busy: self.busy,
             snapshot: self.snapshot.clone(),
+            wallet_revisions: (key == "dsh" && !self.busy && self.snapshot.is_some())
+                .then(|| self.wallet_revisions.clone()),
             error: self.error,
             limits,
             status: self.status.clone(),
@@ -214,7 +252,9 @@ impl Owner {
                     .iter()
                     .filter(bound)
                     .any(|p| facts.house || facts.windows.contains_key(&p.id));
-            if keep
+            if keep && key == "dsh" {
+                keep = slot.retain_wallet(&self.roster, &roster, rules);
+            } else if keep
                 && changed
                 && !self
                     .roster
@@ -373,6 +413,9 @@ impl Owner {
         slot.busy = false;
         slot.status = None;
         let result = result.and_then(|mut s| {
+            if key == "dsh" && slot.wallet_revisions.is_empty() {
+                return Err(ReadError::Failure(Fault::Cancelled));
+            }
             ledger::clean(&mut s);
             if key != name(s.runtime)
                 || s.observed_at > now
@@ -709,6 +752,9 @@ impl Driver {
                 .is_some_and(|v| v.observed_at + DAY <= now)
             {
                 s.snapshot = None;
+            }
+            if key == "dsh" {
+                s.begin_wallet(&o.roster, &o.store.rules);
             }
             s.reading = n;
             s.display_only = false;

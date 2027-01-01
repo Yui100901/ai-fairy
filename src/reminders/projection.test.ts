@@ -78,3 +78,35 @@ it('clears a departed account before the next read and ignores old data and voic
   expect(state.clear).toHaveBeenCalledWith('codex', 43)
   expect(ui.result.current.balances.codex).toBeUndefined()
 })
+
+it('keeps a quota handoff across an interleaved resource offer and a monitor-only revision', async () => {
+  const { emit, state, reminders } = await mount()
+  act(() => {
+    emit({ ...offer, monitor: false })
+    emit({ ...offer, monitor: true, ticket: 42 })
+    emit(config({ rules: { ...config().rules, revision: 2 } }))
+    emit(show())
+    emit(show())
+    emit({ kind: 'clear', id: 'codex', ticket: 42 })
+    emit(config({ rules: { ...config().rules, revision: 3 } }))
+  })
+  expect(reminders.respond.mock.calls).toEqual([[41, true], [42, true]])
+  expect(state.show).toHaveBeenCalledOnce()
+  expect(state.clear).not.toHaveBeenCalledWith('codex', 41)
+  act(() => emit({ kind: 'account', source: 'codex', accountRef: null }))
+  expect(state.clear).toHaveBeenCalledWith('codex', 41)
+})
+
+it('declines revoked quota offers without disabling resource offers for that original', async () => {
+  const { emit, state, reminders } = await mount()
+  act(() => {
+    emit(config({ assigned: {}, active: [], rules: { ...config().rules, revision: 2, selected: { codex: 'off' } } }))
+    emit({ ...offer, monitor: false })
+    emit({ ...offer, monitor: true, ticket: 42 })
+    emit(show())
+    emit({ ...show(), ticket: 42, item: null, resource: '物理内存持续超限' })
+  })
+  expect(reminders.respond.mock.calls).toEqual([[41, false], [42, true]])
+  expect(state.show).toHaveBeenCalledOnce()
+  expect(state.show).toHaveBeenCalledWith(expect.objectContaining({ ticket: 42 }))
+})

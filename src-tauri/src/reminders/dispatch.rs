@@ -152,6 +152,7 @@ impl Delivery {
                     && send(
                         label,
                         Event::Offer {
+                            monitor: false,
                             ticket: *serial,
                             id,
                             revision,
