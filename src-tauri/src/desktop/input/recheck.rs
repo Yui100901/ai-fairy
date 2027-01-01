@@ -15,11 +15,29 @@ pub(super) struct Route {
 
 // Identity belongs to one live window and is never supplied by a webview.
 // Dropping a failed dispatch, including during shutdown, frees the slot.
-struct Ticket(Arc<AtomicBool>);
+struct Ticket {
+    queued: Arc<AtomicBool>,
+    #[cfg(any(debug_assertions, test))]
+    probe: super::trace::Probe,
+}
+
+impl Ticket {
+    fn current(&self, mask: &Mask) -> bool {
+        if !Arc::ptr_eq(&self.queued, &mask.route.queued) {
+            return false;
+        }
+        if !mask.automatic() {
+            #[cfg(any(debug_assertions, test))]
+            self.probe.note("route-stale", mask.revision, None);
+            return false;
+        }
+        true
+    }
+}
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.queued.store(false, Ordering::Release);
     }
 }
 
@@ -44,7 +62,11 @@ impl Mask {
         if !self.automatic() || self.route.queued.swap(true, Ordering::AcqRel) {
             return None;
         }
-        Some(Ticket(self.route.queued.clone()))
+        Some(Ticket {
+            queued: self.route.queued.clone(),
+            #[cfg(any(debug_assertions, test))]
+            probe: super::trace::Probe::default(),
+        })
     }
 }
 
@@ -58,39 +80,66 @@ impl Masks {
         apply: impl FnOnce(bool) -> bool,
     ) {
         let mask = self.read(label);
-        if !Arc::ptr_eq(&ticket.0, &mask.route.queued) || !mask.automatic() {
+        if !ticket.current(&mask) {
             return;
         }
         let hole = point.is_some_and(|(x, y)| mask.transparent(x, y));
+        #[cfg(any(debug_assertions, test))]
+        let observed = mask.observed(point, hole);
+        #[cfg(any(debug_assertions, test))]
+        ticket.probe.note("route-sample", mask.revision, observed);
         // A press can start after this check was queued, before the WebView
         // crosses its drag threshold. Preserve both routes while held. Leave
         // the cache untouched so the observer retries with a fresh point.
         // Never hold the mask lock across a reentrant platform operation.
-        if mask.route.applied == Some(hole) || buttons_held() || !apply(hole) {
+        if mask.route.applied == Some(hole) {
+            return;
+        }
+        if buttons_held() {
+            #[cfg(any(debug_assertions, test))]
+            ticket.probe.note("route-held", mask.revision, observed);
+            return;
+        }
+        let success = apply(hole);
+        #[cfg(any(debug_assertions, test))]
+        ticket.probe.result(mask.revision, observed, hole, success);
+        if !success {
             return;
         }
         let mut entries = self.0.lock().unwrap();
         if let Some(current) = entries.get_mut(label) {
-            if Arc::ptr_eq(&ticket.0, &current.route.queued) {
-                current.route.applied = (current.revision == mask.revision).then_some(hole);
+            if Arc::ptr_eq(&ticket.queued, &current.route.queued) {
+                let fresh = current.revision == mask.revision;
+                current.route.applied = fresh.then_some(hole);
+                #[cfg(any(debug_assertions, test))]
+                if !fresh {
+                    drop(entries);
+                    ticket.probe.note("route-stale", mask.revision, observed);
+                }
             }
         }
     }
 }
 
 #[cfg(windows)]
-pub(crate) fn request(window: &tauri::WebviewWindow) -> Result<(), String> {
+pub(super) fn request(window: &tauri::WebviewWindow, _origin: &'static str) -> Result<(), String> {
     use tauri::Manager;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     let Some(ticket) = window.state::<Masks>().read(window.label()).reserve() else {
         return Ok(());
+    };
+    #[cfg(debug_assertions)]
+    let ticket = {
+        let mut ticket = ticket;
+        ticket.probe = super::trace::probe(window, _origin);
+        ticket
     };
     let target = window.clone();
     window
         .run_on_main_thread(move || {
             let state = target.state::<Masks>();
             let latest = state.read(target.label());
-            if !Arc::ptr_eq(&ticket.0, &latest.route.queued) || !latest.automatic() {
+            if !ticket.current(&latest) {
                 return;
             }
             let point = (|| {
@@ -105,7 +154,7 @@ pub(crate) fn request(window: &tauri::WebviewWindow) -> Result<(), String> {
                 ticket,
                 point,
                 || mouse_buttons_down(|button| unsafe { GetAsyncKeyState(button) }),
-                |hole| super::route_cursor(&target, hole).is_ok(),
+                |hole| target.set_ignore_cursor_events(hole).is_ok(),
             );
         })
         .map_err(|_| "无法复核精灵热区".to_string())
@@ -177,6 +226,61 @@ mod tests {
                 writes.clear();
             }
         }
+    }
+
+    #[test]
+    fn traces_only_current_samples_and_never_treats_a_held_button_as_an_apply() {
+        let masks = Masks::default();
+        masks.update(PET, |m| m.rows = Arc::new(display()));
+        let (probe, events) = super::super::trace::Probe::capture("web");
+        let ticket = || {
+            let mut ticket = masks.read(PET).reserve().unwrap();
+            ticket.probe = probe.clone();
+            ticket
+        };
+        let old = ticket();
+        masks.remove(PET);
+        masks.update(PET, |m| m.rows = Arc::new(display()));
+        masks.route(PET, old, None, || panic!(), |_| panic!());
+        assert!(events().is_empty());
+
+        let first = ticket();
+        masks.update(PET, |m| m.rows = Arc::new(display()));
+        masks.route(PET, first, Some((91., 55.)), || true, |_| panic!());
+        masks.route(PET, ticket(), None, || false, |_| false);
+        masks.route(
+            PET,
+            ticket(),
+            Some((42., 55.)),
+            || false,
+            |hole| {
+                assert!(!hole);
+                masks.update(PET, |m| m.rows = Arc::new(display()));
+                true
+            },
+        );
+        assert_eq!(masks.read(PET).route.applied, None);
+        masks.route(PET, ticket(), Some((42., 55.)), || false, |_| true);
+        masks.route(PET, ticket(), Some((42., 165.)), || panic!(), |_| panic!());
+        let queued = ticket();
+        masks.update(PET, |m| m.interacting = true);
+        masks.route(PET, queued, None, || panic!(), |_| panic!());
+        assert_eq!(
+            events(),
+            [
+                ("route-sample", 2, "hole"),
+                ("route-held", 2, "hole"),
+                ("route-sample", 2, "unknown"),
+                ("pass-error", 2, "unknown"),
+                ("route-sample", 2, "solid"),
+                ("pass-off", 2, "solid"),
+                ("route-stale", 2, "solid"),
+                ("route-sample", 3, "solid"),
+                ("pass-off", 3, "solid"),
+                ("route-sample", 3, "unknown"),
+                ("route-stale", 4, "unknown"),
+            ]
+        );
     }
 
     #[test]
