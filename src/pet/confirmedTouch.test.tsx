@@ -432,6 +432,22 @@ it('keeps a local drawing within its confirmed touch and yields at a mood thresh
   expect(canvas.dataset.pose).toBeUndefined()
 })
 
+it('attaches the summon round only while that caption owns the visible bubble', () => {
+  line = { action: 'happy', member: 0, message: '晚安，做个好梦。', confirm: true, round: 2,
+    stillCaption: true, expires: Date.now() + 3500 }
+  const { refresh } = surface()
+  const displayed = () => screen.getByRole('status').querySelector('span')?.dataset.lineRound
+  expect(displayed()).toBe('2')
+  life.goodnight = Date.now()
+  refresh()
+  expect(screen.getByRole('status').textContent).toBe(line.message)
+  expect(displayed()).toBeUndefined()
+  life.goodnight = undefined
+  line = { ...line, round: 3 }
+  refresh()
+  expect(displayed()).toBe('3')
+})
+
 it('leaves a local drawing under a native caption and yields to an actual selected action', async () => {
   const { canvas, tap, refresh } = surface()
   tap()

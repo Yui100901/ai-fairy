@@ -49,6 +49,7 @@ export interface WindowCue extends Cue {
   partReceipt?: string
   packBinding?: boolean
   textOnly?: boolean
+  stillCaption?: boolean
   confirm?: boolean
 }
 

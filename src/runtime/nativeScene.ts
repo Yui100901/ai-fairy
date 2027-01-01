@@ -19,6 +19,7 @@ export interface NativePlan {
     single?: {
       part?: import('../psychology/bridge').PartResponse
       textOnly?: boolean
+      stillCaption?: boolean
       action?: string
       line?: Line
       libraryId?: string

@@ -258,12 +258,15 @@ export function useWindowLines({ id, revision, group }: Visual, enabled: boolean
         silent.current || !canvas.isConnected || !env.visible() || env.now() >= cue.expires) return
     const frame = getFrame(canvas)
     if (!frame || frame.placeholder || frame.interaction && frame.interaction.selected !== cue.action) return
-    // A static drawing can confirm an explicitly selected part response,
-    // never a substituted pose or a generic motion/shortcut receipt.
-    const still = cue.partReceipt && frame.flat?.stillAction
+    // A default pose may be an authored still. This acknowledges its
+    // committed caption, never a substitute drawing or generic motion.
+    const caption = !!frame.fallback && !cue.partReceipt
+    const still = frame.flat?.stillAction
     if (frame.fallback && (!still || still !== normalizeLegacyActionId(cue.action))) return
+    if (caption && (cue.stillCaption !== true || !cue.message.trim() || !bubble.current?.isConnected ||
+        bubble.current.dataset.lineRound !== String(cue.round) || bubble.current.textContent !== cue.message)) return
     painted.current = cue.round
-    bus.current?.postMessage({type:'painted', round:cue.round, action:cue.action})
+    bus.current?.postMessage({type:'painted', round:cue.round, action:cue.action, ...(caption && {stillCaption:true})})
   }, [cue, env])
   // Text-only plans leave the physical animation untouched. A committed
   // bubble is their start receipt; no artificial body frame is claimed.

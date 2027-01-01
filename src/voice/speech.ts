@@ -246,7 +246,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
   // Automatic lines have no backlog. Resolve against the saved slot, never
   // a preview draft. Pick one available source before initiating any I/O.
   function line(pet: Profile, libraryId: string | undefined, item: Line, readAudio: ((token: string) => Promise<ArrayBuffer>) | undefined,
-    expires = Infinity, expression?: FrozenVoice) {
+    expires = Infinity, expression?: FrozenVoice, limit?: 'recording-only') {
     const report = expression?.report
     const inline = libraryId === undefined
     if (!(expires > env.now())) return report?.('voice-expired')
@@ -274,7 +274,7 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
     // A confirmed inline phrase is not a library entry. Only the saved
     // system voice may say it, with no audio lookup, grant or network fallback.
     if (inline) {
-      if (mode === 'audio' || item.voice === 'audio' || context.synthesis === false ||
+      if (limit || mode === 'audio' || item.voice === 'audio' || context.synthesis === false ||
           service?.kind !== 'system' || service.serviceId !== 'system' || error || resolved.warnings.length ||
           typeof item.text !== 'string' || !item.text || item.text.trim() !== item.text || item.text.length > 280 ||
           [...item.text].length > 140 || /\p{Cc}/u.test(item.text) ||
@@ -301,6 +301,9 @@ function playback(report: (view: View) => void, env: SceneEnvironment) {
         : {fallback:0})
       waiting.push({ ...base, kind: 'line', load: () => readAudio(audio) })
     } else if (mode !== 'audio' && canSpeak && service) {
+      // A still caption can release an already selected recording. It
+      // cannot initiate synthesis or change the preferred source.
+      if (limit === 'recording-only') return report?.('voice-unavailable')
       const request: Request = {
         requestId: base.key, serviceId: service.serviceId, revision: service.revision, text: item.text, params,
         petId: saved.id, generation: saved.generation, line: { libraryId, id: item.id },
