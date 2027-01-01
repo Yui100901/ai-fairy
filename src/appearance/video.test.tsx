@@ -458,7 +458,7 @@ async function callbackPlayer(id: string) {
   expect(callbacks).toHaveLength(1)
   return {
     ...f, callbacks, cancel, video,
-    frame(count: number) { decoded = count },
+    frame(count: number, missing = dropped) { decoded = count; dropped = missing },
     progress(count: number, missing = 0) {
       decoded = count
       dropped = missing
@@ -752,4 +752,75 @@ it('does not classify buffering or a hidden GTK player as a stalled loop', async
   expect(f.videos.at(-1)).not.toBe(f.video)
   f.view.unmount()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+const emptyRead = { data: Uint8ClampedArray.of(0, 0, 0, 0) }
+const validRead = { data: Uint8ClampedArray.of(0, 0, 0, 0, 23, 84, 18, 255) }
+
+it('verifies a missing GTK draw once, painting only the validated result from the same frame', async () => {
+  const f = await gtkTail('gtk-same-frame')
+  const reads = f.sample.mock.calls.length
+  const paints = f.draw.mock.calls.length
+  f.sample.mockReturnValueOnce(emptyRead)
+  await advance(250)
+  expect(f.sample).toHaveBeenCalledTimes(reads + 2)
+  expect(f.draw).toHaveBeenCalledTimes(paints + 1)
+  expect(f.draw.mock.calls.at(-1)![0]).not.toBe(f.poster)
+  expect(f.requests).toEqual([false])
+  f.frame(23)
+  await advance(200)
+  expect(f.sample).toHaveBeenCalledTimes(reads + 3)
+  expect(f.draw).toHaveBeenCalledTimes(paints + 2)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['empty', 'opaque', 'changed-counts', 'changed-time', 'paused'])('falls back without publishing a bad GTK recheck (%s)', async kind => {
+  const f = await gtkTail('gtk-failed-' + kind)
+  const reads = f.sample.mock.calls.length
+  const paints = f.draw.mock.calls.length
+  f.sample.mockReturnValueOnce(emptyRead).mockImplementationOnce(() => {
+    if (kind === 'empty') return emptyRead
+    if (kind === 'opaque') return { data: Uint8ClampedArray.of(45, 35, 20, 255) }
+    if (kind === 'changed-counts') f.frame(23, 1) // delivered count alone did not change
+    if (kind === 'changed-time') f.video.currentTime = 1.95
+    if (kind === 'paused') f.pausePlayback(true)
+    return validRead
+  })
+  await advance(200)
+  expect(f.sample).toHaveBeenCalledTimes(reads + 2)
+  expect(f.draw).toHaveBeenCalledTimes(paints + 1)
+  expect(f.draw.mock.calls.at(-1)![0]).toBe(f.poster)
+  expect(f.urls.size).toBe(0)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['clock', 'quality', 'reset', 'buffering', 'faint'])('never rechecks a changed or nonzero GTK sample (%s)', async kind => {
+  const f = await gtkTail('gtk-ineligible-' + kind)
+  if (kind === 'reset') f.frame(0)
+  const reads = f.sample.mock.calls.length
+  f.sample.mockImplementationOnce(() => {
+    if (kind === 'clock') f.video.currentTime = 1.95
+    if (kind === 'quality') f.frame(23)
+    if (kind === 'buffering') Object.defineProperty(f.video, 'readyState', { value: HTMLMediaElement.HAVE_METADATA })
+    if (kind === 'faint') return { data: Uint8ClampedArray.of(0, 0, 0, 1) }
+    return emptyRead
+  })
+  await advance(200)
+  expect(f.sample).toHaveBeenCalledTimes(reads + 1)
+  expect(f.draw.mock.calls.at(-1)![0]).toBe(f.poster)
+  expect(f.urls.size).toBe(0)
+})
+
+it('retains immediate fallback on a blank GTK first frame', async () => {
+  gtkEngine()
+  const f = fixture('gtk-blank-first', false)
+  await advance()
+  f.sample.mockReturnValueOnce(emptyRead)
+  f.load()
+  await advance(300)
+  expect(f.sample).toHaveBeenCalledOnce()
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('首帧没有可见内容'))
+  expect(f.urls.size).toBe(0)
 })
