@@ -132,14 +132,34 @@ export function observeFrameGeometry(element: HTMLElement, sync: () => void) {
   }
 }
 
+// A flat action switch can retire all interaction metadata while the same
+// pixels remain on the canvas. Keep only a key for an already sampled mask,
+// never a renderer, callback, hotspot or pixel buffer. Copies have their own
+// lifetime, even after their source has retired its paint.
+const flatPixels = new WeakMap<HTMLCanvasElement, { generation: number; rect: RenderFrame['rect'] }>()
+export function retainedPixels(canvas: HTMLCanvasElement) {
+  return frames.get(canvas) === null ? flatPixels.get(canvas) : undefined
+}
+
+export function invalidateFrame(canvas: HTMLCanvasElement, holdPixels: boolean, shared = false) {
+  publish(canvas, null, shared || !!getFrame(canvas), shared, holdPixels)
+}
+
 // null explicitly invalidates a target while hidden, loading or retired.
 export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal = true, shared = false) {
+  publish(canvas, frame, signal, shared, false)
+}
+
+function publish(canvas: HTMLCanvasElement, frame: RenderFrame | null, signal: boolean, shared: boolean, holdPixels: boolean) {
   frameSample(canvas, frame !== null)
   const previous = frames.get(canvas)
   if (!shared) {
     if (previous && previous !== frame && paints.get(previous)?.owner === canvas) paints.delete(previous)
     if (frame) paints.set(frame, { owner: canvas, generation: ++serial })
   }
+  const generation = frame?.flat && !frame.placeholder && !frame.spatial ? paintGeneration(frame) : undefined
+  const erased = !holdPixels && generation === undefined && flatPixels.delete(canvas)
+  if (frame && generation !== undefined) flatPixels.set(canvas, { generation, rect: frame.rect })
   frames.set(canvas, frame)
   if (frame) {
     // Avoid serializing identical metadata on every animation tick.
@@ -149,5 +169,6 @@ export function setFrame(canvas: HTMLCanvasElement, frame: RenderFrame | null, s
     delete canvas.dataset.aspect
     delete canvas.dataset.regions
   }
-  if (signal || frame || previous) canvas.dispatchEvent(new CustomEvent(signal ? ready : paint, { bubbles: true }))
+  // Expiry erases retained pixels when the logical frame is already null.
+  if (signal || frame || previous || erased) canvas.dispatchEvent(new CustomEvent(signal ? ready : paint, { bubbles: true }))
 }
