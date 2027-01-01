@@ -85,6 +85,11 @@ fn valid(rows: &Rows) -> bool {
 }
 
 impl Mask {
+    #[cfg(target_os = "linux")]
+    fn unrestricted(&self) -> bool {
+        self.interacting || (self.published && self.rows.is_empty())
+    }
+
     fn publish(&mut self, rows: Rows) {
         self.rows = Arc::new(rows);
         #[cfg(target_os = "linux")]
@@ -94,12 +99,11 @@ impl Mask {
     }
 }
 
-fn valid_scale(rows: &Rows, scale: Option<u8>) -> bool {
+fn valid_scale(rows: &Rows, scale: Option<u8>, supports_pixels: bool) -> bool {
     match scale {
         None => true,
-        // A Shape request contains an eight-byte rectangle for each span.
-        // Leave room for its header below 65535 four-byte X11 request units.
-        Some(2) if cfg!(target_os = "linux") => rows.iter().map(Vec::len).sum::<usize>() <= 65_000,
+        // Bound IPC even if the X11 server can accept much larger requests.
+        Some(2) if supports_pixels => rows.iter().map(Vec::len).sum::<usize>() <= 65_000,
         _ => false,
     }
 }
@@ -109,7 +113,20 @@ pub(super) fn set_rows(
     rows: Rows,
     scale: Option<u8>,
 ) -> Result<(), String> {
-    let valid = valid(&rows) && valid_scale(&rows, scale);
+    #[cfg(target_os = "linux")]
+    let supports_pixels = scale.is_some()
+        && !super::platform::compatible(window.app_handle(), window.label())
+        && window
+            .state::<super::platform::Platform>()
+            .regions
+            .is_some();
+    #[cfg(not(target_os = "linux"))]
+    let supports_pixels = false;
+    let valid = valid(&rows);
+    // An unsupported density must not replace a valid shape with plain input.
+    if scale.is_some() && (!valid || !valid_scale(&rows, scale, supports_pixels)) {
+        return Err("精灵热区比例或范围不受支持".into());
+    }
     // [] restores normal input for errors or explicit controls. A valid row
     // per CSS pixel with no spans is a transparent (e.g. loading) frame.
     // Keep its height so an invisible window cannot eat desktop clicks.
@@ -118,7 +135,7 @@ pub(super) fn set_rows(
         m.publish(rows);
         #[cfg(target_os = "linux")]
         {
-            m.physical = valid && scale.is_some();
+            m.physical = scale.is_some();
         }
     });
     apply(window)?;
@@ -138,6 +155,12 @@ pub(super) fn interact(window: &WebviewWindow, active: bool) -> Result<(), Strin
 pub(super) fn interacting(window: &WebviewWindow) -> bool {
     window.state::<Masks>().read(window.label()).interacting
 }
+
+#[cfg(target_os = "linux")]
+#[path = "input/x11.rs"]
+mod x11;
+#[cfg(target_os = "linux")]
+pub(super) use x11::Regions;
 
 #[cfg(target_os = "linux")]
 #[path = "input/linux.rs"]
@@ -346,18 +369,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn physical_rows_stay_within_one_native_request() {
+    fn physical_rows_require_server_support_and_a_bounded_payload() {
         let mut rows = vec![(0..130).collect::<Vec<u16>>(); 500];
         assert!(valid(&rows));
-        assert!(valid_scale(&rows, None));
-        assert_eq!(valid_scale(&rows, Some(2)), cfg!(target_os = "linux"));
+        assert!(valid_scale(&rows, None, false));
+        assert!(!valid_scale(&rows, Some(2), false));
+        assert!(valid_scale(&rows, Some(2), true));
         for scale in [0, 1, 3, u8::MAX] {
-            assert!(!valid_scale(&rows, Some(scale)));
+            assert!(!valid_scale(&rows, Some(scale), true));
         }
         rows.push(vec![0, 1]);
         assert!(valid(&rows));
-        assert!(valid_scale(&rows, None));
-        assert!(!valid_scale(&rows, Some(2)));
+        assert!(valid_scale(&rows, None, true));
+        assert!(!valid_scale(&rows, Some(2), true));
     }
 
     #[test]

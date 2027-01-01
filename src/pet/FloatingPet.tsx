@@ -430,7 +430,7 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   const positions = members.map(m => [m.left, m.top, m.size].join(',')).join(';')
   const mask = [positions, life.baseline, question?.key, collapsed, motionAllowed, name, appearance, packId, app, width, height, interaction, ...frames.map(frame => frame.action), error, failed]
-  useHitMap(host, root, mask.join('/'), compatible, fail)
+  useHitMap(host, root, mask.join('/'), compatible, fail, status?.maxMaskScale)
 
   const play = useCallback((next: Activity, index?: number, member = index, physical = false, hotspot?: string,
     silent = false, landing?: { sessionId?:string; afterRelease?:string }) => {

@@ -44,6 +44,7 @@ export interface Desktop {
     tray: boolean
     canPosition: boolean
     trackDrag?: boolean
+    maxMaskScale?: 2
   }>
   edge?: (request: EdgeRequest) => Promise<EdgeReply>
   edgeNear?: (right: boolean, expanded: boolean) => Promise<boolean>

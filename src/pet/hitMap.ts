@@ -26,7 +26,7 @@ function merge(row: number[], left: number, right: number) {
   row.splice(start, end - start, left, right)
 }
 
-function addCanvas(span: (y: number, l: number, r: number) => void, width: number, height: number, canvas: Box,
+function addCanvas(span: (y: number, l: number, r: number) => void | false, width: number, height: number, canvas: Box,
   image?: Pixels | ReturnType<typeof frameAlpha>, frame?: RenderFrame, peek?: ReturnType<typeof peekMask>,
   inverse?: ReturnType<typeof canvasInverse>, meter?: { scanned: number }) {
   if (!canvas.width || !canvas.height) return
@@ -49,7 +49,7 @@ function addCanvas(span: (y: number, l: number, r: number) => void, width: numbe
         while (x < right && alpha[base + x]! < hitThreshold) x++
         const start = x
         while (x < right && alpha[base + x]! >= hitThreshold) x++
-        if (x > start) span(y, start, x)
+        if (x > start && span(y, start, x) === false) return false
       }
     }
     return
@@ -70,11 +70,11 @@ function addCanvas(span: (y: number, l: number, r: number) => void, width: numbe
         (alpha ? alpha[i]! : rgba ? rgba[4 * i + 3]! : frame!.alphaAt(u, v)) >= hitThreshold
       if (hit && start < 0) start = x
       if (!hit && start >= 0) {
-        span(y, start, x)
+        if (span(y, start, x) === false) return false
         start = -1
       }
     }
-    if (start >= 0) span(y, start, right)
+    if (start >= 0 && span(y, start, right) === false) return false
   }
 }
 
@@ -84,10 +84,28 @@ export function maskRows(width: number, height: number, image: ImageData, canvas
   return mask
 }
 
-type Projection = { key: string; rows: Map<number, number[]> }
-type Group = { width: number; height: number; scale: 1 | 2; layers: Map<HTMLCanvasElement, Projection>; rows: number[][] }
+type Projection = { key: string; rows: Map<number, number[]>; deviceEndpoints: number }
+type Group = {
+  width: number; height: number; scale: 1 | 2; layers: Map<HTMLCanvasElement, Projection>
+  rows: number[][]; logical?: number[][]
+}
 const groups = new WeakMap<HTMLElement, Group>()
 const maxEndpoints = 1_048_576
+
+// The centre of a CSS cell in a 2x map is at (2x + 1, 2y + 1). Reduce
+// unusually fragmented spans without re-reading or reprojecting a canvas.
+function logicalCentres(rows: number[][]) {
+  return Array.from({ length: rows.length / 2 }, (_, y) => {
+    const row = rows[2 * y + 1]!, logical: number[] = []
+    for (let i = 0; i < row.length; i += 2) {
+      const l = row[i]! >> 1, r = row[i + 1]! >> 1
+      if (l === r) continue
+      if (logical.at(-1) === l) logical[logical.length - 1] = r
+      else logical.push(l, r)
+    }
+    return logical
+  })
+}
 
 function retire(element: HTMLElement) {
   groups.delete(element)
@@ -106,7 +124,9 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
   const layers = new Map<HTMLCanvasElement, Projection>()
   const dirty = new Set<number>()
   const mark = (projection?: Projection) => projection?.rows.forEach((_, y) => dirty.add(y))
-  let endpoints = 0
+  // Also cap the *unmerged* device projections. Many overlapping copies
+  // could otherwise hold a full checkerboard each before the IPC limit applies.
+  let projected = 0
   for (const canvas of element.querySelectorAll('canvas')) {
     const css = canvas.getBoundingClientRect()
     const box = scale === 1 ? css : {
@@ -124,18 +144,26 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
       box.left, box.top, box.width, box.height, frame.rect, peek?.clip, inverse])
     const previous = old?.layers.get(canvas)
     if (generation !== undefined && previous?.key === key) {
+      projected += previous.deviceEndpoints
+      if (projected > maxEndpoints) return readMask(element, meter)
       layers.set(canvas, previous)
       if (meter) meter.hits++
       continue
     }
     const rows = new Map<number, number[]>()
-    addCanvas((y, l, r) => {
+    const begin = projected
+    const complete = addCanvas((y, l, r) => {
+      if (scale === 2) {
+        projected += 2
+        if (projected > maxEndpoints) return false
+      }
       const row = rows.get(y)
       if (row) row.push(l, r)
       else rows.set(y, [l, r])
     }, width, height, box, frameAlpha(frame), frame, peek, inverse, meter)
+    if (complete === false) return readMask(element, meter)
     if (meter) meter.projections++
-    const projection = { key, rows }
+    const projection = { key, rows, deviceEndpoints: projected - begin }
     layers.set(canvas, projection)
     mark(previous)
     mark(projection)
@@ -151,17 +179,17 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
     }
     rows[y] = row
   }
+  let logical = old?.logical
   if (dirty.size) {
+    let endpoints = 0
     for (const row of rows) {
       endpoints += row.length
-      // Keep the X11 Shape update within one standard request. Unusually
-      // fragmented surfaces retain the original logical projection.
-      if (scale === 2 && endpoints > 65_000) return readMask(element, meter)
       if (endpoints > maxEndpoints) throw Error('透明命中行超出宿主上限')
     }
+    logical = scale === 2 && endpoints > 65_000 ? logicalCentres(rows) : undefined
   }
-  groups.set(element, { width, height, scale, layers, rows })
-  return rows
+  groups.set(element, { width, height, scale, layers, rows, logical })
+  return logical ?? rows
 }
 
 // Keep one native write in flight per window. A slow update from a previous
@@ -266,6 +294,7 @@ export function useHitMap(
   layout: string,
   compatible: boolean,
   reportFailure: () => void,
+  maxScale?: 2,
 ) {
   useEffect(() => {
     if (!host?.setMask || compatible) return
@@ -305,7 +334,7 @@ export function useHitMap(
           // GTK expands each logical cell to a whole 2 × 2 input square.
           // Sample X11 pixels directly when they fit the existing IPC bounds.
           const node = root.current
-          const physical = navigator.userAgent.includes('Linux') && window.devicePixelRatio === 2 &&
+          const physical = maxScale === 2 && window.devicePixelRatio === 2 &&
             node.clientWidth <= 8192 && node.clientHeight <= 8192
           const rows = readMask(node, undefined, physical ? 2 : 1)
           send(rows, physical && rows.length === node.clientHeight * 2 ? 2 : undefined)
@@ -342,5 +371,5 @@ export function useHitMap(
       window.removeEventListener('resize', sample)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [host, root, layout, compatible, reportFailure])
+  }, [host, root, layout, compatible, reportFailure, maxScale])
 }

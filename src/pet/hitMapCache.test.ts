@@ -121,10 +121,42 @@ it('keeps opaque and transparent X11 pixels distinct within each doubled CSS cel
   expect(mask).toHaveBeenCalledOnce()
 })
 
-it('retains logical sampling for fragmented doubled frames beyond one X Shape request', () => {
-  const { root, data, mask } = stage(128, 1, 2)
+it('reduces fragmented rows once and restores individual pixels on the next sparse frame', () => {
+  const { root, data, mask, parts, frame } = stage(128, 1, 2)
+  const meter = { hits: 0, projections: 0, scanned: 0 }
   // 128 separate spans per input row would require 65,536 endpoints.
   for (let i = 7; i < data.length; i += 8) data[i] = 0
-  expect(readMask(root, undefined, 2)).toEqual(Array.from({ length: 128 }, () => []))
+  const blank = readMask(root, meter, 2)
+  expect(blank).toEqual(Array.from({ length: 128 }, () => []))
+  expect(readMask(root, meter, 2)).toBe(blank)
+  expect(meter).toEqual({ hits: 1, projections: 1, scanned: 65536 })
+  expect(mask).toHaveBeenCalledOnce()
+  const { canvas } = parts[0]!
+  data.fill(255)
+  for (let i = 3; i < data.length; i += 8) data[i] = 0
+  setFrame(canvas, frame, false)
+  expect(readMask(root, meter, 2)).toEqual(Array.from({ length: 128 }, () => [0, 128]))
+  data.fill(0)
+  data[3] = 255
+  setFrame(canvas, frame, false)
+  const precise = readMask(root, meter, 2)
+  expect(precise).toHaveLength(256)
+  expect(precise[0]).toEqual([0, 1])
+  expect(precise[1]).toEqual([])
+  expect(mask).toHaveBeenCalledTimes(3)
+})
+
+it('bounds device projections before merging overlapping fragmented copies', () => {
+  const { root, data, mask, parts } = stage(128, 30, 2)
+  for (const { box } of parts) box.x = 0
+  for (let i = 7; i < data.length; i += 8) data[i] = 0
+  const meter = { hits: 0, projections: 0, scanned: 0 }
+  const rows = readMask(root, meter, 2)
+  expect(rows).toEqual(Array.from({ length: 128 }, () => []))
+  // Sixteen device layers reach the ceiling. Stop on the next scanline,
+  // then use the ordinary CSS path for the full group with the same pixels.
+  expect(meter.scanned).toBe(1_048_576 + 256 + 30 * 128 * 128)
+  expect(readMask(root, meter)).toBe(rows)
+  expect(meter.hits).toBe(30)
   expect(mask).toHaveBeenCalledOnce()
 })

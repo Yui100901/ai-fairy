@@ -269,6 +269,8 @@ pub(super) fn launch(app: &AppHandle) -> Result {
         });
     }
     apply(app, &view, true)?;
+    #[cfg(target_os = "linux")]
+    input::shape(&view, true).map_err(|_| WINDOW_ERROR)?;
     view.show().map_err(|_| WINDOW_ERROR)?;
     watch(view);
     Ok(())

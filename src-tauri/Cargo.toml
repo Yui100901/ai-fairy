@@ -68,6 +68,8 @@ libc = "0.2"
 gtk = "0.19"
 webkit2gtk = { version = "3.1", features = ["v2_34"] }
 gdkx11 = "0.19"
+# Optional at runtime. Servers without XFixes keep GTK input throughout.
+x11-dl = "2.21"
 raw-window-handle = "0.6"
 backhand = { version = "0.25.5", default-features = false, features = ["gzip"], optional = true }
 
