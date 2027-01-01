@@ -138,7 +138,7 @@ fn title(name: &str) -> String {
 }
 
 pub fn setup(app: &AppHandle) {
-    app.manage(house::Exit::default());
+    app.manage(house::Lifecycle::default());
     close_mode::install(app);
     app.manage(Registry::default());
     app.manage(Platform::startup());
@@ -567,13 +567,15 @@ pub(crate) async fn quit_fairy(window: WebviewWindow) -> Result<(), String> {
 // Native application quit (including session termination) must never be
 // converted to a tray request. We never prevent RunEvent::ExitRequested.
 pub(crate) fn begin_exit(app: &AppHandle) {
-    if let Some(exit) = app.try_state::<house::Exit>() {
-        exit.start();
+    if let Some(house) = app.try_state::<house::Lifecycle>() {
+        house.begin_exit();
     }
 }
 
 fn exiting(app: &AppHandle) -> bool {
-    app.try_state::<house::Exit>().is_some_and(|e| e.started()) || house::ending_session()
+    app.try_state::<house::Lifecycle>()
+        .is_some_and(|house| house.exiting())
+        || house::ending_session()
 }
 
 // Flush the final drag/recall even if the user quits before the debounce fires.
@@ -662,7 +664,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     #[cfg(target_os = "linux")]
     if window.label() == MAIN && matches!(event, WindowEvent::Focused(true)) {
         // The compositor may have restored it via the task switcher already.
-        app.state::<Platform>().take_house_remap();
+        app.state::<house::Lifecycle>().take_remap();
     }
     if let WindowEvent::CloseRequested { api, .. } = event {
         if house::intercept(window.label(), close_mode::current(app), exiting(app)) {
@@ -674,7 +676,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                     let minimized = window.minimize().is_ok();
                     #[cfg(target_os = "linux")]
                     if minimized {
-                        app.state::<Platform>().house_minimized();
+                        app.state::<house::Lifecycle>()
+                            .minimized(app.state::<Platform>().mode);
                     }
                     minimized
                 },
