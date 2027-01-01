@@ -272,9 +272,9 @@ impl Info {
         let mut plan = self.plan("idle")?;
         plan.requested_action = Some(request.into());
         plan.candidates.clear();
-        plan.model_binding = self.model.as_ref().map(|model| ModelBinding {
+        plan.model_binding = plan.model_revision.clone().map(|revision| ModelBinding {
             pack_id: self.pack_id.clone(),
-            revision: model.revision(&self.pack_id),
+            revision,
             slots: vec![],
         });
         let assets = self.asset_keys();

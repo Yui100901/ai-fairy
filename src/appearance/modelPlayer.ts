@@ -2,6 +2,7 @@ import { demoElapsed } from './demoTime'
 import { invoke } from '@tauri-apps/api/core'
 import { resourceSnapshot } from './diagnostics'
 import { modelFrame } from './modelFrame'
+import { revisionOf, sceneLifetime, type ModelOpening } from './modelSwitch'
 import { hitThreshold, pointAlpha } from './frame'
 import { modelClock, modelLimit, modelPool } from './modelBudget'
 import { actionNames, type Action } from './actions'
@@ -47,7 +48,8 @@ export async function loadModel(packId: string, model: ModelInfo, revision: stri
 export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallback: (reason: string) => void): Player {
   const model = plan.model!
   const { canvas } = ctx
-  const abort = new AbortController()
+  let owner = sceneLifetime(fail)
+  let frozen = false
   let settings: ModelUpdate = ctx
   let take: ModelTake | undefined
   let origin: number | undefined
@@ -58,7 +60,7 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   let pose = 0
   let refreshMask = true
   let scene: Scene | undefined
-  const current = () => ctx.current() && !abort.signal.aborted
+  const current = () => ctx.current() && !owner.controller.signal.aborted
   const clock = modelClock((edge, delta, physics) => {
     if (!current() || !scene) return
     let returnedToIdle = false
@@ -110,10 +112,11 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
         }
       }
       const drawn = pose
-      active.frame.project = name => current() && active === published ? scene?.project?.(name) : undefined
+      const live = () => (current() || frozen) && active === published
+      active.frame.project = name => live() ? scene?.project?.(name) : undefined
       active.frame.spatial = {
         pick(u, v, zones) {
-          if (!zones.length || !current() || active !== published || drawn !== pose
+          if (!zones.length || !live() || drawn !== pose
             || pointAlpha(active.frame, u, v) < hitThreshold) return
           return scene?.spatial?.pick(u, v, zones)
         },
@@ -124,12 +127,35 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
   }, () => fail('三维绘制失败，可重试或使用轻量显示。'), () => !ended)
 
   function dispose() {
-    if (abort.signal.aborted) return
+    if (frozen || owner.controller.signal.aborted) return
     published?.retire()
     clock.dispose()
-    abort.abort()
+    owner.controller.abort()
     scene?.dispose()
     if (scene) resourceSnapshot(canvas, scene.stats())
+  }
+  function freezeModel(expire: (reason: string) => void): ModelOpening | undefined {
+    const revision = revisionOf(packId, plan)
+    if (!revision || !current() || !published || !scene || frozen) return
+    const held = scene
+    frozen = true
+    clock.dispose()
+    owner.lost = expire
+    resourceSnapshot(canvas, { ...held.stats(), animations: 0, clocks: 0 })
+    return {
+      take(id, next) {
+        if (!frozen || id !== packId || revisionOf(id, next) !== revision ||
+          next.model?.assetId !== model.assetId || next.model.type !== model.type) return
+        frozen = false
+        published?.retire()
+        return { scene: held, owner }
+      },
+      dispose() {
+        if (!frozen) return
+        frozen = false
+        dispose()
+      },
+    }
   }
   function fail(reason: string) {
     if (!current()) return
@@ -162,24 +188,37 @@ export function playModel(ctx: RenderContext, packId: string, plan: Plan, fallba
     return true
   }
   async function load() {
+    if (ctx.takeModel) {
+      // The transferred scene draws synchronously. Install the player
+      // before publishing, as a first-paint callback can tear it down.
+      await Promise.resolve()
+      if (!current()) return
+    }
     ctx.notice('正在加载本地三维形象…')
     if (plan.modelBinding) {
       take = ctx.selection.take ?? selectModelTake(plan, packId, settings.modelSettings, ctx.selection.history, ctx.candidate ?? ctx.selection.time?.clip,
         ctx.selection.roll === undefined ? undefined : () => ctx.selection.roll!)
       ctx.selection.take = take
     }
-    const revision = plan.modelBinding?.revision
-    const result = await loadModel(packId, model, revision, fail, abort.signal, () => settings.modelSettings)
+    const opening = ctx.takeModel?.(packId, plan)
+    if (opening) {
+      owner = opening.owner
+      owner.lost = fail
+    }
+    const revision = plan.modelBinding?.revision ?? plan.modelRevision
+    const result = opening?.scene ?? await loadModel(packId, model, revision,
+      owner.report, owner.controller.signal, () => settings.modelSettings)
     if (!current()) { result.dispose(); return }
     scene = result
     ctx.notice(take?.reason ?? '')
     update(settings)
+    if (opening && !published && current()) ctx.invalidate()
   }
   // Native errors may carry paths. Only forward local rendering messages.
   void load().catch(error => fail(error instanceof Error && /^(当前|模型|三维|请按)/.test(error.message)
     ? error.message : '无法加载三维形象，请检查模型或 WebGL 2 支持后重试。'))
   return {
-    dispose, update,
+    dispose, update, freezeModel,
     gazeChanged() {
       // Moving scenes already sample on their bounded clock. Static avatars
       // need just one frame for a new direction, including a return to rest.

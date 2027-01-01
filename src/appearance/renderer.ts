@@ -9,6 +9,7 @@ import type { Builtin, PetId } from '../preview/model'
 import { actionNames, actionPose, type Action, type Gaze, type Pose } from './actions'
 import { canvasFrame, type RenderFrame } from './frame'
 import { createLiftRenderer } from './liftRenderer'
+import { modelSwitch, type ModelOpening } from './modelSwitch'
 import type { Candidate, LiftInput, Plan } from './pack'
 
 // A live renderer and an offscreen rehearsal must agree on the visible
@@ -75,6 +76,8 @@ export interface Selection {
 }
 
 export interface RenderContext extends Viewport {
+  takeModel?: ModelOpening['take']
+  dropModel?(): void
   prepareEdge?: boolean
   edgeOpening?: EdgeOpening
   thumbnail?: boolean
@@ -113,6 +116,7 @@ export interface ModelUpdate extends Viewport {
 }
 
 export interface Player {
+  freezeModel?(expire: (reason: string) => void): ModelOpening | undefined
   claimEdge?(action: string): EdgeOpening | undefined
   update?(next: ModelUpdate): boolean
   gazeChanged?(): void
@@ -156,6 +160,12 @@ function directPlayer(input: VisualInput) {
     !input.plan && !input.track && input.candidate === undefined && !input.modelSample
 }
 
+function coreModel(input: VisualInput) {
+  const key = input.action ?? input.pose
+  return directPlayer(input) && (!input.sourceId || input.sourceId === 'builtin')
+    && Object.hasOwn(actionNames, key.startsWith('core:') ? key.slice(5) : key)
+}
+
 function canRetry(reason: string, before?: PlaybackSettings, after?: PlaybackSettings) {
   if (!!before?.lightweight !== !!after?.lightweight) return true
   if (reason !== framingFailure && reason !== invisibleModelFrame) return false
@@ -175,15 +185,20 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
   let listening = false
 
   const lifting = createLiftRenderer(canvas, frame => events.frame(frame, false))
+  const model = modelSwitch(reason => {
+    events.invalidate()
+    if (reason) modelFailure(reason)
+  })
   const lift = () => input?.purpose === 'desktop' && !view?.reduced ? input.lift : undefined
 
-  function stop(keepRound = false, handoff?: Handoff) {
+  function stop(keepRound = false, handoff?: Handoff, switchModel = false) {
     lifting.invalidate(keepRound)
     const previous = active
+    const frozen = switchModel && model.begin(previous?.player?.freezeModel)
     active = undefined
     previous?.abort.abort()
     previous?.player?.dispose()
-    events.invalidate(handoff)
+    if (!frozen) events.invalidate(model.clear() ? undefined : handoff)
   }
 
   // Ordinary playback notices (including fallback video) can change many
@@ -222,6 +237,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     const fail = (reason: string) => { if (current()) recover(reason) }
     try {
       const player = adapter.start({
+        takeModel: model.pending ? (id, plan) => current() ? model.take(id, plan) : undefined : undefined,
+        dropModel() { if (current()) model.expire() },
         canvas, appearance, pose: action?.startsWith('core:') ? actionPose(action) : pose,
         selection, current, fail, signal: abort.signal, edgeOpening,
         prepareEdge: kind === 'pack' && !view.reduced && directPlayer(input) && input.round !== undefined &&
@@ -239,6 +256,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         invalidate() {
           if (!current()) return
           generation.ready = false
+          model.clear()
           events.invalidate()
         },
         packId: kind === 'pack' ? packId ?? undefined : undefined,
@@ -256,6 +274,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
         publish(draw, force = false) {
           if (!current()) return
           try {
+            model.clear()
             const frame = lifting.commit(draw(), lift(), packId ?? undefined)
             if (kind === 'builtin' && action?.startsWith('interaction:')) {
               frame.interaction = { request: action, selected: pose, media: '内置形象', reason: '没有可显示的角色素材' }
@@ -276,8 +295,8 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
     } catch { fail('无法启动形象。') }
   }
 
-  function refresh(keepRound = false, handoff?: Handoff, opening?: EdgeOpening) {
-    stop(keepRound, handoff)
+  function refresh(keepRound = false, handoff?: Handoff, opening?: EdgeOpening, switchModel = false) {
+    stop(keepRound, handoff, switchModel)
     if (input && visible && !paused && !disposed) {
       events.notice?.('')
       start(input.packId ? 'pack' : 'builtin', opening)
@@ -300,6 +319,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       const edge = /^interaction:edge-(peek|show)-(left|right)$/.test(next.action ?? '')
       const resourceChanged = !input || next.instanceId !== input.instanceId || next.target !== input.target
         || next.tossOwner !== input.tossOwner
+        || (model.pending && !coreModel(next))
         || next.revision !== input.revision || next.packId !== input.packId || (presentationChanged && !sameOwner)
         || (ownerChanged && (!active?.ready || edge))
         || (edge && directPlayer(input) !== directPlayer(next))
@@ -341,6 +361,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
       // A matching live peek bridges decoding, including a cold cache miss.
       // Only transfer a decoded strip within the same binding and owner.
       const direct = handoff && active?.ready && !viewport.reduced && input && directPlayer(input) && directPlayer(next)
+      const switchModel = handoff && atomicChange && !viewport.reduced && !!input && coreModel(input) && coreModel(next)
       const peek = direct && input?.sourceId === 'builtin' && next.sourceId === 'builtin'
         && input.round === next.round && /^interaction:edge-peek-(left|right)$/.test(input.action ?? '')
         && next.action === input.action?.replace('edge-peek-', 'edge-show-') ? input.action : undefined
@@ -366,7 +387,7 @@ export function createRenderer(canvas: HTMLCanvasElement, registry: Registry, ev
           modelFailure: selection.modelFailure }
       }
       const transition = peek ? { peek } : handoff ? 'pixels' : undefined
-      try { refresh(!resourceChanged && !modeChanged && !!lift(), transition, opening) }
+      try { refresh(!resourceChanged && !modeChanged && !!lift(), transition, opening, switchModel) }
       finally { opening?.take()?.close() }
     },
     visible(value: boolean) {
