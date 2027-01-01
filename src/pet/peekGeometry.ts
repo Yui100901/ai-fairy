@@ -5,6 +5,31 @@ type Clip = { left: number; right: number }
 type Layout = { inset: number; clip?: Clip }
 const masks = new WeakMap<HTMLCanvasElement, Layout>()
 
+// Hand markers are normalized against the opaque content, including when
+// individual poses have different transparent margins.
+function hands(frame: RenderFrame, bounds: RenderFrame['rect']) {
+  return (frame.interaction?.markers ?? []).flatMap(({ id, x, y }) => {
+    if (!['hand', 'left-hand', 'right-hand'].includes(id) || x === undefined || y === undefined ||
+      !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return []
+    return [{ id, x: bounds.x + bounds.width * x, y: bounds.y + bounds.height * y }]
+  })
+}
+
+// Only an actual, visible marker can anchor the transition. Never infer
+// one from a rectangle, a substituted pose or a transparent pixel.
+export function visibleHand(frame: RenderFrame, side: Side, id?: string, clip?: Clip) {
+  if (frame.placeholder || !frame.flat || frame.interaction?.reason || !frame.interaction?.markers?.length) return
+  let pixels: ReturnType<typeof frameAlpha>
+  try { pixels = frameAlpha(frame) } catch { return }
+  if (!pixels?.bounds) return
+  const { width, height, alpha, bounds } = pixels
+  const visible = hands(frame, bounds).filter(p => (!id || p.id === id) &&
+    p.x < 1 && p.y < 1 && !(clip && belowShoulder(clip, p.x, p.y)) &&
+    alpha[Math.floor(p.y * height) * width + Math.floor(p.x * width)]! >= hitThreshold)
+  const nearest = visible.sort((a, b) => side === 'right' ? b.x - a.x : a.x - b.x)[0]
+  if (nearest) return { ...nearest, bounds }
+}
+
 // All projections are in the unit square of the *painted canvas*, including
 // transparent padding. Author head regions are relative to frame.rect, while
 // a strip's hand contact is relative to its opaque content.
@@ -46,13 +71,9 @@ export function peekGeometry(side: Side, frame?: RenderFrame | null): Layout {
   let inset = face
   let bottom = y + h
   if (interaction?.selected.startsWith('interaction:edge-')) {
-    for (const point of interaction.markers ?? []) {
-      if (!['hand', 'left-hand', 'right-hand'].includes(point.id)) continue
-      const { x: u, y: v } = point
-      if (u === undefined || v === undefined || !(u >= 0 && u <= 1 && v >= 0 && v <= 1)) continue
-      const grip = bounds.x + bounds.width * u
-      inset = Math.min(inset, right ? 1 - grip : grip)
-      bottom = Math.max(bottom, bounds.y + bounds.height * v)
+    for (const hand of hands(frame, bounds)) {
+      inset = Math.min(inset, right ? 1 - hand.x : hand.x)
+      bottom = Math.max(bottom, hand.y)
     }
   }
 
