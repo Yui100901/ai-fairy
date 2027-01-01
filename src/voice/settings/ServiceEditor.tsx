@@ -18,12 +18,13 @@ function checkCredentials(service: Service, secret: string, clear: boolean, chan
     (service.kind === 'openai' && secret.includes(' '))) return '密钥格式不正确，请检查字符和空格。'
 }
 
-export function ServiceEditor({ config, initial, impact, credentialReady, speech, save, cancel }: {
+export function ServiceEditor({ config, initial, impact, credentialReady, speech, visible, save, cancel }: {
   config: TtsConfig
   initial: Service
   impact: string
   credentialReady?: boolean
   speech: Speech
+  visible: boolean
   save: (config: TtsConfig, change: Change) => void
   cancel: () => void
 }) {
@@ -148,7 +149,7 @@ export function ServiceEditor({ config, initial, impact, credentialReady, speech
       <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
       确认停用并停止使用该服务的朗读，保留现有引用。
     </label>}
-    <Audition config={preview} speech={speech} change={change} network blocked={issue} />
+    <Audition visible={visible} config={preview} speech={speech} change={change} network blocked={issue} />
     <div className="tts-row">
       <button type="button" className="tts-primary" disabled={!allowed}
         onClick={() => save(next, change)}>保存服务</button>

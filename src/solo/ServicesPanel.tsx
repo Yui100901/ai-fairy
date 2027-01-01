@@ -82,7 +82,7 @@ export function ServicesPanel({ state }: { state: Info }) {
             void run(() => invoke<Snapshot>('solo_voice', { revision: pet.revision, enabled }))
           }} />允许本只朗读</label>
         {speechEnabled && <>
-          <TtsSettings solo config={snapshot.tts} pets={pets} speech={speech} api={tts} readOnly={busy}
+          <TtsSettings solo visible={!focus} config={snapshot.tts} pets={pets} speech={speech} api={tts} readOnly={busy}
             save={async (config, change) => { await invoke('save_tts', { config, change }) }} />
           {remote && ask && <section className="solo-consent">
             <strong>允许自动朗读场景台词</strong>

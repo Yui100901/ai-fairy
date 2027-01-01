@@ -432,3 +432,21 @@ it('keeps the audition text but cancels confirmation and pending synthesis when 
   expect(input('试听短句').value).toBe('保留这一句')
   expect(save).not.toHaveBeenCalled()
 })
+
+it('keeps an unsent sample but drops its confirmation when the window is hidden', async () => {
+  const config = defaultTts()
+  const service = remote('alice')
+  config.services.push(service)
+  config.global.serviceId = service.serviceId
+  const { api } = await mount(config)
+  click('全局朗读')
+  set('试听短句', '未发送')
+  click('试听')
+  expect(screen.getByText('确认发送试听')).toBeTruthy()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  try { fireEvent(document, new Event('visibilitychange')) } finally { hidden.mockRestore() }
+  fireEvent(document, new Event('visibilitychange'))
+  expect(input('试听短句').value).toBe('未发送')
+  expect(screen.queryByText('确认发送试听')).toBeNull()
+  expect(api.synthesize).not.toHaveBeenCalled()
+})

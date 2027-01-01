@@ -265,9 +265,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
   const tts = profiles.snapshot.tts ?? localTts
   const speech = useSpeech(canEdit && !quiet && !follow.status?.fullscreen && !externalRecording,
     tts, access.targets, host?.tts)
-  useEffect(() => {
-    if (tabs.active === 'conversation' && section === 'speech') return speech.stopPreview
-  }, [tabs.active, section, speech.stopPreview])
+  const speechVisible = tabs.active === 'conversation' && section === 'speech' && !editing && !access.focus
   const { current, chat, quota, clearQuota, clear } = useReactions()
   const work = useWork()
   const review = useReview({ pets, feeds: work.demo.feeds, offline: work.demo.offline, epochs: access.epochs, ready: canEdit })
@@ -482,7 +480,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
             <Diagnostics dsh={dsh.some(p => p.dshEnabled) && canEdit} running={follow.status?.running} focus={access.diagnostics}
               onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
           </>}
-          speech={<TtsSettings defaultOpen config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
+          speech={<TtsSettings defaultOpen visible={speechVisible} config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
             save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />}
           input={<>
             <p>在对话框按住说话，松开后核对文字再发送。点名时先说精灵昵称或别名。</p>
