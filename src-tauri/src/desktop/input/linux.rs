@@ -64,8 +64,12 @@ pub(crate) fn shape(window: &WebviewWindow, watch: bool) -> Result<(), String> {
                 // mask after each map, without retaining the webview itself.
                 let app = target.app_handle().clone();
                 let label = target.label().to_owned();
+                let reapply = move |widget: &ApplicationWindow| refresh(widget, &app, &label);
+                // WebKit can keep the same CSS geometry and skip repainting a
+                // still frame on a scale change. The server region is in pixels.
+                native.connect_scale_factor_notify(reapply.clone());
                 native.connect_map_event(move |widget, _| {
-                    refresh(widget, &app, &label);
+                    reapply(widget);
                     gtk::glib::Propagation::Proceed
                 });
             }

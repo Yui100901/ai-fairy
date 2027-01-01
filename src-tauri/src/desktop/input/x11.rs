@@ -257,6 +257,41 @@ mod tests {
     }
 
     #[test]
+    fn a_still_frame_can_follow_repeated_scale_changes_without_a_new_publication() {
+        let masks = super::super::Masks::default();
+        let mut rows = vec![vec![]; 200];
+        rows[18..146].fill(vec![44, 132]);
+        let revision = masks.update("pet", |m| m.publish(rows));
+        for scale in [1, 2, 1, 2] {
+            let latest = masks.read("pet");
+            assert_eq!(latest.revision, revision);
+            let expected = if scale == 1 {
+                (44, 18, 88, 128)
+            } else {
+                (88, 36, 176, 256)
+            };
+            assert_eq!(boxes(&latest, scale, 200), [expected]);
+        }
+
+        let mut pixels = vec![vec![]; 400];
+        pixels[37..291].fill(vec![89, 263]);
+        let revision = masks.update("pet", |m| {
+            m.publish(pixels);
+            m.physical = true;
+        });
+        for scale in [2, 1, 2, 1] {
+            let latest = masks.read("pet");
+            assert_eq!(latest.revision, revision);
+            let expected = if scale == 2 {
+                (89, 37, 174, 254)
+            } else {
+                (44, 18, 87, 127)
+            };
+            assert_eq!(boxes(&latest, scale, 200), [expected]);
+        }
+    }
+
+    #[test]
     fn rounding_margin_cannot_wrap_into_the_opposite_edge() {
         let mut mask = Mask::default();
         let mut rows = vec![vec![]; 16_385];
