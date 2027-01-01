@@ -1,8 +1,9 @@
-import { buildSummary, checkDeb, checkNsis } from './check-installer.mjs'
+import { buildSummary, checkDeb, checkDebTemplate, checkNsis } from './check-installer.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkPortable } from './solo-template.mjs'
+import { appImageHost, checkElf, checkedDownload } from './solo-template-linux.mjs'
 import { qaConfig, verifyQaIdentity } from './windows-qa.mjs'
 import { checkAppleRuntime } from './solo-macos.mjs'
 import { checkWindowsFixtures, checkWindowsTemplate } from './check-solo.mjs'
@@ -77,6 +78,29 @@ test('checks the packaged version, architecture, WebView runtime and desktop ent
     { files: base.files + '\n./usr/share/model.onnx' }]) {
     assert.throws(() => checkDeb({ ...base, ...changed }, base.version))
   }
+})
+
+test('the nested AppImage host is marked before hashing and survives either deb link order', () => {
+  const unknown = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+  const deb = '__TAURI_BUNDLE_TYPE_VAR_DEB'
+  const inner = 'ELF-solo-' + unknown + '-end'
+  const outer = 'ELF-house-' + unknown
+  const pack = text => Buffer.from(text.replace(unknown, deb))
+  const original = Buffer.from(inner)
+  assert.throws(() => checkDebTemplate(pack('ELF-' + inner + outer), original), /altered/)
+
+  const host = appImageHost(original)
+  assert.equal(original.toString(), inner)
+  assert.equal(host.toString(), 'ELF-solo-__TAURI_BUNDLE_TYPE_VAR_APP-end')
+  assert.equal(host.length, original.length)
+  checkDebTemplate(pack('ELF-' + host + outer), host)
+  checkDebTemplate(pack(outer + host), host)
+  assert.throws(() => checkDebTemplate(pack(outer), host), /missing/)
+  assert.throws(() => checkDebTemplate(pack(outer + host + host), host), /duplicate/)
+  assert.throws(() => checkDebTemplate(Buffer.from(outer + host), host), /deb marker/)
+  assert.throws(() => checkDebTemplate(Buffer.from(outer + host + deb), Buffer.from(host + deb)), /deb marker/)
+  assert.throws(() => appImageHost(Buffer.from('ELF-solo')), /missing/)
+  assert.throws(() => appImageHost(Buffer.from(inner + unknown)), /duplicate/)
 })
 
 test('checks PE and NSIS signatures and the inclusive size ceiling', () => {
@@ -163,8 +187,7 @@ test('candidate summary pins package bytes to one commit and never claims device
   }
 })
 
-test('Linux template rejects the wrong ELF architecture, image offset and unpinned assets', async () => {
-  const { checkElf, checkedDownload } = await import('./solo-template-linux.mjs')
+test('Linux template rejects the wrong ELF architecture, image offset and unpinned assets', () => {
   const host = Buffer.alloc(64)
   host.write('7f454c46020101', 0, 'hex')
   host.writeUInt16LE(3, 16)

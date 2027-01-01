@@ -49,6 +49,21 @@ export function checkElf(bytes, runtime = false) {
   }
 }
 
+// Tauri patches the first unknown bundle type in the house, even when it
+// belongs to an embedded ELF. Set the inner host's real type before hashing
+// the template. The outer bundler can then only mark the house as a deb.
+export function appImageHost(source) {
+  const unknown = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+  const app = '__TAURI_BUNDLE_TYPE_VAR_APP'
+  const offset = source.indexOf(unknown)
+  assert.ok(offset >= 0, 'missing Tauri bundle type in the Linux host')
+  assert.equal(source.indexOf(unknown, offset + 1), -1, 'duplicate Tauri bundle type in the Linux host')
+  assert.equal(app.length, unknown.length)
+  const host = Buffer.from(source)
+  host.write(app, offset, 'ascii')
+  return host
+}
+
 function dependencies(host) {
   const dynamic = execFileSync('readelf', ['--wide', '-d', host], {
     encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' },
@@ -78,7 +93,7 @@ async function build() {
   execFileSync('cargo', ['build', '--release', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
     '--bin', 'fairy-solo', '--features', 'solo-host'], { stdio: 'inherit' })
   const hostPath = join(resolve(process.env.CARGO_TARGET_DIR || 'src-tauri/target'), 'release/fairy-solo')
-  const host = readFileSync(hostPath)
+  const host = appImageHost(readFileSync(hostPath))
   checkElf(host)
   const libs = dependencies(hostPath)
   const header = Buffer.alloc(28)
