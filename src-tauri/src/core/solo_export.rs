@@ -25,7 +25,6 @@ use std::{
     },
 };
 use tauri::{ipc::Channel, Manager, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 
 const BUSY: &str = "正在保存独立程序，请稍后重试。";
 const STALE: &str = "公开内容、来源或导出选项已改变，请重新预检。";
@@ -232,10 +231,7 @@ pub async fn solo_template(window: WebviewWindow) -> Result<TemplateInfo, String
 pub async fn select_program_icon(window: WebviewWindow) -> Result<Option<icon::Preview>, String> {
     main_only(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = window
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let Some(file) = crate::desktop::picker(&window)?
             .set_title("选择可分享的 PNG 图标")
             .add_filter("PNG", &["png"])
             .blocking_pick_file()
@@ -288,10 +284,7 @@ pub async fn export_program(
     tauri::async_runtime::spawn_blocking(move || {
         window.state::<Jobs>().save(&approval, |request, flag| {
             let name = platform::filename(&request.input.program)?;
-            let Some(folder) = window
-                .dialog()
-                .file()
-                .set_parent(&window)
+            let Some(folder) = crate::desktop::picker(&window)?
                 .set_title(format!("选择保存「{name}」的文件夹"))
                 .blocking_pick_folder()
             else {

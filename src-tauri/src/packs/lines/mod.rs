@@ -50,10 +50,7 @@ pub async fn delete_book(window: WebviewWindow, id: String) -> Result<(), String
 #[tauri::command]
 pub async fn import_book(window: WebviewWindow) -> Result<Option<Library>, String> {
     manage(window, |window, packs| {
-        let Some(file) = window
-            .dialog()
-            .file()
-            .set_parent(window)
+        let Some(file) = crate::desktop::picker(window)?
             .add_filter("AI Fairy · lines.json / fairy.lines.json", &["json"])
             .blocking_pick_file()
         else {
@@ -68,10 +65,7 @@ pub async fn import_book(window: WebviewWindow) -> Result<Option<Library>, Strin
 #[tauri::command]
 pub async fn export_book(window: WebviewWindow, id: String) -> Result<Option<String>, String> {
     manage(window, move |window, packs| {
-        let Some(folder) = window
-            .dialog()
-            .file()
-            .set_parent(window)
+        let Some(folder) = crate::desktop::picker(window)?
             .set_title("选择导出位置，将新建 AI Fairy 台词库文件夹")
             .blocking_pick_folder()
         else {
@@ -86,10 +80,7 @@ pub async fn export_book(window: WebviewWindow, id: String) -> Result<Option<Str
 #[tauri::command]
 pub async fn pick_audio(window: WebviewWindow) -> Result<Option<String>, String> {
     manage(window, |window, packs| {
-        let Some(file) = window
-            .dialog()
-            .file()
-            .set_parent(window)
+        let Some(file) = crate::desktop::picker(window)?
             .add_filter("WAV / MP3", &["wav", "mp3"])
             .blocking_pick_file()
         else {

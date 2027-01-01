@@ -24,7 +24,6 @@ use std::{
 use tauri::{async_runtime, AppHandle, Emitter, Manager, WebviewWindow};
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Notify;
 
 type Binding = (PetId, Mode, Provider);
@@ -166,19 +165,15 @@ pub(crate) async fn set_follow_executable(
         None
     } else {
         let result = async_runtime::spawn_blocking(move || {
-            let picker = window
-                .dialog()
-                .file()
-                .set_parent(&window)
-                .set_title("选择桌面应用主程序");
+            let picker = crate::desktop::picker(&window)?.set_title("选择桌面应用主程序");
             #[cfg(windows)]
             let picker = picker.add_filter("应用程序", &["exe"]);
             #[cfg(target_os = "macos")]
             let picker = picker.add_filter("应用程序", &["app"]);
-            picker.blocking_pick_file()
+            Ok::<_, &str>(picker.blocking_pick_file())
         })
         .await
-        .map_err(|_| "无法打开程序选择器")?;
+        .map_err(|_| "无法打开程序选择器")??;
         let Some(file) = result else {
             return Ok(snapshot(&app));
         };

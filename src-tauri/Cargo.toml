@@ -32,7 +32,9 @@ sha2 = "0.11"
 [dependencies]
 aes-gcm = { version = "0.11.1", default-features = false, features = ["alloc", "aes"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
-tauri = { version = "2.12.1", features = [] }
+# GTK provides the Linux windows. Tao's optional raw XInput listener can
+# outlive Xlib at shutdown. Non-Linux targets keep Tauri's defaults below.
+tauri = { version = "2.12.1", default-features = false, features = ["wry", "compression", "common-controls-v6", "dynamic-acl", "dbus"] }
 serde = { version = "1", features = ["derive"] }
 # Profiles validate exact equality with a fresh decode before rotating backups.
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -64,6 +66,8 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+gdkx11 = "0.19"
+raw-window-handle = "0.6"
 backhand = { version = "0.25.5", default-features = false, features = ["gzip"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]

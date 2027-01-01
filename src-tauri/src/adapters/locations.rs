@@ -11,7 +11,6 @@ use std::{
     time::Duration,
 };
 use tauri::{async_runtime, Manager, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 use tokio::time::timeout;
 
 type Result<T> = std::result::Result<T, Fault>;
@@ -102,10 +101,8 @@ pub(crate) async fn choose_runtime(
         None
     } else {
         let result = async_runtime::spawn_blocking(move || {
-            let picker = window
-                .dialog()
-                .file()
-                .set_parent(&window)
+            let picker = crate::desktop::picker(&window)
+                .map_err(|_| Fault::Failed)?
                 .set_title("选择受信任的官方命令行程序");
             #[cfg(windows)]
             let picker = if runtime == Runtime::Dsh {
@@ -113,10 +110,10 @@ pub(crate) async fn choose_runtime(
             } else {
                 picker.add_filter("命令行程序", &["exe"])
             };
-            picker.blocking_pick_file()
+            Ok::<_, Fault>(picker.blocking_pick_file())
         })
         .await
-        .map_err(|_| Fault::Failed)?;
+        .map_err(|_| Fault::Failed)??;
         let Some(value) = result else {
             return Ok(false);
         };

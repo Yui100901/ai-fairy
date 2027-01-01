@@ -12,7 +12,6 @@ use crate::packs::{main_only, Packs, BUSY, EXPIRED};
 use serde::Serialize;
 use std::sync::{atomic::Ordering, MutexGuard};
 use tauri::{Emitter, Manager, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize, Clone)]
 struct Change {
@@ -260,10 +259,7 @@ pub(crate) fn switch_action_library(
 pub(crate) async fn import_action_library(window: WebviewWindow) -> Result<Option<Review>, String> {
     main_only(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = window
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let Some(file) = crate::desktop::picker(&window)?
             .add_filter("AI Fairy 动作库", &["json"])
             .blocking_pick_file()
         else {
@@ -290,10 +286,7 @@ pub(crate) async fn export_action_library(
 ) -> Result<Option<String>, String> {
     main_only(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(folder) = window
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let Some(folder) = crate::desktop::picker(&window)?
             .set_title("选择导出目录，将新建独立动作库文件夹")
             .blocking_pick_folder()
         else {

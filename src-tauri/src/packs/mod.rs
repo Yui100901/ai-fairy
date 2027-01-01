@@ -52,7 +52,6 @@ use std::{
     },
 };
 use tauri::{Manager, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 use tempfile::Builder;
 
 const FRAME_BYTES: u64 = 1024 * 1024;
@@ -227,7 +226,7 @@ fn main_only(label: &str) -> Result<(), String> {
 pub async fn preview_pack(window: WebviewWindow, kind: Kind) -> Result<Option<Preview>, String> {
     main_only(window.label())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let picker = window.dialog().file().set_parent(&window);
+        let picker = crate::desktop::picker(&window)?;
         let source = match kind {
             Kind::Image => picker
                 .add_filter("PNG / WebP", &["png", "webp"])
@@ -303,10 +302,7 @@ pub async fn export_pack(
         .installed(&pack_id)?
         .ensure_version(schema_version)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(folder) = window
-            .dialog()
-            .file()
-            .set_parent(&window)
+        let Some(folder) = crate::desktop::picker(&window)?
             .set_title("选择导出位置，将新建 AI Fairy 角色文件夹")
             .blocking_pick_folder()
         else {

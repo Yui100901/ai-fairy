@@ -9,6 +9,8 @@ mod layout;
 pub(crate) mod life;
 mod members;
 pub(crate) mod motion;
+mod picker;
+pub(crate) use picker::picker;
 mod platform;
 mod registry;
 mod surface;
