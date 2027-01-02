@@ -240,7 +240,8 @@ def main():
     need(base.is_absolute(), "runner-temp")
     with tempfile.TemporaryDirectory(prefix="solo-drag-qa-", dir=base) as temp:
         root = Path(temp)
-        with desktop.Controls(root, pointer) as ui:
+        qa.preflight(root)
+        with desktop.Controls(pointer) as ui:
             results = {}
             for tag, kind in [("quick1", "quick"), ("quick2", "quick"), ("slow", "slow"),
                               ("click", "click")]:
@@ -261,10 +262,5 @@ if __name__ == "__main__":
         qa.announce("drag-pending", reason=str(error))
         raise SystemExit(2)
     except Exception as error:
-        reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
-        frame = error.__traceback__
-        while frame.tb_next:
-            frame = frame.tb_next
-        qa.announce("drag-failed", reason=reason, winerror=getattr(error, "winerror", None),
-                    file=Path(frame.tb_frame.f_code.co_filename).name, line=frame.tb_lineno)
+        qa.failure("drag-failed", error)
         raise SystemExit(1)

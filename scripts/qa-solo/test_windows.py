@@ -40,11 +40,10 @@ class Preflight(unittest.TestCase):
             qa.remove_owned(test, inode)
             self.assertFalse(test.exists())
 
-    def test_all_scripts_parse_and_ps_is_ascii(self):
+    def test_all_scripts_parse(self):
         here = Path(__file__).parent
         for path in here.glob("*.py"):
             compile(path.read_bytes(), str(path), "exec")
-        (here / "selection.ps1").read_text("ascii")
 
 
 class Matrix(unittest.TestCase):

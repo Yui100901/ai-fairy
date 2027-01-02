@@ -129,6 +129,7 @@ def fresh(root, label):
     work.mkdir()
     out = work / "author"
     cmd = [exporter, str(out), "--fresh-offline"]
+    announce("export", label=label)
     result = subprocess.run(cmd, cwd=work, stdout=subprocess.PIPE,
                             env=desktop.isolated_env(work), timeout=45, check=True)
     value = json.loads(result.stdout)
@@ -149,6 +150,7 @@ def fresh(root, label):
         check(exe.stat().st_size == value["bytes"], "copy length")
         check(digest(out / PROGRAM) == digest(exe), "copy content")
         r = Receiver(exe, key, home, tmp, digest(exe))
+        announce("self-check", label=label, emptyIdentity=True)
         subprocess.run([exe, "--solo-self-check"], env=r.env(None),
                        cwd=dest, timeout=30, check=True)
         check(not any(home.iterdir()), "self-check started a recipient")
@@ -309,6 +311,27 @@ def cleanup(root, case, ui):
                      ordinaryGraceful=ui.session is not None)
 
 
+def preflight(folder):
+    # Independent receipt, profile ownership, Unicode copy and self-check.
+    # Finish this stage even if UI Automation is unavailable on the runner.
+    with fresh(folder, "preflight") as sample:
+        check(not any(sample.home.iterdir()), "preflight residual data")
+    announce("non-ui-complete", receipt=True, independentCopy=True, ownerRemoved=True)
+
+
+def failure(step, error):
+    frame = error.__traceback__
+    locations = []
+    while frame:
+        code = frame.tb_frame.f_code
+        if Path(code.co_filename).parent == HERE:
+            locations.append([Path(code.co_filename).name, frame.tb_lineno])
+        frame = frame.tb_next
+    reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+    announce(step, reason=reason, winerror=getattr(error, "winerror", None),
+             hresult=getattr(error, "hresult", None), frames=locations[-5:])
+
+
 def main():
     global desktop, exporter
     exporter = verify_build()
@@ -323,7 +346,8 @@ def main():
     check(base.is_absolute(), "runner temp")
     with tempfile.TemporaryDirectory(prefix="solo-ui-qa-", dir=base) as name:
         folder = Path(name)
-        with desktop.Controls(folder, session) as ui:
+        preflight(folder)
+        with desktop.Controls(session) as ui:
             for mode in ("own", "default", "caller"):
                 announce("start", mode=mode)
                 cleanup(folder, mode, ui)
@@ -334,11 +358,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        # Never log raw profiles, UI text, local paths or environment values.
-        reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
-        frame = error.__traceback__
-        while frame.tb_next:
-            frame = frame.tb_next
-        announce("location", file=Path(frame.tb_frame.f_code.co_filename).name, line=frame.tb_lineno)
-        announce("failed", reason=reason, winerror=getattr(error, "winerror", None))
+        failure("failed", error)
         raise SystemExit(1)
