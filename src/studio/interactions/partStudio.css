@@ -1,19 +1,22 @@
+.fs-part-body { padding: 10px 18px; gap: 8px; }
+.fs-part-body > p { margin: 0; }
+.fs-part-body > .fs-module { padding: 7px 12px; }
 .part-studio {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
   color: #294550;
-  line-height: 1.55;
+  line-height: 1.5;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 .part-studio :where(.part-controls, .part-trial) {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   border: 1px solid #bddad0;
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 8px 11px;
   background: #f1faf6;
 }
 .part-studio .part-tools, .part-studio .part-tools label, .part-studio .part-sample {
@@ -51,7 +54,8 @@
   padding: 0;
   margin: 0;
 }
-.part-studio .part-board > legend { font-weight: 600; margin-bottom: 8px; }
+.part-studio .part-board > legend { font-weight: 600; margin-bottom: 4px; }
+.part-studio .kit-editor { gap: 6px; }
 .part-studio .part-board[disabled] { opacity: .72; pointer-events: none; }
 .part-studio .part-controls [role="alert"] { color: #973822; }
 .part-studio .part-trial p { margin: 0; }

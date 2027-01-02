@@ -63,7 +63,7 @@ export function PartWorkbench({ studio, shelf, api, pets, pet, chat, busy, statu
   const editorRevision = pet && cleanup?.owner === pet.id && (pet.revision === cleanup.revision ||
     (pet.revision === cleanup.revision + 1 && !pet.partDesigns?.[cleanup.removed])) ? cleanup.key : pet?.revision
   const packNames = new Map(shelf.packs.map(p => [p.packId, p.displayName]))
-  return <div className="fs-body">
+  return <div className="fs-body fs-part-body">
     <div className="fs-row">
       <label>原件 <select aria-label="部位互动精灵" value={pet?.id ?? ''} disabled={busy || !originals.length}
         onChange={event => onSelect(event.target.value)}>

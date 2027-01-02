@@ -11,7 +11,7 @@
 .kit p { margin: 0; }
 .kit small { font-size: 12px; }
 .kit-fields, .kit-list, .kit-body { display: grid; gap: 8px; }
-.kit-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); }
+.kit-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); align-items: end; }
 .kit-fields label { display: grid; gap: 4px; }
 .kit-body { grid-template-columns: minmax(164px, 28%) minmax(0, 1fr); align-items: start; }
 .kit-list { max-height: 460px; overflow: auto; overscroll-behavior: contain; padding: 2px; }

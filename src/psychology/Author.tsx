@@ -145,7 +145,7 @@ export function Author({visible,pets,packs=[],tts,confirm,onDirty,onBusy}:Props)
     {errors.map((e,i)=><button role="alert" key={i} onClick={()=>focus(e.path)}>{e.ruleId} {e.path} · {e.message}</button>)}
     {warnings.length>0&&<details><summary>检查提示 · {warnings.length}</summary>{warnings.map(w=><p key={w}>{w}</p>)}</details>}
     {section==='表单'&&<div className="psy-panel">
-      <label>搜索字段<input aria-label="搜索字段" placeholder="例如 勇敢、halfLifeMs" value={filter} onChange={e=>search(e.target.value)}/></label>
+      <label>搜索字段<input aria-label="搜索字段" placeholder="例如 勇敢、情绪恢复、半衰期" value={filter} onChange={e=>search(e.target.value)}/></label>
       <p>先编辑事件评价，再让意图引用表现编号。需求采用 0–100 缺口，数值越高越迫切。点击 ↶ 恢复继承。</p>
       <RecipeSteps recipe={recipe} change={change}/>
       <Fields recipe={recipe} items={catalog.items} filter={filter} change={change}/>

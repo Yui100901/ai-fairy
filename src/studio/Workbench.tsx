@@ -141,7 +141,7 @@ function Deploy({ studioRevision, work, pet, shelf, api, tts, disabled, apply, r
     ...(work.persona ? ['persona.json'] : []), ...(work.behavior ? ['behavior.json'] : []), ...(share&&companion?['psychology.json']:[])]
   return <>
     {create && <div className="fs-module">
-      <strong>新建 · {work.name}</strong>
+      <strong>新建 · {work.name.trim() || '未命名作品'}</strong>
       <p>使用作品的形象、大小、快捷动作、台词和行为。新身份默认关闭聊天，使用空白私人空间。人设需另行确认。</p>
       {work.partDesign && <p>新精灵会带入作品中已保存的部位设计。</p>}
       <button disabled={disabled} onClick={create}>从作品新建独立精灵</button>
@@ -451,6 +451,13 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
         </>}
         <button className="fs-close" aria-label="关闭工作台" onClick={() => leave(close)}>×</button>
       </div>
+      <div className="fs-tabs" role="group" aria-label="工作台页面">
+        {pages.map((label, index) => <button key={index} aria-pressed={page === index}
+          onClick={() => changePage(index)}>
+          {label}{((index === 4 && actionDirty) || (index === 5 && mindDirty) || (index === partPage && partsChanged)) &&
+            <span aria-hidden="true" title="有未保存修改"> •</span>}
+        </button>)}
+      </div>
       <div className={page >= 4 ? 'fs-middle fs-actions' : 'fs-middle'}>
         {page < 4 && <div className="fs-side">
           <div className={'fs-scene ' + work.appearance}>
@@ -475,23 +482,16 @@ export function FairyStudio({ create, studio, pets, api, speech, tts, ttsApi, ed
           <p>{pet ? '沿用此精灵的声音和账号。' : '试听 TTS 或应用前请选择精灵。'}</p>
         </div>}
         <div className="fs-main">
-          <div className="fs-tabs" role="group" aria-label="工作台页面">
-            {pages.map((label, index) => <button key={index} aria-pressed={page === index}
-              onClick={() => changePage(index)}>
-              {label}{((index === 4 && actionDirty) || (index === 5 && mindDirty) || (index === partPage && partsChanged)) &&
-                <span aria-hidden="true" title="有未保存修改"> •</span>}
-            </button>)}
-          </div>
-          {page === partPage && <Suspense fallback={<p role="status">正在打开部位互动…</p>}>
+          {page === partPage && <Suspense fallback={<p className="fs-loading" role="status">正在打开部位互动…</p>}>
             <PartWorkbench studio={studio} pets={pets} pet={selectedPet} api={api} chat={chat} shelf={shelf} edit={savePartWork}
               onSelect={value => changeParts(() => setTarget(value))}
               onSave={saveProfile && saveParts} onDirty={setPartDirty} busy={busy} status={partDirty ? undefined : status?.text}
               onAffinityDirty={setAffinityDirty} onAffinityBusy={setAffinityBusy} />
           </Suspense>}
-          {openedMind && <Suspense fallback={page === 5 ? <p role="status">正在打开心理配方…</p> : null}>
+          {openedMind && <Suspense fallback={page === 5 ? <p className="fs-loading" role="status">正在打开心理配方…</p> : null}>
             <MindWorkbench visible={page === 5} tts={tts} packs={packs} pets={pets} onBusy={setMindBusy} onDirty={setMindDirty} confirm={confirm}/>
           </Suspense>}
-          {openedActions && <Suspense fallback={page === 4 ? <p role="status">正在打开动作库…</p> : null}>
+          {openedActions && <Suspense fallback={page === 4 ? <p className="fs-loading" role="status">正在打开动作库…</p> : null}>
             <ActionWorkbench visible={page === 4} api={api?.author} packs={packs} pets={pets}
               onBusy={setActionBusy} onDirty={setActionDirty} confirm={confirm} />
           </Suspense>}
