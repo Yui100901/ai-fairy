@@ -21,7 +21,13 @@ dialog.solo-export {
 .solo-export > header, .solo-review > header, .solo-export > footer,
 .solo-origin, .solo-choices { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .solo-export > header, .solo-review > header { justify-content: space-between; }
-.solo-export > header { background: #f0f8f6; padding: 15px 20px; color: #24695c; }
+.solo-export > header { background: #f0f8f6; padding: 14px 20px; color: var(--brand, #24695c); }
+.solo-head-right { display: inline-flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+dialog.solo-export button.solo-close {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border-radius: var(--radius-control, 10px); background: #ffffffcc; color: #54667a; font-size: 20px; line-height: 1;
+}
+dialog.solo-export button.solo-close:enabled:hover { background: #dfeee9; color: var(--brand, #216b5e); filter: none; }
 .solo-export h2 { margin: 0; font-size: 18px; }
 .solo-export h3 { margin: 0 0 6px; font-size: 16px; }
 .solo-origin { flex-wrap: nowrap; }
@@ -30,11 +36,19 @@ dialog.solo-export {
 .solo-export .solo-fields { display: grid; grid-template-columns: 1fr 1fr minmax(80px, .65fr); gap: 10px; }
 .solo-export input:not([type=radio], [type=checkbox]) {
   display: block; margin-top: 4px; width: 100%; min-width: 0; font: inherit; color: inherit;
-  border-radius: 9px; padding: 7px 9px; background: #fbfdfd; border: 1px solid #cedbdc;
+  border-radius: var(--radius-control, 10px); padding: 7px 10px; background: #fbfdfd; border: 1px solid #cedbdc;
+}
+.solo-export input:not([type=radio], [type=checkbox]):focus {
+  border-color: var(--brand, #216b5e); outline: 2px solid var(--brand-tint, #e4f1ec); outline-offset: 0;
 }
 .solo-export input:is([type=radio], [type=checkbox]) { width: 16px; height: 16px; margin-right: 5px; vertical-align: text-bottom; }
-.solo-export fieldset, .solo-review { min-width: 0; padding: 10px 13px; margin: 0; border: 1px solid #dae6e3; border-radius: 13px; }
-.solo-export legend { color: #226d5f; font-weight: 600; padding: 0 4px; }
+.solo-export fieldset, .solo-review {
+  min-width: 0; padding: 12px 14px; margin: 0; border: 1px solid #dce6e4; border-radius: 13px; background: #f9fcfb;
+}
+.solo-export legend {
+  float: left; width: 100%; margin: 0 0 8px; padding: 0; color: var(--brand, #226d5f); font-weight: 600; font-size: 13px;
+}
+.solo-export fieldset > :not(legend) { clear: both; }
 .solo-export p, .solo-export ul { margin: 4px 0; }
 .solo-export ul { padding-left: 20px; }
 .solo-export label { min-width: 0; }

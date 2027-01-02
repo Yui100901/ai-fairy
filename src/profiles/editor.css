@@ -40,7 +40,19 @@
   gap: 12px;
 }
 .editor-heading { margin-bottom: 14px; }
-.editor-heading button { font-size: 22px; color: #607180; padding: 0 8px; }
+.editor-heading button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-control, 10px);
+  background: #f1f4f8;
+  font-size: 20px;
+  line-height: 1;
+  color: #54667a;
+}
+.editor-heading button:hover { background: var(--tint, #e4f1ec); color: var(--accent, #216b5e); }
 .editor fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
 .editor label { font-size: 14px; margin: 13px 0; }
 .editor input, .editor select { color: inherit; font: inherit; accent-color: var(--accent); min-width: 0; }

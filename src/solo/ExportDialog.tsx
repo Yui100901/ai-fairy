@@ -197,7 +197,14 @@ function Wizard({ api, item, kind, dirty, close }: Required<Pick<Entry, 'api' | 
 
   return <dialog className="solo-export" ref={dialog} aria-labelledby="solo-title"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); cancel() }}>
-    <header><h2 id="solo-title">导出独立程序</h2><span>{saved ? '完成' : step + ' / 3'}</span></header>
+    <header>
+      <h2 id="solo-title">导出独立程序</h2>
+      <div className="solo-head-right">
+        <span>{saved ? '完成' : step + ' / 3'}</span>
+        <button type="button" className="solo-close" aria-label="关闭导出"
+          disabled={phase === 'cancel' || loading} onClick={cancel}>×</button>
+      </div>
+    </header>
     <div className="solo-details">
       {saved ? <>
         <h3>已生成 {preview?.fileName}</h3><p>{saved.path}</p>

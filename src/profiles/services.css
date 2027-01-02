@@ -7,17 +7,18 @@
   display: flex; flex-direction: column; min-width: 0; padding: 15px 16px; overflow-wrap: anywhere;
   border: 1px solid #dbe5ed; border-radius: 15px; background: #fff;
 }
-.service-card:has([data-tone=default]) { border-color: #bdb4e6; background: #fcfbff; }
+.service-card:has([data-tone=default]) { border-color: var(--brand-border, #c4dcd6); background: #f8fcfb; }
 .service-title, .service-actions, .service-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .service-title { margin-bottom: 5px; }
 .service-title strong { color: #27364a; font-size: 14px; margin-right: auto; }
 .service-badge { font-size: 12px; border-radius: 10px; padding: 3px 8px; color: #5d6c7e; background: #edf1f5; }
 .service-badge[data-tone=active] { color: #1e6959; background: #e1f4ee; }
-.service-badge[data-tone=default] { color: #594492; background: #ede8fc; }
+.service-badge[data-tone=default] { color: #216b5e; background: #e4f1ec; box-shadow: inset 0 0 0 1px #c4dcd6; }
 .service-actions { margin-top: auto; padding-top: 10px; }
 .service-actions > * { min-width: 0; }
 .service-toolbar { margin: 6px 0 12px; }
-.service-toolbar span { margin-left: auto; color: #54657a; font-size: 12px; font-variant-numeric: tabular-nums; }
+.service-toolbar .service-toolbar-sep { width: 1px; height: 18px; background: #dce4ec; margin-inline: 2px; }
+.service-toolbar > span:not(.service-toolbar-sep) { margin-left: auto; color: #54657a; font-size: 12px; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 540px) {
   .service-card { padding: 12px; }

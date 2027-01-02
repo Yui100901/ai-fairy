@@ -1,7 +1,24 @@
 :root {
+  --brand: #216b5e;
+  --brand-strong: #195449;
+  --brand-tint: #e4f1ec;
+  --brand-border: #c4dcd6;
+  --surface: #ffffff;
+  --surface-page: #f7f8fc;
+  --surface-subtle: #f5f7fa;
+  --border: #dfe7ee;
+  --border-input: #d4dde7;
+  --ink: #27364a;
+  --ink-muted: #5b6b80;
+  --danger: #9a3a2a;
+  --danger-bg: #fff1eb;
+  --focus-ring: #4b77d4;
+  --radius-card: 16px;
+  --radius-control: 10px;
   font-family: "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: #27364a;
   background: #f7f8fc;
+  accent-color: #216b5e;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
 }
@@ -18,8 +35,13 @@ button {
   user-select: none;
   -webkit-user-select: none;
 }
-button:disabled { cursor: wait; opacity: .65; }
-button:focus-visible { outline: 3px solid #4b77d4; outline-offset: 2px; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+button[aria-busy="true"] { cursor: progress; }
+button:focus-visible,
+:is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .workbench { width: min(100% - 64px, 820px); margin: 0 auto; padding: 22px 0 18px; }
 header, .intro, .identity, footer, .quota, .brand, .mode {
   display: flex;

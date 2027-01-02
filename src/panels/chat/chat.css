@@ -44,7 +44,10 @@
   text-overflow: ellipsis;
 }
 .chat-choices bdi { font-size: 16px; font-weight: 650; }
-.chat-dismiss { width: 32px; height: 32px; color: #657389; font-size: 23px; border-radius: 50%; }
+.chat-dismiss {
+  display: inline-grid; place-items: center; width: 32px; height: 32px;
+  color: #54667a; background: #f1f4f8; font-size: 20px; line-height: 1; border-radius: var(--radius-control, 10px);
+}
 .chat-thread { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-tools, .chat-notice, .chat-hint, .chat-progress, .chat-reply div, .chat-divider {
   font-size: 12px;
