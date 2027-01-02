@@ -424,14 +424,16 @@ export function Workbench({ host, recording: externalRecording = false }: { host
                 onWallet={host?.profiles ? () => setEditor({ pet, initialPage: 'model' }) : undefined}
                 onEdit={canEdit && !profiles.saving ? initialPage => setEditor({ pet, initialPage }) : undefined}
                 onToggle={host && canEdit ? () => void windows.toggle(pet.id) : undefined}>
-                <button className="conversation-link" type="button" aria-label={petLabel(pet, pets) + '的对话与朗读'}
-                  onClick={() => {
-                    chooseConversationPet(pet.id)
-                    selectSection('language')
-                    focusShortcut.current = true
-                    tabs.select('conversation')
-                  }}>对话与朗读</button>
-                <ExportProgram api={host?.studio?.solo} item={pet} kind="pet" disabled={!canEdit || busy || recording} />
+                <div className="card-secondary-links">
+                  <button className="conversation-link" type="button" aria-label={petLabel(pet, pets) + '的对话与朗读'}
+                    onClick={() => {
+                      chooseConversationPet(pet.id)
+                      selectSection('language')
+                      focusShortcut.current = true
+                      tabs.select('conversation')
+                    }}>对话与朗读</button>
+                  <ExportProgram api={host?.studio?.solo} item={pet} kind="pet" disabled={!canEdit || busy || recording} />
+                </div>
                 {canEdit && profiles.saveGroup && <GroupPanel pet={pet} label={petLabel(pet, pets)}
                   group={profiles.snapshot.groups?.[pet.id]} visible={windows.open.includes(pet.id)}
                   preview={!host} busy={busy || recording} save={profiles.saveGroup} summon={windows.summon} />}
