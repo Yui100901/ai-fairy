@@ -1,8 +1,19 @@
 use super::*;
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+
+fn is_left_click(event: &TrayIconEvent) -> bool {
+    matches!(
+        event,
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        }
+    )
+}
 
 pub(super) fn install(app: &AppHandle) -> Result {
     let item = |id: &str, title: &str| {
@@ -21,7 +32,20 @@ pub(super) fn install(app: &AppHandle) -> Result {
         .icon(icon)
         .tooltip(name)
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if !is_left_click(&event) {
+                return;
+            }
+            let app = tray.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let host = app.state::<Host>();
+                let _guard = host.changes.lock().await;
+                if windows::action(&app, Action::Show).is_err() {
+                    let _ = windows::action(&app, Action::Settings);
+                }
+            });
+        })
         .on_menu_event(|app, event| {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
