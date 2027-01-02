@@ -227,7 +227,7 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
 
   // Decode off-screen, inspect the *unletterboxed* image, then copy only
   // that exact checked frame. Transparent margins added by layout never count.
-  function show(position = -1, quality?: VideoPlaybackQuality): boolean {
+  function show(position = -1, quality?: VideoPlaybackQuality, started?: number): boolean | 'late' {
     if (disposed) return false
     try {
       const { videoWidth: w, videoHeight: h } = video
@@ -254,6 +254,11 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
         fail(reason, true)
         return false
       }
+      // GTK can pin currentTime for a whole task while drawImage waits for
+      // a later picture. If the read consumed the remaining interval at 1x,
+      // keep the last verified canvas. Only the media clock can end a cut.
+      if (webKitGtk && started !== undefined && Number.isFinite(endMs) &&
+          performance.now() - started >= endMs - position * 1000) return 'late'
       paint(frame)
       if (disposed) return false
       if (!shown) remember(key)
@@ -348,17 +353,21 @@ export function playVideo({ packId, assetId, ready, paint, fallback, cut, finish
 
   function tick() {
     if (disposed || timer !== undefined || videoCallback !== undefined || document.hidden || boundary() || video.paused) return
+    const started = performance.now()
     const position = video.currentTime
-    if (!video.seeking && position * 1000 >= startMs && performance.now() - updated >= 1000 / 24) {
+    if (!video.seeking && position * 1000 >= startMs && started - updated >= 1000 / 24) {
       const quality = missedCallbacks ? video.getVideoPlaybackQuality?.() : undefined
       const current = quality && deliveredFrames(quality)
       if (current === undefined || current !== sampledFrame) {
-        if (!show(position, quality)) return
-        if (stall && current && current !== stall.frames && position !== stall.position) {
-          window.clearTimeout(stall.timer)
-          stall = undefined
+        const result = show(position, quality, started)
+        if (!result) return
+        if (result !== 'late') {
+          if (stall && current && current !== stall.frames && position !== stall.position) {
+            window.clearTimeout(stall.timer)
+            stall = undefined
+          }
+          sampledFrame = current
         }
-        sampledFrame = current
       }
     }
     if (!missedCallbacks && !shortCut && typeof video.requestVideoFrameCallback === 'function') {
