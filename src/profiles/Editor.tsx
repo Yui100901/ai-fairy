@@ -31,13 +31,13 @@ import { appNames, shortId, type Group, type Patch, type Profile, type Recovery,
 const InstanceActions = lazy(async () => ({ default: (await import('../studio/actions/InstanceActions')).InstanceActions }))
 
 const pages = [
-  ['basic', '基础设置'], ['appearance', '形象'], ['model', '模型'],
-  ['voice', '语音'], ['interaction', '互动'], ['memory', '人设与记忆'],
+  ['basic', '基础设置'], ['appearance', '形象'], ['conversation', '对话设置'],
+  ['interaction', '互动'], ['memory', '人设与记忆'],
 ] as const
 type Page = typeof pages[number][0]
 
 interface EditorProps {
-  initialPage?: 'basic' | 'model' | 'voice' | 'work' | 'actions' | 'notices'
+  initialPage?: 'basic' | 'conversation' | 'model' | 'voice' | 'work' | 'actions' | 'notices'
   reminders?: Center
   reminderFocus?: Focus
   actionJump?: number
@@ -66,7 +66,10 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   studio, addressPrefs, onSave, onClose, onOpenParts, reminders, reminderFocus,
   tts, ttsApi, speech, group, canScaleGroups, initialPage = 'basic', life, actionJump, requested }: EditorProps) {
   const prefix = useId() + '-'
-  const [page, select] = useState<Page>(initialPage === 'work' || initialPage === 'actions' || initialPage === 'notices' ? 'interaction' : initialPage)
+  const [page, select] = useState<Page>(
+    initialPage === 'work' || initialPage === 'actions' || initialPage === 'notices' ? 'interaction'
+    : initialPage === 'model' || initialPage === 'voice' ? 'conversation'
+    : initialPage)
   const active = page === 'memory' && !modelSettings ? 'basic' : page
   const [interaction, selectInteraction] = useState<InteractionPage>(
     initialPage === 'work' || initialPage === 'notices' ? initialPage : initialPage === 'actions' ? 'daily' : 'user')
@@ -82,7 +85,9 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const [size, resize] = useState<SizeChoice>({ target: 0 })
   const ref = useRef<HTMLDialogElement>(null)
   const saveFirst = useRef<HTMLDialogElement>(null)
-  const voices = useLocalVoices(!tts && active === 'voice')
+  const voiceSection = useRef<HTMLElement>(null)
+  const pendingScrollVoice = useRef(initialPage === 'voice')
+  const voices = useLocalVoices(!tts && active === 'conversation')
   const [lifePending, setLifePending] = useState<LifePage>()
   const [memoryDirty, setMemoryDirty] = useState(false)
   const [independentBusy, lock] = useState(false)
@@ -107,7 +112,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
   const blocked: [Page, string, InteractionPage?] | undefined = !draft.name.trim() ? ['basic', '请填写昵称']
     : renaming ? ['appearance', '请先保存名称或取消重命名']
     : mappingDirty ? ['appearance', '请先保存或放弃本只动作映射']
-    : modelDirty ? ['model', '请先保存或放弃聊天模型修改']
+    : modelDirty ? ['conversation', '请先保存或放弃聊天模型修改']
     : psychologyDraft ? ['interaction', '请先保存或放弃性格修改', 'traits']
     : lifePending ? ['interaction', '请先保存或放弃互动修改', lifePending]
     : ruleError ? ['interaction', ruleError, 'rules']
@@ -134,8 +139,8 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
     (active === 'interaction' && (interaction === 'work' || interaction === 'traits' || interaction === 'debug'))
   const footerNote = active === 'memory'
     ? (profileDirty ? '本页独立加密保存；其他页签有待保存修改' : '本页人设与记忆独立加密保存')
-    : active === 'model'
-      ? (profileDirty ? '对话程序点右侧保存；下方聊天模型独立保存' : '对话程序点右侧保存；下方聊天模型请点页内「保存模型绑定」')
+    : active === 'conversation'
+      ? (profileDirty ? '对话程序、别名与朗读设置点右侧保存；聊天模型独立保存' : '对话程序、别名与朗读设置点右侧保存；聊天模型请点页内「保存模型绑定」')
       : active === 'interaction' && interaction === 'work'
         ? (profileDirty ? '工作联动开关即时生效；其他页签有待保存修改' : '工作联动开关即时生效')
         : active === 'interaction' && (interaction === 'traits' || interaction === 'debug')
@@ -157,6 +162,10 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
 
   const pendingFocus = useRef<HTMLInputElement | string | null>(null)
   useLayoutEffect(() => {
+    if (active === 'conversation' && pendingScrollVoice.current) {
+      pendingScrollVoice.current = false
+      voiceSection.current?.scrollIntoView?.({ block: 'start' })
+    }
     const target = pendingFocus.current
     pendingFocus.current = null
     // Disabling the submitting fieldset can drop keyboard focus onto the document.
@@ -166,13 +175,19 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
       document.getElementById('tab-' + (target ?? prefix + active))?.focus({ preventScroll: true })
     }
   }, [active, busy, prefix, interaction])
-  function reveal(id: Page, target?: HTMLInputElement | null) {
-    if (id === active) {
-      (target ?? document.getElementById('tab-' + prefix + id))?.focus()
+  function reveal(id: Page | 'model' | 'voice', target?: HTMLInputElement | null) {
+    const resolved: Page = id === 'model' || id === 'voice' ? 'conversation' : id
+    if (id === 'voice' && !target) pendingScrollVoice.current = true
+    if (resolved === active) {
+      if (id === 'voice' && !target) {
+        pendingScrollVoice.current = false
+        voiceSection.current?.scrollIntoView?.({ block: 'start' })
+      }
+      ;(target ?? document.getElementById('tab-' + prefix + resolved))?.focus()
       return
     }
-    pendingFocus.current = target ?? prefix + id
-    select(id)
+    pendingFocus.current = target ?? prefix + resolved
+    select(resolved)
   }
   function revealBlocked() {
     if (!blocked) return
@@ -279,8 +294,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           dirty={{
             basic: basicDirty,
             appearance: appearanceDirty || renaming || mappingDirty,
-            model: modelProfileDirty || modelDirty,
-            voice: voiceDirty,
+            conversation: modelProfileDirty || modelDirty || voiceDirty,
             interaction: interactionProfileDirty || !!lifePending || psychologyDraft || ruleDraft,
             memory: memoryDirty,
           }}
@@ -355,7 +369,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
             {resetDisplay && <p role="status" className="follow-note">已切换形象，将按新形象重新选择显示方式、取景和动作。</p>}
           </CoveredPreviews.Provider>)}
 
-          {panel('model', <>
+          {panel('conversation', <>
             <section className="pet-fields">
               <label>对话程序
                 <select value={draft.runtime} onChange={e => change({ runtime: e.target.value as Provider })}>
@@ -366,14 +380,12 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
               <p className="follow-note">仅官方聊天跟随此程序。更改后请用底部「保存」确认。</p>
             </section>
             {persistent && draft.runtime === 'dsh' && <DshPanel key={walletEpoch} profile={draft}
-              change={change} api={quota} canQuery={active === 'model' && current.generation === base.generation &&
+              change={change} api={quota} canQuery={active === 'conversation' && current.generation === base.generation &&
                 current.runtime === 'dsh' && !!current.dshEnabled && !!current.dshBalance} />}
             {modelSettings && <PetModel settings={modelSettings} pet={base} grouped={grouped}
               onDirty={setModelDirty} lock={lock} saved={setBase} />}
-          </>)}
-
-          {panel('voice', <>
-            <section className="pet-fields">
+            <section className="pet-fields" ref={voiceSection}>
+              <h3>语音与朗读</h3>
               <label>语音别名<input name="aliases" placeholder="用逗号分隔，最多 8 个" value={aliasList}
                 onChange={event => { setAliasList(event.target.value); setMessage('') }} /></label>
               {legacy && <p className="follow-note">已包含原有本机点名别名。修改此栏并保存后，将统一使用这只精灵的语音别名。</p>}
@@ -389,7 +401,7 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
             </section>
             {studio && <PetGrant pet={base} edit={studio.edit} onBusy={lock} saved={setBase} />}
             {tts && <PetSpeech config={tts} pet={draft} speech={speech} network={!!ttsApi}
-              visible={active === 'voice'} grouped={grouped} change={tts => change({ tts })} />}
+              visible={active === 'conversation'} grouped={grouped} change={tts => change({ tts })} />}
           </>)}
 
           {panel('interaction', <InteractionSettings prefix={interactionPrefix} page={interaction} select={selectInteraction}

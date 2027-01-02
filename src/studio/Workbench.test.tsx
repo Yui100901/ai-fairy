@@ -464,7 +464,7 @@ it('creates a voiced line, saves a work separately, applies a snapshot with scop
   expect(edit).toHaveBeenLastCalledWith({ type: 'apply', id: first.id, petId: 'antigravity', revision: 0,
     dialogue: true, grant: { serviceId: 'demo', revision: 7, libraryId: 'lib-0' } })
   expect(screen.queryByText('撤销当前授权')).toBeNull()
-  expect(screen.getByText(/精灵卡片的「设置 → 语音」撤销授权/)).toBeTruthy()
+  expect(screen.getByText(/精灵卡片的「设置 → 对话设置」撤销授权/)).toBeTruthy()
   expect(summon).not.toHaveBeenCalled()
   await reopen()
   expect(field('作品名称').value).toBe('星月')

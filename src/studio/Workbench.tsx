@@ -160,7 +160,7 @@ function Deploy({ studioRevision, work, pet, shelf, api, tts, disabled, apply, r
         同时应用行为 · {work.behavior ? '以作品预设替换本机覆盖' : '清除本机覆盖，恢复继承'}</label>
       {option}
     </> : <p>从左侧选择要更新的精灵。临时分身随原件同步。</p>}
-    {pet?.grant && <p>当前已授权自动联网。替换台词时将重置，库或服务变更后失效。可在精灵卡片的「设置 → 语音」撤销授权。</p>}
+    {pet?.grant && <p>当前已授权自动联网。替换台词时将重置，库或服务变更后失效。可在精灵卡片的「设置 → 对话设置」撤销授权。</p>}
     {pet && usesTts && error && <p className="fs-warning">{error}</p>}
     {dialogue && network && <div className="fs-confirm">
       <Destination service={service} />
