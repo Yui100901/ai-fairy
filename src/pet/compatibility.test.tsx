@@ -18,7 +18,7 @@ function desktop() {
     watch: async () => () => {},
     show: vi.fn(async () => {}),
     drag: vi.fn(async () => {}),
-    interaction: vi.fn(async (_active: boolean) => {}),
+    interaction: vi.fn(async (_active: boolean, _choice?: boolean, _focus?: boolean) => {}),
     petControl: vi.fn(async (_action: string) => {}),
   } satisfies Desktop
 }
@@ -36,9 +36,9 @@ it('A18 offers only owner-local management without a tray', async () => {
   }
   open()
   expect(screen.getByText('桌面管理 · 无托盘')).toBeTruthy()
-  expect(host.interaction).toHaveBeenLastCalledWith(true)
+  expect(host.interaction).toHaveBeenLastCalledWith(true, true, true)
   fireEvent.click(screen.getByText('打开小屋'))
-  expect(host.interaction).toHaveBeenLastCalledWith(false)
+  expect(host.interaction).toHaveBeenLastCalledWith(false, false)
   open()
   fireEvent.click(screen.getByText('找回本只'))
   open()

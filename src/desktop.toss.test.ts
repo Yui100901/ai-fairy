@@ -61,7 +61,7 @@ it('submits the raw velocity only when unlocking the grip and never reuses a ret
   invoke.mockResolvedValueOnce(grant)
   expect(await desktop!.releaseGrip!([9000, -300], 9)).toEqual(grant)
   expect(invoke).toHaveBeenLastCalledWith('set_pet_interaction',
-    { active: false, choice: undefined, release: { schema: 1, revision: 9, velocity: [9000, -300] } })
+    { active: false, choice: undefined, release: { schema: 1, revision: 9, velocity: [9000, -300] }, focus: undefined })
   invoke.mockResolvedValueOnce(grant)
   expect(await desktop!.releaseGrip!([0, 0], 10)).toBeUndefined()
   const calls = invoke.mock.calls.length

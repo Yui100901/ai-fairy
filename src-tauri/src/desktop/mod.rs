@@ -303,6 +303,7 @@ pub fn set_pet_interaction(
     active: bool,
     choice: Option<bool>,
     release: Option<motion::release::Fact>,
+    focus: Option<bool>,
 ) -> Result<Option<motion::release::Grant>, String> {
     let pet = pet_window(&window)?;
     let release = release.filter(|r| {
@@ -315,11 +316,14 @@ pub fn set_pet_interaction(
                 .social_identity(pet.id)
                 .is_some_and(|(revision, _, single)| single && revision == r.revision)
     });
-    // Allow keyboard focus during the question without stealing it from the
-    // active application. Compatibility windows already accept focus.
+    // Allow keyboard focus during choices without stealing it from the active
+    // application, and explicitly focus when the user opens the context menu.
     if let Some(choosing) = choice {
         if !platform::compatible(window.app_handle(), window.label()) {
             let _ = window.set_focusable(choosing);
+        }
+        if choosing && focus == Some(true) {
+            let _ = window.set_focus();
         }
     }
     motion::interaction(&window, active, release.is_some());
