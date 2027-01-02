@@ -464,11 +464,13 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
 
   useLayoutEffect(() => {
     if (hidden || (!menu && !recording && !question) || !host?.interaction) return
-    const choosing = !!question
-    void (choosing ? host.interaction(true, true) : host.interaction(true)).catch(fail)
+    const choosing = !!question || menu
+    void (menu ? host.interaction(true, true, true)
+      : choosing ? host.interaction(true, true)
+      : host.interaction(true)).catch(fail)
     return () => {
       // A drag that started from the menu header now owns this lock.
-      if (choosing) void host.interaction?.(false, false).catch(() => {})
+      if (choosing && !dragging.current) void host.interaction?.(false, false).catch(() => {})
       else if (!dragging.current) void host.interaction?.(false).catch(() => {})
     }
   }, [menu, hidden, host, recording, !!question, fail])
@@ -912,7 +914,12 @@ function PetSurface({ pet, host, visual, recording, failed, status }: Props & {
             </strong>
             <button type="button" className="menu-close" title="关闭快捷菜单 (Esc)" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
           </div>
-        ) : <strong>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</strong>}>
+        ) : (
+          <div className="fairy-menu-title">
+            <strong><span>{status?.tray === false ? '桌面管理 · 无托盘' : '桌面管理'}</span></strong>
+            <button type="button" className="menu-close" title="关闭快捷菜单 (Esc)" aria-label="关闭快捷菜单" onClick={() => setPanel(undefined)}>×</button>
+          </div>
+        )}>
         {panel === 'play' ? <>
           {modelReason && <>
             <strong className="fairy-model-reason">{modelReason}</strong>

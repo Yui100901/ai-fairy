@@ -81,7 +81,7 @@ export interface Desktop {
   placeMembers?: PlaceMembers
   setMask?: (rows: number[][], scale?: 2, rowCounts?: number[], columnHeight?: number, bitmapWidth?: number) => Promise<void>
   recheckMask?: () => Promise<void>
-  interaction?: (active: boolean, choice?: boolean) => Promise<void>
+  interaction?: (active: boolean, choice?: boolean, focus?: boolean) => Promise<void>
 }
 
 const sendPetControl = (action: 'settings' | 'recall' | 'actions') => invoke<void>('pet_control', { action })
@@ -181,7 +181,7 @@ export const desktop: Desktop | undefined = isTauri() ? {
   placeMembers: drag => invoke('place_members', { drag }),
   setMask: (rows, scale, rowCounts, columnHeight, bitmapWidth) => invoke('set_pet_hit_map', { rows, scale, rowCounts, columnHeight, bitmapWidth }),
   recheckMask: navigator.userAgent.includes('Windows') ? () => invoke('recheck_pet_hit_map') : undefined,
-  interaction: async (active, choice) => { await setInteraction(active, choice) },
+  interaction: async (active, choice, focus) => { await setInteraction(active, choice, undefined, focus) },
   follow: {
     status: () => invoke('get_follow_state'),
     watch: notify => listen('follow-changed', notify),

@@ -632,7 +632,8 @@
     "input": [
       "active",
       "choice",
-      "release"
+      "release",
+      "focus"
     ],
     "output": "当前抓取可获一次性松手编号和速度分类"
   },
@@ -680,6 +681,18 @@
       "scale"
     ],
     "output": "本窗口的原生输入区域更新结果"
+  },
+  "solo_interaction": {
+    "bounds": "仅当前独立精灵窗口，非兼容窗仅在显式请求时临时允许获焦并在交互结束时恢复",
+    "caller": "独立版精灵窗口",
+    "cancel": "交互结束、隐藏或关闭窗口时释放锁并恢复可聚焦状态",
+    "client": "src/solo/host.ts",
+    "input": [
+      "active",
+      "choice",
+      "focus"
+    ],
+    "output": "无返回值"
   },
   "solo_members": {
     "bounds": "非兼容窗口，当前会话 2 至 64 名成员。drag 为空时重排，拖动可见窗口时仅传组内索引或整组、归一化锚点和可选的 mouse 标记，宿主读取指针",

@@ -193,13 +193,17 @@ fn solo_interaction(
     window: WebviewWindow,
     active: bool,
     choice: Option<bool>,
+    focus: Option<bool>,
 ) -> std::result::Result<(), String> {
     owner(&window)?.require(Role::Pet)?;
-    // Allow keyboard focus during the question without stealing it from the
-    // active application. Compatibility windows already accept focus.
+    // Allow keyboard focus during choices without stealing it from the active
+    // application, and explicitly focus when the user opens the context menu.
     if let Some(choosing) = choice {
         if !platform::compatible(window.app_handle(), window.label()) {
             let _ = window.set_focusable(choosing);
+        }
+        if choosing && focus == Some(true) {
+            let _ = window.set_focus();
         }
     }
     let result = input::interact(&window, active);

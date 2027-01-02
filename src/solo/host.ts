@@ -93,6 +93,6 @@ export function soloHost(pet: Profile, shortcut?: Desktop['shortcut'], quota = f
     watchScale: watchWindowScale,
     watchMove: moved => getCurrentWindow().onMoved(moved),
     setMask,
-    interaction: (active, choice) => invoke('solo_interaction', { active, choice }),
+    interaction: (active, choice, focus) => invoke('solo_interaction', { active, choice, focus }),
   }
 }
