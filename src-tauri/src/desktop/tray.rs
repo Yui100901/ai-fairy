@@ -2,9 +2,20 @@ use super::{recall, show_all, PetId, Profiles};
 use tauri::{
     async_runtime::{self, Mutex},
     menu::{CheckMenuItem, Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager,
 };
+
+fn is_left_click(event: &TrayIconEvent) -> bool {
+    matches!(
+        event,
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        }
+    )
+}
 
 fn menu(
     app: &AppHandle,
@@ -57,7 +68,18 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
         .icon(icon.clone())
         .tooltip("AI Fairy · AI精灵")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if !is_left_click(&event) {
+                return;
+            }
+            let app = tray.app_handle().clone();
+            async_runtime::spawn(async move {
+                let changes = app.state::<Mutex<()>>();
+                let _guard = changes.lock().await;
+                crate::follow::activate(&app);
+            });
+        })
         .on_menu_event(|app, event| {
             let app = app.clone();
             // WebView2 window creation must run outside the menu event handler.
@@ -95,4 +117,42 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     app.manage(quiet);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_left_click;
+    use tauri::{
+        tray::{MouseButton, MouseButtonState, TrayIconEvent, TrayIconId},
+        PhysicalPosition, PhysicalSize, Rect,
+    };
+
+    fn click(button: MouseButton, button_state: MouseButtonState) -> TrayIconEvent {
+        TrayIconEvent::Click {
+            id: TrayIconId::new("fairy"),
+            position: PhysicalPosition::new(0.0, 0.0),
+            rect: Rect {
+                position: PhysicalPosition::new(0, 0).into(),
+                size: PhysicalSize::new(16, 16).into(),
+            },
+            button,
+            button_state,
+        }
+    }
+
+    #[test]
+    fn left_click_up_opens_house_while_right_click_keeps_menu() {
+        assert!(is_left_click(&click(
+            MouseButton::Left,
+            MouseButtonState::Up
+        )));
+        assert!(!is_left_click(&click(
+            MouseButton::Left,
+            MouseButtonState::Down
+        )));
+        assert!(!is_left_click(&click(
+            MouseButton::Right,
+            MouseButtonState::Up
+        )));
+    }
 }
