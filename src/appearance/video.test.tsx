@@ -654,6 +654,64 @@ it.each([0, 667, 999])('uses the verified WebM seek offset on GTK, including loo
   expect(f.urls.size).toBe(0)
 })
 
+it.each(['loop', 'once', 'hold'])('keeps the previous canvas when a GTK read straddles the cut end (%s)', async mode => {
+  const f = gtkCut('slow-end-' + mode, 0, 1500, mode)
+  await advance()
+  const video = f.videos.at(-1)!
+  Object.defineProperty(video, 'duration', { value: 2 })
+  f.load()
+  video.dispatchEvent(new Event('seeked'))
+  await advance(100)
+  const clock = performance.now.bind(performance)
+  let lag = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => clock() + lag)
+  const before = f.draw.mock.calls.length
+  const sample = f.sample.getMockImplementation()!
+  video.currentTime = 1.427
+  f.sample.mockImplementation(() => { lag += 524; return sample() })
+  await advance(100)
+  expect(lag).toBeGreaterThanOrEqual(524)
+  expect(video.currentTime).toBe(1.427)
+  expect(f.draw.mock.calls).toHaveLength(before)
+  // A slow read is not a seek, a finished action or an interrupted video.
+  expect(f.urls.size).toBe(1)
+  video.currentTime = 1.5
+  video.dispatchEvent(new Event('timeupdate'))
+  await advance(100)
+  if (mode === 'loop') {
+    expect(video.currentTime).toBe(.5)
+    expect(f.requests).toEqual([false])
+  } else expect(video.hasAttribute('src')).toBe(false)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('still paints a slow GTK read inside the cut and rejects a late opaque frame', async () => {
+  const f = gtkCut('slow-normal', 0)
+  await advance()
+  const video = f.videos.at(-1)!
+  Object.defineProperty(video, 'duration', { value: 2 })
+  f.load()
+  video.dispatchEvent(new Event('seeked'))
+  await advance(100)
+  const clock = performance.now.bind(performance)
+  let lag = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => clock() + lag)
+  const before = f.draw.mock.calls.length
+  const sample = f.sample.getMockImplementation()!
+  video.currentTime = .7
+  f.sample.mockImplementation(() => { lag += 300; return sample() })
+  await advance(100)
+  expect(f.draw.mock.calls.length).toBeGreaterThan(before)
+  video.currentTime = 1.45
+  f.sample.mockImplementation(() => { lag += 300; return { data: Uint8ClampedArray.of(23, 84, 18, 255) } })
+  await advance(100)
+  expect(f.notice).toHaveBeenLastCalledWith(expect.stringContaining('透明通道'))
+  expect(video.hasAttribute('src')).toBe(false)
+  f.view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('does not seek past the decoded tail even if a hint is available', async () => {
   const f = gtkCut('precise-tail', 667, 501)
   await advance()
