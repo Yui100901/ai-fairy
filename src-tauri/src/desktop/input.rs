@@ -448,6 +448,28 @@ pub(super) fn clear(app: &AppHandle, label: &str) {
     app.state::<Masks>().remove(label);
 }
 
+// Temporary #733 observation, compiled only for debug example tests. Inspect
+// the actual recipient snapshot, not a duplicate of the renderer request.
+#[cfg(all(test, debug_assertions, feature = "solo-example"))]
+#[allow(dead_code)]
+pub(crate) fn qa_epoch(window: &WebviewWindow) -> u64 {
+    window.state::<Masks>().read(window.label()).revision
+}
+
+#[cfg(all(test, debug_assertions, feature = "solo-example"))]
+#[allow(dead_code)]
+pub(crate) fn qa_poster(window: &WebviewWindow, points: [(f64, f64); 3]) -> serde_json::Value {
+    let mask = window.state::<Masks>().read(window.label());
+    serde_json::json!({
+        "height": mask.rows.len(),
+        "endpoints": mask.rows.iter().map(Vec::len).sum::<usize>(),
+        "revision": mask.revision,
+        "solid": points.map(|(x,y)| !mask.transparent(x,y)),
+        "through": mask.through,
+        "interacting": mask.interacting,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,6 +3,9 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+#[cfg(all(debug_assertions, feature = "solo-example"))]
+mod poster;
+
 fn until(condition: impl Fn() -> bool, action: impl Fn()) -> Result {
     let start = Instant::now();
     while !condition() {
