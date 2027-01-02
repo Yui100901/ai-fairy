@@ -7,7 +7,7 @@
   color: #53677d; background: white; border-bottom: 1px solid #dfe7ef;
 }
 .interaction-tabs button {
-  min-width: 0; flex: 1 1 auto; padding: 11px 4px; font-size: 14px; font-weight: 550;
+  min-width: 0; flex: 1 1 auto; padding: 8px 4px; font-size: 13px; font-weight: 550;
   position: relative; white-space: nowrap; color: inherit;
 }
 .interaction-tabs button[aria-selected=true] { color: var(--accent); font-weight: 650; }
@@ -34,7 +34,7 @@
 .pet-interaction .life-grid label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (max-width: 540px) {
   .interaction-tabs { gap: 2px; padding: 0 6px; }
-  .interaction-tabs button { padding: 10px 1px; font-size: 13px; }
+  .interaction-tabs button { padding: 7px 2px; font-size: 12.5px; }
   .interaction-panel, .interaction-only { padding-block: 10px; }
   .pet-editor .pet-interaction .pet-life-settings { padding: 12px; gap: 10px; }
 }
@@ -42,16 +42,23 @@
   .interaction-tabs button { font-size: 12px; }
 }
 @media (max-height: 520px) {
-  .interaction-tabs button { padding-block: 7px; }
+  .interaction-tabs button { padding-block: 6px; font-size: 12.5px; }
+  .interaction-panel, .interaction-only { padding-block: 10px; }
 }
 .pet-editor .interaction-panel > fieldset[hidden] { display: none; }
-.pet-editor .interaction-panel > :not([hidden]) + :not([hidden]) { margin-top: 12px; }
+.pet-editor .interaction-panel > :not([hidden]) + :not([hidden]) { margin-top: 10px; }
 .action-switch, .action-samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.action-switch { padding: 8px var(--inset); background: white; }
-.action-switch button, .action-guide button, .action-copy button {
-  color: var(--accent); font-size: 13px; background: var(--tint); padding: 7px 10px; border-radius: 9px;
+.action-switch {
+  padding: 7px 10px; background: white; border: 1px solid #dce4ee; border-radius: 12px;
 }
-.action-switch button:first-child { margin-right: auto; }
+.action-switch button, .action-guide button, .action-copy button {
+  color: var(--accent); font-size: 12.5px; background: var(--tint); padding: 5px 10px; border-radius: 8px;
+}
+.action-switch button:hover { filter: brightness(.96); }
+.action-switch .action-mode-switch {
+  margin-left: auto; background: #f3f6fa; color: #3d556b; border: 1px solid #d5dfe8;
+}
+.action-switch .action-mode-switch:hover { background: #e8eff6; color: var(--accent); }
 .action-samples button[aria-pressed=true] { color: white; background: var(--accent); }
 .action-guide p { font-size: 13px; line-height: 1.6; color: #465f78; }
 .action-guide > * + * { margin-top: 8px; }
@@ -63,9 +70,9 @@
 .pet-editor .action-copy select { max-width: 65%; }
 @media (max-width: 570px) {
   .interaction-tabs.action-tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
-  .interaction-tabs.action-tabs button { white-space: normal; padding-block: 7px; }
-  .action-switch { gap: 3px; padding: 5px 6px; }
-  .action-switch button { font-size: 12px; padding: 6px 5px; }
+  .interaction-tabs.action-tabs button { white-space: normal; padding-block: 6px; font-size: 12px; }
+  .action-switch { gap: 4px; padding: 6px 8px; }
+  .action-switch button { font-size: 12px; padding: 4px 8px; }
 }
 @media (max-height: 490px) {
   .interaction-settings { overflow-y: auto; }

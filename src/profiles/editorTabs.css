@@ -84,11 +84,11 @@
 .pet-editor .editor-actions button:disabled { cursor: default; }
 @media (max-width: 540px) {
   .editor.pet-editor { --inset: 12px; border-radius: 18px; }
-  .pet-editor .editor-heading { gap: 5px; padding-block: 10px; }
+  .pet-editor .editor-heading { gap: 5px; padding-block: 8px; }
   .pet-editor .editor-heading h2 { font-size: 16px; }
-  .pet-tabs { margin-bottom: 10px; }
-  .pet-tabs button { flex-basis: 30%; padding-inline: 2px; min-height: 32px; font-size: 13px; }
-  .pet-panel { padding-block: 12px; }
+  .pet-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 2px; margin-bottom: 8px; padding: 3px; }
+  .pet-tabs button { flex: 1 0 auto; white-space: nowrap; padding-inline: 7px; min-height: 30px; font-size: 12px; }
+  .pet-panel { padding-block: 10px; }
   .pet-editor .pet-panel :is(.pet-fields, .tts-pet, .model-settings, .pet-shortcuts, .private-editor, .pet-size, .wardrobe) {
     padding: 12px;
   }
@@ -98,8 +98,8 @@
 }
 @media (max-height: 520px) {
   .pet-editor .editor-heading, .pet-editor footer { padding-block: 6px; }
-  .pet-tabs { margin-bottom: 6px; }
-  .pet-tabs button { min-height: 28px; }
+  .pet-tabs { margin-bottom: 5px; padding: 3px; }
+  .pet-tabs button { min-height: 28px; font-size: 12.5px; }
   .pet-editor .editor-actions > button { padding-block: 6px; }
 }
 .pet-editor .pet-fields p + label { margin-top: 10px; }

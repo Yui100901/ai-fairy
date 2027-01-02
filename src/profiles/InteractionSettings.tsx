@@ -83,15 +83,6 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
     </>
   }
   return <div className="interaction-settings">
-    <div className="action-switch">
-      {openParts && <button type="button" onClick={openParts}>部位互动</button>}
-      <button type="button" onClick={() => select(category ? 'user' : 'daily')}>
-        {category ? '原互动分区' : '按六类动作设置'}</button>
-      {!psychological && <>
-        <button type="button" onClick={() => select('traits')}>性格与心理</button>
-        <button type="button" onClick={() => select('debug')}>查看心理状态</button>
-      </>}
-    </div>
     {showTabs && <TabList className={'interaction-tabs' + (category ? ' action-tabs' : '')}
       tabs={ids.map(id => [id, interactionLabels[id]] as const)} label={old ? '互动设置分区' : psychological ? '心理设置' : '动作场景'}
       prefix={prefix} active={active} select={select} />}
@@ -100,6 +91,15 @@ export function InteractionSettings({ prefix, page, select, visible, pet, life, 
     <div className="interaction-panel" id={prefix + active} role={showTabs ? 'tabpanel' : undefined}
       aria-labelledby={showTabs ? 'tab-' + prefix + active : undefined} tabIndex={showTabs ? 0 : undefined}
       ref={node => { if (node && node.dataset.page !== active) { node.dataset.page = active; node.scrollTop = 0 } }}>
+      <div className="action-switch" role="group" aria-label="互动快捷入口">
+        {openParts && <button type="button" onClick={openParts}>部位互动</button>}
+        {!psychological && <>
+          <button type="button" onClick={() => select('traits')}>性格与心理</button>
+          <button type="button" onClick={() => select('debug')}>查看心理状态</button>
+        </>}
+        <button type="button" className="action-mode-switch" onClick={() => select(category ? 'user' : 'daily')}>
+          {category ? '原互动分区' : '按六类动作设置'}</button>
+      </div>
       {group && <p className="follow-note">正在设置原件。临时分身共用本只偏好，不单独建档。</p>}
       {category && <CategoryGuide key={category} category={category} draft={draft} visible={visible}
         change={rules ? change : undefined} preset={draft.packId ? studio?.presets?.[draft.packId] : undefined} reveal={reveal}>
