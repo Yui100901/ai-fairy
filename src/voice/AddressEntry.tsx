@@ -60,7 +60,7 @@ export function AddressSettings({ preferences }: { preferences: AddressPreferenc
   return <section className="address-settings">
     <label><input type="checkbox" checked={settings.enabled}
       onChange={e => change({ ...settings, enabled: e.currentTarget.checked })} />全局语音点名</label>
-    <p>在对话中按住点名，先说昵称或别名，再说正文。核对后手动发送。别名在卡片「设置 → 语音」中管理。</p>
+    <p>在对话中按住点名，先说昵称或别名，再说正文。核对后手动发送。别名在卡片「设置 → 对话设置」中管理。</p>
     {temporary && <p role="alert">存储不可用，点名设置仅在本次运行有效。</p>}
   </section>
 }

@@ -136,7 +136,7 @@ it('distinguishes a missing DSH plugin, a different provider and opt-in balance 
   const dsh = within(screen.getByLabelText('DSH 检测'))
   fireEvent.click(dsh.getByText('检测版本'))
   await dsh.findByText('桌面版内置')
-  for (const label of [/未安装余额插件/, /当前供应商不支持/, /「设置 → 模型」中授权查询余额/]) {
+  for (const label of [/未安装余额插件/, /当前供应商不支持/, /「设置 → 对话设置」中授权查询余额/]) {
     fireEvent.click(dsh.getByText('检测预设与权限'))
     await dsh.findByText(label)
   }

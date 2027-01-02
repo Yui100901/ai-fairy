@@ -183,7 +183,7 @@ it('retires the active channel on a saved runtime change made outside the work s
   edit()
   await act(async () => { toggle() })
   tab('用户互动')
-  tab('模型')
+  fireEvent.click(within(screen.getByRole('dialog', { name: '精灵设置' })).getByRole('tab', { name: '对话设置' }))
   fireEvent.change(screen.getByLabelText('对话程序'), { target: { value: 'antigravity' } })
   expect(invoke).not.toHaveBeenCalledWith('close_work', { lease: 'lease-token' })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
