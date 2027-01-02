@@ -45,7 +45,9 @@ export function useHouseTabs(general: boolean) {
 
 export function SettingsNavigation({ active, select, general }: ReturnType<typeof useHouseTabs>) {
   const tabs = destinations.filter(([id]) => id !== 'general' || general)
-  return <TabList className="house-tabs" label="小屋设置" tabs={tabs} active={active} select={select} />
+  return <div className="house-tabs-wrap">
+    <TabList className="house-tabs" label="小屋设置" tabs={tabs} active={active} select={select} />
+  </div>
 }
 
 export function HousePanel({ active, id, children, lazy = false }: {

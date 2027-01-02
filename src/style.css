@@ -183,7 +183,7 @@ footer { margin: 17px 0 0; color: #687488; font-size: 12px; gap: 6px; flex-wrap:
   .controls { padding: 13px 12px; }
   .pet-links button { font-size: 13px; }
 }
-@media (max-width: 530px) {
+@media (max-width: 600px) {
   .room { grid-template-columns: 1fr; }
   .intro { gap: 6px; }
 }
