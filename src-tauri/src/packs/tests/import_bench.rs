@@ -168,3 +168,73 @@ fn synthetic_pack_import_timing() {
         );
     }
 }
+
+#[test]
+#[ignore]
+fn qa_large_pack() {
+    let root = std::path::PathBuf::from(std::env::var("QA_ROOT").unwrap());
+    let variant = root.file_name().unwrap().to_str().unwrap();
+    let home = tempdir().unwrap();
+    let packs = Packs::new(home.path().into());
+    let manifest = root.join("manifest.json");
+    let t = Instant::now();
+    let preview = packs.stage(&manifest, Kind::Native).unwrap();
+    let stage = t.elapsed().as_micros();
+    let id = &preview.info.pack_id;
+    let t = Instant::now();
+    packs.finish(id, true).unwrap();
+    let finish = t.elapsed().as_micros();
+    drop(packs);
+    let reopened = Packs::new(home.path().into());
+    let info = reopened.installed(id).unwrap();
+    assert_eq!(info.actions["idle"], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(info.actions["happy"], [10, 1, 0]);
+    let plan = reopened.plan(id, "idle", false).unwrap();
+    assert_eq!(plan.candidates.len(), 11);
+    let mut buf = Sha256::new();
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    let mut frames = 0u32;
+    let mut add = |data: &[u8]| {
+        files += 1;
+        bytes += data.len() as u64;
+        buf.update((data.len() as u64).to_le_bytes());
+        buf.update(data);
+    };
+    for (i, asset) in plan.candidates.iter().enumerate() {
+        let count: u32 = if i == 10 {
+            1
+        } else if i == 9 {
+            if variant == "A" {
+                3
+            } else {
+                9
+            }
+        } else {
+            14
+        };
+        assert_eq!(
+            (asset.frame_count, asset.fps, asset.per_strip),
+            (count, 12.0, 6)
+        );
+        frames += count;
+        let still = reopened.still(id, Some(asset.asset_id), false).unwrap();
+        if i == 0 {
+            assert_eq!(preview.preview, STANDARD.encode(&still));
+        }
+        add(&still);
+        for index in 0..count.div_ceil(6) {
+            let strip = reopened.strip(id, asset.asset_id, index, false).unwrap();
+            assert_eq!(strip.frames, 6.min(count - index * 6));
+            add(&strip.png);
+        }
+    }
+    assert_eq!(info.bytes, bytes);
+    assert_eq!(info.files().unwrap().len(), files);
+    use std::fmt::Write;
+    let mut digest = String::with_capacity(64);
+    for byte in buf.finalize() {
+        write!(digest, "{byte:02x}").unwrap();
+    }
+    println!("QA {variant} {stage} {finish} {frames} {files} {bytes} {digest}");
+}
