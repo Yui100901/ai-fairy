@@ -40,6 +40,29 @@ class Preflight(unittest.TestCase):
             qa.remove_owned(test, inode)
             self.assertFalse(test.exists())
 
+    def test_sidecars_retain_failure_without_reading_data_or_stopping_other_cases(self):
+        with TemporaryDirectory() as top, patch.object(qa, "announce") as log:
+            exe = Path(top) / qa.PROGRAM
+            exe.write_bytes(b"fixture")
+            item = NS(exe=exe, original=qa.digest(exe))
+            audit = []
+            qa.receiver_check(item, "B", audit)
+            qa.finish_audit(audit)
+            (exe.parent / "debug.log").write_bytes(b"do not print")
+            (exe.parent / "unknown-other-name").mkdir()
+            qa.receiver_check(item, "A", audit)
+            self.assertEqual(log.call_args.kwargs["known"], {"debug": 12})
+            self.assertNotIn("do not print", str(log.mock_calls))
+            self.assertNotIn("unknown-other-name", str(log.mock_calls))
+            self.assertNotIn(top, str(log.mock_calls))
+            with self.assertRaisesRegex(RuntimeError, "side effects"):
+                qa.finish_audit(audit)
+            with self.assertRaisesRegex(RuntimeError, "side effects"):
+                qa.receiver_check(item, "preflight")
+            exe.write_bytes(b"tampered")
+            with self.assertRaisesRegex(RuntimeError, "executable changed"):
+                qa.receiver_check(item, "B", audit)
+
     def test_all_scripts_parse(self):
         here = Path(__file__).parent
         for path in here.glob("*.py"):
@@ -49,7 +72,7 @@ class Preflight(unittest.TestCase):
 class Matrix(unittest.TestCase):
     """A fake recipient tests the verifier, never the product."""
     @contextmanager
-    def fresh(self, root, name):
+    def fresh(self, root, name, audit=None):
         home = root / name
         home.mkdir()
         tmp = home / "temp"

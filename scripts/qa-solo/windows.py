@@ -123,8 +123,39 @@ class Receiver:
                 and (d / "EBWebView").is_dir()}
 
 
+def receiver_check(item, label, audit=None):
+    # Never open a sibling or enumerate someone else's directory. Read the
+    # fixture and check the original single-file invariant in its new folder.
+    exe = item.exe
+    same = digest(exe) == item.original
+    only = list(exe.parent.iterdir()) == [exe]
+    # Only lstat exact, known potential sidecars. No filename, path or content
+    # from an unexpected entry is ever inspected further or sent to the log.
+    observed = {}
+    if not only:
+        for name, code in (("debug.log", "debug"), ("chrome_debug.log", "chrome"),
+                           ("WebView2Loader.dll", "loader"), (PROGRAM + ".WebView2", "profile"),
+                           ("EBWebView", "browser"), ("webview", "view"), ("logs", "logs"),
+                           ("Crashpad", "crash"), (PROGRAM + ".log", "exeLog")):
+            try:
+                info = (exe.parent / name).lstat()
+            except FileNotFoundError:
+                continue
+            observed[code] = info.st_size if stat.S_ISREG(info.st_mode) else None
+    announce("receiver", label=label, unchanged=same, singleFile=only, known=observed)
+    check(same, "receiver executable changed")
+    if not only:
+        check(audit is not None, "receiver side effects")
+        audit.append(label)
+
+
+def finish_audit(audit):
+    announce("receiver-summary", withSideEffects=len(audit))
+    check(not audit, "receiver side effects")
+
+
 @contextmanager
-def fresh(root, label):
+def fresh(root, label, audit=None):
     work = root / label
     work.mkdir()
     out = work / "author"
@@ -156,7 +187,7 @@ def fresh(root, label):
         check(not any(home.iterdir()), "self-check started a recipient")
         announce("fresh", label=label, image=r.original)
         yield r
-        check(digest(exe) == r.original and list(dest.iterdir()) == [exe], "receiver side effects")
+        receiver_check(r, label, audit)
     finally:
         remove_owned(home, inode)
 
@@ -248,7 +279,7 @@ def reviewed(owner, override, ui, markers):
         yield app, confirmation(app, owner, ui, old)
 
 
-def cleanup(root, case, ui):
+def cleanup(root, case, ui, audit=None):
     private = root / case
     private.mkdir()
     caller = private / "caller"
@@ -258,7 +289,7 @@ def cleanup(root, case, ui):
     caller_sha = digest(sentinel)
     override_key = "WEBVIEW2_USER_DATA_FOLDER"
     caller_value = os.environ.get(override_key)
-    with fresh(private, "A") as a, fresh(private, "B") as b:
+    with fresh(private, "A", audit) as a, fresh(private, "B", audit) as b:
         check(a.key != b.key and a.exe.name == b.exe.name, "identities")
         override = {"default": None, "own": a.view(), "caller": caller}[case]
         # The two processes intentionally receive the same override value.
@@ -347,10 +378,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="solo-ui-qa-", dir=base) as name:
         folder = Path(name)
         preflight(folder)
+        audit = []
         with desktop.Controls(session) as ui:
             for mode in ("own", "default", "caller"):
                 announce("start", mode=mode)
-                cleanup(folder, mode, ui)
+                cleanup(folder, mode, ui, audit)
+        finish_audit(audit)
     announce("complete", cleanup=3, interactive=session is not None)
 
 
