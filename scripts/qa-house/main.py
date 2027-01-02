@@ -55,7 +55,7 @@ def run():
         work.mkdir()
         env=d.isolated_env(work)
         env['APPDATA']=str(d.local_data(26))
-        env['USERPROFILE']=str(folder)
+        # Same inherited desktop context as the isolated single-pet runner.
         with Automation() as uia:
             for visit in range(2):
                 emit('launch',number=visit+1)
@@ -71,6 +71,23 @@ def run():
                                 choices.append(hwnd)
                         return choices[0] if len(choices)==1 else None
                     hwnd=d.wait_for(main,'qa-house',28)
+                    title=d.bind(win,'GetWindowTextW',c.c_int,w.HWND,w.LPWSTR,c.c_int)
+                    def inspect(number):
+                        flags=[]
+                        for h,pid in app.windows():
+                            if not own(h):continue
+                            r=w.RECT()
+                            name=c.create_unicode_buffer(160)
+                            title(h,name,160)
+                            if rect(h,c.byref(r)):
+                                flags.append([r.right,r.bottom, bool(iconic(h)),h==hwnd, 'AI Fairy' in name.value])
+                        emit('settle',index=number,windows=flags[:6],jobMembers=len(app.pids()),same=own(hwnd),
+                             pref=pref.parent.is_dir(),nameKnown=app.initial in app.pids())
+                    for step,delay in enumerate([.1,.5,1.5,1.5]):
+                        time.sleep(delay)
+                        inspect(step)
+                        if not app.pids():raise RuntimeError('ended-while-loading')
+                    hwnd=d.wait_for(main,'steady-qa-house',12)
                     process=d.checked(d.open_process(0x1000,False,app.initial))
                     try:
                         def elapsed():
@@ -85,7 +102,8 @@ def run():
                             try:
                                 d.wait_for(lambda: ask(label,'contains')=='yes','own-control',23)
                             finally:
-                                emit('tree',name=name,elapsed=elapsed(),**uia.diagnostic)
+                                inspect(name)
+                                emit('tree',name=name,elapsed=elapsed(),own=own(hwnd),valid=valid(),**uia.diagnostic)
                             if action:
                                 need(ask(label,action)=='yes','unavailable-action')
                                 time.sleep(.5)

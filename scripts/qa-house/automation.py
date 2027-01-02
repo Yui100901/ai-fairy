@@ -138,12 +138,16 @@ class Automation:
         stats = self.diagnostic = dict(count=0, buttons=0, documents=0, named=0, disabled=0)
         try:
             if not owned():
+                stats["staleOwner"]=True
                 return "missing"
             with pointer() as window, pointer() as nodes:
                 ok(method(self.client, 6, PTR, REF)(self.client, hwnd, c.byref(window)))
+                stats["window"]=bool(window.value)
                 if not window.value or number(window, 20) != pid or not owned():
+                    stats["notOwned"]=True
                     return "missing"
                 ok(method(window, 6, I32, PTR, REF)(window, DESCENDANTS, self.condition, c.byref(nodes)))
+                stats["hasTree"]=bool(nodes.value)
                 if not nodes.value:
                     return "missing"
                 count = stats["count"] = number(nodes, 3)
