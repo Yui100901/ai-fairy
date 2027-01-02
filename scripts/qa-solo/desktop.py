@@ -130,7 +130,7 @@ class Product:
         close(self.job)
 
     def close_fixture(self):
-        # Non-interactive control group only. Do not count this as a clean exit.
+        # Only this synthetic job. Do not count this as a clean exit.
         terminate = bind(K, "TerminateJobObject", w.BOOL, w.HANDLE, w.UINT)
         checked(terminate(self.job, 0x5A))
         self.wait_exit()
@@ -277,7 +277,7 @@ class Controls:
             diagnostic("uia-missed", stepId=step, **self.automation.diagnostic)
             raise RuntimeError("activate " + step)
 
-    def settings(self, product):
+    def settings(self, product, menu_timeout=22):
         ensure(self.session is not None, "shortcut needs active desktop")
         self.session.active()
         pet = self.find(product, "摸摸小白的头")
@@ -286,6 +286,6 @@ class Controls:
                  and foreground() == pet, "focused test pet", 6)
         ensure(product.owns(owner(pet)), "foreground test identity")
         keys(self.session, pet, [0x10, 0x79])  # Shift+F10
-        menu = self.find(product, "本只设置")
+        menu = self.find(product, "本只设置", menu_timeout)
         self.press(product, menu, "本只设置")
         return self.find(product, "退出本只")

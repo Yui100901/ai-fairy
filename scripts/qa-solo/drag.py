@@ -156,10 +156,26 @@ def centered(pointer):
     return dpi, [x, y, x + width, y + height]
 
 
-def close_pet(ui, app):
-    panel = ui.settings(app)
+def close_pet(ui, app, tag, role, pending):
+    # The gesture has finished and coordinates and preferences have already
+    # been sampled. A missed menu must not discard the independent restart
+    # check, nor can a test-job exit count as an orderly product shutdown.
+    try:
+        panel = ui.settings(app, menu_timeout=5)
+    except guard.Blocked:
+        raise
+    except RuntimeError as error:
+        if str(error) not in ("timeout control menu", "timeout focused test pet"):
+            raise
+        ui.session.active()
+        app.close_fixture()
+        pending.append([tag, role])
+        qa.announce("drag-exit-pending", trial=tag, role=role, reason=str(error),
+                    orderly=False, syntheticJobOnly=True)
+        return
     ui.press(app, panel, "退出本只")
     app.wait_exit()
+    qa.announce("drag-exit", trial=tag, role=role, orderly=True)
 
 
 def observe(pointer, ui, process, hwnd):
@@ -178,7 +194,7 @@ def observe(pointer, ui, process, hwnd):
     return final, landing, samples
 
 
-def trial(base, pointer, ui, tag, kind):
+def trial(base, pointer, ui, tag, kind, audit, pending):
     import json
     root = base / tag
     root.mkdir()
@@ -187,7 +203,7 @@ def trial(base, pointer, ui, tag, kind):
     # fresh program that just happens to center itself again at next launch.
     prefs = dict(version=1, scale=1, position=frame[:2], muted=True, topmost=True, through=False)
     payload = json.dumps(prefs, separators=(",", ":")).encode("ascii")
-    with qa.fresh(root, "A") as a, qa.fresh(root, "B") as b:
+    with qa.fresh(root, "A", audit) as a, qa.fresh(root, "B", audit) as b:
         need(a.key != b.key and a.exe.name == b.exe.name, "identity-collision")
         for owner in (a, b):
             with (owner.home / "preferences.json").open("xb") as f:
@@ -213,8 +229,8 @@ def trial(base, pointer, ui, tag, kind):
                 qa.announce("drag-result", trial=tag, elapsedMs=duration, requested=requested, actual=delta,
                             saved=matching, sampledHeld=during, statusSamples=samples,
                             observedLanding=landing, result=result)
-                close_pet(ui, second)
-            close_pet(ui, first)
+                close_pet(ui, second, tag, "B", pending)
+            close_pet(ui, first, tag, "A", pending)
         with a.run(None) as first:
             lower = ui.find(first, qa.PET)
             with b.run(None) as second:
@@ -223,8 +239,8 @@ def trial(base, pointer, ui, tag, kind):
                 same = pointer.bounds(first, lower) == frame and a.preferences() == prefs
                 restored = pointer.bounds(second, upper) == end and b.preferences() == saved
                 qa.announce("drag-reopened", trial=tag, neighbor=same, restored=restored)
-                close_pet(ui, second)
-            close_pet(ui, first)
+                close_pet(ui, second, tag, "B-reopened", pending)
+            close_pet(ui, first, tag, "A-reopened", pending)
         if not same or not restored:
             return "restore-failed"
         return result
@@ -242,17 +258,19 @@ def main():
         root = Path(temp)
         qa.preflight(root)
         with desktop.Controls(pointer) as ui:
-            results = {}
+            results, audit, pending = {}, [], []
             for tag, kind in [("quick1", "quick"), ("quick2", "quick"), ("slow", "slow"),
                               ("click", "click")]:
-                results[tag] = trial(root, pointer, ui, tag, kind)
+                results[tag] = trial(root, pointer, ui, tag, kind, audit, pending)
             if all(results[i] == "late-release" for i in ("quick1", "quick2")):
-                results["quick3"] = trial(root, pointer, ui, "quick3", "quick")
-    qa.announce("drag-summary", results=results, pureOffline=True)
+                results["quick3"] = trial(root, pointer, ui, "quick3", "quick", audit, pending)
+    qa.announce("drag-summary", results=results, pureOffline=True, orderlyPending=pending)
+    qa.finish_audit(audit)
     qa.check(all(status in ("moved", "stationary", "late-release") for status in results.values()),
              "unexpected displacement or persistence")
     need(any(status == "moved" for tag, status in results.items() if tag.startswith("quick")),
          "no-qualified-quick-release")
+    need(not pending, "orderly-shutdown-pending")
 
 
 if __name__ == "__main__":

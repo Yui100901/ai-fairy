@@ -44,6 +44,30 @@ class DragEvidence(unittest.TestCase):
         self.assertEqual(drag.outcome("click", [0, 0], [0, 0], 33, False, True), "stationary")
 
 
+    def test_only_missing_menu_or_focus_can_defer_orderly_exit(self):
+        def exercise(err=None):
+            calls = []
+            def menu(app, menu_timeout):
+                self.assertEqual(menu_timeout, 5)
+                if err:
+                    raise err
+                return 1
+            ui = SimpleNamespace(settings=menu, press=lambda *args: calls.append("exit"),
+                                 session=SimpleNamespace(active=lambda: calls.append("active")))
+            app = SimpleNamespace(close_fixture=lambda: calls.append("job"),
+                                  wait_exit=lambda: calls.append("orderly"))
+            pending = []
+            with patch.object(drag.qa, "announce"):
+                drag.close_pet(ui, app, "quick", "B", pending)
+            return calls, pending
+        self.assertEqual(exercise(), (["exit", "orderly"], []))
+        for reason in ("timeout control menu", "timeout focused test pet"):
+            self.assertEqual(exercise(RuntimeError(reason)), (["active", "job"], [["quick", "B"]]))
+        with self.assertRaises(RuntimeError):
+            exercise(RuntimeError("test control lost foreground"))
+        with self.assertRaises(guard.Blocked):
+            exercise(guard.Blocked("timeout control menu"))
+
     def test_no_input_to_new_owner_and_no_unbalanced_press(self):
         pointer = drag.Pointer.__new__(drag.Pointer)
         pointer.held = False
