@@ -53,7 +53,11 @@
 .life-settings .life-areas summary { cursor: pointer; font-weight: 600; color: #216b5e; }
 .life-settings .life-areas > * + * { margin-top: 8px; }
 .life-settings .life-areas input { width: 7.3em; }
-.life-settings .life-actions { margin-top: 5px; }
+.life-settings .life-actions { margin-top: 6px; }
+.life-settings .life-actions + .life-album {
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid #edf1f5;
+}
+.life-settings .life-actions + .life-album summary { font-size: 12px; font-weight: 550; color: #5b6d80; }
 
 .editor .pet-life-settings { display: grid; gap: 8px; padding: 14px; border-radius: 15px; }
 .editor .pet-life-settings label { margin: 0; font-size: 13px; justify-content: flex-start; gap: 7px; }

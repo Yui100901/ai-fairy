@@ -51,5 +51,10 @@
 .reminder-target label { flex-wrap: wrap; }
 .reminder-target select { min-width: 0; }
 .calendar-heading { color: #27364a; font-size: 16px; margin: 18px 0 10px; }
-.calendar-link { padding: 9px 14px; border-radius: 12px; color: #246959; background: #e9f5f3; }
+.calendar-link {
+  display: inline-flex; align-items: center; margin-top: 4px;
+  padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 550;
+  color: #216b5e; background: #e9f5f3; border: 1px solid #cfe3df;
+}
+.calendar-link:hover { filter: brightness(.96); }
 .balance-panel .balance-source { --accent: #25655d; --tint: #e9f5f3; }
