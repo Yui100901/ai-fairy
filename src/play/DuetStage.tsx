@@ -76,7 +76,7 @@ function Production({ pair, story, reduced, player }: { player?: DemoPlayer; pai
     <p className="duet-note">{result?.reverse && '已按素材交换站位。'}{reduced ? '减动模式，仅展示关键时刻的对话。' : !result?.plans
       ? '短剧需要两只都配有对应的二维精灵图。当前用通用姿势和对白排练。'
       : '已匹配专属动作。拖动进度检查交接帧。'}</p>
-    {result?.calibration ? <button type="button" onClick={() => calibrate(true)}>单独校准交接接点</button>
+    {result?.calibration ? <button type="button" className="duet-calibrate" onClick={() => calibrate(true)}>单独校准交接接点</button>
       : exchange && !reduced && <p className="duet-note">缺少可定位的递出或接收接点，仅排练姿势与对白。</p>}
     {calibrating && result?.calibration ? <ScorePreview cast={actors} still={false} score={result.calibration}
       player={player} close={() => calibrate(false)} /> :
