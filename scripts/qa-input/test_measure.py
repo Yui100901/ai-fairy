@@ -1,0 +1,160 @@
+"""No operating-system input, window access or runner secrets in these tests."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from desktop import belongs, normalize
+from guard import Blocked, allowed
+from measure import perform, targets
+from report import near, plan, result, summary
+
+HOST = dict(GITHUB_ACTIONS='true', CI='true', GITHUB_EVENT_NAME='workflow_dispatch',
+            GITHUB_REPOSITORY='Yui100901/ai-fairy', RUNNER_ENVIRONMENT='github-hosted',
+            RUNNER_OS='Windows', RUNNER_ARCH='X64', GITHUB_RUN_ID='123', RUNNER_TEMP='fixture')
+
+
+class Pair:
+    color_lower = (220, 220, 220)
+
+    def __init__(self, forbidden=False, stale=False, foreign=False):
+        self.moves = []
+        self.down = False
+        self.forbidden, self.stale, self.foreign = forbidden, stale, foreign
+
+    def eligible(self):
+        if self.forbidden:
+            raise Blocked('foreign-foreground')
+
+    def rect(self, role):
+        return 10, 10, 186, 210
+
+    def color(self, pt):
+        if self.down and self.stale:
+            return self.color_lower
+        x, y = pt
+        if 40 <= y < 95:
+            if 31 <= x <= 65:
+                return 255, 0, 0
+            if 124 <= x <= 161:
+                return 0, 0, 255
+        return self.color_lower
+
+    def owner(self, pt):
+        if self.foreign and self.down:
+            raise Blocked('foreign')
+        return 'lower' if self.color(pt) == self.color_lower else 'pet'
+
+    def move(self, pt, press=False, record=None):
+        self.eligible()
+        receiver = self.owner(pt)
+        self.down = self.down or press
+        self.moves.append((pt, press))
+        return receiver
+
+    def key(self, k):
+        return -1 if k == 1 and self.down else 0
+
+    def release(self):
+        self.down = False
+
+    def position(self):
+        return self.moves[-1][0]
+
+
+class Checks(unittest.TestCase):
+    def test_runner_gates(self):
+        allowed(HOST, 'win32', 20348, True)
+        for key in HOST:
+            with self.assertRaises(Blocked, msg=key):
+                allowed({k: v for k, v in HOST.items() if k != key}, 'win32', 20348, True)
+        for key, value in [('RUNNER_ENVIRONMENT', 'self-hosted'), ('GITHUB_EVENT_NAME', 'push'),
+                           ('GITHUB_EVENT_NAME', 'pull_request'), ('GITHUB_REPOSITORY', 'other')]:
+            with self.assertRaises(Blocked):
+                allowed(dict(HOST, **{key: value}), 'win32', 20348, True)
+        for args in [('linux', 20348, True), ('win32', 26100, True), ('win32', 20348, False)]:
+            with self.assertRaises(Blocked):
+                allowed(HOST, *args)
+
+    def test_physical_roundtrip(self):
+        for extent in (800, 1024, 1080, 1366, 2160):
+            for x in range(extent):
+                self.assertEqual(normalize(x, extent) * extent // 65536, x)
+            with self.assertRaises(Blocked):
+                normalize(extent, extent)
+        self.assertFalse(belongs((2, 10), (0, 0, 45, 50)))
+
+    def test_all_cases(self):
+        cases = list(plan())
+        self.assertEqual(len(cases), 30)
+        pair = targets(Pair(), Pair.color_lower)
+        self.assertEqual(pair['left'][2][0], 26)
+        self.assertEqual(pair['right'][2][0], 166)
+        for trial in cases:
+            desktop = Pair()
+            row = {}
+            with patch('measure.time.sleep'):
+                perform(desktop, trial, row, desktop.color_lower, (85, 45))
+            self.assertEqual(sum(int(pressed) for _, pressed in desktop.moves), 1)
+            self.assertFalse(desktop.down)
+            if trial['path'] == 'drag':
+                self.assertEqual(row['movement'], 'stationary')
+            else:
+                self.assertEqual(row['verified'], trial['target'])
+
+    def test_rejection_no_replay_and_balanced_release(self):
+        trial = next(x for x in plan() if x['path']=='direct' and x['target']=='visible')
+        for options in [dict(forbidden=True), dict(foreign=True), dict(stale=True)]:
+            pair = Pair(**options)
+            row = {}
+            with patch('measure.time.sleep'):
+                if 'stale' in options:
+                    perform(pair, trial, row, pair.color_lower, None)
+                    self.assertNotIn('verified', row)
+                else:
+                    with self.assertRaises(Blocked):
+                        perform(pair, trial, row, pair.color_lower, None)
+            self.assertFalse(pair.down)
+            self.assertEqual(sum(int(p) for x,p in pair.moves), 0 if pair.forbidden else 1)
+
+    def test_original_analyzers_exclude_missing_and_conflicting_receipts(self):
+        def write(folder, source, events):
+            name = 'fairy-drag-test.json' if source=='native' else source+'.json'
+            body = dict(source=source, run='test', schema=1, startedAt=1, dropped=0,
+                        events=[dict(seq=i+1, ms=i, kind=k) for i,k in enumerate(events)])
+            if source=='lower':
+                body['mode'] = 'button'
+            (folder / name).write_text(json.dumps(body))
+
+        def classify(folder, where, points):
+            request = dict(path='direct',side='left',target='visible',model='3d',mode='button')
+            row = dict(run='test', scale=100, delivery='sent', verified='visible',
+                       _point=(55,66), **request)
+            up = where in ('pet', 'both')
+            down = where in ('lower','both')
+            write(folder,'pet',['pointerdown','down','pointerup','up','click'] if up else [])
+            write(folder,'lower',['down','up','click'] if down else [])
+            write(folder,'native',[])
+            observed = dict(untrusted=False, down=int(up), click=int(up),
+                            landed=False, points=[[55,66]]*3 if up else [])
+            (folder/'observed.json').write_text(json.dumps(observed))
+            (folder/'points.json').write_text(json.dumps(points))
+            result(folder,request,row)
+            return row
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rows = [classify(root, 'lower', [[55,66]]*2), classify(root, 'pet', []),
+                    classify(root, 'both', [[55,66]]*2), classify(root, 'lower', [[1,1]]*2),
+                    classify(root,'empty',[])]
+            self.assertEqual([r['evidence'] for r in rows],
+                             ['lower', 'upper', 'inconclusive', 'inconclusive', 'no-down'])
+            self.assertEqual(summary(rows)['lowerRate'], .5)
+            self.assertIsNone(summary(rows[2:])['lowerRate'])
+        self.assertFalse(near([], (5,5), 2))
+
+
+if __name__ == '__main__':
+    unittest.main()

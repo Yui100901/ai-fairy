@@ -244,3 +244,9 @@ fn run(manifest: Bundle, scope: Scope) {
     assert_eq!(code, 0);
     assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 1);
 }
+
+// Temporary, isolated Windows input measurements. Linux checks only the fixtures.
+#[cfg(debug_assertions)]
+mod input_samples;
+#[cfg(all(debug_assertions, windows))]
+mod windows_input;
