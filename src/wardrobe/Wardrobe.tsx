@@ -348,8 +348,8 @@ function LocalWardrobe({ displaySettings, changeDisplay, packId, choose, creatin
           <strong>本地形象</strong>
           {!draft && (
             <div className="wardrobe-import">
-              <button type="button" onClick={() => pick('native')}>选择 manifest.json</button>
-              <button type="button" onClick={() => pick('folder')}>选择文件夹</button>
+              <button type="button" className="wardrobe-import-primary" onClick={() => pick('native')}>选择 manifest.json</button>
+              <button type="button" className="wardrobe-import-primary" onClick={() => pick('folder')}>选择文件夹</button>
               <button type="button" onClick={() => pick('image')}>选择图片</button>
               <button type="button" onClick={() => pick('model')}>选择 GLB / VRM</button>
               <button type="button" onClick={() => pick('dsh')}>选择视频配置</button>

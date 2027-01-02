@@ -173,10 +173,16 @@ export function Roster({ pets, busy, edit, studio, settings, preview, startImpor
     {notice && <p role="status">{notice}</p>}
     <ol>
       {pets.map((pet, index) => <li key={pet.id} aria-label={pet.name + ' · ' + shortId(pet.id)}>
-        <span><strong>{pet.name}</strong> <small title={pet.id}>{shortId(pet.id)} · {pet.enabled ? '已启用' : '已停用'}</small></span>
+        <div className="roster-identity">
+          <span className={'roster-avatar ' + pet.appearance} aria-hidden="true">
+            <Fairy target={'roster-row/' + pet.id} instanceId={pet.id} appearance={pet.appearance}
+              packId={pet.packId} modelSettings={pet.modelSettings ?? undefined} pose="idle" size={32} still />
+          </span>
+          <span><strong>{pet.name}</strong> <small title={pet.id}>{shortId(pet.id)} · {pet.enabled ? '已启用' : '已停用'}</small></span>
+        </div>
         <fieldset disabled={busy || !!action}>
-          <button disabled={!index} onClick={() => void commit({ type: 'move', petId: pet.id, index: index - 1 })}>上移</button>
-          <button disabled={index === pets.length - 1} onClick={() => void commit({ type: 'move', petId: pet.id, index: index + 1 })}>下移</button>
+          <button className="roster-move" aria-label="上移" title="上移" disabled={!index} onClick={() => void commit({ type: 'move', petId: pet.id, index: index - 1 })}>↑</button>
+          <button className="roster-move" aria-label="下移" title="下移" disabled={index === pets.length - 1} onClick={() => void commit({ type: 'move', petId: pet.id, index: index + 1 })}>↓</button>
           {pet.enabled && <button onClick={() => settings(pet)}>重命名与换装</button>}
           <button onClick={() => begin({ type: 'copy', pet })}>复制为独立精灵</button>
           <button onClick={() => void commit({ type: 'enable', petId: pet.id, enabled: !pet.enabled })}>{pet.enabled ? '停用' : '启用'}</button>

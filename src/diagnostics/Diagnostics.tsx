@@ -48,14 +48,16 @@ interface Props {
   onSourceChange?: (runtime: Client['id']) => void
   onProbe?: (runtime: Client['id']) => (report: Report) => boolean
   verified?: Partial<Record<Client['id'], boolean>>
+  quotaHints?: Partial<Record<Client['id'], { observedAt: number }>>
 }
 
-function Row({ client, running, onProbe, verified, onSourceChange }: {
+function Row({ client, running, onProbe, verified, onSourceChange, quotaHint }: {
   onSourceChange?: Props['onSourceChange']
   client: Client
   running?: boolean
   onProbe?: Props['onProbe']
   verified?: boolean
+  quotaHint?: { observedAt: number }
 }) {
   const [report, setReport] = useState<Report>()
   const [busy, setBusy] = useState(false)
@@ -113,6 +115,9 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
   return (
     <section data-runtime={client.id} className="diagnostic-row" aria-label={client.name + ' 检测'} aria-busy={busy}>
       <h3>{client.name}</h3>
+      {!report && quotaHint && <p className="diagnostic-quota-hint">
+        自动查额已联通（最近成功 {new Date(quotaHint.observedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}），点击下方检测可核验版本与登录详情。
+      </p>}
       <dl aria-live="polite">
         {rows.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
       </dl>
@@ -159,7 +164,7 @@ function Row({ client, running, onProbe, verified, onSourceChange }: {
   )
 }
 
-export function Diagnostics({ dsh, running, focus, onProbe, verified, onSourceChange }: Props) {
+export function Diagnostics({ dsh, running, focus, onProbe, verified, onSourceChange, quotaHints }: Props) {
   const details = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
     if (!focus || !details.current) return
@@ -176,7 +181,7 @@ export function Diagnostics({ dsh, running, focus, onProbe, verified, onSourceCh
       <p>先检测版本，再检查登录和额度。Windows 会查找 Codex 桌面版和 Antigravity IDE 配套的运行时。检测可能联网，不发送聊天内容。</p>
       <div className="diagnostic-grid">
         {runtimes.filter(client => client.id !== 'dsh' || dsh).map(client => <Row key={client.id} client={client} running={running?.[client.id]}
-          verified={verified?.[client.id]} onProbe={onProbe} onSourceChange={onSourceChange} />)}
+          verified={verified?.[client.id]} onProbe={onProbe} onSourceChange={onSourceChange} quotaHint={quotaHints?.[client.id]} />)}
       </div>
     </details>
   )

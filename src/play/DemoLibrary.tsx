@@ -231,7 +231,7 @@ export function DemoLibrary({ directory, cast, identity, ready, linked, control,
       </div>
       <p role="status">{loading ? '正在更新动作库…' : '共 ' + results.length + ' 项 · 选择动作查看分工与实际素材'}</p>
       <div className="demo-grid">
-        {results.slice(0, limit).map(e => <div key={e.key} className="demo-entry">
+        {results.slice(0, limit).map(e => <div key={e.key} className="demo-entry" data-support={failed && e.item ? 'review' : e.support}>
           <button type="button" aria-label={e.label} data-entry={e.key} disabled={(loading && !e.controller) || (failed && !!e.item)}
             onClick={() => choose(e)}>
             <strong>{e.label}</strong>
