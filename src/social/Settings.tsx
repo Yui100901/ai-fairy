@@ -334,6 +334,7 @@ function PetLifeEditor({ pet, value, save, onPending, onBusy, readOnly, children
         {dirty && <button type="button" disabled={busy}
           onClick={() => { setDraft(undefined); setError('') }}>
           {conflict ? '放弃草稿并载入最新偏好' : '放弃互动修改'}</button>}
+        <span className="save-scope-badge">独立保存</span>
         <span role="status">{notice || (category ? '同时保存该原件各分类的互动偏好' : '同时保存两个互动子页的偏好')}</span>
       </div>
       {conflict && !busy

@@ -130,7 +130,10 @@ function WorkSession({ pet, api, change, register, element, observe, roster, rep
   })
   if (!element) return null
   return createPortal(<section className="pet-fields" aria-label={pet.name + ' 工作状态'}>
-    <h3>工作状态联动</h3>
+    <div className="scope-heading">
+      <h3>工作状态联动</h3>
+      <span className="save-scope-badge is-live">即时生效</span>
+    </div>
     <label>状态来源
       <select aria-label={pet.name + ' 状态来源'} disabled={enabled} value={demo ? 'demo' : 'local'}
         onChange={e => preview(e.currentTarget.value === 'demo')}>

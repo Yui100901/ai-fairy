@@ -42,7 +42,10 @@ function PersonaEditor({ original, commit, onDirty }: { original: Persona; commi
   const dirty = fields.some(([key]) => draft[key] !== original[key])
   useEffect(() => { onDirty(dirty) }, [dirty, onDirty])
   return <section>
-    <h4>本只人设</h4>
+    <div className="scope-heading">
+      <h4>本只人设</h4>
+      <span className="save-scope-badge">独立加密保存</span>
+    </div>
     <p>选择模板会复制一份到当前草稿。保存后开启新会话，已确认的事实仍保留。</p>
     <div className="private-actions">
       {templates.map(([name, value]) =>

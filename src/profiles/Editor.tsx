@@ -114,6 +114,36 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
     : ruleDraft ? ['interaction', '请先保存或放弃动作库规则草稿', 'rules']
     : memoryDirty ? ['memory', '请先保存或放弃人设与记忆草稿'] : undefined
   const destination = blocked?.[2]
+  const previousShortcuts = original.shortcuts ?? defaultShortcuts
+  const basicDirty = draft.name.trim() !== original.name || draft.mode !== original.mode ||
+    draft.app !== original.app || draft.alerts !== original.alerts ||
+    (size.percent !== undefined && (size.target !== 0 || original.scale !== size.percent / 100)) ||
+    (!!routing && source !== (routing.pref.selected[original.id] ?? ''))
+  const appearanceDirty = draft.appearance !== original.appearance || draft.packId !== original.packId ||
+    JSON.stringify(draft.modelSettings ?? null) !== JSON.stringify(original.modelSettings ?? null)
+  const modelProfileDirty = draft.runtime !== original.runtime ||
+    (draft.runtime === 'dsh' && (!!draft.dshEnabled !== !!original.dshEnabled || !!draft.dshBalance !== !!original.dshBalance))
+  const voiceDirty = draft.voice.trim() !== original.voice || aliasList !== initialAliases ||
+    (!!tts && draft.tts !== original.tts)
+  const interactionProfileDirty = JSON.stringify(draft.behavior ?? {}) !== JSON.stringify(original.behavior ?? {}) ||
+    draft.networkStrip !== original.networkStrip ||
+    (!!draft.shortcuts && (draft.shortcuts.length !== previousShortcuts.length ||
+      draft.shortcuts.some((id, index) => id !== previousShortcuts[index])))
+  const profileDirty = basicDirty || appearanceDirty || modelProfileDirty || voiceDirty || interactionProfileDirty
+  const independentOnly = active === 'memory' ||
+    (active === 'interaction' && (interaction === 'work' || interaction === 'traits' || interaction === 'debug'))
+  const footerNote = active === 'memory'
+    ? (profileDirty ? '本页独立加密保存；其他页签有待保存修改' : '本页人设与记忆独立加密保存')
+    : active === 'model'
+      ? (profileDirty ? '对话程序点右侧保存；下方聊天模型独立保存' : '对话程序点右侧保存；下方聊天模型请点页内「保存模型绑定」')
+      : active === 'interaction' && interaction === 'work'
+        ? (profileDirty ? '工作联动开关即时生效；其他页签有待保存修改' : '工作联动开关即时生效')
+        : active === 'interaction' && (interaction === 'traits' || interaction === 'debug')
+          ? (profileDirty ? '本页心理配置独立保存；其他页签有待保存修改' : '本页心理配置独立保存')
+          : active === 'interaction'
+            ? (profileDirty ? '快捷动作与场景规则点右侧保存；互动偏好在页内单独保存' : '互动偏好请点页内「保存互动偏好」；快捷动作与规则点右侧保存')
+            : profileDirty ? '有未保存修改，点击右侧保存生效'
+              : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置'
   const [previous, setPrevious] = useState(original.previousLook)
   const [available, setAvailable] = useState<string[]>([])
   const [resetDisplay, setResetDisplay] = useState(false)
@@ -246,6 +276,14 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           <button type="button" aria-label="关闭设置" onClick={onClose} disabled={busy}>×</button>
         </div>
         <TabList className="pet-tabs" label="精灵设置分区" prefix={prefix} active={active} select={select}
+          dirty={{
+            basic: basicDirty,
+            appearance: appearanceDirty || renaming || mappingDirty,
+            model: modelProfileDirty || modelDirty,
+            voice: voiceDirty,
+            interaction: interactionProfileDirty || !!lifePending || psychologyDraft || ruleDraft,
+            memory: memoryDirty,
+          }}
           tabs={pages.filter(([id]) => id !== 'memory' || modelSettings)} />
         <div className="pet-panels">
           {panel('basic', <>
@@ -390,14 +428,15 @@ export function Editor({ original, modelSettings, persistent, workTarget, routin
           {requested && <p role="status" className="error">当前草稿已保留。请关闭本页后再打开{requested}的动作。</p>}
           {message && <p className="error" role="alert">{message}</p>}
           <div className="editor-actions">
-            <small role="status" aria-atomic="true">{wardrobeStatus || (blocked ? <>
+            <small role="status" aria-atomic="true" className={blocked ? 'editor-blocked-note' : undefined}>{wardrobeStatus || (blocked ? <>
               {blocked[1]}
               {(active !== blocked[0] || (destination && destination !== interaction)) &&
                 <button type="button" disabled={busy} onClick={revealBlocked}>
                   前往{destination ? interactionLabels[destination] : pages.find(([id]) => id === blocked[0])?.[1]}
                 </button>}
-            </> : persistent ? '仅保存在这台设备' : '预览设置在刷新后重置')}</small>
-            <button type="submit" disabled={busy || !!blocked}>{saving || independentBusy ? '保存中…' : '保存'}</button>
+            </> : footerNote)}</small>
+            <button type="submit" className={!profileDirty && !blocked && independentOnly ? 'editor-save-muted' : undefined}
+              disabled={busy || !!blocked}>{saving || independentBusy ? '保存中…' : '保存'}</button>
           </div>
         </footer>
       </form>

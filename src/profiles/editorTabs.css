@@ -24,9 +24,15 @@
   padding: 4px; background: #eef2f6; border-radius: 14px;
 }
 .pet-tabs button {
+  position: relative;
   flex: 1 0 auto; border-radius: 10px; font-size: 14px; font-weight: 550;
   color: #516379; min-height: 36px; padding: 4px 9px;
 }
+.pet-tabs button[data-dirty="true"]::after {
+  content: ''; position: absolute; top: 5px; right: 6px; width: 6px; height: 6px;
+  border-radius: 50%; background: #d47b27;
+}
+.pet-tabs button[aria-selected=true][data-dirty="true"]::after { background: #ffe3a8; }
 .pet-tabs button:hover { color: var(--accent); background: #ffffffad; }
 .pet-tabs button[aria-selected=true] { color: #fff; background: var(--accent); }
 .pet-tabs button:focus-visible { outline-offset: 1px; }
@@ -58,7 +64,20 @@
 .pet-editor footer .error { margin: 0 0 8px; max-height: 12vh; overflow-y: auto; overflow-wrap: anywhere; }
 .pet-editor .editor-actions { margin: 0; }
 .pet-editor .editor-actions small { min-width: 0; overflow-wrap: anywhere; }
+.pet-editor .editor-actions small.editor-blocked-note { color: #9c4a1a; font-weight: 550; }
 .pet-editor .editor-actions button { flex-shrink: 0; }
+.pet-editor .editor-actions > button.editor-save-muted {
+  background: #edf2f6; color: #465b70; border: 1px solid #d3dde7;
+}
+.pet-editor .editor-actions > button.editor-save-muted:hover:enabled { background: #e2eaf1; }
+.scope-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.scope-heading :is(h3, h4) { margin: 0; }
+.save-scope-badge {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1.4;
+  color: #216b5e; background: #e6f3ef; border: 1px solid #c7e2da;
+}
+.save-scope-badge.is-live { color: #1e5b84; background: #e8f3fb; border-color: #c5def1; }
 .pet-editor .editor-actions small button {
   padding: 2px 6px; color: var(--accent); background: var(--tint); border-radius: 7px; font-size: 12px; margin-left: 6px;
 }
