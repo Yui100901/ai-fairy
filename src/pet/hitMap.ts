@@ -85,9 +85,10 @@ export function maskRows(width: number, height: number, image: ImageData, canvas
   return mask
 }
 
+type Meter = { hits: number; projections: number; scanned: number }
 type Projection = { key: string; rows: Map<number, number[]>; deviceEndpoints: number }
 type Group = {
-  width: number; height: number; scale: 1 | 2; layers: Map<HTMLCanvasElement, Projection>
+  width: number; height: number; scale: 1 | 2; overflow: boolean; layers: Map<HTMLCanvasElement, Projection>
   rows: number[][]; logical?: number[][]; runs?: PackedMask
 }
 const groups = new WeakMap<HTMLElement, Group>()
@@ -117,7 +118,23 @@ function retire(element: HTMLElement) {
 
 // The optional meter is for synthetic measurements only. The cache holds
 // one projection per current canvas, never a history of positions.
-export function readMask(element: HTMLElement, meter?: { hits: number; projections: number; scanned: number }, scale: 1 | 2 = 1) {
+export function readMask(element: HTMLElement, meter?: Meter, scale: 1 | 2 = 1) {
+  const canvases = element.querySelectorAll('canvas')
+  const cached = groups.get(element)
+  // An oversized group had to restart at CSS scale. While a sampled layer
+  // still shows its old pixels, use that same pass and its normal key checks.
+  // A fresh paint, clear or detachment allows device sampling again.
+  if (scale === 2 && cached?.overflow) {
+    for (const canvas of canvases) {
+      if (cached.layers.has(canvas) && retainedPixels(canvas)) return projectMask(element, canvases, meter, 'overflow')
+    }
+  }
+  return projectMask(element, canvases, meter, scale)
+}
+
+function projectMask(element: HTMLElement, canvases: NodeListOf<HTMLCanvasElement>, meter: Meter | undefined,
+  mode: 1 | 2 | 'overflow'): number[][] {
+  const scale = mode === 2 ? 2 : 1
   const width = element.clientWidth * scale, height = element.clientHeight * scale
   const cached = groups.get(element)
   const old = cached?.width === width && cached.height === height && cached.scale === scale ? cached : undefined
@@ -127,7 +144,7 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
   // Also cap the *unmerged* device projections. Many overlapping copies
   // could otherwise hold a full checkerboard each before the IPC limit applies.
   let projected = 0
-  for (const canvas of element.querySelectorAll('canvas')) {
+  for (const canvas of canvases) {
     const css = canvas.getBoundingClientRect()
     const box = scale === 1 ? css : {
       left: css.left * scale, top: css.top * scale, width: css.width * scale, height: css.height * scale,
@@ -146,7 +163,7 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
     const previous = old?.layers.get(canvas)
     if (generation !== undefined && previous?.key === key) {
       projected += previous.deviceEndpoints
-      if (projected > maxEndpoints) return readMask(element, meter)
+      if (projected > maxEndpoints) return projectMask(element, canvases, meter, 'overflow')
       layers.set(canvas, previous)
       if (meter) meter.hits++
       continue
@@ -165,7 +182,7 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
       if (row) row.push(l, r)
       else rows.set(y, [l, r])
     }, width, height, box, frameAlpha(frame), frame, peek, inverse, meter)
-    if (complete === false) return readMask(element, meter)
+    if (complete === false) return projectMask(element, canvases, meter, 'overflow')
     if (meter) meter.projections++
     const projection = { key, rows, deviceEndpoints: projected - begin }
     layers.set(canvas, projection)
@@ -194,7 +211,7 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
     runs = dense ? packRows(rows) ?? packColumns(rows, width) ?? packBitmap(rows, width, endpoints) : undefined
     logical = dense && !runs ? logicalCentres(rows) : undefined
   }
-  groups.set(element, { width, height, scale, layers, rows, logical, runs })
+  groups.set(element, { width, height, scale, overflow: mode === 'overflow', layers, rows, logical, runs })
   return logical ?? rows
 }
 

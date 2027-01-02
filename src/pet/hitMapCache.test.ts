@@ -237,6 +237,64 @@ it('bounds device projections before merging overlapping fragmented copies', () 
   expect(mask).toHaveBeenCalledOnce()
 })
 
+it('holds only matching CSS layers after a group exceeds the device projection limit', () => {
+  vi.stubGlobal('devicePixelRatio', 2)
+  const { root, frame, data, mask, parts, edge } = stage(406, 4, 2)
+  // Four 812px surfaces with thin stripes exceed 1,048,576 unmerged
+  // endpoints. Leave a solid strip and a transparent one as controls.
+  frame.flat = {}
+  for (let y = 0; y < edge; y++) for (let x = 0; x < edge; x++) {
+    data[4 * (y * edge + x) + 3] = y < 40 ? 255 : y < 80 || x % 4 < 2 ? 0 : 255
+  }
+  const paint = () => parts.forEach(({ canvas }, i) => setFrame(canvas, frame, true, i > 0))
+  const meter = { hits: 0, projections: 0, scanned: 0 }
+  const read = () => readMask(root, meter, 2)
+  paint()
+  const current = read()
+  expect(current).toHaveLength(406)
+  expect(current[0]).toEqual([0, 1624])
+  expect(current[30]).toEqual([])
+  const { projections, scanned } = meter
+  parts.forEach(({ canvas }, i) => invalidateFrame(canvas, true, i > 0))
+  expect(read() === current).toBe(true)
+  expect(read() === current).toBe(true)
+  expect(meter).toEqual({ hits: 8, projections, scanned })
+  expect(mask).toHaveBeenCalledOnce()
+
+  parts[1]!.box.x++
+  expect(read()[0]).toEqual([0, 406, 812, 1624])
+  parts[1]!.box.x--
+  invalidateFrame(parts[3]!.canvas, false, true)
+  expect(read()[0]).toEqual([0, 406, 812, 1218])
+  vi.stubGlobal('devicePixelRatio', 1)
+  expect(read().every(row => !row.length)).toBe(true)
+  vi.stubGlobal('devicePixelRatio', 2)
+  expect(read().every(row => !row.length)).toBe(true)
+  expect(mask).toHaveBeenCalledOnce()
+
+  data.fill(0)
+  data[3] = 255
+  paint()
+  const precise = read()
+  expect(precise).toHaveLength(812)
+  expect(precise[0]).toEqual([0, 1, 812, 813, 1624, 1625, 2436, 2437])
+  expect(mask).toHaveBeenCalledTimes(2)
+})
+
+it('does not carry a normal CSS projection into a new device mask during a handoff', () => {
+  vi.stubGlobal('devicePixelRatio', 2)
+  const { root, frame, parts, mask } = stage(8, 1, 2)
+  const { canvas } = parts[0]!
+  frame.flat = {}
+  setFrame(canvas, frame)
+  expect(readMask(root)[0]).toEqual([0, 8])
+  invalidateFrame(canvas, true)
+  const physical = readMask(root, undefined, 2)
+  expect(physical).toHaveLength(16)
+  expect(physical.every(row => !row.length)).toBe(true)
+  expect(mask).toHaveBeenCalledOnce()
+})
+
 it('switches between columns, row runs and CSS without publishing a rotated silhouette', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('devicePixelRatio', 2)
