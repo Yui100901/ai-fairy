@@ -10,6 +10,7 @@ from desktop import Desktop, belongs, normalize
 from guard import Blocked, allowed
 from measure import perform, targets
 from report import near, plan, result, summary
+from run import child_status, detail
 
 HOST = dict(GITHUB_ACTIONS='true', CI='true', GITHUB_EVENT_NAME='workflow_dispatch',
             GITHUB_REPOSITORY='Yui100901/ai-fairy', RUNNER_ENVIRONMENT='github-hosted',
@@ -101,6 +102,8 @@ class Checks(unittest.TestCase):
             self.assertFalse(desktop.down)
             if trial['path'] == 'drag':
                 self.assertEqual(row['movement'], 'stationary')
+                self.assertEqual(len(row['movesMs']), 3)
+                self.assertNotIn('heldPixel', row)
             else:
                 self.assertEqual(row['verified'], trial['target'])
 
@@ -155,6 +158,24 @@ class Checks(unittest.TestCase):
             item.release()
         self.assertFalse(item.calls)
 
+    def test_failed_child_retains_earlier_reason_and_never_leaks_details(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            state = folder / 'pet-status.json'
+            processes = [SimpleNamespace(returncode=0), SimpleNamespace(returncode=101)]
+            row = dict(run='test')
+            child_status(folder, processes, row)
+            self.assertEqual(row['reason'], 'test-child-failed')
+            self.assertEqual(row['petExit'], 101)
+            state.write_text(json.dumps(dict(run='test', observation='non-public-details')))
+            row['reason'] = 'foreground-transition'
+            child_status(folder, processes, row)
+            self.assertEqual(row['receipt'], 'other-error')
+            self.assertEqual(row['reason'], 'foreground-transition')
+            self.assertEqual(detail(ValueError('invalid pet event at sequence 2')), 'invalid pet event')
+            self.assertEqual(detail(FileNotFoundError('a local path')), 'FileNotFoundError')
+
     def test_original_analyzers_exclude_missing_and_conflicting_receipts(self):
         def write(folder, source, events):
             name = 'fairy-drag-test.json' if source=='native' else source+'.json'
@@ -196,6 +217,23 @@ class Checks(unittest.TestCase):
             self.assertEqual(interrupted['excluded'], 'foreground-transition')
             self.assertNotIn('evidence', interrupted)
             self.assertEqual(summary([interrupted])['eligible'], 0)
+            # A lossy ExecuteScript round-trip must not be fixed by accepting
+            # floating timestamps. Only the source JSON is admissible.
+            source = root / 'pet.json'
+            body = json.loads(source.read_text())
+            body['startedAt'] = 1777777777777.0
+            source.write_text(json.dumps(body))
+            row = dict(run='test', scale=100, delivery='sent', verified='visible')
+            with self.assertRaisesRegex(ValueError, 'invalid pet trace'):
+                result(root, dict(path='direct', mode='button'), row)
+            self.assertEqual(row['petTypes']['startedAt'], 'float')
+            self.assertNotIn('evidence', row)
+            body['startedAt'] = 1777777777777
+            source.write_text(json.dumps(body))
+            row.update(_point=(55,66))
+            result(root, dict(path='direct', mode='button', model='2d',
+                              side='left', target='visible'), row)
+            self.assertEqual(row['evidence'], 'lower')
         self.assertFalse(near([], (5,5), 2))
 
 

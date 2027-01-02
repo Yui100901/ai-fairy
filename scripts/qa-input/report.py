@@ -49,7 +49,18 @@ def result(folder, trial, row):
         return
     native_file = 'fairy-drag-' + row['run'] + '.json'
     row['traceStage'] = 'pet'
-    pet = read(folder / 'pet.json', 'pet')
+    try:
+        pet = read(folder / 'pet.json', 'pet')
+    except ValueError:
+        # Only type metadata, no timestamps or arbitrary keys. In particular
+        # never coerce a float into an integer to qualify a failing trace.
+        path = folder / 'pet.json'
+        if path.stat().st_size < 512 * 1024:
+            data = json.loads(path.read_bytes())
+            if isinstance(data, dict):
+                row['petTypes'] = {key:type(data.get(key)).__name__
+                                   for key in ('schema','startedAt','events','dropped')}
+        raise
     row['pet'] = observation(pet)
     row['pageEvents'] = [[e['kind'], e['ms']] for e in pet['events'][:36]]
     row['traceStage'] = 'native'

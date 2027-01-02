@@ -12,3 +12,5 @@
 检查期间若前台为空或切到外窗，当次样本立即停止且不进入有效分母。日志分别标为 foreground-transition 和 foreign-foreground。已按下时，最多保留 250 ms 只读清理时间。只有两窗身份、前台、输入桌面、光标所在测试窗和按键状态再次符合时，才允许一次配对抬起。不能安全抬起则整组停止。安全清理后仅允许新进程、新目录、新编号的独立轮次。traceStage 和 traceError 单列缺失证据的来源。采集上限 630 秒。
 
 无桌面输入的自测使用 `python -B -m unittest discover -s scripts/qa-input`。合成数据解析测试名为 `smoke::input_samples::isolated_controls_are_valid_and_separate`。
+
+页面诊断的原始 JSON 字符串直接交给既有校验器，避免经 WebView2 对象再次序列化而改变整数类型。非整数时间、缺失的记录器、子进程异常或未通过安全清理的记录不能计作成功。日志仅增加子进程退出码、固定状态名称和字段类型。短拖按下后不再同步读一次颜色，保留按下前的颜色与全程窗口归属检查，实送移动时间记入 movesMs。完整点击仍保留按住期与松开后像素观测。

@@ -23,10 +23,13 @@ fn eval(view: &WebviewWindow, js: &str) -> Result<Value> {
 }
 
 fn write(path: &Path, value: &Value) -> Result {
+    write_raw(path, &value.to_string())
+}
+
+fn write_raw(path: &Path, text: &str) -> Result {
     use std::io::Write;
     let mut file = fs::File::create_new(path).map_err(|_| "duplicate recording")?;
-    file.write_all(value.to_string().as_bytes())
-        .map_err(|_| "record failed")
+    file.write_all(text.as_bytes()).map_err(|_| "record failed")
 }
 
 fn observe(app: &AppHandle, run: &str, folder: &Path) -> Result {
@@ -78,15 +81,25 @@ fn observe(app: &AppHandle, run: &str, folder: &Path) -> Result {
         }
         std::thread::sleep(Duration::from_millis(40));
     }
-    let trace = eval(&view, "JSON.parse(window.fairyDragTrace.finish())")?;
-    if trace["run"] != run {
+    // Preserve the recorder's own JSON. Reconstructing an object via
+    // ExecuteScript can turn an exact millisecond integer into a float.
+    let trace = eval(&view, "window.qaInputFinish()")?;
+    let facts = eval(&view, "JSON.stringify(window.qaInputObserved)")?;
+    write_raw(
+        &folder.join("observed.json"),
+        facts.as_str().ok_or("missing observation")?,
+    )?;
+    let original = match trace.as_str() {
+        Some("changed") => return Err("recorder changed"),
+        Some("stopped") => return Err("recorder stopped"),
+        Some(data) => data,
+        None => return Err("missing receipt"),
+    };
+    let value: Value = serde_json::from_str(original).map_err(|_| "invalid trace")?;
+    if value["run"] != run {
         return Err("wrong trace");
     }
-    write(&folder.join("pet.json"), &trace)?;
-    write(
-        &folder.join("observed.json"),
-        &eval(&view, "window.qaInputObserved")?,
-    )
+    write_raw(&folder.join("pet.json"), original)
 }
 
 #[test]
@@ -128,6 +141,10 @@ fn trial() {
                 // Flush while the owned recipient is still alive. The
                 // existing Exit fallback consumes the same Option only once.
                 input::trace::finish(&handle);
+                let _ = write(
+                    &folder.join("pet-status.json"),
+                    &json!({"run":run,"observation":value.err().unwrap_or("recorded")}),
+                );
                 let _ = done.send(value);
                 handle.exit(i32::from(value.is_err()));
             });

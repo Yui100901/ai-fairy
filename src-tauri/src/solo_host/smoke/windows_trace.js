@@ -20,5 +20,10 @@
     }
   })
   observer.observe(document.body, { childList: true, subtree: true, characterData: true })
-  window.fairyDragTrace.start('RUN_NUMBER').then(() => { window.qaInputReady = devicePixelRatio })
+  const recorder = window.fairyDragTrace
+  window.qaInputFinish = () => {
+    if (window.fairyDragTrace !== recorder) return 'changed'
+    try { return recorder.finish() } catch { return 'stopped' }
+  }
+  recorder.start('RUN_NUMBER').then(() => { window.qaInputReady = devicePixelRatio })
 })()

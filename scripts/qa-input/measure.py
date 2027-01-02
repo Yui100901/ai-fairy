@@ -127,13 +127,19 @@ def perform(d, trial, out, backdrop, lower_point):
         d.eligible()
         out['during'] = d.owner(target)
         out['heldForeground'] = out.get('lastForeground')
-        out['heldPixel'] = pixel()
+        # A single DWM read took 32-78 ms on the hosted desktop. Keep
+        # the held color for click classification only. On a drag it could
+        # outlast all three scheduled moves before the first was sent.
+        if not drag:
+            out['heldPixel'] = pixel()
         out['pressReadMs'] = round((time.perf_counter()-start)*1000, 2)
         if drag:
             fast = trial['case'] == 'fast'
+            out['movesMs'] = []
             for offset, due in [(18, .005), (54, .012), (96, .019)]:
                 wait_until(start, due if fast else due * 19)
                 d.move((target[0]+offset, target[1]))
+                out['movesMs'].append(round((time.perf_counter()-start)*1000, 2))
             wait_position(d, goal)
             wait_until(start, .033 if fast else .53)
             during = d.rect('pet')

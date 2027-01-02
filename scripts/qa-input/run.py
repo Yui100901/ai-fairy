@@ -47,6 +47,42 @@ def launch(folder, args, extra):
                     stderr=sp.DEVNULL, creationflags=sp.CREATE_NO_WINDOW)
 
 
+def child_status(folder, children, row):
+    # No browser stdout, stderr or absolute paths in CI. A test process
+    # exit is not a substitute for the source traces.
+    row['lowerExit'] = children[0].returncode
+    if len(children) == 2:
+        row['petExit'] = children[1].returncode
+        path = folder / 'pet-status.json'
+        if path.is_file():
+            state = json.loads(path.read_text(encoding='utf-8'))
+            need(state['run'] == row['run'], 'wrong-child-owner')
+            stage = state['observation']
+            labels = ('recorded', 'missing observation', 'recorder changed', 'recorder stopped',
+                      'missing receipt', 'invalid trace', 'wrong trace', 'unexpected URL',
+                      'script dispatch failed', 'page did not respond', 'oversized page record',
+                      'invalid page result', 'record failed', 'controller timeout')
+            row['receipt'] = stage if stage in labels else 'other-error'
+        else:
+            row['receipt'] = 'missing-status'
+    if any(p.returncode != 0 for p in children) or row.get('receipt', 'recorded') != 'recorded':
+        row.setdefault('reason', 'test-child-failed')
+
+
+def detail(problem):
+    # The strict analyzer retains full ownership of the format. Only map
+    # known errors; never print untrusted file contents or OS exceptions.
+    if isinstance(problem, ValueError):
+        for prefix in ('invalid pet trace', 'invalid native trace', 'invalid lower trace',
+                       'invalid pet event', 'invalid native event', 'invalid lower event',
+                       'incomplete pet trace', 'incomplete native trace', 'different trial IDs',
+                       'expected a click trial', 'expected one uncancelled drag',
+                       'invalid drag order', 'invalid metadata', 'duplicate JSON field'):
+            if str(problem).startswith(prefix):
+                return prefix
+    return type(problem).__name__
+
+
 def sample(folder, host, trial, row):
     began = time.monotonic()
     d = Desktop()
@@ -97,12 +133,12 @@ def sample(folder, host, trial, row):
                     child.wait(timeout=5)
                     row['shutdown'] = 'test-child-timeout'
     if complete:
-        need(all(p.returncode == 0 for p in children), 'test-child-failed')
+        child_status(folder, children, row)
         try:
             result(folder, trial, row)
         except (ValueError, OSError) as problem:
             # Keep trace failures separate from a precondition failure.
-            row['traceError'] = type(problem).__name__
+            row['traceError'] = detail(problem)
             row.setdefault('reason', 'incomplete-or-unclassifiable-trace')
         if trial['path'] == 'calibration':
             need('reason' not in row, 'failed-lower-calibration')
@@ -138,7 +174,10 @@ def run():
             issue = row.get('reason')
             if issue == 'missing-red-blue-controls':
                 missing.add(trial['model'])
-            elif issue in ('foreground-transition', 'foreign-foreground'):
+            elif issue in ('foreground-transition', 'foreign-foreground', 'test-child-failed'):
+                # No failed child may still be running when we move on.
+                need(row.get('petExit') is not None and row.get('lowerExit') is not None,
+                     'unknown-child-exit')
                 # A new process pair gets a new eligibility check. Never
                 # resume the old action or proceed with an unbalanced down.
                 need(row['delivery'] == 'refused' or row.get('balance') == 'sent',
@@ -149,7 +188,7 @@ def run():
                 raise Blocked(issue)
     finally:
         emit(status='summary', **summary(rows), unsupportedModels=sorted(missing))
-    need(any('evidence' in r and r['delivery'] == 'sent' for r in rows), 'no-click-traces')
+    need(any(r.get('evidence') in ('upper', 'lower') for r in rows), 'no-eligible-click-traces')
     need(any('drag' in r for r in rows), 'no-drag-traces')
     emit(status='measured', complete=len(rows)==30 and all('reason' not in r for r in rows))
 
