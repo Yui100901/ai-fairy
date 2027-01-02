@@ -1,16 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
-export function TabList<T extends string>({ tabs, active, select, label, prefix = '', className }: {
+export function TabList<T extends string>({ tabs, active, select, label, prefix = '', className, dirty }: {
   tabs: readonly (readonly [T, string])[]
   active: T
   select: (id: T) => void
   label: string
   prefix?: string
   className: string
+  dirty?: Partial<Record<T, boolean>>
 }) {
   return <div className={className} role="tablist" aria-label={label}>
     {tabs.map(([id, title], index) => <button key={id} type="button" role="tab"
       id={'tab-' + prefix + id} aria-controls={prefix + id} aria-selected={active === id} tabIndex={active === id ? 0 : -1}
+      data-dirty={dirty?.[id] ? 'true' : undefined}
       onClick={() => select(id)} onKeyDown={event => {
         const count = tabs.length
         const next = event.key === 'ArrowRight' ? (index + 1) % count

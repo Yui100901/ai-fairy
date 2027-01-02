@@ -34,7 +34,10 @@ export function PetModel({ settings, pet, grouped, lock, saved, onDirty }: {
   return <section className="model-settings" onKeyDown={e => {
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault()
   }}>
-    <h3>聊天模型 · {pet.name}<span className="service-selection">{selection}{dirty && ' · 未保存'}</span></h3>
+    <div className="scope-heading">
+      <h3>聊天模型 · {pet.name}<span className="service-selection">{selection}{dirty && ' · 未保存'}</span></h3>
+      <span className="save-scope-badge">独立保存</span>
+    </div>
     <p>单独保存聊天配置。跟随软件、查额和朗读设置保持不变。</p>
     {!settings.solo && pet.runtime === 'unbound' && <p>可直接选择模型服务。需要官方聊天时，请先在上方选择对话程序并用底部「保存」确认。</p>}
     {pet.runtime === 'dsh' && !pet.dshEnabled && <p>请先在上方启用 DSH 并保存。直连服务仍可独立使用。</p>}
