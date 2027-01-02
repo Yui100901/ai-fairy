@@ -57,7 +57,7 @@ interface Props extends Context {schema:Schema; path:string; name:string; value:
 function Field({schema,path,name,value,change,...ctx}:Props) {
   const s=deref(schema),title=label(name)
   const searchable=(key:string)=>(label(key)+' '+key).toLowerCase().includes(ctx.filter)
-  if('const' in s)return <span>{title} · {String(s.const)}</span>
+  if('const' in s)return <span className="psy-meta" hidden={!ctx.filter}>{title} · {String(s.const)}</span>
   if(s.items) {
     const rows=value as unknown[]
     const item=s.items
@@ -108,6 +108,7 @@ function Field({schema,path,name,value,change,...ctx}:Props) {
       </label>}
       {Object.entries(s.properties).map(([k,prop])=>{
         const d=deref(prop),complex=!!(d.items||d.properties),optional=!s.required?.includes(k),present=Object.hasOwn(obj,k)
+        if(!ctx.filter && 'const' in d)return null
         if(ctx.filter&&!complex&&!searchable(k)&&!String(obj[k]).includes(ctx.filter))return null
         const sub=path+'.'+k
         if(!present)return <button key={k} className="psy-add" onClick={()=>patch(k,initial(prop,k))}>＋ {label(k)}</button>
@@ -125,7 +126,10 @@ function Field({schema,path,name,value,change,...ctx}:Props) {
     {s.enum.map(k=><option key={k} value={k}>{label(k)}</option>)}</select></label>
   if(s.type==='string')return <label>{title}<input {...attrs} maxLength={s.maxLength} value={String(value)}
     list={name==='expression'?'psy-expression':path.includes('.intents[')&&path.startsWith('$.needs.')?'psy-intent':undefined} onChange={e=>change(e.target.value)}/></label>
-  return <label>{title} <small>{s.minimum} ~ {s.maximum}</small>
+  const range = s.maximum != null && s.maximum >= 1_000_000_000
+    ? (s.minimum != null ? '≥ ' + s.minimum : '')
+    : [s.minimum, s.maximum].filter(v => v != null).join(' ~ ')
+  return <label>{title}{range && <> <small>{range}</small></>}
     <input {...attrs} type="number" step={s.type==='integer'?1:'any'} min={s.minimum} max={s.maximum}
       value={Number(value)} onChange={e=>change(Number(e.target.value))}/></label>
 }
