@@ -1,8 +1,14 @@
 .workbench > header { flex-wrap: wrap; row-gap: 8px; }
-.house-tabs {
+.house-tabs-wrap {
   position: sticky; top: 0; z-index: 4;
+  margin: 10px -16px 0; padding: 6px 16px 8px;
+  background: #f7f8fcf2;
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid #e7edf3;
+}
+.house-tabs {
   display: flex; gap: 4px; flex-wrap: wrap;
-  margin: 16px 0 0; padding: 5px;
+  margin: 0; padding: 5px;
   background: #e9eef3; border-radius: 16px;
 }
 .house-tabs button {
@@ -32,9 +38,13 @@
   .house-tabs button { font-size: 13px; gap: 4px; }
 }
 @media (max-width: 680px) {
-  .house-tabs button { flex-basis: 30%; min-height: 36px; }
-  .house-tabs:has(> :nth-child(7)) button { flex-basis: 23%; }
-  .house-panel :focus { scroll-margin-top: 96px; }
+  .house-tabs-wrap { margin: 8px -12px 0; padding: 6px 12px; }
+  .house-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .house-tabs::-webkit-scrollbar { display: none; }
+  .house-tabs button { flex: 0 0 auto; min-height: 36px; padding: 0 11px; }
+  .house-tabs.conversation-tabs { flex-wrap: wrap; overflow-x: visible; }
+  .house-tabs.conversation-tabs button { flex: 1 1 auto; }
+  .house-panel :focus { scroll-margin-top: 68px; }
 }
 @media (max-width: 390px) {
   .house-tabs { gap: 2px; padding: 3px; }

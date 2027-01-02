@@ -150,7 +150,7 @@
   .fs-body { scrollbar-gutter: auto; padding: 10px 12px; gap: 9px; }
   .fs-fields { gap: 6px; }
 }
-@media (max-width: 510px) {
+@media (max-width: 600px) {
   .fs-top h2 { width: calc(100% - 50px); }
   .fs-top .fs-close { order: -1; }
   .fs-middle { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
