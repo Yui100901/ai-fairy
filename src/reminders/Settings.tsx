@@ -92,8 +92,8 @@ function condition(pet: Profile, center: Center) {
   return center.open.includes(pet.id) ? ' · 在桌面' : ' · 仅小屋'
 }
 
-export function ReminderOverview({ center, edit }: {
-  center: Center; edit: (pet: Profile, focus: Focus) => void
+export function ReminderOverview({ center, edit, onOpenMetrics }: {
+  center: Center; edit: (pet: Profile, focus: Focus) => void; onOpenMetrics?: () => void
 }) {
   const [filter, set] = useState({ source: '', target: '', state: '' })
   const rows = center.roster.filter(p => p.enabled && (!filter.target || p.id === filter.target)).flatMap(pet => {
@@ -138,6 +138,10 @@ export function ReminderOverview({ center, edit }: {
     </div>
     <ul>{rows}</ul>
     {!rows.length && <p>当前筛选没有提醒规则。</p>}
+    {onOpenMetrics && <div className="reminder-metrics-bar">
+      <span>电脑指标提醒需先在「通用设置 → 本机资源监控」授权。</span>
+      <button type="button" onClick={onOpenMetrics}>前往本机资源监控</button>
+    </div>}
   </details>
 }
 

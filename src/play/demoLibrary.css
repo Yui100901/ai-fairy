@@ -16,6 +16,11 @@
   display: flex; align-items: stretch; min-width: 0;
 }
 .demo-entry:focus-within, .demo-entry:hover { background: #edf8f4; border-color: #91bfaf; }
+.demo-entry[data-support="unavailable"] { background: #f2f4f7; border-color: #e4e9ef; opacity: .72; }
+.demo-entry[data-support="unavailable"] strong { font-weight: 500; color: #5b6d80; }
+.demo-entry[data-support="unavailable"]:hover, .demo-entry[data-support="unavailable"]:focus-within {
+  opacity: 1; background: #edf1f6; border-color: #c2cfd9;
+}
 .demo-controls .demo-entry button { background: transparent; color: #345064; min-width: 0; }
 .demo-entry button[data-entry] { flex: 1; text-align: left; padding: 11px 0 11px 12px; }
 .demo-entry strong, .demo-entry small { display: block; overflow-wrap: anywhere; }

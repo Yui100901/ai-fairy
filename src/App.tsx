@@ -480,7 +480,12 @@ export function Workbench({ host, recording: externalRecording = false }: { host
           language={<>
             <ChatSettings defaultOpen={!access.diagnostics} settings={modelSettings} />
             <Diagnostics dsh={dsh.some(p => p.dshEnabled) && canEdit} running={follow.status?.running} focus={access.diagnostics}
-              onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled} />
+              onProbe={access.probe} onSourceChange={access.resetSource} verified={access.enabled}
+              quotaHints={{
+                codex: !balances.codex?.error && balances.codex?.snapshot?.items.length ? { observedAt: balances.codex.snapshot.observedAt } : undefined,
+                antigravity: !balances.antigravity?.error && balances.antigravity?.snapshot?.items.length ? { observedAt: balances.antigravity.snapshot.observedAt } : undefined,
+                dsh: !balances.dsh?.error && balances.dsh?.snapshot?.items.length ? { observedAt: balances.dsh.snapshot.observedAt } : undefined,
+              }} />
           </>}
           speech={<TtsSettings defaultOpen visible={speechVisible} config={tts} pets={profiles.snapshot.pets} api={host?.tts} speech={speech}
             save={profiles.saveTts} readOnly={!canEdit || (!!host && !host.profiles?.saveTts)} />}
@@ -498,6 +503,7 @@ export function Workbench({ host, recording: externalRecording = false }: { host
       </HousePanel>
       <HousePanel id="alerts" active={tabs.active}>
         <QuotaPanel overview={canEdit && <ReminderOverview center={center}
+          onOpenMetrics={tabs.general ? () => tabs.select('general') : undefined}
           edit={(pet, reminderFocus) => setEditor({ pet, initialPage: 'notices', reminderFocus })} />}
           target={canEdit && <ReminderTarget center={center} pets={pets} routing={routing} selected={alertPet}
           select={selectAlertPet} save={profiles.save} saving={profiles.saving} views={balances} />}
