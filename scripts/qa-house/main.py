@@ -97,7 +97,12 @@ def run():
                             return sum(1 for h,pid in app.windows() if own(h) and not iconic(h))
                         def reopen(attempt):
                             dismiss()
-                            d.wait_for(lambda: own(hwnd) and not valid(),'same-hidden-house',8)
+                            emit('close-request',index=attempt)
+                            try:
+                                d.wait_for(lambda: own(hwnd) and not valid(),'same-hidden-house',10)
+                            finally:
+                                emit('close-state',own=own(hwnd),visible=bool(d.visible(hwnd)) if own(hwnd) else None,
+                                     iconic=bool(iconic(hwnd)) if own(hwnd) else None,processes=len(app.pids()),windows=visible_count())
                             hidden=not d.visible(hwnd)
                             time.sleep(1)
                             need(not valid() and own(hwnd) and visible_count()==0,'unexpected-visible-window')
@@ -108,15 +113,16 @@ def run():
                             emit('restore',index=attempt,hidden=hidden,one=True,sameWindow=True,children=len(app.pids())-1)
                         emit('window',elapsed=elapsed(),dpi=dpi(hwnd),width=desktop.metric(0),height=desktop.metric(1))
                         if not visit:
-                            for i in range(3):
-                                time.sleep(3 if i==0 else .6)
-                                reopen(i+1)
                             ui('跳过','skip')
+                            ui('召唤到桌面','roster-before',None)
+                            for i in range(3):
+                                time.sleep(2 if i==0 else .6)
+                                reopen(i+1)
                         ui('召唤到桌面','roster',None)
                         if not visit:
-                            ui('召唤到桌面','summon')
+                            ui('召唤到桌面','summon','press')
                             d.wait_for(lambda:visible_count()==2,'single-pet',12)
-                            ui('从桌面收起','recall')
+                            ui('从桌面收起','recall','press')
                             d.wait_for(lambda:visible_count()==1,'pet-recalled',12)
                             emit('one-pet',returned=True)
                             ui('通用设置','settings','tab')

@@ -63,6 +63,8 @@ def matches(action, kind, name, label):
         return bool(label) and label in name
     if name.strip() != label:
         return False
+    if action=="press":
+        return kind in (CHECKBOX,BUTTON)
     if action in ("tab", "radio"):
         return kind == (50019 if action == "tab" else 50013)
     if action == "expand":
@@ -79,7 +81,7 @@ def activate(node, action):
         with pointer() as scroll:
             if get_pattern(node, SCROLL[0], guid(SCROLL[1]), c.byref(scroll)) >= 0 and scroll.value:
                 method(scroll, 3)(scroll)
-        candidates = {"tab": (SELECT, INVOKE), "radio": (SELECT, INVOKE), "expand": (EXPAND, INVOKE), "toggle": (TOGGLE,), "invoke": (INVOKE,)}
+        candidates = {"press": (INVOKE,TOGGLE), "tab": (SELECT, INVOKE), "radio": (SELECT, INVOKE), "expand": (EXPAND, INVOKE), "toggle": (TOGGLE,), "invoke": (INVOKE,)}
         for pattern, iid in candidates[action]:
             with pointer() as interface:
                 result = get_pattern(node, pattern, guid(iid), c.byref(interface))
