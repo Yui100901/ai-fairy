@@ -111,7 +111,7 @@ it('keeps browser speech preferences on this page and omits network and credenti
   fireEvent.click(screen.getByRole('tab', { name: '对话设置' }))
   fireEvent.click(screen.getByRole('tab', { name: '语音模型与朗读' }))
   expect(await screen.findByText(/浏览器预览仅本页生效/)).toBeTruthy()
-  expect(screen.queryByText(/新增OpenAI|新增自定义 HTTP/)).toBeNull()
+  expect(screen.queryByText(/新增 ?OpenAI|新增自定义 HTTP/)).toBeNull()
   fireEvent.click(screen.getByText('全局朗读'))
   fireEvent.click(screen.getByLabelText('自定义语速'))
   fireEvent.change(screen.getByLabelText('语速'), { target: { value: '0.9' } })

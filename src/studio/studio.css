@@ -53,7 +53,12 @@
 .fairy-studio .fs-primary { background: #236e61; color: white; }
 .fairy-studio .fs-primary:hover:enabled { background: #195449; }
 .fs-danger, .fs-warning, .fairy-studio [role=alert], .fairy-studio .tts-warning { color: #a34a32; }
-.fairy-studio .fs-close { font-size: 22px; line-height: 1; color: #526779; background: transparent; }
+.fairy-studio .fs-close {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border-radius: var(--radius-control, 10px); font-size: 20px; line-height: 1;
+  color: #54667a; background: #f1f4f8;
+}
+.fairy-studio .fs-close:hover:enabled { background: var(--brand-tint, #e4f1ec); color: var(--brand, #216b5e); }
 .fs-top, .fs-bottom { padding: 12px 18px; }
 .fs-top { border-bottom: 1px solid #e2e9ed; }
 .fs-top select { max-width: 300px; margin-right: auto; }

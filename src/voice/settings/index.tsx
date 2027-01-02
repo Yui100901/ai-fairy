@@ -166,9 +166,10 @@ function Manager({ config, pets, api, speech, save, readOnly, solo, visible = tr
       {!editing ? <>
         <div className="service-toolbar">
           <button type="button" className="tts-primary" onClick={() => edit({ page: 'global' })}>全局朗读</button>
-          {api && (['openai', 'http'] as const).map(kind => <button type="button" key={kind} disabled={full}
-            onClick={() => edit({ page: 'service', service: initialService(kind) })}>新增{kinds[kind]}</button>)}
-          {api && <span>{config.services.length} / {serviceLimit} 个服务</span>}
+          {api && <span className="service-toolbar-sep" aria-hidden="true" />}
+          {api && (['openai', 'http'] as const).map(kind => <button type="button" className="tts-add" key={kind} disabled={full}
+            onClick={() => edit({ page: 'service', service: initialService(kind) })}>新增{kind === 'openai' ? ' ' : ''}{kinds[kind]}</button>)}
+          {api && <span className="service-count">{config.services.length} / {serviceLimit} 个服务</span>}
         </div>
         {api && !solo && <p>同一类型可添加多个服务。在「我的精灵 → 设置 → 语音」中为单只精灵指定服务。</p>}
         {solo ? <p>此处的默认服务仅供本只及其分身使用。{api && '自动联网朗读需要单独授权。'}</p>

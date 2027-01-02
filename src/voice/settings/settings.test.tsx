@@ -47,7 +47,7 @@ const row = (service: Service) => within(screen.getByRole('group', { name: servi
 
 it('separates authorizing, previewing and saving a new endpoint, and can cancel or recover without system voices', async () => {
   const { api, save } = await mount()
-  click('新增OpenAI 兼容')
+  click('新增 OpenAI 兼容')
   expect(input('启用此服务').checked).toBe(false)
   set('Base URL', 'http://localhost:8091/proxy/v1/audio/speech')
   expect(screen.getByText(/请只填 API 前缀/)).toBeTruthy()
@@ -266,7 +266,7 @@ it('respects the system-inclusive native limit and lets users repair an unavaila
   config.services.push(...Array.from({ length: 31 }, (_, i) => remote('service-' + i)))
   config.global = { serviceId: 'missing' }
   const { save, api } = await mount(config)
-  expect(screen.getByText('新增OpenAI 兼容').matches(':disabled')).toBe(true)
+  expect(screen.getByText('新增 OpenAI 兼容').matches(':disabled')).toBe(true)
   expect(screen.getByText('新增自定义 HTTP').matches(':disabled')).toBe(true)
   expect(screen.getByText(/默认服务不存在/)).toBeTruthy()
   click('全局朗读')
