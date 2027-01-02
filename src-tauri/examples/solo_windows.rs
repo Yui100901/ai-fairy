@@ -14,8 +14,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("missing temporary output folder")?;
     std::fs::create_dir_all(&dest)?;
     let dest = std::fs::canonicalize(dest)?;
-    let manifest =
+    let mut manifest =
         read(include_bytes!("../../docs/solo.sample.json")).map_err(|_| "invalid sample")?;
+    // The UI test must never open a pre-existing recipient, including a
+    // previous copy of the public self-check example. Only the receipt is
+    // used to derive the fresh application's identity on the test runner.
+    if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--fresh-offline")) {
+        manifest.release = ai_fairy::solo::scope::new_release().map_err(|_| "no randomness")?;
+        manifest.optional.clear();
+        if manifest.preset != "offline" || manifest.required != ["play"] {
+            return Err("unexpected sample capabilities".into());
+        }
+    }
     let mut bundle = Bundle::new(manifest).map_err(|_| "unsupported sample")?;
     bundle
         .append("icon.png", include_bytes!("../gen/icons/icon.png"))
