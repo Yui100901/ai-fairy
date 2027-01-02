@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react'
-import { getFrame, setFrame, type RenderFrame } from '../appearance/frame'
+import { getFrame, invalidateFrame, setFrame, type RenderFrame } from '../appearance/frame'
 import type { DemoTime } from '../appearance/demoTime'
 import { Fairy } from '../appearance/Fairy'
 import type { LiftInput } from '../appearance/pack'
@@ -31,7 +31,7 @@ function clear(copy: HTMLCanvasElement | null, holdPixels = false) {
   // After a handoff invalidation getFrame is already null. The source's
   // timeout, a hidden copy or detachment must still erase retained pixels.
   if (!holdPixels) copy.width = copy.width
-  setFrame(copy, null, true, true)
+  invalidateFrame(copy, holdPixels, true)
 }
 
 function copyFrame(frame: RenderFrame, copy: HTMLCanvasElement) {

@@ -4,7 +4,7 @@ import type { RenderFrame } from '../appearance/frame'
 import { belowShoulder, peekMask } from './peekGeometry'
 import { canvasInverse, inside } from './gesture'
 import { maxEndpoints, maxPhysicalWords, packColumns, packRows, sameRow, type PackedMask } from './maskRuns'
-import { frameAlpha, getFrame, hitThreshold, observeFrameGeometry, paintGeneration, releasePixels } from '../appearance/frame'
+import { frameAlpha, getFrame, hitThreshold, observeFrameGeometry, paintGeneration, releasePixels, retainedPixels } from '../appearance/frame'
 
 type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>
 interface Box { left: number; top: number; width: number; height: number }
@@ -136,12 +136,13 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
     const frame = getFrame(canvas)
     // Omit the whole layer so stale spans disappear and lower copies remain
     // reachable. A confirmed still is republished without the placeholder.
-    if (!frame || frame.placeholder) continue
-    const generation = paintGeneration(frame)
+    const held = frame === null ? retainedPixels(canvas) : undefined
+    if ((!frame && !held) || frame?.placeholder) continue
+    const generation = frame ? paintGeneration(frame) : held?.generation
     const peek = peekMask(canvas)
     const inverse = canvasInverse(canvas)
     const key = JSON.stringify([generation, canvas.width, canvas.height, globalThis.devicePixelRatio,
-      box.left, box.top, box.width, box.height, frame.rect, peek?.clip, inverse])
+      box.left, box.top, box.width, box.height, frame?.rect ?? held?.rect, peek?.clip, inverse])
     const previous = old?.layers.get(canvas)
     if (generation !== undefined && previous?.key === key) {
       projected += previous.deviceEndpoints
@@ -150,6 +151,9 @@ export function readMask(element: HTMLElement, meter?: { hits: number; projectio
       if (meter) meter.hits++
       continue
     }
+    // No projection for this exact canvas, generation, layout and scale?
+    // A retired player cannot be sampled again or grant a new interaction.
+    if (!frame) continue
     const rows = new Map<number, number[]>()
     const begin = projected
     const complete = addCanvas((y, l, r) => {
@@ -382,10 +386,9 @@ export function useHitMap(
     document.addEventListener('visibilitychange', visibility)
     return () => {
       live = false
-      if (element) {
-        silhouettes.delete(element)
-        groups.delete(element)
-      }
+      // A layout effect can restart just because the action changed. The
+      // window owner retires projections on replacement, hide and unmount.
+      if (element) silhouettes.delete(element)
       cancelAnimationFrame(frame)
       stop?.()
       window.removeEventListener('resize', sample)
