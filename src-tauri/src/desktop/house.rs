@@ -61,8 +61,64 @@ pub(crate) fn activate_main(main: &tauri::WebviewWindow) {
     }
     let _ = main.unminimize();
     let _ = main.show();
+    #[cfg(windows)]
+    if let Ok(hwnd) = main.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_RESTORE, SW_SHOW};
+        // Recover from tao's cached WindowFlags drifting out of sync with
+        // the real Win32 HWND visibility or minimized state.
+        if main.is_minimized().unwrap_or(false) {
+            // SAFETY: hwnd belongs to this live Tauri main window.
+            unsafe {
+                let _ = ShowWindow(hwnd.0, SW_RESTORE);
+            }
+        } else if !main.is_visible().unwrap_or(true) {
+            // SAFETY: hwnd belongs to this live Tauri main window.
+            unsafe {
+                let _ = ShowWindow(hwnd.0, SW_SHOW);
+            }
+        }
+    }
     super::layout::restore_main(main);
     let _ = main.set_focus();
+}
+
+#[cfg(any(windows, test))]
+fn hide_with_fallback(
+    hide: impl FnOnce() -> bool,
+    mut is_visible: impl FnMut() -> bool,
+    force_hide: impl FnOnce(),
+) -> bool {
+    if !hide() {
+        return false;
+    }
+    if !is_visible() {
+        return true;
+    }
+    force_hide();
+    !is_visible()
+}
+
+pub(super) fn hide_main(window: &tauri::Window) -> bool {
+    #[cfg(windows)]
+    {
+        hide_with_fallback(
+            || window.hide().is_ok(),
+            || window.is_visible().unwrap_or(true),
+            || {
+                if let Ok(hwnd) = window.hwnd() {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+                    // SAFETY: hwnd belongs to this live Tauri window on the UI thread.
+                    unsafe {
+                        let _ = ShowWindow(hwnd.0, SW_HIDE);
+                    }
+                }
+            },
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        window.hide().is_ok()
+    }
 }
 
 pub(super) fn intercept(label: &str, mode: Mode, exiting: bool) -> bool {
@@ -162,5 +218,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn hide_with_fallback_forces_hide_when_cached_flag_skips_os_hide() {
+        let visible = Cell::new(true);
+        let forced = Cell::new(false);
+        assert!(hide_with_fallback(
+            || true,
+            || visible.get(),
+            || {
+                forced.set(true);
+                visible.set(false);
+            },
+        ));
+        assert!(forced.get());
+        assert!(!visible.get());
+
+        // Normal path does not call force_hide once window.hide() succeeds.
+        let normal_forced = Cell::new(false);
+        assert!(hide_with_fallback(
+            || true,
+            || false,
+            || normal_forced.set(true),
+        ));
+        assert!(!normal_forced.get());
+
+        // Still visible after fallback reports failure so dismiss can fall back to minimize.
+        let still_visible = Cell::new(true);
+        assert!(!hide_with_fallback(|| true, || still_visible.get(), || {},));
     }
 }

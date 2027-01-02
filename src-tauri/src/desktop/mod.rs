@@ -687,7 +687,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             api.prevent_close();
             let notice = house::dismiss(
                 has_tray(app),
-                || window.hide().is_ok(),
+                || house::hide_main(window),
                 || {
                     let minimized = window.minimize().is_ok();
                     #[cfg(target_os = "linux")]
