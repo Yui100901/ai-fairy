@@ -16,7 +16,7 @@
     "build:solo-macos": "pnpm build:solo && node scripts/solo-macos.mjs build",
     "check:solo-macos": "node scripts/solo-macos.mjs check",
     "package:nsis": "pnpm build:solo-template && tauri build --ci --bundles nsis --features embed-solo -- --locked",
-    "package:nsis:qa": "pnpm build:solo-template && node scripts/windows-qa.mjs configure && tauri build --ci --config src-tauri/gen/windows-qa.json --bundles nsis --features embed-solo -- --locked && node scripts/windows-qa.mjs verify",
+    "package:nsis:qa": "pnpm build:solo-template && node scripts/windows-qa.mjs configure && tauri build --ci --config src-tauri/gen/windows-qa.json --bundles nsis --features embed-solo -- --locked && node scripts/windows-qa.mjs verify && python -B scripts/qa-input/run.py",
     "build:solo-template": "pnpm build:solo && node scripts/solo-template.mjs",
     "build": "pnpm typecheck && vite build",
     "build:solo": "vite build --config vite.solo.config.ts",
