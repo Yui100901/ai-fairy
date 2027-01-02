@@ -9,7 +9,13 @@
 }
 
 .card:has(> .fairy-groups) {
-  display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0, 1fr);
+  display: grid; grid-template-rows: auto 1fr auto auto; grid-template-columns: minmax(0, 1fr);
+}
+.card:has(> .fairy-groups) > .controls {
+  display: flex; flex-direction: column;
+}
+.card:has(> .fairy-groups) > .controls > .pet-links {
+  margin-top: auto; padding-top: 11px;
 }
 .fairy-groups {
   container-type: inline-size; margin: 0 20px; padding: 13px 0 16px;

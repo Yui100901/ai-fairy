@@ -76,8 +76,17 @@
 .conversation-target select { max-width: 100%; padding: 6px; color: inherit; border-radius: 8px; border: 1px solid #c4dcd6; }
 .conversation-target div { margin-top: 10px; }
 .conversation-target p { color: #526675; font-size: 13px; line-height: 1.6; margin: 12px 0 0; }
-.conversation-target button, .conversation-link { color: #205e53; background: #e5f3ef; padding: 7px 10px; border-radius: 9px; }
+.conversation-target button, .conversation-link { color: #205e53; background: #e5f3ef; padding: 7px 12px; border-radius: 10px; font-weight: 550; }
 .conversation-link { font-size: 13px; }
+.conversation-link:hover { filter: brightness(.95); }
+.card-secondary-links {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 0 20px 14px;
+}
+.card-secondary-links .solo-entry.solo-pet { margin: 0; }
+@media (max-width: 720px) {
+  .card-secondary-links { margin: 0 12px 12px; }
+}
 .conversation-tabs { position: static; }
 .conversation-tabs button { flex-basis: auto; }
 
