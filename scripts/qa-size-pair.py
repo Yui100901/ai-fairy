@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tempdir:
         sp.run([pnpm,'run','qa:compare-nsis-size'],check=True)
         env=os.environ.copy()
         env.pop('GITHUB_STEP_SUMMARY',None)
-        output=sp.check_output(['node','scripts/check-installer.mjs','nsis','--solo'],text=True,env=env)
+        output=sp.check_output(['node','scripts/check-installer.mjs','nsis','--solo'],env=env)
         record=json.loads(output.strip().splitlines()[-1])
         assert record['commit']==os.environ['GITHUB_SHA'] and record['format']=='nsis' and record['solo']['sample']
         print('PAIR-SIZE',json.dumps(record),flush=True)
