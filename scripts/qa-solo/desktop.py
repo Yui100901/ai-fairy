@@ -1,13 +1,12 @@
 """Windows-only native test driver. Scope process, window and input to a fresh job."""
 import _winapi
+from automation import Automation
 import ctypes as c
 from ctypes import wintypes as w
 import json
 import os
 from pathlib import Path
-import queue
 import subprocess
-import threading
 import time
 
 K = c.WinDLL("kernel32", use_last_error=True)
@@ -215,70 +214,68 @@ def keys(session, hwnd, values):
     ensure(send(len(entries), entries, c.sizeof(Input)) == len(entries), "keyboard delivery")
 
 
-class Controls:
-    def __init__(self, root, session):
-        self.session = session
-        ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        helper = isolated_env(root)
-        helper.update(PSModulePath=str(ps.parent / "Modules"), USERPROFILE=str(root),
-                      LOCALAPPDATA=str(root), APPDATA=str(root))
-        self.reader = subprocess.Popen(
-            [str(ps), "-NoProfile", "-NonInteractive", "-Mta", "-File",
-             str(Path(__file__).with_name("selection.ps1"))],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="ascii",
-            cwd=root, env=helper, creationflags=subprocess.CREATE_NO_WINDOW)
-        self.lines = queue.Queue()
-        threading.Thread(target=self._drain, daemon=True).start()
+def diagnostic(step, **data):
+    print("solo-qa", step, json.dumps(data, separators=(",", ":")), flush=True)
 
-    def _drain(self):
-        for line in self.reader.stdout:
-            self.lines.put(line.strip())
-        self.lines.put("closed")
+
+def phase(label):
+    return {"摸摸小白的头": "pet", "本只设置": "menu", "退出本只": "panel-exit", "静音": "mute",
+            "关于与本机数据": "details", "退出并前往清除确认": "request", "重试清除": "retry",
+            "确认清除本只私人资料": "review", "取消并退出": "cancel", "稍后重试": "defer",
+            "本只资料未全部清除": "busy", "安全着陆！": "landing"}.get(label, "identity")
+
+
+class Controls:
+    def __init__(self, session):
+        self.session = session
+        self.automation = Automation()
 
     def __enter__(self):
-        try:
-            ensure(self.lines.get(timeout=18) == "ready", "UI Automation not ready")
-        except BaseException:
-            self.__exit__()
-            raise
+        diagnostic("uia-initialize")
+        self.automation.__enter__()
+        diagnostic("uia-ready")
         return self
 
     def __exit__(self, *args):
-        try:
-            self.reader.stdin.close()
-        except BrokenPipeError:
-            pass
-        try:
-            self.reader.wait(5)
-        except subprocess.TimeoutExpired:
-            self.reader.kill()
-            self.reader.wait()
+        self.automation.__exit__(*args)
 
     def ask(self, product, hwnd, label, action="find"):
         pid = owner(hwnd)
-        if not product.owns(pid):
-            return "missing"
-        query = dict(hwnd=hwnd, owner=pid, action=action, label=label)
-        self.reader.stdin.write(json.dumps(query) + "\n")
-        self.reader.stdin.flush()
-        response = self.lines.get(timeout=12)
-        ensure(response in {"missing", "yes", "focused"}, "UI Automation response")
-        return response
+        def owned():
+            return product.owns(pid) and owner(hwnd) == pid and visible(hwnd)
+        return self.automation.query(hwnd, pid, label, action, owned)
 
     def find(self, product, label, seconds=22, contains=False):
+        step = phase(label)
+        diagnostic("uia-wait", stepId=step)
+        stats = {}
         def inspect():
-            for hwnd, _ in product.windows():
-                if self.ask(product, hwnd, label, "contains" if contains else "find") == "yes":
+            windows = product.windows()
+            stats["windows"] = len(windows)
+            stats["jobMembers"] = len(product.pids())
+            for hwnd, _ in windows:
+                found = self.ask(product, hwnd, label, "contains" if contains else "find")
+                controls = self.automation.diagnostic
+                if controls["count"] >= stats.get("count", 0):
+                    stats.update(controls)
+                if found == "yes":
                     return hwnd
-        return wait_for(inspect, "review text" if contains else "control " + label, seconds)
+        try:
+            hwnd = wait_for(inspect, "control " + step, seconds)
+        finally:
+            diagnostic("uia-counts", stepId=step, **stats)
+        return hwnd
 
     def press(self, product, hwnd, label, action="invoke"):
+        step = phase(label)
+        diagnostic("uia-action", stepId=step, pattern=action)
         result = self.ask(product, hwnd, label, action)
         if result == "focused":
             ensure(product.owns(owner(hwnd)), "stale product control")
             keys(self.session, hwnd, [0x20])
-        else:
-            ensure(result == "yes", "activate " + label)
+        elif result != "yes":
+            diagnostic("uia-missed", stepId=step, **self.automation.diagnostic)
+            raise RuntimeError("activate " + step)
 
     def settings(self, product):
         ensure(self.session is not None, "shortcut needs active desktop")
