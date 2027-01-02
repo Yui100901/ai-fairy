@@ -9,7 +9,8 @@ def sample(phase, ms, held):
     video = phase == 'video'
     pixels = [clear if video else [255, 0, 0, 255], clear, [17, 91, 225, 255] if video else clear]
     solid = [not pending and not video, False, video]
-    return dict(elapsed=ms, revisionBefore=ms, reads=1, delivered=int(not held), held=held, hidden=False,
+    return dict(motion=dict(native=False, simulation=False, opened=False, unchanged=True),
+                elapsed=ms, revisionBefore=ms, reads=1, delivered=int(not held), held=held, hidden=False,
                 generation=ms if video else 1, expired=False, bytes=4187, dpr=1,
                 width=176, height=192, placeholder=pending, fallback=not video,
                 phase=phase, changed=ms, projected=ms, projection=solid,
@@ -80,6 +81,21 @@ class Tests(unittest.TestCase):
         old, new = rows[12:14]
         new.update(mask=old['mask'], projection=old['projection'], projected=old['projected'])
         self.assertIn('different-mask-still', review('interrupted', rows)['errors'])
+
+    def test_reduced_motion_is_observed_before_any_override(self):
+        controls = [sample('still', t, False) for t in range(100, 700, 100)]
+        for row in controls:
+            row.update(reads=0, delivered=0, control=True)
+            row['motion']['native'] = True
+        dynamic = list(samples('movie'))
+        for row in dynamic:
+            row['motion'].update(native=True, opened=True)
+        self.assertEqual(review('movie', controls+dynamic)['errors'], {})
+        self.assertIn('reduced-control', review('movie', dynamic)['errors'])
+        controls[-1]['reads'] = 1
+        self.assertIn('reduced-control', review('movie', controls+dynamic)['errors'])
+        dynamic[-1]['motion']['unchanged'] = False
+        self.assertIn('preference', review('movie', controls+dynamic)['errors'])
 
     def test_bad_alpha_and_repeated_requests_are_not_success(self):
         rows = list(samples('movie'))

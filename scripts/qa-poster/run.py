@@ -93,9 +93,10 @@ def invocation(binary, folder, case):
     # Separate framebuffer, X11 compositor and bus for the one synthetic window.
     shell = ('xfwm4 --compositor=on >/dev/null 2>&1 & wm=$!; '
              'trap \'kill "$wm" 2>/dev/null || :\' EXIT; '
-             'sleep .8; kill -0 "$wm" && "$@"')
+             'python3 -B "$1" && shift && kill -0 "$wm" && "$@"')
+    waiter = str(Path(__file__).resolve().with_name('wait_x11.py'))
     return ['dbus-run-session', '--', 'xvfb-run', '-a', '-s',
-            '-screen 0 1200x800x24 -nolisten tcp', 'sh', '-c', shell, 'sh', *args], {**env, **common}
+            '-screen 0 1200x800x24 -nolisten tcp', 'sh', '-c', shell, 'sh', waiter, *args], {**env, **common}
 
 
 def trial(binary, location, case):

@@ -103,6 +103,7 @@ fn observe(app: &AppHandle, case: &str) -> Result {
     }
     let started = Instant::now();
     let mut ready = false;
+    let mut controls = 0;
     let mut observations = 0;
     let mut held = None;
     let mut released = None;
@@ -133,6 +134,20 @@ fn observe(app: &AppHandle, case: &str) -> Result {
         }
         snapshot["revisionBefore"] = json!(revision);
         if snapshot["reads"] == 0 {
+            let preference = &snapshot["motion"];
+            if (preference["native"] == true || preference["simulation"] == true)
+                && preference["opened"] == false
+                && snapshot["phase"] == "still"
+                && snapshot["points"].is_array()
+            {
+                snapshot["control"] = json!(true);
+                record(&view, &mut snapshot)?;
+                controls += 1;
+                if controls == 6 && eval(&view, "window.qaPoster733.animate()")? != true {
+                    return Err("motion fixture unavailable");
+                }
+                continue;
+            }
             if started.elapsed() > Duration::from_secs(7) {
                 record(&view, &mut snapshot)?;
                 return Err("no authorized video read");

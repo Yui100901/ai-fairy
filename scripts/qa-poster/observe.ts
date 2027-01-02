@@ -1,5 +1,6 @@
 // This module is reachable only through the temporary Vite config. Delay
 // delivery to the existing decoder, never substitute or retry media or masks.
+import { allowMotion, motion } from './preference'
 import { invoke as native } from '@tauri-apps/api/core'
 import { getFrame, paintGeneration, observeFrameGeometry } from '../../src/appearance/frame'
 import { silhouette, silhouetteChange } from '../../src/pet/hitMap'
@@ -56,8 +57,8 @@ document.addEventListener(silhouetteChange, event => {
 function offset(clock: number) { return Math.round((clock - started) * 10) / 10 }
 
 function sample() {
-  const state = { reads, delivered, bytes, expired, held: !!release, hidden: document.hidden,
-    elapsed: reads ? Math.round(performance.now() - started) : 0,
+  const state = { motion: motion(), reads, delivered, bytes, expired, held: !!release, hidden: document.hidden,
+    elapsed: Math.round(performance.now() - started),
     width: innerWidth, height: innerHeight, dpr: devicePixelRatio }
   const canvas = document.querySelector<HTMLCanvasElement>(selector)
   if (!canvas) return state
@@ -83,12 +84,20 @@ function sample() {
     rows[y]?.some((start, i, spans) => i % 2 === 0 && start <= x && x < spans[i + 1]!) ?? false) : null
   const time = { phase, changed: offset(changed), projected: offset(projected),
     timeline: timeline.map(([label, at]) => [label, offset(at)]) }
-  return { ...state, ...time, projection, generation: paintGeneration(frame) ?? null, placeholder: !!frame.placeholder,
+  const notice = canvas.title.includes('减少动态') ? 'reduced'
+    : canvas.title.includes('透明') ? 'alpha' : canvas.title.includes('视频') ? 'video' : 'other'
+  return { ...state, ...time, notice, projection, generation: paintGeneration(frame) ?? null, placeholder: !!frame.placeholder,
     fallback: !!frame.fallback, points }
 }
 
 Object.assign(window, { qaPoster733: {
   sample,
+  animate() {
+    if (reads || phase !== 'still') return false
+    phase = ''
+    timeline.length = 0
+    return allowMotion()
+  },
   open() {
     if (!release || expired || reads !== 1) return false
     release()

@@ -25,10 +25,10 @@ def phase(row):
 
 
 def slim(row):
-    return dict(dpr=row['dpr'], bytes=row['bytes'], ms=row['elapsed'], held=row['held'],
+    return dict(dpr=row['dpr'], reads=row['reads'], bytes=row['bytes'], ms=row['elapsed'], held=row['held'],
                 revisionBefore=row['revisionBefore'], delivered=row['delivered'],
                 placeholder=row.get('placeholder'), fallback=row.get('fallback'),
-                projection=row.get('projection'),
+                projection=row.get('projection'), notice=row.get('notice'),
                 rgba=[p['rgba'] for p in row.get('points', [])],
                 pick=[p['hit'] for p in row.get('points', [])], mask=row.get('mask'))
 
@@ -62,12 +62,34 @@ def handoff(trace, index):
 
 def review(case, rows):
     faults = Counter()
+    initial = rows[0]['motion'] if rows else {}
+    test_switch = initial.get('native') or initial.get('simulation')
+    controls = [r for r in rows if r.get('control')]
+    rows = [r for r in rows if not r.get('control')]
+    baseline = dict(initial=initial, count=len(controls),
+                    final=slim(controls[-1]) if controls else None)
+    if test_switch:
+        def natural(r):
+            return (not r['reads'] and not r['delivered'] and not r['hidden']
+                    and r['motion'] == initial and not initial['opened'] and initial['unchanged']
+                    and phase(r) == 'still' and aligned('still', r)
+                    and r['mask']['height'] == r['height'] and not r['mask']['through']
+                    and not r['mask']['interacting'] and r['mask']['revision'] == r['revisionBefore']
+                    and [p['hit'] for p in r['points']] == ['body', None, None])
+        if len(controls) != 6 or not all(natural(r) for r in controls[-4:]):
+            faults['reduced-control'] += 1
+    elif controls:
+        faults['unexpected-control'] += 1
     evidence = {}
     trace, last = [], -1
     rev = 0
     for row in rows:
         name = phase(row)
         elapsed = row['elapsed']
+        motion = row['motion']
+        if (not motion['unchanged'] or motion['native'] != initial['native']
+                or motion['simulation'] != initial['simulation'] or motion['opened'] != test_switch):
+            faults['preference'] += 1
         if elapsed < last:
             faults['backwards-clock'] += 1
         last = elapsed
@@ -134,5 +156,7 @@ def review(case, rows):
         faults['unexpected-publish-events'] += 1
     if len(timeline) >= 16:
         faults['truncated-timeline'] += 1
-    return dict(samples=len(rows), stages=stages, errors=dict(faults), first=evidence,
+    if rows and not trace:
+        baseline['unavailable'] = slim(rows[-1])
+    return dict(samples=len(rows), preference=baseline, stages=stages, errors=dict(faults), first=evidence,
                 handoff=transitions, timeline=timeline)
