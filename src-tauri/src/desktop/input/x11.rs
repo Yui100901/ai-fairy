@@ -234,6 +234,25 @@ mod tests {
     }
 
     #[test]
+    fn bitmap_rows_reuse_two_bounded_batches_and_sample_centres_on_a_scale_change() {
+        let words = (0..256)
+            .map(|y| vec![if y % 2 == 0 { 0x5555 } else { 0xaaaa }; 16])
+            .collect();
+        let mut mask = Mask::default();
+        mask.publish(super::super::bitmap::decode(&words, 256).unwrap());
+        mask.physical = true;
+        let full = boxes(&mask, 2, 128);
+        assert_eq!(full.len(), 32_768);
+        assert_eq!(full[0], (0, 0, 1, 1));
+        assert_eq!(full[32_767], (255, 255, 1, 1));
+        assert_eq!(boxes(&mask, 1, 256), full);
+        let logical = boxes(&mask, 1, 128);
+        assert_eq!(logical.len(), 128 * 128);
+        assert_eq!(logical[0], (0, 0, 1, 1));
+        assert_eq!(logical[16_383], (127, 127, 1, 1));
+    }
+
+    #[test]
     fn column_masks_use_physical_height_and_restore_both_axes_after_scale_changes() {
         let mut columns = vec![vec![], vec![1, 257], vec![1, 257], vec![]];
         for _ in 0..128 {
@@ -402,6 +421,8 @@ mod tests {
             (0, None, 1),
             (32_500, None, 1),
             (32_501, None, 2),
+            (65_000, None, 2),
+            (65_000, Some(2), 2),
             (524_288, None, 17),
             (524_288, Some(1), 1),
             (524_288, Some(9), 9),

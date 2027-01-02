@@ -20,6 +20,8 @@ pub(super) fn request(window: &WebviewWindow) -> Result<(), String> {
 #[path = "input/trace.rs"]
 pub(crate) mod trace;
 
+#[path = "input/bitmap.rs"]
+mod bitmap;
 #[path = "input/columns.rs"]
 mod columns;
 
@@ -153,12 +155,31 @@ fn valid_scale(
     height.is_multiple_of(2) && expanded > MAX_PHYSICAL_WORDS
 }
 
+// Density and packing errors must leave the previous shape untouched.
+fn physical_rows(
+    rows: Rows,
+    scale: Option<u8>,
+    supported: bool,
+    counts: Option<&[u16]>,
+    column_height: Option<u16>,
+    bitmap_width: Option<u16>,
+) -> Option<Rows> {
+    if let Some(width) = bitmap_width {
+        if !supported || scale != Some(2) || counts.is_some() || column_height.is_some() {
+            return None;
+        }
+        return bitmap::decode(&rows, width);
+    }
+    (valid(&rows) && valid_scale(&rows, scale, supported, counts, column_height)).then_some(rows)
+}
+
 pub(super) fn set_rows(
     window: &WebviewWindow,
     rows: Rows,
     scale: Option<u8>,
     row_counts: Option<Vec<u16>>,
     column_height: Option<u16>,
+    bitmap_width: Option<u16>,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let supports_pixels = scale.is_some()
@@ -169,20 +190,25 @@ pub(super) fn set_rows(
             .is_some();
     #[cfg(not(target_os = "linux"))]
     let supports_pixels = false;
-    let valid = valid(&rows);
-    // An unsupported density must not replace a valid shape with plain input.
-    if (scale.is_some() || row_counts.is_some() || column_height.is_some())
-        && (!valid
-            || !valid_scale(
-                &rows,
-                scale,
-                supports_pixels,
-                row_counts.as_deref(),
-                column_height,
-            ))
+    let (rows, valid) = if scale.is_some()
+        || row_counts.is_some()
+        || column_height.is_some()
+        || bitmap_width.is_some()
     {
-        return Err("精灵热区比例或范围不受支持".into());
-    }
+        let rows = physical_rows(
+            rows,
+            scale,
+            supports_pixels,
+            row_counts.as_deref(),
+            column_height,
+            bitmap_width,
+        )
+        .ok_or("精灵热区比例或范围不受支持")?;
+        (rows, true)
+    } else {
+        let accepted = valid(&rows);
+        (rows, accepted)
+    };
     // [] restores normal input for errors or explicit controls. A valid row
     // per CSS pixel with no spans is a transparent (e.g. loading) frame.
     // Keep its height so an invisible window cannot eat desktop clicks.

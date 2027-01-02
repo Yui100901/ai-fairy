@@ -65,3 +65,22 @@ it('keeps the latest column height paired with its own frame through a delayed s
   expect(failed).not.toHaveBeenCalled()
   expect(stop).not.toHaveBeenCalled()
 })
+
+it('replaces a queued column payload with bitmap words and removes the width on clear', async () => {
+  const pet = defaults().pets[0]!
+  const first = soloHost(pet), refreshed = soloHost({ ...pet, revision: pet.revision + 1 })
+  const failed = vi.fn()
+  let finish!: () => void
+  vi.mocked(invoke).mockClear().mockImplementationOnce(() => new Promise<void>(done => { finish = done }))
+  const pending = publishMask(first, [[]], failed)
+  await publishMask(first, [[0, 2]], failed, 2, undefined, 2)
+  const rows = Array.from({ length: 256 }, (_, y) => Array(16).fill(y % 2 ? 0xaaaa : 0x5555))
+  await publishMask(refreshed, rows, failed, 2, undefined, undefined, 256)
+  expect(invoke).toHaveBeenCalledOnce()
+  finish()
+  await pending
+  expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['solo_hit_map', { rows, scale: 2, bitmapWidth: 256 }])
+  await publishMask(refreshed, [], failed)
+  expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['solo_hit_map', { rows: [] }])
+  expect(failed).not.toHaveBeenCalled()
+})
