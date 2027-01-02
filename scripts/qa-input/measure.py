@@ -68,6 +68,7 @@ def wait_until(start, seconds):
 
 def perform(d, trial, out, backdrop, lower_point):
     """One attempted action. A partially observed trial stays in the log."""
+    began = time.monotonic()
     calibration = trial['path'] == 'calibration'
     drag = 'case' in trial
     solid = trial['target'] == 'visible'
@@ -115,6 +116,7 @@ def perform(d, trial, out, backdrop, lower_point):
         goal = (target[0]+96, target[1])
         need(d.owner(goal) in ('lower', 'pet'), 'non-test-destination')
     out['_point'] = target
+    out['targetMs'] = round((time.monotonic()-began)*1000)
     start = time.perf_counter()
     try:
         out['before'] = d.move(target, press=True, record=out)
@@ -124,6 +126,7 @@ def perform(d, trial, out, backdrop, lower_point):
             time.sleep(.001)
         d.eligible()
         out['during'] = d.owner(target)
+        out['heldForeground'] = out.get('lastForeground')
         out['heldPixel'] = pixel()
         out['pressReadMs'] = round((time.perf_counter()-start)*1000, 2)
         if drag:

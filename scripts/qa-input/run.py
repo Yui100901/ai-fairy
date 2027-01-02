@@ -15,7 +15,7 @@ from measure import perform
 from report import plan, result, summary
 
 HERE = Path(__file__).resolve().parent
-LIMIT = 360
+LIMIT = 630
 
 
 def emit(**values):
@@ -48,7 +48,9 @@ def launch(folder, args, extra):
 
 
 def sample(folder, host, trial, row):
+    began = time.monotonic()
     d = Desktop()
+    d.audit = row
     run = row['run']
     (folder / 'owner').write_text(run, encoding='ascii')
     children = []
@@ -76,6 +78,7 @@ def sample(folder, host, trial, row):
             d.attach('pet', pet, ready['hwnd'])
             need(ready['dpr'] == d.scale / 100, 'webview-dpi-mismatch')
             time.sleep(.42)
+        row['readyMs'] = round((time.monotonic()-began)*1000)
         complete = True
         try:
             perform(d, trial, row, color, center)
@@ -97,7 +100,9 @@ def sample(folder, host, trial, row):
         need(all(p.returncode == 0 for p in children), 'test-child-failed')
         try:
             result(folder, trial, row)
-        except (ValueError, OSError):
+        except (ValueError, OSError) as problem:
+            # Keep trace failures separate from a precondition failure.
+            row['traceError'] = type(problem).__name__
             row.setdefault('reason', 'incomplete-or-unclassifiable-trace')
         if trial['path'] == 'calibration':
             need('reason' not in row, 'failed-lower-calibration')
@@ -133,6 +138,11 @@ def run():
             issue = row.get('reason')
             if issue == 'missing-red-blue-controls':
                 missing.add(trial['model'])
+            elif issue in ('foreground-transition', 'foreign-foreground'):
+                # A new process pair gets a new eligibility check. Never
+                # resume the old action or proceed with an unbalanced down.
+                need(row['delivery'] == 'refused' or row.get('balance') == 'sent',
+                     'unbalanced-gesture')
             elif issue and issue not in ('unverified-before-press', 'wrong-start-pixel',
                                          'unstable-color', 'initial-route-unsettled', 'no-clear-gap',
                                          'incomplete-or-unclassifiable-trace'):

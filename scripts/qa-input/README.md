@@ -9,4 +9,6 @@
 - 现有 scripts/drag-trace 分析器负责校验记录、分组和资格判定。sent 表示系统接受了请求，还需单独核对接收窗。按下前拒绝、未观察到按下、两边都收到事件、单独抬起和透明处合法穿透均不计作可见处的完整漏点。页面和原生的相对毫秒仅限同源比较。nativeTail 最多列末 24 项，pageEvents 最多列前 36 项。摘要不含绝对时间、真实桌面坐标、窗口标题或截图。
 - 日志以 QA_INPUT 开头。blocked 和退出码 2 表示必要前提未满足，failed 表示运行失败。measured 只表示有采样结果，需另审每一轮的证据。系统拒绝、工具缺失及 WebGL 不可用均不得记作通过。临时测试结束后不保留二进制为产物。原 Windows 10、150% 缩放、左右探头、原角色、实鼠和正式构建仍各自待验。
 
+检查期间若前台为空或切到外窗，当次样本立即停止且不进入有效分母。日志分别标为 foreground-transition 和 foreign-foreground。已按下时，最多保留 250 ms 只读清理时间。只有两窗身份、前台、输入桌面、光标所在测试窗和按键状态再次符合时，才允许一次配对抬起。不能安全抬起则整组停止。安全清理后仅允许新进程、新目录、新编号的独立轮次。traceStage 和 traceError 单列缺失证据的来源。采集上限 630 秒。
+
 无桌面输入的自测使用 `python -B -m unittest discover -s scripts/qa-input`。合成数据解析测试名为 `smoke::input_samples::isolated_controls_are_valid_and_separate`。

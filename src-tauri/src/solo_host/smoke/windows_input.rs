@@ -125,6 +125,9 @@ fn trial() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let value = observe(&handle, &run, &folder);
+                // Flush while the owned recipient is still alive. The
+                // existing Exit fallback consumes the same Option only once.
+                input::trace::finish(&handle);
                 let _ = done.send(value);
                 handle.exit(i32::from(value.is_err()));
             });

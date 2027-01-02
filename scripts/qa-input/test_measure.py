@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from desktop import belongs, normalize
+from desktop import Desktop, belongs, normalize
 from guard import Blocked, allowed
 from measure import perform, targets
 from report import near, plan, result, summary
@@ -119,6 +119,42 @@ class Checks(unittest.TestCase):
             self.assertFalse(pair.down)
             self.assertEqual(sum(int(p) for x,p in pair.moves), 0 if pair.forbidden else 1)
 
+    def test_foreground_change_never_authorizes_a_followup_action(self):
+        def desktop(sequence):
+            item = Desktop.__new__(Desktop)
+            item.active = lambda: None
+            item.width, item.height = 1024, 768
+            item.metric = {0:1024, 1:768, 80:1}.get
+            item.children = dict(lower=11, pet=22)
+            item._validate = lambda role, full: item.children[role]
+            item.foreground = iter(sequence).__next__
+            item.key = lambda vk: -1 if vk == 1 else 0
+            item.position = lambda: (45, 50)
+            item.owner = lambda _: 'lower'
+            item.audit, item.held, item.calls = {}, True, []
+            item._send = lambda count, *_: item.calls.append(item.audit['lastForeground']) or count
+            return item
+
+        for hwnd, label in [(None, 'foreground-transition'), (99, 'foreign-foreground')]:
+            item = desktop([hwnd, 11])
+            with patch('desktop.time.sleep'), self.assertRaisesRegex(Blocked, label):
+                item.release()
+            item.release()
+            self.assertEqual(item.calls, ['lower'])
+            self.assertTrue(item.audit['loss']['held'])
+            item = desktop([hwnd])
+            with patch('desktop.time.perf_counter', side_effect=[1, 2]), self.assertRaisesRegex(
+                    Blocked, 'release-not-authorized'):
+                item.release()
+            item.release()
+            self.assertFalse(item.calls)
+            self.assertEqual(item.audit['balanceReason'], label)
+        item = desktop([11])
+        item.owner = lambda _: (_ for _ in ()).throw(Blocked('foreign-or-occluded-target'))
+        with self.assertRaisesRegex(Blocked, 'release-not-authorized'):
+            item.release()
+        self.assertFalse(item.calls)
+
     def test_original_analyzers_exclude_missing_and_conflicting_receipts(self):
         def write(folder, source, events):
             name = 'fairy-drag-test.json' if source=='native' else source+'.json'
@@ -128,7 +164,7 @@ class Checks(unittest.TestCase):
                 body['mode'] = 'button'
             (folder / name).write_text(json.dumps(body))
 
-        def classify(folder, where, points):
+        def classify(folder, where, points, stopped=False):
             request = dict(path='direct',side='left',target='visible',model='3d',mode='button')
             row = dict(run='test', scale=100, delivery='sent', verified='visible',
                        _point=(55,66), **request)
@@ -141,6 +177,8 @@ class Checks(unittest.TestCase):
                             landed=False, points=[[55,66]]*3 if up else [])
             (folder/'observed.json').write_text(json.dumps(observed))
             (folder/'points.json').write_text(json.dumps(points))
+            if stopped:
+                row['reason'] = 'foreground-transition'
             result(folder,request,row)
             return row
 
@@ -153,6 +191,11 @@ class Checks(unittest.TestCase):
                              ['lower', 'upper', 'inconclusive', 'inconclusive', 'no-down'])
             self.assertEqual(summary(rows)['lowerRate'], .5)
             self.assertIsNone(summary(rows[2:])['lowerRate'])
+            interrupted = classify(root, 'lower', [[55,66]]*2, True)
+            self.assertEqual(interrupted['lower'], 'click')
+            self.assertEqual(interrupted['excluded'], 'foreground-transition')
+            self.assertNotIn('evidence', interrupted)
+            self.assertEqual(summary([interrupted])['eligible'], 0)
         self.assertFalse(near([], (5,5), 2))
 
 

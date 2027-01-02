@@ -32,22 +32,31 @@ def near(points, target, count):
 
 
 def result(folder, trial, row):
+    row['traceStage'] = 'lower'
     lower = read(folder / 'lower.json', 'lower')
     need(lower['run'] == row['run'] and lower['mode'] == trial['mode'], 'lower-not-owned')
     row['lower'] = observation(lower)
     row['lowerButtons'] = [e['kind'] for e in lower['events']
                            if e['kind'] in ('down', 'up', 'click', 'release-action')]
+    row['traceStage'] = 'coordinates'
     pts = json.loads((folder / 'points.json').read_text())
     if trial['path'] == 'calibration':
         need(near(pts, row.get('_point'), 2), 'control-coordinate-mismatch')
         expected = 'click' if trial['mode'] == 'button' else 'release'
         need(row['delivery'] == 'sent' and row['lower'] == expected
              and row['during'] == 'lower', 'control-did-not-calibrate')
+        row.pop('traceStage')
         return
     native_file = 'fairy-drag-' + row['run'] + '.json'
+    row['traceStage'] = 'pet'
     pet = read(folder / 'pet.json', 'pet')
+    row['pet'] = observation(pet)
+    row['pageEvents'] = [[e['kind'], e['ms']] for e in pet['events'][:36]]
+    row['traceStage'] = 'native'
     native = read(folder / native_file, 'native')
+    row['traceStage'] = 'compare'
     report = compare(pet, lower, native)
+    row['traceStage'] = 'page'
     facts = json.loads((folder / 'observed.json').read_text(encoding='utf-8'))
     need(not facts['untrusted'] and facts['down'] == report['pet']['counts']['pointerdown']
          and facts['click'] == report['pet']['counts']['click'], 'inconsistent-page-trace')
@@ -58,12 +67,14 @@ def result(folder, trial, row):
         if not received:
             row['verified'] = 'unknown'
     row['landed'] = facts['landed']
-    row['pet'] = observation(pet)
-    row['pageEvents'] = [[e['kind'], e['ms']] for e in pet['events'][:36]]
     entries = native['events']
     row['nativeTail'] = [[e['kind'], e['ms'], e.get('origin'), e.get('revision'),
                           e.get('hit')] for e in entries[-24:]]
     row['nativeCount'] = len(entries)
+    row.pop('traceStage')
+    if 'reason' in row:
+        row['excluded'] = row['reason']
+        return
     # Only the original bounded analyzers decide eligibility. No reclassification
     # from motor timing, raw SendInput counts, window styles or native hints.
     item = dict(run=row['run'], input='automation', scale=row['scale'],
@@ -73,6 +84,7 @@ def result(folder, trial, row):
     else:
         item.update(path=trial['path'], model=trial['model'], target=trial['target'],
                     verified=row.get('verified', 'unknown'), side=trial['side'])
+    row['traceStage'] = 'analyzer'
     path = folder / 'trial.json'
     path.write_text(json.dumps([item]), encoding='utf-8')
     if trial['path'] == 'drag':
@@ -86,6 +98,7 @@ def result(folder, trial, row):
     else:
         info = clicks.summarize(path)['trials'][0]
         row.update(outcome=info['outcome'], evidence=info['evidence'])
+    row.pop('traceStage')
 
 
 def summary(rows):
