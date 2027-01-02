@@ -116,7 +116,8 @@ it.each([null, item.packId])('reveals each picker error next to retry without re
       const message = await screen.findByRole('alert')
       expect(message.textContent).toBe('缺少图片')
       expect(retry.parentElement?.nextElementSibling).toBe(message)
-      expect(scroll).toHaveBeenCalledTimes(n)
+      // The alert can be mounted before the effect has scrolled it into view.
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(n))
       expect(scroll.mock.contexts.at(-1)).toBe(message)
       expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: 'nearest' }))
       expect(document.activeElement).toBe(pick)
